@@ -1,3 +1,4 @@
+import { installAppNavigationInterceptor } from './utils/appNavigation';
 import { RemoteAccountSettings } from './components/settings/RemoteAccountSettings';
 import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFailureNotice';
@@ -60,6 +61,7 @@ import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
 import { NewChatPage } from './pages/NewChatPage';
+import { TasksPage } from './pages/TasksPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
@@ -86,7 +88,6 @@ const ProviderSetupDialog = lazy(() => import('./components/setup/ProviderSetupD
 const VisionProviderSetupDialog = lazy(() => import('./components/setup/ProviderSetupDialog').then(module => ({ default: module.VisionProviderSetupDialog })));
 const RemoteTwoFactorPage = lazy(() => import('./pages/RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage })));
 
-const TasksPage = lazy(() => import('./pages/TasksPage').then(module => ({ default: module.TasksPage })));
 const WorkspacePage = lazy(() => import('./pages/aglits/WorkspacePage').then(module => ({ default: module.WorkspacePage })));
 const SkillsPage = lazy(() => import('./pages/skills/SkillsPage').then(module => ({ default: module.SkillsPage })));
 
@@ -254,7 +255,7 @@ export default function App(props: AppProps = {}) {
     if (requested === 'teams' || requested === 'pipelines')
       useSettingsStore.getState().openSettings('account', 'account-' + requested);
   }, []);
-  if (isPrivateNativeRuntimeView()) return <AppShell {...props} remoteScoped={false} />;
+  if (isPrivateNativeRuntimeView()) return <><AppShell {...props} remoteScoped={false} /><RemoteAccountSettings /></>;
   // Hosted entry pages share employee authentication and never bootstrap a local desktop.
   const isHostedBrowser =
     !isElectronDesktopContext() &&
@@ -465,6 +466,7 @@ function AppShell({
   const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   useEffect(() => installEmployeeChatLinkInterceptor(), []);
+  useEffect(() => installAppNavigationInterceptor(), []);
   const locationDockRoute =
     remoteScoped && typeof window !== 'undefined'
       ? matchRemoteRoute(window.location.pathname ?? '')
@@ -520,6 +522,9 @@ function AppShell({
     : (remoteRouteFromLocation?.page ?? currentView);
   const effectiveView = remoteScoped ? effectiveRemoteView : currentView;
   const isTasksSurface = effectiveView === 'tasks';
+  const isChatSurface = ['new-chat', 'home', 'chat'].includes(effectiveView);
+  // Mount both primary shells together; inactive Tasks pauses its task queries.
+  // A navigation click only changes visibility, never loads or mounts its header.
   const isMockChatSurface =
     effectiveView === 'new-chat' || effectiveView === 'chat' || isTasksSurface;
   const showSharedShell = effectiveShowShell && !isMobileEmbeddedRemote && !isMockChatSurface;
@@ -843,6 +848,8 @@ function AppShell({
     }
 
     const syncLocalView = () => {
+      // Notification/back links use the same history path as remote navigation.
+      hydrateRemoteRouteFromLocation();
       const nextView = resolveInitialLocalView(window.location.pathname);
       if (nextView) {
         setCurrentView(resolveActiveView(nextView));
@@ -853,7 +860,7 @@ function AppShell({
     return () => {
       window.removeEventListener('popstate', syncLocalView);
     };
-  }, [remoteScoped, setCurrentView]);
+  }, [hydrateRemoteRouteFromLocation, remoteScoped, setCurrentView]);
 
   useEffect(() => {
     if (!isDesktop || remoteScoped || !window.electronAPI?.onOpenChat) return;
@@ -2196,6 +2203,7 @@ function AppShell({
 
   return (
     <div
+      data-aglit-app-navigation-shell="true"
       className={`aglit-app-shell relative h-screen text-slate-900 dark:text-slate-100 overflow-hidden ${
         isMockChatSurface ? 'aglit-mock-app-background' : 'app-background'
       }`}
@@ -2317,26 +2325,17 @@ function AppShell({
                   className="relative z-10 h-full w-full"
                   style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 >
-                  {isTasksSurface ? (
-                    <div
-                      className={`absolute inset-0 ${
-                        remoteScoped ? '' : 'animate-page-transition'
-                      }`}
-                    >
-                      <TasksPage />
-                    </div>
-                  ) : null}
-                  {(effectiveView === 'new-chat' ||
-                    effectiveView === 'home' ||
-                    effectiveView === 'chat' ||
-                    isMockChatSurface ||
-                    (remoteScoped && hasMountedNewChatOnce)) && (
+                  <div
+                    aria-hidden={!isTasksSurface || undefined}
+                    className={`absolute inset-0 ${isTasksSurface ? '' : 'invisible pointer-events-none'}`}
+                  >
+                    <TasksPage active={isTasksSurface} />
+                  </div>
+                  {(isChatSurface || isTasksSurface || hasMountedNewChatOnce) && (
                     <div
                       data-aglit-persistent-chat-spa-surface="true"
-                      aria-hidden={isTasksSurface || undefined}
-                      className={`absolute inset-0 ${
-                        isTasksSurface ? 'invisible pointer-events-none' : ''
-                      } ${remoteScoped ? '' : 'animate-page-transition'}`}
+                      aria-hidden={!isChatSurface || undefined}
+                      className={`absolute inset-0 ${isChatSurface ? '' : 'invisible pointer-events-none'}`}
                     >
                       {!remoteScoped && !hasMountedNewChatOnce ? (
                         <div className="flex h-full w-full items-center justify-center px-6">
@@ -2349,12 +2348,12 @@ function AppShell({
                   )}
                   {effectiveView === 'aglits' && (
                     <div className="absolute inset-0 animate-page-transition">
-                      <WorkspacePage />
+                      <React.Suspense fallback={<div role="status" aria-label="Loading workspace" className="flex h-full items-center justify-center"><div className="aglit-remote-loading-mark" /></div>}><WorkspacePage /></React.Suspense>
                     </div>
                   )}
                   {effectiveView === 'skills' && (
                     <div className="absolute inset-0 animate-page-transition">
-                      <SkillsPage />
+                      <React.Suspense fallback={<div role="status" aria-label="Loading skills" className="flex h-full items-center justify-center"><div className="aglit-remote-loading-mark" /></div>}><SkillsPage /></React.Suspense>
                     </div>
                   )}
                   {effectiveView === 'local-employee-setup' &&

@@ -50,3 +50,92 @@ matching platform Kotlin host; do not overwrite newer provider/model fixes with
 an old cohort. Native compilation and actual product acceptance are separate
 requirements; local DOM fixtures and bundled helper checks do not establish
 phone readiness.
+
+## Browser action parity
+
+The mobile agent uses Vitre/WebKit or Android System WebView instead of the desktop
+Chrome extension. Both mobile adapters enable navigation, snapshot, click, text
+entry (including selects), and element-presence waiting. `browser_wait_for`
+accepts a CSS selector from an inspected page or known page contract and a bounded
+`timeout_ms` (1–10000, default 10000). Waiting does not establish visibility or
+clickability. It uses the existing task cancellation and native execution lease;
+no reload or WebView remount is needed.
+
+Browser page actions, including evaluation and debugger inspection, request fresh
+pixels through the same owned-window preview path. Tab inventory and capability
+queries do not request page captures. Native capture availability remains platform
+and build dependent; a preview label alone does not prove a captured frame.
+
+Desktop-only gaps remain: native Chrome/extension APIs, native DevTools protocol,
+breakpoints/stepping, general cross-origin frame access, native uploads/download
+management, and unrestricted operating-system interaction. Mobile JavaScript can
+perform page scrolling and DOM operations with its existing page authority; that
+does not make trusted keyboard events or external-app controls available. Call
+`browser_capabilities` on the installed build before relying on debugger support.
+
+
+## CRD on iOS without service workers
+
+An authenticated iPhone Simulator WKWebView reproduced an empty remote-device
+area while the same Google account in Chrome showed eight named online hosts.
+The production JavaScript debugger captured CRD's notification-service
+constructor failing on `navigator.serviceWorker.addEventListener`. WebKit omits
+this API from ordinary iOS WKWebViews without the relevant managed entitlement.
+
+The native document-start compatibility script runs only on
+`https://remotedesktop.google.com` when no native service-worker container exists.
+It provides an inert event target for CRD's unconditional notification listeners.
+Registration and readiness reject with NotSupportedError; there is no worker,
+offline cache, push delivery, notification permission, or invented host status.
+Native service-worker implementations and other origins are untouched.
+
+With the exact script, the authenticated simulator's real directory RPC returned
+eight hosts with names and online status; the actual DOM rendered eight names,
+eight Online labels, and no Offline labels. Selecting Agle reached its Enter PIN
+screen. CRD still reports the explicitly unsupported worker registration as a
+nonfatal console error. This qualifies the device-list compatibility fix in
+WebKit, not full native-app MCP, physical-iPhone, or connected-desktop acceptance.
+
+Real iOS service workers require Apple's managed browser capability (or a
+restricted app-bound-domain configuration). The inspected current Dev ad-hoc
+profile includes neither `com.apple.developer.web-browser` nor
+`com.apple.developer.WebKit.ServiceWorkers`. Adding the managed key to source
+does not confer provisioning approval. App-bound domains restrict navigation and
+script/cookie APIs for other sites, so that is not a general-browser replacement.
+
+See [Apple's browser requirements](https://developer.apple.com/documentation/xcode/preparing-your-app-to-be-the-default-browser)
+and [WebKit app-bound domains](https://webkit.org/blog/10882/app-bound-domains/).
+
+## Photo permissions and browser eligibility
+
+iOS omits the broad read/write photo-library usage description. The
+expo-media-library plugin explicitly sets photosPermission to false so native
+regeneration does not restore it. Native photo import uses PHPickerViewController
+(currently one image per selection), and saving an image requests add-only
+permission through NSPhotoLibraryAddUsageDescription. Existing imported copies
+and selected-file grants remain unchanged. This source change requires a new
+native binary; installed builds retain their existing declarations.
+
+Removing this permission alone does not qualify the app for the browser
+entitlement. iOS now registers HTTP/HTTPS schemes and routes OS-delivered web
+links directly into the selected local computer's browser (or the default local
+computer when none is selected), without model inference or a tool grant.
+The scene delegate retains the initial HTTP/HTTPS URL in memory for the native
+bridge, so React can recover a link delivered before its listener attaches.
+Existing console.aglit.ai / console.aglit.app universal links retain their
+account/chat/invitation handlers. Cold web-link launch does not restore a saved
+remote chat over the requested page. Pending links are scoped to the native
+computer account and do not carry across an account switch.
+
+Ordinary iOS browser navigation now accepts explicit HTTP as well as HTTPS;
+typed addresses still default to HTTPS. Workspace-preview restrictions and
+HTTPS-only Aglit cookie injection are unchanged. Android's existing HTTPS
+admission is unchanged. HTTP pages can be saved in browser history/bookmarks;
+sensitive callback URLs remain excluded.
+
+The launch layout is unchanged. One shared default example is now “Open the
+browser and search the web for me.” This assistant-based entry has not been
+accepted by Apple as satisfying the on-launch browsing requirement. A follow-up
+to case 30000005028854 describes the exact flow and asks for that determination
+and any supported service-worker-only route. Formal compliance certification
+must wait for Apple's answer and rebuilt-app cold/warm URL-opening acceptance.

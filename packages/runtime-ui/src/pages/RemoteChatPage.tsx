@@ -1,3 +1,4 @@
+import { navigateWithinApp } from '../utils/appNavigation';
 import { closeTopDialog } from '../hooks/useEscapeToClose';
 import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
 import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticatedAccount';
@@ -2412,7 +2413,7 @@ function ResolvedRemoteChatPage({
       (window as any).__AGLIT_APP_BASE_URL__ ??
       (window as any).__PUBLIC_CHAT_APP_URL__ ??
       'https://console.aglit.ai';
-    window.location.assign(appBaseUrl);
+    if (!navigateWithinApp(appBaseUrl)) window.location.assign(appBaseUrl);
   }, [trackRemoteEvent]);
 
   // Persist default voice mode when user toggles mode in remote chat
@@ -6582,7 +6583,7 @@ function ResolvedRemoteChatPage({
                   window.history.back();
                   return;
                 }
-                window.location.assign('/');
+                if (!navigateWithinApp('/')) window.location.assign('/');
               }}
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-neutral-950 px-12 py-3 min-w-[160px] text-lg font-semibold text-white shadow-sm transition hover:bg-neutral-800"
             >

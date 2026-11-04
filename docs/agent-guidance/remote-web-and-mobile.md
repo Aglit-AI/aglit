@@ -83,6 +83,37 @@ sequenceDiagram
   end
 ```
 
+## Document continuity during navigation
+
+Chat, Tasks, notification clicks and internal Back/recovery links must use route
+state or `navigateWithinApp` from `runtime-ui/src/utils/appNavigation.ts`.
+The shared AppShell installs a bubble-phase fallback for unhandled primary app
+anchors; component handlers and employee chat/dock routing take precedence.
+Only known same-origin chat/tasks/computer routes and recognized navigation
+parameters are intercepted. Keep OAuth, login, checkout, invitations, downloads,
+external destinations and explicit crash recovery on their existing paths.
+
+Both native shell WebViews additionally enforce
+`retainedMobileWebNavigationDecision`: after the first admitted document,
+top-level same-origin navigations are cancelled and forwarded to the in-document
+router. This catches unhandled anchors, scripted location assignments and reload
+requests. Unknown routes remain blocked rather than refreshing the shell. Keep
+this latch through account/runtime changes; reset it only for a confirmed native
+renderer termination. Initial bootstrap redirects remain admitted. This policy
+belongs to the product shell, not the employee's controlled browser.
+
+Primary Chat/Tasks shells mount together and remain mounted across navigation;
+inactive Tasks pauses task queries. Keep lazy secondary pages inside their own
+Suspense boundary so a chunk load cannot hide AppShell or account navigation.
+Do not introduce route/account keys, source-prop navigation, automatic reloads,
+or a click-time lazy spinner for primary surfaces. Authorization revocation still
+clears stale capabilities and account data; retained presentation grants no access.
+
+For acceptance, exercise Chat → Tasks → Chat repeatedly, first-visit internal
+links, approval notifications and Back in the actual target app. Verify unchanged
+document identity and shell/header geometry, preserved draft/scroll/streams and
+correct employee/account scope. Compilation or an HMR update is not that proof.
+
 ## Remote bootstrap navigation
 
 Bootstrap results belong to the complete device/view/chat target. Clear old errors
@@ -140,6 +171,17 @@ recent-chat menu, Tasks link and Account dialog available without mounting the
 unavailable employee's runtime content. A selector-only navigation bar loses the
 shared layout and recovery controls. Navigation targets remain subject to the
 existing authenticated bootstrap and chat reads.
+
+Signed-out mobile Account navigation reveals the existing native sign-in screen
+over the retained computer surface. Native code owns OAuth, credentials and
+encryption keys. A provider button preserves its selection and starts that provider's native
+OAuth directly; it must not open a second provider picker. Older WebView documents
+can use the app-owned `aglit-mobile://close-chat?provider=google` handoff, handled
+by the HMR-updated native JavaScript without replacing the mounted document. Optional Aglit sign-in must remain available while the local
+computer is opening or has failed. The explicit `aglit-ai://account` app link
+opens that same native screen without resetting the computer or its WebView.
+Failed provider startup must clear the busy state and render an error rather
+than silently discard the failure.
 
 Normal mobile startup presents the WebView document's loading UI directly.
 `MobileAuthenticatedWebViewPage` must not cover it with a native spinner,

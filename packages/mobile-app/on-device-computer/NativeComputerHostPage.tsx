@@ -1,3 +1,4 @@
+import type { MobileBrowserLinkRequest } from './browserLinks';
 import { consumeNativeTaskNotificationTarget, subscribeNativeTaskNotificationTarget } from './taskNotifications';
 import { MobileComputerTermsGate } from './MobileComputerTermsGate';
 import type { LocalComputerRef } from './computerRegistry';
@@ -15,14 +16,26 @@ import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
 /** Native host shell. Chat, history and tool presentation belong to the shared product App. */
-type Props = { active?: boolean; employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
+type Props = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; authorized?: boolean; active?: boolean; employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; onSignIn?(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
 
 export function NativeComputerHostPage(props: Props) {
   const [reviewTerms, setReviewTerms] = useState(false);
   return <MobileComputerTermsGate review={reviewTerms} onContinue={() => setReviewTerms(false)}><ReadyNativeComputerHostPage {...props} active={props.active !== false && !reviewTerms} onReviewTerms={() => setReviewTerms(true)} /></MobileComputerTermsGate>;
 }
 
-function ReadyNativeComputerHostPage({ active = true, editRequest = 0, sourceUrl, onClose, onDiagnostic, computerRef, computers, onNamed, onReviewTerms, employeeTool }: Props & { onReviewTerms(): void }) {
+function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, authorized = true, active = true, editRequest = 0, sourceUrl, onClose, onSignIn, onDiagnostic, computerRef, computers, onNamed, onReviewTerms, employeeTool }: Props & { onReviewTerms(): void }) {
+  const employeeToolRef = useRef(employeeTool);
+  employeeToolRef.current = employeeTool;
+  const employeeToolProxy = useRef<Props['employeeTool']>(undefined);
+  if (employeeTool && !employeeToolProxy.current) employeeToolProxy.current = {
+    get description() { return employeeToolRef.current?.description ?? ''; },
+    execute(input, signal) {
+      const current = employeeToolRef.current;
+      if (!current) throw new Error('Employee account unavailable');
+      return current.execute(input, signal);
+    },
+  };
+  const currentEmployeeTool = employeeTool ? employeeToolProxy.current : undefined;
   const [taskRoute, setTaskRoute] = useState<string | null>(null);
   useEffect(() => {
     setTaskRoute(null);
@@ -31,6 +44,8 @@ function ReadyNativeComputerHostPage({ active = true, editRequest = 0, sourceUrl
     open(); return subscribeNativeTaskNotificationTarget(open);
   }, [computerRef, sourceUrl]);
   const [host, setHost] = useState<Host | null>(null);
+  const [hostComputer, setHostComputer] = useState<LocalComputerRef | undefined>();
+  const runtimeReady = authorized && hostComputer === computerRef;
   const [configured, setConfigured] = useState(false);
   const [desktop, setDesktop] = useState(false);
   const [error, setError] = useState('');
@@ -50,11 +65,28 @@ function ReadyNativeComputerHostPage({ active = true, editRequest = 0, sourceUrl
     return () => subscription.remove();
   }, [active, desktop]);
   const surfaceSize = useRef({ width: 0, height: 0 });
+  const hostLifetime = useRef<{
+    epoch: number;
+    binding?: { attempt: number; authorized: boolean; computerRef?: LocalComputerRef; employeeTool?: Props['employeeTool'] };
+    dispose?: () => void;
+  }>({ epoch: 0 });
   useEffect(() => {
+    const lifetime = hostLifetime.current;
+    const epoch = ++lifetime.epoch;
+    const cleanup = () => queueMicrotask(() => {
+      if (lifetime.epoch !== epoch) return;
+      lifetime.dispose?.(); lifetime.dispose = undefined;
+    });
+    const binding = lifetime.binding;
+    if (lifetime.dispose && binding?.attempt === attempt && binding.authorized === authorized &&
+      binding.computerRef === computerRef && binding.employeeTool === currentEmployeeTool) return cleanup;
+    lifetime.dispose?.(); lifetime.dispose = undefined;
+    lifetime.binding = { attempt, authorized, computerRef, employeeTool: currentEmployeeTool };
+    if (!authorized) return cleanup;
     let cancelled = false, opened: Host | undefined, disposeSetup: (() => void) | undefined;
     setError(''); setStorageNotice(''); setConfigured(false);
     linuxPreviewDiagnostic('host-opening');
-    void openLocalHost(onDiagnostic, computerRef, employeeTool).then(value => {
+    void openLocalHost(onDiagnostic, computerRef, currentEmployeeTool).then(value => {
       opened = value;
       linuxPreviewDiagnostic('host-opened');
       if (cancelled) { value.bridge.invalidate(); return; }
@@ -83,13 +115,16 @@ function ReadyNativeComputerHostPage({ active = true, editRequest = 0, sourceUrl
       Object.assign(value.bridge, { setup: setup.adapter });
       setConfigured(value.computer.state().configured);
       setStorageNotice(value.storageRecoveryNotice ?? '');
+      setHostComputer(computerRef);
       setHost(value);
     }).catch(failure => { linuxPreviewDiagnostic('host-open-failed'); if (!cancelled) setError(failure.message); });
-    return () => { linuxPreviewDiagnostic('host-disposed'); cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
-  }, [attempt, computerRef, employeeTool]);
+    lifetime.dispose = () => { linuxPreviewDiagnostic('host-disposed'); cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
+    return cleanup;
+  }, [attempt, authorized, computerRef, currentEmployeeTool]);
+  useEffect(() => { if (browserLink && active && runtimeReady) setDesktop(true); }, [browserLink, active, runtimeReady]);
   const showDesktop = desktop;
   const back = () => { if (configured) onClose(); else onReviewTerms(); };
-  return <View style={[s.root, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>
+  return <View pointerEvents={host && !runtimeReady ? 'none' : 'auto'} accessibilityElementsHidden={Boolean(host && !runtimeReady)} style={[s.root, host && !runtimeReady && { opacity: 0 }, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>
     {showDesktop && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: '#24485e' }]} />}
     <SafeAreaView style={[s.flex, Platform.OS === 'android' && { paddingTop: StatusBar.currentHeight ?? 0 }]}>
     {active && <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />}
@@ -114,20 +149,21 @@ function ReadyNativeComputerHostPage({ active = true, editRequest = 0, sourceUrl
           const scale = 'coordinateSystem' in input && input.coordinateSystem === 'viewport' ? Math.min(2, 1024 / Math.max(width, height)) : 1;
           return { x: 0, y: 0, width: Math.round(width * scale), height: Math.round(height * scale) };
         }}>
-        <ComputerDesktop computer={host.computer} onSetup={() => { editing.current = true; setDesktop(false); }} onMinimize={() => setDesktop(false)} onConfigured={() => setDesktop(false)}
-          active={active && showDesktop} onWindowSurface={host.setWindowSurface}
+        <ComputerDesktop computer={host.computer} browserLink={active && runtimeReady ? browserLink : undefined} onBrowserLinkHandled={onBrowserLinkHandled} onSetup={() => { editing.current = true; setDesktop(false); }} onMinimize={() => setDesktop(false)} onConfigured={() => setDesktop(false)}
+          active={active && runtimeReady && showDesktop} onWindowSurface={host.setWindowSurface}
           onClose={() => setDesktop(false)} />
         </DesktopInputSurface>
       </View>
       {/* Preserve the chat viewport as well as its document while the desktop is open. */}
       {<View collapsable={false} style={[s.flex, { backgroundColor: '#fff' }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
-        <NativeRuntimeWebView agentSettingsRequest={configured ? editRequest : 0} onClose={back} active={active && !showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
+        <NativeRuntimeWebView authorized={runtimeReady} onSignIn={onSignIn} agentSettingsRequest={configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
       </View>}
     </> : <View style={[s.content, { flex: 1, justifyContent: 'center', alignItems: 'center' }]}>
       {!error && <ActivityIndicator color="#171717" accessibilityLabel="Opening computer" />}
       <Text style={{ color: '#525252', fontSize: 15, lineHeight: 22, textAlign: 'center' }}>{error ? 'Unable to open computer' : 'Opening your computer…'}</Text>
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       {!!error && <Pressable accessibilityRole="button" style={s.button} onPress={() => setAttempt(value => value + 1)}><Text style={s.buttonText}>Retry</Text></Pressable>}
+      {onSignIn && <Pressable accessibilityRole="button" style={s.link} onPress={onSignIn}><Text style={s.linkText}>Sign in to Aglit</Text></Pressable>}
       <Pressable accessibilityRole="button" style={s.link} onPress={back}><Text style={[s.linkText, { color: '#171717' }]}>Back</Text></Pressable>
     </View>}
   </View></SafeAreaView></View>;

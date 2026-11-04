@@ -7,11 +7,11 @@ import AglitVitre
 
 private func mobileWebsite(_ url: URL?, maximumLength: Int? = 2048) -> Bool {
   guard let url else { return false }
-  return url.scheme == "https" && url.host != nil && url.user == nil && url.password == nil && (maximumLength.map { url.absoluteString.count <= $0 } ?? true)
+  return ["https", "http"].contains(url.scheme?.lowercased() ?? "") && url.host != nil && url.user == nil && url.password == nil && (maximumLength.map { url.absoluteString.count <= $0 } ?? true)
 }
 
 // Inline child documents are normal website content. Address-bar/MCP navigation
-// remains HTTPS-only, and workspace previews use their own stricter policy.
+// admits HTTP/HTTPS, and workspace previews use their own stricter policy.
 private func mobileSubframeDocument(_ url: URL?, isMainFrame: Bool?) -> Bool {
   guard isMainFrame == false, let url else { return false }
   switch url.scheme?.lowercased() {
@@ -20,6 +20,34 @@ private func mobileSubframeDocument(_ url: URL?, isMainFrame: Bool?) -> Bool {
   default: return false
   }
 }
+
+// WebKit omits service workers without a managed browser entitlement.
+// CRD's notification service assumes its event container exists and otherwise
+// aborts the device-list dependency graph. This site-only fallback exposes
+// unavailable registration explicitly; it never supplies a worker or grants
+// notification permission. Other origins and native implementations stay intact.
+private let mobileBrowserCompatibilityScript = #"""
+;(() => {
+  if (location.origin !== 'https://remotedesktop.google.com' || navigator.serviceWorker) return;
+  // CRD instantiates its notification listener even when notifications and
+  // workers are unavailable. Keep that optional listener from aborting startup.
+  // This provides no worker, registration, offline cache or notification grant.
+  const unavailable = () => new DOMException('Service workers are unavailable in this embedded browser.', 'NotSupportedError');
+  const container = new EventTarget();
+  Object.defineProperties(container, {
+    controller: { value: null },
+    ready: { get: () => Promise.reject(unavailable()) },
+    register: { value: () => Promise.reject(unavailable()) },
+    getRegistration: { value: () => Promise.resolve(undefined) },
+    getRegistrations: { value: () => Promise.resolve([]) },
+    startMessages: { value: () => {} },
+    oncontrollerchange: { value: null, writable: true },
+    onmessage: { value: null, writable: true },
+    onmessageerror: { value: null, writable: true }
+  });
+  Object.defineProperty(navigator, 'serviceWorker', { value: container });
+})();
+"""#
 
 // Page observations are untrusted, just like the DOM snapshot. Never persist
 // headers, raw bodies, query strings, fragments, console text or credential values.
@@ -408,7 +436,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
 
   private func admittedWebsite(_ url: URL?, pageNavigation: Bool = false) -> Bool {
     // Google embeds signed widget URLs longer than the address/tool input limit.
-    // Page-created HTTPS navigation retains the same origin-shape restrictions.
+    // Page-created HTTP/HTTPS navigation retains the same origin-shape restrictions.
     mobileWebsite(url, maximumLength: pageNavigation ? nil : 2048) || (boundScope?.admitsLoopback(url) ?? false)
   }
   override init(frame: CGRect) {
@@ -463,6 +491,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
     configuration.websiteDataStore = dataStore
     configuration.allowsInlineMediaPlayback = true
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+    configuration.userContentController.addUserScript(WKUserScript(source: mobileBrowserCompatibilityScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     configuration.userContentController.addUserScript(WKUserScript(source: mobileBrowserNetworkScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     if let telemetry = CRDDevTelemetry(snapshot: { [weak self] reply in
       guard let self else { reply(nil); return }
@@ -522,7 +551,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
     } else { decisionHandler(.allow) }
   }
   // WebKit does not open target=_blank links without a UI delegate. Keep
-  // user-opened HTTPS destinations in this controlled browser and its profile.
+  // user-opened HTTP/HTTPS destinations in this controlled browser and its profile.
   // Workspace previews retain their strict no-external-navigation policy.
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -571,7 +600,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
   }
   func navigateWebsite(_ address: String) throws {
     guard let web, Self.tab(tabId) === self, let url = URL(string: address), admittedWebsite(url, pageNavigation: true) else {
-      throw NSError(domain: "MobileVitre", code: 1, userInfo: [NSLocalizedDescriptionKey: "Enter a secure website address"])
+      throw NSError(domain: "MobileVitre", code: 1, userInfo: [NSLocalizedDescriptionKey: "Enter an HTTP or HTTPS website address"])
     }
     finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
     localWebsite = false; failedURL = nil; lastError = ""
@@ -808,6 +837,11 @@ final class MobileVitreViewManager: RCTViewManager {
 @objc(MobileVitreModule)
 final class MobileVitreModule: RCTEventEmitter {
   static weak var current: MobileVitreModule?
+  static var initialBrowserURL: String?
+  @objc(getInitialBrowserURL:rejecter:)
+  func getInitialBrowserURL(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async { resolve(Self.initialBrowserURL) }
+  }
   @objc(networkDiagnosticsForTab:resolver:rejecter:)
   func networkDiagnosticsForTab(_ tabId: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {

@@ -1,3 +1,4 @@
+import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
 /* eslint-disable max-lines */
 import React from 'react';
@@ -2184,7 +2185,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
   );
 });
 
-export const TasksPage = React.memo(function TasksPage() {
+export const TasksPage = React.memo(function TasksPage({ active = true }: { active?: boolean }) {
   const tasksView = useTasksSurfaceStore(state => state.view);
   const organizeByProjects = useTasksSurfaceStore(state => state.organizeByProjects);
   const setOrganizeByProjects = useTasksSurfaceStore(state => state.setOrganizeByProjects);
@@ -2493,6 +2494,7 @@ export const TasksPage = React.memo(function TasksPage() {
     const updateView = () => {
       hydrateTasksViewFromLocation();
     };
+    updateView();
     window.addEventListener('popstate', updateView);
     window.addEventListener('aglit:remote-route-change', updateView as EventListener);
     return () => {
@@ -2608,7 +2610,7 @@ export const TasksPage = React.memo(function TasksPage() {
     [selectedWorkspace]
   );
   const remoteScopedAgentReady = !isRemoteScopedPage || Boolean(taskDeviceId && taskAgentId);
-  const shouldLoadTasks = remoteScopedAgentReady && employeeDirectory.tasksReady;
+  const shouldLoadTasks = active && remoteScopedAgentReady && employeeDirectory.tasksReady;
   const taskEmployeeScopes = React.useMemo(
     () =>
       isRemoteScopedPage
@@ -3502,7 +3504,7 @@ export const TasksPage = React.memo(function TasksPage() {
   return (
     <div className="aglit-new-chat-surface aglit-tasks-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-      <div className="relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-3 pb-3 pt-3 sm:px-7 sm:pb-7 sm:pt-4">
+      <div className="aglit-new-chat-main-shell aglit-new-chat-main-shell-padded relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-2 pt-2 sm:px-7 sm:pt-4">
         <RemoteWorkspaceHeader
           selector={headerSelector}
           recentChatDeviceId={headerSelectorSelectedDeviceId}

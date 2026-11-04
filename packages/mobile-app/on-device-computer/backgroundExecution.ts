@@ -61,7 +61,12 @@ function requestComputerWorkNotifications(): Promise<void> {
       buttonPositive: 'Continue',
       buttonNegative: 'Not now',
     });
-  })().catch(() => { /* Native admission checks the actual permission again. */ });
+  })().catch(() => { /* Native admission checks the actual permission again. */ })
+    .finally(() => {
+      // Coalesce only an in-flight system dialog. A later explicit task must
+      // recheck permission after denial or a change in Android settings.
+      notificationPermissionRequest = undefined;
+    });
   return notificationPermissionRequest;
 }
 if (Platform.OS === 'android') {
@@ -91,7 +96,7 @@ export class MobileComputerInterruptedError extends Error {
 }
 
 const returnToApp = () => new MobileComputerInterruptedError(
-  'Computer work was interrupted because background execution is unavailable. Return to Aglit and start the task again. Saved files and messages are preserved.'
+  'Computer work was interrupted because background execution is unavailable. Return to Aglit, review the last tool result and ask to continue. Saved files and messages are preserved; submitted actions are not automatically repeated.'
 );
 
 /** One ephemeral native lease for explicit work, never a scheduler or replay queue. */
@@ -151,7 +156,9 @@ export async function withMobileComputerExecution<T>(
           if (event?.id !== id || typeof event.reason !== 'string') return;
           stop(new MobileComputerInterruptedError(event.reason === 'notification-stop'
             ? 'Computer work was stopped from its notification. Saved files and messages are preserved.'
-            : 'The system ended background computer execution. Return to Aglit and start the task again. Saved files and messages are preserved.'));
+            : event.reason === 'protected_data_unavailable'
+              ? 'Computer work stopped because the locked phone made protected data unavailable. Unlock your phone, return to Aglit, review the last tool result and ask to continue. Saved files and messages are preserved; submitted actions are not automatically repeated.'
+              : 'The system ended background computer execution. Return to Aglit, review the last tool result and ask to continue. Saved files and messages are preserved; submitted actions are not automatically repeated.'));
         });
         const queryIOSState = async () => {
           let timer: ReturnType<typeof setTimeout> | undefined;

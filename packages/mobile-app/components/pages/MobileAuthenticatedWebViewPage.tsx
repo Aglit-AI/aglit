@@ -23,7 +23,7 @@ import {
 
 import { useMobileSubscriptionPlans } from '../MobileSubscriptionGate';
 import { TRUSTED_MOBILE_WEB_ORIGIN } from '../../config/mobileWebViewSecurity';
-import { externalMobileWebUrl, guardMobileWebViewScript, isTrustedMobileWebUrl, mobileWebNavigationDecision } from '../../utils/mobileWebViewSecurity';
+import { buildRetainedMobileRouteScript, retainedMobileWebNavigationDecision, externalMobileWebUrl, guardMobileWebViewScript, isTrustedMobileWebUrl } from '../../utils/mobileWebViewSecurity';
 
 type WebViewSource = WebViewProps['source'];
 type WebViewErrorEvent = Parameters<NonNullable<WebViewProps['onError']>>[0];
@@ -82,10 +82,11 @@ export function MobileAuthenticatedWebViewPage({
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
   // A roster/loading transition may hide the shell without discarding its document.
-  // The enclosing account scope owns revocation and remounting on account changes.
+  // The native bridge revokes account scope without replacing the document.
+  const retainedDocumentReady = useRef(false);
   const retainedSource = useRef(source);
-  if (source && 'uri' in source && isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) retainedSource.current = source;
-  const documentSource = source ?? retainedSource.current;
+  if (!retainedSource.current && source && 'uri' in source && isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) retainedSource.current = source;
+  const documentSource = retainedSource.current;
   const openLegalDocument = useMobileLegalDocuments();
   const openSubscriptionPlans = useMobileSubscriptionPlans();
   const documentUrlRef = useRef<string | undefined>(
@@ -127,12 +128,14 @@ export function MobileAuthenticatedWebViewPage({
         webViewRef.current.injectJavaScript(script);
       },
       recover: () => {
+        retainedDocumentReady.current = false;
         setWebViewFailed(false);
         setLoadTimedOut(false);
         // Resume the current route; only Android needs a new native instance
         // after renderer death. Ordinary retries keep the existing WebView.
         recoveryInputs.current.onRetry();
         if (Platform.OS === 'android') setProcessGeneration(value => value + 1);
+        else webViewRef.current?.reload();
       },
       exhausted: () => {
         setWebViewFailed(true);
@@ -285,6 +288,7 @@ export function MobileAuthenticatedWebViewPage({
         if (message.type === 'webViewDocumentState' &&
             (message.hasEmployeeSelector === true || message.hasAuthChallenge === true)) {
           // Only reveal the shell; the shared handler still gates chat/voice readiness.
+          if (message.hasEmployeeSelector === true) retainedDocumentReady.current = true;
           setShellVisible(true);
           setWebViewFailed(false);
           setLoadTimedOut(false);
@@ -452,7 +456,11 @@ export function MobileAuthenticatedWebViewPage({
         setSupportMultipleWindows
         onShouldStartLoadWithRequest={request => {
           if (request.isTopFrame !== false && request.navigationType === 'click' && openLegalDocument(request.url)) return false;
-          const decision = mobileWebNavigationDecision(request, TRUSTED_MOBILE_WEB_ORIGIN);
+          const decision = retainedMobileWebNavigationDecision(request, TRUSTED_MOBILE_WEB_ORIGIN, retainedDocumentReady.current);
+          if (decision === 'route') {
+            webViewRef.current?.injectJavaScript(buildRetainedMobileRouteScript(request.url));
+            return false;
+          }
           if (decision === 'external') {
             const url = externalMobileWebUrl(request.url);
             if (url) void Linking.openURL(url).catch(() => {});

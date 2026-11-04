@@ -594,17 +594,28 @@ async function transferCustomerGuestApp(appArchive:CustomerGuestArtifact,identit
   try {
     const archive = await stageCustomerGuestArtifact(appArchive, directory, 'app.zip');
     const incomingName=appArchive.cliBootstrap?'incoming-cli-'+appArchive.sha256+'.zip':'incoming.zip';
-    const cachedCheck='import os,sys,stat,hashlib; p=sys.argv[1]; exists=os.path.lexists(p); s=os.lstat(p) if exists else None; assert not exists or (stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==os.getuid() and not(s.st_mode&63) and s.st_size==int(sys.argv[2]) and hashlib.sha256(open(p,"rb").read()).hexdigest()==sys.argv[3]); print("present" if exists else "absent")';
-    const prepared=await runCustomerGuestCommand('ssh', [...sshArgs, destination,
+    const cachedCheck='import os,sys,stat,hashlib; p=sys.argv[1]; exists=os.path.lexists(p); s=os.lstat(p) if exists else None; assert not exists or (stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==os.getuid() and not(s.st_mode&63) and s.st_size==int(sys.argv[2]) and hashlib.sha256(open(p,"rb").read()).hexdigest()==sys.argv[3]); sys.exit(0 if exists else 3)';
+    await runCustomerGuestCommand('ssh', [...sshArgs, destination,
       'set -eu; umask 077; root="$HOME/Library/Application Support/Aglit Customer Guest"; test ! -L "$root"; mkdir -p "$root"; test "$(stat -f %u "$root")" = "$(id -u)"; chmod 700 "$root"; '+
       (appArchive.cliBootstrap?'':'test ! -e "$root/incoming.zip"; test ! -L "$root/incoming.zip"; ')+
       '/usr/bin/python3 -c '+shellQuote('import os,sys; s=os.statvfs(sys.argv[1]); sys.exit(0 if s.f_bavail*s.f_frsize >= int(sys.argv[2]) else 73)')+' "$root" '+shellQuote(String(identity.archiveBytes+identity.expandedBytes+256*1024**2))],
       assertLive, signal, 120000, 'prepare-install');
-    const present=appArchive.cliBootstrap?await runCustomerGuestCommand('ssh',[...sshArgs,destination,'/usr/bin/python3 -I -c '+shellQuote(cachedCheck)+' "$HOME/Library/Application Support/Aglit Customer Guest/'+incomingName+'" '+shellQuote(String(identity.archiveBytes))+' '+shellQuote(appArchive.sha256)],assertLive,signal,120000,'prepare-install'):prepared;
+    let present=false;
+    if(appArchive.cliBootstrap){
+      try{
+        await runCustomerGuestCommand('ssh',[...sshArgs,destination,'/usr/bin/python3 -I -c '+shellQuote(cachedCheck)+' "$HOME/Library/Application Support/Aglit Customer Guest/'+incomingName+'" '+shellQuote(String(identity.archiveBytes))+' '+shellQuote(appArchive.sha256)],assertLive,signal,120000,'prepare-install');
+        present=true;
+      }catch(error){
+        // Only an absent cache entry permits transfer. Invalid existing bytes,
+        // transport errors and revocation must retain their original failure.
+        if(signal.aborted||(error as {guestCommandFailure?:{status:number}}).guestCommandFailure?.status!==3)throw error;
+        await assertLive();
+      }
+    }
     // Stream the archive via SSH to a fixed path; no remote scp path interpretation.
     await assertLive();
     if (signal.aborted) throw new Error('Customer guest activation revoked');
-    if(!appArchive.cliBootstrap||present.trim()!=='present')await new Promise<void>((resolve, reject) => {
+    if(!present)await new Promise<void>((resolve, reject) => {
       const partial=appArchive.cliBootstrap?incomingName+'.partial-'+randomUUID():incomingName;
       const finish=appArchive.cliBootstrap?'; /usr/bin/python3 -I -c '+shellQuote('import os,sys,stat,hashlib; p,d=sys.argv[1:3]; s=os.lstat(p); assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==os.getuid() and not(s.st_mode&63) and s.st_size==int(sys.argv[3]) and hashlib.sha256(open(p,"rb").read()).hexdigest()==sys.argv[4]; os.link(p,d); os.unlink(p)')+' "$HOME/Library/Application Support/Aglit Customer Guest/'+partial+'" "$HOME/Library/Application Support/Aglit Customer Guest/'+incomingName+'" '+shellQuote(String(identity.archiveBytes))+' '+shellQuote(appArchive.sha256):'';
       const child = spawn('ssh', [...sshArgs, destination,

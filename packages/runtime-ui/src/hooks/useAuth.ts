@@ -1,3 +1,4 @@
+import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import { customerHostBridge } from '../api/customer-host-transport';
 import { setRemoteUserEmail } from '../config/api';
 import { useCallback, useEffect } from 'react';
@@ -306,6 +307,19 @@ export function useAuth(): UseAuthResult {
     async (path: string, failureMessage: string) => {
       try {
         setIsSigningIn(true);
+
+        const nativeAccount = mobileNativeRuntimeBridge();
+        if (nativeAccount) {
+          const provider = path === '/oauth/google/auth-url' ? 'google'
+            : path === '/oauth/apple/auth-url' ? 'apple'
+              : path === '/oauth/facebook/auth-url' ? 'facebook'
+                : path === '/oauth/x/auth-url' ? 'x' : null;
+          if (!provider) throw new Error('Unsupported mobile sign-in provider');
+          if (nativeAccount.signInWithProvider) await nativeAccount.signInWithProvider(provider);
+          else window.location.assign('aglit-mobile://close-chat?provider=' + provider);
+          setIsSigningIn(false);
+          return;
+        }
 
         if (isBrowserHostedAppContext() || customerHostBridge()) {
           const delegatedProvider =

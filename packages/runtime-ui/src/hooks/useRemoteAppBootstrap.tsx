@@ -1,3 +1,5 @@
+import { useWebChatDockStore } from '../stores/webChatDockStore';
+import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { desktopOAuthCallbackTarget } from '@aglit-ai/host-setup-shared/desktop-oauth-callback';
 import { isRemoteClientUpdateRequired, REMOTE_CLIENT_UPDATE_REQUIRED } from '../utils/remoteClientCompatibility';
 /* eslint-disable max-lines */
@@ -2683,6 +2685,35 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     isMobileEmbed,
     isConcreteChatSessionWithoutWorkspace,
   ]);
+
+  useEffect(() => {
+    if (!isMobileEmbed) return;
+    const revokeAccount = () => {
+      latestAuthCheckIdRef.current++;
+      authCheckInFlightScopeRef.current = null;
+      lastAuthenticatedScopeRef.current = null;
+      clearStaleRemoteWorkspaceSessionState({ clearPublicAuth: true });
+      useSessionHistoryStore.setState({ summaries: [] });
+      useWebChatDockStore.getState().setAccountScope(null);
+      useRemoteScopeStore.getState().clearContext();
+      useRemoteScopeStore.getState().bumpCacheEpoch();
+      clearRemoteResolvedContext();
+      invalidateRemoteUserDeviceListCache();
+      setIsAuthenticated(false);
+      setRemoteRuntimeAuthReady(false);
+      setAuthenticatedAccountLabel(null);
+      setAuthenticatedAccountSecondaryLabel(null);
+      setRemoteHeaderDevices([]);
+      setIsInitializing(true);
+    };
+    const admitAccount = () => { void runAuthCheck(); };
+    window.addEventListener('aglitMobileAccountChanged', revokeAccount);
+    window.addEventListener('aglitMobileAccountReady', admitAccount);
+    return () => {
+      window.removeEventListener('aglitMobileAccountChanged', revokeAccount);
+      window.removeEventListener('aglitMobileAccountReady', admitAccount);
+    };
+  }, [isMobileEmbed, runAuthCheck, clearRemoteResolvedContext]);
 
   const runAuthCheckRef = useRef(runAuthCheck);
   runAuthCheckRef.current = runAuthCheck;

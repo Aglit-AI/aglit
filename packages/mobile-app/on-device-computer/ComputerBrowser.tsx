@@ -1,3 +1,4 @@
+import type { MobileBrowserLinkRequest } from './browserLinks';
 import { browserDebuggerScript } from './browserDebugging';
 import { requireMobileNativeComponent } from '../components/common/mobileNativeComponent';
 import { isAuthorizedMobileToolInput } from './toolTrust';
@@ -22,7 +23,7 @@ export function computerBrowserUrl(raw: string, loopbackOrigin?: string): string
   if (loopbackOrigin && url.protocol === 'http:' && url.hostname === 'localhost') url.hostname = '127.0.0.1';
   if (url.protocol === 'aglit-workspace:' && url.host === 'preview' && !url.username && !url.password && !url.search && !url.hash && url.href.length <= 2048) return url.href;
   if (loopbackOrigin && url.protocol === 'http:' && !url.username && !url.password && url.href.length <= 2048 && url.origin === loopbackOrigin) return url.href;
-  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Enter an HTTPS website address');
+  if ((url.protocol !== 'https:' && !(Platform.OS === 'ios' && url.protocol === 'http:')) || !url.hostname || url.username || url.password) throw new Error(Platform.OS === 'ios' ? 'Enter an HTTP or HTTPS website address' : 'Enter an HTTPS website address');
   return url.href;
 }
 
@@ -52,7 +53,7 @@ const NativeBrowser = native ? requireMobileNativeComponent<ViewProps & {
 
 const NativeBrowserScope = native ? requireMobileNativeComponent<ViewProps & { profileId: string; linuxHandle?: string; aglitOrigin?: string; aglitCookies?: string }>(Platform.OS === 'android' ? 'MobileBrowserScope' : 'MobileVitreBrowserScope') : null;
 
-type BrowserProps = { computer: OnDeviceComputer; active: boolean; onActivate: () => void };
+type BrowserProps = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; computer: OnDeviceComputer; active: boolean; onActivate: () => void };
 export function ComputerBrowser(props: BrowserProps) {
   const account = useContext(BrowserAccount);
   const key = account?.account ?? 'device-local';
@@ -72,7 +73,7 @@ export function ComputerBrowser(props: BrowserProps) {
   return <ReadyComputerBrowser key={opened.profile.profileId} {...props} profile={opened.profile} saved={opened.saved} />;
 }
 
-function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: BrowserProps & { profile: BrowserPersistence; saved: BrowserSnapshot | null }) {
+function ReadyComputerBrowser({ browserLink, onBrowserLinkHandled, computer, active, onActivate, profile, saved }: BrowserProps & { profile: BrowserPersistence; saved: BrowserSnapshot | null }) {
   const account = useContext(BrowserAccount);
   const [state, setState] = useState<BrowserState>(() => {
     if (saved) return { tabs: saved.tabs.map(item => ({ ...newTab(item.url), id: item.id, title: item.title, restoreURL: item.url })), activeId: saved.activeId };
@@ -241,9 +242,17 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
       const catalog = await rpc(tabId, 'tools/list', {}, signal);
       const enabled = new Set((catalog.tools ?? []).map((tool: { name: string }) => tool.name));
       return { text: JSON.stringify({ tab_id: tabId, engine: Platform.OS === 'ios' ? 'WebKit' : 'Android System WebView',
-        native_tools: [...enabled], privileged_debugger: enabled.has('evaluate'),
+        native_tools: [...enabled], wait_for: enabled.has('wait_for'), privileged_debugger: enabled.has('evaluate'),
+        execution: {
+          foreground_start_required: true,
+          can_continue_in_background_now: canContinueMobileBrowserWork(signal),
+          ios_continued_grant_api: Platform.OS === 'ios' ? typeof NativeModules.MobileComputerExecutionModule?.getState === 'function' && typeof native?.exchangeForTabWithLease === 'function' : undefined,
+          fresh_approval_requires_foreground: true,
+          protected_data_loss_interrupts: Platform.OS === 'ios' ? true : undefined,
+          os_may_end_execution: true,
+        },
         available_debug_actions: enabled.has('evaluate') ? ['browser_evaluate', 'browser_debug_console', 'browser_debug_network', 'browser_debug_frames', 'browser_debug_scripts', 'browser_script_source'] : [],
-        javascript: enabled.has('evaluate') ? 'Page expressions and Promises; effects may outlive cancellation' : 'Unavailable in this native build',
+        javascript: enabled.has('evaluate') ? 'One JavaScript expression; use an IIFE for statements. Page timers/Promises can stall in background. Effects may outlive cancellation; never automatically replay an unknown outcome' : 'Unavailable in this native build',
         console: 'Bounded page console/errors from first debugger call; objects summarized, earlier events unavailable',
         network: 'Page fetch/XHR metadata after first debugger call plus resource timing; no bodies/headers/workers/WebSockets',
         scripts: 'DOM scripts; inline text or re-fetched same-origin source, not executed bytecode',
@@ -255,9 +264,18 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
         action.action === 'browser_debug_console' || action.action === 'browser_debug_network' ||
         action.action === 'browser_debug_frames' || action.action === 'browser_debug_scripts') {
       const script = browserDebuggerScript(action);
-      const result = await rpc(tabId, 'tools/call', { name: 'evaluate', arguments: { session: 'browser', script } }, signal, action, script);
+      let result;
+      try {
+        result = await rpc(tabId, 'tools/call', { name: 'evaluate', arguments: { session: 'browser', script } }, signal, action, script);
+        if (result.isError) throw new Error((result.content ?? []).filter((item: { type: string }) => item.type === 'text').map((item: { text: string }) => item.text).join('\n'));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Browser evaluation failed';
+        if (/timed?\s*out|timeout|did not settle|deadline|cancel|interrupt|expir|stopped/i.test(message)) {
+          throw new Error(`${message.replace(/[.!?]\s*$/, '')}. Browser evaluation outcome is unknown: submitted JavaScript may have changed the page or may finish later. Inspect the current page before deciding what to do. Do not automatically repeat the evaluation.`);
+        }
+        throw error;
+      }
       const text = (result.content ?? []).filter((item: { type: string }) => item.type === 'text').map((item: { text: string }) => item.text).join('\n');
-      if (result.isError) throw new Error(text);
       if (text.length > 100000) throw new Error('Debugger output exceeded the response limit; request a smaller page.');
       return { text: `Tab ${tabId} — untrusted privileged debugger result\n${text}` };
     }
@@ -267,12 +285,13 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
       else await native!.backForTab(tabId);
       return { text: `Requested back navigation in tab ${tabId}. Inspect after it loads.` };
     }
-    const names = { browser_navigate: 'navigate', browser_tab_open: 'navigate', browser_inspect: 'snapshot', browser_click: 'click', browser_type: 'type' } as const;
+    const names = { browser_navigate: 'navigate', browser_tab_open: 'navigate', browser_inspect: 'snapshot', browser_click: 'click', browser_type: 'type', browser_wait_for: 'wait_for' } as const;
     const args: Record<string, unknown> = { session: 'browser' };
     if (action.action === 'browser_navigate' || action.action === 'browser_tab_open') args.url = computerBrowserUrl(action.url!, computer.browserHome);
     if (action.action === 'browser_click' || action.action === 'browser_type') args.ref = action.ref;
     if (action.action === 'browser_type') args.text = action.text;
     if (action.action === 'browser_inspect') args.max_nodes = 150;
+    if (action.action === 'browser_wait_for') { args.css = action.css; args.timeout_ms = action.timeout_ms ?? 10000; }
     const result = await rpc(tabId, 'tools/call', { name: names[action.action], arguments: args }, signal, action.action === 'browser_click' || action.action === 'browser_type' ? action : undefined);
     const text = (result.content ?? []).filter((item: { type: string }) => item.type === 'text').map((item: { text: string }) => item.text).join('\n');
     if (result.isError) throw new Error(text);
@@ -346,6 +365,15 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
     uiAction({ action: 'browser_navigate', url: item.restoreURL, tab_id: item.id });
   }, [active, state, computer]);
   const open = (url: string) => { Keyboard.dismiss(); uiAction({ action: 'browser_navigate', url, tab_id: tab.id }); };
+  const handledBrowserLink = useRef<number | null>(null);
+  useEffect(() => {
+    if (!browserLink || handledBrowserLink.current === browserLink.id) return;
+    handledBrowserLink.current = browserLink.id;
+    // OS-delivered links are direct user navigation, never model/tool admission.
+    void execute({ action: 'browser_tab_open', url: browserLink.url })
+      .catch(failure => { if (mounted.current) Alert.alert('Couldn’t open website', failure.message); })
+      .finally(() => onBrowserLinkHandled?.(browserLink.id));
+  }, [browserLink]);
   const navigate = () => {
     try { open(browserAddressURL(tab.address, value => computerBrowserUrl(value, computer.browserHome))); }
     catch (failure) { edit(tab.id, { error: (failure as Error).message }); }

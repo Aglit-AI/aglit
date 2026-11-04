@@ -80,15 +80,21 @@ class AppiumIphoneBackend {
   }
 
   async readWindowSize(session, timeoutMs) {
-    const result = await this.client.callTool('appium_get_window_size', {
-      sessionId: session.sessionId,
-    }, timeoutMs);
-    const error = resultError(result);
-    if (error) throw new Error(error);
-    const text = contentText(result);
-    const width = Number(text.match(/\bWidth:\s*([0-9]+(?:\.[0-9]+)?)/i)?.[1]);
-    const height = Number(text.match(/\bHeight:\s*([0-9]+(?:\.[0-9]+)?)/i)?.[1]);
-    if (!(width > 0 && height > 0)) throw new Error('Appium session did not return device dimensions');
+    // Device coordinates must not depend on Appium's current web context.
+    // A stalled WebKit inspector can time out getWindowRect while the retained
+    // native WDA session still serves screenshots and input normally.
+    const response = await this.fetch(
+      `http://127.0.0.1:${session.port}/session/${encodeURIComponent(session.wdaSessionId)}/window/rect`,
+      { signal: AbortSignal.timeout(timeoutMs) }
+    );
+    const result = await response.json();
+    if (!response.ok || result?.value?.error || result?.sessionId !== session.wdaSessionId) {
+      throw new Error('Owned native iPhone window dimensions are unavailable');
+    }
+    const { width, height } = result.value || {};
+    if (!Number.isFinite(width) || !Number.isFinite(height) || !(width > 0 && height > 0)) {
+      throw new Error('Native iPhone session did not return device dimensions');
+    }
     return { width, height };
   }
 

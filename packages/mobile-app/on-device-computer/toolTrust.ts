@@ -8,7 +8,7 @@ export { validateToolRiskScore as mobileToolRiskScore, isToolExecutionAuthorized
 
 export function mobileToolApprovalPolicy(action: string, riskScore?: number, autopilot = false): 'auto_execute' | 'approval_required' {
   const score = validateToolRiskScore(riskScore);
-  const routine = ['files_list', 'files_read', 'files_write', 'files_edit', 'files_pick', 'photos_pick', 'photos_save', 'browser_inspect', 'browser_tabs_list', 'browser_capabilities', 'browser_debug_console', 'browser_debug_network', 'browser_debug_frames', 'browser_debug_scripts', 'browser_script_source', 'browser_navigate', 'browser_tab_open', 'browser_tab_select', 'browser_back', 'window_control'].includes(action);
+  const routine = ['files_list', 'files_read', 'files_write', 'files_edit', 'files_pick', 'photos_pick', 'photos_save', 'browser_inspect', 'browser_wait_for', 'browser_tabs_list', 'browser_capabilities', 'browser_debug_console', 'browser_debug_network', 'browser_debug_frames', 'browser_debug_scripts', 'browser_script_source', 'browser_navigate', 'browser_tab_open', 'browser_tab_select', 'browser_back', 'window_control'].includes(action);
   const scoredInteraction = score !== undefined && ['browser_click', 'browser_type', 'browser_evaluate', 'terminal_execute'].includes(action);
   if (autopilot && (routine || scoredInteraction)) return 'auto_execute';
   return consumerToolRequiresApproval({

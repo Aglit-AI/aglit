@@ -34,6 +34,8 @@
           {
             "CFBundleURLSchemes": [
               "aglit-ai",
+              "http",
+              "https",
               "com.googleusercontent.apps.457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3",
               "com.googleusercontent.apps.457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92"
             ]
@@ -57,7 +59,6 @@
         "NSMicrophoneUsageDescription": "Aglit AI needs microphone access for voice input and recording features in your agents.",
         "NSCameraUsageDescription": "Aglit AI needs camera access for photo and video capture features in your agents.",
         "NSPhotoLibraryAddUsageDescription": "Aglit AI saves images to Photos when you ask.",
-        "NSPhotoLibraryUsageDescription": "Aglit AI accesses photos you select to use in your computer tasks.",
         "NSLocalNetworkUsageDescription": "Aglit AI connects to the local development server on your network for physical-device testing and Fast Refresh.",
         "ITSAppUsesNonExemptEncryption": false,
         "NSSupportsLiveActivities": true,
@@ -166,7 +167,12 @@
     },
     "plugins": [
       "expo-font",
-      "expo-media-library",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": false
+        }
+      ],
       [
         "expo-audio",
         {

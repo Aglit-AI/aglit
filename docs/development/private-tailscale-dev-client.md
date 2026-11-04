@@ -44,6 +44,14 @@ private-web,metro}`. Their logs and generated native outputs live under the
 owning Pipeline directory. Restart only the relevant owned agent after a helper
 change. Ordinary source changes use Vite HMR or Metro Fast Refresh.
 
+A prepared Metro working directory can still serve live source through symlinks.
+Check the real path of the entry, App and changed module before diagnosing a
+source mismatch. A running packager status does not prove updates compile: inspect
+the current bundle response and HMR update stream. Keep source mappings for shared
+crypto exports in Metro. Do not add `@refresh reset` to the computer registry hook
+or dispose an unchanged native binding when Fast Refresh reapplies its effects.
+
+
 The console renderer's HTML adapter (`serve-private-dev-renderer.cjs`, port
 58885) defaults to the existing Desktop Vite server on 58884. The Worker still
 owns authenticated document injection and API routing; source modules and the
@@ -59,6 +67,18 @@ HMR. An unavailable Vite server returns a source-recovery response instead of
 silently presenting stale bundled UI. `AGLIT_PRIVATE_RENDERER_MODE=bundled` is an
 explicit adapter mode for separate bundle acceptance; it requires an available
 bundle and does not start its builder. Native mobile Metro fallback is separate.
+
+For an explicitly authorized simulator on another laptop, keep Metro's native
+bundle on that laptop while using the existing private development endpoints:
+`EXPO_PUBLIC_API_BASE_URL_IOS=https://console.aglit.app/api`,
+`EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_IOS=https://console.aglit.app`, and
+`EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL=https://console.aglit.app`. Verify the actual
+runtime URLs and the served shared source. A missing localhost listener or the
+website's setup fallback is an incomplete simulator setup. Native account deep
+links and direct handler invocation do not verify the user-icon navigation:
+capture the preceding shared screen and use real taps through Account and Google.
+Provider setup, Google-page startup, completed account login and authenticated
+Anywhere Access are separate checks.
 
 ## Native scene lifecycle
 

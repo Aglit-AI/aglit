@@ -1,3 +1,4 @@
+import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from './on-device-computer/browserLinks';
 import { createMobileEmployeeTool } from './on-device-computer/employeeTool';
 import { BrowserAccount } from './on-device-computer/browserAccount';
 import { useMobileComputers } from './on-device-computer/useMobileComputers';
@@ -496,6 +497,23 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const pendingInvitation = usePendingTeamInvitation();
   const openInvitationConversationRef = useRef<((target: ScopedMobileChatTarget) => Promise<void>) | null>(null);
   const [isPublicLoginRequired, setIsPublicLoginRequired] = useState(false);
+  const [nativeAccountRequested, setNativeAccountRequested] = useState(false);
+  useEffect(() => { if (hasSession) setNativeAccountRequested(false); }, [hasSession]);
+  useEffect(() => {
+    let current = true;
+    const openNativeAccount = (address: string | null) => {
+      if (!current || hasSession || !address) return;
+      try {
+        const url = new URL(address);
+        if ((url.protocol === 'aglit-ai:' || url.protocol === 'aglit-ai-dev:') &&
+            url.hostname === 'account' && (url.pathname === '' || url.pathname === '/') &&
+            !url.search && !url.hash) setNativeAccountRequested(true);
+      } catch { /* Other app links keep their existing handlers. */ }
+    };
+    void Linking.getInitialURL().then(openNativeAccount).catch(() => {});
+    const listener = Linking.addEventListener('url', event => openNativeAccount(event.url));
+    return () => { current = false; listener.remove(); };
+  }, [hasSession]);
   const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
   const accountSwitchInFlightRef = useRef(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
@@ -688,9 +706,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       void openScopedChatUrl(event.url);
     });
 
-    void Linking.getInitialURL()
+    void getInitialMobileLaunchURL()
       .then(async initialUrl => {
         if (cancelled || initialScopedLaunchHydratedRef.current) return;
+        if (Platform.OS === 'ios' && mobileBrowserLinkURL(initialUrl)) {
+          initialScopedLaunchHydratedRef.current = true;
+          return;
+        }
         if (pendingInvitation.teamId) {
           initialScopedLaunchHydratedRef.current = true;
           return;
@@ -1148,7 +1170,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           setRemoteSessionCookieResetKey(value => value + 1);
         }
         if (options?.reloadWebView === true) {
-          setWebViewReloadKey(value => value + 1);
+          injectMobileWebViewBridgeRepair(chatWebViewRef, 'remote-session-updated');
         }
         return;
       }
@@ -1191,7 +1213,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
 
       if (options?.reloadWebView === true) {
         setRemoteSessionCookieResetKey(value => value + 1);
-        setWebViewReloadKey(value => value + 1);
+        injectMobileWebViewBridgeRepair(chatWebViewRef, 'remote-session-updated');
       } else if (options?.updateWebView !== false) {
         injectMobileWebViewBridgeRepair(chatWebViewRef, 'mobile-web-shell-remote-session-applied');
       }
@@ -1365,13 +1387,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     : null;
   const mobileWebChatSource = useMemo(() => {
     if (!hasSession || hasNoAccessibleEmployees) {
-      webViewSourceCacheRef.current = null;
       return null;
     }
     const cachedSource = webViewSourceCacheRef.current;
     if (
-      cachedSource &&
-      cachedSource.reloadKey === webViewReloadKey
+      cachedSource
     ) {
       return cachedSource.source;
     }
@@ -3038,14 +3058,16 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }
 
   if (shouldShowNativeLogin) {
-    if (localComputers.error) return <View style={[styles.safeArea, { justifyContent: 'center', padding: 24, gap: 16 }]}>
+    if (!nativeAccountRequested && localComputers.error) return <View style={[styles.safeArea, { justifyContent: 'center', padding: 24, gap: 16 }]}>
       <Text accessibilityRole="alert">Unable to open your mobile computer. {localComputers.error}</Text>
       <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry setup</Text></Pressable>
+      <Pressable accessibilityRole="button" onPress={() => setNativeAccountRequested(true)}><Text>Sign in to Aglit</Text></Pressable>
     </View>;
-    if (!localComputers.error && (!localComputers.computers || localComputers.opening)) {
+    if (!nativeAccountRequested && !localComputers.error && (!localComputers.computers || localComputers.opening)) {
       return <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
         <StatusBar style="dark" backgroundColor="#f3f4f7" />
         <Text style={styles.mobileWebShellLoadingText}>Opening your mobile computer…</Text>
+        <Pressable accessibilityRole="button" onPress={() => setNativeAccountRequested(true)}><Text>Sign in to Aglit</Text></Pressable>
       </View>;
     }
     if (releasePolicy.paidAccessEnabled && showSignedOutPlans) return <MobileSubscriptionGate client={invitationClient} accountEmail={null} startWithPlans onDismissPlans={() => setShowSignedOutPlans(false)} onSignOut={() => setShowSignedOutPlans(false)}>{null}</MobileSubscriptionGate>;
@@ -3070,7 +3092,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
                 <Text accessibilityRole="alert">Unable to open your mobile computer: {localComputers.error}</Text>
                 <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry</Text></Pressable>
               </>}
-              {localComputers.reopen && <Pressable accessibilityRole="button" accessibilityLabel="Back to mobile computer" onPress={localComputers.reopen} style={{ alignSelf: 'flex-start', paddingHorizontal: 0, paddingVertical: 12 }}>
+              {(nativeAccountRequested || localComputers.reopen) && <Pressable accessibilityRole="button" accessibilityLabel="Back to mobile computer" onPress={() => { setNativeAccountRequested(false); localComputers.reopen?.(); }} style={{ alignSelf: 'flex-start', paddingHorizontal: 0, paddingVertical: 12 }}>
                 <Text style={{ fontSize: 16, fontWeight: '600' }}>‹ Back</Text>
               </Pressable>}
               <MobileLoginPage onViewPlans={() => setShowSignedOutPlans(true)} />
@@ -3082,8 +3104,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }
 
 
+  return null;
+  };
+  const renderRemoteSurface = () => {
   return (
-    <MobileSubscriptionGate key={userEmail} client={invitationClient} accountEmail={userEmail} onSignOut={handleReturnToSignIn}>
+    <MobileSubscriptionGate active={remoteSurfaceVisible} client={invitationClient} accountEmail={userEmail} onSignOut={handleReturnToSignIn}>
     <LinearGradient
       colors={['#f3f4f7', '#f3f4f7', '#f3f4f7']}
       locations={[0, 0.48, 1]}
@@ -3092,12 +3117,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       {/* The native surface paints edge-to-edge while only the WebView content is
           inset. The invisible probe reads the real device insets, while the
           full-frame WebView keeps its own background behind iPhone system UI. */}
-      <StatusBar
+      {remoteSurfaceVisible && <StatusBar
         hidden={false}
         style={mobileDesktopStreamFullscreen ? 'light' : 'dark'}
         backgroundColor="transparent"
         translucent
-      />
+      />}
       <SafeAreaView
         pointerEvents="none"
         style={styles.authenticatedSafeAreaProbe}
@@ -3120,7 +3145,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         onOpenMobileEmployee={localComputers.reopen}
         onRetry={() => {
           handleMobileWebViewRenderReady(false);
-          setWebViewReloadKey(value => value + 1);
+          injectMobileWebViewBridgeRepair(chatWebViewRef, 'retry-remote-session');
           void loadRemoteDevices();
         }}
         onReturnToSignIn={handleReturnToSignIn}
@@ -3207,11 +3232,27 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     </MobileSubscriptionGate>
   );
   };
+  const retainedComputer = useRef<typeof localComputers.active>(null);
+  if (localComputers.active) retainedComputer.current = localComputers.active;
+  const mountedComputer = localComputers.active ?? retainedComputer.current;
   const invitationVisible = Boolean(pendingInvitation.teamId && !shouldShowNativeLogin && !isSwitchingAccount);
-  const computerVisible = Boolean(localComputers.visible && !isSwitchingAccount && !invitationVisible);
+  const computerVisible = Boolean(localComputers.visible && !nativeAccountRequested && !isSwitchingAccount && !invitationVisible);
+  const remoteSurfaceMounted = useRef(false);
+  if (mobileWebChatSource) remoteSurfaceMounted.current = true;
+  const remoteSurfaceVisible = !shouldShowNativeLogin && !isSwitchingAccount &&
+    remoteAuthBootstrapReady && pendingInvitation.ready && !computerVisible && !invitationVisible;
+  // Keep the remote document below native login/loading/computer overlays.
+  // Native auth/crypto handlers still reject stale account scopes.
   return <View style={{ flex: 1 }}>
-    <View style={{ flex: 1 }} pointerEvents={computerVisible || invitationVisible ? 'none' : 'auto'} accessibilityElementsHidden={computerVisible || invitationVisible} importantForAccessibility={computerVisible || invitationVisible ? 'no-hide-descendants' : 'auto'}>{renderSurface()}</View>
-    {mobileComputerAccount && localComputers.active && localComputers.computers && <View
+    {remoteSurfaceMounted.current && <View collapsable={false}
+      pointerEvents={remoteSurfaceVisible ? 'auto' : 'none'}
+      accessibilityElementsHidden={!remoteSurfaceVisible}
+      importantForAccessibility={remoteSurfaceVisible ? 'auto' : 'no-hide-descendants'}
+      style={{ position: 'absolute', inset: 0, opacity: remoteSurfaceVisible ? 1 : 0 }}>
+      {renderRemoteSurface()}
+    </View>}
+    <View style={{ flex: 1 }} pointerEvents={computerVisible || invitationVisible || remoteSurfaceVisible ? 'none' : 'auto'} accessibilityElementsHidden={computerVisible || invitationVisible} importantForAccessibility={computerVisible || invitationVisible ? 'no-hide-descendants' : 'auto'}>{renderSurface()}</View>
+    {mountedComputer && <View
       collapsable={false} pointerEvents={computerVisible ? 'auto' : 'none'}
       accessibilityElementsHidden={!computerVisible} importantForAccessibility={computerVisible ? 'auto' : 'no-hide-descendants'}
       style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, opacity: computerVisible ? 1 : 0, zIndex: computerVisible ? 1 : -1 }}>
@@ -3221,10 +3262,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         aglit_public_chat_session: publicSessionIdRef.current ?? '',
         aglit_csrf_token: csrfTokenRef.current ?? '',
       } } : null}><NativeComputerHostPage active={computerVisible} employeeTool={nativeEmployeeTool}
-        key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
+        authorized={Boolean(mobileComputerAccount && localComputers.active && localComputers.computers)}
         onDiagnostic={reportNativeComputerDiagnostic} editRequest={localComputers.editRequest}
-        computerRef={localComputers.active} computers={shouldShowNativeLogin ? localComputers.computers : mobileEmployeeComputers}
-        onNamed={localComputers.renamed}
+        browserLink={localComputers.browserLink} onBrowserLinkHandled={localComputers.consumeBrowserLink}
+        computerRef={mountedComputer} computers={shouldShowNativeLogin ? localComputers.computers : mobileEmployeeComputers}
+        onNamed={localComputers.renamed} onSignIn={!hasSession ? () => { setNativeAccountRequested(true); localComputers.close(); } : undefined}
         sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} /></BrowserAccount.Provider>
     </View>}

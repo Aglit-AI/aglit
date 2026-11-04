@@ -72,6 +72,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const captureGenerationRef = React.useRef(0);
   const acceptingTranscriptRef = React.useRef(false);
   const recorder: ReturnType<typeof useRealtimeVoiceTranscription> = useRealtimeVoiceTranscription({
+    agentId,
+    agentName: agentDisplayName,
     onTranscription: text => {
       const transcript = text.trim();
       // A recognizer can finalize silence as punctuation (for example "-").

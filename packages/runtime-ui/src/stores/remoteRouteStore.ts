@@ -1,3 +1,4 @@
+import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import {
   buildRemoteBrowserRoutePath,
   REMOTE_ROUTE_CHANGED_EVENT,
@@ -272,13 +273,24 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
     normalizeRemoteRouteView(url.searchParams.get('surface')) ??
     normalizeRemoteRouteView(url.searchParams.get('view'));
   const deviceId = routeState.deviceId ?? queryDeviceId;
+  // The private local chat keeps its selection in this exact history entry,
+  // without putting native employee metadata in the public URL. Reloading the
+  // document must not discard that presentation pointer. Native reads still
+  // authorize the selected session, and explicit New chat writes a null pointer.
+  const localLanding = ['/', '/setup/local-employee'].includes(url.pathname) &&
+    [...url.searchParams.keys()].every(key => key === 'client');
+  const localHistory = mobileNativeRuntimeBridge() && localLanding ? window.history.state?.aglitRemoteRouteScope : null;
+  const localSessionId = !deviceId && localHistory?.deviceId === null &&
+    typeof localHistory.sessionId === 'string' && localHistory.sessionId.length <= 512
+    ? trimString(localHistory.sessionId) : null;
   const sessionId =
     routeState.sessionId ??
     trimString(url.searchParams.get('sessionId')) ??
-    trimString(url.searchParams.get('session'));
+    trimString(url.searchParams.get('session')) ?? localSessionId;
   const parsed = normalizeRemoteRouteState({
     deviceId,
-    view: routeState.matched ? routeState.page : (queryView ?? routeState.page),
+    view: localSessionId && sessionId === localSessionId && !queryView && routeState.page === 'new-chat'
+      ? 'chat' : routeState.matched ? routeState.page : (queryView ?? routeState.page),
     sessionId,
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
     agentId:

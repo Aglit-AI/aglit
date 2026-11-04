@@ -1,3 +1,4 @@
+import { previewsMobileBrowser } from './browserActions';
 import { NativeSessionStore as SharedNativeSessionStore } from '@aglit-ai/runtime-api/provider/session-store';
 import type { NativeProviderEvent } from '@aglit-ai/runtime-api/provider/session-store';
 export type { NativeSessionSnapshot, NativeSessionPersistence, NativeSessionEvent, NativeProviderEvent, NativeSessionRunner, NativeSessionRunnerFactory } from '@aglit-ai/runtime-api/provider/session-store';
@@ -39,7 +40,7 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
     const previous = tools.get(event.id), input = event.input ?? previous?.arguments ?? {};
     const action = typeof input.action === 'string' ? input.action : 'local_tool';
     const toolReason = event.toolReason?.trim() || previous?.metadata?.toolReason;
-    const previewsDesktop = ['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back', 'browser_tab_open', 'browser_tab_close', 'browser_tab_select'].includes(action);
+    const previewsDesktop = previewsMobileBrowser(action);
     const activity = nativeActivityIdentity(action, typeof input.path === 'string' ? input.path : undefined);
     const toolName = event.toolName === 'p1_task' || event.toolName === 'p1_system' || event.toolName === 'p1_todo' ? event.toolName : 'mini_computer.local_tool';
     const displayName = toolName === 'p1_todo' ? 'Todos' : toolName === 'p1_system' ? 'System' : toolName === 'p1_task' ? 'Tasks' : action.startsWith('files_') || action.startsWith('photos_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';

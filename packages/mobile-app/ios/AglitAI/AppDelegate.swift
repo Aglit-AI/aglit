@@ -771,6 +771,13 @@ class AglitSceneDelegate: UIResponder, UIWindowSceneDelegate {
           let preparedWindow = appDelegate.window else {
       return
     }
+    // React may not have subscribed when UIKit supplies a cold-launch scene URL.
+    if let url = connectionOptions.urlContexts.first?.url,
+       ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+      MobileVitreModule.initialBrowserURL = url.absoluteString
+    } else if let url = connectionOptions.userActivities.first(where: { $0.activityType == NSUserActivityTypeBrowsingWeb })?.webpageURL {
+      MobileVitreModule.initialBrowserURL = url.absoluteString
+    }
     preparedWindow.windowScene = windowScene
     preparedWindow.frame = windowScene.coordinateSpace.bounds
     window = preparedWindow

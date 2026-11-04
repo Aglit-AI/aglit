@@ -8,11 +8,14 @@ const custody=require('../../../scripts/deploy/customer-controller-windows-custo
 const {options}=require('./windows-store-options.cjs');
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const xml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
-function powershell(script,input){
+function powershell(script,input,timeout=120000){
  const env={...process.env};for(const name of Object.keys(env))if(name.toLowerCase()==='psmodulepath')delete env[name];
  return execFileSync(path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),
  ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],
- {input:JSON.stringify(input),encoding:'utf8',env,windowsHide:true,timeout:120000,maxBuffer:65536}).trim();
+ {input:JSON.stringify(input),encoding:'utf8',env,windowsHide:true,timeout,maxBuffer:65536}).trim();
+}
+function nativeProcessBirth(pid){
+ return powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;try{$p=[Diagnostics.Process]::GetProcessById($r.pid)}catch [ArgumentException]{return};try{$p.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()}catch [InvalidOperationException]{return}finally{$p.Dispose()}",{pid},15000);
 }
 function directory(file,privacy=true){if(!fs.existsSync(file))custody.createPrivateWindowsDirectory(file);custody.admitWindowsDirectory(file,privacy);}
 async function prepareWindowsStoreDevelopment(electron,host){
@@ -132,14 +135,23 @@ async function launchWindowsStoreDevelopment(electron,host,args,{shouldStop=()=>
  console.log('Windows Store-context source development log: '+path.join(launchDirectory,'host.log'));
  const stop=()=>{const file=path.join(launchDirectory,'stop.json');if(!fs.existsSync(file))fs.writeFileSync(file,JSON.stringify({kind:'aglit-source-development-quit-v1'}),{flag:'wx'});};
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,stop);
- const birth=powershell("$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;(Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.pid)).CreationDate.ToUniversalTime().ToString('o')",{pid:activation.pid});
- const ownerStop=message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-development-stop-v1')stop();else if(message&&Object.keys(message).sort().join(',')==='id,kind,pid'&&message.kind==='aglit-source-pid-check-v1'&&/^[a-f0-9-]{36}$/.test(message.id)&&message.pid===activation.pid){let valid=false;try{const current=powershell("$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;(Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.pid)).CreationDate.ToUniversalTime().ToString('o')",{pid:activation.pid}),context=JSON.parse(powershell(fs.readFileSync(path.join(host,'dev/windows-store-context.ps1'),'utf8'),{pid:activation.pid,file}));valid=current===birth&&context.fullName===registration.fullName&&context.familyName===registration.familyName&&context.elevated===false&&context.appContainer===false;}catch{}if(process.send)process.send({kind:'aglit-source-pid-proof-v1',id:message.id,valid});}};
- process.on('message',ownerStop);if(shouldStop())stop();let readyReported=false;
+ const result=path.join(launchDirectory,'result.json');
+ const birth=nativeProcessBirth(activation.pid);
+ const ownerStop=message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-development-stop-v1')stop();else if(message&&Object.keys(message).sort().join(',')==='id,kind,pid'&&message.kind==='aglit-source-pid-check-v1'&&/^[a-f0-9-]{36}$/.test(message.id)&&message.pid===activation.pid){let valid=false;try{const current=nativeProcessBirth(activation.pid),context=JSON.parse(powershell(fs.readFileSync(path.join(host,'dev/windows-store-context.ps1'),'utf8'),{pid:activation.pid,file}));valid=/^[0-9]+$/.test(birth)&&current===birth&&context.fullName===registration.fullName&&context.familyName===registration.familyName&&context.elevated===false&&context.appContainer===false;}catch{}if(process.send)process.send({kind:'aglit-source-pid-proof-v1',id:message.id,valid});}};
+ process.on('message',ownerStop);if(shouldStop())stop();let readyReported=false,nextLivenessCheck=Date.now()+10000;
  const durationAt=args.indexOf('--duration-ms'),duration=durationAt>=0?Number(args[durationAt+1]):null;
  const deadline=duration===null?Infinity:Date.now()+duration+90000;
- const result=path.join(launchDirectory,'result.json');
  try{
+  // A bounded diagnostic can close before this poll. Its original private
+  // completion receipt remains authoritative; a missing receipt still fails.
+  if(!/^[0-9]+$/.test(birth)&&!fs.existsSync(result))throw Error('Original native source process exited before ownership was established');
   while(!fs.existsSync(result)){
+   // A crashed controller cannot acknowledge stop. Preserve its evidence and
+   // compare native birth times so a reused PID cannot keep this owner alive.
+   if(Date.now()>=nextLivenessCheck){
+    const currentBirth=nativeProcessBirth(activation.pid);nextLivenessCheck=Date.now()+10000;
+    if(currentBirth!==birth&&!fs.existsSync(result))throw Error('Original native source process exited without a completion receipt; its original launch evidence is preserved');
+   }
    if(!readyReported&&fs.existsSync(path.join(launchDirectory,'controller-ready.json'))){const ready=JSON.parse(custody.heldPrivateWindowsBytes(path.join(launchDirectory,'controller-ready.json'),256));if(Object.keys(ready).sort().join(',')!=='electronVersion,kind,nodeModuleVersion,pid'||ready.kind!=='aglit-native-development-host-ready-v1'||ready.pid!==activation.pid||!/^\d+\.\d+\.\d+$/.test(ready.electronVersion)||!/^[1-9][0-9]{1,3}$/.test(ready.nodeModuleVersion))throw Error('Original native controller readiness required');
     if(args.includes('--shared-desktop-development'))require('./prepare-windows-desktop-development-envelope.cjs').prepareWindowsDesktopDevelopmentEnvelope({host,executable,electronVersion:ready.electronVersion,nodeModuleVersion:ready.nodeModuleVersion});readyReported=true;if(process.send)process.send({kind:ready.kind,pid:ready.pid});}
    if(Date.now()>deadline){stop();throw Error('Bounded native source shutdown remains unconfirmed');}await new Promise(resolve=>setTimeout(resolve,500));}

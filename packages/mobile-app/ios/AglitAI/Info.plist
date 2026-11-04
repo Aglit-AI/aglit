@@ -39,6 +39,8 @@
 			<array>
 				<string>aglit-ai</string>
 				<string>aglit</string>
+				<string>http</string>
+				<string>https</string>
 				<string>com.googleusercontent.apps.457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92</string>
 			</array>
 		</dict>
@@ -89,8 +91,6 @@
 	<string>Aglit AI needs microphone access for voice input and recording features in your agents.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Aglit AI saves images to Photos when you ask.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Aglit AI accesses photos you select to use in your computer tasks.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSUserActivityTypes</key>

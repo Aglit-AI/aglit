@@ -1,3 +1,4 @@
+import type { MobileBrowserLinkRequest } from './browserLinks';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { findNodeHandle, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import type { OnDeviceComputerState } from '@aglit-ai/types/generated/runtime-api-types';
@@ -31,7 +32,7 @@ export function OnDeviceComputerPage({ onClose }: { onClose: () => void }) {
   </SafeAreaView>;
 }
 
-export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMinimize, onWindowSurface, active = true }: { computer: OnDeviceComputer; onClose: () => void; onConfigured?: () => void; onSetup?: () => void; onMinimize?: () => void; onWindowSurface?(surface: WindowSurface | null): void; active?: boolean }) {
+export function ComputerDesktop({ browserLink, onBrowserLinkHandled, computer, onClose, onConfigured, onSetup, onMinimize, onWindowSurface, active = true }: { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; computer: OnDeviceComputer; onClose: () => void; onConfigured?: () => void; onSetup?: () => void; onMinimize?: () => void; onWindowSurface?(surface: WindowSurface | null): void; active?: boolean }) {
   const [state, setState] = useState<OnDeviceComputerState>(computer.state());
   const [setup, setSetup] = useState(!state.configured && !onSetup);
   const [desktop, setDesktop] = useState(computer.desktopState());
@@ -130,7 +131,7 @@ export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMi
     </View>}
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     {/* App windows retain their workspace and browser state when minimized. */}
-    <ComputerBrowser computer={computer} active={tab === 'browser'} onActivate={activateBrowser} />
+    <ComputerBrowser computer={computer} browserLink={browserLink} onBrowserLinkHandled={onBrowserLinkHandled} active={tab === 'browser'} onActivate={activateBrowser} />
     </View>
     </View>
     <DesktopDock active={tab} running={runningApps} select={app => controlWindow(app, tab === app ? 'minimize' : 'open')} />

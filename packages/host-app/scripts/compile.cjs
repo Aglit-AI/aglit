@@ -15,8 +15,10 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
- // Pure schema projection shared with OAuth; this leaf has no runtime imports.
- if(relative==='packages/runtime-api/provider/response-tools.cjs')return true;
+ // Fixed authenticated guest transport shared with the CLI bootstrap.
+ if(relative==='packages/cli/src/control.cjs')return true;
+ // Pure provider contracts and their release metadata; native transport stays with the Host.
+ if(['response-tools.cjs','codex-model-catalog.cjs','codex-release.json'].some(name=>relative==='packages/runtime-api/provider/'+name))return true;
  if(relative==='packages/host-app/windows-store-identity.json')return true;
  if(relative==='packages/host-setup-shared/src/billing/release-policy.json')return true;
  // Fixed same-volume clone primitive used by the admitted development shell migration.
@@ -43,7 +45,7 @@ function physicalSourceAllowed(relative){return physicalInputs.has(relative)||re
 function browserSourceAllowed(relative){
  if(relative==='packages/host-setup-shared/src/billing/release-policy.json')return true;
  if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
- if(['CustomerSetupFields.tsx','CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerSetupStateHeader.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts','ProductIntroduction.tsx','product-intro-copy.json','product-intro-assets.ts','subscription-copy.json'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
+ if(['CustomerWindowsSetupProgress.tsx','CustomerSetupFields.tsx','CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerSetupStateHeader.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts','ProductIntroduction.tsx','product-intro-copy.json','product-intro-assets.ts','subscription-copy.json'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
  if(['customer-local-setup-contract.ts','customer-employee-name.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-guest-app-install-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
  // React's browser renderer and the pure name generator; no Node, Electron or provider runtime.
  return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler|unique-names-generator)\//.test(relative);
@@ -70,7 +72,7 @@ function compilationDiagnostic(error){
  const sourceName=value=>{
   if(typeof value!=='string'||value.length>2048)return null;
   const relative=(path.isAbsolute(value)?path.relative(repo,value):value).split(path.sep).join('/');
-  return relative.length<=512&&(/^(?:packages\/(?:host-app|host-setup-shared|types)\/|node_modules\/)/.test(relative)||relative==='packages/model-proxy-service/src/codex-account-models.ts')&&/^[A-Za-z0-9@./_+()=-]+$/.test(relative)&&!relative.split('/').some(part=>part==='..'||part==='.env')?relative:null;
+  return relative.length<=512&&/^(?:packages\/|scripts\/|node_modules\/)/.test(relative)&&/^[A-Za-z0-9@./_+()=-]+$/.test(relative)&&!relative.split('/').some(part=>part==='..'||part==='.env')?relative:null;
  };
  const number=value=>Number.isSafeInteger(value)&&value>=0&&value<=1000000?value:null;
  const bundle=Array.isArray(error?.errors)?error.errors.slice(0,8).map(item=>{
@@ -109,7 +111,7 @@ async function build(output){
  const policyInputs=managedViewerPolicyInputs(source);
  compileStage='dependencies';
  const esbuild=own('esbuild');own('yaml');
- const alias={'@aglit-ai/runtime-api/provider/response-tools':path.join(repo,'packages/runtime-api/provider/response-tools.cjs'),'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
+ const alias={'@aglit-ai/runtime-api/provider/codex-model-catalog':path.join(repo,'packages/runtime-api/provider/codex-model-catalog.cjs'),'@aglit-ai/runtime-api/provider/response-tools':path.join(repo,'packages/runtime-api/provider/response-tools.cjs'),'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
  // Resolve these public workspace contracts from their authored source. The
  // frozen Host compiler does not depend on a previously generated shared dist.
  Object.assign(alias,{

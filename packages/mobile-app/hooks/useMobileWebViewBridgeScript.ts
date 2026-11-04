@@ -91,6 +91,21 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 
   return guardMobileWebViewScript(`
 (function () {
+  var nextAccount = ${JSON.stringify(userEmailToInject.trim().toLowerCase() || null)};
+  var accountChanged = window.__AGLIT_MOBILE_ACCOUNT__ !== undefined &&
+    window.__AGLIT_MOBILE_ACCOUNT__ !== nextAccount;
+  window.__AGLIT_MOBILE_ACCOUNT__ = nextAccount;
+  if (accountChanged) {
+    ['__AGLIT_REMOTE_USER_TOKEN__', '__AGLIT_REMOTE_USER_EMAIL__',
+     '__AGLIT_REMOTE_SESSION_TOKEN__', '__AGLIT_RESTORED_REMOTE_SESSION_ID__',
+     '__AGLIT_RESTORED_SIGNING_KEYS__', '__AGLIT_RESTORED_ENCRYPTION_KEYS__'].forEach(function(key){delete window[key];});
+    ['aglit_access_token','aglit_session_id','aglit_public_chat_session','aglit_csrf_token',
+     'aglit_remote_session','aglit_remote_session_token'].forEach(function(key){
+      document.cookie=key+'=; path=/; Max-Age=0; SameSite=Lax';
+    });
+    try { localStorage.removeItem('aglit.remoteUser.email'); } catch (_) {}
+    dispatchEvent(new CustomEvent('aglitMobileAccountChanged',{detail:{email:nextAccount}}));
+  }
   var embeddedDeviceId = ${JSON.stringify(embeddedDeviceId)};
   window.__AGLIT_NATIVE_SESSION_SCOPE__ = ${JSON.stringify(nativeSessionScopeId ?? null)};
   window.__AGLIT_NATIVE_DEVICE_READ_VERSION__ = 1;
@@ -689,6 +704,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     } catch (error) {
       console.warn('aglit-mobile-bridge-cookie-error', error);
     }
+
+    if (accountChanged && nextAccount) dispatchEvent(new Event('aglitMobileAccountReady'));
 
     // Signal that the mobile bridge is ready so the WebView app can safely validate sessions.
     try {

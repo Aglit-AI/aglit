@@ -4,7 +4,6 @@ import * as SecureStore from 'expo-secure-store';
 import * as ExpoCrypto from 'expo-crypto';
 import * as WebRTC from 'react-native-webrtc';
 import {
-  RealtimeVoiceSession,
   selectEmployeeRealtimeVoice,
   OPENAI_CODEX_REALTIME_VOICE_CATALOG,
   type OpenAiCodexRealtimeVoice,
@@ -12,12 +11,9 @@ import {
 } from '@aglit-ai/types';
 import type { RemoteSessionCryptoProvider } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
-import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
-import {
-  createNativeRealtimeVoiceEnvironment,
-  type NativeWebRTCModule,
-} from '../voice/nativeRealtimeVoiceEnvironment';
+import type { NativeWebRTCModule } from '../voice/nativeRealtimeVoiceEnvironment';
+import { MobileCodexRealtimeVoice } from '../voice/mobileCodexRealtimeVoice';
 import {
   MobileRealtimeVoiceController,
   type MobileVoiceScope,
@@ -132,29 +128,12 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
     });
     const controller = new MobileRealtimeVoiceController({
       getAccountId: () => current.current.accountId,
-      createCall: event =>
-        new RealtimeVoiceSession(
-          event,
-          createNativeRealtimeVoiceEnvironment(
-            WebRTC as unknown as NativeWebRTCModule,
-            async (sdp, signal) => {
-              const accountId = current.current.accountId;
-              if (!accountId || !activeScope.current)
-                throw new Error('Sign in before starting Voice.');
-              const client = createMobilePublicApiClient(current.current.apiBaseUrl, {
-                resolveHeaders: () => current.current.buildAuthHeaders(),
-              });
-              const result = await client.invoke(
-                '/models/voice/realtime',
-                { sdp, voice: activeVoice.current },
-                { signal }
-              );
-              if (current.current.accountId !== accountId)
-                throw new Error('Voice account changed.');
-              return result;
-            }
-          )
-        ),
+      createCall: event => {
+        const scope = activeScope.current;
+        if (!current.current.accountId || !scope) throw new Error('Sign in before starting Voice.');
+        return new MobileCodexRealtimeVoice(event, WebRTC as unknown as NativeWebRTCModule,
+          transport.createVoiceCall(scope, activeVoice.current, ExpoCrypto.randomUUID()));
+      },
       readConversation: transport.readConversation,
       dispatchTurn: (scope, text, id) => outbox.accept(scope, text, id),
       createRequestId: () => ExpoCrypto.randomUUID(),

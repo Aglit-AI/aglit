@@ -176,6 +176,7 @@ class NativeSessionStore {
     static async open(options) {
         const store = new NativeSessionStore(options.agentId, options.deviceId, options.state, options.persistence, options.runner, options.uuid, options.timing ?? (() => ({ mark() { } })), options.approvalTimeoutMs ?? 600000);
         const saved = await options.persistence.load();
+        let recoveredInterruption = false;
         if (saved != null) {
             const snapshot = saved;
             if (snapshot.version !== 1 || !Array.isArray(snapshot.sessions) || snapshot.sessions.length > 100)
@@ -194,9 +195,20 @@ class NativeSessionStore {
                 if (conversation.pausedAction?.userInputRequest) conversation.pausedAction = null;
                 if (Array.isArray(conversation.pendingApprovals))
                     conversation.pendingApprovals = conversation.pendingApprovals.filter(item => !item.userInputRequest);
+                if (entry.interrupted === true && !conversation.messages.at(-1)?.metadata?.executionInterrupted) {
+                    // A new process has no original runner. Preserve its receipts,
+                    // explain the interrupted state once, and never replay input.
+                    conversation.messages.push({ id: store.uuid(), role: 'assistant',
+                        content: 'Computer work stopped before completion. Saved files and messages are preserved. Review the last tool result, then ask to continue; previously submitted actions are not automatically repeated.',
+                        timestamp: new Date(), sessionId: conversation.id, messageType: 'message', finalized: true,
+                        metadata: { executionInterrupted: true },
+                    });
+                    recoveredInterruption = true;
+                }
                 store.sessions.set(conversation.id, { ...entry, conversation: restore(conversation) });
             }
         }
+        if (recoveredInterruption) await store.mutate(() => {});
         return store;
     }
     publishLiveStream(sessionId, stream) {
@@ -718,7 +730,16 @@ class NativeSessionStore {
             await eventWrites.catch(() => { });
             stopped = controller.signal.aborted;
             timing.mark(stopped ? 'stopped' : 'error');
-            if (!stopped)
+            if (!stopped && error instanceof Error && error.name === 'MobileComputerInterruptedError') {
+                // Keep the actual interruption and safe recovery guidance in history.
+                // message_added is the sole presentation path; provider_error would
+                // synthesize a second, transient assistant message in the renderer.
+                await this.publish(sessionId, { type: 'message_added', message: {
+                    id: this.uuid(), role: 'assistant', content: error.message,
+                    timestamp: new Date(), sessionId, messageType: 'message', finalized: true,
+                    metadata: { executionInterrupted: true },
+                } });
+            } else if (!stopped)
                 this.emit(sessionId, 'provider_error', { message: error instanceof Error ? error.message : 'Provider failed' });
             this.emit(sessionId, 'session_stop', { reason: stopped ? 'user' : 'error' });
             throw error;

@@ -17,7 +17,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { promises as fsPromises } from 'fs';
 import type { Server } from 'http';
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remote-config';
 import {
   ensureRemoteChatServerSingleton,

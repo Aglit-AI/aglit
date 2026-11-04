@@ -1,4 +1,5 @@
 import type { RemoteClientEnrollment, RemoteClientEnrollmentRequest, TeamEnrollmentProposal } from '@aglit-ai/types';
+import { sha256 } from '@noble/hashes/sha256';
 import { deviceIdentityFingerprint, type DeviceIdentityCrypto } from './device-identity';
 
 export type { RemoteClientEnrollment, RemoteClientEnrollmentRequest, TeamEnrollmentProposal };
@@ -30,6 +31,7 @@ export function teamEnrollmentHash(value: TeamEnrollmentProposal): string {
 
 /** Bounded, canonical signed data; unknown fields must never affect trust. */
 export function enrollmentData(value: unknown, now = Date.now()): string {
+  const hasTeamRequest = !!value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'teamRequestId');
   if (!exact(value, ['version', 'teamId', 'issuerDeviceId', 'issuerPublicKey', 'account', 'clientInstanceId',
     'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'issuedAt', 'expiresAt', 'computers', 'signature',
     ...(hasTeamRequest ? ['teamRequestId'] : [])]) ||
