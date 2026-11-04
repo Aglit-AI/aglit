@@ -4,7 +4,7 @@ import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client';
 import { createScopedRemoteTransport } from '../../api/scoped-remote-transport';
 import { compilePipelineConfig } from '../../../dist/management/pipeline-config.js';
 import { proofImageReference, readPipelineProof } from './proof';
-import { parseSessionAssetReference } from '@aglit-ai/types';
+import { isPipelineDeviceId, parseSessionAssetReference } from '@aglit-ai/types';
 
 type Device = components['schemas']['RemotePipelineDevice'];
 type Catalog = components['schemas']['RemotePipelineCatalog'];
@@ -212,7 +212,7 @@ function taskReference(task: Json) {
   return { taskId: task.taskId, runId: task.runId, status, nativeStatus,
     ...(typeof task.agentId === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(task.agentId) ? { agentId: task.agentId } : {}),
     ...(typeof task.sessionId === 'string' && task.sessionId ? { sessionId: task.sessionId } : {}),
-    ...(typeof task.deviceId === 'string' && /^[a-f0-9]{16}$/.test(task.deviceId) ? { deviceId: task.deviceId } : {}) };
+    ...(isPipelineDeviceId(task.deviceId) ? { deviceId: task.deviceId } : {}) };
 }
 function runnerUnavailable(run?: Json) {
   if (!run || run.historicalOnly) return false;
@@ -376,7 +376,8 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
       throw Error('Workflow evidence scope could not be confirmed.');
     const asset = parseSessionAssetReference(reference);
     if (asset.agentId && asset.agentId !== attempt.task.agentId) throw Error('Workflow evidence owner could not be confirmed.');
-    const assetDeviceId = attempt.task.deviceId || owner.device.deviceId;
+    const assetDeviceId = attempt.task.deviceId === undefined ? owner.device.deviceId : attempt.task.deviceId;
+    if (!isPipelineDeviceId(assetDeviceId)) throw Error('Workflow evidence device could not be confirmed.');
     assertScope(assetDeviceId, requestEpoch);
     // Re-read the saved return message. The browser cannot authorize arbitrary task files.
     const log = await read<Json>(owner.device, '/' + encodeURIComponent(owner.pipeline.id) + '/runs/' +

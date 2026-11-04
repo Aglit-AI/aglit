@@ -2,10 +2,11 @@
   "version": 1,
   "id": "browser-proof",
   "title": "Browser action proof survives chat reopen",
-  "platforms": ["web", "mac", "windows"],
+  "platforms": ["web", "mac", "windows", "ios", "android"],
   "prdReferences": ["PRD.md:Active Product Quality Program (AGLI-35)"],
   "preconditions": [
-    "An authorized account can open the target chat.",
+    "An authorized account can open the target chat on the candidate app.",
+    "On mobile, select an authorized remote desktop employee so browser actions target that employee, not the phone's local computer.",
     "The existing browser tool is available in that chat.",
     "The candidate build and device identity are observable."
   ],

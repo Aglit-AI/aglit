@@ -1,12 +1,12 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 import type { PipelinePageRoute } from './contracts';
-import { proofImageReference, readPipelineProof } from './proof';
+import { proofDeviceId, proofImageReference, readPipelineProof } from './proof';
 
 /** Pipelines display native runs and command attempts; controls retain their existing CAS boundary. */
 export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typeof managementComponents, scope: Document | ShadowRoot = document,
-  proof = { readPipelineProof, proofImageReference }) {
-  const { readPipelineProof: readProof, proofImageReference: imageReference } = proof;
+  proof = { readPipelineProof, proofImageReference, proofDeviceId }) {
+  const { readPipelineProof: readProof, proofImageReference: imageReference, proofDeviceId: validDeviceId } = proof;
   type View = components['schemas']['PipelineView'];
   type RefreshOptions = { signal?: AbortSignal; onProgress?: (value: unknown) => void };
   type Remote = {
@@ -21,9 +21,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const remote = () => (window as unknown as {aglitPipelineRemote?:Remote}).aglitPipelineRemote;
   type ReadModel = components['schemas']['PipelineReadModel'];
   type Run = components['schemas']['PipelineRun'];
-  type Attempt = Omit<components['schemas']['PipelineStepAttempt'], 'task'> & {
-    task?: NonNullable<components['schemas']['PipelineStepAttempt']['task']> & { agentId?: string };
-  };
+  type Attempt = components['schemas']['PipelineStepAttempt'];
   type RunList = components['schemas']['PipelineRunList'];
   type RunDetail = components['schemas']['PipelineRunDetail'];
   type LogRead = components['schemas']['PipelineLogRead'];
@@ -121,7 +119,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       const observing = attempt.status === 'running' && ['succeeded', 'failed', 'cancelled'].includes(nativeStatus);
       append(panel, element('small', 'Agent task · ' + nativeStatus + (observing ? ' · Waiting for workflow completion evidence' : ''), 'muted'));
       const taskDeviceId = attempt.task.deviceId ?? deviceId;
-      if (taskDeviceId && /^[a-f0-9]{16}$/.test(taskDeviceId) &&
+      if (validDeviceId(taskDeviceId) &&
           typeof attempt.task.sessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
         const link = element('a', 'Open agent task');
         link.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
@@ -158,7 +156,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         element('small', 'Source: ' + report.sourceCommit + ' · Task device: ' + (attempt.task?.deviceId || deviceId || 'Not reported') + ' · Runner: ' + (deviceId || 'Not reported'), 'muted'));
       append(proofBox, element('small', 'Recorded observations from this workflow; case status does not establish release approval.', 'muted'));
       const taskDeviceId = attempt.task?.deviceId ?? deviceId;
-      if (taskDeviceId && /^[a-f0-9]{16}$/.test(taskDeviceId) && attempt.task?.sessionId && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
+      if (validDeviceId(taskDeviceId) && attempt.task?.sessionId && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
         const taskLink = element('a', 'Open original proof task');
         taskLink.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
         taskLink.target = '_blank'; taskLink.rel = 'noopener noreferrer'; append(proofBox, taskLink);

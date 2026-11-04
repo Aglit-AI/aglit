@@ -1,6 +1,11 @@
 type ProofCase = { id: string; status: 'passed' | 'failed' | 'blocked' | 'not-verified'; evidence: string[] };
 export type PipelineProof = { kind: string; sourceCommit: string; target: string; expectedVersion: string; installedVersion: string; cases: ProofCase[] };
 
+/** Self-contained for the serialized shell; mirrors PipelineStepAttempt.task metadata. */
+export function proofDeviceId(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(value);
+}
+
 /** Only a complete structured return message supplies proof; log prose is not a report. */
 export function readPipelineProof(message: string, truncated: boolean): PipelineProof | null {
   if (truncated || message.length > 49152) return null;
