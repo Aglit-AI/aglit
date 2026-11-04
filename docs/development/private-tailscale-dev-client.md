@@ -4,6 +4,7 @@ The separate iOS identity is `ai.aglit.mobile.dev`, displayed as **Aglit (Dev)**
 with a DEV badge. Its signed native shell opens an embedded development UI first,
 then switches to `https://metro.aglit.app` when the private server is reachable.
 Native changes require a new internal TestFlight build.
+The Dev shell automatically connects to its fixed private Metro origin on normal launches; no debugger launch or environment opt-in is required. `AGLIT_DEV_AUTO_CONNECT_METRO=0` is an explicit standalone QA override. The installed bundle is the offline fallback, not evidence that HMR adopted current source. Verify both the actual Metro bundle and WebView Vite document before reporting a source fix available. Changes to this native connection adapter or installed callback schemes require one new signed Dev build.
 Metro watches the existing checkout, including shared UI changes. This is a
 private development environment with its own accounts and storage.
 

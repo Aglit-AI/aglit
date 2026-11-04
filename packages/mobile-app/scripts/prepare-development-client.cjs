@@ -104,8 +104,19 @@ with open(p,'rb') as f: info=plistlib.load(f)
 info['UIApplicationSceneManifest']={'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Aglit Development','UISceneClassName':'UIWindowScene','UISceneDelegateClassName':'$(PRODUCT_MODULE_NAME).AglitDevSceneDelegate'}]}}
 with open(p,'wb') as f: plistlib.dump(info,f)
 `, info]);
-  // The Dev app must never claim the production app’s callback schemes.
-  execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Delete :CFBundleURLTypes', '-c', 'Add :CFBundleURLTypes array', '-c', 'Add :CFBundleURLTypes:0 dict', '-c', 'Add :CFBundleURLTypes:0:CFBundleURLSchemes array', '-c', `Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string ${preparedSettings.scheme}`, info]);
+  // Keep Dev app links separate, while retaining the Google SDK callback schemes
+  // required by the same admitted native login/tools clients. Removing these makes
+  // GoogleSignin reject before it can present the provider authorization page.
+  const googleCallbackSchemes = [...new Set((appJson.expo.ios.infoPlist.CFBundleURLTypes || [])
+    .flatMap(type => type.CFBundleURLSchemes || [])
+    .filter(scheme => /^com\.googleusercontent\.apps\.[a-zA-Z0-9-]+$/.test(scheme)))];
+  if (!googleCallbackSchemes.length) throw Error('Native Google callback schemes are required for Dev sign-in');
+  execFileSync('python3', ['-c', `import json,plistlib,sys
+p=sys.argv[1]
+with open(p,'rb') as f: info=plistlib.load(f)
+info['CFBundleURLTypes']=[{'CFBundleURLSchemes':json.loads(sys.argv[2])}]
+with open(p,'wb') as f: plistlib.dump(info,f)
+`, info, JSON.stringify([preparedSettings.scheme, ...googleCallbackSchemes])]);
   for (const entitlement of ['AglitAI.Debug.entitlements', 'AglitAI.entitlements']) {
     const filename = path.join(appRoot, 'ios/AglitAI', entitlement);
     fs.writeFileSync(filename, fs.readFileSync(filename, 'utf8').replace('<string>development</string>', '<string>production</string>'));
