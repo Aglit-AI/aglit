@@ -2996,48 +2996,6 @@ export class RuntimeGenerationSupervisor {
       return;
     }
 
-    // For managed devices, ensure a sane default (2FA not required) is in persisted
-    // settings *only if the user has not explicitly configured it*.
-    // This way, if a user configures the managed device to require 2FA (via
-    // requireAnywhereAccessTwoFactor), that choice is respected everywhere
-    // (including key exchange ordering and protected remote calls).
-    // The service itself now defaults to false for managed when the setting is absent.
-    // We only write the default here to help legacy children that read from storage.
-    if (readBoolEnv('AGLIT_MANAGED_DEVICE') || !!process.env.AGLIT_MANAGED_DEVICE_ID) {
-      try {
-        const settings =
-          (await this.storageManager.get<Record<string, unknown>>('system-settings', 'settings')) ||
-          {};
-        const current = settings.requireAnywhereAccessTwoFactor;
-        // Sync per-device managed config from the registry-provided launch env. When the
-        // env is present it is the source of truth, and must override stale local UI state.
-        const perDevice = process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR;
-        const registryValue =
-          perDevice != null
-            ? perDevice.trim().toLowerCase() === '1' ||
-              perDevice.trim().toLowerCase() === 'true' ||
-              perDevice.trim().toLowerCase() === 'yes'
-            : null;
-        const desiredValue = registryValue ?? false;
-        if (registryValue !== null || current === undefined || current === null) {
-          if (current !== desiredValue) {
-            await this.storageManager.put('system-settings', 'settings', {
-              ...settings,
-              requireAnywhereAccessTwoFactor: desiredValue,
-            });
-            console.log(
-              `[DeploySupervisor] Synced requireAnywhereAccessTwoFactor=${desiredValue} from managed device config.`
-            );
-          }
-        }
-      } catch (e) {
-        console.warn(
-          '[DeploySupervisor] Failed to ensure default 2FA setting for managed device:',
-          e
-        );
-      }
-    }
-
     // Claim the singleton listener before performing any destructive cleanup. A duplicate
     // launchd/recovery generation must fail here without reaping app roots owned by the
     // canonical supervisor; doing cleanup first can kill the healthy runtime and trigger a

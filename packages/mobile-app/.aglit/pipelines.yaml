@@ -4,6 +4,7 @@ cache:
   directory: ~/.aglit-ai/pipelines/mobile-app
 inputs:
   - ../../skills/aglit-remote-qa
+  - ../../docs/development/native-voice-chat-acceptance.md
   - ../../scripts/deploy/apple-subscription-review.cjs
   - ../../patches
   - ../../scripts/deploy/build-stage.cjs
@@ -60,6 +61,10 @@ stages:
               agent: |
                 Read skills/aglit-remote-qa/SKILL.md and its
                 references/pipeline-canary-acceptance.md from this frozen source.
+                Also execute docs/development/native-voice-chat-acceptance.md.
+                Record text/voice new-chat timings, actual spoken browser tool
+                execution, both speaker cards, End voice and original-chat history
+                under its mapped acceptance cases. HMR/SDP/task success alone is not a pass.
                 Use the existing registered, authorized physical iPhone/iPad and install this exact TestFlight build. Cold launch must not crash; verify foreground/reconnect too.
                 Bind the expected version to this run's successful predecessor
                 release/upload receipt. Exercise the real installed product with
@@ -103,6 +108,10 @@ stages:
               agent: |
                 Read skills/aglit-remote-qa/SKILL.md and its
                 references/pipeline-canary-acceptance.md from this frozen source.
+                Also execute docs/development/native-voice-chat-acceptance.md.
+                Record text/voice new-chat timings, actual spoken browser tool
+                execution, both speaker cards, End voice and original-chat history
+                under its mapped acceptance cases. HMR/SDP/task success alone is not a pass.
                 Use the existing registered, authorized physical Android phone and this exact Play internal-test build. Verify native cold launch and foreground/reconnect; a browser is not native app acceptance.
                 Bind the expected version to this run's successful predecessor
                 release/upload receipt. Exercise the real installed product with

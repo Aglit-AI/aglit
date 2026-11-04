@@ -36,13 +36,8 @@ import { pipelineTargets } from './pipeline-targets';
 import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { sdkReadinessUnknown, parseHostControllerReceipt, parsePipelineCommand, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCapacity, parseMaintenanceCompletion, pipelineCleanupCompleted, pipelineIndependentNativeHostBuild, strictObject, idPattern, pipelineOwnedDeviceIds, retainedWorkOnly, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
-export type PipelineEnv = {
-  SCOPED_REMOTE_DEVICES?: import('@cloudflare/workers-types').KVNamespace;
-  PIPELINE_DEVICE_SERVICE_READY?: string;
-  PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
-  PIPELINE_MAC_PACKAGE_PUBLICATION_TOKEN?: string;
-  PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
-};
+import type { PipelineEnv } from './pipeline-env';
+export type { PipelineEnv } from './pipeline-env';
 const repo = 'Aglit-AI/monorepo';
 export async function github(env: PipelineEnv, path: string, init: RequestInit = {}) {
   if (!env.PIPELINE_GITHUB_TOKEN) throw new Error('GitHub credential is not configured');
