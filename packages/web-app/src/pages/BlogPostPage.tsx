@@ -52,7 +52,7 @@ export function BlogPostPage(): React.JSX.Element {
             <span aria-hidden="true">←</span> {t('webApp.blog.post.backToBlog')}
           </Link>
           <div className="flex flex-wrap items-center gap-3 text-xs text-blue-200/70">
-            <span>{new Date(post.publishedAt).toLocaleDateString()}</span>
+            <span>{new Date(post.publishedAt).toLocaleDateString(undefined, { timeZone: 'UTC' })}</span>
             <span>•</span>
             <span>{post.readTime}</span>
           </div>
@@ -74,6 +74,17 @@ export function BlogPostPage(): React.JSX.Element {
                   {paragraph}
                 </p>
               ))}
+              {section.links && section.links.length > 0 && (
+                <ul className="ml-4 list-disc space-y-2 text-blue-100/85">
+                  {section.links.map(link => (
+                    <li key={link.url}>
+                      <a href={link.url} className="text-cyan-300 underline underline-offset-4 hover:text-cyan-200">
+                        {link.label}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {section.bullets && section.bullets.length > 0 && (
                 <ul className="ml-4 list-disc space-y-2 text-blue-100/85">
                   {section.bullets.map(item => (
