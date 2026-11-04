@@ -37,14 +37,15 @@ export const BLOG_POSTS: BlogPostEntry[] = [
   {
     "slug": "private-tunnels-2fa-end-to-end-encryption",
     "title": "How Aglit Protects Remote Access: Private Tunnels, 2FA, and End-to-End Encryption",
-    "summary": "How private device routes, account authorization, device security codes, and encrypted sessions work together—and where their protection ends.",
+    "summary": "Secure SSH lets authorized agents work across your enrolled personal Macs. Here is how private tunnels, device verification, and encrypted sessions protect that access.",
     "description": "Learn how Aglit protects remote computer access with private Cloudflare tunnels, optional device security-code verification, encrypted payloads, and opt-in OpenSSH.",
     "topic": "secure-computer-agent",
     "targetKeywords": [
       "Aglit security",
       "private SSH tunnel",
       "remote access two-factor authentication",
-      "end-to-end encrypted remote access"
+      "end-to-end encrypted remote access",
+      "cross-agent device control"
     ],
     "relatedSlugs": [
       "secure-computer-agent-guide",
@@ -84,6 +85,14 @@ export const BLOG_POSTS: BlogPostEntry[] = [
           "For SSH, OpenSSH also performs its own end-to-end key exchange and encryption between the connecting SSH client and the SSH process on the destination. The routing service carries that SSH ciphertext. The CLI requires a device fingerprint obtained through an independently trusted channel, then checks the session's SSH host key rather than silently accepting an unknown host.",
           "The scope matters. Routing identifiers, account information needed for authorization, timing, and other transport metadata are not all hidden. Cloud-hosted features have their own trust boundaries. If you send content to a model, speech, or other configured provider, that provider receives the content needed to serve the request. “End-to-end” here is not a promise that every feature is invisible to every service.",
           "Encryption also depends on trustworthy endpoints and client software. A compromised computer, browser, authorized account, or application delivery path can defeat protections at the endpoint. Encryption cannot prevent an already authorized shell from reading files that its operating-system user can access."
+        ]
+      },
+      {
+        "heading": "Cross-agent device control on your enrolled devices",
+        "paragraphs": [
+          "An agent on one enrolled personal Mac can use secure SSH to run work on another enrolled personal Mac under the same account. This gives agents a way to work across your devices through the existing private tunnel, with explicit access at the destination.",
+          "On compatible desktop runtimes, agents can discover the SSH connection convention and personal-device candidates, then use the CLI with an independently verified destination fingerprint. Enrollment supplies candidates; it does not automatically enable SSH. The destination must have “Allow SSH between your devices” turned on.",
+          "This is account-authorized device control, not an automatic trust relationship between every agent or team member. The remote shell has the destination OS user's authority. The currently verified SSH rollout is the macOS canary; native mobile SSH execution and Windows SSH remain outside that qualification."
         ]
       },
       {
