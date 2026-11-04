@@ -135,3 +135,5 @@ implementations. Desktop still owns its durable tool approvals, audit recording
 and native integrations; removing profile versioning does not bypass those checks.
 
 Personal computers authorize agent model settings through their existing native installation-owner capability and authenticated encrypted viewer channel. No workspace enrollment is required when no workspace is installed. The viewer, local owner, installed agent, registered device and current OAuth session must still match; team device-settings authorization remains bound to the enrolled workspace and key.
+
+Saved chats whose provider source is system continue to inherit the device model connection after their provider/model snapshot is dispatched as a session. An explicitly saved chat proxy preference still takes precedence.
