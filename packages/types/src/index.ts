@@ -3,7 +3,7 @@
  * Shared TypeScript types for Aglit AI
  */
 export type { WorkspaceToolHint, WorkspaceEmployeeTeam } from './workspace-tool-hints';
-export type { RemoteClientEnrollment, RemoteClientEnrollmentRequest } from './generated/runtime-api-types';
+export type { RemoteClientEnrollment, RemoteClientEnrollmentRequest, TeamEnrollmentProposal } from './generated/runtime-api-types';
 export { buildTaskChatRouteLink } from './task-chat-route-link';
 export {
   selectEmployeeRealtimeVoice,

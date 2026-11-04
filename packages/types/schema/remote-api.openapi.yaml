@@ -146,6 +146,8 @@ components:
           type: string
         description: Canonical remote device identifier for machine-scoped remote access routes.
   schemas:
+    TeamEnrollmentProposal:
+      $ref: runtime-api.openapi.yaml#/components/schemas/TeamEnrollmentProposal
     TeamEncryptedEnvelope:
       $ref: runtime-api.openapi.yaml#/components/schemas/TeamEncryptedEnvelope
     RemoteClientEnrollment:
@@ -1821,6 +1823,8 @@ paths:
                   type: string
                 code:
                   type: string
+                teamEnrollment:
+                  $ref: '#/components/schemas/TeamEnrollmentProposal'
                 enrollment:
                   $ref: '#/components/schemas/RemoteClientEnrollmentRequest'
                 pairing:

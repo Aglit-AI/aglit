@@ -1,7 +1,8 @@
-import type { RemoteClientEnrollment, RemoteClientEnrollmentRequest } from '@aglit-ai/types';
+import type { RemoteClientEnrollment, RemoteClientEnrollmentRequest, TeamEnrollmentProposal } from '@aglit-ai/types';
+import { sha256 } from '@noble/hashes/sha256';
 import { deviceIdentityFingerprint, type DeviceIdentityCrypto } from './device-identity';
 
-export type { RemoteClientEnrollment, RemoteClientEnrollmentRequest };
+export type { RemoteClientEnrollment, RemoteClientEnrollmentRequest, TeamEnrollmentProposal };
 export const ENROLLMENT_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const reject = () => new Error('Device enrollment verification failed');
 const exact = (value: unknown, keys: string[]): value is Record<string, any> =>
@@ -13,6 +14,7 @@ const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,
 
 /** Bounded, canonical signed data; unknown fields must never affect trust. */
 export function enrollmentData(value: unknown, now = Date.now()): string {
+  const hasTeamRequest = !!value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'teamRequestId');
   if (!exact(value, ['version', 'teamId', 'issuerDeviceId', 'issuerPublicKey', 'account', 'clientInstanceId',
     'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'issuedAt', 'expiresAt', 'computers', 'signature']) ||
     value.version !== 1 || !id(value.teamId) || !id(value.issuerDeviceId) || !key(value.issuerPublicKey) ||
