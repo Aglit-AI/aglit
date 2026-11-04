@@ -61,7 +61,12 @@ function requestComputerWorkNotifications(): Promise<void> {
       buttonPositive: 'Continue',
       buttonNegative: 'Not now',
     });
-  })().catch(() => { /* Native admission checks the actual permission again. */ });
+  })().catch(() => { /* Native admission checks the actual permission again. */ })
+    .finally(() => {
+      // Coalesce only an in-flight system dialog. A later explicit task must
+      // recheck permission after denial or a change in Android settings.
+      notificationPermissionRequest = undefined;
+    });
   return notificationPermissionRequest;
 }
 if (Platform.OS === 'android') {

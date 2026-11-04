@@ -55,17 +55,24 @@ active service never authorizes an unrelated call.
 
 ## iOS investigation
 
-iOS browser actions remain foreground-only. `WKPreferences.inactiveSchedulingPolicy`
-is public, but describes idle/detached WebViews rather than overriding application
-suspension. WebKit may transiently resume a renderer for navigation or JavaScript
-evaluation. This warrants a bounded experiment with a real execution grant, not
-an always-running-browser claim.
+iOS has a lease-bound implementation for already user-started work. The JS
+runtime reconciles versioned native grant state; only an active `continued`
+grant permits background browser calls. The initial `limited` fallback is not
+a continued-processing grant. Native RPC binds each call to its exact lease,
+and inactive WebView scheduling is relaxed only for live work and restored
+afterward. Fresh approvals still require the foreground.
 
-Before enabling it, expose the actual continued-processing grant transition:
-the current controller initially returns `limited` and can later upgrade to
-`continued` internally. Test native grant expiry, app background, screen lock,
-navigation, snapshot, approved input, renderer loss and cancellation separately.
-Change inactive scheduling only for live work and restore its default afterward.
+`WKPreferences.inactiveSchedulingPolicy` does not override application
+suspension. A continued-processing grant protects app execution, but does not
+establish reliable WebKit rendering, page timers or third-party site behavior.
+Physical background-browser acceptance remains unverified. Protected-data lock
+revokes execution in the current controller; do not claim locked-iPhone browser
+support from a continued-processing admission.
+
+Validate native grant expiry, app background, screen lock, navigation, snapshot,
+approved input, renderer loss and cancellation separately. Preserve the existing
+WebView across background/foreground and authentication/navigation transitions;
+do not reload or remount it to recover execution.
 
 ## Acceptance status
 
@@ -92,10 +99,11 @@ passed on physical QA Dev build 10; that does not establish background support.
 
 ## Bounded Android acceptance
 
-Use the task-owned app/profile on the assigned Android QA runner, preserving
-the existing employee and account. Confirm notification permission and the
+Use the task-owned app/profile on an authorized physical Android phone, preserving
+the existing employee and account. Do not launch or install mobile simulators or
+emulators on employee devices or their physical hosts. Confirm notification permission and the
 foreground-service notification before backgrounding. Keep one device-control
-owner, capture only bounded task logs, and stop the owned emulator afterward.
+owner, capture only bounded task logs, and stop the owned diagnostic capture afterward.
 
 Record the app revision, OS/WebView versions, foreground/background timestamps,
 native admission/expiry reason, actual MCP action receipts and inspected result.
@@ -122,3 +130,19 @@ References: [React Native timer scheduling](https://github.com/facebook/react-na
 [Android notification permission](https://developer.android.com/develop/ui/views/notifications/notification-permission),
 [WebKit inactive scheduling](https://developer.apple.com/documentation/webkit/wkpreferences/inactiveschedulingpolicy-swift.property),
 [WebKit background renderer discussion](https://bugs.webkit.org/show_bug.cgi?id=283794#c4).
+
+## November 3 follow-up
+
+The integrated implementation was inspected on Agle at `1fa08055a38`.
+Android permission admission now coalesces only an in-flight notification dialog;
+each later explicit task rechecks permission rather than retaining a settled
+promise for the entire process. This does not bypass native admission.
+
+This follow-up has no new physical foreground/background/locked execution pass.
+Agle's ADB inventory was empty. The default managed iPhone registry was absent,
+but the existing assigned-phone helper was subsequently found. Its read-only
+source request failed with an Appium MCP tools/call timeout after 24,998 ms;
+no phone input, app reload or remount was performed in this follow-up. Login and
+persistent-WebView QA retain first device-input priority. Historical emulator
+receipts above remain historical evidence only. Physical acceptance still
+requires an inspected result whose action timestamps precede foreground return.
