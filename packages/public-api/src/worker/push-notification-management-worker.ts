@@ -251,7 +251,8 @@ const isPrivatePushEnvelope = (
         !['type', 'title', 'body', 'actionable', 'autoDismiss', 'imageUrl', 'data'].includes(key))) return false;
   const data = payload.data as Record<string, unknown> | undefined;
   if (!data || typeof data !== 'object' || Array.isArray(data) ||
-      data.agentId !== sourceAgentId ||
+      (data.agentId !== sourceAgentId &&
+        !(payload.type === 'session_error' && data.agentId === undefined)) ||
       Object.keys(data).some(key => !PRIVATE_PUSH_DATA_KEYS.has(key))) return false;
   for (const key of ['agentId', 'sessionId', 'deviceId', 'id', 'taskId', 'eventId']) {
     const value = data[key];
@@ -1164,6 +1165,10 @@ export const createPushNotificationManagementWorker = (
             !isPrivatePushEnvelope(entry.payload, source.deviceId, source.agentId, allowedImageOrigins)) {
           return c.json({ success: false, error: 'Encrypted recipient payload required' }, 400);
         }
+        if (entry.payload.type === 'session_error' && entry.payload.data &&
+            entry.payload.data.agentId === undefined) {
+          entry.payload.data.agentId = source.agentId;
+        }
         payloadDeviceIds.add(entry.deviceId);
       }
       const verifiedDeviceId = source.deviceId;
@@ -1252,7 +1257,11 @@ export const createPushNotificationManagementWorker = (
               'authentication', 'mimeType', 'fileName', 'expiresAt',
             ]), PUSH_ENCRYPTED_ASSET_MAX_JSON_BYTES) ||
             !['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(image.mimeType as string) ||
-            image.fileName !== 'notification-image' ||
+            typeof image.fileName !== 'string' ||
+            !image.fileName.trim() ||
+            image.fileName === '.' || image.fileName === '..' ||
+            new TextEncoder().encode(image.fileName).byteLength > 255 ||
+            /[\x00-\x1f\x7f/\\]/.test(image.fileName) ||
             typeof image.expiresAt !== 'string' ||
             !Number.isFinite(Date.parse(image.expiresAt)) ||
             new Date(image.expiresAt).toISOString() !== image.expiresAt ||
@@ -1286,7 +1295,7 @@ export const createPushNotificationManagementWorker = (
           assetsToStore.push({
             assetId: asset.assetId,
             token: asset.token,
-            blob: image,
+            blob: { ...image, fileName: 'notification-image' },
           });
         }
         // Persist before APNs accepts the push. The notification service
