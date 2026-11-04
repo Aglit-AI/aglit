@@ -254,7 +254,7 @@ export default function App(props: AppProps = {}) {
     if (requested === 'teams' || requested === 'pipelines')
       useSettingsStore.getState().openSettings('account', 'account-' + requested);
   }, []);
-  if (isPrivateNativeRuntimeView()) return <AppShell {...props} remoteScoped={false} />;
+  if (isPrivateNativeRuntimeView()) return <><AppShell {...props} remoteScoped={false} /><RemoteAccountSettings /></>;
   // Hosted entry pages share employee authentication and never bootstrap a local desktop.
   const isHostedBrowser =
     !isElectronDesktopContext() &&
@@ -2323,7 +2323,9 @@ function AppShell({
                         remoteScoped ? '' : 'animate-page-transition'
                       }`}
                     >
-                      <TasksPage />
+                      <React.Suspense fallback={<div role="status" aria-label="Loading tasks" className="flex h-full items-center justify-center"><div className="aglit-remote-loading-mark" /></div>}>
+                        <TasksPage />
+                      </React.Suspense>
                     </div>
                   ) : null}
                   {(effectiveView === 'new-chat' ||

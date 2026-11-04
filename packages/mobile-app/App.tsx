@@ -3224,7 +3224,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
         onDiagnostic={reportNativeComputerDiagnostic} editRequest={localComputers.editRequest}
         computerRef={localComputers.active} computers={shouldShowNativeLogin ? localComputers.computers : mobileEmployeeComputers}
-        onNamed={localComputers.renamed}
+        onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? localComputers.close : undefined}
         sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} /></BrowserAccount.Provider>
     </View>}
