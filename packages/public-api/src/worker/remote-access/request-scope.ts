@@ -8,6 +8,7 @@ import {
   canonicalizeRemoteAccessPath,
   normalizeScopedPrefix,
 } from "./shell-path-rewrite";
+import { isVoiceWebSocketPath, readVoiceWebSocketProtocol } from './voice-websocket-protocol';
 
 export class InvalidRemoteRequestScope extends Error {}
 export class RetiredWorkspaceVanity extends InvalidRemoteRequestScope {}
@@ -115,6 +116,23 @@ export const resolveRemoteRouteInputs = (
   const pathname = isRoot
     ? "/remote-access"
     : canonicalizeRemoteAccessPath(rawPathname);
+  let voiceSessionToken: string | null = null;
+  if (request.headers.get('upgrade')?.toLowerCase() === 'websocket' &&
+      isVoiceWebSocketPath(pathname)) {
+    try {
+      voiceSessionToken = readVoiceWebSocketProtocol(
+        request.headers.get('sec-websocket-protocol')
+      ).sessionToken;
+    } catch {
+      throw new InvalidRemoteRequestScope();
+    }
+    if (voiceSessionToken && [
+      url.searchParams.get('remoteSession'),
+      url.searchParams.get('session'),
+      request.headers.get('x-aglit-remote-session'),
+    ].some(value => value && value.trim() !== voiceSessionToken))
+      throw new InvalidRemoteRequestScope();
+  }
   const realtime = matchManagedDeviceRealtimeAuthRoute(method, pathname);
   const match = matchRemoteBrowserRoute(pathname);
   const params = match?.params as
@@ -298,6 +316,7 @@ export const resolveRemoteRouteInputs = (
       isWebSocket:
         request.headers.get("upgrade")?.toLowerCase() === "websocket",
       remoteSessionToken:
+        voiceSessionToken ||
         url.searchParams.get("remoteSession")?.trim() ||
         request.headers.get("x-aglit-remote-session")?.trim() ||
         cookies["aglit_remote_session"] ||

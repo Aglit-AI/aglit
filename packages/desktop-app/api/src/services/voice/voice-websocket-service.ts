@@ -620,6 +620,9 @@ class VoiceWebSocketService {
   }
 
   private resolveRequestScopedPublicApiToken(req: IncomingMessage): string | null {
+    if ((req as any).__verifiedRemoteVoiceSessionId) {
+      return this.normalizeRequestScopedAccessToken((req as any).__verifiedVoiceUserToken);
+    }
     let queryToken: string | null = null;
     if (typeof req.url === 'string' && req.url.trim().length > 0) {
       try {
@@ -924,14 +927,16 @@ class VoiceWebSocketService {
 
     // Check for E2E encryption flag in query params (passed by client)
     const url = new URL(req.url || '', `http://${req.headers.host}`);
-    const remoteSessionKey = url.searchParams.get('session');
     const clientInstanceKey = url.searchParams.get('clientInstanceId');
-    const connectionKey = remoteSessionKey || clientInstanceKey || undefined;
+    // The upgrade verifier supplies this only after token and signed proof validation.
+    // Never index or log the bearer session token from the URL.
+    const verifiedSessionId = (req as any).__verifiedRemoteVoiceSessionId as string | undefined;
+    const connectionKey = verifiedSessionId || clientInstanceKey || undefined;
     const e2eEnabled = url.searchParams.get('e2e') === '1';
 
     // Detect if this is a remote session (requires E2E encryption)
     const isRemoteSession =
-      url.pathname.startsWith('/remote-access/') || url.searchParams.has('session');
+      url.pathname.startsWith('/remote-access/') || Boolean(verifiedSessionId);
 
     // Only the endpoint upgrade verifier may install these process-local credentials.
     const encryptionKey = (req as any).__e2eEncryptionKey as Buffer | undefined;
@@ -954,7 +959,7 @@ class VoiceWebSocketService {
       const existingSession = this.sessions.get(existingConnection);
       if (existingSession?.ws.readyState === WebSocket.OPEN) {
         voiceConsoleLog(
-          `🎤 [VoiceWS] Replacing active connection for "${connectionKey}" (${existingConnection} -> ${sessionId})`
+          `🎤 [VoiceWS] Replacing active verified voice connection (${existingConnection} -> ${sessionId})`
         );
         this.closeVoiceSocket(existingSession.ws, 4000, 'Replaced by new voice connection');
       } else if (existingSession) {

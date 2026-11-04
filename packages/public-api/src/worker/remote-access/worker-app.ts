@@ -49,6 +49,7 @@ import {
 import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess } from './team-device-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
+import { isVoiceWebSocketPath, readVoiceWebSocketProtocol, VOICE_WEBSOCKET_PROTOCOL } from './voice-websocket-protocol';
 
 export {
   isDeviceViewerAuthorizedByTeam,
@@ -2155,12 +2156,18 @@ const createProxiedRequest = async (
   user: AuthenticatedUser | null,
   _agentId: string | null,
   bodyBuffer: ArrayBuffer | null = null,
-  options?: ProxiedRequestOptions & { invitationCapability?: symbol }
+  options?: ProxiedRequestOptions & { invitationCapability?: symbol; verifiedVoiceUserToken?: string | null }
 ): Promise<Request> => {
   assertInvitationProxyTarget(targetUrl, options?.invitationCapability);
   const headers = new Headers(original.headers);
   const targetUrlObj = new URL(targetUrl);
   const originalUrl = new URL(original.url);
+  const isVoiceUpgrade = original.headers.get('upgrade')?.toLowerCase() === 'websocket' &&
+    isVoiceWebSocketPath(normalizeScopedPrefix(targetUrlObj.pathname));
+  const voiceProtocol = isVoiceUpgrade
+    ? readVoiceWebSocketProtocol(original.headers.get('sec-websocket-protocol'))
+    : null;
+  const voiceUserToken = isVoiceUpgrade ? options?.verifiedVoiceUserToken?.trim() || null : null;
   const isBootstrapAuthRequest =
     targetUrlObj.pathname === `${REMOTE_API_PREFIX}/auth` ||
     targetUrlObj.pathname.endsWith('/sessions/auth') ||
@@ -2199,6 +2206,10 @@ const createProxiedRequest = async (
   headers.delete('x-aglit-auth-mode');
   headers.delete(AGLIT_PROXY_TARGET_HOST_HEADER);
   headers.delete('x-aglit-remote-session');
+  if (voiceProtocol?.hasCredentialProtocols) {
+    // Never forward or echo the offered credential protocols at the endpoint.
+    headers.set('sec-websocket-protocol', VOICE_WEBSOCKET_PROTOCOL);
+  }
   // The desktop records these as session IP metadata. Do not let a viewer
   // supply them through the authenticated worker hop.
   headers.delete('x-aglit-remote-ip');
@@ -2259,6 +2270,9 @@ const createProxiedRequest = async (
   } else {
     headers.delete('x-aglit-user-token');
   }
+  if (isVoiceUpgrade && !stripRemoteSessionHeader && voiceUserToken && user) {
+    headers.set('x-aglit-user-token', voiceUserToken);
+  }
   headers.delete('x-aglit-model-proxy-token');
   if (forwardedCookies) {
     headers.set('Cookie', forwardedCookies);
@@ -2266,6 +2280,7 @@ const createProxiedRequest = async (
   // Forward remote session token for user-authenticated remote chat (required for SSE/streams)
   // unless explicitly disabled by caller for device-scoped auth requests.
   const effectiveRemoteSession =
+    voiceProtocol?.sessionToken ||
     (remoteSessionHeaderExplicitlyBlank ? null : remoteSessionHeader) ||
     (remoteSessionHeaderExplicitlyBlank ? null : remoteSessionCookie);
   if (!stripRemoteSessionHeader) {
@@ -3452,6 +3467,24 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     infoLog('[RemoteChatProxy]   Target URL for fetch:', urlForLog(targetUrl));
 
+    let verifiedVoiceUserToken: string | null = null;
+    if (isVoiceWebSocketPath(normalizeScopedPrefix(target.pathname))) {
+      const offered = readVoiceWebSocketProtocol(c.req.header('sec-websocket-protocol') ?? null);
+      const tokens = [
+        offered.userToken,
+        c.req.header('x-aglit-user-token'),
+        url.searchParams.get('token'),
+      ].map(value => value?.trim()).filter((value): value is string => Boolean(value));
+      if (new Set(tokens).size === 1 &&
+          tokens[0] && tokens[0].length <= 4096 && !/[\x00-\x20\x7f]/.test(tokens[0])) {
+        const authService = c.get('authService') as AuthorizationService;
+        const tokenUser = await authService.verifyGoogleApiAccessToken(tokens[0]);
+        if (authenticatedUser?.email &&
+            tokenUser?.email?.trim().toLowerCase() === authenticatedUser.email.trim().toLowerCase())
+          verifiedVoiceUserToken = tokens[0];
+      }
+    }
+
     // WebSocket upgrades use the same signed identity and registered-device transport as HTTP.
     // A model token alone cannot authenticate the desktop publisher presence channel.
     try {
@@ -3470,6 +3503,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             deviceId: requestedDeviceId,
             authMode: 'email',
           },
+          verifiedVoiceUserToken,
         }
       );
       infoLog(
