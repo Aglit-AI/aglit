@@ -12,7 +12,7 @@ sequenceDiagram
   participant Authenticator
   App->>API: OAuth exchange or email-code login
   API-->>App: 428, browser ticket and separate completion ticket
-  App->>Browser: Open hosted verification page
+  App->>Browser: Inline web dialog or native browser handoff
   Browser->>API: Request one-time challenge
   Browser->>Authenticator: WebAuthn with user verification required
   Authenticator-->>Browser: Signed assertion
@@ -27,6 +27,6 @@ Session cookies carry HMAC-protected passkey policy/version and verification-tim
 
 Production ceremonies use `https://console.aglit.ai`. Local development uses its actual HTTPS origin, or localhost's secure-context exception, with separate credentials and isolated state. `console.aglit.app` acceptance must verify the active source binding, including its API, shared renderer and generated client. A localhost enrollment does not establish `.app`, native-app or production acceptance.
 
-The shared public API client handles the pending response. Web uses an explicit browser link to avoid popup blocking; Desktop opens its system browser; React Native uses its existing external-link path. Existing app callbacks consume the completed login response. Older clients without this handler cannot complete MFA-enabled login and must be updated before enabling it.
+The shared public API client handles the pending response. Same-origin web login invokes WebAuthn inside the shared auth dialog and continues automatically on success. Enrollment starts from an explicit Continue button. Cross-origin web entry points retain an explicit browser link because ceremonies must run on their registered origin. Desktop opens its system browser; React Native uses its existing external-link path. Existing app callbacks consume the completed login response. Older clients without this handler cannot complete MFA-enabled login and must be updated before enabling it.
 
 The production and local Wrangler configurations include `PASSKEY_STATE` and the additive `account-passkeys-v1` migration. Publish through the existing package Pipelines, retaining normal release gates. Do not enable MFA on a production account until the intended clients have passed actual login acceptance.
