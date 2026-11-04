@@ -1,19 +1,44 @@
 import type { R2Bucket } from '@cloudflare/workers-types';
 import { createHash } from 'node:crypto';
 import { parseManagedDeviceEnvelope } from '@aglit-ai/crypto/sealed-managed-device';
-import { employeeTeamPublicKeys, selectEmployeeTeamAssignments } from '@aglit-ai/types/employee-task-delegation';
-import workspaces from '../../../../pipeline-app/data/generated-enterprise-workspaces.json';
+import { enrolledTeamForDevice, type EnrolledTeamEnv } from '../enrolled-team';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
+import { enrolledComputerIdentity, type ComputerIdentityEnv } from '../computer-identity';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
-const PIPELINE_ROUTE = /^\/remote-access\/api\/pipelines\/native\/(?:admissions|receipts|logs)$/;
+const PIPELINE_ROUTE = /^\/remote-access\/api\/pipelines\/native\/(?:admissions|receipts|logs|cli-acceptance)$/;
 const FILE_ROUTE = /^\/remote-access\/api\/session-assets\/([^/]+)\/([^/]+)\/e2ee\/([0-9a-f-]{36})$/;
+const TEAM_ENROLLMENT_ROUTE = /^\/remote-access\/api\/teams\/([A-Za-z0-9._:-]{1,128})\/enrollment-broadcast$/;
 export type AuthenticatedEmployeeRequest = {
-  kind: 'task' | 'file' | 'pipeline';
+  kind: 'task' | 'file' | 'pipeline' | 'enrollment';
   targetDeviceId: string;
   rawBody: string;
   byteCount?: number;
 };
+
+async function authenticateOwnerPipelineRequest(request: Request, env: ComputerIdentityEnv & { AGLIT_ARTIFACTS?: R2Bucket },
+  envelope: ReturnType<typeof parseManagedDeviceEnvelope>, rawBody: string): Promise<AuthenticatedEmployeeRequest | Response> {
+  const deny = (status: number, error: string) => Response.json({ error }, { status });
+  const [source, target] = await Promise.all([
+    enrolledComputerIdentity(env, envelope.sourceDeviceId, { requireEnabled: true }),
+    enrolledComputerIdentity(env, envelope.targetDeviceId, { requireEnabled: true }),
+  ]);
+  if (!source || !target || typeof source.ownerUserId !== 'string' || !source.ownerUserId.trim() ||
+      source.ownerUserId !== target.ownerUserId) return deny(403, 'Pipeline owner endpoints unavailable');
+  const signed = await verifyThirdPartyDeviceRequest({ request,
+    bodySha256: createHash('sha256').update(rawBody).digest('hex'), expectedPath: envelope.path,
+    expectedSignatureVersion: 'v1', trustedPublicKeys: new Map([[source.deviceId, source.publicKey]]), env: {},
+  });
+  if (!signed.ok) return deny(signed.status, signed.code);
+  if (signed.deviceId !== source.deviceId) return deny(403, 'Pipeline signing source mismatch');
+  if (!env.AGLIT_ARTIFACTS) return deny(503, 'Employee replay protection unavailable');
+  const nonceKey = createHash('sha256').update(JSON.stringify([signed.deviceId, request.headers.get('x-aglit-request-nonce')])).digest('hex');
+  const claimed = await env.AGLIT_ARTIFACTS.put(`employee-delegation/nonces/${nonceKey}`, '1', { onlyIf: { etagDoesNotMatch: '*' } });
+  if (!claimed) return deny(409, 'Employee request nonce consumed');
+  // This is opaque transport only. The target must still decrypt and authorize
+  // the exact native grant, source, node, configuration and command custody.
+  return { kind: 'pipeline', targetDeviceId: target.deviceId, rawBody };
+}
 
 /** The relay authorizes enrolled endpoints using signed opaque envelopes.
  * Only the destination can parse or authorize application task/file/native-pipeline contents.
@@ -21,17 +46,32 @@ export type AuthenticatedEmployeeRequest = {
  */
 export async function authenticateEmployeeRequest(
   request: Request,
-  env: { AGLIT_ARTIFACTS?: R2Bucket }
+  env: EnrolledTeamEnv & { AGLIT_ARTIFACTS?: R2Bucket }
 ): Promise<AuthenticatedEmployeeRequest | Response | null> {
   const url = new URL(request.url);
+  const membership = /^\/remote-access\/api\/teams\/([A-Za-z0-9._:-]{1,128})\/membership$/.exec(url.pathname);
+  if (membership) {
+    const deny = () => Response.json({ error: 'team_membership_denied' }, { status: 403 });
+    if (request.method !== 'GET' || url.search || request.headers.has('content-encoding')) return deny();
+    try {
+      const source = request.headers.get('x-aglit-device-id') ?? '';
+      const enrolled = await enrolledTeamForDevice(env, source);
+      if (!enrolled || enrolled.team.teamId !== membership[1] || enrolled.keys.size > 50) return deny();
+      const signed = await verifyThirdPartyDeviceRequest({ request, expectedPath: url.pathname,
+        bodySha256: createHash('sha256').update('').digest('hex'), trustedPublicKeys: enrolled.keys, env: {} });
+      if (!signed.ok || signed.deviceId !== source) return deny();
+      return Response.json({ deviceIds: [...enrolled.keys.keys()] }, { headers: { 'Cache-Control': 'private, no-store' } });
+    } catch { return Response.json({ error: 'team_membership_unavailable' }, { status: 503 }); }
+  }
   const file = request.method === 'PUT';
   const pipeline = PIPELINE_ROUTE.test(url.pathname);
-  const route = file ? FILE_ROUTE.exec(url.pathname) : TASK_ROUTE.exec(url.pathname) ?? (pipeline ? PIPELINE_ROUTE.exec(url.pathname) : null);
+  const enrollment = TEAM_ENROLLMENT_ROUTE.exec(url.pathname);
+  const route = file ? FILE_ROUTE.exec(url.pathname) : TASK_ROUTE.exec(url.pathname) ?? enrollment ?? (pipeline ? PIPELINE_ROUTE.exec(url.pathname) : null);
   const employeeHeaders = request.headers.has('x-aglit-device-id') || request.headers.has('x-aglit-employee-file-manifest');
   if (!employeeHeaders) return null;
   // Legacy plaintext file routes cannot fall through into ordinary viewer dispatch.
   const isEmployeeRoute = /^\/remote-access\/api\/(?:agents\/[^/]+\/tools\/execute|session-assets\/)/.test(url.pathname);
-  if (!isEmployeeRoute && !pipeline) return null;
+  if (!isEmployeeRoute && !pipeline && !enrollment) return null;
   const deny = (status: number, error: string) => Response.json({ error }, { status });
   if (!route || (!file && request.method !== 'POST')) return deny(400, 'Encrypted employee transport required');
   try {
@@ -46,37 +86,34 @@ export async function authenticateEmployeeRequest(
       if (!/^[1-9][0-9]*$/.test(length) || Number(length) < 20 || Number(length) > 1074069524 || request.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream') return deny(400, 'Invalid encrypted file length');
       byteCount = Number(length);
     } else {
-      if (Number(request.headers.get('content-length')) > (pipeline ? 65536 : 24 * 1024 * 1024)) return deny(413, 'Encrypted request too large');
+      const limit = pipeline ? 65536 : enrollment ? 1500000 : 24 * 1024 * 1024;
+      if (Number(request.headers.get('content-length')) > limit) return deny(413, 'Encrypted request too large');
       rawBody = await request.clone().text();
-      if (rawBody.length > (pipeline ? 65536 : 24 * 1024 * 1024)) return deny(413, 'Encrypted request too large');
+      if (rawBody.length > limit) return deny(413, 'Encrypted request too large');
     }
     let envelope;
     try { envelope = parseManagedDeviceEnvelope(JSON.parse(rawBody)); }
     catch { return deny(400, 'Encrypted employee envelope required'); }
-    if (envelope.method !== request.method || envelope.path !== url.pathname || (!pipeline && envelope.agentId !== decodeURIComponent(route[1]))) return deny(403, 'Employee routing scope mismatch');
-    const configuredTeams = workspaces.workspaces.filter(entry =>
-      'employeeTeams' in entry && entry.employeeTeams?.some(team => team.managerDeviceId === envelope.sourceDeviceId || team.icDeviceIds.includes(envelope.sourceDeviceId))
-    );
-    if (configuredTeams.length !== 1) return deny(403, 'Employee team assignment unavailable');
-    const workspace = configuredTeams[0];
-    const assignments = selectEmployeeTeamAssignments(
-      'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [],
-      'employeeTeams' in workspace ? (workspace.employeeTeams ?? []) : [],
-      envelope.sourceDeviceId
-    );
-    const trustedPublicKeys = employeeTeamPublicKeys(assignments);
+    if (envelope.method !== request.method || envelope.path !== url.pathname ||
+      (enrollment ? envelope.agentId !== `team:${enrollment[1]}:${envelope.targetDeviceId}` :
+        !pipeline && envelope.agentId !== decodeURIComponent(route[1]))) return deny(403, 'Employee routing scope mismatch');
+    if (pipeline && envelope.agentId === `pipeline-device:${envelope.targetDeviceId}`)
+      return await authenticateOwnerPipelineRequest(request, env, envelope, rawBody);
+    const enrolled = await enrolledTeamForDevice(env, envelope.sourceDeviceId);
+    if (!enrolled) return deny(403, 'Employee team assignment unavailable');
+    if (enrollment && enrolled.team.teamId !== enrollment[1]) return deny(403, 'Enrollment team scope mismatch');
+    const trustedPublicKeys = enrolled.keys;
     const signed = await verifyThirdPartyDeviceRequest({
       request, bodySha256: createHash('sha256').update(rawBody).digest('hex'),
       expectedPath: url.pathname, expectedSignatureVersion: file ? 'asset-v1' : 'v1', trustedPublicKeys, env: {},
     });
     if (!signed.ok) return deny(signed.status, signed.code);
     if (signed.deviceId !== envelope.sourceDeviceId) return deny(403, 'Employee signing source mismatch');
-    const targets = assignments.filter(entry => entry.primaryLaptopDeviceId === envelope.targetDeviceId && entry.agentId === envelope.agentId);
-    if (targets.length !== 1 || !trustedPublicKeys.has(envelope.targetDeviceId)) return deny(403, 'Employee destination is not enrolled');
+    if ((!enrollment && enrolled.agentId(envelope.targetDeviceId) !== envelope.agentId) || !trustedPublicKeys.has(envelope.targetDeviceId)) return deny(403, 'Employee destination is not enrolled');
     if (!env.AGLIT_ARTIFACTS) return deny(503, 'Employee replay protection unavailable');
     const nonceKey = createHash('sha256').update(JSON.stringify([signed.deviceId, request.headers.get('x-aglit-request-nonce')])).digest('hex');
     const claimed = await env.AGLIT_ARTIFACTS.put(`employee-delegation/nonces/${nonceKey}`, '1', { onlyIf: { etagDoesNotMatch: '*' } });
     if (!claimed) return deny(409, 'Employee request nonce consumed');
-    return { kind: file ? 'file' : pipeline ? 'pipeline' : 'task', targetDeviceId: envelope.targetDeviceId, rawBody, ...(file ? { byteCount } : {}) };
+    return { kind: file ? 'file' : pipeline ? 'pipeline' : enrollment ? 'enrollment' : 'task', targetDeviceId: envelope.targetDeviceId, rawBody, ...(file ? { byteCount } : {}) };
   } catch { return deny(503, 'Employee delegation authorization unavailable'); }
 }

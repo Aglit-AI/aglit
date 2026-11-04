@@ -42,6 +42,7 @@
 @property(nonatomic) int height;
 @property(nonatomic, weak) UIView *captureView;
 @property(nonatomic) NSUInteger viewFrameSerial;
+@property(nonatomic) CFTimeInterval lastViewFrameTime;
 @property(nonatomic, copy) void (^snapshotCompletion)(UIImage *image, NSError *error);
 - (void)renderViewFrame;
 - (void)begin:(void (^)(NSError *error))completion;
@@ -56,7 +57,7 @@
 }
 - (NSDictionary *)getSettings {
   NSMutableDictionary *settings = [@{ @"deviceId": self.deviceId ?: @"aglit-mini-computer",
-                                     @"frameRate": self.captureView ? @10 : @15 } mutableCopy];
+                                     @"frameRate": self.captureView ? @5 : @15 } mutableCopy];
   // ReplayKit may start before its first sample. Unknown dimensions stay absent
   // until actual pixels arrive; the physical display is not the scene's size.
   if (self.width > 0 && self.height > 0) {
@@ -77,7 +78,7 @@
       name:UIApplicationWillResignActiveNotification object:nil];
   if (self.captureView) {
     self.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    dispatch_source_set_timer(self.timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 10, NSEC_PER_MSEC * 10);
+    dispatch_source_set_timer(self.timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 5, NSEC_PER_MSEC * 10);
     dispatch_source_set_event_handler(self.timer, ^{ [weakSelf renderViewFrame]; });
     dispatch_resume(self.timer);
     return;
@@ -185,9 +186,26 @@
 }
 // A bounded, app-owned view renderer. This is not ReplayKit or OS screen capture.
 // WebKit snapshots contain actual page pixels; protected/video layers may be absent.
+- (UIView *)firstResponderInView:(UIView *)view {
+  if (view.isFirstResponder) return view;
+  for (UIView *child in view.subviews) {
+    UIView *responder = [self firstResponderInView:child];
+    if (responder) return responder;
+  }
+  return nil;
+}
 - (void)renderViewFrame {
   if (self.stopped || atomic_exchange(&_framePending, true)) return;
   UIView *view = self.captureView;
+  UIView *input = [self firstResponderInView:view.window];
+  BOOL editingChat = [input conformsToProtocol:@protocol(UIKeyInput)] && ![input isDescendantOfView:view];
+  CFTimeInterval now = CACurrentMediaTime();
+  // Keep proof snapshots immediate. Live preview yields UI-thread time to chat typing.
+  if (!self.snapshotCompletion && now - self.lastViewFrameTime + 0.01 < (editingChat ? 0.5 : 0.2)) {
+    atomic_store(&_framePending, false);
+    return;
+  }
+  self.lastViewFrameTime = now;
   if (!view.window || view.hidden || view.alpha < 0.01 || view.bounds.size.width < 2 || view.bounds.size.height < 2) {
     [self finish:[NSError errorWithDomain:@"AglitCapture" code:3 userInfo:@{
       NSLocalizedDescriptionKey: @"The desktop view must remain attached, laid out and opaque for view rendering." }]];

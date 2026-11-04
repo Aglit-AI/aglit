@@ -73,6 +73,16 @@ async function createHostSourceTransport({output,id,validateHostPid,onStarted,on
    if(closedTransport)return reject(response,503,'Host source session has closed');
    const raw=request.rawHeaders.map((_,index)=>index%2===0?request.rawHeaders[index].toLowerCase():undefined).filter(Boolean);
    if(raw.some((name,index)=>raw.indexOf(name)!==index)||Object.hasOwn(request.headers,'origin')||Object.keys(request.headers).some(name=>name.startsWith('access-control-'))||request.headers['x-aglit-host-source-session']!==id)return reject(response,403,'This local Host source session is required');
+   if(request.method==='GET'&&request.url==='/cli-bootstrap'){
+    if(stopping||Object.hasOwn(request.headers,'transfer-encoding')||Number(request.headers['content-length']||0)!==0)return reject(response,400,'Source reads require the active original session');
+    const prepared=require('../../../scripts/deploy/prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(path.resolve(__dirname,'../../..'));
+    const bytes=fs.readFileSync(prepared.archive);
+    if(bytes.length!==prepared.descriptor.archiveBytes||digest(bytes)!==prepared.descriptor.archiveSha256)throw unavailable();
+    const payload=JSON.stringify({kind:'aglit-host-cli-bootstrap-v1',session:id,descriptor:prepared.descriptor,archive:bytes.toString('base64')});
+    const body=Buffer.from(JSON.stringify({payload,signature:crypto.sign(null,Buffer.from(payload),pair.privateKey).toString('base64')}));
+    if(body.length>96*1024**2)throw unavailable();
+    response.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Length':body.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});response.end(body);return;
+   }
    if(request.method==='GET'&&request.url==='/desktop-source'){
     if(Object.hasOwn(request.headers,'transfer-encoding')||Number(request.headers['content-length']||0)!==0)return reject(response,400,'Source reads do not accept a request body');
     if(!desktopSnapshot||stopping)return reject(response,404,'No Desktop generation has been published');

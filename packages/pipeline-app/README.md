@@ -2,7 +2,7 @@
 
 Pipeline owns private managed-device configuration, workspace presets, workspace exports and release operations. The desktop runtime receives the configured resources for its own enrolled device; it does not receive the complete fleet configuration as part of its code update.
 
-`data/managed-device-workspaces.json` maps enrolled devices to their deployed workspaces; `data/managed-device-registry.json` binds device identities. `workspaces.config.json` selects the managed workspace builders. `workspaces/aglit` and `workspaces/enterprise` contain the private workspace definitions and assets. `workspaces/defaults` builds/exports the shared sources owned by `root-workspace`. These directories are internal modules, not independent pnpm workspace packages; their `package.json` files only declare ESM interpretation.
+`workspaces/defaults` owns the shared default workspace and team behavior. Users' saved agent settings and persisted account teams are authoritative. Private employee/enterprise presets are removed. `data/managed-device-registry.json` and `data/team-device-roster.json` are operator deployment inventory, never product defaults or account-access grants. They preserve original physical-device identities. These records are excluded from public desktop packages.
 
 - `pnpm --filter @aglit-ai/pipeline-app run build:managed-workspaces` compiles and exports the configured managed workspaces.
 - `pnpm --filter @aglit-ai/pipeline-app run workspaces:defaults:build` builds generic default resources.
@@ -19,22 +19,23 @@ Release builds share the persistent area/cache convention documented in `docs/ar
 
 ## Deploy the Pipeline UI and configuration
 
-The current package release queue builds and deploys integrated changes through the Public API target. `pnpm --filter @aglit-ai/pipeline-app deploy:plan` describes the target without publishing. `pnpm --filter @aglit-ai/pipeline-app deploy` remains the package-owned release entry point. See [package CD](../../docs/agent-guidance/package-cd.md) for current release ownership and progression controls.
+The installed device Pipeline service polls registered Git repositories and discovers their committed package definitions. To run Pipelines with the existing checkout, use [repository Pipeline polling](../../docs/agent-guidance/repository-pipeline-polling.md). The legacy Package CD scheduler and installers are retired.
+
+Pipeline UI changes ship through the Public API target. `pnpm --filter @aglit-ai/pipeline-app deploy:plan` describes the target without publishing. `pnpm --filter @aglit-ai/pipeline-app deploy` remains the package-owned release entry point.
 
 The UI and release catalog share the existing `aglit-public-api` Worker and authentication boundary. Current queue reports and progression settings use the existing KV namespace. Historical controller records remain stored independently; their original device service is not a dependency of the current dashboard or queue.
 
 ## Frontend ownership
 
-`src/` owns the Pipeline browser controller and nonce-protected HTML renderer.
-`@aglit-ai/shared-ui/management` supplies the common page, theme, buttons, dialogs
-and status badges used by Teams. `pnpm --filter @aglit-ai/pipeline-app build:ui`
-compiles only this frontend to `dist/`; managed workspace builds stay separate.
+The Pipeline UI and scoped browser transport are owned by
+`packages/runtime-ui/src/management/pipelines`. `ManagementSettings` mounts them
+inside the shared user-settings dialog, using the existing session, device keys
+and scoped remote transport on the app origin. No independent app path is needed.
 
-The public API imports `@aglit-ai/pipeline-app/ui` after its existing authentication
-and operator checks. Backend policy helpers and generated API route metadata stay
-authoritative. The package rename preserves `/pipeline`, hosted URLs, flow IDs,
-runtime state, device identities and historical release artifact directories.
-
+This package retains native execution, workspace configuration and compatibility
+UI exports. `build:ui` prepares the shared management modules before compiling
+those exports. Old hosted document links redirect to Console settings; machine
+API paths and signed publication origins retain their existing contracts.
 
 ## Employee execution
 

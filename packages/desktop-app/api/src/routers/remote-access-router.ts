@@ -1,4 +1,9 @@
-import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
+import { createSshTunnelRouter } from './ssh-tunnel-router';
+import { createRemoteSystemSettingsRouter } from './remote-system-settings-router';
+import { matchRoute } from '@aglit-ai/types';
+import { normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
+import { NativeHistoryAccessError } from '../services/provider/codex-session-history';
+import { createModelConnectionsRouter } from './model-connections-router';
 import { createNativePipelinesRouter } from './native-pipelines-router';
 import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
 import { createRemotePipelinesRouter } from './remote-pipelines-router';
@@ -27,27 +32,17 @@ import { DesktopService } from '../services/core/desktop-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { PausedToolService } from '../services/agent/paused-tool-service';
-import { ChatHistoryService } from '../services/chat/chat-history-service';
-import { sendTimedChatDetailResponse } from '../services/chat/chat-detail-response-timing';
+import { PausedToolService } from '../runtime/desktop-approvals';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
-import {
-  getActiveProviderInvocations,
-  isSessionActive,
-} from '../services/chat/chat-orchestrator-service';
-import {
-  buildActiveSessionStateMap,
-  serializeRecentConversationSummaries,
-} from '../services/chat/recent-conversation-summary';
-import { DurableTaskRuntimeStore } from '../services/task/durable-task-runtime-store';
+import { isSessionActive } from '../services/chat/chat-orchestrator-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TaskService } from '../services/task/task-service';
-import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { invitationConversationHandler } from './invitation-conversation-router';
 import { notificationRecipientHandler } from './notification-recipient-router';
 import { SystemSettingsService } from '../services/system-settings-service';
-import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
-import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { LiveStreamEventStore } from '../runtime/desktop-streams';
+import { StreamStateRepository } from '../runtime/desktop-streams';
 import {
   REMOTE_SESSION_COOKIE,
   RemoteSessionService,
@@ -644,23 +639,6 @@ const handleToolApproval = async (
       container.resolve<AgentManagementService>('AgentManagementService');
     await pausedToolService.ensureStorageLoaded();
 
-    const buildFallbackToolInfo = (entry: {
-      toolName: string;
-      arguments: Record<string, any>;
-      sessionId?: string;
-      presentation?: { resolvedToolId?: string | null } | null;
-    }) => {
-      const sessionId = entry.sessionId ?? targetSessionId;
-      if (!sessionId) {
-        throw new Error(`Missing sessionId for ${action} ${toolExecutionId ?? 'approval batch'}`);
-      }
-      return {
-        toolName: entry.presentation?.resolvedToolId || entry.toolName,
-        arguments: entry.arguments,
-        sessionId,
-      };
-    };
-
     if (action === 'approve_all') {
       if (!targetSessionId) {
         return res.status(400).json({
@@ -671,37 +649,28 @@ const handleToolApproval = async (
 
       const approvedTools: string[] = [];
       const errors: string[] = [];
-      const attemptedApprovalIds = new Set<string>();
-      const maxApproveAllPasses = 6;
 
-      for (let pass = 0; pass < maxApproveAllPasses; pass += 1) {
-        const pendingBatch = pausedToolService
-          .listPendingApprovalsForSession(targetSessionId)
-          .filter(
-            entry =>
-              entry.status === 'pending' &&
-              isApprovalInRequestedScope(entry, targetAgentId, targetSessionId) &&
-              !attemptedApprovalIds.has(entry.id)
+      const pendingBatch = pausedToolService
+        .listPendingApprovalsForSession(targetSessionId)
+        .filter(
+          entry =>
+            entry.status === 'pending' &&
+            isApprovalInRequestedScope(entry, targetAgentId, targetSessionId)
+        );
+
+      for (const approval of pendingBatch) {
+        try {
+          await agentManagementService.approvePendingTool(
+            approval.agentId,
+            approval.id
           );
-        if (pendingBatch.length === 0) {
-          break;
-        }
-        for (const approval of pendingBatch) {
-          attemptedApprovalIds.add(approval.id);
-          try {
-            await agentManagementService.approvePendingTool(
-              approval.agentId,
-              approval.id,
-              buildFallbackToolInfo(approval)
-            );
-            approvedTools.push(approval.presentation.displayName || approval.toolName);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            if (message.toLowerCase().includes('not found')) {
-              continue;
-            }
-            errors.push(`${approval.presentation.displayName || approval.toolName}: ${message}`);
+          approvedTools.push(approval.presentation.displayName || approval.toolName);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (message.toLowerCase().includes('not found')) {
+            continue;
           }
+          errors.push(`${approval.presentation.displayName || approval.toolName}: ${message}`);
         }
       }
 
@@ -761,8 +730,8 @@ const handleToolApproval = async (
             .approvePendingTool(
               pendingEntry.agentId,
               pendingEntry.id,
-              buildFallbackToolInfo(pendingEntry),
-              normalizeRequestString(body.manualActionId)
+              normalizeRequestString(body.manualActionId), undefined, undefined,
+              body.userInputAnswers as import('@aglit-ai/types').NativeUserInputAnswers | undefined
             )
             .then(() => undefined),
         hadPendingApproval: hadAuthoritativePendingApproval,
@@ -787,7 +756,6 @@ const handleToolApproval = async (
       pendingEntry.id,
       typeof body.reason === 'string' ? body.reason : undefined,
       {
-        fallbackToolInfo: buildFallbackToolInfo(pendingEntry),
       }
     );
     return res.json({
@@ -1021,6 +989,26 @@ const createSurfaceApiRouter = (): Router => {
   const sharedChatsRouter = lazyMount(() => createChatsRouter());
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
   router.use(requireAuthenticatedRemoteChannel);
+  // Custom remote tool/voice/approval routes also need the native-thread binding;
+  // canonical BaseRouter routes alone do not cover this authenticated surface.
+  const admitNativeHistoryRoute: RequestHandler = async (req, res, next) => {
+    try {
+      await normalizeNativeHistorySelectors(req, container.resolve<FileStorageManager>('StorageManager'),
+        (req as RemoteAccessRequest).agentId, matchRoute(req.method, req.originalUrl, 'remote')?.operationId);
+      projectNativeHistoryResponse(req, res);
+      return next();
+    } catch (error) {
+      if (error instanceof NativeHistoryAccessError)
+        return res.status(403).json({ success: false, error: 'native_history_scope_denied', message: error.message });
+      return next(error);
+    }
+  };
+  router.use(admitNativeHistoryRoute);
+  // Express only exposes URL selectors after matching the custom route.
+  router.param('sessionId', (req, res, next) => { void admitNativeHistoryRoute(req, res, next); });
+  router.use('/ssh', lazyMount(createSshTunnelRouter));
+  router.use('/models', lazyMount(() => createModelConnectionsRouter()));
+  router.use('/system', lazyMount(createRemoteSystemSettingsRouter));
   router.use('/pipelines/native', lazyMount(createNativePipelinesRouter));
   router.use('/pipelines', lazyMount(createRemotePipelinesRouter));
   // Site bytes use the same verified request and sole encrypted response writer.
@@ -1212,73 +1200,8 @@ const createSurfaceApiRouter = (): Router => {
     }
     return res.json({ success: true, agent: serializeRemoteAgent(agent) });
   });
-  router.get('/chats', async (req, res) => {
-    const agentId = getFirstQueryValue(req.query.agentId) ?? undefined;
-    const includeHidden = getFirstQueryValue(req.query.includeHidden) === 'true';
-    const requestedRemoteAuthUserEmail =
-      getFirstQueryValue(req.query.remoteAuthUserEmail)?.trim().toLowerCase() ?? '';
-    const remoteAuthUserEmail = requestedRemoteAuthUserEmail || undefined;
-    const workspaceId = getRemoteWorkspaceIdFromRequest(req) ?? undefined;
-    const result = await container.resolve(ChatHistoryService).getRecentConversations({
-      ...(agentId ? { agentId } : {}),
-      ...(workspaceId ? { workspaceId } : {}),
-      limit: getPositiveIntQueryValue(req.query, 'limit', 20),
-      offset: getPositiveIntQueryValue(req.query, 'offset', 0),
-      sortBy: 'lastActivity',
-      sortOrder: 'desc',
-      includeMessages: false,
-      includeToolExecutions: false,
-      includeHidden,
-      ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
-    });
-    const durableRuns = await container.resolve(DurableTaskRuntimeStore).list(500);
-    const activeSessionMap = buildActiveSessionStateMap(
-      getActiveProviderInvocations(),
-      durableRuns
-    );
-    const summaries = serializeRecentConversationSummaries(result.conversations, activeSessionMap);
-    return res.json({
-      success: true,
-      summaries,
-      totalCount: result.totalCount,
-      lastScanTime: result.lastScanTime,
-      hasMore: result.hasMore,
-    });
-  });
-  router.get('/chats/:sessionId', async (req, res) => {
-    const sessionId = req.params.sessionId?.trim();
-    const agentId = getFirstQueryValue(req.query.agentId);
-    if (!sessionId) {
-      return res.status(400).json({
-        success: false,
-        error: 'sessionId is required',
-      });
-    }
-    const startedAtMs = Date.now();
-
-    const nativeScope = customerGuestConsoleReceipt(req);
-    const conversation = await container.resolve(ChatHistoryService).getConversationById(
-      sessionId,
-      agentId,
-      {
-        allowOwnedEmptySession: nativeScope?.canReadSession(
-          sessionId, agentId ?? nativeScope.agentId
-        ) === true,
-        includeMessages: getBooleanQueryValue(req.query, 'includeMessages') ?? true,
-        includeToolExecutions: getBooleanQueryValue(req.query, 'includeToolExecutions') ?? true,
-        includeFullToolData: getBooleanQueryValue(req.query, 'includeFullToolData') ?? false,
-        messageLimit: getPositiveIntQueryValue(req.query, 'messageLimit') ?? 100,
-        messageOffset: getPositiveIntQueryValue(req.query, 'messageOffset'),
-        toolExecutionLimit: getPositiveIntQueryValue(req.query, 'toolExecutionLimit') ?? 100,
-        toolExecutionOffset: getPositiveIntQueryValue(req.query, 'toolExecutionOffset'),
-      },
-      `${sessionId.slice(0, 8)}-${startedAtMs}`
-    );
-    if (!conversation) {
-      return res.status(404).json({ success: false, error: 'Conversation not found' });
-    }
-    return sendTimedChatDetailResponse(res, sessionId, startedAtMs, conversation);
-  });
+  // List/detail share the native catalogue, pagination and original-owner binding
+  // with local clients. Do not shadow them with Aglit's transcript cache.
   router.post('/agents/:agentId/tools/execute', async (req, res) => {
     return container
       .resolve<AgentManagementService>('AgentManagementService')

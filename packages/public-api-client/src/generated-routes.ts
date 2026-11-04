@@ -323,6 +323,12 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['PipelineWorkflowHistory'];
   };
+  '/subdomains/device-health': {
+    input: {};
+    output: {
+  "success": true;
+};
+  };
   '/subdomains/register-device': {
     input: components['schemas']['PublicApiDeviceTunnelRegistrationRequest'];
     output: components['schemas']['PublicApiDeviceTunnelTokenResponse'];
@@ -336,8 +342,10 @@ export interface GeneratedPublicApiRoutes {
     output: unknown;
   };
   '/subscriptions/checkout': {
-    input: {};
-    output: unknown;
+    input: Record<string, unknown>;
+    output: {
+  "url": string;
+};
   };
   '/subscriptions/mac/verify': {
     input: {
@@ -355,6 +363,12 @@ export interface GeneratedPublicApiRoutes {
   "purchaseId": string;
 };
     output: components['schemas']['MobileSubscriptionStatus'];
+  };
+  '/subscriptions/portal': {
+    input: Record<string, unknown>;
+    output: {
+  "url": string;
+};
   };
   '/subscriptions/receipts': {
     input: {};
@@ -406,6 +420,26 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['TeamManagementSnapshot'] | components['schemas']['TeamManagementTeam'];
   };
+  '/team/enrollment': {
+    input: {
+  "teamId": string;
+};
+    output: {
+  "proposal": {
+  "teamId": string;
+  "requestId": string;
+  "computers": {
+  "deviceId": string;
+  "publicKey": string;
+}[];
+};
+  "computerNames": Record<string, string>;
+};
+  };
+  '/team/setup': {
+    input: components['schemas']['AccountTeamSetup'];
+    output: components['schemas']['TeamManagementTeam'];
+  };
   '/users/create-with-oauth': {
     input: components['schemas']['PublicApiCreateUserWithOAuthRequest'];
     output: components['schemas']['PublicApiCreateUserWithOAuthResponse'];
@@ -429,7 +463,7 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/users/me/devices': {
-    input: {} | components['schemas']['GenericObject'];
+    input: {} | components['schemas']['PublicApiComputerRegistrationRequest'];
     output: components['schemas']['PublicApiRemoteDesktopDeviceListResponse'] | components['schemas']['GenericObject'];
   };
   '/users/me/devices/:deviceId': {
@@ -452,14 +486,6 @@ export interface GeneratedPublicApiRoutes {
   '/users/me/logout': {
     input: {};
     output: components['schemas']['GenericObject'];
-  };
-  '/users/me/music': {
-    input: components['schemas']['MusicRequest'];
-    output: components['schemas']['MusicResult'];
-  };
-  '/users/me/music/worker': {
-    input: components['schemas']['MusicWorkerRequest'];
-    output: components['schemas']['MusicResult'];
   };
   '/users/me/opened-chats': {
     input: {} | {
@@ -866,7 +892,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["email","requestType","maxAnnualCommitUsd","computerCount","workflowDescription","workflowFrequency"],
+    requestBodyKeys: ["email","requestType"],
   },
   '/device-recovery/poll': {
     pathTemplate: '/device-recovery/poll',
@@ -1172,6 +1198,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
+  '/subdomains/device-health': {
+    pathTemplate: '/subdomains/device-health',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/subdomains/register-device': {
     pathTemplate: '/subdomains/register-device',
     method: 'POST',
@@ -1201,8 +1235,8 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'POST',
     methods: ["POST"],
     target: 'api',
-    responseKind: 'void',
-    requestBodyKeys: null,
+    responseKind: 'json',
+    requestBodyKeys: [],
   },
   '/subscriptions/mac/verify': {
     pathTemplate: '/subscriptions/mac/verify',
@@ -1227,6 +1261,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["store","purchaseId"],
+  },
+  '/subscriptions/portal': {
+    pathTemplate: '/subscriptions/portal',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: [],
   },
   '/subscriptions/receipts': {
     pathTemplate: '/subscriptions/receipts',
@@ -1275,6 +1317,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/team/enrollment': {
+    pathTemplate: '/team/enrollment',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["teamId"],
+  },
+  '/team/setup': {
+    pathTemplate: '/team/setup',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["requestId","teamId","companyId","teamName","workspaceId","managerAgentId","managerDeviceId","deviceIds"],
   },
   '/users/create-with-oauth': {
     pathTemplate: '/users/create-with-oauth',
@@ -1347,22 +1405,6 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
-  },
-  '/users/me/music': {
-    pathTemplate: '/users/me/music',
-    method: 'POST',
-    methods: ["POST"],
-    target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: ["action","audio_base64","asset_id","idempotency_key","original_text","replacement_text","start_seconds","end_seconds","seed","job_id","format","data_base64","tempo","prompt","lyrics","abc","max_tokens"],
-  },
-  '/users/me/music/worker': {
-    pathTemplate: '/users/me/music/worker',
-    method: 'POST',
-    methods: ["POST"],
-    target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: ["action","job_id","lease_token","result","error","asset_id","audio_base64","format","data_base64"],
   },
   '/users/me/opened-chats': {
     pathTemplate: '/users/me/opened-chats',

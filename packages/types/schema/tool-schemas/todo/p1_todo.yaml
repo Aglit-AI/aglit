@@ -40,7 +40,7 @@ $defs:
           - no_longer_needed
           - error
           - other
-        description: 'Type of cancellation. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_clarification to pause and ask the user.'
+        description: 'Type of cancellation. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, ask the user through native request_user_input.'
       cancelledReason:
         type: string
         description: Reason for cancellation.
@@ -172,7 +172,7 @@ $defs:
           - no_longer_needed
           - error
           - other
-        description: 'Cancellation type. Use only when cancelling instead of completing. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_clarification to pause and ask the user.'
+        description: 'Cancellation type. Use only when cancelling instead of completing. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, ask the user through native request_user_input.'
       cancelledReason:
         type: string
         description: Required when cancelledType is set.

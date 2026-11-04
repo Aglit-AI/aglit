@@ -1,4 +1,5 @@
-import { checkManagedTeamEmailAccess } from '../auth/managed-team-email-access';
+import type { NativeUserInputRequest } from '@aglit-ai/types';
+import { checkTeamEmailAccess } from '../auth/team-email-access';
 import {
   type EmailTrigger,
   type ToolPresentation,
@@ -19,7 +20,6 @@ import {
   normalizePublicApiRefreshProvider,
 } from '../../utils/public-api-client';
 import { AgentManagementService } from '../agent/agent-management-service';
-import { resolveEnterpriseAgentDisplayName } from '../agent/enterprise-agent-display-name';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
 import {
@@ -56,7 +56,6 @@ const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const APP_BASE_URL = 'https://console.aglit.ai';
 const MOBILE_OPEN_PATH = '/mobile/open';
 const UPGRADE_PLAN_URL = 'https://aglit.ai/#upgrade-plan';
-const EMAIL_EXAMPLE_PHRASE_LIMIT = 4;
 
 type WebhookEvent = {
   eventType: string;
@@ -206,7 +205,6 @@ export interface EmailPostOptions {
   attachments?: EmailRelayAttachment[];
   auditLink?: EmailAuditLink | null;
   agentName?: string;
-  examplePhrases?: string[];
   workspaceLink?: string | null;
   auditLinkLabel?: string | null;
 }
@@ -233,6 +231,7 @@ export interface EmailPostResult {
 }
 
 export interface ToolApprovalEmailRequest {
+  userInputRequest?: NativeUserInputRequest;
   id: string;
   agentId: string;
   toolName: string;
@@ -388,40 +387,6 @@ function getEmailRelayLoopRecipient(
     return deliveryEmail;
   }
   return null;
-}
-
-function normalizeEmailAgentLabel(value: unknown): string {
-  const direct = toNonEmptyString(value);
-  const normalizedDirect = direct?.trim().toLowerCase() ?? '';
-  if (
-    !normalizedDirect ||
-    normalizedDirect === 'agle' ||
-    normalizedDirect === 'aglit' ||
-    normalizedDirect === 'aglit ai'
-  ) {
-    return 'Assistant';
-  }
-
-  const enterpriseDisplayName = resolveEnterpriseAgentDisplayName(direct);
-  if (enterpriseDisplayName) {
-    return enterpriseDisplayName;
-  }
-
-  return direct!;
-}
-
-function resolveEmailAgentDisplayName(value: unknown): string | null {
-  const direct = toNonEmptyString(value);
-  if (!direct) {
-    return null;
-  }
-
-  const normalized = normalizeEmailAgentLabel(direct);
-  if (normalized === 'Assistant' && direct.trim().toLowerCase() !== 'assistant') {
-    return null;
-  }
-
-  return normalized;
 }
 
 function normalizeEmailPatternList(value: unknown): string[] {
@@ -588,53 +553,12 @@ function markdownToEmailText(markdown: string): string {
     .trim();
 }
 
-function buildMailtoHref(toEmail: string, subject: string, body: string): string {
-  const params = new URLSearchParams();
-  const normalizedSubject = toNonEmptyString(subject);
-  const normalizedBody = toNonEmptyString(body);
-  if (normalizedSubject) {
-    params.set('subject', normalizedSubject);
-  }
-  if (normalizedBody) {
-    params.set('body', normalizedBody);
-  }
-  const query = params.toString();
-  return query ? `mailto:${toEmail}?${query}` : `mailto:${toEmail}`;
-}
-
 function shouldUseDemoAccountEmailNotice(target: EmailSessionRelayTarget): boolean {
   const replyMailboxEmail = normalizeEmailAddress(target.replyMailboxEmail);
   if (replyMailboxEmail && replyMailboxEmail.endsWith('@aglit.ai')) {
     return false;
   }
   return true;
-}
-
-function normalizeEmailCtaPhrases(phrases: EmailPostOptions['examplePhrases']): string[] {
-  if (!Array.isArray(phrases)) {
-    return [];
-  }
-  const seen = new Set<string>();
-  const normalized: string[] = [];
-  for (const phrase of phrases) {
-    if (typeof phrase !== 'string') {
-      continue;
-    }
-    const trimmed = phrase.trim();
-    if (!trimmed) {
-      continue;
-    }
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    normalized.push(trimmed);
-    if (normalized.length >= EMAIL_EXAMPLE_PHRASE_LIMIT) {
-      break;
-    }
-  }
-  return normalized;
 }
 
 function deriveWorkspaceSubdomain(slug: string | undefined, companyId?: string): string | null {
@@ -856,6 +780,20 @@ function summarizeApprovalPreviewPayload(value: unknown): string | null {
 }
 
 function buildToolApprovalEmailMarkdown(input: ToolApprovalEmailRequest): string {
+  if (input.userInputRequest) {
+    const lines = ['Aglit needs your answer to continue.', ''];
+    for (const question of input.userInputRequest.questions) {
+      lines.push(`**${question.header}**`, question.question);
+      for (const option of question.options ?? []) {
+        lines.push(`- **${option.label}**: ${option.description}`);
+      }
+      if (question.isSecret) lines.push('Enter this answer securely in the conversation, not by email.');
+      lines.push('');
+    }
+    lines.push('Open the conversation below to answer. An approval is not an answer to this question.');
+    return lines.join('\n');
+  }
+
   const toolLabel =
     toNonEmptyString(input.presentation.displayName) ??
     toNonEmptyString(input.presentation.resolvedToolId) ??
@@ -893,17 +831,16 @@ function markdownToEmailHtml(
   target: EmailSessionRelayTarget,
   options?: Pick<
     EmailPostOptions,
-    'agentName' | 'auditLink' | 'examplePhrases' | 'workspaceLink' | 'auditLinkLabel'
+    'agentName' | 'auditLink' | 'workspaceLink' | 'auditLinkLabel'
   >
 ): string {
   return renderAglitTaskEmail(markdown, {
-    agentName: normalizeEmailAgentLabel(options?.agentName),
+    agentName: toNonEmptyString(options?.agentName) ?? undefined,
     subject: target.subject,
     auditUrl: buildMobileAuditLinkUrl(options) ?? options?.auditLink?.url,
     auditLabel: options?.auditLinkLabel,
     workspaceUrl: buildMobileWorkspaceLinkUrl(options?.workspaceLink) ?? options?.workspaceLink,
     replyToEmail: target.replyMailboxEmail ?? target.toEmail,
-    followUpSuggestions: options?.examplePhrases,
     sharedDemoAccount: shouldUseDemoAccountEmailNotice(target),
     continueConversation: true,
   });
@@ -1245,7 +1182,6 @@ function appendOutboundEmailTextSections(
   options?: EmailPostOptions
 ): string {
   const sections = [appendOutboundEmailSections(markdown, options)];
-  const examplePhrases = normalizeEmailCtaPhrases(options?.examplePhrases);
   const workspaceUrl = toNonEmptyString(options?.workspaceLink);
   const auditHref = buildMobileAuditLinkUrl(options);
   const workspaceHref = buildMobileWorkspaceLinkUrl(workspaceUrl);
@@ -1271,17 +1207,6 @@ function appendOutboundEmailTextSections(
     sections.push(['View Workspace', workspaceHref].join('\n'));
   }
 
-  if (examplePhrases.length > 0) {
-    sections.push(
-      [
-        'Try asking next',
-        ...examplePhrases.map(
-          phrase =>
-            `• "${phrase}" (${buildMailtoHref(target.replyMailboxEmail ?? target.toEmail, formatReplySubject(target.subject, true), phrase)})`
-        ),
-      ].join('\n')
-    );
-  }
 
   sections.push(
     [
@@ -1486,7 +1411,7 @@ function buildAddressHeader(displayName: string | null | undefined, email: strin
   if (!toNonEmptyString(displayName)) {
     return sanitizedEmail;
   }
-  const normalizedDisplayName = normalizeEmailAgentLabel(displayName);
+  const normalizedDisplayName = toNonEmptyString(displayName);
   if (!normalizedDisplayName) {
     return sanitizedEmail;
   }
@@ -2408,7 +2333,7 @@ export class TaskEmailRelayService {
 
     // Managed mailboxes honor the canonical signed device/team policy before sender patterns.
     if (process.env.AGLIT_MANAGED_DEVICE === '1') {
-      const allowed = await checkManagedTeamEmailAccess(this.storageManager, normalizedFromEmail);
+      const allowed = await checkTeamEmailAccess(this.storageManager, normalizedFromEmail);
       return allowed
         ? { allowed: true, reason: 'allowed_sender_override', companyDomain: getEmailDomain(normalizedFromEmail) }
         : { allowed: false, reason: 'unregistered_company', companyDomain: getEmailDomain(normalizedFromEmail) };
@@ -2758,11 +2683,11 @@ export class TaskEmailRelayService {
 
     const result = await this.postMessage(target, buildToolApprovalEmailMarkdown(request), {
       auditLink,
-      auditLinkLabel: 'Approve',
+      auditLinkLabel: request.userInputRequest ? 'Answer in conversation' : 'Approve',
       workspaceLink,
-      agentName:
-        resolveEmailAgentLabelFromAddress(target.replyMailboxEmail ?? target.toEmail) ??
-        request.presentation.displayName,
+      agentName: trimmedAgentId
+        ? (await container.resolve(AgentManagementService).getAgent(trimmedAgentId, { skipProviderHydration: true }))?.name
+        : undefined,
     });
     if (result.sent) {
       this.emailedToolApprovalRequestIds.add(dedupeKey);
@@ -2855,9 +2780,7 @@ export class TaskEmailRelayService {
     );
     const senderIdentityEmail =
       replyToEmail ?? connectedMailboxEmail ?? normalizeEmailAddress(target.toEmail);
-    const senderDisplayName =
-      resolveEmailAgentDisplayName(options?.agentName) ??
-      resolveEmailAgentLabelFromAddress(senderIdentityEmail);
+    const senderDisplayName = toNonEmptyString(options?.agentName);
     // Every thread retains its configured reply identity, including ordinary inbound email.
     // The team mailbox is the transport account, not permission to impersonate an alias.
     let fromEmail = connectedMailboxEmail ?? senderIdentityEmail;

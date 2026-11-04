@@ -4,7 +4,7 @@ import {
   getVerifiedTaskLifecycleSource,
   type TaskLifecycleActor,
 } from './task-lifecycle-context';
-import { appendSessionTimelineEntry } from './session-timeline-log';
+import { appendSessionTimelineEntry } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 type Event = NonNullable<ToolResultMeta['taskLifecycle']>;
 

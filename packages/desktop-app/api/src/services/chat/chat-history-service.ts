@@ -1,3 +1,4 @@
+import { NativeSessionStore } from '@aglit-ai/runtime-api/provider/session-store';
 import { providerMessageType } from './provider-message-type';
 import { assertCanonicalChatScope } from '../../middleware/canonical-chat-scope';
 import { TerminalService } from '../core/terminal/terminal-automation-service';
@@ -7,10 +8,7 @@ import {
   projectTaskAssignmentPresentation,
   readTaskAssignmentPresentation,
 } from './task-assignment-presentation';
-import {
-  canProjectHiddenTaskLaunch,
-  isOriginalBackgroundTaskRequest,
-} from './hidden-user-message-projection';
+
 import {
   AgentConfig,
   ConversationLogEntry,
@@ -48,11 +46,7 @@ import * as path from 'path';
 import { container, delay, inject, singleton } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
 import { DefaultAgentService } from '../agent/default-agent-service';
-import {
-  isSlugDerivedAgentDisplayName,
-  resolveEnterpriseAgentDisplayName,
-} from '../agent/enterprise-agent-display-name';
-import { PausedToolService } from '../agent/paused-tool-service';
+import { PausedToolService } from '../../runtime/desktop-approvals';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
 import { TaskService } from '../task/task-service';
@@ -67,7 +61,7 @@ import {
   parseSessionConfigPayload,
   repairSessionConfigFileSync,
   writeSessionConfigFile,
-} from './session-config-utils';
+} from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
@@ -79,7 +73,7 @@ import {
   readFirstSessionTimelineMatchesAsync,
   readRecentSessionTimelineEntriesAsync,
   type SessionTimelineLogEntry,
-} from './session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
 import {
   emitEventToSession,
@@ -87,7 +81,6 @@ import {
   wasSessionFinalized,
 } from './chat-orchestrator-service';
 import { isSuccessfulTerminalSystemToolResult } from './provider-finalization-policy';
-import { getManagedRemoteAccessDeviceOverrides } from '../remote/remote-access-service';
 import { projectToolExecutionsForChat } from './tool-execution-projection';
 import { resolveTaskIdentityFromToolExecutions } from './chat-task-identity';
 import {
@@ -99,7 +92,6 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? (...args) => console.log(...args)
   : () => {};
-const MAX_FINALIZE_FOLLOW_UPS = 6;
 const RECENT_PREVIEW_TEXT_LIMIT = 200;
 const TOOL_USE_PREVIEW_SCAN_LIMIT = 40;
 const LIVE_STREAM_SNAPSHOT_FRAME_LIMIT = 12;
@@ -221,14 +213,6 @@ const RECOVERY_SCAFFOLD_MARKERS = [
   'When responding to the user, do not mention recovery, retries, or internal scaffolding.',
 ];
 
-const SYNTHETIC_CHAT_HISTORY_REPLAY_PREFIX =
-  'You are continuing an existing chat triggered via `p1_system_chat`. Use the history below to stay consistent with prior context.';
-
-const isSyntheticChatHistoryReplay = (entry: ConversationLogEntry): boolean =>
-  entry.role === 'user' &&
-  typeof entry.content === 'string' &&
-  entry.content.trimStart().startsWith(SYNTHETIC_CHAT_HISTORY_REPLAY_PREFIX);
-
 const readTodoSummaryContext = async (
   sessionPath: string
 ): Promise<Record<string, unknown> | null> => {
@@ -290,28 +274,6 @@ const readTodoSummaryContext = async (
 
 type RecentSessionMetadata = SessionMetadata & {
   remoteAuth?: SessionContext['remoteAuth'];
-};
-
-const resolveCanonicalAgentName = (
-  agentId: string | undefined,
-  agentName: string | null | undefined
-): string | null => {
-  const enterpriseDisplayName = resolveEnterpriseAgentDisplayName(agentId);
-  if (enterpriseDisplayName) {
-    return enterpriseDisplayName;
-  }
-
-  if (typeof agentName !== 'string') {
-    return null;
-  }
-  const trimmed = agentName.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (isSlugDerivedAgentDisplayName(agentId, trimmed)) {
-    return resolveEnterpriseAgentDisplayName(agentId) ?? null;
-  }
-  return trimmed;
 };
 
 const getLatestVisualFramePathFromLiveStream = (
@@ -1000,8 +962,6 @@ const resolvePresentationFromExecutionRecords = (params: {
 @singleton()
 export class ChatHistoryService {
   private lastScanTime: Date | null = null;
-  private agentNameCache: Map<string, string> = new Map();
-  private userAgentCacheLoaded = false;
   private recentConversationResponseCache: Map<string, RecentConversationResponseCacheEntry> =
     new Map();
   private recentConversationCacheGeneration = 0;
@@ -2911,9 +2871,6 @@ export class ChatHistoryService {
         ...(lastDialogKind ? { lastDialogKind } : {}),
         ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
         ...(recentPreviewFramePath ? { recentPreviewFramePath } : {}),
-        ...(logScan.hasHiddenPrewarmGreeting && !logScan.hasUserMessage
-          ? { hiddenUntilUserMessage: true }
-          : {}),
         ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage: true } : {}),
         ...(awaitingUserMessage ? { awaitingUserMessage: true } : {}),
         ...(extractedInfo.prewarmGreeting
@@ -2924,7 +2881,7 @@ export class ChatHistoryService {
           : {}),
       };
       const preview = logScan.recentPreviewLatestMessage ?? logScan.firstUserMessage ?? undefined;
-      return {
+      return this.withCurrentNativeQuestion({
         id: sessionId,
         agentId,
         agentName,
@@ -2939,7 +2896,7 @@ export class ChatHistoryService {
         ...(preview ? { preview } : {}),
         messageCount: logScan.messageCount,
         toolExecutionCount: logScan.totalToolCalls,
-      } as SessionConversation;
+      } as SessionConversation);
     }
 
     // For paged window requests, avoid parsing history that's not requested.
@@ -3099,6 +3056,10 @@ export class ChatHistoryService {
 
     if (
       allMessages.length === 0 &&
+      // A tool-only projection can be empty while the persisted chat has messages.
+      // Reuse the manifest already read above instead of mistaking omission for absence.
+      (shouldLoadMessages ||
+        timelineRoleCounts.user + timelineRoleCounts.assistant + timelineRoleCounts.system === 0) &&
       allToolExecutions.length === 0 &&
       !hasToolUseData &&
       !hasTerminalData &&
@@ -3148,7 +3109,7 @@ export class ChatHistoryService {
       let latest: number | null = null;
       for (const execution of allToolExecutions) {
         const toolId = execution.toolId || execution.toolName || '';
-        if (toolId !== 'p1_system') {
+        if (toolId !== 'p1_system' || execution.isError === true) {
           continue;
         }
         const args = execution.arguments as Record<string, unknown> | undefined;
@@ -3335,70 +3296,6 @@ export class ChatHistoryService {
         }
       }
 
-      for (let index = allToolExecutions.length - 1; index >= 0; index -= 1) {
-        const execution = allToolExecutions[index];
-        if (
-          resolvedApprovalTargetIds.has(execution.id) ||
-          supersededPendingApprovalIds.has(execution.id)
-        ) {
-          continue;
-        }
-        if (execution.approvalStatus === 'pending') {
-          const executionResult = typeof execution.result === 'string' ? execution.result : '';
-          if (executionResult === 'PENDING_APPROVAL' || executionResult === '') {
-            const metadata = execution.metadata as Record<string, any> | undefined;
-            const message =
-              metadata && typeof metadata.message === 'string' ? metadata.message : undefined;
-            const approvalRequest =
-              execution.arguments &&
-              typeof execution.arguments === 'object' &&
-              typeof (execution.arguments as Record<string, unknown>)
-                .x_aglit_ai_approval_request === 'string'
-                ? (
-                    (execution.arguments as Record<string, unknown>)
-                      .x_aglit_ai_approval_request as string
-                  ).trim()
-                : undefined;
-            const presentation = execution.presentation;
-            const appIcon = presentation.appIcon ?? undefined;
-            const preview =
-              metadata &&
-              (metadata.previewPayload || metadata.preview) &&
-              typeof (metadata.previewPayload || metadata.preview) === 'object' &&
-              !Array.isArray(metadata.previewPayload || metadata.preview)
-                ? ((metadata.previewPayload || metadata.preview) as Record<string, unknown>)
-                : undefined;
-            const pausedTool: NonNullable<SessionPausedAction['tool']> = {
-              name: presentation.resolvedToolId || execution.toolName || 'Tool',
-              presentation,
-              arguments: execution.arguments || {},
-            };
-            const pausedToolMetadata: Record<string, unknown> = {
-              displayName: presentation.displayName,
-              resolvedToolId: presentation.resolvedToolId,
-              ...(presentation.actionLabel ? { actionLabel: presentation.actionLabel } : {}),
-              ...(appIcon ? { appIcon } : {}),
-              ...(preview ? { preview } : {}),
-            };
-            if (Object.keys(pausedToolMetadata).length > 0) {
-              pausedTool.metadata = pausedToolMetadata;
-            }
-            pausedAction = {
-              id: execution.id,
-              type: 'tool',
-              status: 'pending',
-              createdAt: execution.timestamp,
-              agentId,
-              sessionId,
-              tool: pausedTool,
-              message,
-              approvalRequest: approvalRequest || undefined,
-              ...(appIcon ? { appIcon } : {}),
-            };
-            break;
-          }
-        }
-      }
     }
 
     const livePausedActionIsStale =
@@ -3431,42 +3328,25 @@ export class ChatHistoryService {
         );
       });
 
-    if (isNativeApprovalPausedAction(livePausedAction) && !livePausedActionIsStale) {
+    // Only the original live resolver can make an audit request actionable.
+    // Native questions stay manual inputs; they never become tool approvals.
+    const liveQuestion = livePausedAction?.type === 'manual' && Boolean(livePausedAction.userInputRequest);
+    if ((isNativeApprovalPausedAction(livePausedAction) || liveQuestion) &&
+        livePausedAction && livePausedAction.agentId === agentId &&
+        livePausedAction.sessionId === sessionId &&
+        this.pausedToolService.hasExecutionOwner(livePausedAction.id) && !livePausedActionIsStale) {
       pausedAction = livePausedAction;
     }
 
-    const hasApprovalCandidate =
-      Boolean(pausedAction) ||
-      allToolExecutions.some(
-        execution =>
-          [execution.approvalStatus, execution.metadata?.approvalStatus].some(
-            status =>
-              typeof status === 'string' &&
-              ['pending', 'pending_approval', 'awaiting_approval'].includes(
-                status.trim().toLowerCase()
-              )
-          ) || execution.result === 'PENDING_APPROVAL'
-      );
     const sessionWasFinalized =
       wasSessionFinalized(sessionId) ||
-      allToolExecutions.some(execution => {
-        if (execution.toolName !== 'p1_system' || execution.isError) {
-          return false;
-        }
-        const action =
-          execution.arguments && typeof execution.arguments === 'object'
-            ? (execution.arguments as Record<string, unknown>).action
-            : null;
-        return action === 'respond_to_user';
-      }) ||
-      (hasApprovalCandidate && (await this.hasPersistedRespondToUser(sessionPath)));
+      (lastRespondToUserTimestamp !== null &&
+        (lastUserMessageTimestamp === null ||
+          lastRespondToUserTimestamp >= lastUserMessageTimestamp));
     if (sessionWasFinalized) {
       pausedAction = null;
     }
 
-    if (hasApprovalCandidate && !sessionWasFinalized) {
-      await this.pausedToolService.rehydratePendingApprovalsForSession(sessionId);
-    }
     const pendingApprovals = sessionWasFinalized
       ? []
       : this.pausedToolService
@@ -3547,6 +3427,7 @@ export class ChatHistoryService {
         return {
           ...execution,
           approvalStatus: normalizedApprovalStatus,
+          requiresApproval: false,
           metadata,
           toolExecutionContext,
         };
@@ -3840,13 +3721,6 @@ ${toolsList}
         Object.keys(liveStreamSnapshots).length > 0 ? liveStreamSnapshots : undefined,
     };
 
-    if (
-      finalizationMetadata.followUpSuggestions &&
-      finalizationMetadata.followUpSuggestions.length > 0
-    ) {
-      conversation.followUpSuggestions = finalizationMetadata.followUpSuggestions;
-    }
-
     if (finalizationMetadata.bugs) {
       conversation.bugs = finalizationMetadata.bugs;
     }
@@ -3874,6 +3748,20 @@ ${toolsList}
     }
 
     return conversation;
+  }
+
+  /** Live questions cannot be cached: only their original RPC waiter is actionable. */
+  private withCurrentNativeQuestion(conversation: SessionConversation): SessionConversation {
+    const live = this.pausedToolService.getSessionPausedAction(conversation.id);
+    const question = live?.type === 'manual' && live.userInputRequest &&
+      live.agentId === conversation.agentId && live.sessionId === conversation.id &&
+      this.pausedToolService.hasExecutionOwner(live.id) && !wasSessionFinalized(conversation.id)
+      ? live : null;
+    if (!question && !conversation.pausedAction?.userInputRequest) return conversation;
+    return { ...conversation, pausedAction: question,
+      sessionContext: { ...conversation.sessionContext,
+        hasPendingApproval: Boolean(question) || Boolean(conversation.pendingApprovals?.length) },
+    };
   }
 
   private projectConversationForOptions(
@@ -3917,7 +3805,7 @@ ${toolsList}
         : pagedTools.nextOffset
       : 0;
 
-    return {
+    return this.withCurrentNativeQuestion({
       ...conversation,
       messages: options.includeMessages ? pagedMessages.items : [],
       toolExecutions: options.includeToolExecutions
@@ -3934,7 +3822,7 @@ ${toolsList}
         hasOlderToolExecutions,
         nextToolExecutionOffset,
       },
-    };
+    });
   }
 
   private stripFullToolDataForProjection(
@@ -4007,27 +3895,11 @@ ${toolsList}
       recordWithMeta._meta = { ...meta, ...recordWithMeta._meta };
     };
 
-    const isUserFacingSystemResponse = (entry: ConversationLogEntry): boolean => {
-      const toolName =
-        entry.tool_name ||
-        entry.toolName ||
-        (entry.metadata as Record<string, unknown> | undefined)?.resolvedToolId;
-      const args = entry.arguments as Record<string, unknown> | undefined;
-      const action = typeof args?.action === 'string' ? args.action.trim() : '';
-      return (
-        toolName === 'p1_system' &&
-        (action === 'request_clarification' || action === 'respond_to_user' || action === 'speak')
-      );
-    };
-
     const timelineEntries =
       options.readLimit !== undefined
         ? await readRecentSessionTimelineEntriesAsync(sessionPath, {
             limit: options.readLimit,
-            predicate: entry =>
-              entry.role === 'tool' &&
-              (!this.isDuplicateHistoryReplay(entry) ||
-                isUserFacingSystemResponse(entry as ConversationLogEntry)),
+            predicate: entry => entry.role === 'tool',
           })
         : await this.readSessionTimelineEntries(sessionPath);
     if (timelineEntries.length === 0) {
@@ -4043,78 +3915,17 @@ ${toolsList}
             continue;
           }
 
-          const entryMetadata = this.normalizeFollowUpSuggestionsMetadata(
-            entry.metadata && typeof entry.metadata === 'object'
-              ? ({ ...(entry.metadata as Record<string, any>) } as Record<string, unknown>)
-              : undefined
-          ) as Record<string, any> | undefined;
-          const approvalStatus = entryMetadata?.approvalStatus as
-            | 'pending'
-            | 'approved'
-            | 'rejected'
-            | undefined;
-          const provider = (entryMetadata?.provider || '').toLowerCase();
-          const entryToolName = entry.tool_name || entry.toolName || 'unknown';
-          const isPendingApproval = entry.content === 'PENDING_APPROVAL';
-          const isPendingExecution =
-            entry.content === 'PENDING_EXECUTION' || entryMetadata?.isExecuting === true;
-          const requiresApprovalFlag =
-            entryMetadata?.requiresApproval === true ||
-            entryMetadata?.approvalRequired === true ||
-            approvalStatus === 'pending' ||
-            isPendingApproval;
-          const toolExecutionStatus = isPendingApproval
-            ? ('pending' as const)
-            : isPendingExecution
-              ? ('executing' as const)
-              : entry.is_error
-                ? ('error' as const)
-                : ('completed' as const);
-          const toolRecord: ToolExecutionRecord = {
-            id: entry.tool_use_id || entry.toolUseId || `tool-${Date.now()}`,
-            toolName: entryToolName,
-            presentation: createToolPresentation({
-              toolName: entryToolName,
-              resolvedToolId: entryMetadata?.resolvedToolId,
-              displayName:
-                (entryMetadata?.displayName as string) ||
-                getToolSchema(entryToolName)?.displayName ||
-                entryToolName,
-              actionLabel: entryMetadata?.actionLabel,
-              appIcon: entryMetadata?.appIcon,
-              appId: entryMetadata?.appId,
+          const toolRecord = NativeSessionStore.toolFromEntry(entry, {
+            sessionPath, includeFullToolData: options.includeFullToolData,
+            sanitize: sanitizeToolResponseForStorage,
+            normalizeMetadata: value => value ?? {},
+            presentation: (toolName, metadata, meta) => resolvePresentationFromExecutionRecords({
+              toolName, metadata, meta,
+              displayName: metadata.displayName ?? getToolSchema(toolName)?.displayName,
             }),
-            arguments: entry.arguments || {},
-            result: entry.content || '',
-            isError: entry.is_error || entry.isError || false,
-            timestamp: new Date(entry.timestamp),
-            filePath: sessionPath,
-            metadata: entryMetadata,
-            provider,
-            toolExecutionContext: {
-              status: toolExecutionStatus,
-            },
-            approvalStatus: approvalStatus || (isPendingApproval ? 'pending' : undefined),
-            requiresApproval: requiresApprovalFlag,
-          };
-
-          const structuredContent =
-            entry.content && typeof entry.content === 'object' && !Array.isArray(entry.content)
-              ? (sanitizeToolResponseForStorage(entry.content) as Record<string, any>)
-              : null;
-          if (structuredContent) {
-            attachMeta(toolRecord, structuredContent._meta as Record<string, any> | undefined);
-            toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata(
-              mergeMetadata(
-                toolRecord.metadata as Record<string, any> | undefined,
-                structuredContent.metadata as Record<string, any> | undefined
-              ) as Record<string, unknown> | undefined
-            ) as Record<string, any> | undefined;
-            if (isBlankResult(toolRecord.result) && structuredContent.content !== undefined) {
-              toolRecord.result = structuredContent.content;
-            }
-          }
-
+          });
+          const entryToolName = toolRecord.toolName;
+          const entryMetadata = toolRecord.metadata as Record<string, any> | undefined;
           const toolUseFilePath =
             typeof entryMetadata?.toolUseFilePath === 'string'
               ? entryMetadata.toolUseFilePath
@@ -4174,12 +3985,10 @@ ${toolsList}
                   : null;
               if (responsePayload) {
                 attachMeta(toolRecord, responsePayload._meta as Record<string, any> | undefined);
-                toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata(
-                  mergeMetadata(
+                toolRecord.metadata = mergeMetadata(
                     toolRecord.metadata as Record<string, any> | undefined,
                     responsePayload.metadata as Record<string, any> | undefined
-                  ) as Record<string, unknown> | undefined
-                ) as Record<string, any> | undefined;
+                  ) as Record<string, unknown> | undefined as Record<string, any> | undefined;
                 if (isBlankResult(toolRecord.result) && responsePayload.content !== undefined) {
                   toolRecord.result = responsePayload.content;
                 }
@@ -4211,10 +4020,10 @@ ${toolsList}
             toolMeta?.displayName
           );
           if (resolvedDisplayName) {
-            toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata({
+            toolRecord.metadata = {
               ...(metadataRecord ?? {}),
               displayName: resolvedDisplayName,
-            }) as Record<string, any>;
+            } as Record<string, any>;
           }
           const normalizedMetadata =
             toolRecord.metadata && typeof toolRecord.metadata === 'object'
@@ -4242,23 +4051,7 @@ ${toolsList}
 
           if (existingIndex !== undefined) {
             const existing = executions[existingIndex];
-            executions[existingIndex] = {
-              ...existing,
-              ...toolRecord,
-              // Completion enriches the execution; it must not move its timeline anchor.
-              timestamp:
-                existing.timestamp.getTime() <= toolRecord.timestamp.getTime()
-                  ? existing.timestamp
-                  : toolRecord.timestamp,
-              presentation: mergeToolPresentation(
-                existing.presentation,
-                toolRecord.presentation ?? {}
-              ),
-              metadata: {
-                ...(existing.metadata as Record<string, any> | undefined),
-                ...(toolRecord.metadata as Record<string, any> | undefined),
-              },
-            } as ToolExecutionRecord;
+            executions[existingIndex] = NativeSessionStore.mergeTool(existing, toolRecord);
           } else {
             toolRecord.arguments = sanitizeToolResponseForStorage(toolRecord.arguments) as Record<
               string,
@@ -4290,7 +4083,7 @@ ${toolsList}
     sessionId: string
   ): Promise<Record<string, LiveStream>> {
     const result: Record<string, LiveStream> = {};
-    const managedDeviceNameOverride = await this.resolveManagedRemoteAccessDeviceNameOverride();
+    const managedDeviceNameOverride = await this.loadAgentName(sessionPath, agentId);
     const addEntries = (entries: Record<string, unknown> | null | undefined): void => {
       if (!entries || typeof entries !== 'object') {
         return;
@@ -4365,26 +4158,6 @@ ${toolsList}
       ...liveStream,
       frames: liveStream.frames.slice(-LIVE_STREAM_SNAPSHOT_FRAME_LIMIT),
     };
-  }
-
-  private async resolveManagedRemoteAccessDeviceNameOverride(): Promise<string> {
-    const managedOverride = getManagedRemoteAccessDeviceOverrides().deviceName?.trim() || '';
-    if (managedOverride) {
-      return managedOverride;
-    }
-
-    try {
-      const raw = await fs.promises.readFile(
-        path.join(this.storageManager.userDataPath, 'system-settings.json'),
-        'utf-8'
-      );
-      const parsed = JSON.parse(raw) as { settings?: { remoteAccessDeviceName?: unknown } };
-      return typeof parsed.settings?.remoteAccessDeviceName === 'string'
-        ? parsed.settings.remoteAccessDeviceName.trim()
-        : '';
-    } catch {
-      return '';
-    }
   }
 
   private async resolveValidatedRecentPreviewFramePath(
@@ -4624,20 +4397,9 @@ ${toolsList}
       const receipt = entry.tool_use_id ? messageReceipts.get(entry.tool_use_id) : undefined;
       return receipt ? { ...entry, metadata: { ...entry.metadata, ...receipt } } : entry;
     };
-    const isDisplayableHiddenUserEntry = (entry: ConversationLogEntry): boolean =>
-      entry.role === 'user' &&
-      this.isDuplicateHistoryReplay(entry) &&
-      this.resolveDisplayHiddenUserRequestText(entry).trim().length > 0;
-
     const isVisibleProjectedMessageEntry = (entry: ConversationLogEntry): boolean => {
-      if (isSyntheticChatHistoryReplay(entry)) {
-        return false;
-      }
       if (this.extractCompletedSpeakText(entry) !== null) {
         return true;
-      }
-      if (this.isDuplicateHistoryReplay(entry)) {
-        return isDisplayableHiddenUserEntry(entry);
       }
       if (entry.role === 'tool') {
         return Boolean(projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId));
@@ -4652,7 +4414,6 @@ ${toolsList}
     };
     const isPrimaryTimelineLogEntry = (entry: ConversationLogEntry): boolean => {
       if (
-        !this.isDuplicateHistoryReplay(entry) &&
         projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId)
       ) {
         return true;
@@ -4716,21 +4477,12 @@ ${toolsList}
         ? timelineRoleCounts.user > 0
         : timelineEntries.some(
             entry =>
-              entry.role === 'user' &&
-              (!this.isDuplicateHistoryReplay(entry) || isDisplayableHiddenUserEntry(entry))
+              entry.role === 'user'
           );
 
     for (const entry of timelineEntries) {
       try {
-        // Older follow-up dispatches persisted an internal transcript wrapper as a user message.
-        // Keep the append-only source intact, but never project that orchestration prompt into UI.
-        // The actual follow-up was persisted separately and remains visible.
-        if (isSyntheticChatHistoryReplay(entry)) {
-          continue;
-        }
-        const taskMessage = !this.isDuplicateHistoryReplay(entry)
-          ? projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId)
-          : undefined;
+        const taskMessage = projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId);
         if (taskMessage) {
           messages.push(taskMessage);
           continue;
@@ -4767,28 +4519,7 @@ ${toolsList}
           });
           continue;
         }
-        if (this.isDuplicateHistoryReplay(entry) && entry.role === 'user') {
-          const displayContent = this.resolveDisplayHiddenUserRequestText(entry);
-          if (!displayContent) {
-            continue;
-          }
-          messages.push({
-            id: this.buildMessageId(sessionId, agentId, entry),
-            sessionId,
-            role: 'user',
-            content: displayContent,
-            timestamp: new Date(entry.timestamp),
-            hidden: false,
-            metadata: {
-              source: 'display_user_request',
-              // Project the display text without dropping the authenticated sender.
-              // Never copy hidden prompt metadata or infer authorship from the requester.
-              ...(entry.metadata?.author ? { author: entry.metadata.author } : {}),
-            },
-          });
-          continue;
-        }
-        if (entry.role === 'tool' || this.isDuplicateHistoryReplay(entry)) {
+        if (entry.role === 'tool') {
           continue;
         }
         const content =
@@ -4892,11 +4623,9 @@ ${toolsList}
         const messageType = providerMessageType(entry.role, entry.metadata);
         // Preserve metadata for user action messages (terminal typing, desktop interactions, etc.)
         const preservedMetadata =
-          this.normalizeFollowUpSuggestionsMetadata(
-            entry.metadata && typeof entry.metadata === 'object'
+          entry.metadata && typeof entry.metadata === 'object'
               ? ({ ...entry.metadata } as Record<string, unknown>)
-              : undefined
-          ) ?? {};
+              : undefined ?? {};
         // Remove internal fields from preserved metadata
         delete preservedMetadata.attachments;
         delete preservedMetadata.toolUse;
@@ -4958,10 +4687,8 @@ ${toolsList}
   }
 
   private extractFinalizationMetadata(messages: SessionMessage[]): {
-    followUpSuggestions?: string[];
     bugs?: SessionBugReport[];
   } {
-    let followUpSuggestions: string[] | undefined;
     let bugs: SessionBugReport[] | undefined;
 
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -4974,18 +4701,6 @@ ${toolsList}
         continue;
       }
 
-      if (!followUpSuggestions) {
-        const rawFollowUps = Array.isArray(metadata.followUpSuggestions)
-          ? metadata.followUpSuggestions
-          : null;
-        if (rawFollowUps) {
-          const sanitized = this.sanitizeFinalizationSuggestions(rawFollowUps);
-          if (sanitized) {
-            followUpSuggestions = sanitized;
-          }
-        }
-      }
-
       if (!bugs && Object.prototype.hasOwnProperty.call(metadata, 'bugs')) {
         const bugResult = sanitizeBugReports(metadata.bugs, { required: false });
         if (!bugResult.error) {
@@ -4993,12 +4708,12 @@ ${toolsList}
         }
       }
 
-      if (followUpSuggestions && bugs) {
+      if (bugs) {
         break;
       }
     }
 
-    return { followUpSuggestions, bugs };
+    return { bugs };
   }
 
   private buildMessageId(sessionId: string, agentId: string, entry: ConversationLogEntry): string {
@@ -5257,106 +4972,6 @@ ${toolsList}
     }
   }
 
-  private async hasPersistedRespondToUser(sessionPath: string): Promise<boolean> {
-    const toolUseDir = path.join(sessionPath, 'tool-use');
-    if (!fs.existsSync(toolUseDir)) {
-      return false;
-    }
-
-    let fileNames: string[] = [];
-    try {
-      fileNames = (await fs.promises.readdir(toolUseDir))
-        .filter(fileName => fileName.endsWith('.json'))
-        .sort()
-        .slice(-40);
-    } catch {
-      return false;
-    }
-
-    for (let index = fileNames.length - 1; index >= 0; index -= 1) {
-      const filePath = path.join(toolUseDir, fileNames[index]);
-      try {
-        const parsed = JSON.parse(await fs.promises.readFile(filePath, 'utf8')) as Record<
-          string,
-          any
-        >;
-        const request =
-          parsed.request && typeof parsed.request === 'object'
-            ? (parsed.request as Record<string, any>)
-            : null;
-        const metadata =
-          parsed.metadata && typeof parsed.metadata === 'object'
-            ? (parsed.metadata as Record<string, any>)
-            : null;
-        if (request?.toolName !== 'p1_system') {
-          continue;
-        }
-        if (request?.arguments?.action !== 'respond_to_user') {
-          continue;
-        }
-        if (parsed.isError === true) {
-          return false;
-        }
-        if (metadata?.status === 'completed' || typeof metadata?.completedAt === 'string') {
-          return true;
-        }
-      } catch {
-        continue;
-      }
-    }
-
-    return false;
-  }
-
-  private sanitizeFinalizationSuggestions(value: unknown): string[] | undefined {
-    if (!Array.isArray(value)) {
-      return undefined;
-    }
-    const seen = new Set<string>();
-    const normalized: string[] = [];
-    value.forEach(entry => {
-      if (typeof entry !== 'string') {
-        return;
-      }
-      const trimmed = entry.trim();
-      if (!trimmed) {
-        return;
-      }
-      const key = trimmed.toLowerCase();
-      if (seen.has(key)) {
-        return;
-      }
-      seen.add(key);
-      normalized.push(trimmed);
-    });
-    if (normalized.length === 0) {
-      return [];
-    }
-    return normalized.slice(0, MAX_FINALIZE_FOLLOW_UPS);
-  }
-
-  private normalizeFollowUpSuggestionsMetadata(
-    metadata: Record<string, unknown> | undefined
-  ): Record<string, unknown> | undefined {
-    if (!metadata) {
-      return undefined;
-    }
-
-    const normalized = { ...metadata };
-    const legacySuggestions = normalized.follow_up_suggestions;
-    if (
-      !Array.isArray(normalized.followUpSuggestions) &&
-      Array.isArray(legacySuggestions) &&
-      legacySuggestions.length > 0
-    ) {
-      normalized.followUpSuggestions = legacySuggestions;
-    }
-    if (Object.prototype.hasOwnProperty.call(normalized, 'follow_up_suggestions')) {
-      delete normalized.follow_up_suggestions;
-    }
-    return normalized;
-  }
-
   /**
    * Generate a title for the conversation
    */
@@ -5435,61 +5050,6 @@ ${toolsList}
       return null;
     }
     return candidate.length > 96 ? `${candidate.slice(0, 93).trim()}...` : candidate;
-  }
-
-  private resolveDisplayHiddenUserRequestText(entry: ConversationLogEntry): string {
-    if (!canProjectHiddenTaskLaunch(entry)) return '';
-    // A plain first task objective is the original request, not a preview snippet.
-    // Preserve its full text and paragraph structure when hydrating older history.
-    return isOriginalBackgroundTaskRequest(entry)
-      ? sanitizeInternalTaskUserMessage(entry.content ?? '')
-      : this.resolveDisplayUserRequestText(entry.content ?? '');
-  }
-
-  private resolveDisplayUserRequestText(content: string | null | undefined): string {
-    const raw = typeof content === 'string' ? content.trim() : '';
-    if (!raw) {
-      return '';
-    }
-    const userRequestMatch = raw.match(
-      /(?:^|\n)User Request:\s*\n([\s\S]+?)(?:\n\n(?:Respond with|Task title:|Continue the conversation|Use a clear title)|$)/i
-    );
-    const requestFromSection = truncateDisplayUserRequestText(userRequestMatch?.[1] ?? '');
-    const taskTitle = this.extractTaskTitleFromMessage(raw) ?? '';
-    const looksLikeTaskLaunch = /(?:^|\n)(?:Task title:|User Request:)/i.test(raw);
-    const leading = truncateDisplayUserRequestText(
-      (
-        raw
-          .replace(INTERNAL_TASK_INSTRUCTION_LINE, '')
-          .split(/\n(?:Task title:|Task tags:|User Request:)/i)[0] ?? ''
-      )
-        .split(/\r?\n/)
-        .map(line => line.trim())
-        .filter(line => line && !TASK_LAUNCH_BOILERPLATE_LINE.test(line))
-        .join('\n')
-    );
-    const request = requestFromSection || leading;
-    if (request && /^ui:/i.test(request) && !looksLikeTaskLaunch) {
-      return '';
-    }
-    if (request && taskTitle && !request.toLowerCase().includes(taskTitle.toLowerCase())) {
-      return truncateDisplayUserRequestText(`${taskTitle}\n\n${request}`);
-    }
-    if (request) {
-      return request;
-    }
-    if (taskTitle) {
-      return taskTitle;
-    }
-    if (
-      /^you are being invoked/i.test(raw) ||
-      /^background task execution/i.test(raw) ||
-      /^you are continuing an existing chat/i.test(raw) ||
-      /^ui:/i.test(raw)
-    ) {
-      return '';
-    }
-    return truncateDisplayUserRequestText(raw);
   }
 
   private buildTitleFromUserMessage(content: string | null | undefined): string | null {
@@ -5623,7 +5183,6 @@ ${toolsList}
     firstUserMessage: string | null;
     taskTitle: string | null;
     hasUserMessage: boolean;
-    hasHiddenPrewarmGreeting: boolean;
     messageCount: number;
     totalToolCalls: number;
     hasToolError: boolean;
@@ -5638,7 +5197,6 @@ ${toolsList}
         firstUserMessage: null,
         taskTitle: null,
         hasUserMessage: false,
-        hasHiddenPrewarmGreeting: false,
         messageCount: 0,
         totalToolCalls: 0,
         hasToolError: false,
@@ -5652,7 +5210,6 @@ ${toolsList}
       let firstUserMessage: string | null = null;
       let taskTitle: string | null = null;
       let hasUserMessage = false;
-      let hasHiddenPrewarmGreeting = false;
       let messageCount = 0;
       const visibleToolsById = new Map<string, { timestampMs: number; isError: boolean }>();
       let visibleToolLineCountWithoutId = 0;
@@ -5677,9 +5234,8 @@ ${toolsList}
 
       for (const entry of timelineEntries) {
         try {
-          const entryHidden = this.isDuplicateHistoryReplay(entry);
           const timestampMs = Date.parse(entry.timestamp);
-          if ((entry.role === 'user' || entry.role === 'assistant') && !entryHidden) {
+          if (entry.role === 'user' || entry.role === 'assistant') {
             if (
               Number.isFinite(timestampMs) &&
               (lastMessageActivityMs === null || timestampMs > lastMessageActivityMs)
@@ -5688,19 +5244,9 @@ ${toolsList}
             }
           }
           if (entry.role === 'user') {
-            if (entryHidden && !canProjectHiddenTaskLaunch(entry)) continue;
             const canUseForTitle = entry.metadata?.source !== 'tool_rejection_reason';
             if (!taskTitle && !firstUserMessage && canUseForTitle) {
               taskTitle = this.extractTaskTitleFromMessage(entry.content);
-            }
-            if (entryHidden) {
-              if (!firstUserMessage && canUseForTitle) {
-                const displayText = this.resolveDisplayHiddenUserRequestText(entry);
-                if (displayText && this.buildTitleFromUserMessage(displayText)) {
-                  firstUserMessage = this.normalizePreviewSnippet(displayText);
-                }
-              }
-              continue;
             }
             messageCount += 1;
             hasUserMessage = true;
@@ -5714,9 +5260,6 @@ ${toolsList}
             continue;
           }
           if (entry.role === 'assistant') {
-            if (entryHidden) {
-              continue;
-            }
             const assistantContent = sanitizeRecoveryScaffoldContent(entry.content ?? '');
             if (!assistantContent || !assistantContent.trim()) {
               continue;
@@ -5758,9 +5301,7 @@ ${toolsList}
             continue;
           }
           if (entry.role === 'system') {
-            if (!entryHidden) {
-              messageCount += 1;
-            }
+            messageCount += 1;
             continue;
           }
           if (entry.role === 'tool') {
@@ -5773,14 +5314,6 @@ ${toolsList}
             const respondToUserText = this.normalizePreviewSnippet(
               this.extractCompletedRespondToUserText(entry)
             );
-            if (
-              entry.tool_name === 'p1_system' &&
-              action === 'respond_to_user' &&
-              entryHidden &&
-              !respondToUserText
-            ) {
-              hasHiddenPrewarmGreeting = true;
-            }
             if (respondToUserText && hasUserMessage) {
               messageCount += 1;
               if (
@@ -5796,9 +5329,6 @@ ${toolsList}
                 isReasoning: false,
               });
               suppressAssistantPostscript = true;
-            }
-            if (entryHidden) {
-              continue;
             }
             const toolUseId = typeof entry.tool_use_id === 'string' ? entry.tool_use_id : '';
             const normalizedToolUseId = toolUseId.trim();
@@ -5859,7 +5389,6 @@ ${toolsList}
         firstUserMessage,
         taskTitle,
         hasUserMessage,
-        hasHiddenPrewarmGreeting,
         messageCount,
         totalToolCalls,
         hasToolError,
@@ -5877,7 +5406,6 @@ ${toolsList}
       firstUserMessage: null,
       taskTitle: null,
       hasUserMessage: false,
-      hasHiddenPrewarmGreeting: false,
       messageCount: 0,
       totalToolCalls: 0,
       hasToolError: false,
@@ -5888,130 +5416,12 @@ ${toolsList}
     };
   }
 
-  /**
-   * Load agent name from persisted session metadata.
-   */
-  private async loadAgentName(sessionPath: string, agentId: string): Promise<string> {
-    const sessionConfig = await readSessionConfigAsync(sessionPath);
-    const configAgentName = resolveCanonicalAgentName(
-      agentId,
-      typeof sessionConfig?.agentName === 'string' ? sessionConfig.agentName : null
-    );
-    if (configAgentName) {
-      return configAgentName;
-    }
-
-    const snapshotPathCandidates = [
-      typeof sessionConfig?.agentFilePath === 'string' &&
-      sessionConfig.agentFilePath.trim().length > 0
-        ? sessionConfig.agentFilePath.trim()
-        : null,
-      path.join(sessionPath, 'agent.json'),
-    ].filter((candidate): candidate is string => Boolean(candidate));
-
-    for (const snapshotPath of snapshotPathCandidates) {
-      try {
-        if (!fs.existsSync(snapshotPath)) {
-          continue;
-        }
-        const snapshot = JSON.parse(await fs.promises.readFile(snapshotPath, 'utf-8')) as Record<
-          string,
-          unknown
-        >;
-        const snapshotName = resolveCanonicalAgentName(
-          agentId,
-          typeof snapshot.name === 'string'
-            ? snapshot.name
-            : typeof snapshot.displayName === 'string'
-              ? snapshot.displayName
-              : null
-        );
-        if (snapshotName) {
-          return snapshotName;
-        }
-      } catch (error) {
-        console.warn(`⚠️  [SessionHistoryService] Failed to read agent snapshot:`, error);
-      }
-    }
-
-    const agentsMdPath = path.join(sessionPath, 'agents.md');
-
-    if (fs.existsSync(agentsMdPath)) {
-      try {
-        const content = await fs.promises.readFile(agentsMdPath, 'utf-8');
-        const nameMatch = content.match(/- \*\*Agent Name\*\*: (.+)/);
-        if (nameMatch) {
-          const extractedName = typeof nameMatch[1] === 'string' ? nameMatch[1].trim() : '';
-          const canonicalExtractedName = resolveCanonicalAgentName(agentId, extractedName);
-          if (
-            canonicalExtractedName &&
-            canonicalExtractedName !== 'N/A' &&
-            canonicalExtractedName !== agentId
-          ) {
-            return canonicalExtractedName;
-          }
-        }
-      } catch (error) {
-        console.warn(`⚠️  [SessionHistoryService] Failed to read agents.md:`, error);
-      }
-    }
-
-    const resolvedName = resolveCanonicalAgentName(
-      agentId,
-      await this.getAgentNameFromConfig(agentId)
-    );
-    if (resolvedName) {
-      return resolvedName;
-    }
-
-    const canonicalOverride = resolveCanonicalAgentName(agentId, null);
-    if (canonicalOverride) {
-      return canonicalOverride;
-    }
-
-    return resolveCanonicalAgentName(agentId, agentId) ?? agentId;
-  }
-
-  private async getAgentNameFromConfig(agentId: string): Promise<string | null> {
-    if (this.agentNameCache.has(agentId)) {
-      const cachedAgentName = resolveCanonicalAgentName(agentId, this.agentNameCache.get(agentId));
-      if (cachedAgentName) {
-        this.agentNameCache.set(agentId, cachedAgentName);
-      }
-      return cachedAgentName;
-    }
-
-    const defaultAgentName = resolveCanonicalAgentName(
-      agentId,
-      DefaultAgentService.getAgentById(agentId)?.name
-    );
-    if (defaultAgentName) {
-      this.agentNameCache.set(agentId, defaultAgentName);
-      return defaultAgentName;
-    }
-
-    if (!this.userAgentCacheLoaded) {
-      try {
-        const storedAgents = await this.storageManager.get<AgentConfig[]>('agents', 'list');
-        if (storedAgents) {
-          for (const agent of storedAgents) {
-            if (!agent?.id) {
-              continue;
-            }
-            const canonicalAgentName = resolveCanonicalAgentName(agent.id, agent.name);
-            if (canonicalAgentName) {
-              this.agentNameCache.set(agent.id, canonicalAgentName);
-            }
-          }
-        }
-      } catch (error) {
-        console.warn(`⚠️  [SessionHistoryService] Failed to load agent names from storage:`, error);
-      } finally {
-        this.userAgentCacheLoaded = true;
-      }
-    }
-
-    return resolveCanonicalAgentName(agentId, this.agentNameCache.get(agentId));
+  /** Names are current employee profile data, never session snapshots. */
+  private async loadAgentName(_sessionPath: string, agentId: string): Promise<string> {
+    const service = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<AgentConfig | null> }>('AgentManagementService');
+    const agent = await service.getAgent(agentId, { skipProviderHydration: true });
+    if (!agent?.name?.trim()) throw new Error('Employee profile name unavailable');
+    return agent.name.trim();
   }
 
   /**
@@ -6386,8 +5796,6 @@ ${toolsList}
    */
   clearCache(): void {
     this.conversationDetailInFlight.clear();
-    this.agentNameCache.clear();
-    this.userAgentCacheLoaded = false;
     this.sessionMetadataCache.allAgents = null;
     this.sessionMetadataCache.allAgentsLightweight = null;
     this.sessionMetadataCache.byAgent.clear();
@@ -6832,10 +6240,6 @@ ${toolsList}
     return persistedMessage;
   }
 
-  private isDuplicateHistoryReplay(entry: ConversationLogEntry): boolean {
-    return isSyntheticChatHistoryReplay(entry);
-  }
-
   private extractCompletedRespondToUserText(entry: ConversationLogEntry): string | null {
     if (!entry || entry.role !== 'tool' || entry.tool_name !== 'p1_system') {
       return null;
@@ -6924,9 +6328,7 @@ export interface SessionConfigPayload {
   userInitiated?: boolean;
   remotelyInitiated?: boolean;
   remoteLaunched?: boolean;
-  learningQueuedAt?: string | null;
   respondedAt?: string | null;
-  pendingLearningPayload?: PendingLearningPayload | null;
   profiles?: SessionConfigProfiles;
   toolIds?: string[];
   securitySnapshot?: SessionSecuritySnapshot;
@@ -7136,22 +6538,9 @@ export interface SessionAgentModePayload {
   toolApprovalMode?: 'intelligent' | 'read_only' | 'all';
 }
 
-export interface SessionLearningStatePayload {
+export interface SessionActivityStatePayload {
   userInitiated?: boolean;
-  learningQueuedAt?: string | null;
   respondedAt?: string | null;
-}
-
-export interface PendingLearningPayload {
-  summary?: string;
-  finalMessage?: string;
-  feedback?: string;
-  overallScore?: number;
-  subscores?: Record<string, unknown>;
-  followUpSuggestions?: string[];
-  bugs?: SessionBugReport[];
-  suggestedExamplePhrases?: Array<{ phrase: string; tags?: string[] }>;
-  suggestedIntroductionPhrase?: string;
 }
 
 export async function updateSessionAgentMode(
@@ -7207,16 +6596,16 @@ export async function updateSessionAgentMode(
   }
 }
 
-export async function updateSessionLearningState(
+export async function updateSessionActivityState(
   sessionPath: string,
-  updates: SessionLearningStatePayload
+  updates: SessionActivityStatePayload
 ): Promise<void> {
   if (!sessionPath) {
     return;
   }
 
-  const { userInitiated, learningQueuedAt, respondedAt } = updates;
-  if (userInitiated === undefined && learningQueuedAt === undefined && respondedAt === undefined) {
+  const { userInitiated, respondedAt } = updates;
+  if (userInitiated === undefined && respondedAt === undefined) {
     return;
   }
 
@@ -7238,10 +6627,6 @@ export async function updateSessionLearningState(
       config.userInitiated = userInitiated;
       changed = true;
     }
-    if (learningQueuedAt !== undefined && config.learningQueuedAt !== learningQueuedAt) {
-      config.learningQueuedAt = learningQueuedAt;
-      changed = true;
-    }
     if (respondedAt !== undefined && config.respondedAt !== respondedAt) {
       config.respondedAt = respondedAt;
       changed = true;
@@ -7259,49 +6644,9 @@ export async function updateSessionLearningState(
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
     await writeSessionConfigFile(configPath, config);
-    console.log(`✅ [SessionConfig] Updated learning state for ${sessionPath}`);
+    console.log(`✅ [SessionConfig] Updated activity state for ${sessionPath}`);
   } catch (error) {
-    console.warn('⚠️ [SessionConfig] Failed to update learning state:', error);
-  }
-}
-
-export async function updateSessionPendingLearningPayload(
-  sessionPath: string,
-  payload: PendingLearningPayload | null
-): Promise<void> {
-  if (!sessionPath) {
-    return;
-  }
-
-  try {
-    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch (error) {
-      config = {};
-      const timestamp = new Date().toISOString();
-      config.createdAt = timestamp;
-    }
-
-    const nextPayload = payload ?? null;
-    if (config.pendingLearningPayload === nextPayload) {
-      return;
-    }
-    config.pendingLearningPayload = nextPayload;
-
-    const now = new Date().toISOString();
-    config.updatedAt = now;
-    if (!config.createdAt) {
-      config.createdAt = now;
-    }
-
-    await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
-  } catch (error) {
-    console.warn('⚠️ [SessionConfig] Failed to update pending learning payload:', error);
+    console.warn('⚠️ [SessionConfig] Failed to update activity state:', error);
   }
 }
 

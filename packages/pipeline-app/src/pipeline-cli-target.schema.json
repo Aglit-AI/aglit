@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Frozen canonical original physical CLI acceptance target constraint",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "target", "sourceCommit", "deviceId", "identityFingerprint", "physicalHost"],
+  "properties": {
+    "kind": {"const": "aglit-original-cli-target-v1"},
+    "target": {"const": "iris"},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "deviceId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+    "identityFingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "physicalHost": {"type": "string", "pattern": "^[a-z0-9-]+\\.tailnet\\.ts\\.net$"}
+  }
+}

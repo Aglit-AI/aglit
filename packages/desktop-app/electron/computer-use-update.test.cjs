@@ -1,0 +1,50 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+const esbuild = require('esbuild');
+
+test('native updater validates continuity and retains busy or mismatched candidates', async () => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'aglit-native-update-'));
+  try {
+    const module={exports:{}}; const timers=[];
+    const code=esbuild.buildSync({entryPoints:[path.join(__dirname,'computer-use-update.ts')],bundle:true,platform:'node',format:'cjs',write:false}).outputFiles[0].text;
+    vm.runInNewContext(code,{module,exports:module.exports,require,process,setTimeout:fn=>timers.push(fn)});
+    const installation={executable:'/fixture/Aglit AI',sha256:'a'.repeat(64),sourceCommit:'b'.repeat(40),version:'5.0.1'};
+    const current={running:true,pid:42,version:'5.0.1',deviceId:'original-device',email:'owner@example.test',enabled:true,provider:'codex'};
+    const hold={kind:'aglit-computer-use-update-activation-v1',root,profile:path.join(root,'profile'),...installation,
+      deviceId:current.deviceId,email:current.email,enabled:true,provider:'codex'};
+    const file=path.join(root,'update-activation.json');
+    const save=()=>fs.writeFileSync(file,JSON.stringify(hold),{mode:0o600}); save();
+    let busy=1,quit=0;
+    const control=module.exports.createComputerUseUpdateControl({root,profile:hold.profile,installation,pid:42,status:async()=>current,
+      drain:async()=>({activeProviderInvocations:busy,activeWebRtcSessions:0}),quit:()=>quit++});
+    assert.equal((await control('update-status')).busy,true);
+    assert.equal((await control('update-prepare')).quitting,false); assert.equal(timers.length,0);
+    current.deviceId='another-device'; await assert.rejects(control('update-accept'),/continuity/); assert.ok(fs.existsSync(file));
+    current.deviceId=hold.deviceId; hold.sourceCommit='c'.repeat(40);save();
+    await assert.rejects(control('update-accept'),/continuity/);assert.ok(fs.existsSync(file));
+    hold.sourceCommit=installation.sourceCommit;save();
+    assert.equal((await control('update-accept')).accepted,true); assert.equal(fs.existsSync(file),false);
+    assert.equal((await control('update-accept')).pid,42);
+    current.deviceId='changed-after-accept';await assert.rejects(control('update-accept'),/continuity/);current.deviceId=hold.deviceId;
+    busy=0;assert.equal((await control('update-prepare')).quitting,true);
+    busy=1;timers.shift()();await new Promise(setImmediate);assert.equal(quit,0);
+    busy=0;await control('update-prepare');timers.shift()();await new Promise(setImmediate);assert.equal(quit,1);
+    const dispatcher=esbuild.transformSync(fs.readFileSync(path.join(__dirname,'../api/src/services/sdk/computer-use-control.ts'),'utf8'),{loader:'ts',format:'cjs'}).code;
+    const dispatchModule={exports:{}};const nativeProcess={argv:['node','fixture','--computer-use'],env:{}};
+    vm.runInNewContext(dispatcher,{module:dispatchModule,exports:dispatchModule.exports,require,process:nativeProcess});
+    dispatchModule.exports.registerComputerUseNativeControl(input=>control(input.action));
+    dispatchModule.exports.registerComputerUseAccessControl(async()=>{});
+    assert.equal((await dispatchModule.exports.executeComputerUseControl({method:'POST',path:'/computer-use/control',body:{action:'update-status'}})).supported,true);
+    nativeProcess.argv=['node','fixture'];
+    await assert.rejects(dispatchModule.exports.executeComputerUseControl({method:'POST',path:'/computer-use/control',body:{action:'update-status'}}),/not an initialized/);
+    nativeProcess.argv.push('--computer-use');
+    for(const action of ['update-status','update-prepare','update-accept']) {
+      assert.equal(dispatchModule.exports.validateComputerUseInput({action}).action,action);
+      assert.throws(()=>dispatchModule.exports.validateComputerUseInput({action,deviceId:'claimed'}),/Unknown/);
+    }
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
+});

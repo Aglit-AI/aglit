@@ -7,9 +7,6 @@ function buildPayload(targets, apiOrigin) {
     guestTargets: targets.map((target) => ({
       deviceId: target.deviceId,
       vmName: target.vmName,
-      deviceIdentity: {
-        privateKeyBase64: target.deviceIdentity?.privateKeyBase64,
-      },
     })),
     pollerSource: fs.readFileSync(
       path.join(__dirname, "managed-vm-recovery.cjs"),

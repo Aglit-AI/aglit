@@ -78,7 +78,7 @@ import {
   compactRemoteSnapshot,
   isRemoteSnapshotFresh,
 } from './services/remote/remote-snapshot-cache';
-import { PausedToolService } from './services/agent/paused-tool-service';
+import { PausedToolService } from './runtime/desktop-approvals';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver';
 import {
   verifyRemoteWorkerEmailIdentity,
@@ -1406,7 +1406,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         hasWorkerSignature:
           typeof req.headers?.['x-aglit-worker-identity-signature'] === 'string' ||
           typeof req.headers?.['x-aglit-worker-email-signature'] === 'string',
-        hasModelProxyToken: typeof req.headers?.['x-aglit-model-proxy-token'] === 'string',
       });
     }
     const isPublicChatAuthRoute =
@@ -1869,21 +1868,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           if (!pending) {
             return { success: true, action, toolExecutionId, alreadyResolved: true };
           }
-          const fallbackToolInfo = {
-            toolName: pending.presentation?.resolvedToolId || pending.toolName,
-            arguments: pending.arguments,
-            sessionId: pending.sessionId || scope.sessionId,
-          };
           if (action === 'approve') {
-            await agents.approvePendingTool(pending.agentId, pending.id, fallbackToolInfo);
+            await agents.approvePendingTool(pending.agentId, pending.id);
           } else {
             await agents.rejectPendingTool(
               pending.agentId,
               pending.id,
-              'Rejected from notification',
-              {
-                fallbackToolInfo,
-              }
+              'Rejected from notification'
             );
           }
           return { success: true, action, toolExecutionId: pending.id };
@@ -1946,9 +1937,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const headers: Record<string, string> = {
         ...(req.headers['x-aglit-user-token']
           ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
-          : {}),
-        ...(req.headers['x-aglit-model-proxy-token']
-          ? { 'x-aglit-model-proxy-token': req.headers['x-aglit-model-proxy-token'] as string }
           : {}),
         ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
       };
@@ -2721,23 +2709,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         container.resolve<AgentManagementService>('AgentManagementService');
       await pausedToolService.ensureStorageLoaded();
 
-      const buildFallbackToolInfo = (entry: {
-        toolName: string;
-        arguments: Record<string, any>;
-        sessionId?: string;
-        presentation?: { resolvedToolId?: string | null } | null;
-      }) => {
-        const sessionId = entry.sessionId ?? targetSessionId;
-        if (!sessionId) {
-          throw new Error(`Missing sessionId for ${action} ${toolExecutionId ?? 'approval batch'}`);
-        }
-        return {
-          toolName: entry.presentation?.resolvedToolId || entry.toolName,
-          arguments: entry.arguments,
-          sessionId,
-        };
-      };
-
       if (action === 'approve_all') {
         if (!targetSessionId) {
           return res.status(400).json({
@@ -2748,32 +2719,24 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
         const approvedTools: string[] = [];
         const errors: string[] = [];
-        const attemptedApprovalIds = new Set<string>();
-        const MAX_APPROVE_ALL_PASSES = 6;
 
-        for (let pass = 0; pass < MAX_APPROVE_ALL_PASSES; pass += 1) {
-          const pendingBatch = pausedToolService
-            .listPendingApprovalsForSession(targetSessionId)
-            .filter(entry => entry.status === 'pending' && !attemptedApprovalIds.has(entry.id));
-          if (pendingBatch.length === 0) {
-            break;
-          }
-          for (const approval of pendingBatch) {
-            attemptedApprovalIds.add(approval.id);
-            try {
-              await agentManagementService.approvePendingTool(
-                approval.agentId,
-                approval.id,
-                buildFallbackToolInfo(approval)
-              );
-              approvedTools.push(approval.presentation.displayName || approval.toolName);
-            } catch (error) {
-              const message = error instanceof Error ? error.message : String(error);
-              if (message.toLowerCase().includes('not found')) {
-                continue;
-              }
-              errors.push(`${approval.presentation.displayName || approval.toolName}: ${message}`);
+        const pendingBatch = pausedToolService
+          .listPendingApprovalsForSession(targetSessionId)
+          .filter(entry => entry.status === 'pending');
+
+        for (const approval of pendingBatch) {
+          try {
+            await agentManagementService.approvePendingTool(
+              approval.agentId,
+              approval.id
+            );
+            approvedTools.push(approval.presentation.displayName || approval.toolName);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (message.toLowerCase().includes('not found')) {
+              continue;
             }
+            errors.push(`${approval.presentation.displayName || approval.toolName}: ${message}`);
           }
         }
 
@@ -2824,10 +2787,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         await agentManagementService.approvePendingTool(
           pendingEntry.agentId,
           pendingEntry.id,
-          buildFallbackToolInfo(pendingEntry),
           typeof req.body?.manualActionId === 'string' && req.body.manualActionId.trim().length > 0
             ? req.body.manualActionId.trim()
-            : undefined
+            : undefined,
+          undefined, undefined,
+          req.body?.userInputAnswers as import('@aglit-ai/types').NativeUserInputAnswers | undefined
         );
         return res.status(200).json({
           success: true,
@@ -2846,7 +2810,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         pendingEntry.id,
         typeof req.body?.reason === 'string' ? req.body.reason : undefined,
         {
-          fallbackToolInfo: buildFallbackToolInfo(pendingEntry),
         }
       );
       return res.status(200).json({
@@ -3121,6 +3084,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
 
   return new Promise<any>((resolve, reject) => {
     const server = app.listen(port, host, () => {
+      try {
       configureRemoteAccessServerTimeouts(server);
 
       // Set up WebSocket server for voice streaming
@@ -3131,6 +3095,12 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
       server.on('upgrade', async (request, socket, head) => {
         const url = new URL(request.url || '', `http://${request.headers.host}`);
         const pathname = url.pathname;
+
+        if (pathname === REMOTE_ACCESS_API_PREFIX + '/ssh/stream') {
+          const { handlePrivateSshUpgrade } = await import('./services/remote/ssh-tunnel-websocket');
+          await handlePrivateSshUpgrade(request, socket, head);
+          return;
+        }
 
         // Voice WebSocket endpoint
         if (pathname === REMOTE_ACCESS_API_PREFIX + '/voice/ws') {
@@ -3243,6 +3213,12 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
 
       remoteAccessSvc?.markRemoteGatewayReady('ready');
       resolve(server);
+      } catch (error) {
+        // A listener callback throws outside the Promise executor. Settle startup
+        // explicitly so native composition cannot hang behind a listening socket.
+        server.close();
+        reject(error);
+      }
     });
 
     server.on('error', error => {

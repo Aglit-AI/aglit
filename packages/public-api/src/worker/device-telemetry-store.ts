@@ -1,21 +1,17 @@
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
-import registryRaw from '../../../pipeline-app/data/managed-device-registry.json';
-import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
+import { enrolledComputerIdentity } from './computer-identity';
 import { loadDeviceTelemetry, type DeviceTelemetry } from './device-telemetry';
 
 export type DeviceTelemetryStoreEnv = {
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
 };
-const registry = new Map(normalizeManagedDeviceRegistry(registryRaw).map(row => [row.deviceId, row]));
-const partition = (deviceId: string): string => {
-  const row = registry.get(deviceId);
-  return `device-telemetry:v1:${row?.remoteAccess?.ownerUserId?.trim() || row?.remoteAccess?.registeredByUserId?.trim() || deviceId}`;
-};
+const partition = async (env: DeviceTelemetryStoreEnv, deviceId: string): Promise<string> =>
+  `device-telemetry:v1:${(await enrolledComputerIdentity(env, deviceId))?.ownerUserId || deviceId}`;
 async function dispatch(env: DeviceTelemetryStoreEnv, deviceId: string, path: string, body: unknown): Promise<Response | null> {
   const namespace = env.REALTIME_SESSION_STATE;
   if (!namespace) return null;
-  const result = await namespace.get(namespace.idFromName(partition(deviceId))).fetch(`https://telemetry.internal${path}`, {
+  const result = await namespace.get(namespace.idFromName(await partition(env, deviceId))).fetch(`https://telemetry.internal${path}`, {
     method: path === '/telemetry/read' ? 'POST' : 'PUT', body: JSON.stringify(body),
     signal: AbortSignal.timeout(5_000) as unknown as import('@cloudflare/workers-types').AbortSignal,
   });
@@ -27,9 +23,11 @@ async function dispatch(env: DeviceTelemetryStoreEnv, deviceId: string, path: st
 export async function loadCurrentDeviceTelemetries(env: DeviceTelemetryStoreEnv, deviceIds: readonly string[]): Promise<Map<string, DeviceTelemetry>> {
   const result = new Map<string, DeviceTelemetry>();
   const groups = new Map<string, string[]>();
-  for (const id of new Set(deviceIds)) {
-    const key = partition(id);
-    groups.set(key, [...(groups.get(key) ?? []), id]);
+  const uniqueIds = [...new Set(deviceIds)];
+  for (let offset = 0; offset < uniqueIds.length; offset += 20) {
+    const batch = uniqueIds.slice(offset, offset + 20);
+    const partitions = await Promise.all(batch.map(id => partition(env, id)));
+    batch.forEach((id, index) => groups.set(partitions[index], [...(groups.get(partitions[index]) ?? []), id]));
   }
   await Promise.all([...groups.values()].map(async ids => {
     for (let offset = 0; offset < ids.length; offset += 50) {

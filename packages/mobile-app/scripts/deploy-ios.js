@@ -525,6 +525,8 @@ function withLowResourceXcode(command) {
 
 function resolveDefaultKeychainPath() {
   const keychainOverride = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
+  const managedKeychain = require('../../../scripts/deploy/ios-signing-keychain.cjs').existingKeychain();
+  if (!keychainOverride && managedKeychain) return managedKeychain;
   const repoSigningKeychain = path.join(
     os.homedir(),
     'Library',
@@ -551,6 +553,7 @@ function resolveDefaultKeychainPath() {
 function resolveCodeSignKeychainPaths() {
   const keychains = new Set();
   const primaryKeychain = resolveDefaultKeychainPath();
+  if (primaryKeychain === require('../../../scripts/deploy/ios-signing-keychain.cjs').keychainPath) return [primaryKeychain];
   if (primaryKeychain) {
     keychains.add(primaryKeychain);
   }
@@ -571,6 +574,8 @@ function resolveCodeSignKeychainPaths() {
 }
 
 function resolveCodeSignKeychainPassword(keychainPath) {
+  const managedSigning = require('../../../scripts/deploy/ios-signing-keychain.cjs');
+  if (keychainPath === managedSigning.keychainPath) return managedSigning.password();
   const explicitPassword = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN_PASSWORD || '').trim();
   if (explicitPassword) {
     return explicitPassword;
@@ -1028,7 +1033,7 @@ async function reserveFreshBuildNumber(version) {
   };
   let maximum = major(getCurrentBuildNumber());
   let next = appendQuery('/builds', {
-    'filter[app]': config.appId, 'filter[preReleaseVersion.version]': version,
+    'filter[app]': config.appId, 'filter[preReleaseVersion.platform]': 'IOS', 'filter[preReleaseVersion.version]': version,
     'fields[builds]': 'version', sort: '-uploadedDate', limit: 200,
   });
   for (let page = 0; next; page++) {
@@ -1061,6 +1066,7 @@ async function reserveFreshBuildNumber(version) {
 // CocoaPods owns its dependency cache and refreshes generated integration on
 // every archive. --deployment preserves the reviewed dependency resolution.
 function prepareIosPods() {
+  require('../../../scripts/mobile/prepare-build-source.cjs').prepareBuildSource(repoRoot);
   const env = { ...process.env, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', EXPO_NO_DOTENV: '1' };
   // Ruby startup shares the native workers' low-priority I/O budget. Keep the
   // read-only version probe bounded separately from the dependency installation.
@@ -1418,6 +1424,7 @@ function prepareCompiledIosResources() {
 }
 
 function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs } = {}) {
+  require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateSource({ iosRoot: IOS_PROJECT_PATH, kind: 'production' });
   if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
     throw new Error('Archive output is not empty; select a new --output-dir');
   }
@@ -1427,11 +1434,13 @@ function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs }
   const previousProjectArchive = process.env.AGLIT_IOS_PROJECT_ARCHIVE;
   let resources;
   try {
+    require('../../../scripts/mobile/prepare-build-source.cjs').prepareBuildSource(repoRoot, { bundleOutput: path.join(exportPath, 'bundle-preflight') });
     syncIosAppIcon();
     resources = prepareCompiledIosResources();
     if (resources) process.env.AGLIT_IOS_PROJECT_ARCHIVE = '1';
     if (clean) cleanBuild(cache.directory);
     const archive = buildArchiveWithCache(exportPath, signingConfig, cache.directory, cache.requiredComponents);
+    require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateArchive({ appPath: path.join(archive, 'Products/Applications/AglitAI.app'), expectedBundleId: 'ai.aglit.mobile', expectedVersion: getCurrentVersion(), expectedBuild: getCurrentBuildNumber(), kind: 'production' });
     if (resources) {
       const receipt = resources.verify(archive);
       fs.writeFileSync(path.join(exportPath, 'compiled-resources.json'), JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 });
@@ -1460,7 +1469,7 @@ function buildArchiveWithCache(exportPath, signingConfig, derived, requiredCompo
   const archivePath = path.join(exportPath, `${SCHEME}.xcarchive`);
   const logsDir = path.join(exportPath, 'logs');
   // Fresh exclusively reserved output only; never delete prior signed artifacts.
-  if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
+  if (fs.readdirSync(exportPath).some(name => !['.aglit-release-output.json', 'bundle-preflight'].includes(name))) {
     throw new Error('Archive output is not empty; select a new --output-dir');
   }
   fs.mkdirSync(logsDir, { mode: 0o700 });
@@ -1592,7 +1601,7 @@ pathlib.Path(r['entitlements']).write_bytes(plistlib.dumps(e))
     const args = ['--force','--sign',certificate,'--keychain',keychain,'--generate-entitlement-der'];
     if (entitlements) args.push('--entitlements',entitlements);
     args.push(target);
-    execFileSync('codesign',args,{stdio:['ignore','pipe','pipe']});
+    execFileSync('codesign',args,{stdio:['ignore','pipe','pipe'],timeout:120000});
   };
   // Sign nested code first; never apply app entitlements to embedded libraries.
   const frameworks = path.join(app,'Frameworks');
@@ -1794,6 +1803,7 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
     if (artifactBundleId !== bundleId || !/^\d+\.\d+\.\d+$/.test(version) || !/^\d+$/.test(appVersion)) {
       throw new Error('Exported IPA app identity or version is invalid');
     }
+    require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateArchive({ appPath, expectedBundleId: artifactBundleId, expectedVersion: version, expectedBuild: appVersion, kind: artifactBundleId === 'ai.aglit.mobile.dev' ? 'development' : 'production' });
     return { bundleId: artifactBundleId, version, build: appVersion };
   } finally {
     fs.rmSync(inspectRoot, { recursive: true, force: true });
@@ -1809,6 +1819,14 @@ async function uploadToAppStore(ipaPath) {
   const appStoreConnectAppId = process.env.ASC_APP_ID || process.env.APP_STORE_CONNECT_APP_ID;
   // Cloud builds may advance their build number without rewriting this checkout.
   const { bundleId, version, build } = artifact;
+  if (appStoreConnectAppId) {
+    if (!/^\d{1,32}$/.test(appStoreConnectAppId)) throw new Error('Invalid App Store Connect upload app ID');
+    const config = resolveAppStoreConnectApiConfig();
+    const app = await ascRequest(createAppStoreConnectJwt(config), `/apps/${appStoreConnectAppId}`);
+    if (app?.data?.id !== appStoreConnectAppId || app.data.attributes?.bundleId !== bundleId) {
+      throw new Error('App Store Connect upload app does not match the signed artifact bundle ID');
+    }
+  }
   if (ascUploadConfig) {
     await authorizePipelineRelease();
     log(`Using App Store Connect API key upload auth (key=${ascUploadConfig.keyId})`);
@@ -2365,6 +2383,7 @@ async function listCandidateBuilds(token, appId, versionString, buildNumber) {
   const buildNumberString = buildNumber == null ? null : String(buildNumber);
   const buildsUrl = appendQuery('/builds', {
     'filter[app]': appId,
+    'filter[preReleaseVersion.platform]': 'IOS',
     'filter[version]': buildNumberString,
     'filter[preReleaseVersion.version]': versionString,
     sort: '-uploadedDate',
@@ -3152,10 +3171,9 @@ async function submitAppStoreVersionForReview(params) {
   if(params.packageRelease){
     const uploadCustody=require('./ios-package-upload.cjs');
     const selected=uploadCustody.packageSource(params.sourceReceipt).built;
-    if(selected.version!==version||selected.platform!=='ios')throw Error('Exact saved iOS release required before native evidence admission');
+    if(selected.version!==version||selected.platform!=='ios')throw Error('Exact saved iOS release required before review submission');
     const native=assertExportedIpaApnsEnvironment(selected.artifact);
-    if(native.version!==version||String(native.build)!==String(build)||native.bundleId!=='ai.aglit.mobile'||!(await uploadCustody.packageUpload(params.sourceReceipt,selected.artifact,native)).uploaded)throw Error('Exact completed iOS upload required before native evidence admission');
-    await require('../../../scripts/deploy/apple-native-review-evidence.cjs').admitNativeReviewEvidence({appId:String(config.appId),bundleId:'ai.aglit.mobile',source:selected.source,version,build:String(build),buildId:processedBuild.id,artifactSha256:selected.sha256,uploadedAt:Date.parse(processedBuild.attributes?.uploadedDate)});
+    if(native.version!==version||String(native.build)!==String(build)||native.bundleId!=='ai.aglit.mobile'||!(await uploadCustody.packageUpload(params.sourceReceipt,selected.artifact,native)).uploaded)throw Error('Exact completed iOS upload required before review submission');
   }
   token = createAppStoreConnectJwt(config);
   const reviewCompliance = require('../../../scripts/deploy/apple-subscription-review.cjs');
@@ -3656,6 +3674,7 @@ Requirements:
 }
 
 async function main() {
+  require('./resolve-xcode.cjs').selectXcode();
   const args = process.argv.slice(2);
 
   if (args.includes('--help') || args.includes('-h')) {
@@ -4065,14 +4084,18 @@ function createReadOnlyAppStoreClient() {
 
 module.exports = {
   createReadOnlyAppStoreClient,
+  // Operator CLI callers hold the same heavy lease and retain the ASC reservation.
+  reserveFreshBuildNumber,
   main,
   bumpVersion,
   buildArchive,
+  signImportedArchive,
   exportArchive,
   assertExportedIpaApnsEnvironment,
   assertNotificationKeychainAccess,
   resolveUnsignedArchiveIdentifierPrefix,
   uploadToAppStore,
+  submitAppStoreVersionForReview,
   buildHeavyDeployLeaseInvocation,
   loadEnvFile,
   shouldCleanIosBuild,

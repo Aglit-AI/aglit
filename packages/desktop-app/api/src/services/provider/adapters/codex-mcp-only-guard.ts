@@ -5,13 +5,19 @@ process.stdin.on('data', chunk => raw+=chunk);
 process.stdin.on('end', () => {
   try {
     const input=JSON.parse(raw);
+    const policy=process.argv[2] ? JSON.parse(Buffer.from(process.argv[2], 'base64url').toString('utf8')) : null;
     const name=input.tool_name;
-    if (process.env.AGLIT_CODEX_NATIVE_IO_ENABLED==='1' && ['Bash','exec_command','write_stdin','apply_patch','Read','read_file','view_image','ViewImage'].includes(name)) return;
+    // This native interaction only asks the user; the original host RPC owns
+    // its scoped waiter/answer. Resource and command tools remain denied here.
+    if (name==='request_user_input') return;
+    if ((policy ? policy.nativeIoEnabled===true : process.env.AGLIT_CODEX_NATIVE_IO_ENABLED==='1') && ['Bash','exec_command','write_stdin','apply_patch','Read','read_file','view_image','ViewImage'].includes(name)) return;
     if (typeof name==='string' && name.startsWith('mcp__')) return;
+    if (typeof name==='string' && (policy ? policy.tools : JSON.parse(process.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES || '[]')).includes(name)) return;
     try {
       const fs=require('fs'), path=require('path');
-      if (!process.env.CODEX_HOME) throw new Error('Missing scoped Codex home');
-      fs.appendFileSync(path.join(process.env.CODEX_HOME, 'native-tool-denials.jsonl'), JSON.stringify({tool:name,decision:'deny',timestamp:new Date().toISOString()})+'\\n');
+      const home=policy ? policy.home : process.env.CODEX_HOME;
+      if (!home || !path.isAbsolute(home)) throw new Error('Missing scoped Codex home');
+      fs.appendFileSync(path.join(home, 'native-tool-denials.jsonl'), JSON.stringify({tool:name,decision:'deny',timestamp:new Date().toISOString()})+'\\n');
     } catch { process.exitCode=2; }
     console.log(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:'Native tools are disabled. Use the role-checked Aglit MCP tools.'}}));
   } catch { process.exitCode=2; }

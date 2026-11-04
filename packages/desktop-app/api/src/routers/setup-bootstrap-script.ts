@@ -24,10 +24,6 @@ function getShellUserDataPath(): string {
   return PathManager.getUserDataPath().replace(/\\/g, '/');
 }
 
-function getShellPythonVenvsPath(): string {
-  return `${getShellUserDataPath()}/python-venvs/${process.platform}`;
-}
-
 const DEFAULT_BIN_CANDIDATES = [path.join(PathManager.getUserDataPath(), 'bin')];
 
 const buildExecutableCandidates = (binaryName: string, extras: string[] = []): string[] => {
@@ -140,18 +136,6 @@ else
     warn "Install Python manually from https://www.python.org/downloads/."
   fi
 fi`;
-    case 'piper':
-      return `section "Ensuring Piper TTS"
-if [[ -n "$PIPER_INSTALLER" && -f "$PIPER_INSTALLER" && -n "$NODE_BIN" ]]; then
-  run_command "Installing Piper TTS environment" "$NODE_BIN" "$PIPER_INSTALLER" "--env" "piper-tts"
-  if [[ -x "${getShellPythonVenvsPath()}/piper-tts/bin/python3" ]]; then
-    success "Piper TTS environment ready"
-  else
-    warn "Piper installation may have failed. Run Settings → Dependencies → Piper."
-  fi
-else
-  warn "Piper installer unavailable; install manually from Settings → Dependencies."
-fi`;
     default:
       return '';
   }
@@ -165,7 +149,6 @@ export function buildDependencyBootstrapScript(options: {
   nodeExecutable: string | null;
   bundledNodeExecutable: string | null;
   pythonInstaller: string | null;
-  piperInstaller: string | null;
   cloudflaredInstaller: string | null;
   ffmpegInstaller: string | null;
   runtimeInstaller: string | null;
@@ -173,7 +156,6 @@ export function buildDependencyBootstrapScript(options: {
   const nodeExecEscaped = options.nodeExecutable?.replace(/"/g, '\\"') ?? '';
   const bundledNodeEscaped = options.bundledNodeExecutable?.replace(/"/g, '\\"') ?? '';
   const pythonInstallerEscaped = options.pythonInstaller?.replace(/"/g, '\\"') ?? '';
-  const piperInstallerEscaped = options.piperInstaller?.replace(/"/g, '\\"') ?? '';
   const cloudflaredInstallerEscaped = options.cloudflaredInstaller?.replace(/"/g, '\\"') ?? '';
   const ffmpegInstallerEscaped = options.ffmpegInstaller?.replace(/"/g, '\\"') ?? '';
   const runtimeInstallerEscaped = options.runtimeInstaller?.replace(/"/g, '\\"') ?? '';
@@ -191,7 +173,6 @@ PREFERRED_NODE_BIN="${nodeExecEscaped}"
 NODE_BIN="$PREFERRED_NODE_BIN"
 BUNDLED_NODE_BIN="${bundledNodeEscaped}"
 PYTHON_INSTALLER="${pythonInstallerEscaped}"
-PIPER_INSTALLER="${piperInstallerEscaped}"
 CLOUDFLARED_INSTALLER="${cloudflaredInstallerEscaped}"
 FFMPEG_INSTALLER="${ffmpegInstallerEscaped}"
 RUNTIME_INSTALLER="${runtimeInstallerEscaped}"

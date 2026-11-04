@@ -2,9 +2,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import type { AglitRouteTarget } from '@aglit-ai/types';
+import type { Provider } from '@aglit-ai/types';
 
-import type { ProviderPlanInfo } from './adapters/base-adapter';
+import type { ProviderPlanInfo } from '@aglit-ai/runtime-api/provider/contracts';
 import { PathManager } from '../../utils/path-manager';
 
 const FREE_PLAN_INFO: ProviderPlanInfo = {
@@ -53,7 +53,7 @@ const PLAN_HINTS: Array<{ pattern: RegExp; priority: number; label: string; paid
 ];
 
 const resolvePlanInfoFromValue = (
-  provider: AglitRouteTarget,
+  provider: Provider,
   rawValue: unknown,
   source: string
 ): ProviderPlanInfo | null => {
@@ -121,7 +121,7 @@ const decodeJwtPayload = (token: string): unknown | null => {
 };
 
 const findPlanInfoInObject = (
-  provider: AglitRouteTarget,
+  provider: Provider,
   value: unknown,
   source: string,
   depth: number = 0
@@ -165,7 +165,7 @@ const findPlanInfoInObject = (
 };
 
 const apiKeyPlanInfo = (
-  provider: AglitRouteTarget,
+  provider: Provider,
   envVarNames: string[]
 ): ProviderPlanInfo | null => {
   for (const envVarName of envVarNames) {
@@ -280,7 +280,7 @@ const resolveCopilotPlanInfo = (): ProviderPlanInfo => {
   return best ?? FREE_PLAN_INFO;
 };
 
-export const resolveProviderPlanInfo = (provider: AglitRouteTarget): ProviderPlanInfo => {
+export const resolveProviderPlanInfo = (provider: Provider): ProviderPlanInfo => {
   switch (provider) {
     case 'claude':
       return resolveClaudePlanInfo();

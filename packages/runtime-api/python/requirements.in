@@ -1,0 +1,8 @@
+# MIT-licensed SDK only. No LiteLLM enterprise modules or public proxy server.
+litellm==1.106.6
+# The Responses path imports MCP types even when all tools belong to Codex.
+mcp==2.3.0
+# MCP requires pywin32 on Windows; pin it for hash-checked packaging.
+pywin32==312 ; sys_platform == "win32"
+# tqdm enables terminal colors on Windows.
+colorama==0.4.6 ; sys_platform == "win32"

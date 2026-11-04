@@ -20,7 +20,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, 'src'),
+      '@': path.resolve(__dirname, '../runtime-ui/src'),
       '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
       '@aglit-ai/public-api-client/browser-remote-session-client': path.resolve(
         __dirname,

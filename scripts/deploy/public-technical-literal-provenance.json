@@ -336,6 +336,126 @@
       "matchOffset": 59,
       "matchBytes": 13,
       "matchSha256": "80ee53485f0e61c9abd55dcfc699f8d2553c2441d929fab15a1fe0314e9b6fe1"
+    },
+    {
+      "role": "managed-invitation-manager-alias-template",
+      "category": "email-address",
+      "sourcePath": "packages/desktop-app/api/src/services/chat/managed-invitation-team.ts",
+      "sourceSnippet": "`${manager.deviceName.toLowerCase()}@aglit.ai`",
+      "sourceSnippetSha256": "5b1afd56774e8346d7f2e39e42fa69bde991dfe02819646127c1880020adcd72",
+      "context": ".toLowerCase()}@aglit.ai`",
+      "contextSha256": "e90542972084d8636fe94c11b09db92e34c1ef46d7f15a05ebe479b534c95085",
+      "matchOffset": 14,
+      "matchBytes": 10,
+      "matchSha256": "ae103706e066e74d5d17e4e8ed665a0e858fb5092504970d5c1f4ead8aed1a7a"
+    },
+    {
+      "role": "public-npm-publisher-main",
+      "category": "email-address",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "  need(value.name === '@aglit-ai/cli' && value._npmUser?.name === 'aglit-ai-dev' && value._npmUser?.email === 'developers@aglit.ai' && /^sha512-[A-Za-z0-9+/]{86}==$/.test(value.dist?.integrity), 'NPM_RUNTIME_COMPANY_PUBLISHER');",
+      "sourceSnippetSha256": "92cbb667978ec260ff005340538d1bdea88372d20110eecae8c93b3aaab88023",
+      "context": "i.name===\"@aglit-ai/cli\"&&i._npmUser?.name===\"aglit-ai-dev\"&&i._npmUser?.email===\"developers@aglit.ai\"&&/^sha512-[A-Za-z0-9+/]{86}==$/.test(i.dist?.integrity),\"NPM_RUNTIME_COMPANY_PUBLISHER\"",
+      "contextSha256": "8e02d94ca5e2d25639517da1bde6766ff402d42db59e13664269a502e405db44",
+      "matchOffset": 82,
+      "matchBytes": 19,
+      "matchSha256": "03c9db74c5080c99541d52423aa4b5d46181c30fc878530883a16f4a02eaa2ae"
+    },
+    {
+      "role": "public-npm-publisher-activation",
+      "category": "email-address",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "  need(value.name === '@aglit-ai/cli' && value._npmUser?.name === 'aglit-ai-dev' && value._npmUser?.email === 'developers@aglit.ai' && /^sha512-[A-Za-z0-9+/]{86}==$/.test(value.dist?.integrity), 'NPM_RUNTIME_COMPANY_PUBLISHER');",
+      "sourceSnippetSha256": "92cbb667978ec260ff005340538d1bdea88372d20110eecae8c93b3aaab88023",
+      "context": "n.name===\"@aglit-ai/cli\"&&n._npmUser?.name===\"aglit-ai-dev\"&&n._npmUser?.email===\"developers@aglit.ai\"&&/^sha512-[A-Za-z0-9+/]{86}==$/.test(n.dist?.integrity),\"NPM_RUNTIME_COMPANY_PUBLISHER\"",
+      "contextSha256": "6ff1752aa5f02713724212aa8738a6d2154469c27897fa487efeedb4d6f22427",
+      "matchOffset": 82,
+      "matchBytes": 19,
+      "matchSha256": "03c9db74c5080c99541d52423aa4b5d46181c30fc878530883a16f4a02eaa2ae"
+    },
+    {
+      "role": "npm-runtime-diagnostic-main-unavailable",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "  need(attestation, 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE');",
+      "sourceSnippetSha256": "901afa9e061a783aa31dc3aade3eb00d23dde63d7a63a21821a07885e013afea",
+      "context": "rf(n,\"NPM_RUNTIME_QUALIFICATION_UNAVAILABLE\")",
+      "contextSha256": "89cac407dc97a6dc94af5727f4f3b38dfe9acbc08b5d22104a607c8ecb44b654",
+      "matchOffset": 6,
+      "matchBytes": 37,
+      "matchSha256": "f50071cca46ecaea53addb487615ad5b54ff2596741f40d35d48f46c3706ddfc"
+    },
+    {
+      "role": "npm-runtime-diagnostic-main-platform",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "  need(attestation.os?.length === 1 && attestation.os[0] === (platform === 'mac' ? 'darwin' : 'win32') && attestation.cpu?.length === 1 && attestation.cpu[0] === (platform === 'mac' ? 'arm64' : 'x64'), 'NPM_RUNTIME_QUALIFICATION_PLATFORM');",
+      "sourceSnippetSha256": "f533173e172dbc373fc3acc29693f02a3e91e211f551504bcd476887d7e7da3d",
+      "context": "rf(n.os?.length===1&&n.os[0]===(r===\"mac\"?\"darwin\":\"win32\")&&n.cpu?.length===1&&n.cpu[0]===(r===\"mac\"?\"arm64\":\"x64\"),\"NPM_RUNTIME_QUALIFICATION_PLATFORM\")",
+      "contextSha256": "975f0452165cf70a85cd3bbf54aed885a20791efd6f3a1f7c4127d499c1e1713",
+      "matchOffset": 118,
+      "matchBytes": 34,
+      "matchSha256": "607272869a42a2dd7fb72887c997254d92e913104f252e62a648c38e42f1e243"
+    },
+    {
+      "role": "npm-runtime-diagnostic-activation-unavailable",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "  need(attestation, 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE');",
+      "sourceSnippetSha256": "901afa9e061a783aa31dc3aade3eb00d23dde63d7a63a21821a07885e013afea",
+      "context": "_(i,\"NPM_RUNTIME_QUALIFICATION_UNAVAILABLE\")",
+      "contextSha256": "0c6d8ce035bfa8046e8141250315e092bb5f8a04e5390eba18e474da7ff57831",
+      "matchOffset": 5,
+      "matchBytes": 37,
+      "matchSha256": "f50071cca46ecaea53addb487615ad5b54ff2596741f40d35d48f46c3706ddfc"
+    },
+    {
+      "role": "npm-runtime-diagnostic-activation-platform",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "  need(attestation.os?.length === 1 && attestation.os[0] === (platform === 'mac' ? 'darwin' : 'win32') && attestation.cpu?.length === 1 && attestation.cpu[0] === (platform === 'mac' ? 'arm64' : 'x64'), 'NPM_RUNTIME_QUALIFICATION_PLATFORM');",
+      "sourceSnippetSha256": "f533173e172dbc373fc3acc29693f02a3e91e211f551504bcd476887d7e7da3d",
+      "context": "_(i.os?.length===1&&i.os[0]===(e===\"mac\"?\"darwin\":\"win32\")&&i.cpu?.length===1&&i.cpu[0]===(e===\"mac\"?\"arm64\":\"x64\"),\"NPM_RUNTIME_QUALIFICATION_PLATFORM\")",
+      "contextSha256": "4240f4b954404cd240bbca0d229a59d4bc994a3ac879d1eb0c4ec1026364cf12",
+      "matchOffset": 117,
+      "matchBytes": 34,
+      "matchSha256": "607272869a42a2dd7fb72887c997254d92e913104f252e62a648c38e42f1e243"
+    },
+    {
+      "role": "npm-runtime-diagnostic-retry",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "        error.runtimeFailures.every(failure => ['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(failure.reason));",
+      "sourceSnippetSha256": "466d1aa01f31b5791788c9ad2abef1b49bee025f524db198907490af11937d3f",
+      "context": "[\"NPM_RUNTIME_CHANNEL_UNAVAILABLE\",\"NPM_RUNTIME_QUALIFICATION_UNAVAILABLE\"].includes(c.reason)",
+      "contextSha256": "752a33f2fa79fd53baa18823d5a1ef049a8ed52346ba4f51d8fcbc55fdbe96ce",
+      "matchOffset": 36,
+      "matchBytes": 37,
+      "matchSha256": "f50071cca46ecaea53addb487615ad5b54ff2596741f40d35d48f46c3706ddfc"
+    },
+    {
+      "role": "codex-extension-public-sentry-dsn",
+      "category": "email-address",
+      "sourcePath": "packages/chrome-extension/codex-background.js",
+      "sourceSnippet": "{dsn:\"https://allen@aglit.ai/4512228274601984\",skipBrowserExtensionCheck:!0",
+      "sourceSnippetSha256": "0435cebb9419950b5ab3dd70f028921f25622039f0202afc0905abb6a7293250",
+      "context": "{dsn:\"https://allen@aglit.ai/4512228274601984\",skipBrowserExtensionCheck:!0",
+      "contextSha256": "0435cebb9419950b5ab3dd70f028921f25622039f0202afc0905abb6a7293250",
+      "matchOffset": 12,
+      "matchBytes": 61,
+      "matchSha256": "1c01a5b0697dca23344f6ac75141efb813c52e453b2bd52c15d23d8e988c5760"
+    },
+    {
+      "role": "codex-extension-public-sentry-chunk-dsn",
+      "category": "email-address",
+      "sourcePath": "packages/chrome-extension/chunks/sentry-DA6_M-2w.js",
+      "sourceSnippet": "{dsn:\"https://allen@aglit.ai/4512228274601984\",skipBrowserExtensionCheck:!0",
+      "sourceSnippetSha256": "0435cebb9419950b5ab3dd70f028921f25622039f0202afc0905abb6a7293250",
+      "context": "{dsn:\"https://allen@aglit.ai/4512228274601984\",skipBrowserExtensionCheck:!0",
+      "contextSha256": "0435cebb9419950b5ab3dd70f028921f25622039f0202afc0905abb6a7293250",
+      "matchOffset": 12,
+      "matchBytes": 61,
+      "matchSha256": "1c01a5b0697dca23344f6ac75141efb813c52e453b2bd52c15d23d8e988c5760"
     }
   ]
 }

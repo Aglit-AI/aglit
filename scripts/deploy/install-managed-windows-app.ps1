@@ -15,7 +15,6 @@ param(
   [string]$ManagedWorkspaceIds = '',
   [ValidateSet('0', '1')]
   [string]$EmailTaskTriggersEnabled = '0',
-  [string]$ManagedDevicePrivateKeyBase64 = '',
   [string]$ManagedDeviceAccountsBase64 = '',
   [string]$CodexProxyWrapperPs1Base64 = '',
   [string]$CodexSignedProxyJsBase64 = '',
@@ -34,7 +33,6 @@ $ErrorActionPreference = 'Stop'
 if ($ManagedInstallConfigPath) {
   $managedConfig = Get-Content -LiteralPath $ManagedInstallConfigPath -Raw | ConvertFrom-Json
   $GuestPassword = [string]$managedConfig.guestPassword
-  $ManagedDevicePrivateKeyBase64 = [string]$managedConfig.managedDevicePrivateKeyBase64
   $ManagedDeviceAccountsBase64 = [string]$managedConfig.managedDeviceAccountsBase64
 }
 if ([string]::IsNullOrWhiteSpace($GuestPassword)) { throw 'Missing protected guest credential.' }
@@ -362,7 +360,7 @@ function Install-ManagedChromeFileUrlPolicy {
     # Aglit/Codex file:// navigation grants below.
     # NopeCHA identity/source/permissions: docs/managed-default-chrome-extensions.md.
     $defaultStoreExtensions = @(
-      'hehggadaopoacecdllhhajmbjkdcmajg',
+      'bbobmchijgohbkajmidhccpdgmdfinno',
       'dknlfmjaanfblgfdfebhijalfmhmjjjo'
     )
     $replacementReady = $false
@@ -945,7 +943,6 @@ $guestInstallPayloadJson = [ordered]@{
   managedDeviceName = $ManagedDeviceName
   managedWorkspaceIds = $ManagedWorkspaceIds
   emailTaskTriggersEnabled = $EmailTaskTriggersEnabled
-  managedDevicePrivateKeyBase64 = $ManagedDevicePrivateKeyBase64
   managedDeviceAccountsBase64 = $ManagedDeviceAccountsBase64
   codexProxyWrapperPs1Base64 = $CodexProxyWrapperPs1Base64
   codexSignedProxyJsBase64 = $CodexSignedProxyJsBase64
@@ -1025,7 +1022,6 @@ try {
   $managedDeviceName = [string]$payload.managedDeviceName
   $managedWorkspaceIds = [string]$payload.managedWorkspaceIds
   $emailTaskTriggersEnabled = [string]$payload.emailTaskTriggersEnabled
-  $managedDevicePrivateKeyBase64 = [string]$payload.managedDevicePrivateKeyBase64
   $managedDeviceAccountsBase64 = [string]$payload.managedDeviceAccountsBase64
   $codexProxyWrapperPs1Base64 = [string]$payload.codexProxyWrapperPs1Base64
   $codexSignedProxyJsBase64 = [string]$payload.codexSignedProxyJsBase64
@@ -1716,11 +1712,10 @@ try {
   }
   $systemSettingsPath = Join-Path $runtimeUserDataRoot 'system-settings.json'
   $guestStepStartedAt = Get-Date
-  if (-not [string]::IsNullOrWhiteSpace($managedDevicePrivateKeyBase64)) {
-    $privateKeyPath = Join-Path $runtimeUserDataRoot 'app-rsa-key.pem'
-    $privateKeyBytes = [System.Convert]::FromBase64String($managedDevicePrivateKeyBase64)
-    [System.IO.File]::WriteAllBytes($privateKeyPath, $privateKeyBytes)
-  }
+  $privateKeyPath = Join-Path $runtimeUserDataRoot 'app-rsa-key.pem'
+  $localDeviceKeyBase64 = if (Test-Path -LiteralPath $privateKeyPath -PathType Leaf) {
+    [Convert]::ToBase64String([IO.File]::ReadAllBytes($privateKeyPath))
+  } else { '' }
   if (-not [string]::IsNullOrWhiteSpace($managedDeviceAccountsBase64) -and -not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
     $managedAccountsDir = Join-Path $runtimeUserDataRoot (Join-Path 'managed-accounts' $managedDeviceId)
     if (-not (Test-Path -LiteralPath $managedAccountsDir)) {
@@ -1809,7 +1804,7 @@ try {
   function Install-ManagedCodexProxy {
   $guestStepStartedAt = Get-Date
   if (
-    -not [string]::IsNullOrWhiteSpace($managedDevicePrivateKeyBase64) -and
+    -not [string]::IsNullOrWhiteSpace($localDeviceKeyBase64) -and
     -not [string]::IsNullOrWhiteSpace($codexProxyWrapperPs1Base64) -and
     -not [string]::IsNullOrWhiteSpace($codexSignedProxyJsBase64)
   ) {
@@ -1868,7 +1863,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$codexWrapperPath" %*
     }
     $codexSecrets = @(
       '# Durable local Codex proxy secrets imported by managed Windows install.',
-      "AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY=$managedDevicePrivateKeyBase64",
+      "AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY=$localDeviceKeyBase64",
       'MODEL_WORKER_BASE_URL=https://console.aglit.ai',
       'AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE=managed-device',
       "AGLIT_MANAGED_DEVICE_ID=$managedDeviceId",

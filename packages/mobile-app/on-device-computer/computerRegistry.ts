@@ -1,3 +1,5 @@
+import { createCustomerEmployeeName } from '../../host-setup-shared/src/contracts/customer-employee-name';
+import { resolveCustomerDefaultEmployeeName } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -80,10 +82,18 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     // configuration or workspace data constitutes a recoverable old computer.
     return await read('configuration') !== null || await read('workspace_slot') !== null || await read('workspace') !== null;
   }
+  async function storedIds(): Promise<string[]> {
+    if (Platform.OS !== 'web') return (await FileSystem.readDirectoryAsync(root)).filter(validId).sort();
+    const start = PREFIX + prefix, end = '_descriptor';
+    return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? '')
+      .filter(key => key.startsWith(start) && key.endsWith(end))
+      .map(key => key.slice(start.length, -end.length)).filter(validId).sort();
+  }
+  const hasConfiguration = async (id: string) =>
+    await read(id === 'legacy' ? 'configuration' : prefix + id + '_configuration') !== null;
   return {
     accountNamespace: namespace,
     get: load,
-    create(name = 'Lucas') { return serial(namespace, () => createRecord(Crypto.randomUUID(), name)); },
     rename(ref: LocalComputerRef, name: string) {
       own(ref);
       return serial(namespace, async () => {
@@ -92,10 +102,35 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
         return load(ref.id);
       });
     },
+    select(ref: LocalComputerRef) {
+      own(ref);
+      return serial(namespace, async () => {
+        const current = await load(ref.id);
+        await write(prefix + 'default', current.id);
+        return current;
+      });
+    },
     defaultComputer() {
       return serial(namespace, async () => {
         const selected = await read(prefix + 'default');
-        if (selected !== null) return load(selected);
+        if (selected !== null) {
+          const current = await load(selected);
+          if (await hasConfiguration(selected)) return current;
+          // Older New Employee actions selected a draft before setup completed.
+          // Recover only an unambiguous configured employee in this same account.
+          const ids = await storedIds();
+          if (ids.length > 100) return current;
+          let configured: LocalComputerRef | null = null;
+          for (const id of ids) {
+            if (id === selected || await read(descriptorKey(id)) === null || !await hasConfiguration(id)) continue;
+            const candidate = await load(id);
+            if (configured) return current;
+            configured = candidate;
+          }
+          if (!configured) return current;
+          await write(prefix + 'default', configured.id);
+          return configured;
+        }
         // Adoption is an in-place claim, not a copy. Serialize the single legacy
         // claim across accounts so concurrent bootstraps cannot both adopt it.
         const legacy = await serial('legacy-claim', async () => {
@@ -104,7 +139,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
           const owner = await read('legacy_owner_v2');
           if ((owner !== null && owner !== namespace) || !await legacyExists()) return null;
           if (owner === null) await write('legacy_owner_v2', namespace);
-          let name = 'Lucas';
+          let name = resolveCustomerDefaultEmployeeName('mobile');
           const configuration = await read('configuration');
           if (configuration !== null) {
             const value = JSON.parse(configuration) as { name?: unknown };
@@ -113,7 +148,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
           if (await read(descriptorKey('legacy')) === null) return createRecord('legacy', name);
           return load('legacy');
         });
-        const ref = legacy ?? await createRecord(Crypto.randomUUID(), 'Lucas');
+        const ref = legacy ?? await createRecord(Crypto.randomUUID(), createCustomerEmployeeName());
         await write(prefix + 'default', ref.id);
         return ref;
       });
@@ -122,13 +157,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
       const limit = options.limit ?? 25;
       if (!Number.isInteger(limit) || limit < 1 || limit > 100 || (options.cursor !== undefined && !validId(options.cursor))) throw new Error('Invalid computer page');
       await (queues.get(namespace) ?? Promise.resolve());
-      let ids: string[];
-      if (Platform.OS === 'web') {
-        const start = PREFIX + prefix, end = '_descriptor';
-        ids = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? '')
-          .filter(key => key.startsWith(start) && key.endsWith(end)).map(key => key.slice(start.length, -end.length));
-      } else ids = await FileSystem.readDirectoryAsync(root);
-      ids = ids.filter(validId).sort().filter(id => !options.cursor || id > options.cursor);
+      const ids = (await storedIds()).filter(id => !options.cursor || id > options.cursor);
       const page = ids.slice(0, limit);
       const computers: LocalComputerRef[] = [];
       for (const id of page) {

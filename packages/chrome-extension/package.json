@@ -1,0 +1,10 @@
+{
+  "name": "@aglit-ai/chrome-extension",
+  "version": "1.2.72",
+  "private": true,
+  "description": "Combined Aglit browser extension and Chrome Web Store review pipeline",
+  "scripts": {
+    "submission:prepare": "node scripts/pipeline-prepare.cjs review",
+    "publication:prepare": "node scripts/pipeline-prepare.cjs publish"
+  }
+}

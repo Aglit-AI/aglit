@@ -64,7 +64,7 @@ import {
   employeeProjectAssociationFailure,
 } from './employee-project-association-result';
 import { readSessionConfig } from '../chat/chat-history-service';
-import { patchSessionConfigFile } from '../chat/session-config-utils';
+import { patchSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { isLegacyManagerInboxTask } from '../chat/legacy-manager-inbox';
 import {
   continuationLabel,

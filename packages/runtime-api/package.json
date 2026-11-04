@@ -1,0 +1,200 @@
+{
+  "name": "@aglit-ai/runtime-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Platform-neutral provider runtime; native transport and authorization stay with the host",
+  "exports": {
+    "./provider/teams": {
+      "types": "./provider/teams.d.cts",
+      "default": "./provider/teams.cjs"
+    },
+    "./provider/ssh-access": {
+      "types": "./provider/ssh-access.d.cts",
+      "default": "./provider/ssh-access.cjs"
+    },
+    "./provider/codex-response-stream": {
+      "types": "./provider/codex-response-stream.d.cts",
+      "default": "./provider/codex-response-stream.cjs"
+    },
+    "./provider/codex-voice": {
+      "types": "./provider/codex-voice.d.cts",
+      "default": "./provider/codex-voice.cjs"
+    },
+    "./provider/expiring-credentials": {
+      "types": "./provider/expiring-credentials.d.cts",
+      "default": "./provider/expiring-credentials.cjs"
+    },
+    "./provider/response-tools": {
+      "types": "./provider/response-tools.d.cts",
+      "default": "./provider/response-tools.cjs"
+    },
+    "./provider/account-pool": {
+      "types": "./provider/account-pool.d.cts",
+      "default": "./provider/account-pool.cjs"
+    },
+    "./provider/rpc": {
+      "types": "./provider/rpc.d.cts",
+      "default": "./provider/rpc.cjs"
+    },
+    "./provider/codex-config": {
+      "types": "./provider/codex-config.d.cts",
+      "default": "./provider/codex-config.cjs"
+    },
+    "./provider/codex-adapter": {
+      "types": "./provider/codex-adapter.d.cts",
+      "default": "./provider/codex-adapter.cjs"
+    },
+    "./provider/approval-policy": {
+      "types": "./provider/approval-policy.d.cts",
+      "default": "./provider/approval-policy.cjs"
+    },
+    "./provider/prompt": {
+      "types": "./provider/prompt.d.cts",
+      "default": "./provider/prompt.cjs"
+    },
+    "./provider/contracts": {
+      "types": "./provider/contracts.d.cts"
+    },
+    "./provider/policy-rejection": {
+      "types": "./provider/policy-rejection.d.cts",
+      "default": "./provider/policy-rejection.cjs"
+    },
+    "./provider/codex-invocation": {
+      "types": "./provider/codex-invocation.d.cts",
+      "default": "./provider/codex-invocation.cjs"
+    },
+    "./provider/codex-turn": {
+      "types": "./provider/codex-turn.d.cts",
+      "default": "./provider/codex-turn.cjs"
+    },
+    "./provider/codex-node-adapter": {
+      "types": "./provider/codex-node-adapter.d.cts",
+      "default": "./provider/codex-node-adapter.cjs"
+    },
+    "./provider/codex-model-catalog": {
+      "types": "./provider/codex-model-catalog.d.cts",
+      "default": "./provider/codex-model-catalog.cjs"
+    },
+    "./provider/account-model": {
+      "types": "./provider/account-model.d.cts",
+      "default": "./provider/account-model.cjs"
+    },
+    "./node/*": {
+      "types": "./dist/node/*.d.ts",
+      "default": "./dist/node/*.js"
+    },
+    "./provider/model-connections": {
+      "types": "./provider/model-connections.d.cts",
+      "default": "./provider/model-connections.cjs"
+    },
+    "./provider/employee-profiles": {
+      "types": "./provider/employee-profiles.d.cts",
+      "default": "./provider/employee-profiles.cjs"
+    },
+    "./provider/tools": {
+      "types": "./provider/tools.d.cts",
+      "default": "./provider/tools.cjs"
+    },
+    "./provider/input-schema": {
+      "types": "./provider/input-schema.d.cts",
+      "default": "./provider/input-schema.cjs"
+    },
+    "./provider/session-store": {
+      "types": "./provider/session-store.d.cts",
+      "default": "./provider/session-store.cjs"
+    },
+    "./provider/history-import": {
+      "types": "./provider/history-import/import-provider-codex.d.cts",
+      "default": "./provider/history-import/import-provider-codex.cjs"
+    },
+    "./provider/codex-history": {
+      "types": "./provider/codex-history.d.cts",
+      "default": "./provider/codex-history.cjs"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "provider/teams": ["./provider/teams.d.cts"],
+      "provider/ssh-access": ["./provider/ssh-access.d.cts"],
+      "provider/codex-voice": [
+        "provider/codex-voice.d.cts"
+      ],
+      "provider/rpc": [
+        "provider/rpc.d.cts"
+      ],
+      "provider/codex-config": [
+        "provider/codex-config.d.cts"
+      ],
+      "provider/codex-adapter": [
+        "provider/codex-adapter.d.cts"
+      ],
+      "provider/approval-policy": [
+        "provider/approval-policy.d.cts"
+      ],
+      "provider/prompt": [
+        "provider/prompt.d.cts"
+      ],
+      "provider/contracts": [
+        "provider/contracts.d.cts"
+      ],
+      "provider/policy-rejection": [
+        "provider/policy-rejection.d.cts"
+      ],
+      "provider/codex-invocation": [
+        "provider/codex-invocation.d.cts"
+      ],
+      "provider/codex-turn": [
+        "provider/codex-turn.d.cts"
+      ],
+      "provider/codex-node-adapter": [
+        "provider/codex-node-adapter.d.cts"
+      ],
+      "provider/codex-model-catalog": [
+        "provider/codex-model-catalog.d.cts"
+      ],
+      "provider/account-model": [
+        "provider/account-model.d.cts"
+      ],
+      "node/*": [
+        "dist/node/*.d.ts"
+      ],
+      "provider/model-connections": [
+        "provider/model-connections.d.cts"
+      ],
+      "provider/employee-profiles": [
+        "provider/employee-profiles.d.cts"
+      ],
+      "provider/tools": [
+        "provider/tools.d.cts"
+      ],
+      "provider/input-schema": [
+        "provider/input-schema.d.cts"
+      ],
+      "provider/session-store": [
+        "provider/session-store.d.cts"
+      ],
+      "provider/codex-history": [
+        "provider/codex-history.d.cts"
+      ],
+      "provider/history-import": [
+        "provider/history-import/import-provider-codex.d.cts"
+      ]
+    }
+  },
+  "dependencies": {
+    "@aglit-ai/crypto": "workspace:*",
+    "@aglit-ai/types": "workspace:*"
+  },
+  "scripts": {
+    "build:node": "tsc -p tsconfig.node.json",
+    "dev:node": "tsc -p tsconfig.node.json --watch --preserveWatchOutput"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.39",
+    "typescript": "^5.9.3"
+  },
+  "files": [
+    "provider",
+    "dist/node"
+  ]
+}

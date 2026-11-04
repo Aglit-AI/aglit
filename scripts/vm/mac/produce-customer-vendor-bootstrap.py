@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import pwd
+import re
 import signal
 import stat
 import sys
@@ -43,7 +44,8 @@ def run(argv):
     require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600, "custody")
     raw = public_bytes(input_path, 16384)
     value, contract = parse(raw), parse(public_bytes(SCHEMA, 65536))
-    validate(value, contract["$defs"]["producerInput"])
+    input_rule = "producerInputWithKeychain" if value.get("kind") == "aglit-customer-vendor-bootstrap-producer-input-v2" else "producerInput"
+    validate(value, contract["$defs"][input_rule])
     if len(argv) == 2:
         return {"kind": "aglit-customer-vendor-bootstrap-plan-v1", "state": "plan-only",
                 "sourceCommit": value["sourceCommit"], "inputSha256": sha(raw),
@@ -55,12 +57,25 @@ def run(argv):
     ctx = guards(900)
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, ctx["abort"])
-    home = pwd.getpwuid(501).pw_dir
-    ctx["ENV"].update(HOME=home, USER="admin", LOGNAME="admin")
+    account = pwd.getpwuid(501)
+    home = account.pw_dir
+    ctx["ENV"].update(HOME=home, USER=account.pw_name, LOGNAME=account.pw_name)
+    signing = []
+    if "signingKeychain" in value:
+        keychain = Path(value["signingKeychain"])
+        require(keychain == Path(home) / "Library/Keychains/aglit-desktop-developer-id.keychain-db", "custody")
+        key_info = os.lstat(keychain)
+        require(stat.S_ISREG(key_info.st_mode) and key_info.st_uid == 501 and
+                not key_info.st_mode & 0o077 and not keychain.is_symlink(), "custody")
+        signing = ["--keychain", str(keychain)]
     custody = ctx["Custody"](501)
     compiler_custody = None
     try:
-        require(ctx["command"](["/usr/sbin/sysctl", "-n", "hw.model"]).strip() == b"VirtualMac2,1", "platform")
+        model = ctx["command"](["/usr/sbin/sysctl", "-n", "hw.model"]).strip()
+        require(model == b"VirtualMac2,1" or re.fullmatch(rb"(?:Mac|MacBookPro|MacBookAir|Macmini|MacPro|MacStudio|iMac)[0-9]+,[0-9]+", model), "platform")
+        job = Path(value["jobDirectory"])
+        require(job.parent in (Path(home) / ".aglit-ai/pipelines/artifacts",
+                               Path(home) / ".aglit-ai/purgeable-artifacts"), "custody")
         ctx["queues"](custody, 501)
         require(ctx["read"](custody.hold(input_path, maximum=16384), 16384) == raw, "custody")
         PHASE = "source"
@@ -139,7 +154,7 @@ def run(argv):
         signed_file = job / "relocation" / HELPER
         new_file(signed_file, unsigned_data, 0o755)
         stable()
-        ctx["command"](["/usr/bin/codesign", "--force", "--sign", IDENTITY, "--identifier", IDENTIFIER,
+        ctx["command"](["/usr/bin/codesign", "--force", "--sign", IDENTITY, *signing, "--identifier", IDENTIFIER,
                         "--options", "runtime", "--timestamp", str(signed_file)], seconds=120)
         standalone_worker_signature(ctx, signed_file)
         ctx["command"](["/usr/bin/codesign", "--verify", "--strict", "-R", '=identifier "' + IDENTIFIER + '"', str(signed_file)])
@@ -164,7 +179,7 @@ def run(argv):
             "CFBundlePackageType": "BNDL", "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0.0",
             "AglitSourceCommit": value["sourceCommit"]}), 0o644)
         stable()
-        ctx["command"](["/usr/bin/codesign", "--force", "--sign", IDENTITY, "--identifier", IDENTIFIER,
+        ctx["command"](["/usr/bin/codesign", "--force", "--sign", IDENTITY, *signing, "--identifier", IDENTIFIER,
                         "--timestamp", str(bundle)], seconds=120)
         PHASE = "sealed-admission"
         ctx["command"](["/usr/bin/codesign", "--verify", "--deep", "--strict", "--all-architectures", "-R",

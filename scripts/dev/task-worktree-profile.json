@@ -61,7 +61,6 @@
         "packages/root-workspace",
         "packages/sdk",
         "packages/shared-ui",
-        "packages/team-app",
         "packages/types",
         "packages/web-app",
         "packages/model-proxy-service/src",
@@ -89,10 +88,7 @@
         "packages/host-setup-shared/tsconfig.native.json",
         "packages/host-setup-shared/src",
         "packages/mobile-app/package.json",
-        "packages/model-proxy-service/package.json",
-        "packages/pipeline-app/workspaces/aglit/src/workspace-config.ts",
-        "packages/pipeline-app/workspaces/aglit/src/workspace.json"
-      ],
+        "packages/model-proxy-service/package.json"],
       "consoleRequiredSources": [
         "packages/store-screenshots/images/apple/mac/01-multiple-chats.webp",
         "packages/store-screenshots/images/apple/mac/02-desktop-controls.webp",

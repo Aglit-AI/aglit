@@ -13,7 +13,6 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
-import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-mcp-tools-provider-service';
 import { ProviderDescriptor, normalizeProviderId } from '../services/tool/tool-provider-types';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { stripAnsi } from '../services/provider/support/ansi-service';
@@ -552,7 +551,6 @@ function ensureBootstrapScript(): string {
     nodeExecutable,
     bundledNodeExecutable: resolveBundledNodeExecutable(),
     pythonInstaller: resolveInstallerScript('install-python.js'),
-    piperInstaller: resolveInstallerScript('setup-python-deps.js'),
     cloudflaredInstaller: resolveInstallerScript('install-cloudflared.js'),
     ffmpegInstaller: resolveInstallerScript('install-ffmpeg.js'),
     runtimeInstaller: null,
@@ -616,7 +614,6 @@ async function startSetupTerminalSession(params: {
     systemSettingsService: container.resolve<any>('SystemSettingsService'),
 
     pendingUserMessageService: container.resolve(PendingUserMessageService),
-    agentLearningService: container.resolve<any>('AgentLearningService'),
 
   });
   if (initialized.status !== 200 || typeof initialized.body.sessionId !== 'string') {
@@ -662,7 +659,6 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   const routeRegistry = RouteRegistry.getInstance();
 
   let toolsProviderService: ToolsProviderService;
-  let thirdPartyService: ThirdPartyMcpToolsProviderService;
   let terminalService: TerminalService | undefined;
 
   const ensureTerminalService = (): TerminalService => {
@@ -711,9 +707,6 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     try {
       if (!toolsProviderService) {
         toolsProviderService = container.resolve(ToolsProviderService);
-      }
-      if (!thirdPartyService) {
-        thirdPartyService = container.resolve(ThirdPartyMcpToolsProviderService);
       }
       ensureTerminalService();
       next();
@@ -1524,36 +1517,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   router.post('/providers/:providerId/oauth-canary', providerOauthCanaryHandler);
   registerRoute('POST', '/providers/:providerId/oauth-canary', providerOauthCanaryHandler);
 
-  function buildSummary(descriptors: ProviderDescriptor[], thirdPartyConfigs: any[]) {
-    const configMap = new Map<string, any>();
-    thirdPartyConfigs.forEach(provider => {
-      configMap.set(normalizeProviderId(provider.id), provider);
-    });
-
+  function buildSummary(descriptors: ProviderDescriptor[]) {
     const providers = descriptors.map(descriptor => {
-      if (descriptor.type === 'third-party') {
-        const providerConfig = configMap.get(descriptor.id);
-        const status = providerConfig?.status ?? 'disconnected';
-        const isConnected = status === 'connected';
-        return {
-          providerId: descriptor.id,
-          providerName: descriptor.displayName,
-          type: descriptor.type,
-          requiresAuth: true,
-          status: {
-            isConfigured: isConnected,
-            isAuthenticated: isConnected,
-            lastChecked: providerConfig?.updatedAt
-              ? new Date(providerConfig.updatedAt)
-              : new Date(),
-            details: {
-              status,
-              url: providerConfig?.url,
-              connectionType: providerConfig?.connectionType,
-            },
-          },
-        };
-      }
 
       return {
         providerId: descriptor.id,
@@ -1590,12 +1555,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
   const getProvidersSummaryHandler = async (_req: Request, res: Response) => {
     try {
-      const [descriptors, thirdPartyConfigs] = await Promise.all([
-        getDescriptors(),
-        thirdPartyService.listProviders(),
-      ]);
-
-      const summary = buildSummary(descriptors, thirdPartyConfigs);
+      const descriptors = await getDescriptors();
+      const summary = buildSummary(descriptors);
       res.json({ success: true, data: summary });
     } catch (error) {
       console.error('Failed to get provider setup status:', error);
@@ -1639,8 +1600,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         return;
       }
 
-      const thirdPartyConfigs = await thirdPartyService.listProviders();
-      const summary = buildSummary([descriptor], thirdPartyConfigs);
+      const summary = buildSummary([descriptor]);
       res.json({ success: true, data: summary.providers[0] });
     } catch (error) {
       console.error(`Failed to get setup status for provider ${req.params.providerId}:`, error);
@@ -1649,50 +1609,6 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   };
   router.get('/providers/:providerId', getProviderHandler);
   registerRoute('GET', '/providers/:providerId', getProviderHandler);
-
-  const initiateProviderHandler = async (req: Request, res: Response) => {
-    try {
-      const { providerId } = req.params;
-      const result = await toolsProviderService.initiateOAuth(providerId);
-      res.json({ success: true, data: result });
-    } catch (error) {
-      console.error(`Failed to initiate setup for provider ${req.params.providerId}:`, error);
-      res.status(500).json({ success: false, error: 'Failed to initiate provider setup' });
-    }
-  };
-  router.post('/providers/:providerId/initiate', initiateProviderHandler);
-  registerRoute('POST', '/providers/:providerId/initiate', initiateProviderHandler);
-
-  const completeProviderHandler = async (req: Request, res: Response) => {
-    try {
-      const { code, state } = req.body;
-      if (typeof code !== 'string' || typeof state !== 'string') {
-        res.status(400).json({ success: false, error: 'code and state are required' });
-        return;
-      }
-
-      const result = await toolsProviderService.completeOAuth(code, state);
-      res.json({ success: true, data: result });
-    } catch (error) {
-      console.error(`Failed to complete setup for provider ${req.params.providerId}:`, error);
-      res.status(500).json({ success: false, error: 'Failed to complete provider setup' });
-    }
-  };
-  router.post('/providers/:providerId/complete', completeProviderHandler);
-  registerRoute('POST', '/providers/:providerId/complete', completeProviderHandler);
-
-  const resetProviderHandler = async (req: Request, res: Response) => {
-    try {
-      const { providerId } = req.params;
-      await toolsProviderService.removeProvider(providerId);
-      res.json({ success: true });
-    } catch (error) {
-      console.error(`Failed to reset setup for provider ${req.params.providerId}:`, error);
-      res.status(500).json({ success: false, error: 'Failed to reset provider setup' });
-    }
-  };
-  router.post('/providers/:providerId/reset', resetProviderHandler);
-  registerRoute('POST', '/providers/:providerId/reset', resetProviderHandler);
 
   const getProviderWizardHandler = async (req: Request, res: Response) => {
     try {

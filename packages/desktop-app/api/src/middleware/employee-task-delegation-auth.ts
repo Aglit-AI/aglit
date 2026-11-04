@@ -27,6 +27,8 @@ const { verifyThirdPartyDeviceRequest } =
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TaskService } from '../services/task/task-service';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
+import { approvedEnrollmentTeam } from '../services/remote/team-enrollment-state';
+import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
 import { assertEmployeeTaskBinding } from '../services/devices/employee-task-binding';
 import { authorizeEmployeeFileTransfer } from '../services/asset/employee-file-transfer-scope';
 import { validateGeneratedToolInput } from '../services/tool/tool-input-schema-validation';
@@ -89,7 +91,15 @@ export async function authenticateEmployeeTaskDelegation(
     const assignments = await getManagedWorkspaceDeviceAssignments(
       storage, configuredTeam.workspaceId, envelope.sourceDeviceId
     );
-    const trustedPublicKeys = employeeTeamPublicKeys(assignments);
+    let trustedPublicKeys = employeeTeamPublicKeys(assignments);
+    if (await approvedEnrollmentTeam(storage)) {
+      const team = await currentEnrollmentTeam(storage, envelope.targetDeviceId);
+      if (!team) return deny(403, 'Current enrolled team required');
+      const peers = new Map(team.computers.map(peer => [peer.deviceId,
+        createPublicKey(peer.publicKey).export({ type: 'spki', format: 'der' }).toString('base64')]));
+      trustedPublicKeys = new Map([...trustedPublicKeys].filter(([id, key]) => peers.get(id) ===
+        createPublicKey(key).export({ type: 'spki', format: 'der' }).toString('base64')));
+    }
     const headers = new Headers();
     for (const [key, value] of Object.entries(req.headers))
       if (typeof value === 'string') headers.set(key, value);

@@ -15,12 +15,11 @@ import {
   executeTool,
   resolveLocalSdkConfigPath,
 } from '@aglit-ai/sdk';
-import type { AgentToolContext, P1Agent_GetOutput } from '@aglit-ai/types';
+import type { AgentToolContext } from '@aglit-ai/types';
 import { getToolSchema } from '@aglit-ai/types';
 import { exactActionSchema } from './mcp-exact-action-schema';
 import { executeWithMcpTransportDeadline, resolveMcpTransportDeadline } from './mcp-tool-transport';
 import { formatMcpTransportError } from './mcp-transport-error';
-import { getRoleToolActions, resolveOrgRole } from '@aglit-ai/types';
 import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types/tool-types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -45,16 +44,15 @@ import { PathManager } from '../utils/path-manager';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
 import {
   assertDeployCanaryCall,
+  isAglitMcpTool,
   resolveMcpCatalogToolIds,
 } from '../utils/mcp-deploy-canary-policy';
 import { McpRuntimeGenerationTracker } from './mcp-runtime-generation';
 import { isMcpHttpHealthReady, readPublishedMcpHttpPort } from './mcp-http-discovery';
 import { normalizeMcpBusinessOutput } from './mcp-tool-business-output';
 import {
-  applyAlwaysAllowedActionsForTool,
   filterInputSchemaByAllowedActions,
   listSchemaActionNames,
-  resolveAllowedActionsFromToolContexts,
 } from '../utils/tool-action-allowlist';
 import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
 import {
@@ -937,98 +935,14 @@ async function getAgentConfig() {
   if (deployCanary)
     throw new Error('Deploy canary cannot fetch configuration through a root SDK tool');
   try {
-    // Fetch agent config via p1_agent tool using SDK (type-safe)
-    const effectiveSessionPath = await ensureSessionPath();
-    process.stderr.write(`📡 [MCP Stdio] Fetching agent name via SDK p1_agent tool...\n`);
-    process.stderr.write(
-      `📡 [MCP Stdio] AGLIT_USER_DATA_PATH: ${process.env.AGLIT_USER_DATA_PATH || 'NOT SET'}\n`
-    );
-    process.stderr.write(
-      `📡 [MCP Stdio] AGLIT_SDK_IPC_DIR: ${process.env.AGLIT_SDK_IPC_DIR || 'NOT SET'}\n`
-    );
-    const reqStart = Date.now();
-    const configDeadline = reqStart + 15_000;
-
-    // Always use root-agent for SDK calls - custom agents may not have permission to execute p1_agent tool
-    const sdkAgentId = 'root-agent';
-    process.stderr.write(`📡 [MCP Stdio] Calling executeTool with agentId: ${sdkAgentId}...\n`);
-    const { data: toolResponse } = await executeToolWithTransportWatchdog(
-      {
-        agentId: sdkAgentId,
-        timeoutMs: Math.max(1, configDeadline - Date.now()),
-        request: {
-          method: 'tools/call',
-          params: {
-            name: 'p1_agent',
-            arguments: {
-              action: 'get',
-              agentId, // Still fetch the config for the target agent
-              x_aglit_ai_tool_reason: 'MCP: Fetching agent name for server initialization',
-            },
-          },
-          _meta: {
-            sessionId: mcpSessionId,
-            sessionPath: effectiveSessionPath,
-          },
-        },
-      },
-      'agent config'
-    );
-
-    const reqDuration = Date.now() - reqStart;
-    process.stderr.write(`📡 [MCP Stdio] Agent config request completed (${reqDuration}ms)\n`);
-
-    // MCP CallToolResult has the typed output in _meta.result, not directly in result
-    // result = { content: [...], _meta: { result: { agent: {...} } } }
-    const callToolResult = toolResponse?.result as {
-      _meta?: { result?: unknown; deferred?: boolean; executionId?: string };
-      structuredContent?: unknown;
-      isError?: boolean;
-    } | undefined;
-    if (callToolResult?.isError) throw new Error('Agent configuration request failed');
-    let toolResult = (callToolResult?._meta?.result ?? callToolResult?.structuredContent) as
-      P1Agent_GetOutput | undefined;
-    if (!toolResult?.agent && callToolResult?._meta?.deferred) {
-      const executionId = callToolResult._meta.executionId;
-      if (!executionId || !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(executionId)) {
-        throw new Error('Deferred agent configuration execution identity missing');
-      }
-      const until = configDeadline;
-      while (Date.now() < until) {
-        const { data: observed } = await executeToolWithTransportWatchdog({
-          agentId: sdkAgentId,
-          timeoutMs: Math.max(1, until - Date.now()),
-          request: {
-            method: 'tools/call',
-            params: { name: 'p1_system', arguments: {
-              action: 'view_tool_result', toolExecutionId: executionId,
-              sessionId: mcpSessionId, agentId: sdkAgentId,
-              x_aglit_ai_tool_reason: 'Reading agent configuration result',
-            } },
-            _meta: { sessionId: mcpSessionId, sessionPath: effectiveSessionPath },
-          },
-        }, 'agent configuration result');
-        const result = observed?.result as { _meta?: { result?: any }; structuredContent?: any } | undefined;
-        const receipt = result?._meta?.result ?? result?.structuredContent;
-        if (!receipt || receipt.success !== true || receipt.action !== 'view_tool_result' ||
-            typeof receipt.isExecuting !== 'boolean' || typeof receipt.isError !== 'boolean' ||
-            receipt.agentId !== sdkAgentId || receipt.sessionId !== mcpSessionId ||
-            receipt.toolExecutionId !== executionId || receipt.toolName !== 'p1_agent') {
-          throw new Error('Agent configuration result ownership unresolved');
-        }
-        if (receipt.isError) throw new Error('Deferred agent configuration failed');
-        if (!receipt.isExecuting) {
-          toolResult = receipt.responsePayload as P1Agent_GetOutput | undefined;
-          break;
-        }
-        await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(1, until - Date.now()))));
-      }
-    }
-    const agentResponse = toolResult?.agent;
-    if (toolResult?.success !== true || toolResult.action !== 'get' ||
-        toolResult.found === false || !agentResponse || agentResponse.id !== agentId ||
+    const response = await makeHttpRequest(`/agents/${encodeURIComponent(agentId)}`);
+    const agentResponse = response?.agent;
+    if (response?.success !== true || !agentResponse || agentResponse.id !== agentId ||
+        !agentResponse.toolIdToAgentSpecificToolContext ||
+        typeof agentResponse.toolIdToAgentSpecificToolContext !== 'object' ||
+        Array.isArray(agentResponse.toolIdToAgentSpecificToolContext) ||
         !Array.isArray(agentResponse.toolIds) ||
-        agentResponse.toolIds.some(id => typeof id !== 'string' || !id.trim())) {
+        agentResponse.toolIds.some((id: unknown) => typeof id !== 'string' || !id.trim())) {
       throw new Error('Cannot cache unresolved or invalid agent configuration');
     }
     agentName = agentResponse.name || 'Executive Assistant';
@@ -1255,6 +1169,9 @@ function setupMCPHandlers(server: Server) {
         const context: Partial<AgentToolContext> = toolContexts[stableId] || {};
         const defaultContext: Partial<AgentToolContext> = toolContexts.__default__ || {};
         const toolMetadata = allTools.find((t: any) => toolMetadataMatchesStableId(t, stableId));
+        const toolSchema = getToolSchema(stableId);
+        // Saved tool selections cannot resurrect a retired or unknown capability.
+        if (!toolMetadata && !toolSchema) return [];
 
         if (!toolMetadata && index < 3) {
           process.stderr.write(`⚠️  [MCP Stdio] No metadata found for tool: ${stableId}\n`);
@@ -1293,34 +1210,19 @@ function setupMCPHandlers(server: Server) {
             ? rawDefaultReasonMetadata.trim()
             : undefined;
         const baseSchema =
-          toolMetadata?.inputSchema ||
+          toolMetadata?.inputSchema || toolSchema?.inputSchema ||
           ({
             type: 'object',
             properties: {},
             required: [],
           } as any);
-        const allowedActions = deployCanary
-          ? ['computer_metrics']
-          : applyAlwaysAllowedActionsForTool(
-              stableId,
-              resolveAllowedActionsFromToolContexts(context, defaultContext) ??
-                getRoleToolActions(
-                  resolveOrgRole({
-                    orgRole: (cachedAgentConfig as { orgRole?: string | null } | null)?.orgRole,
-                  }),
-                  stableId
-                )
-            );
-        if (Array.isArray(allowedActions) && allowedActions.length === 0) {
-          return [];
-        }
-        const propertiesByAction = toolMetadata?.propertiesByAction;
-        const actionFilteredSchema =
-          allowedActions !== null
-            ? filterInputSchemaByAllowedActions(baseSchema, allowedActions, {
-                propertiesByAction,
-              })
-            : baseSchema;
+        // Agent registration controls discovery, not execution permissions.
+        // The installer readiness probe keeps its dedicated read-only contract.
+        const actionFilteredSchema = deployCanary
+          ? filterInputSchemaByAllowedActions(baseSchema, ['computer_metrics'], {
+              propertiesByAction: toolMetadata?.propertiesByAction,
+            })
+          : baseSchema;
         // For AI-facing schemas, add x_aglit_ai framework parameters and require key fields.
         const frameworkParams = {
           reasonDescription:
@@ -1334,7 +1236,7 @@ function setupMCPHandlers(server: Server) {
             ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_approval_request']
             : ['x_aglit_ai_tool_reason'],
         };
-        const exactSchemas = getToolSchema(stableId)?.actionInputSchemas;
+        const exactSchemas = toolSchema?.actionInputSchemas;
         const catalogActions = listSchemaActionNames(actionFilteredSchema);
         const exactActions = exactSchemas
           ? catalogActions.filter(action => !!exactSchemas[action])
@@ -1397,6 +1299,7 @@ function setupMCPHandlers(server: Server) {
         const aliasName = request.params.name;
         const resolvedName = resolveOriginalToolName(aliasName);
         const toolId = resolvedName;
+        if (!isAglitMcpTool(toolId)) throw new Error('This capability is not available through Aglit MCP.');
         if (isNativeCodexWrapper(toolId)) throw new Error('Use the native Codex tools in this conversation.');
         const args = { ...(request.params.arguments || {}) };
         if (deployCanary) assertDeployCanaryCall(toolId, args);
@@ -1532,7 +1435,9 @@ function setupMCPHandlers(server: Server) {
         const transportDeadlineMs = resolveMcpTransportDeadline(
           toolId,
           args,
-          toolRequiresApprovalMap.get(aliasName || toolId) === true,
+          // Runtime policy can require approval even when the static descriptor
+          // does not. These calls can also wait behind an earlier session approval.
+          useDesktopApprovals || toolRequiresApprovalMap.get(aliasName || toolId) === true,
           SDK_TRANSPORT_WATCHDOG_MS
         );
         const response = (

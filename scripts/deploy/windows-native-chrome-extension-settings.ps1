@@ -1,16 +1,17 @@
 param([Parameter(Mandatory=$true)][System.Collections.IDictionary]$Settings)
-$codexId = 'hehggadaopoacecdllhhajmbjkdcmajg'
-$codexRecord = @{}
-if ($settings.ContainsKey($codexId) -and $null -ne $settings[$codexId]) {
-  if ($settings[$codexId] -is [System.Collections.IDictionary]) {
-    foreach ($key in $settings[$codexId].Keys) { $codexRecord[$key] = $settings[$codexId][$key] }
+# One public Aglit extension now carries browser control, scripts and passkeys.
+$id = 'bbobmchijgohbkajmidhccpdgmdfinno'
+$record = @{}
+if ($Settings.ContainsKey($id) -and $null -ne $Settings[$id]) {
+  if ($Settings[$id] -is [System.Collections.IDictionary]) {
+    foreach ($key in $Settings[$id].Keys) { $record[$key] = $Settings[$id][$key] }
   } else {
-    foreach ($property in $settings[$codexId].PSObject.Properties) { $codexRecord[$property.Name] = $property.Value }
+    foreach ($property in $Settings[$id].PSObject.Properties) { $record[$property.Name] = $property.Value }
   }
 }
-$codexRecord['file_url_navigation_allowed'] = $true
-$codexRecord['installation_mode'] = 'force_installed'
-$codexRecord['update_url'] = 'https://clients2.google.com/service/update2/crx'
-$settings[$codexId] = $codexRecord
-
+if ($record['installation_mode'] -in @('blocked','removed')) { throw 'Explicit Aglit extension restriction preserved' }
+$record['file_url_navigation_allowed'] = $true
+$record['installation_mode'] = 'force_installed'
+$record['update_url'] = 'https://clients2.google.com/service/update2/crx'
+$Settings[$id] = $record
 return $Settings

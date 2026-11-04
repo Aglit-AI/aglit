@@ -8,7 +8,8 @@ const resources = { 'public-worker': 'public-api', testflight: 'mobile/ios', 'go
 const downloadHost=job=>['customer-download-mac','customer-download-win'].includes(job.resourceId);
 function pipelineRoot(config) {
   const root = config.releasePipelineDirectory || require('./pipeline-storage-paths.cjs').buildRoot();
-  if (!path.isAbsolute(root) || path.resolve(root) === path.parse(root).root || path.resolve(root) === path.resolve(config.repo)) throw Error('Invalid Pipeline release root');
+  const sourceRoot = config.repo || config.operatorConfigRoot;
+  if (typeof sourceRoot !== 'string' || !path.isAbsolute(sourceRoot) || !path.isAbsolute(root) || path.resolve(root) === path.parse(root).root || path.resolve(root) === path.resolve(sourceRoot)) throw Error('Invalid Pipeline release root');
   return path.resolve(root);
 }
 function lanePaths(config, job) {
@@ -79,7 +80,7 @@ function toolingSourceProfile(config, sha) {
   if (!rows) return undefined; // Frozen sources before this explicit protocol.
   if (rows !== relative) throw Error('Unknown tooling source profile path');
   const value = JSON.parse(git(config.repo, ['show', sha + ':' + relative]));
-  const expected = {"version":1,"kind":"aglit-release-tooling-only-source-v1","packageSources":["/packages/public-api/src/worker/","/packages/public-api/infra/scripts/","/packages/pipeline-app/scripts/","/packages/pipeline-app/src/","/packages/pipeline-app/data/","/packages/pipeline-app/workspaces/aglit/src/workspace-config.ts","/packages/pipeline-app/workspaces/aglit/src/workspace.json","/packages/types/src/","/packages/types/schema/","/packages/desktop-app/scripts/","/packages/desktop-app/api/src/services/deploy/","/packages/host-app/scripts/","/packages/host-setup-shared/","/packages/chrome-extension/managed-unpacked.cjs"],"generatedInputFiles":[]};
+  const expected = {"version":1,"kind":"aglit-release-tooling-only-source-v1","packageSources":["/packages/public-api/src/worker/","/packages/public-api/infra/scripts/","/packages/pipeline-app/scripts/","/packages/pipeline-app/src/","/packages/pipeline-app/data/","/packages/types/src/","/packages/types/schema/","/packages/desktop-app/scripts/","/packages/desktop-app/api/src/services/deploy/","/packages/host-app/scripts/","/packages/host-setup-shared/","/packages/chrome-extension/managed-unpacked.cjs"],"generatedInputFiles":[]};
   if (JSON.stringify(value) !== JSON.stringify(expected)) throw Error('Unknown tooling source profile');
   return { ...value, sha, sha256:crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex') };
 }

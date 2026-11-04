@@ -1,0 +1,251 @@
+import { useEffect, useState } from 'react';
+
+import { type RuntimeApi, RuntimeApiEndpoint } from '@aglit-ai/types';
+import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
+
+import { getRuntimeAPI } from '../../../api/runtime-api';
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { getRemotePublicApiAuthHeaders } from '../../../config/api';
+import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
+import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
+import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { RemoteRequestGate } from '../../../utils/remoteRequestGate';
+import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
+
+const inventoryRequests = new RemoteRequestGate();
+
+const AssignedDeviceIcon = ({ src }: { src?: string | null }) => {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (src && src !== failedSrc) {
+    return (
+      <img
+        src={src}
+        alt=""
+        className="h-5 w-5 shrink-0 object-contain"
+        onError={() => setFailedSrc(src)}
+      />
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      aria-hidden="true"
+      data-testid="assigned-device-icon-fallback"
+      className="h-5 w-5 shrink-0 text-neutral-600"
+    >
+      <rect x="4" y="3" width="16" height="14" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </svg>
+  );
+};
+
+/** Backend-resolved device owner, independent of the conversation's agent. */
+export function useDeviceDesktopAgentId(scope: {
+  deviceId?: string | null;
+}): string | null {
+  return useRemoteScopeStore(state => {
+    const context = state.activeContext;
+    if (!context) return null;
+    return context?.deviceId === scope.deviceId
+      ? context.resolvedAgentId?.trim() || null
+      : null;
+  });
+}
+
+export function useAssignedStreamDevices(scope: {
+  enabled: boolean;
+  sessionId?: string | null;
+  agentId?: string | null;
+  deviceId?: string | null;
+  initialDeviceId?: string | null;
+}) {
+  const { enabled, sessionId, agentId, deviceId, initialDeviceId } = scope;
+  const isVisible = useDocumentVisibility();
+  const scopeKey = JSON.stringify([sessionId, agentId, deviceId, initialDeviceId]);
+  const [inventory, setInventory] = useState<{
+    scopeKey: string;
+    devices: RegisteredDeviceDescriptor[];
+    participants: RuntimeApi.ChatDesktopParticipant[];
+    ownerAgentId?: string;
+  }>({ scopeKey, devices: [], participants: [] });
+  // A scope change renders before effects run. Never render the previous
+  // employee's metadata during that interval.
+  const devices = enabled && inventory.scopeKey === scopeKey ? inventory.devices : [];
+  const participants = enabled && inventory.scopeKey === scopeKey ? inventory.participants : [];
+  const participantSelection = useParticipantDesktopSelectionStore(
+    state => state.selections[scopeKey]
+  );
+  const setParticipantSelection = useParticipantDesktopSelectionStore(state => state.select);
+  const selectedParticipant =
+    participants.find(participant => participant.deviceId === participantSelection) ??
+    participants.find(participant => participant.deviceId === deviceId) ??
+    null;
+  const selectParticipant = (deviceId: string) => {
+    setParticipantSelection(scopeKey, deviceId);
+    setSelection({ scopeKey, deviceId: null });
+  };
+  const [selection, setSelection] = useState<{ scopeKey: string; deviceId: string | null }>({
+    scopeKey,
+    deviceId: initialDeviceId ?? null,
+  });
+  const selectedId =
+    selection.scopeKey === scopeKey ? selection.deviceId : (initialDeviceId ?? null);
+  const setSelectedId = (deviceId: string | null) => setSelection({ scopeKey, deviceId });
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setInventory(current =>
+      current.scopeKey === scopeKey ? current : { scopeKey, devices: [], participants: [] }
+    );
+    setSelection(current =>
+      current.scopeKey === scopeKey ? current : { scopeKey, deviceId: initialDeviceId ?? null }
+    );
+    setError(null);
+    if (!isVisible || !enabled || !sessionId || !agentId ||
+      (!deviceId && !isCustomerHostGuestView())) return;
+    const controller = new AbortController();
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      try {
+        const result = await inventoryRequests.run(
+          JSON.stringify([scopeKey, getRemotePublicApiAuthHeaders()]),
+          async () => {
+            const requestController = new AbortController();
+            const timeout = setTimeout(() => requestController.abort(), 12_000);
+            try {
+              if (isCustomerHostGuestView()) {
+                const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_DEVICES,
+                  { input: { agentId }, signal: requestController.signal });
+                return { devices: result.devices, participants: [], assignment: { agentId } };
+              }
+              return await getRuntimeAPI().requestEndpoint(
+                RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES,
+                {
+                  input: { sessionId, agentId, deviceId },
+                  transport: 'http',
+                  signal: requestController.signal,
+                }
+              );
+            } finally {
+              clearTimeout(timeout);
+            }
+          }
+        );
+        if (controller.signal.aborted) return;
+        setInventory({
+          scopeKey,
+          devices: result.devices,
+          participants: result.participants ?? [],
+          ownerAgentId: result.assignment?.agentId ?? agentId,
+        });
+        setError(null);
+      } catch {
+        if (!controller.signal.aborted) setError('Assigned devices are unavailable');
+      } finally {
+        // Refresh metadata only, with one request in flight and no native probes.
+        if (!controller.signal.aborted) refreshTimer = setTimeout(refresh, 15_000);
+      }
+    };
+    void refresh();
+    return () => {
+      controller.abort();
+      if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+    };
+  }, [isVisible, enabled, sessionId, agentId, deviceId, initialDeviceId, scopeKey]);
+
+  const selected = devices.find(device => device.deviceId === (selectedId ?? deviceId)) ?? null;
+  return {
+    devices,
+    selected,
+    selectedId,
+    setSelectedId,
+    error,
+    participants,
+    selectedParticipant,
+    ownerAgentId:
+      enabled && inventory.scopeKey === scopeKey ? (inventory.ownerAgentId ?? null) : null,
+    selectParticipant,
+  };
+}
+
+export function AssignedStreamDeviceSelector({
+  devices,
+  selectedId,
+  onSelect,
+}: {
+  devices: readonly RegisteredDeviceDescriptor[];
+  selectedId: string | null | undefined;
+  onSelect: (deviceId: string) => void;
+  error: string | null;
+}) {
+  const screens = devices.filter(device => device.capabilities.includes('screen_view'));
+  const selected = screens.find(device => device.deviceId === selectedId);
+  const peripherals = devices.filter(device => !device.capabilities.includes('screen_view'));
+  if (devices.length <= 1) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      {screens.length > 1 ? (
+        <label className="flex min-h-10 shrink-0 items-center gap-2 rounded-full border border-neutral-200 bg-neutral-100 px-3 text-xs text-neutral-900">
+          {normalizeDesktopPlatform(selected?.platform) !== 'other' ? (
+            <DesktopPlatformIcon
+              platform={normalizeDesktopPlatform(selected?.platform)}
+              className="h-4 w-4 shrink-0 text-neutral-700"
+            />
+          ) : selected?.icon ? (
+            <AssignedDeviceIcon src={selected.icon} />
+          ) : (
+            <AssignedDeviceIcon />
+          )}
+          <select
+            aria-label="Assigned device"
+            className="min-h-10 max-w-40 bg-transparent text-sm text-neutral-900 outline-none"
+            value={selectedId ?? ''}
+            onChange={event => onSelect(event.target.value)}
+          >
+            {screens.map(device => (
+              <option
+                className="bg-neutral-100 text-neutral-900"
+                key={device.deviceId}
+                value={device.deviceId}
+                disabled={device.availability === 'offline'}
+              >
+                {device.displayName}
+                {device.availability === 'offline' ? ' · Offline' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {peripherals.length > 0 ? (
+        <details className="relative text-xs text-neutral-900">
+          <summary className="flex min-h-10 cursor-pointer items-center rounded-full border border-neutral-200 bg-neutral-100 px-3">
+            Other devices ({peripherals.length})
+          </summary>
+          <ul
+            aria-label="Assigned peripheral capabilities"
+            className="absolute right-0 z-50 border border-neutral-200 bg-neutral-100 text-neutral-900 shadow-lg mt-2 max-h-64 w-64 max-w-[80vw] overflow-y-auto rounded-2xl p-3"
+          >
+            {peripherals.map(device => (
+              <li key={device.deviceId} className="flex items-start gap-2 py-2">
+                <AssignedDeviceIcon src={device.icon} />
+                <div className="min-w-0">
+                  <div className="break-words font-medium">{device.displayName}</div>
+                  {device.capabilityLabels?.length ? (
+                    <div className="mt-1 text-neutral-600">
+                      {device.capabilityLabels.join(' · ')}
+                    </div>
+                  ) : null}
+                  {device.availability === 'offline' ? (
+                    <div className="mt-1 text-neutral-500">Offline</div>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}

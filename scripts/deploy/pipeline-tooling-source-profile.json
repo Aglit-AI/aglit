@@ -7,8 +7,6 @@
     "/packages/pipeline-app/scripts/",
     "/packages/pipeline-app/src/",
     "/packages/pipeline-app/data/",
-    "/packages/pipeline-app/workspaces/aglit/src/workspace-config.ts",
-    "/packages/pipeline-app/workspaces/aglit/src/workspace.json",
     "/packages/types/src/",
     "/packages/types/schema/",
     "/packages/desktop-app/scripts/",

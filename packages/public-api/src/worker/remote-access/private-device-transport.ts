@@ -1,0 +1,91 @@
+/** Private routing is transport only; callers must authorize the device first. */
+export type PrivateDeviceTransportEnv = {
+  ENVIRONMENT?: string;
+  AGLIT_DEVICE_TRANSPORT?: string;
+  /** Deployment-owned ports, never caller-provided destinations. */
+  AGLIT_PRIVATE_DEVICE_PORTS?: Record<string, number>;
+  /** Development operator configuration only. Verified HTTPS Tailscale Serve origins. */
+  AGLIT_DEV_TAILSCALE_ORIGINS?: Record<string, string>;
+};
+
+export function developmentTailscaleOrigin(env: PrivateDeviceTransportEnv, deviceId: string): string | null {
+  if (env.ENVIRONMENT !== 'development') return null;
+  const routes = env.AGLIT_DEV_TAILSCALE_ORIGINS;
+  if (!routes || !Object.prototype.hasOwnProperty.call(routes, deviceId)) return null;
+  const url = new URL(routes[deviceId]);
+  // TLS protects account headers even if a CGNAT route is misconfigured or the
+  // VPN disconnects. Never treat a numeric 100.x address as network attestation.
+  // The operator must use tailnet-only Serve, never public Funnel.
+  const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+  if (url.protocol !== 'https:' || !new RegExp('^' + label + '\\.' + label + '\\.ts\\.net$').test(url.hostname) ||
+      url.username || url.password || url.pathname !== '/' || url.search || url.hash)
+    throw Error('Verified HTTPS Tailscale Serve route required');
+  return url.origin;
+}
+
+export function permitsPrivateSshTransport(env: PrivateDeviceTransportEnv, deviceId: string): boolean {
+  if (env.ENVIRONMENT === 'development') return developmentTailscaleOrigin(env, deviceId) !== null;
+  return env.ENVIRONMENT === 'production' && usesPrivateDeviceTransport(env);
+}
+
+export const privateDeviceBindingName = (deviceId: string): string => {
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId)) {
+    throw new Error('Invalid private device identity');
+  }
+  return `DEVICE_VPC_${deviceId.toUpperCase().replace(/-/g, '_')}`;
+};
+
+export const usesPrivateDeviceTransport = (env: PrivateDeviceTransportEnv): boolean => {
+  const mode = env.AGLIT_DEVICE_TRANSPORT;
+  if (mode && mode !== 'private' && mode !== 'public') {
+    throw new Error('Invalid device transport configuration');
+  }
+  if (env.ENVIRONMENT === 'production' && mode === 'public') {
+    throw new Error('Public device transport is disabled in production');
+  }
+  return mode === 'private' || (!mode && env.ENVIRONMENT === 'production');
+};
+
+export const privateDevicePort = (env: PrivateDeviceTransportEnv, deviceId: string): number => {
+  const name = privateDeviceBindingName(deviceId);
+  const binding = (env as Record<string, unknown>)[name] as { fetch?: unknown } | undefined;
+  const ports = env.AGLIT_PRIVATE_DEVICE_PORTS;
+  const port = ports && Object.prototype.hasOwnProperty.call(ports, deviceId) ? ports[deviceId] : undefined;
+  if (typeof binding?.fetch !== 'function' || !Number.isInteger(port) || port! < 1 || port! > 65535) {
+    throw new Error('Private device transport is not configured');
+  }
+  return port!;
+};
+
+/** No public fallback or redirects: a private routing failure stays a failure. */
+export const fetchDeviceRequest = async (
+  env: PrivateDeviceTransportEnv,
+  deviceId: string,
+  request: Request,
+  options?: RequestInit
+): Promise<Response> => {
+  const developmentOrigin = developmentTailscaleOrigin(env, deviceId);
+  if (developmentOrigin) {
+    const original = new URL(request.url);
+    const destination = new URL(original.pathname + original.search, developmentOrigin);
+    const upstream = new Request(destination, new Request(request, options));
+    const headers = new Headers(upstream.headers); headers.delete('host');
+    return fetch(new Request(upstream, { headers, redirect: 'manual' }));
+  }
+  if (!usesPrivateDeviceTransport(env)) return fetch(request, options);
+  const bindingName = privateDeviceBindingName(deviceId);
+  const bindings = env as PrivateDeviceTransportEnv & Record<string, unknown>;
+  const binding = bindings[bindingName] as { fetch?: typeof fetch } | undefined;
+  const port = privateDevicePort(env, deviceId);
+  const destination = new URL(request.url);
+  destination.protocol = 'http:';
+  destination.hostname = '127.0.0.1';
+  destination.port = String(port);
+  destination.username = '';
+  destination.password = '';
+  // Preserve the signed path, body, upgrade headers and cancellation signal.
+  const upstream = new Request(destination, new Request(request, options));
+  const headers = new Headers(upstream.headers);
+  headers.delete('host');
+  return binding!.fetch!(new Request(upstream, { headers, redirect: 'manual' }));
+};

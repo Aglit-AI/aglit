@@ -1,9 +1,10 @@
-import type { CustomerHostComputersBridge } from '../contracts/customer-host-computers';
+import { createCustomerEmployeeName } from '../contracts/customer-employee-name';
 import { ComputerSetupAdvancedSettings } from './ComputerSetupAdvancedSettings';
 import { parseComputerSetupResources, type ComputerSetupResources } from '../contracts/customer-computer-resources';
 import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProviderButton, customerSetupButtonLayout, customerProviderLabels as providerLabels } from './CustomerSetupFields';
 import { CustomerProgressRing } from './CustomerProgressRing';
 import { CustomerSetupStateHeader } from './CustomerSetupStateHeader';
+import { CustomerWindowsSetupProgress, customerWindowsSetupPhaseLabel } from './CustomerWindowsSetupProgress';
 import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
@@ -13,7 +14,7 @@ import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from '.
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
 import { customerOAuthDeviceOnlyProviders, customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
 
-const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
+const initialDraft: CustomerLocalDraft = { employeeName: '', providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
 const buttonLayout = customerSetupButtonLayout;
 const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
@@ -29,10 +30,9 @@ function SetupFailureAlert({ failure, recovery, className = 'text-sm text-red-70
 
 export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false }: { embedded?: boolean; accountsOnly?: boolean } = {}) {
   const bridge = getCustomerLocalSetupBridge();
-  const hostComputers = typeof window === 'undefined' ? undefined :
-    (window as unknown as { electronAPI?: { hostComputers?: CustomerHostComputersBridge } }).electronAPI?.hostComputers;
   const [state, setState] = useState<CustomerLocalSetupState | null>(null);
   const [draft, setDraft] = useState<CustomerLocalDraft>(initialDraft);
+  const newEmployeeName = useRef<string | null>(null);
   const [savedAccountDraft, setSavedAccountDraft] = useState<string | null>(null);
   const [grokConnecting,setGrokConnecting]=useState(false);
   const [grokCode,setGrokCode]=useState('');
@@ -52,8 +52,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [creationResources, setCreationResources] = useState<ComputerSetupResources | null>(null);
   const creationAllocation = creationResources ?? state?.resourceOffer?.defaults;
-  const allocationValid = (() => { try { if(creationAllocation) parseComputerSetupResources(creationAllocation,state?.resourceOffer); return true; } catch { return false; } })();
-  const creationInput = (media: 'automatic' | 'downloaded') => ({ accepted: true as const, termsVersion: terms.version, media, ...(creationAllocation ? { resources: creationAllocation } : {}) });
+  const recoveringWindowsCreation = state?.platform.os === 'windows' && state.vm.state === 'setup' && state.vm.creationRetryAvailable === true;
+  const allocationValid = recoveringWindowsCreation || (() => { try { if(creationAllocation) parseComputerSetupResources(creationAllocation,state?.resourceOffer); return true; } catch { return false; } })();
+  const creationInput = (media: 'automatic' | 'downloaded') => ({ accepted: true as const, termsVersion: terms.version, media, ...(!recoveringWindowsCreation && creationAllocation ? { resources: creationAllocation } : {}) });
   const terms = state?.setupTerms ?? (state?.platform.os === 'windows' ? computerSetupTerms.windows :
     state?.platform.supported && state.platform.vmEngine === 'apple-virtualization' ? computerSetupTerms.macStore : computerSetupTerms.mac);
   useEffect(() => setTermsAccepted(false), [terms.version]);
@@ -97,6 +98,11 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       }
       if (cancelled) return;
       if (current.draft) setDraft(current.draft);
+      else {
+        newEmployeeName.current ??= createCustomerEmployeeName();
+        const employeeName = newEmployeeName.current;
+        setDraft(draft => draft.employeeName ? draft : { ...draft, employeeName });
+      }
       if (current.vm.manuallyStopped === true) return;
       // A configured computer keeps its guest account; host detection is for new setup.
       if(current.vm.selectionLocked && current.vm.configuration?.agentId)return;
@@ -132,7 +138,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try { if (!cancelled) await readState(); }
-      catch { if (!cancelled && live.current) setError(customerSetupFailureDetails(new Error('Progress could not be refreshed. Reopen local setup to reconnect.'))); }
+      catch { if (!cancelled && live.current && !stopBusy.current && !(actionBusy.current && actionCancelled.current)) setError(customerSetupFailureDetails(new Error('Progress could not be refreshed. Reopen local setup to reconnect.'))); }
       if (!cancelled) timer = setTimeout(() => void poll(), 2000);
     }
     timer = setTimeout(() => void poll(), 2000);
@@ -151,7 +157,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     } finally {
       if (live.current) {
         try { await readState(); }
-        catch { if (!failed) setError(customerSetupFailureDetails(new Error('Progress could not be refreshed. Reopen local setup to reconnect.'))); }
+        catch { if (!failed && !actionCancelled.current) setError(customerSetupFailureDetails(new Error('Progress could not be refreshed. Reopen local setup to reconnect.'))); }
       }
       actionBusy.current = false;
       if (live.current) setPending(null);
@@ -283,13 +289,13 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const nativeSetupFailed=state?.vm.configuration?.state==='error'||state?.vm.runtime?.state==='error';
   const centeredProgress=!embedded&&!nativeSetupFailed&&(progressing||step===3&&!error)&&(step===0||step===3);
   const nativePhase=state?.vm.phase;
-  const readablePhase=nativePhase==='windows-installation-stopped'?(pending?'Preparing Windows…':'Windows setup is paused.'):nativePhase==='installing-windows'?'Installing Windows…':nativePhase;
+  const readablePhase=nativePhase==='windows-installation-stopped'?(pending?'Preparing Windows…':'Windows setup is paused.'):nativePhase==='installing-windows'?'Installing Windows…':state?.platform.os==='windows'?customerWindowsSetupPhaseLabel(nativePhase,state.vm.downloadedBytes):nativePhase;
   const progressLabel=!state?'Opening Aglit…':reconnecting?(stopping?'Stopping your mini computer…':'Reconnecting…'):stopping?'Stopping setup…':readablePhase||pending||'Preparing your mini computer…';
 
   // Active setup owns this view. Legacy recovery instructions remain available
   // only when work settles, including an idle login requirement or actual error.
   const loadingOnly = !embedded && !error && state?.vm.configuration?.state !== 'error' &&
-    state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' || factoryPending ||
+    state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' && !state.vm.creationRetryAvailable || factoryPending ||
     state?.vm.configuration?.state === 'installed' && draftComplete && !requiresConfigurationSave);
   const backNavigation = !accountsOnly && !reconnecting && step > 0 && <button type="button" aria-label="Back" title="Back"
     className="absolute left-5 top-5 flex h-10 w-10 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-40"
@@ -303,8 +309,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       <div className="flex justify-center gap-3">
         <button type="button" className={primaryButton} disabled={busy || initializing || !bridge}
           onClick={() => void run('Starting your mini computer…', () => bridge!.activateVm())}>Start</button>
-        {hostComputers && <button type="button" className={button} disabled={busy || initializing}
-          onClick={() => void run('Preparing your new employee…', () => hostComputers.create())}>New Hire</button>}
+
       </div>
     </div>
   </main>;
@@ -318,6 +323,10 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         ? <button className={primaryButton} onClick={() => setSelectedStep(2)}>Review AI account</button>
         : <button className={primaryButton} disabled={!bridge}
             onClick={() => bridge && void run(reconnecting ? 'Connecting to your mini computer…' : 'Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>}
+      {!accountsOnly && state?.vm.state === 'enrolled' && <details className="space-y-3 text-left">
+        <summary className="cursor-pointer text-sm text-neutral-600">Mini computer settings</summary>
+        <CustomerVmControls />
+      </details>}
     </div>
   </main>;
   if (loadingOnly || reconnecting && !finishingFailed) return <main className="relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
@@ -326,6 +335,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       <CustomerSetupStateHeader active titleClassName="text-[28px] font-semibold tracking-[-0.035em]" className="space-y-6 text-center"
         title={!state ? 'Opening Aglit…' : reconnecting ? 'Connecting to your mini computer' : step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}
         description={progressLabel} descriptionRole="status" descriptionClassName="text-sm leading-6 text-neutral-500" />
+      {state?.platform.os === 'windows' && (step === 0 || step === 3) && !stopping && <CustomerWindowsSetupProgress phase={nativePhase || progressLabel} activation={step === 3} />}
       {state && <button className={button} disabled={!bridge || stopping}
         onClick={() => void stop()}>{stopping ? 'Stopping…' : reconnecting ? 'Stop' : 'Cancel setup'}</button>}
     </div>
@@ -343,6 +353,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         titleClassName={step===0&&!centeredProgress?'text-4xl font-semibold leading-tight tracking-[-0.035em]':'text-[28px] font-semibold leading-tight tracking-[-0.035em]'}
         description={centeredProgress?progressLabel:descriptions[step]} descriptionRole={centeredProgress?'status':undefined}
         descriptionClassName="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500" />}
+      {state?.platform.os === 'windows' && centeredProgress && !stopping && <CustomerWindowsSetupProgress phase={nativePhase || progressLabel} activation={step === 3} />}
       {!embedded && error && <SetupFailureAlert failure={error} />}
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}
@@ -352,6 +363,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
 
       <section hidden={embedded || step !== 0} className="space-y-4" aria-label="Mini computer setup">
         <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>{steps[0]}</h2>
+        <p className="text-sm text-neutral-500">An AI provider is required. An Aglit account is optional for local use and recommended for secure remote control.</p>
         {state && state.platform.supported === false && <p role="alert">{state.platform.reason === 'windows-hypervisor-unavailable' ? 'Windows virtualization could not be verified. Restart Windows and try again.' : 'Mini computer setup requires an Apple silicon Mac or a supported Windows 11 computer.'}</p>}
         {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation !== 'ready' && <div className="space-y-3">
           <p>{state.platform.preparation === 'enable-virtualization' ? 'Turn on virtualization in your computer’s startup settings, then reopen Aglit.' : state.platform.preparation === 'restart-windows' ? 'Restart Windows to finish preparing your mini computer, then reopen Aglit.' : state.platform.vmEngine === 'openvmm' ? 'Open Windows settings, choose More Windows features, and turn on Windows Hypervisor Platform. Windows may ask for administrator approval and a restart.' : 'Restore the Windows features required by this existing mini computer on its original host.'}</p>
@@ -365,7 +377,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
           <p className="text-sm leading-6 text-[#475467]">We’ll download Windows from Microsoft and prepare your mini computer. Each one needs a valid Windows license.</p>
         </div>}
         {(state?.vm.state === 'new' || state?.vm.creationRetryAvailable || vendorSetup && state?.vm.state === 'setup') && <div className="space-y-3">
-          {state?.resourceOffer && creationAllocation && (state.vm.state === 'new' || state.vm.creationRetryAvailable) && <ComputerSetupAdvancedSettings offer={state.resourceOffer} value={creationAllocation} disabled={busy} onChange={setCreationResources} />}
+          {state?.platform.os === 'windows' && state.vm.creationRetryAvailable && <p role="alert">Setup was interrupted. Retry setup to continue with your saved mini computer.</p>}
+          {!recoveringWindowsCreation && state?.resourceOffer && creationAllocation && (state.vm.state === 'new' || state.vm.creationRetryAvailable) && <ComputerSetupAdvancedSettings offer={state.resourceOffer} value={creationAllocation} disabled={busy} onChange={setCreationResources} />}
           <div className="space-y-4 rounded-2xl bg-[#f7f8fa] p-5 text-left text-sm text-[#475467]">
             <p className="font-medium text-[#182230]">Software license terms</p>
             <ul className="space-y-2.5">{terms.documents.map(document => <li key={document.id}>
@@ -407,7 +420,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
             onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>}
         </div>}
         {state?.vm.state === 'setup' && vendorSetup && !progressing && <p role="alert">{state.vm.phase || 'Setup was interrupted. Your mini computer is preserved.'}</p>}
-        {state?.vm.state === 'setup' && !factorySetup && !vendorSetup && <>
+        {state?.vm.state === 'setup' && !state.vm.creationRetryAvailable && !factorySetup && !vendorSetup && <>
           {state.platform.os !== 'windows' && <p>Follow the welcome screens inside your mini computer, then connect it to Aglit.</p>}
           {state.platform.os === 'windows' && <p role="status">{state.vm.phase === 'windows-installation-stopped' ? 'Your mini computer is stopped. Open it to continue Windows setup.' : 'Getting your mini computer ready. Windows setup runs inside it.'}</p>}
           <button className={button} disabled={busy} onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>

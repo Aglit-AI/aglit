@@ -90,3 +90,20 @@ reviewed workspace/deployment path; never copy private keys between employees.
 - Keep stores focused and session-keyed where appropriate.
 - Split large components/files before they grow too large; avoid piling new logic into already-large files.
 - Maintain overlay/main-window parity for shared controls.
+
+### Private SSH streaming
+
+For private SSH, use [the source design](../../../docs/development/private-ssh-tunnel.md).
+Keep the Worker private-only and owner-only, including an impersonation denial.
+A successful upgrade is not a permanent authorization grant: recheck enrollment
+and local viewer/owner/opt-in state during the stream. Exercise real OpenSSH plus
+strict host checks through the actual stream and verify exact process exit.
+When draining buffered stream data, account for WebSocket closure as well as
+`readableEnded`; the latter alone missed an EOF in the local revocation probe.
+Attach the client WebSocket stream before awaiting `open`: an HTTP upgrade and
+first SSH banner can arrive in the same TCP read. A Tailscale-address relay
+exposed lost banners that loopback-only checks missed; stress real CLI sessions
+after changing stream setup.
+Development tailnet routing must protect account headers with verified HTTPS;
+a numeric CGNAT address alone is not network attestation. Use tailnet-only
+Tailscale Serve and preserve existing configuration; never enable Funnel.

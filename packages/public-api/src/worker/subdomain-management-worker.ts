@@ -14,15 +14,16 @@ import {
 import { Context, Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { SubdomainManagementService } from '../core/services/subdomain-management-service';
-import managedDeviceRegistryRaw from '../../../pipeline-app/data/managed-device-registry.json';
-import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
+import { enrolledComputerIdentity } from './computer-identity';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
+import { fetchDeviceRequest, privateDevicePort, usesPrivateDeviceTransport, type PrivateDeviceTransportEnv } from './remote-access/private-device-transport';
 
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
 
-interface Env {
+interface Env extends PrivateDeviceTransportEnv {
   SUBDOMAIN_REGISTRY: KVNamespace;
+  SCOPED_REMOTE_DEVICES?: KVNamespace;
   ENVIRONMENT: string;
   CLOUDFLARE_ACCOUNT_ID: string;
   CLOUDFLARE_ZONE_ID?: string;
@@ -37,6 +38,7 @@ interface Env {
 
 type Variables = {
   managementService: SubdomainManagementService;
+  managedDeviceAuth?: { ok: boolean; deviceId: string };
 };
 
 type SubdomainManagementHono = Hono<{ Bindings: Env; Variables: Variables }>;
@@ -72,52 +74,15 @@ type DeviceTunnelBinding = {
   retiredAt?: string;
   runtimeMode?: string;
   isPackaged?: boolean;
-  managedDevice?: boolean;
   runtimeInstanceId?: string;
   appVersion?: string;
 };
 
-const managedDeviceRegistry = normalizeManagedDeviceRegistry(managedDeviceRegistryRaw);
 
 const normalizeDeviceId = (deviceId: string): string => deviceId.trim().toLowerCase();
 
 const normalizePublicKeyPem = (publicKey: string): string =>
   publicKey.replace(/\r\n/g, '\n').trim();
-
-const base64Decode = (input: string): Uint8Array => {
-  const normalized = input.trim().replace(/-/g, '+').replace(/_/g, '/');
-  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-};
-
-const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer => {
-  const buffer = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(buffer).set(bytes);
-  return buffer;
-};
-
-const pemToArrayBuffer = (pem: string): ArrayBuffer => {
-  const normalized = pem
-    .replace(/-----BEGIN PUBLIC KEY-----/g, '')
-    .replace(/-----END PUBLIC KEY-----/g, '')
-    .replace(/\s/g, '');
-  return toArrayBuffer(base64Decode(normalized));
-};
-
-const bytesToHex = (bytes: Uint8Array): string =>
-  Array.from(bytes)
-    .map(byte => byte.toString(16).padStart(2, '0'))
-    .join('');
-
-const derivePublicKeyFingerprint = async (publicKeyPem: string): Promise<string> => {
-  const digest = await crypto.subtle.digest('SHA-256', pemToArrayBuffer(publicKeyPem));
-  return bytesToHex(new Uint8Array(digest));
-};
 
 const isValidDeviceId = (deviceId: string): boolean =>
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(normalizeDeviceId(deviceId));
@@ -133,9 +98,7 @@ const deviceApiHostname = (deviceId: string, env: Env): string | null => {
   return `${normalizeDeviceId(deviceId)}-api.${domain}`;
 };
 
-const getManagedDeviceIdentity = (deviceId: string) =>
-  managedDeviceRegistry.find(entry => normalizeDeviceId(entry.deviceId ?? '') === deviceId)
-    ?.deviceIdentity;
+
 
 const createErrorResponse = (error: string, message?: string): DeviceTunnelTokenApiResponse => ({
   success: false,
@@ -202,9 +165,20 @@ const ensureCloudflareTunnelConfiguration = async (
   localPort: number
 ): Promise<void> => {
   const accountId = env.CLOUDFLARE_ACCOUNT_ID.trim();
+  if (usesPrivateDeviceTransport(env)) {
+    await callCloudflareApi<unknown>(env, `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`, {
+      method: 'PUT',
+      body: JSON.stringify({ config: { ingress: [{ service: 'http_status:404' }] } }),
+    });
+    return;
+  }
   const current = await callCloudflareApi<{
-    config?: { ingress?: Array<{ hostname?: string; service?: string }> };
+    config?: { ingress?: Array<{ hostname?: string; service?: string }>; 'warp-routing'?: { enabled?: boolean } };
   }>(env, `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`);
+  if (current.config?.ingress?.length && current.config.ingress.every(rule =>
+    !rule.hostname && rule.service === 'http_status:404')) {
+    throw new Error('Refusing to reopen public ingress on a private device tunnel');
+  }
   const service = `http://127.0.0.1:${localPort}`;
   const kept = (current.config?.ingress ?? []).filter(
     rule => rule.service !== 'http_status:404' && rule.hostname && rule.hostname !== hostname
@@ -312,29 +286,6 @@ const normalizeRuntimeMode = (runtimeMode: unknown): string =>
 const normalizeRuntimeInstanceId = (runtimeInstanceId: unknown): string =>
   typeof runtimeInstanceId === 'string' ? runtimeInstanceId.trim() : '';
 
-const validateManagedDeviceRuntimeClaims = (
-  requestData: SubdomainRegistrationRequest
-): DeviceTunnelTokenApiResponse | null => {
-  const deviceTunnel = requestData.deviceTunnel;
-  const runtimeMode = normalizeRuntimeMode(deviceTunnel?.runtimeMode);
-  const runtimeInstanceId = normalizeRuntimeInstanceId(deviceTunnel?.runtimeInstanceId);
-  if (runtimeMode === 'development') {
-    return null;
-  }
-  if (
-    deviceTunnel?.managedDevice !== true ||
-    deviceTunnel?.isPackaged !== true ||
-    runtimeMode !== 'production' ||
-    !runtimeInstanceId
-  ) {
-    return createErrorResponse(
-      'Forbidden',
-      'Managed device tunnel tokens require packaged production managed runtime claims.'
-    );
-  }
-  return null;
-};
-
 const provisionDeviceTunnel = async (
   env: Env,
   requestData: SubdomainRegistrationRequest
@@ -345,54 +296,16 @@ const provisionDeviceTunnel = async (
     return createErrorResponse('Bad Request', 'Missing or invalid device id.');
   }
 
-  const managedIdentity = getManagedDeviceIdentity(deviceId);
-  if (managedIdentity?.publicKey) {
-    const expectedPublicKey = normalizePublicKeyPem(managedIdentity.publicKey);
-    const actualPublicKey = normalizePublicKeyPem(requestData.publicKey);
-    const publicKeyMatchesRegistry = actualPublicKey === expectedPublicKey;
-    const registryFingerprint = managedIdentity.publicKeyFingerprint?.trim().toLowerCase() || '';
-    let actualFingerprint = '';
-    let expectedFingerprint = registryFingerprint;
-
-    try {
-      actualFingerprint = await derivePublicKeyFingerprint(actualPublicKey);
-      if (!expectedFingerprint) {
-        expectedFingerprint = await derivePublicKeyFingerprint(expectedPublicKey);
-      }
-    } catch (error) {
-      console.warn('[SubdomainManagement] Failed to derive managed device public key fingerprint', {
-        deviceId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-
-    const fingerprintMatchesRegistry =
-      Boolean(actualFingerprint) &&
-      Boolean(expectedFingerprint) &&
-      actualFingerprint === expectedFingerprint;
-    if (!publicKeyMatchesRegistry && !fingerprintMatchesRegistry) {
-      console.warn('[SubdomainManagement] Managed device key mismatch', {
-        deviceId,
-        expectedFingerprint: expectedFingerprint || null,
-        actualFingerprint: actualFingerprint || null,
-        requestFingerprint:
-          typeof requestData.fingerprint === 'string' ? requestData.fingerprint : null,
-      });
-      return createErrorResponse('Forbidden', 'Device key does not match registry.');
-    }
-
-    const runtimeClaimError = validateManagedDeviceRuntimeClaims(requestData);
-    if (runtimeClaimError) {
-      return runtimeClaimError;
-    }
-  }
+  const identity = await enrolledComputerIdentity(env, deviceId);
+  if (!identity || normalizePublicKeyPem(identity.publicKey) !== normalizePublicKeyPem(requestData.publicKey) ||
+      identity.publicKeyFingerprint !== requestData.fingerprint)
+    return createErrorResponse('Forbidden', 'An account-enrolled computer key is required.');
 
   const bindingKey = `device-tunnel-binding:${deviceId}`;
   const existingBinding = await env.SUBDOMAIN_REGISTRY.get<DeviceTunnelBinding>(bindingKey, 'json');
   if (
     existingBinding &&
-    existingBinding.publicKeyFingerprint !== requestData.fingerprint &&
-    !managedIdentity?.publicKey
+    existingBinding.publicKeyFingerprint !== requestData.fingerprint
   ) {
     return createErrorResponse('Forbidden', 'Device id is bound to a different key.');
   }
@@ -403,9 +316,13 @@ const provisionDeviceTunnel = async (
   }
   const tunnelName = buildDeviceTunnelName(deviceId);
   const localPort = getRequestedLocalPort(env, requestData.deviceTunnel?.localPort);
+  const privateTransport = usesPrivateDeviceTransport(env);
+  if (privateTransport && privateDevicePort(env, deviceId) !== localPort) {
+    return createErrorResponse('Private device transport port does not match the installed runtime.');
+  }
   const tunnel = await ensureCloudflareTunnel(env, tunnelName);
   await ensureCloudflareTunnelConfiguration(env, tunnel.id, hostname, localPort);
-  await ensureCloudflareDnsRecord(env, hostname, tunnel.id);
+  if (!privateTransport) await ensureCloudflareDnsRecord(env, hostname, tunnel.id);
   const connectorToken = await getCloudflareTunnelToken(env, tunnel.id);
 
   await env.SUBDOMAIN_REGISTRY.put(
@@ -420,10 +337,6 @@ const provisionDeviceTunnel = async (
       isPackaged:
         typeof requestData.deviceTunnel?.isPackaged === 'boolean'
           ? requestData.deviceTunnel.isPackaged
-          : undefined,
-      managedDevice:
-        typeof requestData.deviceTunnel?.managedDevice === 'boolean'
-          ? requestData.deviceTunnel.managedDevice
           : undefined,
       runtimeInstanceId:
         normalizeRuntimeInstanceId(requestData.deviceTunnel?.runtimeInstanceId) || undefined,
@@ -442,6 +355,7 @@ const provisionDeviceTunnel = async (
     hostname,
     tunnelUrl: `https://${hostname}`,
     connectorToken,
+    transport: privateTransport ? 'private' : 'public',
   };
 };
 
@@ -472,6 +386,15 @@ const handleSubdomainRegistration = async (c: Context<{ Bindings: Env; Variables
   try {
     const managementService = c.get('managementService');
     const requestData = (await c.req.json()) as SubdomainRegistrationRequest;
+    // Check the account's enrolled key before registration or provider side effects.
+    if (requestData.deviceTunnel) {
+      if (usesPrivateDeviceTransport(c.env) && requestData.deviceTunnel.private_transport_version !== 1) {
+        return c.json(createErrorResponse('Private device transport requires a compatible connector runtime.'), 409);
+      }
+      const identity = await enrolledComputerIdentity(c.env, normalizeDeviceId(requestData.deviceTunnel.deviceId));
+      if (!identity || normalizePublicKeyPem(identity.publicKey) !== normalizePublicKeyPem(requestData.publicKey) || identity.publicKeyFingerprint !== requestData.fingerprint)
+        return c.json(createErrorResponse('Forbidden', 'Account-enrolled computer required.'), 403);
+    }
     const result = await managementService.register(requestData);
     if (!result.success) {
       return c.json(result, 400);
@@ -501,6 +424,24 @@ app.post('/register-chat', handleSubdomainRegistration);
 // POST /register-device - Register a signed device and return its scoped named tunnel token
 app.post('/register-device', handleSubdomainRegistration);
 publicSubdomainManagementApp.post('/register-device', handleSubdomainRegistration);
+
+// The parent default-deny middleware verifies the current enrolled signing key.
+// The signature selects the only target; arbitrary hosts and query inputs deny.
+publicSubdomainManagementApp.get('/device-health', async c => {
+  const auth = c.get('managedDeviceAuth');
+  if (!auth?.ok || !auth.deviceId) return c.json({ error: 'authentication_required' }, 401);
+  if (new URL(c.req.url).search) return c.json({ error: 'invalid_device_health_request' }, 400);
+  try {
+    const origin = buildDeterministicDeviceApiOrigin(auth.deviceId, c.env);
+    if (!origin) return c.json({ error: 'device_transport_unavailable' }, 503);
+    const response = await fetchDeviceRequest(c.env, auth.deviceId,
+      new Request(new URL('/remote-access/api/health', origin), { signal: AbortSignal.timeout(8000), redirect: 'manual' }));
+    if (!response.ok) { await response.body?.cancel(); return c.json({ error: 'device_transport_unavailable' }, 503); }
+    const payload = await response.json() as { status?: string };
+    if (payload.status !== 'ok') return c.json({ error: 'device_transport_unavailable' }, 503);
+    return c.json({ success: true }, 200, { 'Cache-Control': 'no-store' });
+  } catch { return c.json({ error: 'device_transport_unavailable' }, 503); }
+});
 
 // POST /unregister-chat - Unregister a chat subdomain
 app.post('/unregister-chat', async c => {

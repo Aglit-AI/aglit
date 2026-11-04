@@ -57,12 +57,12 @@ async function main(){
   console.log('Store-only Host: build (Mac App Store or native Windows AppX), mac-app-store-build, mac-app-store (upload), mac-app-store-review (submit exact upload; existing review/release holds remain). GitHub Host publication is retired.');
   return;
  }
- if(args.length!==1||!['build','mac-app-store-build','mac-app-store','mac-app-store-review'].includes(args[0]))throw Error('Host GitHub publication retired; use the app store build and upload commands.');
+ if(args.length!==1||!['build','mac-app-store-build','mac-app-store','mac-app-store-review','mac-app-store-verify'].includes(args[0]))throw Error('Host GitHub publication retired; use the app store build and upload commands.');
  if(!platform)throw Error('Original Mac arm64 or Windows x64 store runner required');
  const macStore=platform==='mac';
  if(!macStore&&args[0]!=='build')throw Error('Mac App Store command requires the original Mac runner');
  const source=git('rev-parse','HEAD');
- if(macStore&&args[0]==='mac-app-store-review'){await require('./mac-store-review.cjs').main({source});return;}
+ if(macStore&&['mac-app-store-review','mac-app-store-verify'].includes(args[0])){await require('./mac-store-review.cjs').main({source,verifyOnly:args[0]==='mac-app-store-verify'});return;}
  if(macStore){
   const nativeAdmission=await prepareNativeBuild(source,true);
   try{

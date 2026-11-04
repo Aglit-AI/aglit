@@ -3,7 +3,7 @@
     "name": "Aglit",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "1.4.0",
+    "version": "1.4.16331",
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
@@ -26,7 +26,9 @@
       "googleServicesFile": "./ios/AglitAI/GoogleService-Info.plist",
       "usesAppleSignIn": true,
       "infoPlist": {
-        "NSUserActivityTypes": ["INSendMessageIntent"],
+        "NSUserActivityTypes": [
+          "INSendMessageIntent"
+        ],
         "AglitAPNsEnvironment": "$(APS_ENVIRONMENT)",
         "CFBundleURLTypes": [
           {
@@ -54,7 +56,8 @@
         },
         "NSMicrophoneUsageDescription": "Aglit AI needs microphone access for voice input and recording features in your agents.",
         "NSCameraUsageDescription": "Aglit AI needs camera access for photo and video capture features in your agents.",
-        "NSPhotoLibraryUsageDescription": "Aglit AI uses your phone photos to create photo-based chat suggestions on mobile.",
+        "NSPhotoLibraryAddUsageDescription": "Aglit AI saves images to Photos when you ask.",
+        "NSPhotoLibraryUsageDescription": "Aglit AI accesses photos you select to use in your computer tasks.",
         "NSLocalNetworkUsageDescription": "Aglit AI connects to the local development server on your network for physical-device testing and Fast Refresh.",
         "ITSAppUsesNonExemptEncryption": false,
         "NSSupportsLiveActivities": true,
@@ -89,6 +92,7 @@
         "CAMERA",
         "READ_MEDIA_IMAGES",
         "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_DATA_SYNC",
         "FOREGROUND_SERVICE_MICROPHONE",
         "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "POST_NOTIFICATIONS",

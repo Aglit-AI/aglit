@@ -185,6 +185,26 @@ export class CustomerMacStoreConsumer {
       progress:(phase:string)=>this.deps.progress({vmId:record.vmId,phase})};
   }
   async diskState(){const record=await this.current();if(!record||record.state!=='enrolled')throw denied();const state=await readMacDiskGrowthState(this.diskOwner(record));return{...state,canResize:state.canResize&&!!this.vm}}
+  async physicalCapacity(){
+    const record=await this.current();if(!record||record.state!=='enrolled')throw denied();
+    const owner=this.diskOwner(record);await owner.assertOriginal();
+    const directory=owner.directory,file=path.join(directory,'disk.img'),parent=fs.lstatSync(directory,{bigint:true});
+    if(!parent.isDirectory()||parent.isSymbolicLink()||parent.uid!==BigInt(process.getuid!())||(parent.mode&0o077n)||fs.realpathSync(directory)!==directory)throw denied();
+    const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    try{
+      const before=fs.fstatSync(fd,{bigint:true});
+      if(!before.isFile()||before.nlink!==1n||before.uid!==parent.uid||(before.mode&0o077n)||fs.realpathSync(file)!==file)throw denied();
+      // ASIF backing size/mtime can grow while the enrolled disk keeps its identity.
+      const identity=(s:fs.BigIntStats)=>[s.dev,s.ino,s.birthtimeNs,s.mode,s.uid,s.gid,s.nlink].map(String);
+      const native=JSON.stringify([identity(parent),identity(before),owner.configurationSha256]);
+      const available=fs.statfsSync(directory,{bigint:true}),free=available.bavail*available.bsize,observedAt=Date.now();
+      if(available.bavail<0n||available.bsize<=0n||free>BigInt(Number.MAX_SAFE_INTEGER))throw denied();
+      await owner.assertOriginal();
+      if(native!==JSON.stringify([identity(fs.lstatSync(directory,{bigint:true})),identity(fs.fstatSync(fd,{bigint:true})),owner.configurationSha256])||
+        JSON.stringify(identity(before))!==JSON.stringify(identity(fs.lstatSync(file,{bigint:true}))))throw denied();
+      return Object.freeze({kind:'aglit-enrolled-host-capacity-v1' as const,observedAt,freeBytes:Number(free),diskIdentity:digest(native)});
+    }finally{fs.closeSync(fd)}
+  }
   private async diskGuest(record:Readonly<MacStoreGuestRecord>):Promise<OriginalGuestDiskTransport>{
     await this.assertLive(record);const owner=await this.deps.owner(),options=this.options(record),address=await this.privateAddress(record,this.signal()),guestUuid=String(record.bootstrapReceipt?.actualGuestUuid);
     const live=()=>this.assertLive(record);await readCustomerMacStoreEnrollment({options,guestIp:address,guestUuid,installationId:owner.installationId,hostBinding:owner.hostBinding,signal:this.signal(),assertLive:live});

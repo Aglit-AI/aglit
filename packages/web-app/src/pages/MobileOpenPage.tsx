@@ -1,9 +1,11 @@
+import { APP_ORIGIN, DOMAIN_NAME } from '../config';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { CUSTOMER_STORE_LINKS } from '../hooks/useCustomerDownload';
 
-const SAFE_FALLBACK_HOSTS = new Set(['console.aglit.ai', 'aglit.ai']);
-const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
-const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
+const SAFE_FALLBACK_HOSTS = new Set([new URL(APP_ORIGIN).hostname, DOMAIN_NAME]);
+const IOS_APP_STORE_URL = CUSTOMER_STORE_LINKS.ios;
+const ANDROID_PLAY_STORE_URL = CUSTOMER_STORE_LINKS.android;
 
 type ClientPlatform = 'ios' | 'android' | 'desktop';
 
@@ -19,7 +21,7 @@ const isSafeFallbackUrl = (value: string | null): value is string => {
     if (url.protocol !== 'https:') {
       return false;
     }
-    return SAFE_FALLBACK_HOSTS.has(url.hostname) || url.hostname.endsWith('.aglit.ai');
+    return SAFE_FALLBACK_HOSTS.has(url.hostname) || url.hostname.endsWith(`.${DOMAIN_NAME}`);
   } catch {
     return false;
   }
@@ -50,7 +52,7 @@ export function MobileOpenPage() {
   const safeNativeTarget = isSafeNativeTarget(nativeTarget) ? nativeTarget : null;
   const safeFallbackUrl = isSafeFallbackUrl(fallbackUrl)
     ? fallbackUrl
-    : 'https://console.aglit.ai/';
+    : `${APP_ORIGIN}/`;
   const platform = useMemo(() => detectClientPlatform(), []);
   const isMobilePlatform = platform === 'ios' || platform === 'android';
   const installUrl = platform === 'android' ? ANDROID_PLAY_STORE_URL : IOS_APP_STORE_URL;
@@ -59,7 +61,7 @@ export function MobileOpenPage() {
     try {
       return new URL(safeFallbackUrl).hostname;
     } catch {
-      return 'console.aglit.ai';
+      return new URL(APP_ORIGIN).hostname;
     }
   }, [safeFallbackUrl]);
 

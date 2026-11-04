@@ -1,0 +1,146 @@
+# Private Aglit development client
+
+The separate iOS identity is `ai.aglit.mobile.dev`, displayed as **Aglit (Dev)**
+with a DEV badge. Its signed native shell opens an embedded development UI first,
+then switches to `https://metro.aglit.app` when the private server is reachable.
+Native changes require a new internal TestFlight build.
+Metro watches the existing checkout, including shared UI changes. This is a
+private development environment with its own accounts and storage.
+
+## Local services
+
+All service listeners bind to `127.0.0.1`. Tailscale Serve forwards tailnet TCP
+443 to the local TLS gateway on 58443, preserving `aglit.app` in the address bar.
+Cloudflare supplies DNS and, when local sender credentials are absent, the real
+email connection described below. No Cloudflare Tunnel or Funnel is used. DNS
+points apex and wildcard names to Agle's Tailscale address. Existing
+explicit legacy DNS records are separate and are not changed by these helpers.
+
+- `scripts/dev/tailscale-dev-gateway.cjs <private gateway.json>`: TLS and hostname
+  routing over HTTP/2 with bounded stream concurrency; rejects production proxy
+  shortcuts and production redirects.
+- `scripts/dev/start-private-dev-api.cjs`: local Wrangler Worker, new signing
+  keys, isolated KV/R2/DO persistence under
+  `~/.aglit-ai/development/private-dev-api`, and real email delivery by default.
+- `scripts/dev/start-private-dev-web.cjs`: existing website, app and Desktop Vite
+  configurations, isolated caches, source aliases and private HMR routing.
+- `packages/mobile-app/scripts/prepare-development-client.cjs <new output> --build <number> --native-ref <commit>`:
+  snapshots authored native files from the selected committed baseline into a fresh Pipeline directory; replaces Dev
+  bundle identifiers, app group, callback scheme, icon and pinned Metro URL.
+  JavaScript source remains linked to the checkout. This does not build/upload.
+- `packages/mobile-app/scripts/start-development-client.cjs <prepared output>`:
+  starts a separate watching Metro on 57882 with development-only endpoints.
+  Expo CLI 54.0.24 omits the actual bind host despite `--localhost`; this helper
+  supplies loopback to its server in this process only. Revalidate the adapter
+  when upgrading Expo. Verify the real listener, not just the advertised URL.
+
+The private web runner defines `__AGLIT_HOSTED_LOCAL_APP__=true`. This selects
+public account bootstrap for the configured local app hostname, instead of the
+legacy Desktop-injected-device bootstrap. The default remains the existing
+local development behavior; this setting changes routing, not authorization.
+
+The installed launch agents are `ai.aglit.development.{tls-gateway,private-api,
+private-web,metro}`. Their logs and generated native outputs live under the
+owning Pipeline directory. Restart only the relevant owned agent after a helper
+change. Ordinary source changes use Vite HMR or Metro Fast Refresh.
+
+The console renderer's HTML adapter (`serve-private-dev-renderer.cjs`, port
+58885) defaults to the existing Desktop Vite server on 58884. The Worker still
+owns authenticated document injection and API routing; source modules and the
+HMR WebSocket retain their existing private gateway routes. Preserve Vite's
+dependency cache. Prebundle linked CommonJS leaves used by the browser (such as
+`@aglit-ai/runtime-api/provider/codex-voice`) rather than bundling React workspace
+source, which would prevent its hot updates.
+
+Keep `ai.aglit.development.renderer`, the full bundle watcher, disabled during
+source iteration so each edit does not also rebuild the entire renderer.
+Previously opened bundled tabs retain their hashed assets; reload once to enter
+HMR. An unavailable Vite server returns a source-recovery response instead of
+silently presenting stale bundled UI. `AGLIT_PRIVATE_RENDERER_MODE=bundled` is an
+explicit adapter mode for separate bundle acceptance; it requires an available
+bundle and does not start its builder. Native mobile Metro fallback is separate.
+
+## Native scene lifecycle
+
+The iOS 27 SDK requires scene adoption. The isolated Dev preparer declares a
+single window scene and appends the owned development scene adapter to its
+native snapshot, preserving the production Xcode project. Expo SDK 54 requires
+its root preparation before the app-delegate launch subscribers run. The scene
+adapter attaches that prepared window to the UIWindowScene, forwards links and
+lifecycle events through the existing Expo app delegate. The Dev-only generated
+provider removes Expo launcher hooks while retaining DevMenu and normal React
+startup. The bundle phase embeds production-mode JavaScript with private development
+endpoints in the Debug native shell. Expo development devtools require a server
+URL and throw for an embedded file bundle; the private Metro source still uses
+development JavaScript and Fast Refresh. The normal native packager provider is
+also pinned to private HTTPS rather than guessing a LAN address.
+After React loads, the connection adapter checks the private manifest, admits
+only HTTPS Metro assets on `metro.aglit.app`, and uses React Native reload to
+connect live source. It retries while active and records connection state in native logs without an on-screen banner.
+An unreachable private server keeps the bundled UI; private API operations still
+require Tailscale. A manifest alone does not prove a visible Aglit window. Verify native startup on a
+physical phone before uploading, and distinguish its OS from the reporting phone.
+
+## Signing and operation
+
+Aglit (Dev) internal TestFlight builds run directly on Brian; they do not require
+the Pipeline UI or runner registration. Build periodically when native changes
+need phone validation or the installed TestFlight build needs replacement. Keep
+compilation, native libraries, archives and signing on Brian, with generated
+outputs under his `~/.aglit-ai/pipelines` directory. That directory name does not
+require Pipeline orchestration. Agle coordinates and may perform physical-phone
+QA, but must not run builds. Production mobile releases retain their Pipeline
+workflow and gates.
+
+Builds must use the canonical heavy-build admission, native input preparation,
+compiler cache ownership and existing distribution keychain. The native input
+helper pins the device SDK and target C/C++ compilers through `xcrun --sdk
+iphoneos`; `/usr/bin/python3` can otherwise supply a host macOS SDKROOT.
+
+Generated Dev projects may reuse image and launch resources only through
+`scripts/deploy/ios-development-compiled-resources.cjs`. Its admission pins the
+verified Dev4 public resource bytes and requires unchanged generated icon and
+storyboard inputs plus the frozen preparation recipe. Revalidate the receipt
+after applying resources and verify archived resource hashes. Changed inputs
+fail admission and need a newly reviewed producer; do not install Simulator
+components to bypass that failure. Native code, device SDK selection, compiler
+ownership and signing still use the normal build path.
+
+An empty default keychain search list or zero reported signing identities does
+not prove the signing key is missing. Inspect the explicit keychain used by the
+existing release workflow before issuing or revoking certificates, and preserve
+its existing access controls. Identity discovery alone is insufficient: require
+an actual signing operation and signature verification on the owned output.
+
+Export only with
+Dev profiles and `testFlightInternalTestingOnly=true`. Never call production
+release defaults or change the shared production Xcode project for Dev signing.
+App Store Connect has a separate Aglit (Dev) app and internal tester group.
+A successful upload does not establish processing, tester availability or an
+installed phone test; verify each separately. Use physical authorized phones,
+never mobile simulators.
+
+The local API starts with no production identities or devices. Initialize only
+an authorized development owner, then use the normal email challenge/session
+flow. Real email is the default: configured local sender credentials are used
+directly. Otherwise, `private-dev-email.cjs` starts a sender-only remote development
+preview with the existing sender credentials retained in Cloudflare. It binds no
+production routes or data stores. This fallback requires the operator's existing
+authorized Cloudflare development session; do not copy that CLI profile or grant
+other employees production access to enable development. Provision separate
+development sender credentials on those machines instead.
+
+The local API owns this sender child over IPC, rotates its private loopback token
+on startup, and shuts it down on exit. Sender failure restarts the local API rather
+than silently falling back to logged codes. Generated settings are private and
+separate from the original `.dev.vars`; local signing keys, account sessions and
+KV/R2/DO data survive reconnects. No manual temporary sender setup is required.
+Messages really leave the system, including login codes and invitations. Gmail
+and the Cloudflare sender connection require network access; these provider
+boundaries are not offline emulation. Never copy production mail credentials
+into the development environment or replace account verification with a fixed code.
+
+TLS material is private under `~/.aglit-ai/development/private-dev-access`.
+The initial certificate expires January 30, 2027. Renewal is not automated;
+`scripts/dev/issue-private-dev-certificate.cjs` supports the DNS challenge flow.
+TestFlight builds also require periodic replacement before their normal expiry.

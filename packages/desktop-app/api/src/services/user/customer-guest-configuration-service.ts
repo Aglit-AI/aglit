@@ -173,12 +173,12 @@ export class CustomerGuestConfigurationService {
       const configuration = { name: input.employeeName, systemPrompt: input.systemPrompt,
         providerSettings: { chatProvider: input.provider === 'claude' && !catalog ? 'claude' : 'codex', chatModel: selectedModel },
         remoteMcpEnabled: false, remotePublicChatEnabled: false, enableAutopilotByDefault: false };
-      // The code-owned root is an inherited template, not another customer employee.
+      // Copy defaults at creation; the employee owns its saved configuration.
       const naming = { ignoreCodeManagedRootName: true };
       phase = 'agent-write';
       if (existing) await this.agents.updateAgent(agentId, configuration, naming);
-      else await this.agents.createAgent({ ...configuration, id: agentId,
-        baseAgentId: ROOT_AGENT_ID, toolIds: [...root.toolIds] }, naming);
+      else await this.agents.createAgent({ ...root, ...configuration, id: agentId,
+        toolIds: [...root.toolIds] }, naming);
       await live();
       return grant.owner.kind === 'local-os'
         ? { local_installation_id: grant.owner.principal.installationId, agentId, configured: true as const }

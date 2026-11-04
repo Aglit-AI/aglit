@@ -609,7 +609,7 @@ if [[ "$RUNTIME_TARGET" == "host" ]]; then
   # A missing/ambiguous team or stale signing-key roster blocks before uploads,
   # identity writes, or stopping the existing runtime. This never publishes a gateway.
   MANAGED_RUNTIME_CONFIGURATION_BASE64="$(node "$REMOTE_HOST_READINESS_SCRIPT" configuration \
-    "$MANAGED_DEVICE_REGISTRY_PATH" "$ROOT_DIR/packages/pipeline-app/data/generated-enterprise-workspaces.json" "$MANAGED_DEVICE_ID")"
+    "$MANAGED_DEVICE_REGISTRY_PATH" "$ROOT_DIR/packages/pipeline-app/data/team-device-roster.json" "$MANAGED_DEVICE_ID")"
 fi
 MANAGED_WORKSPACE_IDS="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(Array.isArray(data.managedWorkspaceIds) ? data.managedWorkspaceIds.filter(Boolean).join(",") : "");'
@@ -617,15 +617,12 @@ MANAGED_WORKSPACE_IDS="$(
 MANAGED_EMAIL_TASK_TRIGGERS_ENABLED="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.emailTaskTriggersEnabled === true ? "1" : "0");'
 )"
-MANAGED_DEVICE_PRIVATE_KEY_BASE64="$(
-  printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.managedDevicePrivateKeyBase64 || "");'
-)"
 MANAGED_DEVICE_ACCOUNTS_BASE64=""
 managed_account_json="$(node --input-type=module - "$ROOT_DIR" "$MANAGED_DEVICE_ID" <<'NODE'
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 const [root, deviceId] = process.argv.slice(2);
-const { resolveAccountsPath } = await import(pathToFileURL(`${root}/scripts/deploy/managed-device-identity-secrets.mjs`));
+const { resolveAccountsPath } = await import(pathToFileURL(`${root}/scripts/deploy/pipeline-state-paths.mjs`));
 const accountPath = resolveAccountsPath(deviceId);
 let guest = null;
 if (fs.existsSync(accountPath)) {
@@ -865,9 +862,7 @@ if [[ "$RUNTIME_TARGET" == "host" ]]; then
   if [[ -n "$MANAGED_WORKSPACE_IDS" ]]; then
     host_runtime_args+=("-ManagedWorkspaceIds" "$MANAGED_WORKSPACE_IDS")
   fi
-  if [[ -n "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" ]]; then
-    host_runtime_args+=("-ManagedDevicePrivateKeyBase64" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64")
-  fi
+
   if [[ "$UNPACKED_RUNTIME_ONLY" == "1" ]]; then
     host_runtime_args+=("-UnpackedRuntimeOnly")
   fi
@@ -898,7 +893,6 @@ if [[ "$RUNTIME_TARGET" == "host" ]]; then
 fi
 
 AGLIT_INSTALL_GUEST_PASSWORD="$GUEST_PASSWORD" \
-AGLIT_INSTALL_DEVICE_KEY="$MANAGED_DEVICE_PRIVATE_KEY_BASE64" \
 AGLIT_INSTALL_DEVICE_ACCOUNTS="$MANAGED_DEVICE_ACCOUNTS_BASE64" \
 node -e '
 const fs = require("fs");
@@ -916,7 +910,6 @@ const [
   managedDeviceName,
   managedWorkspaceIds,
   emailTaskTriggersEnabled,
-  managedDevicePrivateKeyBase64,
   managedDeviceAccountsBase64,
   codexProxyWrapperPs1Base64,
   codexSignedProxyJsBase64,
@@ -944,7 +937,6 @@ fs.writeFileSync(outputPath, JSON.stringify({
   managedDeviceName,
   managedWorkspaceIds,
   emailTaskTriggersEnabled,
-  managedDevicePrivateKeyBase64: process.env.AGLIT_INSTALL_DEVICE_KEY,
   managedDeviceAccountsBase64: process.env.AGLIT_INSTALL_DEVICE_ACCOUNTS,
   codexProxyWrapperPs1Base64,
   codexSignedProxyJsBase64,
@@ -958,7 +950,7 @@ fs.writeFileSync(outputPath, JSON.stringify({
   installTimeoutSeconds: Number.parseInt(installTimeoutSeconds, 10) || 0,
   guestHealthWaitSeconds: Number.parseInt(guestHealthWaitSeconds, 10) || 0,
 }, null, 2));
-' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_CHROME_EXTENSION_PATH" "$EXPECTED_CHROME_EXTENSION_VERSION" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_WORKSPACE_IDS" "$MANAGED_EMAIL_TASK_TRIGGERS_ENABLED" "" "" "$CODEX_PROXY_WRAPPER_PS1_BASE64" "$CODEX_SIGNED_PROXY_JS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$FULL_APP_BUNDLE" "$FULL_APP_RECEIPT_SHA256" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS" "$ALLOW_DISRUPTIVE_CUTOVER"
+' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_CHROME_EXTENSION_PATH" "$EXPECTED_CHROME_EXTENSION_VERSION" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_WORKSPACE_IDS" "$MANAGED_EMAIL_TASK_TRIGGERS_ENABLED" "" "$CODEX_PROXY_WRAPPER_PS1_BASE64" "$CODEX_SIGNED_PROXY_JS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$FULL_APP_BUNDLE" "$FULL_APP_RECEIPT_SHA256" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS" "$ALLOW_DISRUPTIVE_CUTOVER"
 
 echo "Resetting host staging paths on ${SSH_HOST}"
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then

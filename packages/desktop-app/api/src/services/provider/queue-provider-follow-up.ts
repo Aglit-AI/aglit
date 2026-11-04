@@ -1,6 +1,6 @@
 import * as path from 'path';
 
-import { readFirstSessionTimelineMatches } from '../chat/session-timeline-log';
+import { readFirstSessionTimelineMatches } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { runIdempotentQueuedChatMessage } from '../tool/first-party-providers/system/tools/chat-queue-idempotency';
 import { persistRequestAttachments } from './request-attachments';
 import type { FollowUpDispatcher } from '../chat/follow-up-dispatcher';

@@ -560,7 +560,7 @@ async function startController() {
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
     accounts = mountCustomerControllerAccounts(assertRuntime);
     setup = mountCustomerSetup({ storage, accounts,...(macStoreRuntime?{macStoreRuntime}:{}),
-      ...(getMacDevelopmentSourceCapability()?{sourceDevelopment:{start:async(enrollment,_ssh,_destination,signal)=>{
+      ...(getMacDevelopmentSourceCapability()&&process.env.AGLIT_HOST_DEV_CLI_SETUP!=='1'?{sourceDevelopment:{start:async(enrollment,_ssh,_destination,signal)=>{
         if(!macSourceReceiver)throw Error('The original Desktop source receiver is unavailable');
         await macSourceReceiver.waitForReady(enrollment,signal);
       }}}:{}),
@@ -573,7 +573,7 @@ async function startController() {
         window.show(); window.focus(); return true; } });
     if (!('authority' in setup)) throw new Error('Native Mac customer authority unavailable'); authority = setup.authority;
     const originalSetup = setup;
-    macSourceReceiver=startCustomerDesktopSourceReceiver({signal:macSourceCancellation.signal,
+    if(process.env.AGLIT_HOST_DEV_CLI_SETUP!=='1')macSourceReceiver=startCustomerDesktopSourceReceiver({signal:macSourceCancellation.signal,
       resolveOriginalGuest:()=>originalSetup.originalDevelopmentGuest(),
       startOriginalDevelopmentRuntime:async(staged,guest,signal)=>{
         const transport=await ensureCustomerDesktopDevelopmentRuntime(staged,guest,signal);macSourceTransports.add(transport);
@@ -611,7 +611,6 @@ async function startController() {
       const request = parseCustomerHostComputersRequest(input);
       if(request.action!=='list'&&await downloadObserver.qualification())throw Error('Original public qualification owns the selected computer');
       if (request.action === 'list') return computers!.list();
-      if (request.action === 'create') return computers!.create();
       if (request.action === 'select') return computers!.select(request.computerId);
       if (request.action === 'shutdown') return computers!.shutdown(request.computerId);
       throw Error('Unknown mini computer action');

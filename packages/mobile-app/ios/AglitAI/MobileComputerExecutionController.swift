@@ -67,9 +67,11 @@ final class MobileComputerExecutionController {
   private var executions: [String: Execution] = [:]
   private var observers: [NSObjectProtocol] = []
   private let expired: (String, String) -> Void
+  private let changed: (String, String, Bool) -> Void
 
-  init(expired: @escaping (String, String) -> Void) {
+  init(changed: @escaping (String, String, Bool) -> Void = { _, _, _ in }, expired: @escaping (String, String) -> Void) {
     self.expired = expired
+    self.changed = changed
     observers = [
       NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
         object: nil, queue: .main) { [weak self] _ in
@@ -113,14 +115,14 @@ final class MobileComputerExecutionController {
         if UIApplication.shared.applicationState == .background {
           self.expire(execution, reason: "background_time_expired")
         } else if execution.mode != nil {
-          execution.mode = "foreground"
+          self.setMode(execution, "foreground")
         }
       }
     }
 
     // Provider work can start now. Admission of a stronger OS grant must never
     // add scheduler latency to the first message or claim a grant prematurely.
-    execution.mode = execution.fallback == .invalid ? "foreground" : "limited"
+    setMode(execution, execution.fallback == .invalid ? "foreground" : "limited")
     resolve(execution, result: .success(execution.mode!))
     if #available(iOS 26.0, *) {
       DispatchQueue.main.async { [weak self, weak execution] in
@@ -136,6 +138,14 @@ final class MobileComputerExecutionController {
     }
   }
 
+  func mode(id: String) -> String? { executions[id]?.mode }
+
+  private func setMode(_ execution: Execution, _ mode: String) {
+    guard executions[execution.id] === execution, execution.mode != mode else { return }
+    execution.mode = mode
+    changed(execution.id, mode, true)
+  }
+
   func progress(id: String) {
     guard let execution = executions[id], execution.completedSteps < Int64.max - 1 else { return }
     execution.completedSteps += 1
@@ -148,6 +158,7 @@ final class MobileComputerExecutionController {
 
   func end(id: String, success: Bool) {
     guard let execution = executions.removeValue(forKey: id) else { return }
+    changed(id, "ended", false)
     cleanup(execution, success: success)
     resolve(execution, result: .failure(Failure.cancelled))
   }
@@ -179,6 +190,9 @@ final class MobileComputerExecutionController {
             self.expire(execution, reason: "continued_processing_expired_or_cancelled")
           }
         }
+        // The agent's plan has no known total. Report real completed receipts,
+        // never invented percentages or timer keepalives. The OS may end work
+        // with indeterminate/minimal progress; only its live grant is authority.
         continued.progress.totalUnitCount = -1
         continued.progress.completedUnitCount = execution.completedSteps
         self.admitContinued(execution)
@@ -237,7 +251,7 @@ final class MobileComputerExecutionController {
           execution.submitted, execution.continuedTask != nil else { return }
     execution.admissionDeadline?.cancel()
     execution.admissionDeadline = nil
-    execution.mode = "continued"
+    setMode(execution, "continued")
     endFallback(execution)
   }
 
@@ -251,7 +265,7 @@ final class MobileComputerExecutionController {
     execution.continuedTask?.expirationHandler = nil
     execution.continuedTask?.setTaskCompleted(success: false)
     execution.continuedTask = nil
-    execution.mode = execution.fallback == .invalid ? "foreground" : "limited"
+    setMode(execution, execution.fallback == .invalid ? "foreground" : "limited")
     resolve(execution, result: .success(execution.mode!))
     if execution.mode == "foreground", UIApplication.shared.applicationState == .background {
       expire(execution, reason: "foreground_only")
@@ -270,6 +284,7 @@ final class MobileComputerExecutionController {
 
   private func expire(_ execution: Execution, reason: String) {
     guard executions.removeValue(forKey: execution.id) === execution else { return }
+    changed(execution.id, "ended", false)
     cleanup(execution, success: false)
     expired(execution.id, reason)
     resolve(execution, result: .failure(Failure.cancelled))

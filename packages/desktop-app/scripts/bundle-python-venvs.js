@@ -29,14 +29,14 @@ const VENV_BASE = path.join(ROOT, 'python-venvs');
 const BUNDLE_ROOT = path.join(ROOT, 'resources', 'python-venvs');
 const CACHE_VERSION = '5'; // v5: signed macOS runtime venv archives for notarization
 const MIN_ARCHIVE_BYTES = 1024 * 1024; // Ignore obviously broken bundles (<1MB)
-const REQUIRED_VENVS = new Set();
+const REQUIRED_VENVS = new Set(['litellm']);
 const ALLOW_STALE_VENV_ARCHIVES = process.env.AGLIT_ALLOW_STALE_VENV_ARCHIVES === '1';
 const VENV_ASSET_OVERRIDES = {};
 
 // Venvs to bundle per platform
 // null = all platforms, array = specific platforms only
 const VENV_CONFIGS = {
-  'home-assistant': { platforms: null, description: 'Smart home' },
+  'litellm': { platforms: null, description: 'Local model provider translation' },
 };
 
 function log(msg) {
@@ -590,6 +590,7 @@ async function compressVenvAsync(venvName, platform) {
   };
 
   if (!fs.existsSync(venvPath)) {
+    if (venvName === 'litellm') throw new Error('Build the pinned litellm venv before packaging model inference');
     const existingArchive = tryUseExistingArchive(`source missing (${venvPath})`);
     if (existingArchive) {
       if (REQUIRED_VENVS.has(venvName) && !ALLOW_STALE_VENV_ARCHIVES) {
@@ -609,6 +610,9 @@ async function compressVenvAsync(venvName, platform) {
   }
   const layoutCheck = validateVenvLayout(venvPath, platform);
   if (!layoutCheck.ok) {
+    if (venvName === 'litellm') {
+      throw new Error(`Required venv "litellm" has invalid layout: ${layoutCheck.reason}`);
+    }
     const existingArchive = tryUseExistingArchive(`layout invalid (${layoutCheck.reason})`);
     if (existingArchive) {
       return existingArchive;
@@ -618,6 +622,12 @@ async function compressVenvAsync(venvName, platform) {
       throw new Error(`Required venv "${venvName}" has invalid layout: ${layoutCheck.reason}`);
     }
     return null;
+  }
+  if (venvName === 'litellm') {
+    const python = getVenvPythonCandidates(venvPath, platform).find(candidate => fs.existsSync(candidate));
+    const result = spawnSync(python, ['-I', '-c', "import importlib.metadata as m; assert m.version('litellm') == '1.106.6'; assert m.version('mcp') == '2.3.0'"],
+      { timeout: 10000, stdio: 'ignore', windowsHide: true });
+    if (result.status !== 0) throw new Error('The model inference venv does not match the pinned SDK dependencies');
   }
   // On signed macOS builds these archives live inside the notarized app bundle, and Apple scans
   // native binaries even when they are nested inside the tar.gz payload. Sign them before

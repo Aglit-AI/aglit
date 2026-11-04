@@ -51,7 +51,7 @@ function renderPipelinePage(c:Context){
   // Legacy page URLs redirect in the consolidated boundary. Never serve a
   // second Pipeline shell on the console, a vanity host or a local API origin.
   if(new URL(c.req.url).hostname!=='pipelines.aglit.ai')return c.json({error:'Not found'},404);
-  const nonce=crypto.randomUUID();c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
+  const nonce=crypto.randomUUID();c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}' 'wasm-unsafe-eval'; style-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
   return c.html(pipelineShell(nonce));
 }
 // The parent has already enforced the same human/operator authentication.

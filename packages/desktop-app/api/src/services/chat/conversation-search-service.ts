@@ -1,13 +1,13 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
   resolveBetterSqlitePath,
   resolveBetterSqliteNativePath,
 } from '../core/sqlite-storage-backend';
-import { subscribeToSessionTimelineChanges } from './session-timeline-log';
+import { subscribeToSessionTimelineChanges } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import type { SearchResult } from './conversation-search-index';
 
 export type { SearchResult } from './conversation-search-index';
@@ -156,7 +156,15 @@ export class ConversationSearchService {
       this.searches.set(key, pending);
       request = pending;
     }
-    return structuredClone(await request);
+    const results = structuredClone(await request);
+    const profiles = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<{ name: string } | null> }>('AgentManagementService');
+    const names = new Map<string, string>();
+    for (const agentId of new Set(results.map(result => result.agentId))) {
+      const profile = await profiles.getAgent(agentId, { skipProviderHydration: true });
+      if (!profile?.name?.trim()) throw new Error('Employee profile name unavailable');
+      names.set(agentId, profile.name.trim());
+    }
+    return results.map(result => ({ ...result, agentName: names.get(result.agentId)! }));
   }
 
   async indexAllConversations(): Promise<IndexStats> {

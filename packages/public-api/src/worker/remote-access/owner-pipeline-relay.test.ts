@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createHash, generateKeyPairSync } from 'node:crypto';
+import { authenticateEmployeeRequest } from './employee-task-delegation-auth';
+import { enrolledComputerIdentity } from '../computer-identity';
+import { createManagedDeviceRequestHeaders, sealManagedDeviceEnvelope } from '../../../../crypto/src/managed-device-request';
+
+const sourceId = '11111111-1111-4111-8111-111111111111';
+const targetId = '22222222-2222-4222-8222-222222222222';
+const keys = () => {
+  const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  return { privateKey: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    publicKey: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+    fingerprint: createHash('sha256').update(pair.publicKey.export({ type: 'spki', format: 'der' })).digest('hex') };
+};
+const source = keys(), target = keys();
+function fixture() {
+  const records = new Map<string, any>([
+    [sourceId, { deviceId: sourceId, enabled: true, ownerUserId: 'fixture-owner', publicKey: source.publicKey, publicKeyFingerprint: source.fingerprint }],
+    [targetId, { deviceId: targetId, enabled: true, ownerUserId: 'fixture-owner', publicKey: target.publicKey, publicKeyFingerprint: target.fingerprint }],
+  ]);
+  const consumed = new Set<string>();
+  const env: any = { SCOPED_REMOTE_DEVICES: { get: async (key: string) => records.get(decodeURIComponent(key.slice('workspace-device:global:device:'.length))) },
+    AGLIT_ARTIFACTS: { put: async (key: string, _value: string, options: any) => {
+      assert.deepEqual(options, { onlyIf: { etagDoesNotMatch: '*' } });
+      if (consumed.has(key)) return null;
+      consumed.add(key); return { etag: 'fixture' };
+    } } };
+  function request(path = '/remote-access/api/pipelines/native/admissions', agentId = `pipeline-device:${targetId}`) {
+    const sealed = sealManagedDeviceEnvelope({ untrustedRole: 'administrator', command: 'opaque fixture only' }, target.publicKey,
+      { sourceDeviceId: sourceId, targetDeviceId: targetId, agentId, method: 'POST', path });
+    const rawBody = JSON.stringify(sealed.envelope);
+    const headers = createManagedDeviceRequestHeaders({ method: 'POST', signedPath: path, deviceId: sourceId,
+      privateKey: source.privateKey, bodySha256: createHash('sha256').update(rawBody).digest('hex') });
+    return new Request('https://console.aglit.ai' + path, { method: 'POST', body: rawBody, headers });
+  }
+  return { records, consumed, env, request };
+}
+
+test('same-owner enabled endpoints relay only a signed opaque Pipeline envelope', async () => {
+  const f = fixture(), request = f.request();
+  const result = await authenticateEmployeeRequest(request, f.env);
+  assert.ok(result && !(result instanceof Response));
+  assert.equal(result.kind, 'pipeline'); assert.equal(result.targetDeviceId, targetId);
+  assert.equal(result.rawBody, await request.clone().text());
+  assert.equal(result.rawBody.includes('administrator'), false);
+  assert.equal(f.consumed.size, 1);
+  const replay = await authenticateEmployeeRequest(f.request(), f.env);
+  assert.ok(replay && !(replay instanceof Response));
+  const duplicate = await authenticateEmployeeRequest(request.clone(), f.env);
+  assert.equal((duplicate as Response).status, 409);
+});
+
+test('owner metadata without enabled enrollment or the same owner never authorizes relay', async () => {
+  for (const mutation of [
+    (f: ReturnType<typeof fixture>) => f.records.delete(sourceId),
+    (f: ReturnType<typeof fixture>) => f.records.delete(targetId),
+    (f: ReturnType<typeof fixture>) => { f.records.get(sourceId).enabled = false; },
+    (f: ReturnType<typeof fixture>) => { delete f.records.get(targetId).enabled; },
+    (f: ReturnType<typeof fixture>) => { f.records.get(targetId).ownerUserId = 'other-owner'; },
+    (f: ReturnType<typeof fixture>) => { f.records.get(sourceId).ownerUserId = { role: 'owner' }; },
+  ]) {
+    const f = fixture(); mutation(f);
+    assert.equal((await authenticateEmployeeRequest(f.request(), f.env) as Response).status, 403);
+    assert.equal(f.consumed.size, 0);
+  }
+});
+
+test('signature, body, source-key and routing tampering fail before nonce reservation', async () => {
+  for (const tamper of ['signature', 'body', 'path', 'query', 'rotated-key']) {
+    const f = fixture(), original = f.request(), headers = new Headers(original.headers);
+    let body = await original.text(), url = original.url;
+    if (tamper === 'signature') headers.set('x-aglit-request-signature', 'invalid');
+    if (tamper === 'body') body += ' ';
+    if (tamper === 'path') url = url.replace('admissions', 'receipts');
+    if (tamper === 'query') url += '?role=owner';
+    if (tamper === 'rotated-key') f.records.get(sourceId).publicKey = target.publicKey;
+    const result = await authenticateEmployeeRequest(new Request(url, { method: 'POST', body, headers }), f.env);
+    assert.ok(result instanceof Response && result.status >= 400, tamper);
+    assert.equal(f.consumed.size, 0);
+  }
+});
+
+test('personal enrollment does not extend task/file routes or arbitrary agent sentinels', async () => {
+  for (const [path, agent] of [
+    ['/remote-access/api/agents/root-agent/tools/execute', 'root-agent'],
+    ['/remote-access/api/pipelines/native/admissions', 'pipeline-device:other-device'],
+  ]) {
+    const f = fixture();
+    const result = await authenticateEmployeeRequest(f.request(path, agent), f.env);
+    assert.ok(result instanceof Response && result.status >= 400);
+    assert.equal(f.consumed.size, 0);
+  }
+});
+
+test('missing replay protection and unavailable enrollment fail closed', async () => {
+  const f = fixture(); delete f.env.AGLIT_ARTIFACTS;
+  assert.equal((await authenticateEmployeeRequest(f.request(), f.env) as Response).status, 503);
+  f.env.SCOPED_REMOTE_DEVICES.get = async () => { throw Error('fixture unavailable'); };
+  assert.equal((await authenticateEmployeeRequest(f.request(), f.env) as Response).status, 503);
+});
+
+test('owner catalog enrollment is explicit and bounded while legacy lookup semantics stay unchanged', async () => {
+  const f = fixture(); delete f.records.get(targetId).enabled;
+  assert.ok(await enrolledComputerIdentity(f.env, targetId));
+  assert.equal(await enrolledComputerIdentity(f.env, targetId, { requireEnabled: true }), undefined);
+  f.records.get(targetId).enabled = true;
+  assert.equal((await enrolledComputerIdentity(f.env, targetId, { requireEnabled: true }))?.publicKey, target.publicKey.trim());
+  f.records.get(targetId).publicKeyFingerprint = '0'.repeat(64);
+  assert.equal(await enrolledComputerIdentity(f.env, targetId, { requireEnabled: true }), undefined);
+  f.records.get(targetId).publicKeyFingerprint = target.fingerprint;
+  f.records.get(targetId).publicKey = '-----BEGIN PRIVATE KEY-----invalid';
+  assert.equal(await enrolledComputerIdentity(f.env, targetId, { requireEnabled: true }), undefined);
+});
+
+test('CLI acceptance readback requires signed same-owner enabled endpoints and rejects replay', async () => {
+  const route = '/remote-access/api/pipelines/native/cli-acceptance';
+  const f = fixture(), request = f.request(route);
+  const accepted = await authenticateEmployeeRequest(request, f.env);
+  assert.ok(accepted && !(accepted instanceof Response));
+  assert.equal(accepted.kind, 'pipeline');
+  assert.equal(accepted.targetDeviceId, targetId);
+  assert.equal((await authenticateEmployeeRequest(request.clone(), f.env) as Response).status, 409);
+  for (const mutation of [
+    (g: ReturnType<typeof fixture>) => { g.records.get(sourceId).enabled = false; },
+    (g: ReturnType<typeof fixture>) => { g.records.get(targetId).ownerUserId = 'other-owner'; },
+    (g: ReturnType<typeof fixture>) => { g.records.get(sourceId).publicKey = target.publicKey; },
+  ]) {
+    const g = fixture(); mutation(g);
+    assert.equal((await authenticateEmployeeRequest(g.request(route), g.env) as Response).status, 403);
+    assert.equal(g.consumed.size, 0);
+  }
+  const wrongTarget = fixture();
+  const rejected = await authenticateEmployeeRequest(wrongTarget.request(route, `pipeline-device:${sourceId}`), wrongTarget.env);
+  assert.ok(rejected instanceof Response && rejected.status >= 400);
+  assert.equal(wrongTarget.consumed.size, 0);
+});

@@ -9,6 +9,8 @@ p1_task:
     - get_notification_preferences
     - get
     - get_active_count
+    - get_run
+    - list_runs
     - list
   inputSchema:
     $defs:

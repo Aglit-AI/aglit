@@ -22,7 +22,7 @@ function createReadOnlyClient(config){
  return async route=>{
   const url=new URL(route,base+'/');
   need(url.origin==='https://api.appstoreconnect.apple.com'&&!url.username&&!url.password&&!url.hash&&
-    (url.pathname==='/v1/apps/'+appId+'/appStoreVersions'||/^\/v1\/appStoreVersions\/[A-Za-z0-9-]{1,100}\/build$/.test(url.pathname))&&Date.now()<deadline);
+    (url.pathname==='/v1/apps/'+appId+'/appStoreVersions'||/^\/v1\/appStoreVersions\/[A-Za-z0-9-]{1,100}\/build$/.test(url.pathname)||/^\/v1\/builds\/[A-Za-z0-9-]{1,100}\/preReleaseVersion$/.test(url.pathname))&&Date.now()<deadline);
   const response=await fetch(url,{method:'GET',headers:{Authorization:'Bearer '+token,'Cache-Control':'no-store'},redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(Math.min(12000,deadline-Date.now()))});
   need(response.ok&&response.body);const reader=response.body.getReader(),chunks=[];let size=0;
   try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;need(size<=1048576);chunks.push(Buffer.from(part.value));}}finally{await reader.cancel().catch(()=>{});}
@@ -59,9 +59,15 @@ async function readReleaseWindow(request,selected,editableVersionId){
  }
  if(target&&(editableVersionId===undefined||target.id===editableVersionId)&&editable.has(target.state)&&active.every(value=>value.id===target.id)&&(!baseline||compare(selected.version,baseline.version)>0)){
   const build=(await request(base+'/appStoreVersions/'+target.id+'/build')).data;
-  // A canceled older build can remain attached while its editable slot advances.
-  // Admit a strictly newer native build so an interrupted replacement can resume.
-  need(build===null||build?.type==='builds'&&id(build.id)&&/^[1-9][0-9]*$/.test(build.attributes?.version||'')&&BigInt(build.attributes.version)<=BigInt(selected.build));
+  // Renaming the editable release slot does not change its attached build's
+  // original marketing-version train. Build numbers are ordered within a train.
+  need(build===null||build?.type==='builds'&&id(build.id)&&/^[1-9][0-9]*$/.test(build.attributes?.version||''));
+  if(build){
+   const train=(await request(base+'/builds/'+build.id+'/preReleaseVersion')).data;
+   need(train?.type==='preReleaseVersions'&&id(train.id));
+   const order=compare(train.attributes?.version,selected.version);
+   need(order<0||order===0&&BigInt(build.attributes.version)<=BigInt(selected.build));
+  }
   return {eligible:true,selected:false,editableVersionId:target.id,buildId:build?.id??null,baseline};
  }
  if(active.length)return {eligible:false,reason:'existing-app-store-version',baseline,pending:active};

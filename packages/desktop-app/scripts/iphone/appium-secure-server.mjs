@@ -51,16 +51,13 @@ const server = await createAppiumMcpServer({
               if (typeof driver.setValue !== 'function') throw new Error('Phone element input unavailable');
               await driver.setValue(input.data.secretText, input.data.elementId);
             } else {
-              if (typeof driver.performActions !== 'function') throw new Error('Phone focused input unavailable');
-              // W3C keys are Unicode codepoints, including non-BMP characters.
-              await driver.performActions([{
-                type: 'key', id: 'keyboard',
-                actions: Array.from(input.data.secretText).flatMap(value => [
-                  { type: 'keyDown', value }, { type: 'keyUp', value },
-                ]),
-              }]);
+              if (typeof driver.keys !== 'function') throw new Error('Phone focused input unavailable');
+              // Use the driver's Unicode-aware native focused-input command
+              // instead of synthesizing per-codepoint W3C key actions. iOS may
+              // still drain input asynchronously; inspect before changing focus.
+              await driver.keys(input.data.secretText);
             }
-            return { content: [{ type: 'text', text: 'Focused phone input completed' }] };
+            return { content: [{ type: 'text', text: 'Focused phone input submitted; inspect the field before changing focus' }] };
           } catch {
             // Driver errors can echo request values. Never return their message,
             // stack, or cause across MCP or the HTTP bridge.

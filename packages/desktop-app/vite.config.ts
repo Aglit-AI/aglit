@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import { devChatDocumentRequest } from './src/utils/devChatDocumentRequest';
+import { devChatDocumentRequest } from '../runtime-ui/src/utils/devChatDocumentRequest';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import react from '@vitejs/plugin-react-swc';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -535,9 +536,6 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       hmr: {
         overlay: true,
         path: LOCAL_DESKTOP_VITE_HMR_PATH,
-        ...(sourceHostUi
-          ? { protocol: 'ws' as const, host: '127.0.0.1', clientPort: desktopPort }
-          : {}),
       },
       watch: {
         // Native file watching (FSEvents/inotify) is fast on macOS/Linux but unreliable on Windows
@@ -704,10 +702,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           : {
               main: path.resolve(__dirname, 'index.html'),
               'preview-capture': path.resolve(__dirname, 'preview-capture.html'),
-              'session-overlay': path.resolve(__dirname, 'session-overlay.html'),
-              'dialog-overlay': path.resolve(__dirname, 'dialog-overlay.html'),
               'screen-overlay': path.resolve(__dirname, 'screen-overlay.html'),
-              'stream-dock': path.resolve(__dirname, 'stream-dock.html'),
             },
         output: {
           // Obfuscate output file names
@@ -737,6 +732,8 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         // Workspace uses hoisted node_modules; pin these to root to avoid false missing-path errors.
         'highlight.js': highlightJsPath,
         // Workspace packages - resolve to source for HMR
+        '@aglit-ai/runtime-api/provider/teams': path.resolve(__dirname, '../runtime-api/provider/teams.cjs'),
+        '@aglit-ai/runtime-api/provider/codex-voice': path.resolve(__dirname, '../runtime-api/provider/codex-voice.cjs'),
         '@aglit-ai/crypto': path.resolve(__dirname, '../crypto/src'),
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
         '@aglit-ai/public-api-client/browser-remote-session-client': path.resolve(
@@ -756,6 +753,8 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           '../public-api-client/src/browser-device-identity.ts'
         ),
         '@aglit-ai/public-api-client': path.resolve(__dirname, '../public-api-client/src/index.ts'),
+        '@aglit-ai/host-setup-shared/desktop-oauth-callback': path.resolve(__dirname, '../host-setup-shared/src/contracts/desktop-oauth-callback.cjs'),
+        '@aglit-ai/host-setup-shared/customer-host-store': path.resolve(__dirname, '../host-setup-shared/src/contracts/customer-host-store.cjs'),
         // Types package: resolve subpaths before the main entry.
         '@aglit-ai/types/device-metadata-refresh': path.resolve(
           __dirname,
@@ -765,17 +764,17 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),
         // Local aliases
         '@/shared': path.resolve(__dirname, 'shared'),
-        '@/components': path.resolve(__dirname, 'src/components'),
-        '@/hooks': path.resolve(__dirname, 'src/hooks'),
-        '@/pages': path.resolve(__dirname, 'src/pages'),
-        '@/services': path.resolve(__dirname, 'src/services'),
-        '@/stores': path.resolve(__dirname, 'src/stores'),
-        '@/types': path.resolve(__dirname, 'src/types'),
-        '@': path.resolve(__dirname, 'src'),
+        '@/components': path.resolve(__dirname, '../runtime-ui/src/components'),
+        '@/hooks': path.resolve(__dirname, '../runtime-ui/src/hooks'),
+        '@/pages': path.resolve(__dirname, '../runtime-ui/src/pages'),
+        '@/services': path.resolve(__dirname, '../runtime-ui/src/services'),
+        '@/stores': path.resolve(__dirname, '../runtime-ui/src/stores'),
+        '@/types': path.resolve(__dirname, '../runtime-ui/src/types'),
+        '@': path.resolve(__dirname, '../runtime-ui/src'),
       },
     },
     optimizeDeps: {
-      include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query'],
+      include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query', '@aglit-ai/host-setup-shared/desktop-oauth-callback', '@aglit-ai/host-setup-shared/customer-host-store', '@aglit-ai/runtime-api/provider/codex-voice', '@aglit-ai/runtime-api/provider/employee-profiles', '@aglit-ai/runtime-api/provider/teams', 'highlight.js/lib/common', 'electron-log/renderer', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-unicode11'],
       // Exclude workspace packages from pre-bundling to enable HMR
       exclude: [
         'electron',
@@ -795,6 +794,9 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
             // invalidates dependency URLs cached before app.localhost stopped forwarding Vite's
             // immutable headers, so existing local Chrome profiles recover without manual cleanup.
             __AGLIT_VITE_DEP_CACHE_SCHEMA__: JSON.stringify('app-localhost-no-immutable-v1'),
+            // Workspace CommonJS source changes must also change immutable dependency URLs.
+            __AGLIT_TEAM_ENROLLMENT_SOURCE_SHA256__: JSON.stringify(createHash('sha256')
+              .update(fs.readFileSync(path.resolve(__dirname, '../runtime-api/provider/teams.cjs'))).digest('hex')),
           },
         },
       },

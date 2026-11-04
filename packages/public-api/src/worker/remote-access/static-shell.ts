@@ -1,8 +1,7 @@
 import { namespaceDesktopViteResponse } from '../../../infra/scripts/local-vite-response-namespace';
 import { infoLog } from '../../core/info-logging';
 import type { RemoteChatEnv } from './contracts';
-import { buildDeterministicDeviceApiOrigin, resolveDeviceTunnelOrigin } from './device-registry';
-import managedDeviceRegistry from '../../../../pipeline-app/data/managed-device-registry.json';
+import { buildDeterministicDeviceApiOrigin } from './device-registry';
 import {
   applySecurityHeaders,
   getAppBaseUrl,
@@ -134,7 +133,6 @@ const transformViteTemplate = async (
   useAbsoluteUrls: boolean
 ): Promise<string> => {
   const viteOrigin = withoutTrailingSlash(viteServerUrl);
-  const cacheBust = Date.now().toString();
   const rewriter = new HTMLRewriter();
 
   for (const attribute of ['src', 'href'] as const) {
@@ -153,9 +151,6 @@ const transformViteTemplate = async (
           path = `${parsed.pathname}${parsed.search}${parsed.hash}`;
         } catch {
           return;
-        }
-        if (path.startsWith('/src/main.tsx')) {
-          path = `/src/main.tsx?aglitRemoteDevBust=${cacheBust}`;
         }
         element.setAttribute(attribute, useAbsoluteUrls ? `${viteOrigin}${path}` : path);
       },
@@ -512,12 +507,6 @@ type DeviceTunnelRegistration = {
   mcpServerInfo?: { tunnelUrl?: string };
 };
 
-const managedDeviceIds = new Set(
-  managedDeviceRegistry
-    .map(device => device.deviceId?.trim().toLowerCase())
-    .filter((deviceId): deviceId is string => Boolean(deviceId))
-);
-
 /** Routing only. Authentication and device authorization remain caller-owned. */
 export const resolveRegisteredDeviceTunnelOrigin = async (
   deviceId: string | null | undefined,
@@ -525,11 +514,9 @@ export const resolveRegisteredDeviceTunnelOrigin = async (
 ): Promise<string | null> => {
   const normalizedDeviceId = deviceId?.trim().toLowerCase();
   if (!normalizedDeviceId) return null;
-  // Production managed devices use stable named tunnels. The subdomain proxy
-  // already forwards these aliases without registration. A missing registration
-  // must not cost a KV read on every authenticated API/employee request.
-  // Development retains registered origins, including isolated localhost squads.
-  if (env.ENVIRONMENT === 'production' && managedDeviceIds.has(normalizedDeviceId)) {
+  // Every enrolled computer uses its stable named tunnel. Authorization is checked
+  // before routing; development can use its explicitly registered local origin.
+  if (env.ENVIRONMENT === 'production') {
     return buildDeterministicDeviceApiOrigin(normalizedDeviceId, env);
   }
   if (!env.SUBDOMAIN_REGISTRY) return null;
@@ -563,16 +550,6 @@ export const getLocalDevRemoteAccessOriginForDevice = (
     isLocalDevRemoteSurfaceRequest(request, env)
     ? getLocalDevRemoteAccessOrigin(env)
     : null;
-};
-
-export const resolveAuthProxyTunnelOrigin = (
-  device: { deviceId: string },
-  env: RemoteChatEnv,
-  request: Request
-): string | null => {
-  const localOrigin = getLocalDevRemoteAccessOriginForDevice(device.deviceId, env, request);
-  if (localOrigin) return localOrigin;
-  return resolveDeviceTunnelOrigin(device, env).origin;
 };
 
 export const getLocalDevMainApiOrigin = (env: RemoteChatEnv): string => {

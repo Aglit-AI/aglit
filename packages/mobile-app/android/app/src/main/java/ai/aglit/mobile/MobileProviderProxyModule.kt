@@ -3,7 +3,6 @@ package ai.aglit.mobile
 import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.annotation.Keep
 import com.facebook.react.bridge.*
 import com.facebook.react.common.LifecycleState
@@ -21,6 +20,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Credentials and the loopback bearer stay native; JS receives only the account's model catalog. */
 @Keep class MobileProviderProxyModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+  private val signInBrowser = MobileSignInBrowser()
   private data class Lease(val namespace: String, val provider: String, val nonce: String, val handle: String, val owner: String, val port: Int)
   companion object {
     private val worker = Executors.newSingleThreadExecutor()
@@ -34,14 +34,15 @@ import java.util.concurrent.atomic.AtomicLong
     private fun selected(owner: String): Lease = synchronized(ownership) { lease?.takeIf { it.owner == owner && it.port > 0 } ?: error("Provider unavailable") }
     private fun objects(array: JSONArray): List<JSONObject> { require(array.length() <= 512); return (0 until array.length()).map { array.getJSONObject(it) } }
     private fun validModel(id: String) = id.matches(Regex("[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}"))
-    private fun json(current: Lease, route: String, body: JSONObject? = null, management: Boolean = true, callback: Boolean = false): JSONObject {
+    private fun json(current: Lease, route: String, body: JSONObject? = null, management: Boolean = true, callback: Boolean = false, method: String? = null): JSONObject {
       live(current)
       val connection = URL("http://127.0.0.1:${current.port}${if (management) "/v0/management" else ""}$route").openConnection() as HttpURLConnection
       try {
         connection.connectTimeout = 15000; connection.readTimeout = 20000; connection.instanceFollowRedirects = false
         connection.setRequestProperty("Authorization", "Bearer ${current.nonce}")
+        if (method != null) connection.requestMethod = method
         if (body != null) {
-          connection.requestMethod = "POST"; connection.doOutput = true; connection.setRequestProperty("Content-Type", "application/json")
+          if (method == null) connection.requestMethod = "POST"; connection.doOutput = true; connection.setRequestProperty("Content-Type", "application/json")
           connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         }
         check(connection.responseCode in 200 until if (callback) 400 else 300)
@@ -54,10 +55,30 @@ import java.util.concurrent.atomic.AtomicLong
         return if (callback) JSONObject() else JSONObject(String(bytes, Charsets.UTF_8))
       } finally { connection.disconnect() }
     }
+    private fun accountFiles(current: Lease): List<JSONObject> {
+      val array = json(current, "/auth-files").getJSONArray("files"); require(array.length() <= 16)
+      val files = objects(array); val names = mutableSetOf<String>()
+      for (file in files) {
+        val name = file.getString("name")
+        require(file.getString("provider") == channels[current.provider] && name.length in 6..255 && name.endsWith(".json") && name.all { it.code >= 32 && it != '/' && it != '\\' } && names.add(name) && file.opt("disabled") is Boolean)
+      }
+      return files
+    }
+    // https://help.router-for.me/management/api#auth-file-extensions
+    private fun selectSignedInAccount(current: Lease, previous: Set<String>) {
+      val active = accountFiles(current).filter { it.opt("disabled") == false }
+      val fresh = active.filter { it.getString("name") !in previous }
+      val selected = fresh.singleOrNull() ?: active.singleOrNull() ?: error("Fresh provider account unavailable")
+      require(selected.opt("unavailable") == false && selected.optString("status") == "active")
+      for (file in active.filter { it.getString("name") != selected.getString("name") }) {
+        json(current, "/auth-files/status", JSONObject().put("name", file.getString("name")).put("disabled", true), method = "PATCH")
+      }
+      check(catalog(current).isNotEmpty())
+    }
     private fun catalog(current: Lease): List<Pair<String, String>> {
-      val files = json(current, "/auth-files").getJSONArray("files"); require(files.length() <= 1)
-      if (files.length() == 0) return emptyList()
-      val account = files.getJSONObject(0); val name = account.getString("name")
+      val files = accountFiles(current).filter { it.opt("disabled") == false }; require(files.size <= 1)
+      if (files.isEmpty()) return emptyList()
+      val account = files.single(); val name = account.getString("name")
       require(account.getString("provider") == channels[current.provider] && name.length in 6..255 && name.endsWith(".json") && name.all { it.code >= 32 && it != '/' && it != '\\' })
       if (account.opt("disabled") != false || account.opt("unavailable") != false || account.optString("status") != "active") return emptyList()
       val records = objects(json(current, "/auth-files/models?name=${Uri.encode(name)}").getJSONArray("models"))
@@ -134,16 +155,21 @@ import java.util.concurrent.atomic.AtomicLong
           check(JSONObject(nativeProxyStop(old.handle)).optBoolean("ok"))
           synchronized(ownership) { lease = null }
         }
-        val root = File(context.noBackupFilesDir, "OnDeviceProviderProxy/$namespace/$provider"); check(root.mkdirs() || root.isDirectory); android.system.Os.chmod(root.absolutePath, 448)
+        val root = File(context.noBackupFilesDir.canonicalFile, "OnDeviceProviderProxy/$namespace/$provider"); check(root.mkdirs() || root.isDirectory); android.system.Os.chmod(root.absolutePath, 448)
         val bytes = ByteArray(32); SecureRandom().nextBytes(bytes); val nonce = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
-        val result = JSONObject(nativeProxyStart(root.absolutePath, provider, nonce)); val handle = result.getString("handle")
+        val result = JSONObject(nativeProxyStart(root.absolutePath, provider, nonce))
+        if (!result.optBoolean("ok")) {
+          val code = result.optString("error").takeIf { it.matches(Regex("[a-z-]{1,80}")) } ?: "unknown"
+          android.util.Log.w("MobileProviderProxy", "Native provider start refused: $code")
+        }
+        val handle = result.getString("handle")
         require(handle.matches(Regex("[a-f0-9]{64}")))
         val port = if (result.optBoolean("ok")) result.optInt("port") else 0
         synchronized(ownership) { lease = Lease(namespace, provider, nonce, handle, owner, port) }
         if (invalidated || authGeneration.get() != epoch) { stopOwned(); error("Provider account changed") }
         if (port !in 1..65535) { stopOwned(); error("Provider did not start") }
         nativeProxyHeader(nonce); promise.resolve(null)
-      } catch (_: Exception) { promise.reject("PROXY_START", "OAuth provider could not start or finish stopping. Try again.") }
+      } catch (error: Exception) { android.util.Log.w("MobileProviderProxy", "Native provider start failed: ${error.javaClass.simpleName}"); promise.reject("PROXY_START", "OAuth provider could not start or finish stopping. Try again.") }
     }
   }
   @ReactMethod fun models(promise: Promise) {
@@ -152,10 +178,41 @@ import java.util.concurrent.atomic.AtomicLong
       catch (_: Exception) { promise.reject("PROXY_MODELS", "The connected account model catalog is unavailable") }
     }
   }
+  private fun accountId(file: JSONObject) = java.security.MessageDigest.getInstance("SHA-256")
+    .digest(file.getString("name").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+  @ReactMethod fun accounts(promise: Promise) {
+    authWorker.execute {
+      try { promise.resolve(Arguments.createArray().apply {
+        accountFiles(selected(owner)).forEach { file ->
+          val id = accountId(file)
+          val label = file.optString("email").ifBlank { file.optString("label") }.takeIf { it.length in 1..256 } ?: "Account ${id.take(8)}"
+          pushMap(Arguments.createMap().apply { putString("id", id); putString("label", label); putBoolean("selected", file.getBoolean("disabled").not()) })
+        }
+      }) } catch (_: Exception) { promise.reject("PROXY_ACCOUNTS", "Stored provider accounts are unavailable") }
+    }
+  }
+  @ReactMethod fun selectAccount(id: String, promise: Promise) {
+    authWorker.execute {
+      try {
+        require(id.matches(Regex("[a-f0-9]{64}")))
+        val current = selected(owner); val files = accountFiles(current)
+        val chosen = files.single { accountId(it) == id }
+        try {
+          for (file in files.filter { accountId(it) != id }) json(current, "/auth-files/status", JSONObject().put("name", file.getString("name")).put("disabled", true), method = "PATCH")
+          json(current, "/auth-files/status", JSONObject().put("name", chosen.getString("name")).put("disabled", false), method = "PATCH")
+          check(catalog(current).isNotEmpty()); promise.resolve(null)
+        } catch (error: Exception) {
+          for (file in files) try { json(current, "/auth-files/status", JSONObject().put("name", file.getString("name")).put("disabled", file.getBoolean("disabled")), method = "PATCH") } catch (_: Exception) { /* Keep the native account files for recovery. */ }
+          throw error
+        }
+      } catch (_: Exception) { promise.reject("PROXY_ACCOUNT", "The selected account is unavailable; reconnect it before use") }
+    }
+  }
   private fun closeBrowser(returnToApp: Boolean = true) {
     callback?.close(); callback = null
     pendingCodeDecision?.complete(false); pendingCodeDecision = null
     UiThreadUtil.runOnUiThread {
+      signInBrowser.close()
       prompt?.dismiss(); prompt = null
       if (browser) { browser = false; if (returnToApp) context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
     }
@@ -184,14 +241,17 @@ import java.util.concurrent.atomic.AtomicLong
       }
     }.apply { name = "aglit-provider-callback"; isDaemon = true; start() }
   }
-  @ReactMethod fun authorize(promise: Promise) {
+  @ReactMethod fun authorize(promise: Promise) = beginAuthorization(false, promise)
+  @ReactMethod fun reauthorize(promise: Promise) = beginAuthorization(true, promise)
+  private fun beginAuthorization(forceLogin: Boolean, promise: Promise) {
     if (invalidated || authorizing || context.currentActivity == null || context.lifecycleState != LifecycleState.RESUMED) { promise.reject("PROXY_BUSY", "Sign-in requires the foreground app and no other login"); return }
     authorizing = true; val epoch = authGeneration.incrementAndGet()
     authWorker.execute {
       var owned: String? = null
       try {
         val current = selected(owner); owned = current.handle
-        if (catalog(current).isNotEmpty()) { promise.resolve(null); return@execute }
+        if (!forceLogin && catalog(current).isNotEmpty()) { promise.resolve(null); return@execute }
+        val previous = accountFiles(current).filter { it.opt("disabled") == false }.map { it.getString("name") }.toSet()
         val result = json(current, "/${routes[current.provider]}?is_webui=${current.provider != "claude"}")
         val state = result.getString("state"); val uri = Uri.parse(result.getString("url"))
         require(state.isNotEmpty() && state.length <= 256 && uri.scheme == "https" && hosts[current.provider]!!.contains(uri.host) && uri.userInfo == null && uri.port == -1)
@@ -212,7 +272,10 @@ import java.util.concurrent.atomic.AtomicLong
           if (pendingCodeDecision === decision) pendingCodeDecision = null
         }
         UiThreadUtil.runOnUiThread {
-          if (authGeneration.get() == epoch) context.currentActivity?.let { activity -> browser = true; CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(activity, uri) }
+          if (authGeneration.get() == epoch) context.currentActivity?.let { activity ->
+            browser = true
+            signInBrowser.launch(activity, uri, {}, { authGeneration.incrementAndGet(); closeBrowser() })
+          }
         }
         var success = false
         repeat(300) {
@@ -221,7 +284,7 @@ import java.util.concurrent.atomic.AtomicLong
             if (status == "ok") success = true else check(status == "wait")
           }
         }
-        check(success && authGeneration.get() == epoch); closeBrowser(); promise.resolve(null)
+        check(success && authGeneration.get() == epoch); selectSignedInAccount(current, previous); closeBrowser(); promise.resolve(null)
       } catch (_: Exception) {
         if (authGeneration.get() == epoch) closeBrowser()
         promise.reject("PROXY_SIGN_IN", "OAuth sign-in did not complete. Try again.")

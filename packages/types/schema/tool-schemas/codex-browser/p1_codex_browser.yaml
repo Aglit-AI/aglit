@@ -1,5 +1,5 @@
 p1_codex_browser:
-  displayName: Codex Browser
+  displayName: Browser
   description: Control Chrome through the preinstalled Codex browser extension and persistent cua_repl. Native app access is denied in this browser runtime. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab; read the returned documentation before further actions. Browser and terminal permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
   categories: [Browser, App]
   inputSchema:
@@ -18,6 +18,7 @@ p1_codex_browser:
             x_aglit_ai_action_presentation:
               execute:
                 displayName: Browser
+                appId: com.google.Chrome
                 previewKind: live_stream
           code:
             type: string
@@ -42,6 +43,7 @@ p1_codex_browser:
             x_aglit_ai_action_presentation:
               capture:
                 displayName: Browser
+                appId: com.google.Chrome
                 previewKind: live_stream
           target_variable:
             type: string
@@ -62,6 +64,7 @@ p1_codex_browser:
             x_aglit_ai_action_presentation:
               start_stream:
                 displayName: Browser
+                appId: com.google.Chrome
                 previewKind: live_stream
           target_variable:
             type: string
@@ -87,6 +90,7 @@ p1_codex_browser:
             x_aglit_ai_action_presentation:
               focus:
                 displayName: Browser
+                appId: com.google.Chrome
                 previewKind: live_stream
           stream_id:
             type: string

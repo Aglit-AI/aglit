@@ -1,0 +1,4559 @@
+import { ToolPreviewScopeContext } from '../tool-previews/ToolPreviewScopeContext';
+import {
+  Fragment,
+  type ReactNode,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
+import type {
+  SessionConversation,
+  SessionMessage,
+  SessionPausedAction,
+  SessionTodoItem,
+  SubsessionSummary,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
+import { isNativeApprovalPausedAction } from '@aglit-ai/types';
+import { AlertCircle, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from 'lucide-react';
+
+import analyticsService from '../../../analytics';
+import { getRuntimeAPI } from '../../../api/runtime-api';
+import {
+  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+  INITIAL_SESSION_HISTORY_PAGE_SIZE,
+} from '../../../constants/sessionHistoryPagination';
+import { useAuth } from '../../../hooks/useAuth';
+import { useTypedTranslation } from '../../../i18n';
+import { useAgentStore } from '../../../stores/agentStore';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { resolveToolPresentationModel } from '../../../stores/toolPresentationStore';
+import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
+import {
+  isGenericConversationTitle,
+  resolveDisplayUserRequestText,
+} from '../../../utils/conversationDisplayTitle';
+import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
+import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
+import { Dialog } from '../../Dialog';
+import AssistantReasoningDialog from '../AssistantReasoningDialog';
+import { ToolDetailDialog } from '../ToolDetailDialog';
+import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
+import { NativeUserInputCard } from '../NativeUserInputCard';
+import { useChatSettingsStore } from '../dialog/chatSettingsStore';
+import { isApprovalDialogDismissed } from '../dialog/useToolApprovalUI';
+import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
+import { ToolIcon } from '../shared/ToolIcon';
+import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
+import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
+import {
+  compareToolsByTimelineAsc,
+  compareToolsByTimelineDesc,
+  isComposerDeliveryExecution,
+  mergeTimelineToolExecutions as mergeTimelineToolExecutionRecord,
+  resolveToolTimelineTimestamp,
+  sortTimelineRecordsByTimestamp,
+  toTimelineTimestampValue as toTimestampValue,
+} from '../timelineModel';
+import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
+import { TaskAssignmentPreview } from '../tools/response/system/TaskAssignmentPreview';
+import { TaskMessagePreview } from '../tools/response/system/TaskMessagePreview';
+import { resolveToolPreviewMetadata } from '../utils/toolPreview';
+import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
+import {
+  UserInfoForSubstitution,
+  resolveUserGivenName,
+  stripAllTTSFormatting,
+} from '../utils/ttsTextUtils';
+import { ChatCard, getChatCardBubbleClass } from './ChatCard';
+import { MessageItem } from './TextMessageItem';
+import { TimelineRows } from './TimelineRows';
+import { getChatCardKind, groupChatCards, isAgentOutputCard } from './chatCardModel';
+import {
+  resolveCompletedTodoProofItem,
+  resolveCompletedTodoProofItemFromTodo,
+  resolveCompletedTodoProofItemsFromMetadata,
+} from './completedTodoProofItems';
+import { getMessageAuthor, resolveFallbackRequestMetadata } from './messageAuthor';
+import { resolveSpeakProofAttachments } from './speakProofAttachment';
+import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
+import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
+import { handleTimelineScrollInput, timelineWheelDeltaPixels } from './timelineScrollInput';
+import { isTimelineAtBottom, resolveTimelineFollowing } from './timelineScrollPosition';
+import { timelineScrollRestoration } from './timelineScrollRestoration';
+import { fingerprintToolRecord } from './toolTimelineFingerprint';
+import { useTextChatTimelineController } from './useTextChatTimelineController';
+import { useTimelineActivityFollow } from './useTimelineActivityFollow';
+import { useTimelineEntryMotion } from './useTimelineEntryMotion';
+
+const resolveSystemAction = (
+  args?: Record<string, unknown> | null,
+  metadata?: Record<string, unknown> | null
+): string => {
+  const directAction = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
+  if (directAction) {
+    return directAction;
+  }
+  const metaAction =
+    typeof metadata?.action === 'string' ? metadata.action.trim().toLowerCase() : '';
+  if (metaAction) {
+    return metaAction;
+  }
+  const hasFinalMessage =
+    typeof args?.finalMessage === 'string' && args.finalMessage.trim().length > 0;
+  return hasFinalMessage ? 'respond_to_user' : '';
+};
+
+const resolveSystemToolAction = (
+  toolId: string,
+  args?: Record<string, unknown> | null,
+  metadata?: Record<string, unknown> | null
+): string => {
+  const action = resolveSystemAction(args, metadata);
+  if (action) {
+    return action;
+  }
+  const normalized = normalizeToolIdentifier(toolId);
+  return normalized.startsWith('p1_system_') ? normalized.slice('p1_system_'.length) : '';
+};
+
+const isFinalizationSystemTool = (
+  toolId: string,
+  args?: Record<string, unknown> | null,
+  metadata?: Record<string, unknown> | null
+): boolean => {
+  const normalized = normalizeToolIdentifier(toolId);
+  if (normalized !== 'p1_system' && !normalized.startsWith('p1_system_')) {
+    return false;
+  }
+  const action = resolveSystemToolAction(toolId, args, metadata);
+  return action === 'speak' || action === 'respond_to_user' || action === 'request_clarification';
+};
+
+const isSystemMetadataUpdateTool = (
+  toolId: string,
+  args?: Record<string, unknown> | null,
+  metadata?: Record<string, unknown> | null
+): boolean => {
+  const normalized = normalizeToolIdentifier(toolId);
+  const isSystemTool = normalized === 'p1_system' || normalized.startsWith('p1_system_');
+  if (!isSystemTool) {
+    return false;
+  }
+  const action = resolveSystemToolAction(toolId, args, metadata);
+  return action === 'view_action_input_schema' || action === 'view_tool_result';
+};
+
+const isActionableTimelineTool = (tool: ToolExecutionRecord): boolean => {
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const toolId =
+    (typeof tool.toolId === 'string' && tool.toolId.trim().length > 0
+      ? tool.toolId
+      : typeof tool.toolName === 'string'
+        ? tool.toolName
+        : typeof metadata?.resolvedToolId === 'string'
+          ? (metadata.resolvedToolId as string)
+          : '') ?? '';
+  const args = (tool.arguments as Record<string, unknown> | undefined) ?? null;
+  return (
+    !isFinalizationSystemTool(toolId, args, metadata) &&
+    !isSystemMetadataUpdateTool(toolId, args, metadata)
+  );
+};
+
+const isToolExecutionInProgress = isToolExecutionPendingOrExecuting;
+
+// ==================== Message Sanitization Helpers ====================
+
+/**
+ * Strips truncation notices from message text (e.g., "[Output truncated...]")
+ */
+const stripTruncationNotice = (text: string): string => {
+  if (typeof text !== 'string') return '';
+  // Remove common truncation patterns
+  return text
+    .replace(/\[Output truncated[^\]]*\]/gi, '')
+    .replace(/\[Truncated[^\]]*\]/gi, '')
+    .trim();
+};
+
+/**
+ * Strips prepended system prompt markers from message text
+ * Returns the cleaned text and whether anything was stripped
+ */
+const isCompletionProofNagMessage = (
+  message: SessionConversation['messages'][number] | null | undefined
+): boolean => {
+  if (!message || message.role !== 'user') {
+    return false;
+  }
+  const metadata =
+    message.metadata && typeof message.metadata === 'object'
+      ? (message.metadata as Record<string, unknown>)
+      : null;
+  if (metadata?.completionProofFollowUp === true) {
+    return true;
+  }
+  const content = typeof message.content === 'string' ? message.content.trim() : '';
+  const normalized = content.toLowerCase();
+  // Historical nags used several bodies; hide any injected "completion proof for this" user bubble.
+  return normalized.includes('the completion proof for this');
+};
+
+const stripPrependedSystemPrompt = (text: string): { text: string; stripped: boolean } => {
+  if (typeof text !== 'string') return { text: '', stripped: false };
+
+  // Pattern: messages that start with system prompt markers like "[System:" or similar
+  const systemPromptPattern = /^\[System:[^\]]*\]\s*/i;
+  const match = text.match(systemPromptPattern);
+
+  if (match) {
+    return { text: text.slice(match[0].length), stripped: true };
+  }
+
+  return { text, stripped: false };
+};
+
+const isAssistantFinalMessage = (message: SessionMessage | null | undefined): boolean =>
+  Boolean(message && isAgentOutputCard(getChatCardKind(message)));
+
+const isAssistantThoughtMessage = (message: SessionMessage | null | undefined): boolean =>
+  Boolean(message && getChatCardKind(message) === 'thought');
+
+const EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS = 4200;
+const EXAMPLE_CAROUSEL_AUTO_SWIPE_DURATION_MS = 1800;
+const TIMELINE_OLDER_HISTORY_TRIGGER_PX = 72;
+const TOOL_DETAIL_FULL_DATA_SCAN_LIMIT = 200;
+
+const defaultFormatTimestamp = (value: Date | string): string => {
+  try {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return String(value);
+    }
+    return date.toLocaleString();
+  } catch {
+    return String(value);
+  }
+};
+
+export const buildTimelineItemKey = (
+  sessionId: string,
+  item: TextChatTimelineItem,
+  _index: number
+): string => {
+  void _index;
+  const timestampKey = item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp;
+  const keyPrefix = item.type === 'message' ? 'message' : 'tool';
+  const data =
+    item.data && typeof item.data === 'object' ? (item.data as Record<string, unknown>) : {};
+  const metadata =
+    data.metadata && typeof data.metadata === 'object'
+      ? (data.metadata as Record<string, unknown>)
+      : {};
+  const stableIdCandidates = [
+    data.id,
+    data.messageId,
+    data.clientMessageId,
+    metadata.id,
+    metadata.messageId,
+    metadata.clientMessageId,
+  ];
+  const stableId = stableIdCandidates.find(
+    candidate => typeof candidate === 'string' && candidate.trim().length > 0
+  ) as string | undefined;
+  if (stableId) {
+    return `${keyPrefix}-${sessionId}-${stableId.trim()}`;
+  }
+  const todoId = typeof metadata.todoId === 'string' ? metadata.todoId.trim() : '';
+  if (todoId && (metadata.fromTodoCompletedTool === true || metadata.source === 'todo_completed')) {
+    return `message-${sessionId}-todo-completed-${todoId}`;
+  }
+  const sequence = data.sequence ?? metadata.timelineSequence ?? metadata.sequence;
+  if (typeof sequence === 'number' && Number.isFinite(sequence)) {
+    return `${keyPrefix}-${sessionId}-seq-${sequence}`;
+  }
+  const role =
+    typeof data.role === 'string' && data.role.trim().length > 0 ? data.role.trim() : 'entry';
+  const messageType =
+    typeof data.messageType === 'string' && data.messageType.trim().length > 0
+      ? data.messageType.trim()
+      : typeof metadata.messageType === 'string' && metadata.messageType.trim().length > 0
+        ? metadata.messageType.trim()
+        : 'message';
+  const content = typeof data.content === 'string' ? data.content.trim().slice(0, 96) : '';
+  if (timestampKey) {
+    return `${keyPrefix}-${sessionId}-${role}-${messageType}-${timestampKey}-${content}`;
+  }
+  return `${keyPrefix}-${sessionId}-${role}-${messageType}-${content || 'fallback'}`;
+};
+
+const hasFullToolDataHydrated = (tool: ToolExecutionRecord | null | undefined): boolean => {
+  if (!tool || typeof tool !== 'object') {
+    return false;
+  }
+  const record = tool as ToolExecutionRecord & { fullToolData?: unknown };
+  return record.fullToolData !== undefined && record.fullToolData !== null;
+};
+
+const isCustomToolExecution = (tool: ToolExecutionRecord): boolean =>
+  normalizeToolIdentifier(tool.toolId || tool.toolName || '') === 'p1_custom';
+
+const prioritizeFallbackTools = (sortedTools: ToolExecutionRecord[]): ToolExecutionRecord[] => {
+  if (!sortedTools.some(isCustomToolExecution)) {
+    return sortedTools;
+  }
+  const customTools = sortedTools.filter(isCustomToolExecution);
+  const otherTools = sortedTools.filter(tool => !isCustomToolExecution(tool));
+  return [...customTools, ...otherTools];
+};
+
+// ==================== Timeline Building ====================
+
+/**
+ * Builds timeline items from session data.
+ * Currently only message items are rendered; tool executions show as pills within messages.
+ */
+export function buildTimelineItems(
+  session: SessionConversation | null,
+  options?: {
+    includeHiddenMessages?: boolean;
+    hidePrewarmGreeting?: boolean;
+    hasOlderHistory?: boolean;
+    todos?: SessionTodoItem[];
+  }
+): TextChatTimelineItem[] {
+  if (!session) return [];
+
+  const items: TextChatTimelineItem[] = [];
+  const includeHiddenMessages = options?.includeHiddenMessages === true;
+  const hidePrewarmGreeting = options?.hidePrewarmGreeting === true;
+  const allMessages = session.messages ?? [];
+  const hasOlderMessages =
+    options?.hasOlderHistory === true || session.sessionContext?.hasOlderMessages === true;
+  const visibleMessages = includeHiddenMessages
+    ? allMessages
+    : allMessages.filter(
+        message => message.hidden !== true && !isCompletionProofNagMessage(message)
+      );
+  // Causal event sequence is authoritative when persisted; timestamps only order legacy records
+  // that predate explicit sequence metadata.
+  const orderedVisibleMessages = sortTimelineRecordsByTimestamp(visibleMessages);
+  const displayMessages: typeof orderedVisibleMessages = [...orderedVisibleMessages];
+  const resolveFallbackUserRequest = (): SessionMessage | null => {
+    const context =
+      session.sessionContext && typeof session.sessionContext === 'object'
+        ? (session.sessionContext as Record<string, unknown>)
+        : null;
+    const hiddenUsers = allMessages.filter(
+      message =>
+        message.role === 'user' &&
+        message.hidden === true &&
+        message.metadata?.source !== 'agent_coordination'
+    );
+    let hiddenUser: SessionMessage | undefined;
+    let hiddenContent = '';
+    for (const candidate of hiddenUsers) {
+      const displayText = resolveDisplayUserRequestText(candidate.content);
+      if (displayText) {
+        hiddenUser = candidate;
+        hiddenContent = displayText;
+        break;
+      }
+    }
+    const content =
+      hiddenContent ||
+      resolveDisplayUserRequestText(
+        typeof context?.firstUserMessage === 'string' ? context.firstUserMessage : ''
+      ) ||
+      resolveDisplayUserRequestText(
+        typeof context?.recentPreviewFirstMessage === 'string'
+          ? context.recentPreviewFirstMessage
+          : ''
+      ) ||
+      (!isGenericConversationTitle(session.title) ? session.title.trim() : '');
+    if (!content) {
+      return null;
+    }
+    return {
+      id: `${session.id}:display-user-request`,
+      sessionId: session.id,
+      role: 'user',
+      content,
+      timestamp: hiddenUser?.timestamp ?? session.startTime ?? new Date(0),
+      hidden: false,
+      metadata: resolveFallbackRequestMetadata(hiddenUser, Boolean(resolveSessionTaskId(session))),
+    };
+  };
+  if (!displayMessages.some(message => message.role === 'user')) {
+    const fallbackUserRequest = hasOlderMessages ? null : resolveFallbackUserRequest();
+    if (fallbackUserRequest) {
+      displayMessages.unshift(fallbackUserRequest);
+    }
+  }
+  const sourceMessages = displayMessages;
+  const hasVisibleUserMessage = sourceMessages.some(message => message.role === 'user');
+  const hidePrewarmAssistant =
+    !includeHiddenMessages &&
+    session.sessionContext?.hiddenUntilUserMessage === true &&
+    !hasVisibleUserMessage;
+  const resolveToolTimestamp = (tool: ToolExecutionRecord): number =>
+    resolveToolTimelineTimestamp(tool);
+  const resolveTodoCompletionTimestamp = (tool: ToolExecutionRecord): number => {
+    const metadata =
+      tool.metadata && typeof tool.metadata === 'object'
+        ? (tool.metadata as Record<string, unknown>)
+        : null;
+    const completionCandidates = [
+      metadata?.completedAt,
+      metadata?.finishedAt,
+      metadata?.endedAt,
+      metadata?.endTime,
+      tool.timestamp,
+    ];
+    for (const candidate of completionCandidates) {
+      const timestamp = toTimestampValue(candidate as Date | string | number | undefined);
+      if (timestamp !== null) {
+        return timestamp;
+      }
+    }
+    return resolveToolTimestamp(tool);
+  };
+  const firstUserMessageTimestamp = sourceMessages.reduce<number | null>((earliest, message) => {
+    if (message.role !== 'user') {
+      return earliest;
+    }
+    const timestamp = toTimestampValue(message.timestamp);
+    if (timestamp === null) {
+      return earliest;
+    }
+    return earliest === null ? timestamp : Math.min(earliest, timestamp);
+  }, null);
+  const shouldSuppressPrewarmTool = (tool: ToolExecutionRecord): boolean => {
+    if (!hidePrewarmGreeting) {
+      return false;
+    }
+    if (firstUserMessageTimestamp === null) {
+      return true;
+    }
+    const toolTimestamp = resolveToolTimestamp(tool);
+    if (!Number.isFinite(toolTimestamp) || toolTimestamp <= 0) {
+      return false;
+    }
+    return toolTimestamp < firstUserMessageTimestamp;
+  };
+  const resolveContentText = (content: unknown, depth = 0): string => {
+    if (depth > 4 || content == null) {
+      return '';
+    }
+    if (typeof content === 'string') {
+      return content;
+    }
+    if (Array.isArray(content)) {
+      return content
+        .map(item => resolveContentText(item, depth + 1))
+        .filter(Boolean)
+        .join('\n');
+    }
+    if (typeof content === 'object') {
+      const record = content as Record<string, unknown>;
+      const directText =
+        typeof record.text === 'string'
+          ? record.text
+          : typeof record.value === 'string'
+            ? record.value
+            : typeof record.output_text === 'string'
+              ? record.output_text
+              : typeof record.outputText === 'string'
+                ? record.outputText
+                : '';
+      if (directText) {
+        return directText;
+      }
+      const nestedContent = resolveContentText(record.content, depth + 1);
+      if (nestedContent) {
+        return nestedContent;
+      }
+      return resolveContentText(record.parts, depth + 1);
+    }
+    return '';
+  };
+  const stripNamespaceMarkers = (text: string): string => {
+    if (!text || !text.includes('${')) return text;
+    return text
+      .replace(
+        /\$\{(?:action|emotion|knowledge):[\w]+(?::[^}|]+)?(?:\s*\|\|\s*['"][^'"]+['"])?\}\s*/gi,
+        ''
+      )
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  };
+  const resolveToolAction = (tool: ToolExecutionRecord): string => {
+    const argsAction =
+      typeof (tool.arguments as Record<string, unknown> | undefined)?.action === 'string'
+        ? ((tool.arguments as Record<string, unknown>)?.action as string)
+        : '';
+    const metaAction =
+      typeof (tool.metadata as Record<string, unknown> | undefined)?.action === 'string'
+        ? ((tool.metadata as Record<string, unknown>)?.action as string)
+        : '';
+    return argsAction || metaAction || '';
+  };
+  const resolveSpeakText = (tool: ToolExecutionRecord): string | null => {
+    if (
+      tool.isError === true ||
+      tool.status === 'error' ||
+      tool.toolExecutionContext?.status === 'error' ||
+      tool.metadata?.status === 'error'
+    )
+      return null;
+    const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+    const action = resolveToolAction(tool).toLowerCase();
+    const isSpeakTool = normalizedToolId === 'p1_system' && action === 'speak';
+    if (!isSpeakTool) {
+      return null;
+    }
+    const rawArgs = tool.arguments as Record<string, unknown> | undefined;
+    const rawText = typeof rawArgs?.text === 'string' ? rawArgs.text : '';
+    const resultText =
+      typeof (tool.result as Record<string, unknown> | undefined)?.text === 'string'
+        ? ((tool.result as Record<string, unknown>)?.text as string)
+        : '';
+    const candidate = resultText.trim().length > 0 ? resultText : rawText;
+    if (!candidate || candidate.trim().length === 0) {
+      return null;
+    }
+    // Only the runtime can resolve agent knowledge into the spoken reply.
+    if (/\$\{knowledge:/i.test(candidate)) return null;
+    return stripNamespaceMarkers(candidate);
+  };
+  const resolveRespondToUserResultText = (tool: ToolExecutionRecord): string => {
+    const result = tool.result as unknown;
+    if (typeof result === 'string') {
+      return result.trim();
+    }
+    if (result && typeof result === 'object') {
+      const record = result as Record<string, unknown>;
+      if (typeof record.content === 'string') {
+        return record.content.trim();
+      }
+      if (Array.isArray(record.content)) {
+        return record.content
+          .map(part =>
+            part &&
+            typeof part === 'object' &&
+            typeof (part as { text?: unknown }).text === 'string'
+              ? ((part as { text: string }).text ?? '')
+              : typeof part === 'string'
+                ? part
+                : ''
+          )
+          .join('\n')
+          .trim();
+      }
+    }
+    return '';
+  };
+  const isSuccessfulRespondToUserTool = (tool: ToolExecutionRecord): boolean => {
+    if (tool.isError === true) {
+      return false;
+    }
+    const resultText = resolveRespondToUserResultText(tool);
+    const contextStatus =
+      typeof tool.toolExecutionContext?.status === 'string'
+        ? tool.toolExecutionContext.status.trim().toLowerCase()
+        : '';
+    const metadataStatus =
+      typeof (tool.metadata as Record<string, unknown> | undefined)?.status === 'string'
+        ? String((tool.metadata as Record<string, unknown>).status)
+            .trim()
+            .toLowerCase()
+        : '';
+    const status =
+      typeof tool.status === 'string'
+        ? tool.status.trim().toLowerCase()
+        : contextStatus || metadataStatus;
+    if (resultText === 'PENDING_APPROVAL' || status === 'error') {
+      return false;
+    }
+    const rawArgs = tool.arguments as Record<string, unknown> | undefined;
+    const finalMessageFromArgs =
+      typeof rawArgs?.finalMessage === 'string' ? rawArgs.finalMessage.trim() : '';
+    // respond_to_user stays executing while it waits for the next user turn. The reply text is
+    // already in the tool arguments and must render immediately, not only after a full refresh.
+    if (finalMessageFromArgs) {
+      return true;
+    }
+    if (resultText === 'PENDING_EXECUTION') {
+      return false;
+    }
+    if (
+      status === 'error' ||
+      status === 'executing' ||
+      status === 'pending' ||
+      status === 'running'
+    ) {
+      return false;
+    }
+    const waitingForUserResolved =
+      (tool.metadata as Record<string, unknown> | undefined)?.waitingForUserResolved === true;
+    if (waitingForUserResolved) {
+      return true;
+    }
+    if (!resultText) {
+      return status === 'completed' || status === 'success' || status === '';
+    }
+    if (/^(ok|success)$/i.test(resultText)) {
+      return true;
+    }
+    if (resultText.startsWith('{') || resultText.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(resultText) as Record<string, unknown>;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return false;
+        }
+        if (parsed.success === false || parsed.isError === true || parsed.error) {
+          return false;
+        }
+        return parsed.success === true || parsed.action === 'respond_to_user';
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+  const resolveRespondToUserText = (tool: ToolExecutionRecord): string | null => {
+    const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+    const action = resolveToolAction(tool).toLowerCase();
+    if (normalizedToolId !== 'p1_system' || action !== 'respond_to_user') {
+      return null;
+    }
+    if (!isSuccessfulRespondToUserTool(tool)) {
+      return null;
+    }
+    const rawArgs = tool.arguments as Record<string, unknown> | undefined;
+    const fromArgs = typeof rawArgs?.finalMessage === 'string' ? rawArgs.finalMessage.trim() : '';
+    if (fromArgs) {
+      return fromArgs;
+    }
+    const result = tool.result as Record<string, unknown> | undefined;
+    const fromResult =
+      result && typeof result.finalMessage === 'string' ? result.finalMessage.trim() : '';
+    return fromResult || null;
+  };
+  const resolveRequestClarificationText = (tool: ToolExecutionRecord): string | null => {
+    if (
+      tool.isError === true ||
+      tool.status === 'error' ||
+      tool.toolExecutionContext?.status === 'error' ||
+      tool.metadata?.status === 'error'
+    )
+      return null;
+    const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+    const action = resolveToolAction(tool).toLowerCase();
+    if (normalizedToolId !== 'p1_system' || action !== 'request_clarification') {
+      return null;
+    }
+    const rawArgs = tool.arguments as Record<string, unknown> | undefined;
+    const candidates = [rawArgs?.summary, rawArgs?.text, rawArgs?.question];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate.trim();
+      }
+    }
+    return null;
+  };
+  const shouldSkipReason = (tool: ToolExecutionRecord, reason: string): boolean => {
+    const rawToolId =
+      typeof tool.toolId === 'string'
+        ? tool.toolId
+        : typeof tool.toolName === 'string'
+          ? tool.toolName
+          : '';
+    const normalizedToolId = normalizeToolIdentifier(rawToolId);
+    const action = resolveToolAction(tool).toLowerCase();
+    if (normalizedToolId === 'p1_system' && action === 'respond_to_user') {
+      return true;
+    }
+    if (
+      isSystemMetadataUpdateTool(
+        rawToolId,
+        (tool.arguments as Record<string, unknown> | undefined) ?? null,
+        (tool.metadata as Record<string, unknown> | undefined) ?? null
+      )
+    ) {
+      return true;
+    }
+    return reason.trim().toLowerCase() === 'wrapping up';
+  };
+  const resolveFallbackToolMessage = (
+    tools: ToolExecutionRecord[]
+  ): { text: string; isReasoning: boolean } | null => {
+    if (!tools.length) return null;
+    const sortedTools = prioritizeFallbackTools(
+      tools.filter(tool => !isComposerDeliveryExecution(tool)).sort(compareToolsByTimelineDesc)
+    );
+    for (const tool of sortedTools) {
+      const speakText = resolveSpeakText(tool);
+      if (speakText) {
+        return { text: speakText, isReasoning: false };
+      }
+      const respondToUserText = resolveRespondToUserText(tool);
+      if (respondToUserText) {
+        return { text: respondToUserText, isReasoning: false };
+      }
+      const requestClarificationText = resolveRequestClarificationText(tool);
+      if (requestClarificationText) {
+        return { text: requestClarificationText, isReasoning: false };
+      }
+    }
+    const reasonTools = sortedTools.filter(tool => {
+      const rawToolId =
+        typeof tool.toolId === 'string'
+          ? tool.toolId
+          : typeof tool.toolName === 'string'
+            ? tool.toolName
+            : '';
+      return !isSystemMetadataUpdateTool(
+        rawToolId,
+        (tool.arguments as Record<string, unknown> | undefined) ?? null,
+        (tool.metadata as Record<string, unknown> | undefined) ?? null
+      );
+    });
+    for (const tool of reasonTools) {
+      const reason = resolveToolReason(tool);
+      if (reason && !shouldSkipReason(tool, reason)) {
+        return { text: formatToolReasonText(reason) ?? reason, isReasoning: true };
+      }
+    }
+    // Last resort: use tool display name as fallback
+    const latestTool = reasonTools[0];
+    if (latestTool) {
+      const presentation = resolveToolPresentationModel({ execution: latestTool });
+      if (presentation.label) {
+        const label = presentation.label;
+        return { text: formatToolReasonText(label) ?? label, isReasoning: true };
+      }
+    }
+    return null;
+  };
+  const resolveFallbackToolReason = (
+    message: SessionConversation['messages'][number]
+  ): { text: string; isReasoning: boolean } | null => {
+    const tools = Array.isArray((message as AssistantChainMessage).tools)
+      ? ((message as AssistantChainMessage).tools as ToolExecutionRecord[])
+      : [];
+    return resolveFallbackToolMessage(tools);
+  };
+  const resolveFallbackToolThought = (
+    toolExecutions: ToolExecutionRecord[]
+  ): { text: string; isReasoning: boolean } | null => {
+    if (!toolExecutions.length) {
+      return null;
+    }
+    const fallback = resolveFallbackToolMessage(toolExecutions);
+    if (fallback) {
+      return fallback;
+    }
+    const sortedTools = prioritizeFallbackTools(
+      [...toolExecutions].sort(compareToolsByTimelineDesc)
+    );
+    const primaryTool = sortedTools[0];
+    if (!primaryTool) {
+      return null;
+    }
+    const presentation = resolveToolPresentationModel({ execution: primaryTool });
+    const label = presentation.label || 'tool';
+    return {
+      text: formatToolReasonText(`Executing ${label}`) ?? `Executing ${label}`,
+      isReasoning: true,
+    };
+  };
+
+  // Helper to check if two assistant messages have substantially overlapping content
+  const hasOverlappingContent = (existingText: string, newText: string): boolean => {
+    const existing = existingText.replace(/\s+/g, ' ').trim();
+    const incoming = newText.replace(/\s+/g, ' ').trim();
+    if (!existing || !incoming) return false;
+    if (existing === incoming) return true;
+    const shorter = existing.length <= incoming.length ? existing : incoming;
+    const longer = existing.length > incoming.length ? existing : incoming;
+    if (shorter.length < 24) return false;
+    return longer.startsWith(shorter);
+  };
+
+  // Track assistant message content for deduplication
+  const seenUserMessageIds = new Set<string>();
+  const seenAssistantOutputs = new Set<string>();
+  const completedTodoProofItemsById = new Map(
+    (session.toolExecutions ?? []).flatMap(tool => {
+      const item = resolveCompletedTodoProofItem(tool);
+      return item ? [[item.id, item] as const] : [];
+    })
+  );
+
+  const normalizePersistedCompletedTodoMessage = (message: SessionMessage): SessionMessage => {
+    const metadata =
+      message.metadata && typeof message.metadata === 'object'
+        ? (message.metadata as Record<string, unknown>)
+        : null;
+    const todoId = typeof metadata?.todoId === 'string' ? metadata.todoId.trim() : '';
+    if (message.role !== 'assistant' || metadata?.source !== 'todo_completed' || !todoId) {
+      return message;
+    }
+
+    const attachment = message.attachments?.find(candidate => {
+      const mimeType = candidate.mimeType?.toLowerCase() ?? '';
+      return (
+        candidate.renderAs === 'image' ||
+        candidate.renderAs === 'video' ||
+        candidate.renderAs === 'audio' ||
+        mimeType.startsWith('image/') ||
+        mimeType.startsWith('video/') ||
+        mimeType.startsWith('audio/')
+      );
+    });
+    const attachmentAssetPath =
+      attachment?.sessionAssetUri || attachment?.url || attachment?.localUri || undefined;
+    const attachmentPreviewPath =
+      attachment?.previewSessionAssetUri ||
+      attachment?.previewUrl ||
+      attachment?.previewPath ||
+      (attachment?.mimeType?.toLowerCase().startsWith('image/')
+        ? attachmentAssetPath
+        : undefined) ||
+      undefined;
+    const firstLine = resolveContentText(message.content).split('\n')[0]?.trim() ?? '';
+    const persistedBaseItem = resolveCompletedTodoProofItemsFromMetadata(
+      metadata ?? undefined
+    )[0] ??
+      completedTodoProofItemsById.get(todoId) ?? {
+        id: todoId,
+        content:
+          (typeof metadata.todoContent === 'string' ? metadata.todoContent.trim() : '') ||
+          firstLine.replace(/^✅\s*/u, '').trim() ||
+          'Completed todo',
+        ...(attachmentAssetPath || attachmentPreviewPath
+          ? {
+              proofAssetPath: attachmentAssetPath || attachmentPreviewPath,
+              ...(attachmentPreviewPath ? { proofImagePath: attachmentPreviewPath } : {}),
+              ...(attachment?.mimeType ? { proofMimeType: attachment.mimeType } : {}),
+            }
+          : {}),
+      };
+    const completionSummary =
+      typeof metadata.completionSummary === 'string'
+        ? metadata.completionSummary.trim()
+        : resolveContentText(message.content).split('\n').slice(1).join('\n').trim();
+    const canonicalProofItem = completedTodoProofItemsById.get(todoId) ??
+      (options?.todos ?? []).map(resolveCompletedTodoProofItemFromTodo).find(item => item?.id === todoId);
+    const persistedItem = {
+      ...canonicalProofItem,
+      ...persistedBaseItem,
+      ...(canonicalProofItem?.proofExecutionId && !persistedBaseItem.proofExecutionId
+        ? { proofExecutionId: canonicalProofItem.proofExecutionId } : {}),
+      ...(completionSummary ? { completionSummary } : {}),
+    };
+    const retainedAttachments = message.attachments?.filter(candidate => candidate !== attachment);
+
+    return {
+      ...message,
+      content: '',
+      messageType: 'message',
+      metadata: {
+        ...metadata,
+        completedTodoProofItems: [persistedItem],
+      },
+      ...(retainedAttachments?.length ? { attachments: retainedAttachments } : { attachments: [] }),
+    };
+  };
+
+  // Process messages
+  if (sourceMessages.length > 0) {
+    let hasSeenDisplayUserMessage = false;
+    sourceMessages.forEach(message => {
+      if (
+        message.role === 'system' &&
+        message.metadata?.source !== 'task_lifecycle' &&
+        message.metadata?.source !== 'task_message'
+      ) return;
+      if (hidePrewarmAssistant && message.role !== 'user') return;
+
+      let displayMessage = normalizePersistedCompletedTodoMessage(message);
+      if (typeof message.content === 'string') {
+        const { text, stripped } = stripPrependedSystemPrompt(message.content);
+        const sanitized = displayMessage.role === 'user' ? text : stripTruncationNotice(text);
+        const displayUserRequest =
+          displayMessage.role === 'user' ? resolveDisplayUserRequestText(sanitized) : '';
+        const nextContent = displayUserRequest || sanitized;
+        if (stripped || nextContent !== message.content) {
+          displayMessage = { ...displayMessage, content: nextContent };
+        }
+      }
+      if (displayMessage.role === 'assistant' && !includeHiddenMessages) {
+        if (!hasSeenDisplayUserMessage) {
+          return;
+        }
+      }
+      let messageText = resolveContentText(displayMessage.content).trim();
+      if (displayMessage.role === 'user') {
+        hasSeenDisplayUserMessage = true;
+        const clientMessageId = [
+          (displayMessage as { clientMessageId?: string }).clientMessageId,
+          displayMessage.metadata?.clientMessageId,
+        ].find(
+          (candidate): candidate is string =>
+            typeof candidate === 'string' && candidate.trim().length > 0
+        )?.trim() ?? '';
+        const explicitMessageId =
+          typeof (displayMessage as { id?: string }).id === 'string'
+            ? ((displayMessage as { id?: string }).id ?? '').trim()
+            : '';
+        const stableMessageId = clientMessageId
+          ? `client:${clientMessageId}`
+          : explicitMessageId
+            ? `id:${explicitMessageId}`
+            : '';
+        if (stableMessageId && seenUserMessageIds.has(stableMessageId)) {
+          return;
+        }
+        if (stableMessageId) {
+          seenUserMessageIds.add(stableMessageId);
+        }
+        // Repeated answers in distinct user turns are separate messages.
+      }
+      if (displayMessage.role === 'assistant' && messageText.length === 0) {
+        const fallbackMessage = resolveFallbackToolReason(displayMessage);
+        if (fallbackMessage) {
+          displayMessage = {
+            ...displayMessage,
+            content: fallbackMessage.text,
+            messageType: fallbackMessage.isReasoning ? 'thought' : displayMessage.messageType,
+            metadata: fallbackMessage.isReasoning
+              ? {
+                  ...(displayMessage.metadata ?? {}),
+                  isReasoning: true,
+                }
+              : displayMessage.metadata,
+          };
+          messageText = resolveContentText(displayMessage.content).trim();
+        }
+      }
+
+      // A completed native turn can end with empty text after a speech/tool reply.
+      // Keep streaming placeholders and entries with attachments or tool activity.
+      if (displayMessage.role === 'assistant' && displayMessage.finalized === true &&
+          typeof displayMessage.content === 'string' && messageText.length === 0 &&
+          !displayMessage.attachments?.length &&
+          !((displayMessage as AssistantChainMessage).tools?.length)) {
+        return;
+      }
+
+      if (displayMessage.role === 'assistant' && messageText.length > 0) {
+        const attachedTools = Array.isArray((displayMessage as AssistantChainMessage).tools)
+          ? ((displayMessage as AssistantChainMessage).tools as ToolExecutionRecord[])
+          : [];
+        const representedSpeakTool = attachedTools.find(tool => {
+          const speakText = resolveSpeakText(tool);
+          return Boolean(speakText && speakText.trim() === messageText.trim());
+        });
+        if (representedSpeakTool) {
+          const proofAttachments = resolveSpeakProofAttachments(representedSpeakTool);
+          const hasExistingAttachments =
+            Array.isArray(displayMessage.attachments) && displayMessage.attachments.length > 0;
+          displayMessage = {
+            ...displayMessage,
+            messageType: 'message',
+            metadata: {
+              ...(displayMessage.metadata ?? {}),
+              fromSpeakTool: true,
+              messageType: 'message',
+            },
+            ...(proofAttachments && proofAttachments.length > 0 && !hasExistingAttachments
+              ? { attachments: proofAttachments }
+              : {}),
+          };
+        }
+      }
+
+      const rawTimestamp = new Date(message.timestamp);
+      // Persisted speech/final projections can contain the same output twice. Scope
+      // identity to its original timestamp and reset at each user turn, so repeated
+      // answers to later requests remain visible.
+      if (displayMessage.role === 'user') seenAssistantOutputs.clear();
+      if (
+        isAssistantFinalMessage(displayMessage) &&
+        messageText &&
+        Number.isFinite(rawTimestamp.getTime())
+      ) {
+        const outputKey = JSON.stringify([
+          rawTimestamp.getTime(),
+          getMessageAuthor(displayMessage)?.id,
+          messageText,
+        ]);
+        if (seenAssistantOutputs.has(outputKey) && !displayMessage.attachments?.length) return;
+        seenAssistantOutputs.add(outputKey);
+      }
+      const previousTimestamp = items[items.length - 1]?.timestamp;
+      const rawTimestampMs = rawTimestamp.getTime();
+      const previousTimestampMs = previousTimestamp?.getTime() ?? Number.NEGATIVE_INFINITY;
+      // Persisted timeline order is canonical. Provider clocks and delayed flushes can move an
+      // event timestamp backwards, but that must never reorder a later assistant event ahead of
+      // the user event it answers.
+      const timelineTimestamp =
+        Number.isFinite(rawTimestampMs) && rawTimestampMs > previousTimestampMs
+          ? rawTimestamp
+          : new Date(Number.isFinite(previousTimestampMs) ? previousTimestampMs + 1 : Date.now());
+      items.push({
+        type: 'message',
+        timestamp: timelineTimestamp,
+        data: displayMessage,
+      });
+    });
+  }
+
+  const assistantFinalMessages = sourceMessages
+    .filter(isAssistantFinalMessage)
+    .filter(message => {
+      const metadata =
+        message.metadata && typeof message.metadata === 'object'
+          ? (message.metadata as Record<string, unknown>)
+          : undefined;
+      return metadata?.fromTodoCompletedTool !== true && metadata?.source !== 'todo_completed';
+    })
+    .map(message => {
+      return {
+        text: resolveContentText(message.content).trim(),
+        timestamp: toTimestampValue(message.timestamp),
+      };
+    })
+    .filter(
+      (
+        message
+      ): message is {
+        text: string;
+        timestamp: number;
+      } => Boolean(message.text) && message.timestamp !== null
+    );
+  const attachedFinalizationToolKeys = new Set<string>();
+  items.forEach(item => {
+    if (item.type !== 'message' || !Array.isArray(item.data?.tools)) {
+      return;
+    }
+    (item.data.tools as ToolExecutionRecord[]).forEach((tool, toolIndex) => {
+      attachedFinalizationToolKeys.add(
+        resolveToolExecutionKey(tool, `finalization-attached-${toolIndex}`)
+      );
+    });
+  });
+  const userMessageTimestamps = sourceMessages
+    .filter(message => message.role === 'user')
+    .map(message => toTimestampValue(message.timestamp))
+    .filter((timestamp): timestamp is number => timestamp !== null)
+    .sort((a, b) => a - b);
+  const findMessageWindow = (timestamp: number): { startMs: number; endMs: number } => {
+    if (userMessageTimestamps.length === 0) {
+      return { startMs: Number.NEGATIVE_INFINITY, endMs: Number.POSITIVE_INFINITY };
+    }
+    let startMs = Number.NEGATIVE_INFINITY;
+    let endMs = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < userMessageTimestamps.length; i += 1) {
+      const userTimestamp = userMessageTimestamps[i];
+      if (timestamp >= userTimestamp) {
+        startMs = userTimestamp;
+        endMs = userMessageTimestamps[i + 1] ?? Number.POSITIVE_INFINITY;
+      } else {
+        endMs = userTimestamp;
+        break;
+      }
+    }
+    return { startMs, endMs };
+  };
+  const hasMatchingAssistantFinalMessage = (toolTimestamp: number, text: string): boolean => {
+    const effectiveTimestamp =
+      Number.isFinite(toolTimestamp) && toolTimestamp > 0
+        ? toolTimestamp
+        : Number.POSITIVE_INFINITY;
+    const { startMs, endMs } = findMessageWindow(effectiveTimestamp);
+    return assistantFinalMessages.some(
+      message =>
+        message.timestamp > startMs &&
+        message.timestamp < endMs &&
+        message.text.trim() === text.trim()
+    );
+  };
+  const hasOverlappingAssistantFinalMessage = (toolTimestamp: number, text: string): boolean => {
+    const effectiveTimestamp =
+      Number.isFinite(toolTimestamp) && toolTimestamp > 0
+        ? toolTimestamp
+        : Number.POSITIVE_INFINITY;
+    const { startMs, endMs } = findMessageWindow(effectiveTimestamp);
+    return assistantFinalMessages.some(
+      message =>
+        message.timestamp > startMs &&
+        message.timestamp < endMs &&
+        hasOverlappingContent(message.text, text)
+    );
+  };
+  if (session.toolExecutions?.length) {
+    const persistedSpeechExecutionIds = new Set(
+      sourceMessages.flatMap(message => {
+        const metadata = message.metadata as Record<string, unknown> | undefined;
+        if (message.role !== 'assistant') return [];
+        const origins = [metadata?.toolExecutionId,
+          ...(Array.isArray(metadata?.speechToolExecutionIds) ? metadata.speechToolExecutionIds : [])];
+        return origins.flatMap(id => typeof id === 'string' && id.trim() ? [id.trim()] : []);
+      })
+    );
+    const assistantTextTools = filterExecuteToolsChildExecutions(session.toolExecutions);
+    const filteredAssistantTextTools = hidePrewarmGreeting
+      ? assistantTextTools.filter(tool => !shouldSuppressPrewarmTool(tool))
+      : assistantTextTools;
+    filteredAssistantTextTools.forEach((tool, toolIndex) => {
+      const speakText = resolveSpeakText(tool);
+      const requestClarificationText = resolveRequestClarificationText(tool);
+      const messageText = speakText || requestClarificationText;
+      if (!messageText) {
+        return;
+      }
+      const synthesizedToolKey = resolveToolExecutionKey(tool, `terminal-synthesized-${toolIndex}`);
+      if (speakText && persistedSpeechExecutionIds.has(synthesizedToolKey)) return;
+      if (attachedFinalizationToolKeys.has(synthesizedToolKey)) {
+        // A speak execution attached to a reasoning entry still needs its own visible timeline
+        // card. Only suppress it when that attached entry already represents the spoken text.
+        const attachedToolAlreadyRepresented =
+          Boolean(speakText) &&
+          items.some(item => {
+            if (item.type !== 'message' || item.data?.role !== 'assistant') {
+              return false;
+            }
+            const metadata =
+              item.data.metadata && typeof item.data.metadata === 'object'
+                ? (item.data.metadata as Record<string, unknown>)
+                : null;
+            if (metadata?.fromSpeakTool !== true || !Array.isArray(item.data.tools)) {
+              return false;
+            }
+            return (item.data.tools as ToolExecutionRecord[]).some(
+              (attachedTool, attachedIndex) =>
+                synthesizedToolKey ===
+                resolveToolExecutionKey(attachedTool, `represented-speak-${attachedIndex}`)
+            );
+          });
+        if (!speakText || attachedToolAlreadyRepresented) {
+          return;
+        }
+      }
+      const toolTimestamp = resolveToolTimestamp(tool);
+      if (
+        !includeHiddenMessages &&
+        (firstUserMessageTimestamp === null ||
+          (Number.isFinite(toolTimestamp) && toolTimestamp < firstUserMessageTimestamp))
+      ) {
+        return;
+      }
+      if (hasMatchingAssistantFinalMessage(toolTimestamp, messageText)) {
+        return;
+      }
+      if (hasOverlappingAssistantFinalMessage(toolTimestamp, messageText)) {
+        return;
+      }
+      const messageTimestamp = toolTimestamp
+        ? new Date(toolTimestamp)
+        : new Date(session.lastActivity);
+      const assistantMessage = {
+        role: 'assistant' as const,
+        content: messageText,
+        timestamp: messageTimestamp,
+        messageType: 'message' as const,
+        metadata: {
+          ...(tool.metadata ?? {}),
+          ...(speakText ? { fromSpeakTool: true } : {}),
+
+          ...(requestClarificationText ? { fromRequestClarificationTool: true } : {}),
+        },
+        ...(speakText ? { attachments: resolveSpeakProofAttachments(tool) } : {}),
+      };
+      items.push({
+        type: 'message',
+        timestamp: messageTimestamp,
+        data: assistantMessage,
+      });
+    });
+
+    const persistedCompletedTodoIds = new Set(
+      allMessages.flatMap(message => {
+        const metadata =
+          message.metadata && typeof message.metadata === 'object'
+            ? (message.metadata as Record<string, unknown>)
+            : null;
+        const todoId = typeof metadata?.todoId === 'string' ? metadata.todoId.trim() : '';
+        return metadata?.source === 'todo_completed' && todoId ? [todoId] : [];
+      })
+    );
+    const completedTodoTools = filteredAssistantTextTools.filter(tool => {
+      const proofItem = resolveCompletedTodoProofItem(tool);
+      return proofItem !== null && !persistedCompletedTodoIds.has(proofItem.id);
+    });
+    if (completedTodoTools.length > 0) {
+      // Todo completions are timeline events, not final-response decorations. Remove legacy
+      // attachments before creating one standalone card at each tool's completion timestamp.
+      for (let itemIndex = items.length - 1; itemIndex >= 0; itemIndex -= 1) {
+        const item = items[itemIndex];
+        if (item?.type !== 'message' || item.data?.role !== 'assistant') {
+          continue;
+        }
+        const attachedTools = Array.isArray(item.data.tools)
+          ? (item.data.tools as ToolExecutionRecord[])
+          : [];
+        const retainedTools = attachedTools.filter(
+          attachedTool => resolveCompletedTodoProofItem(attachedTool) === null
+        );
+        const metadata =
+          item.data.metadata && typeof item.data.metadata === 'object'
+            ? { ...(item.data.metadata as Record<string, unknown>) }
+            : undefined;
+        if (metadata) {
+          delete metadata.completedTodoProofItems;
+        }
+        if (retainedTools.length !== attachedTools.length || metadata) {
+          item.data = {
+            ...item.data,
+            ...(metadata ? { metadata } : {}),
+            ...(retainedTools.length > 0 ? { tools: retainedTools } : { tools: undefined }),
+          };
+        }
+        if (
+          attachedTools.length > 0 &&
+          retainedTools.length === 0 &&
+          !resolveContentText(item.data.content).trim() &&
+          !isAssistantThoughtMessage(item.data as SessionMessage)
+        ) {
+          items.splice(itemIndex, 1);
+        }
+      }
+
+      completedTodoTools.forEach(tool => {
+        const proofItem = resolveCompletedTodoProofItem(tool);
+        if (!proofItem) {
+          return;
+        }
+        const completionTimestamp = resolveTodoCompletionTimestamp(tool);
+        if (
+          !includeHiddenMessages &&
+          (firstUserMessageTimestamp === null || completionTimestamp < firstUserMessageTimestamp)
+        ) {
+          return;
+        }
+        const messageTimestamp = new Date(completionTimestamp);
+        items.push({
+          type: 'message',
+          timestamp: messageTimestamp,
+          data: {
+            id: `todo-completed:${proofItem.id}`,
+            role: 'assistant',
+            content: '',
+            timestamp: messageTimestamp,
+            messageType: 'message',
+            metadata: {
+              ...(tool.metadata ?? {}),
+              fromTodoCompletedTool: true,
+              todoId: proofItem.id,
+              completedTodoProofItems: [proofItem],
+            },
+          },
+        });
+      });
+    }
+  }
+
+  // The todo file is the durable source of truth. Tool executions are intentionally bounded and
+  // can be absent after refresh, so rebuild missing completion cards directly from completed
+  // todo records. Existing persisted/tool cards win to keep exactly one card per todo.
+  const representedCompletedTodoIds = new Set<string>();
+  for (const item of items) {
+    if (item.type !== 'message') continue;
+    const metadata =
+      item.data?.metadata && typeof item.data.metadata === 'object'
+        ? (item.data.metadata as Record<string, unknown>)
+        : undefined;
+    const proofItems = Array.isArray(metadata?.completedTodoProofItems)
+      ? metadata.completedTodoProofItems
+      : [];
+    for (const proofItem of proofItems) {
+      if (!proofItem || typeof proofItem !== 'object') continue;
+      const id = (proofItem as Record<string, unknown>).id;
+      if (typeof id === 'string' && id.trim()) representedCompletedTodoIds.add(id.trim());
+    }
+  }
+  for (const todo of options?.todos ?? []) {
+    const proofItem = resolveCompletedTodoProofItemFromTodo(todo);
+    if (!proofItem || representedCompletedTodoIds.has(proofItem.id)) continue;
+    const timestampValue = Date.parse(todo.completedAt || todo.updatedAt || todo.createdAt);
+    const messageTimestamp = new Date(
+      Number.isFinite(timestampValue) ? timestampValue : Date.now()
+    );
+    items.push({
+      type: 'message',
+      timestamp: messageTimestamp,
+      data: {
+        id: `todo-completed:${proofItem.id}`,
+        role: 'assistant',
+        content: '',
+        timestamp: messageTimestamp,
+        messageType: 'message',
+        metadata: {
+          source: 'todo_completed',
+          fromTodoCompletedTool: true,
+          todoId: proofItem.id,
+          completedTodoProofItems: [proofItem],
+        },
+      },
+    });
+    representedCompletedTodoIds.add(proofItem.id);
+  }
+
+  let hasAssistantMessage = items.some(
+    item => item.type === 'message' && item.data?.role === 'assistant'
+  );
+  const visibleTools = session.toolExecutions?.length
+    ? filterExecuteToolsChildExecutions(
+        session.toolExecutions.filter(tool => !isComposerDeliveryExecution(tool))
+      )
+    : [];
+  const filteredTools = hidePrewarmGreeting
+    ? visibleTools.filter(tool => !shouldSuppressPrewarmTool(tool))
+    : visibleTools;
+  const actionableTools = filteredTools.filter(isActionableTimelineTool);
+  const userItems = items
+    .filter(
+      item =>
+        item.type === 'message' && item.data?.role === 'user' && item.timestamp instanceof Date
+    )
+    .map(item => item as TextChatTimelineItem);
+  const sortedUserItems = [...userItems].sort(
+    (a, b) => a.timestamp.getTime() - b.timestamp.getTime()
+  );
+  const attachedToolKeys = new Set<string>();
+  items.forEach(item => {
+    if (item.type !== 'message' || !Array.isArray(item.data?.tools)) {
+      return;
+    }
+    (item.data.tools as ToolExecutionRecord[]).forEach((tool, toolIndex) => {
+      attachedToolKeys.add(resolveToolExecutionKey(tool, `attached-${toolIndex}`));
+    });
+  });
+  const detachedTools = actionableTools.filter(
+    (tool, toolIndex) =>
+      !attachedToolKeys.has(resolveToolExecutionKey(tool, `detached-${toolIndex}`))
+  );
+  if (detachedTools.length > 0 && sortedUserItems.length > 0) {
+    const sortedTools = [...detachedTools].sort(compareToolsByTimelineAsc);
+    let toolCursor = 0;
+    let lastAssistantMs = Number.NEGATIVE_INFINITY;
+    let addedSynthetic = false;
+    sortedUserItems.forEach((userItem, userIndex) => {
+      const startMs = userItem.timestamp.getTime();
+      const endMs =
+        userIndex + 1 < sortedUserItems.length
+          ? sortedUserItems[userIndex + 1].timestamp.getTime()
+          : Number.POSITIVE_INFINITY;
+      const bucketTools: ToolExecutionRecord[] = [];
+      while (toolCursor < sortedTools.length) {
+        const tool = sortedTools[toolCursor];
+        const toolTime = resolveToolTimestamp(tool);
+        if (toolTime < startMs) {
+          toolCursor += 1;
+          continue;
+        }
+        if (toolTime >= endMs) {
+          break;
+        }
+        bucketTools.push(tool);
+        toolCursor += 1;
+      }
+      if (bucketTools.length === 0) {
+        return;
+      }
+      const lastFinalMs = items.reduce((latest, item) => {
+        if (
+          item.type !== 'message' ||
+          item.data?.role !== 'assistant' ||
+          !isAgentOutputCard(getChatCardKind(item.data))
+        ) {
+          return latest;
+        }
+        const messageMs = item.timestamp instanceof Date ? item.timestamp.getTime() : 0;
+        if (messageMs <= startMs || messageMs >= endMs) {
+          return latest;
+        }
+        return messageMs > latest ? messageMs : latest;
+      }, Number.NEGATIVE_INFINITY);
+      const toolsBeforeFinal =
+        lastFinalMs > startMs
+          ? bucketTools.filter(tool => resolveToolTimestamp(tool) <= lastFinalMs)
+          : bucketTools;
+      const toolsAfterFinal =
+        lastFinalMs > startMs
+          ? bucketTools.filter(tool => resolveToolTimestamp(tool) > lastFinalMs)
+          : [];
+      const existingAssistantIndex = items.findIndex(item => {
+        if (item.type !== 'message' || item.data?.role !== 'assistant') {
+          return false;
+        }
+        const metadata =
+          item.data.metadata && typeof item.data.metadata === 'object'
+            ? (item.data.metadata as Record<string, unknown>)
+            : null;
+        if (
+          metadata?.fromSpeakTool === true ||
+          metadata?.fromRespondToUserTool === true ||
+          metadata?.fromRequestClarificationTool === true ||
+          metadata?.fromTodoCompletedTool === true
+        ) {
+          return false;
+        }
+        // Final responses are standalone cards. Tool activity in the same user turn belongs in
+        // its own progress card so terminal/browser previews and pills never trail the answer.
+        if (isAssistantFinalMessage(item.data as SessionMessage)) {
+          return false;
+        }
+        const messageMs = item.timestamp instanceof Date ? item.timestamp.getTime() : 0;
+        return messageMs > startMs && messageMs < endMs;
+      });
+      const attachToolsToExistingAssistant = (toolsToAttach: ToolExecutionRecord[]): boolean => {
+        if (toolsToAttach.length === 0 || existingAssistantIndex < 0) {
+          return false;
+        }
+        const existing = items[existingAssistantIndex]!;
+        const existingMessage = existing.data as AssistantChainMessage;
+        const existingTools = Array.isArray(existingMessage.tools)
+          ? (existingMessage.tools as ToolExecutionRecord[])
+          : [];
+        const nextTools = [...existingTools, ...toolsToAttach];
+        let nextMessage: AssistantChainMessage = { ...existingMessage, tools: nextTools };
+        const existingText = resolveContentText(existingMessage.content).trim();
+        if (!existingText) {
+          const fallbackMessage = resolveFallbackToolMessage(nextTools);
+          if (fallbackMessage) {
+            nextMessage = {
+              ...nextMessage,
+              content: fallbackMessage.text,
+              messageType: fallbackMessage.isReasoning ? 'thought' : 'message',
+              metadata: fallbackMessage.isReasoning
+                ? { ...(existingMessage.metadata ?? {}), isReasoning: true }
+                : { ...(existingMessage.metadata ?? {}), messageType: 'message' },
+            };
+          }
+        }
+        items[existingAssistantIndex] = { ...existing, data: nextMessage };
+        return true;
+      };
+      const appendSyntheticToolThought = (
+        toolsToAttach: ToolExecutionRecord[],
+        afterOutput = false
+      ): boolean => {
+        if (toolsToAttach.length === 0) {
+          return false;
+        }
+        const fallbackThought = resolveFallbackToolThought(toolsToAttach);
+        const maxToolTimestamp = toolsToAttach.reduce((latest, tool) => {
+          const toolTime = resolveToolTimestamp(tool);
+          return toolTime > latest ? toolTime : latest;
+        }, startMs + 1);
+        let messageMs = Math.max(startMs + 1, maxToolTimestamp, afterOutput ? lastFinalMs + 1 : 0);
+        if (messageMs <= lastAssistantMs) {
+          messageMs = lastAssistantMs + 1;
+        }
+        lastAssistantMs = messageMs;
+        items.push({
+          type: 'message',
+          timestamp: new Date(messageMs),
+          data: {
+            role: 'assistant',
+            content: fallbackThought?.text ?? '',
+            timestamp: new Date(messageMs),
+            messageType: fallbackThought?.isReasoning ? 'thought' : undefined,
+            metadata: fallbackThought?.isReasoning ? { isReasoning: true } : undefined,
+            tools: toolsToAttach,
+          },
+        });
+        return true;
+      };
+      if (attachToolsToExistingAssistant(toolsBeforeFinal)) {
+        addedSynthetic = true;
+      } else if (appendSyntheticToolThought(toolsBeforeFinal)) {
+        addedSynthetic = true;
+      }
+      if (appendSyntheticToolThought(toolsAfterFinal, true)) {
+        addedSynthetic = true;
+      }
+    });
+    if (addedSynthetic) {
+      hasAssistantMessage = true;
+    }
+  }
+  const lastUserTimestamp =
+    items.reduce<number | null>((latest, item) => {
+      if (item.type !== 'message' || item.data?.role !== 'user') {
+        return latest;
+      }
+      const ms = item.timestamp.getTime();
+      return latest === null || ms > latest ? ms : latest;
+    }, null) ?? null;
+  const lastAssistantEntry =
+    items.reduce<TextChatTimelineItem | null>((latest, item) => {
+      if (item.type !== 'message' || item.data?.role !== 'assistant') {
+        return latest;
+      }
+      if (!latest || item.timestamp.getTime() > latest.timestamp.getTime()) {
+        return item;
+      }
+      return latest;
+    }, null) ?? null;
+  const lastAssistantTimestamp = lastAssistantEntry?.timestamp.getTime() ?? null;
+  const pendingTools = actionableTools.filter(isToolExecutionInProgress);
+  const pendingToolsAfterLastAssistant =
+    lastAssistantTimestamp !== null
+      ? pendingTools.filter(tool => resolveToolTimestamp(tool) > lastAssistantTimestamp)
+      : pendingTools;
+  const toolsAfterLastAssistant =
+    lastAssistantTimestamp !== null
+      ? actionableTools.filter(tool => resolveToolTimestamp(tool) > lastAssistantTimestamp)
+      : actionableTools;
+  const toolsAfterLastUser =
+    lastUserTimestamp !== null
+      ? actionableTools.filter(tool => resolveToolTimestamp(tool) > lastUserTimestamp)
+      : actionableTools;
+  const lastAssistantMessage = lastAssistantEntry?.data as
+    | SessionConversation['messages'][number]
+    | undefined;
+  const lastAssistantIsFinal = isAssistantFinalMessage(lastAssistantMessage);
+  const shouldAppendToolReasonAfterAssistant =
+    toolsAfterLastAssistant.length > 0 && !lastAssistantIsFinal;
+  const shouldShowPendingToolThought =
+    pendingToolsAfterLastAssistant.length > 0 && !hidePrewarmAssistant && !lastAssistantIsFinal;
+  const needsFollowUpAssistant =
+    actionableTools.length > 0 &&
+    !hidePrewarmAssistant &&
+    lastUserTimestamp !== null &&
+    (lastAssistantTimestamp === null || lastAssistantTimestamp < lastUserTimestamp) &&
+    toolsAfterLastUser.length > 0;
+  if (
+    needsFollowUpAssistant ||
+    shouldShowPendingToolThought ||
+    shouldAppendToolReasonAfterAssistant ||
+    (!hasAssistantMessage && actionableTools.length > 0)
+  ) {
+    const fallbackTools = shouldShowPendingToolThought
+      ? pendingToolsAfterLastAssistant
+      : shouldAppendToolReasonAfterAssistant
+        ? toolsAfterLastAssistant
+        : needsFollowUpAssistant
+          ? toolsAfterLastUser
+          : filteredTools;
+    const fallbackThought = resolveFallbackToolThought(fallbackTools);
+    if (fallbackThought) {
+      const maxToolTimestamp = fallbackTools.reduce((latest, tool) => {
+        const toolTime = resolveToolTimestamp(tool);
+        return toolTime > latest ? toolTime : latest;
+      }, 0);
+      const baseTimestamp =
+        maxToolTimestamp > 0 ? maxToolTimestamp : new Date(session.lastActivity).getTime();
+      const anchorTimestamp =
+        lastUserTimestamp !== null ? Math.max(baseTimestamp, lastUserTimestamp + 1) : baseTimestamp;
+      const messageTimestamp = new Date(anchorTimestamp);
+      items.push({
+        type: 'message',
+        timestamp: messageTimestamp,
+        data: {
+          role: 'assistant',
+          content: fallbackThought.text,
+          timestamp: messageTimestamp,
+          messageType: fallbackThought.isReasoning ? 'thought' : undefined,
+          metadata: fallbackThought.isReasoning ? { isReasoning: true } : undefined,
+          tools: fallbackTools,
+        },
+      });
+    }
+  }
+  const latestToolReasonThought =
+    !hidePrewarmAssistant && !lastAssistantIsFinal && actionableTools.length > 0
+      ? resolveFallbackToolThought(actionableTools)
+      : null;
+  if (latestToolReasonThought?.text) {
+    const normalizedLatestThought = latestToolReasonThought.text.trim().toLowerCase();
+    const hasVisibleMatchingThought = items.some(item => {
+      if (item.type !== 'message' || item.data?.role !== 'assistant') {
+        return false;
+      }
+      if (!isAssistantThoughtMessage(item.data as SessionConversation['messages'][number])) {
+        return false;
+      }
+      return resolveContentText(item.data.content).trim().toLowerCase() === normalizedLatestThought;
+    });
+    if (!hasVisibleMatchingThought) {
+      const maxToolTimestamp = actionableTools.reduce((latest, tool) => {
+        const toolTime = resolveToolTimestamp(tool);
+        return toolTime > latest ? toolTime : latest;
+      }, 0);
+      const baseTimestamp =
+        maxToolTimestamp > 0 ? maxToolTimestamp : new Date(session.lastActivity).getTime();
+      const messageTimestamp = new Date(baseTimestamp + 1);
+      items.push({
+        type: 'message',
+        timestamp: messageTimestamp,
+        data: {
+          role: 'assistant',
+          content: latestToolReasonThought.text,
+          timestamp: messageTimestamp,
+          messageType: latestToolReasonThought.isReasoning ? 'thought' : undefined,
+          metadata: latestToolReasonThought.isReasoning ? { isReasoning: true } : undefined,
+          tools: actionableTools,
+        },
+      });
+    }
+  }
+
+  const resolveItemTimestamp = (item: TextChatTimelineItem): number => {
+    const ms = item.timestamp instanceof Date ? item.timestamp.getTime() : 0;
+    return Number.isFinite(ms) ? ms : 0;
+  };
+
+  // Sort by timestamp, then preserve insertion order for ties.
+  const orderedItems = items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const timeDiff = resolveItemTimestamp(a.item) - resolveItemTimestamp(b.item);
+      if (timeDiff !== 0) {
+        return timeDiff;
+      }
+      return a.index - b.index;
+    })
+    .map(entry => entry.item);
+
+  return orderedItems;
+}
+
+export interface TextChatTimelineItem {
+  type: 'message' | 'task-assignment' | 'task-message';
+  timestamp: Date;
+  data: any;
+}
+
+/**
+ * TextChatTimeline Props - Simplified with store-based data fetching.
+ *
+ * Data now read from stores:
+ * - session: sessionConversationStore (fallback to sessionProp if provided)
+ * - isSessionActive, wasSessionManuallyStopped: sessionStreamingStore
+ * - agentName, agentShortDescription, examplePhrases: agentStore
+ * - latestAssistantMessage: derived internally from session
+ *
+ * Props moved to useTextChatTimelineController hook:
+ * - isStreaming (from useSessionStreamingStore)
+ * - collapsedMessages (local UI state in hook)
+ * - pendingToolApproval, approvingToolId (from useVoiceSessionStore)
+ * - onToggleMessageCollapsed (handler in hook)
+ */
+interface TextChatTimelineProps {
+  deviceId?: string | null;
+  // Primary identifiers - component fetches data from stores
+  sessionId: string;
+  agentId: string;
+  /** Durable todo records used to restore completion proof cards after refresh. */
+  todos?: SessionTodoItem[];
+
+  // Optional session override (for cases where session is managed by parent)
+  sessionProp?: SessionConversation | null;
+
+  // Optional agent override (for remote chat where agent is not in store)
+  agentOverride?: {
+    id?: string;
+    name?: string;
+    shortDescription?: string;
+    examplePhrases?: Array<string | { phrase: string; tags?: string[] }>;
+  } | null;
+
+  // Optional filtered example phrases (overrides agent.examplePhrases if provided)
+  filteredExamplePhrases?: string[];
+
+  // Formatting utility
+  formatTimestamp?: (date: Date) => string;
+
+  // Action callbacks
+  onLiveStreamPreviewOpen?: (streamId: string, frameTimestamp?: number | null) => void;
+
+  // Optional UI props
+  streamingText?: string;
+  isStreamingTextSyntheticFiller?: boolean;
+  pendingToolApprovalOverride?: SessionPausedAction | null;
+  /** Task fallback for the same area that displays pending tool approvals. */
+  taskActionCard?: ReactNode;
+  showHiddenMessages?: boolean;
+  conversationOnly?: boolean;
+  userMessageSentCounter?: number;
+  conversationLoading?: boolean;
+  isRequestInFlight?: boolean;
+  localUserMessagePending?: boolean;
+  isChatActiveOverride?: boolean;
+  hasOlderHistory?: boolean;
+  loadingOlderHistory?: boolean;
+  onLoadOlderHistory?: () => Promise<void> | void;
+
+  // Optional callbacks and dialog state
+  onExamplePhraseSelect?: (phrase: string) => void;
+  showExampleChipsInEmptyState?: boolean;
+  onToolDialogToggle?: (isOpen: boolean) => void;
+  exampleCarouselVariant?: 'default' | 'compact';
+  isDialogOpen?: boolean;
+  onAssistantDialogOpen?: () => void;
+  onOpenTodoDialog?: () => void;
+  /** Hide prewarm greeting messages (e.g., smart summons). */
+  hidePrewarmGreeting?: boolean;
+  /** Force compact timeline spacing regardless of viewport breakpoints. */
+  compactSizing?: boolean;
+  /** Task schedule notice beside the pending approval notice at the end of chat. */
+  taskTriggerBanner?: React.ReactNode;
+  analyticsContext?: {
+    chatSurface?: string;
+    chatMode?: 'text' | 'voice';
+    sessionId?: string | null;
+    agentId?: string | null;
+  };
+}
+
+export type AssistantChainMessage = SessionConversation['messages'][number] & {
+  tools?: ToolExecutionRecord[];
+};
+
+type AssistantChainDialogPayload = {
+  messages: AssistantChainMessage[];
+};
+
+type AssistantMessageWithChain = AssistantChainMessage & {
+  __assistantChain?: AssistantChainMessage[];
+};
+
+type SubtasksDialogProps = {
+  parentMessage: AssistantChainMessage | null;
+  formatTimestamp: (date: Date) => string;
+  compact: boolean;
+  onClose: () => void;
+  onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
+};
+
+const formatSubtaskStatus = (status: SubsessionSummary['status']): string =>
+  status.charAt(0).toUpperCase() + status.slice(1);
+
+const SubtasksDialog = memo(function SubtasksDialog({
+  parentMessage,
+  formatTimestamp,
+  compact,
+  onClose,
+  onStreamPreviewClick,
+}: SubtasksDialogProps) {
+  const subtasks = Array.isArray(parentMessage?.subtasks) ? parentMessage.subtasks : [];
+  const [selectedSubtask, setSelectedSubtask] = useState<SubsessionSummary | null>(null);
+  const [childConversation, setChildConversation] = useState<SessionConversation | null>(null);
+  const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
+  const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const openSubtask = useCallback(async (subtask: SubsessionSummary) => {
+    setSelectedSubtask(subtask);
+    setChildConversation(null);
+    setSelectedTool(null);
+    setLoadError(null);
+    setLoadingSessionId(subtask.childSessionId);
+    try {
+      const result = await getRuntimeAPI().getChat(subtask.childSessionId, subtask.childAgentId, {
+        includeMessages: true,
+        includeToolExecutions: true,
+        includeFullToolData: false,
+        messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+        messageOffset: 0,
+        toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+        toolExecutionOffset: 0,
+      });
+      const conversation = (result.conversation ?? result.chat) as SessionConversation | undefined;
+      if (!conversation) {
+        throw new Error('Subtask conversation was not returned.');
+      }
+      setChildConversation({
+        ...conversation,
+        startTime: new Date(conversation.startTime),
+        lastActivity: new Date(conversation.lastActivity),
+        messages: (conversation.messages ?? []).map(message => ({
+          ...message,
+          timestamp: new Date(message.timestamp),
+        })),
+        toolExecutions: (conversation.toolExecutions ?? []).map(tool => ({
+          ...tool,
+          timestamp: new Date(tool.timestamp),
+        })),
+      });
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoadingSessionId(null);
+    }
+  }, []);
+
+  const childMessages = useMemo(() => {
+    if (!childConversation) {
+      return [];
+    }
+    const assistantMessages = childConversation.messages.filter(
+      message => message.role === 'assistant'
+    );
+    return (
+      assistantMessages.length > 0 ? assistantMessages : childConversation.messages
+    ) as AssistantChainMessage[];
+  }, [childConversation]);
+
+  if (!parentMessage) {
+    return null;
+  }
+
+  if (childConversation && selectedSubtask) {
+    return (
+      <>
+        <AssistantReasoningDialog
+          isOpen={true}
+          onClose={() => {
+            setChildConversation(null);
+            setSelectedSubtask(null);
+            setSelectedTool(null);
+          }}
+          messages={childMessages}
+          fallbackToolExecutions={childConversation.toolExecutions ?? []}
+          formatTimestamp={formatTimestamp}
+          sessionId={childConversation.id}
+          onStreamPreviewClick={onStreamPreviewClick}
+          onToolClick={tool => setSelectedTool(tool)}
+          compact={compact}
+        />
+        {selectedTool ? (
+          <ToolDetailDialog
+            execution={selectedTool}
+            onClose={() => setSelectedTool(null)}
+            sessionId={childConversation.id}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <Dialog
+      isOpen={true}
+      onClose={onClose}
+      maxWidth={compact ? 'xl' : '2xl'}
+      showCloseButton={false}
+      headerContent={null}
+      contentClassName="p-0"
+      className="overflow-hidden rounded-[22px] border border-neutral-200 bg-white text-neutral-950 shadow-[0_24px_60px_-34px_rgba(15,23,42,0.35)]"
+    >
+      <div className="flex items-center gap-2 border-b border-neutral-200 bg-white px-4 py-3">
+        <ListChecks size={16} className="text-neutral-600" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold text-neutral-950">
+            {subtasks.length} {subtasks.length === 1 ? 'subtask' : 'subtasks'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-full border border-neutral-200 bg-white p-1.5 text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950"
+          aria-label="Close subtasks"
+        >
+          <X size={15} />
+        </button>
+      </div>
+      <div className="max-h-[68vh] overflow-y-auto p-2">
+        {subtasks.map(subtask => {
+          const isLoading = loadingSessionId === subtask.childSessionId;
+          return (
+            <button
+              key={`${subtask.childAgentId}:${subtask.childSessionId}`}
+              type="button"
+              onClick={() => void openSubtask(subtask)}
+              className="flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left transition hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-neutral-300"
+            >
+              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-neutral-50 text-neutral-700">
+                {isLoading ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <ToolIcon
+                    toolPresentation={subtask.toolPresentation}
+                    iconClassName="h-4 w-4 rounded-sm"
+                  />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-neutral-950">
+                  {subtask.title}
+                </span>
+                {subtask.preview ? (
+                  <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-neutral-600">
+                    {subtask.preview}
+                  </span>
+                ) : null}
+                <span className="mt-1.5 block text-[11px] text-neutral-500">
+                  {formatSubtaskStatus(subtask.status)} · {subtask.messageCount} messages ·{' '}
+                  {subtask.toolExecutionCount} tools
+                </span>
+              </span>
+            </button>
+          );
+        })}
+        {loadError ? (
+          <div className="m-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            <AlertCircle size={14} className="mt-0.5 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+});
+
+const cloneAssistantMessageForChain = (message: AssistantChainMessage): AssistantChainMessage => {
+  const clonedTools = Array.isArray(message.tools)
+    ? [...(message.tools as ToolExecutionRecord[])].filter((tool): tool is ToolExecutionRecord =>
+        Boolean(tool)
+      )
+    : [];
+  return {
+    ...message,
+    tools: clonedTools,
+  };
+};
+
+export const buildAssistantMessageKey = (message: AssistantChainMessage): string => {
+  const timestamp = toTimestampValue(message.timestamp) ?? 0;
+  const explicitId =
+    typeof (message as { id?: string }).id === 'string'
+      ? ((message as { id?: string }).id as string)
+      : '';
+  const toolUseId = typeof message.toolUseId === 'string' ? message.toolUseId : '';
+  const contentSignature =
+    typeof message.content === 'string'
+      ? message.content
+      : (() => {
+          try {
+            return JSON.stringify(message.content ?? '');
+          } catch {
+            return String(message.content ?? '');
+          }
+        })();
+  return `${toolUseId}::${explicitId}::${timestamp}::${contentSignature}`;
+};
+
+const cloneAssistantChainMessages = (chain: AssistantChainMessage[]): AssistantChainMessage[] =>
+  chain.map(cloneAssistantMessageForChain);
+
+export const buildAssistantDialogChain = (
+  message: AssistantChainMessage
+): AssistantChainMessage[] => {
+  const chainSource = Array.isArray((message as AssistantMessageWithChain).__assistantChain)
+    ? ((message as AssistantMessageWithChain).__assistantChain as AssistantChainMessage[])
+    : [message];
+  const normalized = chainSource.length > 0 ? chainSource : [message];
+  const result = cloneAssistantChainMessages(normalized);
+
+  // Debug logging removed to reduce noise in production builds
+
+  return result;
+};
+
+const createToolKey = (tool: ToolExecutionRecord | null | undefined, fallback: string): string => {
+  if (!tool) {
+    return fallback;
+  }
+  if (typeof tool.id === 'string' && tool.id.trim().length > 0) {
+    return `id:${tool.id.trim()}`;
+  }
+  return resolveToolExecutionKey(tool, fallback);
+};
+
+export const mergeTimelineToolExecutions = (
+  previous: ToolExecutionRecord[],
+  current: ToolExecutionRecord[]
+): ToolExecutionRecord[] => {
+  if (previous.length === 0) {
+    return current;
+  }
+  if (current.length === 0) {
+    return previous;
+  }
+
+  const currentByKey = new Map<string, ToolExecutionRecord>();
+  current.forEach((tool, index) => {
+    currentByKey.set(createToolKey(tool, `timeline-tool-${index}`), tool);
+  });
+  const seen = new Set<string>();
+  const merged = previous.map((tool, index) => {
+    const key = createToolKey(tool, `timeline-tool-${index}`);
+    seen.add(key);
+    const incoming = currentByKey.get(key);
+    return incoming ? mergeTimelineToolExecutionRecord(tool, incoming) : tool;
+  });
+  current.forEach((tool, index) => {
+    const key = createToolKey(tool, `timeline-tool-${index}`);
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(tool);
+    }
+  });
+  return merged;
+};
+
+// This cache only bridges short incremental-hydration gaps. It must not become a second,
+// unbounded copy of every tool request, response, screenshot, and terminal payload in a chat.
+export const TIMELINE_TOOL_CACHE_LIMIT = 80;
+export const boundTimelineToolExecutions = (tools: ToolExecutionRecord[]): ToolExecutionRecord[] =>
+  tools.length > TIMELINE_TOOL_CACHE_LIMIT
+    ? tools.slice(tools.length - TIMELINE_TOOL_CACHE_LIMIT)
+    : tools;
+
+export const areAssistantChainsEqual = (
+  previous: AssistantChainMessage[] | undefined,
+  next: AssistantChainMessage[]
+): boolean => {
+  if (!previous) {
+    return false;
+  }
+  if (previous.length !== next.length) {
+    return false;
+  }
+  for (let i = 0; i < previous.length; i += 1) {
+    if (buildAssistantMessageKey(previous[i]) !== buildAssistantMessageKey(next[i])) {
+      return false;
+    }
+    const prevTools = Array.isArray(previous[i].tools)
+      ? (previous[i].tools as ToolExecutionRecord[])
+      : [];
+    const nextTools = Array.isArray(next[i].tools) ? (next[i].tools as ToolExecutionRecord[]) : [];
+    if (prevTools.length !== nextTools.length) {
+      return false;
+    }
+    for (let j = 0; j < prevTools.length; j += 1) {
+      if (
+        createToolKey(prevTools[j], `${i}-${j}-prev`) !==
+        createToolKey(nextTools[j], `${i}-${j}-next`)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
+const isSameAssistantMessage = (
+  candidate: AssistantChainMessage | null,
+  latest: AssistantChainMessage | null
+): boolean => {
+  if (!candidate || !latest) {
+    return false;
+  }
+  if (candidate === latest) {
+    return true;
+  }
+  if (getMessageAuthor(candidate)?.id !== getMessageAuthor(latest)?.id) return false;
+  const candidateId = candidate.toolUseId || candidate.id;
+  const latestId = latest.toolUseId || latest.id;
+  if (candidateId && latestId) return candidateId === latestId;
+  const candidateTs = toTimestampValue(candidate.timestamp);
+  const latestTs = toTimestampValue(latest.timestamp);
+  if (candidateTs !== null && latestTs !== null) {
+    return candidateTs === latestTs;
+  }
+  if (typeof candidate.content === 'string' && typeof latest.content === 'string') {
+    return candidate.content === latest.content;
+  }
+  return false;
+};
+
+export const collapseAssistantTimelineItems = (
+  timelineItems: TextChatTimelineItem[],
+  toolExecutions?: ToolExecutionRecord[],
+  defaultAuthorId?: string
+): TextChatTimelineItem[] => {
+  if (!timelineItems || (timelineItems.length === 0 && !toolExecutions?.length)) {
+    return timelineItems;
+  }
+
+  return groupChatCards(
+    addTaskAssignmentEntries(timelineItems, toolExecutions ?? []),
+    defaultAuthorId
+  );
+};
+
+/** Compatibility export for callers: output cards never suppress reasoning cards. */
+export const filterThoughtCardsHiddenByLaterFinal = (
+  items: TextChatTimelineItem[]
+): TextChatTimelineItem[] => items;
+
+const EMPTY_TIMELINE_ITEMS: TextChatTimelineItem[] = [];
+const EMPTY_TOOLS_CACHE_KEY: object = {};
+
+type TimelineBuildOptions = {
+  includeHiddenMessages?: boolean;
+  hidePrewarmGreeting?: boolean;
+  todos?: SessionTodoItem[];
+  hasOlderHistory?: boolean;
+};
+
+type BuiltTimelineCacheEntry = {
+  sessionId: string;
+  toolExecutions: ToolExecutionRecord[] | undefined;
+  contentFingerprint: string;
+  todos: SessionTodoItem[] | undefined;
+  includeHiddenMessages: boolean;
+  hidePrewarmGreeting: boolean;
+  title: string;
+  startTime: SessionConversation['startTime'] | undefined;
+  hiddenUntilUserMessage: boolean;
+  firstUserMessage: unknown;
+  recentPreviewFirstMessage: unknown;
+  items: TextChatTimelineItem[];
+};
+
+type CollapsedTimelineCacheEntry = {
+  fingerprint: string;
+  items: TextChatTimelineItem[];
+};
+
+const fingerprintTimelineContent = (
+  session: SessionConversation,
+  options?: TimelineBuildOptions
+): string => {
+  const messages = session.messages ?? [];
+  const tools = session.toolExecutions ?? [];
+  // Sparse reconciliation can enrich any existing message, including with equal-length text.
+  // Lengths and a four-message tail cannot identify that change and can replay stale cards.
+  const messageFingerprint = JSON.stringify(
+    messages.map(message => [
+      message.id,
+      message.clientMessageId,
+      message.role,
+      message.messageType,
+      getChatCardKind(message),
+      message.content,
+      message.timestamp,
+      message.status,
+      message.hidden,
+      message.metadata?.author,
+      message.metadata?.timelineSequence,
+    ])
+  );
+  return [
+    messages.length,
+    messageFingerprint,
+    tools.length,
+    tools.map(fingerprintToolRecord).join(','),
+    options?.todos?.length ?? 0,
+    session.sessionContext?.hasOlderMessages === true ? '1' : '0',
+    options?.hasOlderHistory === true ? '1' : '0',
+  ].join('|');
+};
+
+const fingerprintToolList = (tools?: ToolExecutionRecord[]): string =>
+  (tools ?? []).map(fingerprintToolRecord).join(',');
+
+let builtTimelineCache = new WeakMap<object, BuiltTimelineCacheEntry>();
+let collapsedTimelineCache = new WeakMap<
+  TextChatTimelineItem[],
+  WeakMap<object, CollapsedTimelineCacheEntry>
+>();
+
+const readSessionContextField = (
+  session: SessionConversation | null | undefined,
+  field: string
+): unknown => {
+  const context = session?.sessionContext;
+  if (!context || typeof context !== 'object') {
+    return undefined;
+  }
+  return (context as Record<string, unknown>)[field];
+};
+
+const resolveBuiltTimelineCacheKey = (session: SessionConversation): object | null => {
+  if (Array.isArray(session.messages)) {
+    return session.messages;
+  }
+  if (Array.isArray(session.toolExecutions)) {
+    return session.toolExecutions;
+  }
+  return null;
+};
+
+export const resetTimelineMemoCacheForTests = (): void => {
+  builtTimelineCache = new WeakMap();
+  collapsedTimelineCache = new WeakMap();
+};
+
+export function getMemoizedBuiltTimelineItems(
+  session: SessionConversation | null,
+  options?: TimelineBuildOptions
+): TextChatTimelineItem[] {
+  if (!session) {
+    return EMPTY_TIMELINE_ITEMS;
+  }
+  const includeHiddenMessages = options?.includeHiddenMessages === true;
+  const hidePrewarmGreeting = options?.hidePrewarmGreeting === true;
+  const todos = options?.todos;
+  const cacheKey = resolveBuiltTimelineCacheKey(session);
+  const existing = cacheKey ? builtTimelineCache.get(cacheKey) : undefined;
+  const contentFingerprint = fingerprintTimelineContent(session, options);
+  if (
+    existing &&
+    existing.sessionId === session.id &&
+    existing.toolExecutions === session.toolExecutions &&
+    existing.contentFingerprint === contentFingerprint &&
+    existing.todos === todos &&
+    existing.includeHiddenMessages === includeHiddenMessages &&
+    existing.hidePrewarmGreeting === hidePrewarmGreeting &&
+    existing.title === (session.title ?? '') &&
+    existing.startTime === session.startTime &&
+    existing.hiddenUntilUserMessage === (session.sessionContext?.hiddenUntilUserMessage === true) &&
+    existing.firstUserMessage === readSessionContextField(session, 'firstUserMessage') &&
+    existing.recentPreviewFirstMessage ===
+      readSessionContextField(session, 'recentPreviewFirstMessage')
+  ) {
+    return existing.items;
+  }
+  const items = buildTimelineItems(session, options);
+  if (cacheKey) {
+    builtTimelineCache.set(cacheKey, {
+      sessionId: session.id,
+      toolExecutions: session.toolExecutions,
+      contentFingerprint,
+      todos,
+      includeHiddenMessages,
+      hidePrewarmGreeting,
+      title: session.title ?? '',
+      startTime: session.startTime,
+      hiddenUntilUserMessage: session.sessionContext?.hiddenUntilUserMessage === true,
+      firstUserMessage: readSessionContextField(session, 'firstUserMessage'),
+      recentPreviewFirstMessage: readSessionContextField(session, 'recentPreviewFirstMessage'),
+      items,
+    });
+  }
+  return items;
+}
+
+export function getMemoizedCollapsedTimelineItems(
+  items: TextChatTimelineItem[],
+  toolExecutions?: ToolExecutionRecord[],
+  defaultAuthorId?: string
+): TextChatTimelineItem[] {
+  if (!items.length) {
+    return items;
+  }
+  const toolsKey: object = toolExecutions ?? EMPTY_TOOLS_CACHE_KEY;
+  const fingerprint = JSON.stringify([defaultAuthorId, fingerprintToolList(toolExecutions)]);
+  const existingByTools = collapsedTimelineCache.get(items);
+  const cached = existingByTools?.get(toolsKey);
+  if (cached && cached.fingerprint === fingerprint) {
+    return cached.items;
+  }
+  const collapsed = collapseAssistantTimelineItems(items, toolExecutions, defaultAuthorId);
+  const nextByTools = existingByTools ?? new WeakMap<object, CollapsedTimelineCacheEntry>();
+  nextByTools.set(toolsKey, { fingerprint, items: collapsed });
+  collapsedTimelineCache.set(items, nextByTools);
+  return collapsed;
+}
+
+export function getMemoizedCollapsedTimelineFromSession(
+  session: SessionConversation | null,
+  options?: TimelineBuildOptions
+): TextChatTimelineItem[] {
+  const items = getMemoizedBuiltTimelineItems(session, options);
+  return getMemoizedCollapsedTimelineItems(items, session?.toolExecutions, session?.agentId);
+}
+
+/** Build each normal timeline before merging, so tools never attach to another speaker. */
+// Memoized carousel item to prevent re-renders during scroll
+
+export const TextChatTimeline = memo(function TextChatTimeline({
+  deviceId,
+  // Primary identifiers
+  sessionId,
+  agentId,
+  todos,
+  sessionProp,
+  agentOverride = null,
+  filteredExamplePhrases,
+  formatTimestamp = (date: Date): string => defaultFormatTimestamp(date),
+
+  // Action callbacks
+  onLiveStreamPreviewOpen,
+
+  // Optional UI props
+  streamingText,
+  isStreamingTextSyntheticFiller,
+  pendingToolApprovalOverride,
+  taskActionCard,
+  showHiddenMessages,
+  conversationOnly = false,
+  userMessageSentCounter,
+  conversationLoading = false,
+  isRequestInFlight,
+  localUserMessagePending,
+  isChatActiveOverride,
+  hasOlderHistory,
+  loadingOlderHistory,
+  onLoadOlderHistory,
+
+  // Optional callbacks and dialog state
+  onExamplePhraseSelect,
+  showExampleChipsInEmptyState,
+  onToolDialogToggle,
+  exampleCarouselVariant,
+  isDialogOpen,
+  onAssistantDialogOpen,
+  onOpenTodoDialog,
+  hidePrewarmGreeting = false,
+  compactSizing = false,
+  taskTriggerBanner,
+  analyticsContext,
+}: TextChatTimelineProps) {
+  const { t } = useTypedTranslation();
+  // ============================================================================
+  // Store reads - session data
+  // ============================================================================
+  // Select directly from conversations to ensure proper Zustand subscription
+  const storeConversation = useSessionConversationStore(state =>
+    sessionId ? (state.conversations[sessionId] ?? null) : null
+  );
+
+  // Use sessionProp if provided (for backward compatibility), otherwise use store
+  const session = useMemo((): SessionConversation => {
+    if (sessionProp) {
+      return sessionProp;
+    }
+    if (storeConversation) {
+      return storeConversation;
+    }
+    // Create a minimal placeholder if no session available
+    const now = new Date();
+    return {
+      id: sessionId,
+      agentId,
+      agentName: '',
+      sessionPath: '',
+      startTime: now,
+      lastActivity: now,
+      title: '',
+      messages: [],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+  }, [sessionProp, storeConversation, sessionId, agentId]);
+
+  // ============================================================================
+  // Store reads - agent data
+  // Falls back to agentOverride for remote chat where agent is not in store
+  // ============================================================================
+  const agents = useAgentStore(state => state.agents);
+  const agentFromStore = useMemo(
+    () => agents.find(a => a.id === agentId) ?? null,
+    [agents, agentId]
+  );
+  const agent = agentOverride ?? agentFromStore;
+
+  const agentName = useMemo(() => {
+    // The loaded conversation owns its speaker identity. A workspace/agent overlay
+    // can still contain the previously selected employee while auth refreshes.
+    if (session.agentName) return session.agentName;
+    if (agent?.id === session.agentId && agent.name) return agent.name;
+    return null;
+  }, [agent?.id, agent?.name, session.agentId, session.agentName]);
+
+  // Get user info for variable substitution in streaming text
+  const { user } = useAuth();
+  const userInfoForSubstitution = useMemo((): UserInfoForSubstitution => {
+    const name =
+      user?.firstName && user?.lastName ? `${user.firstName} ${user.lastName}` : user?.firstName;
+    return {
+      firstName: resolveUserGivenName({
+        firstName: user?.firstName,
+        lastName: user?.lastName,
+        name,
+        email: user?.email,
+      }),
+      lastName: user?.lastName,
+      name,
+      email: user?.email,
+    };
+  }, [user?.firstName, user?.lastName, user?.email]);
+
+  const isAwaitingUserMessage =
+    session.sessionContext?.awaitingUserMessage === true ||
+    session.sessionContext?.hiddenUntilUserMessage === true;
+  const hasSubmittedUserMessage =
+    localUserMessagePending === true ||
+    (userMessageSentCounter ?? 0) > 0 ||
+    (session.messages ?? []).some(message => message.role === 'user' && message.hidden !== true);
+  const effectiveIsAwaitingUserMessage = isAwaitingUserMessage && !hasSubmittedUserMessage;
+  const prewarmExamplePhrases = useMemo(() => {
+    const raw = session.sessionContext?.prewarmExamplePhrases;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
+      .filter((phrase): phrase is string => phrase.length > 0);
+  }, [session.sessionContext?.prewarmExamplePhrases]);
+  const voiceSessionState = useVoiceSessionStore(state =>
+    sessionId ? state.sessions[sessionId] : undefined
+  );
+  const settingsSessionState = useChatSettingsStore(state =>
+    sessionId ? state.sessions[sessionId] : undefined
+  );
+  const effectiveShowHiddenMessages =
+    showHiddenMessages ?? settingsSessionState?.showHiddenMessages ?? false;
+  const effectiveShowExampleChipsInEmptyState =
+    (showExampleChipsInEmptyState ?? true) && !hasSubmittedUserMessage;
+  const effectiveExampleCarouselVariant =
+    exampleCarouselVariant ?? (compactSizing ? 'compact' : 'default');
+  const effectiveAnalyticsContext = useMemo(
+    () =>
+      analyticsContext ?? {
+        chatMode: voiceSessionState?.isVoiceMode ? ('voice' as const) : ('text' as const),
+        sessionId: session.id ?? sessionId,
+        agentId: session.agentId ?? agentId,
+      },
+    [
+      agentId,
+      analyticsContext,
+      session.agentId,
+      session.id,
+      sessionId,
+      voiceSessionState?.isVoiceMode,
+    ]
+  );
+  const effectiveFilteredExamplePhrases =
+    filteredExamplePhrases ?? voiceSessionState?.textTimelineExamplePhrases ?? [];
+  const analyticsSessionId = effectiveAnalyticsContext?.sessionId ?? session.id ?? sessionId;
+  const analyticsAgentId = effectiveAnalyticsContext?.agentId ?? session.agentId ?? agentId;
+  const toolPreviewScope = useMemo(() => {
+    const scopedSessionId = session.id ?? sessionId;
+    return scopedSessionId ? { agentId: session.agentId ?? agentId, sessionId: scopedSessionId, deviceId } : null;
+  }, [session.id, session.agentId, sessionId, agentId, deviceId]);
+
+  const trackTimelineEvent = useCallback(
+    (eventName: string, params?: Record<string, unknown>) => {
+      analyticsService.trackEvent(eventName, {
+        chat_surface: effectiveAnalyticsContext?.chatSurface,
+        chat_mode: effectiveAnalyticsContext?.chatMode,
+        session_id: analyticsSessionId || undefined,
+        agent_id: analyticsAgentId || undefined,
+        ...params,
+      });
+    },
+    [
+      analyticsAgentId,
+      effectiveAnalyticsContext?.chatMode,
+      effectiveAnalyticsContext?.chatSurface,
+      analyticsSessionId,
+    ]
+  );
+
+  // Check if we should hide prewarm assistant content (including streaming text)
+  // This matches the logic in buildTimelineItems for consistency
+  const hasVisibleUserMessage = useMemo(() => {
+    const sourceMessages = effectiveShowHiddenMessages
+      ? (session.messages ?? [])
+      : (session.messages ?? []).filter(message => message.hidden !== true);
+    return sourceMessages.some(message => message.role === 'user');
+  }, [effectiveShowHiddenMessages, session.messages]);
+
+  const examplePhrases = useMemo(() => {
+    if (effectiveIsAwaitingUserMessage && prewarmExamplePhrases.length > 0) {
+      return prewarmExamplePhrases;
+    }
+    // Use filtered example phrases if provided (already filtered by ChatDialog controller)
+    if (effectiveFilteredExamplePhrases.length > 0) {
+      return effectiveFilteredExamplePhrases;
+    }
+    // Fall back to agent's example phrases
+    if (!agent?.examplePhrases) return [];
+    return (agent.examplePhrases as Array<string | { phrase: string }>)
+      .map(ep => (typeof ep === 'string' ? ep : ep.phrase))
+      .filter((p): p is string => typeof p === 'string' && p.trim().length > 0);
+  }, [
+    effectiveFilteredExamplePhrases,
+    agent?.examplePhrases,
+    effectiveIsAwaitingUserMessage,
+    prewarmExamplePhrases,
+  ]);
+
+  // ============================================================================
+  // Store reads - session streaming state
+  // ============================================================================
+  const activeSession = useSessionStreamingStore(state =>
+    sessionId ? state.activeSessions[sessionId] : undefined
+  );
+  const isEnded = useSessionStreamingStore(state =>
+    sessionId ? Boolean(state.endedSessions[sessionId]) : false
+  );
+  // Use the store's canonical activity check (status + pending approvals)
+  // so remote chat behavior matches desktop during reconnect/race windows.
+  const isSessionActive = useSessionStreamingStore(state =>
+    sessionId ? state.isActive(sessionId) : false
+  );
+  const wasSessionManuallyStopped =
+    Boolean(activeSession?.status === 'stopped') && !isEnded && !isSessionActive;
+  const effectiveStreamingText =
+    streamingText ??
+    voiceSessionState?.textTimelineStreamingOutput ??
+    voiceSessionState?.streamingOutput ??
+    '';
+  const effectiveIsStreamingTextSyntheticFiller =
+    isStreamingTextSyntheticFiller ??
+    voiceSessionState?.textTimelineStreamingIsSyntheticFiller ??
+    false;
+  const effectivePendingToolApprovalOverride =
+    pendingToolApprovalOverride ??
+    voiceSessionState?.textTimelinePendingApprovalOverride ??
+    undefined;
+  const effectiveRequestInFlight = isRequestInFlight ?? Boolean(voiceSessionState?.isLoading);
+  const effectiveHasOlderHistory =
+    hasOlderHistory ?? voiceSessionState?.textTimelineHasOlderHistory ?? false;
+  const effectiveLoadingOlderHistory =
+    loadingOlderHistory ?? voiceSessionState?.textTimelineLoadingOlderHistory ?? false;
+  const requestTextTimelineLoadOlderHistory = useVoiceSessionStore(
+    state => state.requestTextTimelineLoadOlderHistory
+  );
+  const requestTextTimelineAssistantDialogOpen = useVoiceSessionStore(
+    state => state.requestTextTimelineAssistantDialogOpen
+  );
+  const requestTextTimelineTodoDialogOpen = useVoiceSessionStore(
+    state => state.requestTextTimelineTodoDialogOpen
+  );
+  const requestTextTimelineApprovalDialogOpen = useVoiceSessionStore(
+    state => state.requestTextTimelineApprovalDialogOpen
+  );
+  const requestTextTimelineExamplePhraseSelect = useVoiceSessionStore(
+    state => state.requestTextTimelineExamplePhraseSelect
+  );
+  const triggerStreamClick = useVoiceSessionStore(state => state.triggerStreamClick);
+  const canRequestOlderHistory = Boolean(onLoadOlderHistory || sessionId);
+  const approvalDialogSessionId = session.id ?? sessionId ?? null;
+  const canOpenApprovalDialog = Boolean(approvalDialogSessionId);
+  const handleOpenApprovalDialog = useCallback(() => {
+    if (!approvalDialogSessionId) {
+      return;
+    }
+    requestTextTimelineApprovalDialogOpen(approvalDialogSessionId);
+  }, [approvalDialogSessionId, requestTextTimelineApprovalDialogOpen]);
+
+  // ============================================================================
+  // Derived state - timeline items and latest assistant message
+  // ============================================================================
+
+  const shouldHidePrewarmGreeting =
+    hidePrewarmGreeting || (effectiveIsAwaitingUserMessage && !hasVisibleUserMessage);
+
+  // Tool executions are append-only timeline events. During incremental hydration the
+  // conversation payload can briefly omit an execution that was already rendered; retain it
+  // for this session and replace it when a newer record with the same identity arrives.
+  const timelineToolCacheRef = useRef<{
+    sessionId: string;
+    tools: ToolExecutionRecord[];
+  }>({ sessionId: '', tools: [] });
+  const timelineSessionId = session.id ?? sessionId ?? '';
+  if (timelineToolCacheRef.current.sessionId !== timelineSessionId) {
+    timelineToolCacheRef.current = { sessionId: timelineSessionId, tools: [] };
+  }
+  const stableToolExecutions = useMemo(() => {
+    const tools = mergeTimelineToolExecutions(
+      timelineToolCacheRef.current.tools,
+      session.toolExecutions ?? []
+    );
+    timelineToolCacheRef.current = {
+      sessionId: timelineSessionId,
+      tools: boundTimelineToolExecutions(tools),
+    };
+    return tools;
+  }, [session.toolExecutions, timelineSessionId]);
+  const timelineSession = useMemo(
+    () =>
+      stableToolExecutions === session.toolExecutions
+        ? session
+        : { ...session, toolExecutions: stableToolExecutions },
+    [session, stableToolExecutions]
+  );
+
+  // Build timeline items internally from session. lastActivity and live-stream
+  // snapshot churn must not rebuild the message/tool tree.
+  const items = useMemo(
+    () =>
+      getMemoizedBuiltTimelineItems(timelineSession, {
+        includeHiddenMessages: effectiveShowHiddenMessages,
+        hidePrewarmGreeting: shouldHidePrewarmGreeting,
+        todos,
+        hasOlderHistory: effectiveHasOlderHistory,
+      }),
+    [
+      effectiveHasOlderHistory,
+      effectiveShowHiddenMessages,
+      shouldHidePrewarmGreeting,
+      timelineSession.id,
+      timelineSession.messages,
+      timelineSession.messages?.length,
+      timelineSession.sessionContext,
+      timelineSession.startTime,
+      timelineSession.title,
+      timelineSession.toolExecutions,
+      fingerprintToolList(timelineSession.toolExecutions),
+      todos,
+    ]
+  );
+
+  // Use controller hook to get store values and local UI state
+  const controller = useTextChatTimelineController({
+    sessionId,
+    pendingToolApprovalOverride: effectivePendingToolApprovalOverride,
+  });
+
+  // Destructure controller state
+  const {
+    isStreaming,
+    pendingToolApproval,
+    approvingToolId,
+    collapsedMessages,
+    onToggleMessageCollapsed,
+  } = controller;
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const timelineContentRef = useRef<HTMLDivElement | null>(null);
+  const updateIsAtBottomRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    const handleTimelineCopy = (event: ClipboardEvent) => {
+      const container = scrollContainerRef.current;
+      const selection = window.getSelection();
+      if (
+        !container ||
+        !selection ||
+        selection.isCollapsed ||
+        !selection.anchorNode ||
+        !selection.focusNode ||
+        !container.contains(selection.anchorNode) ||
+        !container.contains(selection.focusNode)
+      ) {
+        return;
+      }
+
+      const selectedText = selection.toString();
+      if (!selectedText || !event.clipboardData) {
+        return;
+      }
+
+      event.clipboardData.setData('text/plain', selectedText);
+      event.preventDefault();
+    };
+
+    document.addEventListener('copy', handleTimelineCopy, true);
+    return () => document.removeEventListener('copy', handleTimelineCopy, true);
+  }, []);
+
+  const releaseComposerFocusForTimelineSelection = useCallback(() => {
+    const container = scrollContainerRef.current;
+    const activeElement = document.activeElement;
+    if (
+      !container ||
+      !(activeElement instanceof HTMLElement) ||
+      container.contains(activeElement)
+    ) {
+      return;
+    }
+
+    const isEditable =
+      activeElement instanceof HTMLInputElement ||
+      activeElement instanceof HTMLTextAreaElement ||
+      activeElement.isContentEditable;
+    if (isEditable) {
+      activeElement.blur();
+    }
+  }, []);
+  const olderHistoryRestoreRef = useRef<{
+    previousScrollHeight: number;
+    previousScrollTop: number;
+    preserveReceiptPosition: boolean;
+    pending: boolean;
+  } | null>(null);
+  const isFinalizationApproval = useMemo(() => {
+    if (!pendingToolApproval?.tool) {
+      return false;
+    }
+    const toolId =
+      (typeof pendingToolApproval.tool.presentation?.resolvedToolId === 'string' &&
+      pendingToolApproval.tool.presentation.resolvedToolId.trim().length > 0
+        ? pendingToolApproval.tool.presentation.resolvedToolId
+        : pendingToolApproval.tool.name) ?? '';
+    const args =
+      pendingToolApproval.tool.arguments && typeof pendingToolApproval.tool.arguments === 'object'
+        ? (pendingToolApproval.tool.arguments as Record<string, unknown>)
+        : null;
+    return isFinalizationSystemTool(toolId, args, null);
+  }, [pendingToolApproval]);
+  const shouldShowPendingApprovalBanner =
+    Boolean(pendingToolApproval) &&
+    pendingToolApproval?.status === 'pending' &&
+    !isFinalizationApproval;
+  const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;
+  const autoOpenedApprovalKeysRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!approvalDialogSessionId || !isNativeApprovalPausedAction(pendingApproval) ||
+        pendingApproval.status !== 'pending' || !pendingApproval.id) return;
+    const key = JSON.stringify([approvalDialogSessionId, pendingApproval.id]);
+    if (autoOpenedApprovalKeysRef.current.has(key) ||
+        isApprovalDialogDismissed(approvalDialogSessionId, pendingApproval.id)) return;
+    // Native on-device approvals can reach the timeline before the dialog controller.
+    // Use the same bridge as Review, once per exact request, without undoing dismissal.
+    autoOpenedApprovalKeysRef.current.add(key);
+    handleOpenApprovalDialog();
+  }, [approvalDialogSessionId, pendingApproval, handleOpenApprovalDialog]);
+  const hasUserMessage = hasVisibleUserMessage;
+  const hasLocalPendingRequest = effectiveRequestInFlight;
+  const hasInProgressToolExecution = useMemo(
+    () => (session.toolExecutions ?? []).some(isToolExecutionInProgress),
+    [session.toolExecutions]
+  );
+  const sessionActivityActive = isChatActiveOverride ?? isSessionActive;
+  const isAssistantTurnActive =
+    !wasSessionManuallyStopped &&
+    (sessionActivityActive ||
+      hasLocalPendingRequest ||
+      hasInProgressToolExecution ||
+      shouldShowPendingApprovalBanner ||
+      Boolean(effectiveStreamingText.trim().length));
+  const displayItems = useMemo(() => {
+    const collapsed = getMemoizedCollapsedTimelineItems(
+      items,
+      stableToolExecutions,
+      session?.agentId
+    );
+    if (!conversationOnly || effectiveShowHiddenMessages) return collapsed;
+    // Mini-chats use the same current thinking card as full chat. Only older
+    // reasoning is hidden; activity never gets a separate status/footer card.
+    let activeThoughtIndex = -1;
+    if (isAssistantTurnActive && !effectiveIsAwaitingUserMessage) {
+      for (let index = collapsed.length - 1; index >= 0; index--) {
+        const item = collapsed[index];
+        if (item.type === 'message' && item.data.role === 'user') break;
+        if (item.type === 'message' && getChatCardKind(item.data) === 'thought') {
+          activeThoughtIndex = index;
+          break;
+        }
+      }
+    }
+    return collapsed.filter(
+      (item, index) => getChatCardKind(item.data) !== 'thought' || index === activeThoughtIndex
+    );
+  }, [
+    items,
+    stableToolExecutions,
+    session?.agentId,
+    conversationOnly,
+    effectiveShowHiddenMessages,
+    hidePrewarmGreeting,
+    isAssistantTurnActive,
+    effectiveIsAwaitingUserMessage,
+  ]);
+  const latestAssistantMessage = useMemo(() => {
+    for (let i = displayItems.length - 1; i >= 0; i--) {
+      const item = displayItems[i];
+      if (item.type === 'message' && item.data?.role === 'assistant') {
+        return item.data as SessionConversation['messages'][number];
+      }
+    }
+    return null;
+  }, [displayItems]);
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      (!(window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean }).__AGLIT_MOBILE_CLIENT__ &&
+        !(window as Window & { ReactNativeWebView?: unknown }).ReactNativeWebView)
+    ) {
+      return;
+    }
+    const container = scrollContainerRef.current;
+    console.log('[mobile-chat-debug] TextChatTimeline items', {
+      sessionId: session.id ?? sessionId,
+      rawItems: items.length,
+      displayItems: displayItems.length,
+      messageCount: session.messages?.length ?? 0,
+      toolExecutionCount: session.toolExecutions?.length ?? 0,
+      scrollTop: container?.scrollTop ?? null,
+      scrollHeight: container?.scrollHeight ?? null,
+      clientHeight: container?.clientHeight ?? null,
+    });
+  }, [
+    displayItems.length,
+    items.length,
+    session.id,
+    session.messages?.length,
+    session.toolExecutions?.length,
+    sessionId,
+  ]);
+  useEffect(() => {
+    const hasApprovalDebugState =
+      Boolean(effectivePendingToolApprovalOverride) ||
+      Boolean(pendingToolApproval) ||
+      shouldShowPendingApprovalBanner;
+    if (!ENABLE_TOOL_APPROVAL_DEBUG_LOGS || !hasApprovalDebugState) {
+      return;
+    }
+    console.warn(
+      `[ToolApprovalDebug][TextChatTimeline] ${JSON.stringify({
+        sessionId,
+        pendingToolApprovalOverride: effectivePendingToolApprovalOverride
+          ? {
+              id: effectivePendingToolApprovalOverride.id,
+              status: effectivePendingToolApprovalOverride.status,
+            }
+          : effectivePendingToolApprovalOverride,
+        pendingToolApproval: pendingToolApproval
+          ? { id: pendingToolApproval.id, status: pendingToolApproval.status }
+          : null,
+        shouldShowPendingApprovalBanner,
+        pendingApproval: pendingApproval
+          ? { id: pendingApproval.id, status: pendingApproval.status }
+          : null,
+        isFinalizationApproval,
+        hasOpenApprovalDialogHandler: canOpenApprovalDialog,
+      })}`
+    );
+  }, [
+    canOpenApprovalDialog,
+    isFinalizationApproval,
+    pendingApproval,
+    pendingToolApproval,
+    effectivePendingToolApprovalOverride,
+    sessionId,
+    shouldShowPendingApprovalBanner,
+  ]);
+  // Follow until the reader scrolls up; sends and returning to bottom resume it.
+  const [isAtBottom, setIsAtBottom] = useState(() =>
+    timelineScrollRestoration.followsEnd(session.id || sessionId || '')
+  );
+  const isAtBottomRef = useRef(isAtBottom);
+  const timelineTouchYRef = useRef<number | null>(null);
+  const scrollUpdateFrameRef = useRef<number | null>(null);
+  const contentResizeFrameRef = useRef<number | null>(null);
+  const smoothScrollFrameRef = useRef<number | null>(null);
+  const olderHistoryLoadPendingRef = useRef(false);
+  const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
+  const [subtasksParentMessage, setSubtasksParentMessage] = useState<AssistantChainMessage | null>(
+    null
+  );
+  const [assistantDialogPayload, setAssistantDialogPayload] =
+    useState<AssistantChainDialogPayload | null>(null);
+  const assistantDialogToolExecutions = useMemo(() => {
+    if (!assistantDialogPayload?.messages.length) return [];
+    const timestamps = assistantDialogPayload.messages
+      .map(message => toTimestampValue(message.timestamp))
+      .filter((timestamp): timestamp is number => timestamp !== null);
+    if (!timestamps.length) return [];
+    const anchor = Math.min(...timestamps);
+    const userTimestamps = session.messages
+      .filter(message => message.role === 'user')
+      .map(message => toTimestampValue(message.timestamp))
+      .filter((timestamp): timestamp is number => timestamp !== null)
+      .sort((a, b) => a - b);
+    const start = userTimestamps.filter(timestamp => timestamp <= anchor).at(-1) ?? -Infinity;
+    const end = userTimestamps.find(timestamp => timestamp > anchor) ?? Infinity;
+    return (session.toolExecutions ?? []).filter(tool => {
+      const timestamp = resolveToolTimelineTimestamp(tool);
+      return Number.isFinite(timestamp) && timestamp >= start && timestamp < end;
+    });
+  }, [assistantDialogPayload, session.messages, session.toolExecutions]);
+  const [assistantDialogTargetKey, setAssistantDialogTargetKey] = useState<string | null>(null);
+  const assistantDialogOpenRef = useRef(false);
+  const assistantDialogScrollRef = useRef<HTMLDivElement | null>(null);
+  const toolDetailOpenRef = useRef(false);
+  const fullToolHydrationInflightRef = useRef<Record<string, boolean>>({});
+  const lastRenderedAssistantKeyRef = useRef<string | null>(null);
+  const streamingPreviewVisibleRef = useRef(false);
+  useEffect(() => {
+    if (!effectiveLoadingOlderHistory) {
+      olderHistoryLoadPendingRef.current = false;
+    }
+  }, [effectiveLoadingOlderHistory]);
+  useEffect(() => {
+    const isOpen = Boolean(assistantDialogPayload);
+    if (isOpen && !assistantDialogOpenRef.current) {
+      trackTimelineEvent('chat_assistant_reasoning_dialog_opened');
+      if (onAssistantDialogOpen) {
+        onAssistantDialogOpen();
+      } else {
+        requestTextTimelineAssistantDialogOpen(sessionId);
+      }
+      // Scroll to bottom when dialog opens
+      requestAnimationFrame(() => {
+        if (assistantDialogScrollRef.current) {
+          assistantDialogScrollRef.current.scrollTop =
+            assistantDialogScrollRef.current.scrollHeight;
+        }
+      });
+    } else if (!isOpen && assistantDialogOpenRef.current) {
+      trackTimelineEvent('chat_assistant_reasoning_dialog_closed');
+    }
+    assistantDialogOpenRef.current = isOpen;
+  }, [
+    assistantDialogPayload,
+    onAssistantDialogOpen,
+    requestTextTimelineAssistantDialogOpen,
+    sessionId,
+    trackTimelineEvent,
+  ]);
+  const derivedAgentName = useMemo(() => {
+    const fromProp = typeof agentName === 'string' ? agentName.trim() : '';
+    if (fromProp) {
+      return fromProp;
+    }
+    const sessionName =
+      typeof session.agentName === 'string' && session.agentName.trim().length > 0
+        ? session.agentName.trim()
+        : '';
+    if (sessionName) {
+      return sessionName;
+    }
+    return 'This agent';
+  }, [agentName, session.agentName]);
+
+  const trimmedExamplePhrases = useMemo(
+    () =>
+      examplePhrases
+        .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
+        .filter((phrase): phrase is string => Boolean(phrase)),
+    [examplePhrases]
+  );
+
+  const prewarmGreeting =
+    typeof session.sessionContext?.prewarmGreeting === 'string'
+      ? session.sessionContext.prewarmGreeting.trim()
+      : '';
+  const latestActiveThought = useMemo(() => {
+    if (!isAssistantTurnActive) return null;
+    for (let index = displayItems.length - 1; index >= 0; index--) {
+      const item = displayItems[index];
+      if (item.type !== 'message' || item.data.role !== 'assistant') return null;
+      if (getChatCardKind(item.data) === 'thought') return item.data;
+    }
+    return null;
+  }, [displayItems, isAssistantTurnActive]);
+  const latestAssistantCard = latestActiveThought ?? latestAssistantMessage;
+  // Show the thinking banner from the same active-turn state used by assistant cards and stop controls.
+  const showStreamingBanner =
+    isAssistantTurnActive &&
+    !effectiveIsAwaitingUserMessage &&
+    hasUserMessage &&
+    (hasLocalPendingRequest ||
+      (sessionActivityActive && hasInProgressToolExecution) ||
+      Boolean(effectiveStreamingText.trim().length));
+
+  const isCompactExampleCarousel = effectiveExampleCarouselVariant === 'compact';
+  const timelineMessagePaddingClass = compactSizing ? 'px-1' : 'px-1 sm:px-3';
+  const timelineEmptyStatePaddingClass = compactSizing ? 'px-4 py-4' : 'px-4 py-4 sm:px-6 sm:py-4';
+  const timelineEmptyStateGapClass = compactSizing ? 'gap-2' : 'gap-2 sm:gap-4';
+  const timelineEmptyStateInnerPaddingClass = compactSizing ? 'px-2' : 'px-2 sm:px-0';
+  const timelineConversationPaddingClass = compactSizing
+    ? 'pt-4 pb-1'
+    : 'pt-4 pb-1 sm:pt-4 sm:pb-3';
+  const assistantStreamingTextClass = 'text-sm leading-relaxed';
+  const assistantDialogTimelineClass = compactSizing
+    ? 'max-h-[70vh]'
+    : 'max-h-[70vh] sm:max-h-[76vh]';
+  const examplePhraseCount = trimmedExamplePhrases.length;
+  const targetVisibleCount = isCompactExampleCarousel ? 1 : 2;
+  const visibleExampleCount = Math.min(
+    targetVisibleCount,
+    examplePhraseCount || targetVisibleCount
+  );
+  const [exampleOffset, setExampleOffset] = useState(0);
+  const carouselIndexRef = useRef(0);
+
+  // Track container width to switch to swipeable mode when narrow
+  const exampleCarouselContainerRef = useRef<HTMLDivElement | null>(null);
+  const [isNarrowWidth, setIsNarrowWidth] = useState(false);
+  const [carouselViewportReady, setCarouselViewportReady] = useState(false);
+  const shouldUseSwipeableCarousel =
+    carouselViewportReady && (isNarrowWidth || isCompactExampleCarousel || examplePhraseCount > 3);
+
+  useEffect(() => {
+    const container = exampleCarouselContainerRef.current;
+    if (!container) return;
+
+    const checkWidth = () => {
+      const width = container.offsetWidth;
+      const nextReady = width > 0;
+      const nextIsNarrow = nextReady && width < 400;
+      setCarouselViewportReady(previous => (previous === nextReady ? previous : nextReady));
+      setIsNarrowWidth(previous => (previous === nextIsNarrow ? previous : nextIsNarrow));
+    };
+
+    checkWidth();
+
+    const resizeObserver = new ResizeObserver(checkWidth);
+    resizeObserver.observe(container);
+
+    return () => resizeObserver.disconnect();
+  }, [conversationLoading, effectiveShowExampleChipsInEmptyState, examplePhraseCount]);
+
+  useEffect(() => {
+    setExampleOffset(0);
+    carouselIndexRef.current = 0;
+  }, [examplePhraseCount]);
+
+  const maxExampleOffset = useMemo(() => {
+    if (examplePhraseCount <= visibleExampleCount) {
+      return 0;
+    }
+    return Math.max(examplePhraseCount - visibleExampleCount, 0);
+  }, [examplePhraseCount, visibleExampleCount]);
+
+  const visibleExamplePhrases = useMemo<{ phrase: string | null; key: string }[]>(() => {
+    if (examplePhraseCount === 0) {
+      return [];
+    }
+
+    const start = Math.min(exampleOffset, maxExampleOffset);
+    const end = Math.min(start + visibleExampleCount, examplePhraseCount);
+    const entries: { phrase: string | null; key: string }[] = trimmedExamplePhrases
+      .slice(start, end)
+      .map((phrase, idx) => ({
+        phrase,
+        key: `${start + idx}-${phrase}`,
+      }));
+
+    if (entries.length < visibleExampleCount) {
+      const placeholderStart = start + entries.length;
+      for (let i = 0; i < visibleExampleCount - entries.length; i += 1) {
+        entries.push({
+          phrase: null,
+          key: `placeholder-${placeholderStart + i}`,
+        });
+      }
+    }
+
+    return entries;
+  }, [
+    exampleOffset,
+    examplePhraseCount,
+    maxExampleOffset,
+    trimmedExamplePhrases,
+    visibleExampleCount,
+  ]);
+
+  const canStepPrev =
+    examplePhraseCount > visibleExampleCount && exampleOffset > 0 && maxExampleOffset > 0;
+  const canStepNext = examplePhraseCount > visibleExampleCount && exampleOffset < maxExampleOffset;
+
+  const [compactCarouselPageIndex, setCompactCarouselPageIndex] = useState(0);
+  const compactCarouselNodeRef = useRef<HTMLDivElement | null>(null);
+  const compactCarouselPageIndexRef = useRef(0);
+  const autoSwipeRafRef = useRef<number | null>(null);
+  const [carouselAutoSwipeDisabled, setCarouselAutoSwipeDisabled] = useState(false);
+  const carouselAutoSwipeDisabledRef = useRef(false);
+
+  const disableCarouselAutoSwipe = useCallback(() => {
+    if (carouselAutoSwipeDisabledRef.current) {
+      return;
+    }
+    carouselAutoSwipeDisabledRef.current = true;
+    setCarouselAutoSwipeDisabled(true);
+  }, []);
+
+  const enableCarouselAutoSwipe = useCallback(() => {
+    if (!carouselAutoSwipeDisabledRef.current) {
+      return;
+    }
+    carouselAutoSwipeDisabledRef.current = false;
+    setCarouselAutoSwipeDisabled(false);
+  }, []);
+
+  useEffect(() => {
+    compactCarouselPageIndexRef.current = compactCarouselPageIndex;
+  }, [compactCarouselPageIndex]);
+
+  useEffect(() => {
+    if (!isDialogOpen) {
+      return;
+    }
+    carouselAutoSwipeDisabledRef.current = false;
+    setCarouselAutoSwipeDisabled(false);
+  }, [examplePhraseCount, isDialogOpen, session.id]);
+
+  // Calculate number of pages (groups of 2)
+  const swipeablePageCount = Math.ceil(trimmedExamplePhrases.length / 2);
+
+  const compactCarouselRef = useCallback((node: HTMLDivElement | null) => {
+    compactCarouselNodeRef.current = node;
+  }, []);
+
+  useEffect(() => {
+    const node = compactCarouselNodeRef.current;
+    if (
+      !node ||
+      node.offsetWidth <= 0 ||
+      trimmedExamplePhrases.length <= 3 ||
+      !shouldUseSwipeableCarousel
+    ) {
+      return;
+    }
+
+    const updateClosestPage = () => {
+      if (node.offsetWidth <= 0) {
+        return;
+      }
+      const pages = node.children;
+      if (pages.length === 0) {
+        setCompactCarouselPageIndex(previous => (previous === 0 ? previous : 0));
+        return;
+      }
+
+      const containerRect = node.getBoundingClientRect();
+      const containerCenter = containerRect.left + containerRect.width / 2;
+      let closestPageIndex = 0;
+      let closestDistance = Infinity;
+
+      for (let i = 0; i < pages.length; i++) {
+        const pageRect = pages[i].getBoundingClientRect();
+        const pageCenter = pageRect.left + pageRect.width / 2;
+        const distance = Math.abs(pageCenter - containerCenter);
+        if (distance < closestDistance) {
+          closestDistance = distance;
+          closestPageIndex = i;
+        }
+      }
+
+      setCompactCarouselPageIndex(previous =>
+        previous === closestPageIndex ? previous : closestPageIndex
+      );
+    };
+
+    updateClosestPage();
+
+    const handleUserInteraction = () => {
+      disableCarouselAutoSwipe();
+    };
+    const handleMouseResume = () => {
+      enableCarouselAutoSwipe();
+    };
+
+    node.addEventListener('scroll', updateClosestPage, { passive: true });
+    node.addEventListener('wheel', handleUserInteraction, { passive: true });
+    node.addEventListener('touchstart', handleUserInteraction, { passive: true });
+    node.addEventListener('pointerdown', handleUserInteraction, { passive: true });
+    node.addEventListener('mouseenter', handleMouseResume, { passive: true });
+    node.addEventListener('mousemove', handleMouseResume, { passive: true });
+
+    return () => {
+      node.removeEventListener('scroll', updateClosestPage);
+      node.removeEventListener('wheel', handleUserInteraction);
+      node.removeEventListener('touchstart', handleUserInteraction);
+      node.removeEventListener('pointerdown', handleUserInteraction);
+      node.removeEventListener('mouseenter', handleMouseResume);
+      node.removeEventListener('mousemove', handleMouseResume);
+    };
+  }, [
+    carouselViewportReady,
+    disableCarouselAutoSwipe,
+    enableCarouselAutoSwipe,
+    shouldUseSwipeableCarousel,
+    trimmedExamplePhrases.length,
+  ]);
+
+  useEffect(() => {
+    if (!shouldUseSwipeableCarousel || swipeablePageCount <= 1 || carouselAutoSwipeDisabled) {
+      return;
+    }
+    const node = compactCarouselNodeRef.current;
+    if (!node || node.offsetWidth <= 0) {
+      return;
+    }
+
+    const animateScrollTo = (targetLeft: number) => {
+      if (autoSwipeRafRef.current != null) {
+        window.cancelAnimationFrame(autoSwipeRafRef.current);
+        autoSwipeRafRef.current = null;
+      }
+      const startLeft = node.scrollLeft;
+      const delta = targetLeft - startLeft;
+      if (Math.abs(delta) < 1) {
+        node.scrollLeft = targetLeft;
+        return;
+      }
+      const startTs = performance.now();
+      const step = (ts: number) => {
+        const elapsed = ts - startTs;
+        const t = Math.max(0, Math.min(1, elapsed / EXAMPLE_CAROUSEL_AUTO_SWIPE_DURATION_MS));
+        // easeInOutSine for very gentle page transitions
+        const eased = -(Math.cos(Math.PI * t) - 1) / 2;
+        node.scrollLeft = startLeft + delta * eased;
+        if (t < 1) {
+          autoSwipeRafRef.current = window.requestAnimationFrame(step);
+        } else {
+          autoSwipeRafRef.current = null;
+        }
+      };
+      autoSwipeRafRef.current = window.requestAnimationFrame(step);
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (carouselAutoSwipeDisabledRef.current) {
+        return;
+      }
+      const nextIndex = (compactCarouselPageIndexRef.current + 1) % swipeablePageCount;
+      animateScrollTo(node.clientWidth * nextIndex);
+    }, EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(intervalId);
+      if (autoSwipeRafRef.current != null) {
+        window.cancelAnimationFrame(autoSwipeRafRef.current);
+        autoSwipeRafRef.current = null;
+      }
+    };
+  }, [
+    carouselAutoSwipeDisabled,
+    carouselViewportReady,
+    shouldUseSwipeableCarousel,
+    swipeablePageCount,
+  ]);
+
+  // Memoize the select handler to prevent re-renders of child buttons
+  const handlePhraseSelect = useCallback(
+    (phrase: string) => {
+      trackTimelineEvent('chat_example_phrase_selected', {
+        phrase_length: phrase.length,
+      });
+      if (onExamplePhraseSelect) {
+        onExamplePhraseSelect(phrase);
+        return;
+      }
+      requestTextTimelineExamplePhraseSelect(sessionId, phrase);
+    },
+    [onExamplePhraseSelect, requestTextTimelineExamplePhraseSelect, sessionId, trackTimelineEvent]
+  );
+
+  const handleExamplePrev = useCallback(() => {
+    if (examplePhraseCount <= visibleExampleCount) {
+      return;
+    }
+    trackTimelineEvent('chat_example_carousel_navigated', { direction: 'prev' });
+    setExampleOffset(prev => {
+      if (prev === 0) {
+        return prev;
+      }
+      return Math.max(prev - visibleExampleCount, 0);
+    });
+  }, [examplePhraseCount, trackTimelineEvent, visibleExampleCount]);
+
+  const handleExampleNext = useCallback(() => {
+    if (examplePhraseCount <= visibleExampleCount) {
+      return;
+    }
+    trackTimelineEvent('chat_example_carousel_navigated', { direction: 'next' });
+    setExampleOffset(prev => {
+      if (prev >= maxExampleOffset) {
+        return prev;
+      }
+      return Math.min(prev + visibleExampleCount, maxExampleOffset);
+    });
+  }, [examplePhraseCount, maxExampleOffset, trackTimelineEvent, visibleExampleCount]);
+
+  const handleAssistantCardClick = useCallback(
+    (messageKey: string, fallbackMessage: AssistantChainMessage) => {
+      if (!messageKey) {
+        return;
+      }
+      setAssistantDialogTargetKey(messageKey);
+      const targetEntry = displayItems.find(
+        entry =>
+          entry.type === 'message' &&
+          entry.data?.role === 'assistant' &&
+          buildAssistantMessageKey(entry.data as AssistantChainMessage) === messageKey
+      );
+      if (targetEntry) {
+        const dialogChain = buildAssistantDialogChain(targetEntry.data as AssistantChainMessage);
+        setAssistantDialogPayload({ messages: dialogChain });
+        return;
+      }
+      const fallbackChain = buildAssistantDialogChain(fallbackMessage);
+      setAssistantDialogPayload({ messages: fallbackChain });
+    },
+    [displayItems]
+  );
+
+  useEffect(() => {
+    if (!assistantDialogTargetKey) {
+      return;
+    }
+    // First try to find by exact key match
+    let targetEntry = displayItems.find(
+      entry =>
+        entry.type === 'message' &&
+        entry.data?.role === 'assistant' &&
+        buildAssistantMessageKey(entry.data as AssistantChainMessage) === assistantDialogTargetKey
+    );
+    // If not found and session is active, use the latest assistant message
+    // This handles the case where new thoughts arrive and the key changes
+    if (!targetEntry && isSessionActive) {
+      const assistantEntries = displayItems.filter(
+        entry => entry.type === 'message' && entry.data?.role === 'assistant'
+      );
+      targetEntry = assistantEntries[assistantEntries.length - 1];
+      // Update the target key to match the new entry
+      if (targetEntry) {
+        const newKey = buildAssistantMessageKey(targetEntry.data as AssistantChainMessage);
+        if (newKey !== assistantDialogTargetKey) {
+          setAssistantDialogTargetKey(newKey);
+        }
+      }
+    }
+    if (targetEntry) {
+      const latestChain = buildAssistantDialogChain(targetEntry.data as AssistantChainMessage);
+      setAssistantDialogPayload(prev => {
+        if (prev && areAssistantChainsEqual(prev.messages, latestChain)) {
+          return prev;
+        }
+        return { messages: latestChain };
+      });
+    }
+  }, [assistantDialogTargetKey, displayItems, isSessionActive]);
+
+  useEffect(() => {
+    onToolDialogToggle?.(Boolean(selectedTool));
+  }, [selectedTool, onToolDialogToggle]);
+
+  const closeAssistantDialog = useCallback(() => {
+    setAssistantDialogTargetKey(null);
+    setAssistantDialogPayload(null);
+  }, []);
+
+  const resolveToolExecutionOffset = useCallback(
+    (targetTool: ToolExecutionRecord): number | null => {
+      const loadedTools = session.toolExecutions ?? [];
+      if (loadedTools.length === 0) {
+        return null;
+      }
+      const targetId = typeof targetTool.id === 'string' ? targetTool.id.trim() : '';
+      const matchedById =
+        targetId.length > 0
+          ? loadedTools.findIndex(
+              candidate => typeof candidate.id === 'string' && candidate.id.trim() === targetId
+            )
+          : -1;
+      const matchedIndex =
+        matchedById >= 0
+          ? matchedById
+          : (() => {
+              const targetKey = resolveToolExecutionKey(targetTool, 'selected-tool');
+              return loadedTools.findIndex((candidate, index) => {
+                const candidateKey = resolveToolExecutionKey(candidate, `candidate-${index}`);
+                return candidateKey === targetKey;
+              });
+            })();
+      if (matchedIndex < 0) {
+        return null;
+      }
+      return Math.max(0, loadedTools.length - 1 - matchedIndex);
+    },
+    [session.toolExecutions]
+  );
+
+  const hydrateToolDetailExecution = useCallback(
+    async (tool: ToolExecutionRecord) => {
+      if (hasFullToolDataHydrated(tool)) {
+        return;
+      }
+      const toolExecutionId = typeof tool.id === 'string' ? tool.id.trim() : '';
+      if (!toolExecutionId) {
+        return;
+      }
+      if (fullToolHydrationInflightRef.current[toolExecutionId]) {
+        return;
+      }
+
+      fullToolHydrationInflightRef.current[toolExecutionId] = true;
+
+      const extractToolFromConversation = (conversation: unknown): ToolExecutionRecord | null => {
+        if (
+          !conversation ||
+          typeof conversation !== 'object' ||
+          !('toolExecutions' in conversation) ||
+          !Array.isArray(conversation.toolExecutions)
+        ) {
+          return null;
+        }
+        const byId = conversation.toolExecutions.find(candidate =>
+          typeof candidate.id === 'string' && candidate.id.trim().length > 0
+            ? candidate.id.trim() === toolExecutionId
+            : false
+        );
+        if (byId) {
+          return byId;
+        }
+        const targetKey = resolveToolExecutionKey(tool, 'selected-tool');
+        return (
+          conversation.toolExecutions.find((candidate, index) => {
+            const candidateKey = resolveToolExecutionKey(candidate, `candidate-${index}`);
+            return candidateKey === targetKey;
+          }) ?? null
+        );
+      };
+
+      try {
+        const offset = resolveToolExecutionOffset(tool);
+        const targetAgentId = session.agentId || agentId;
+        if (!targetAgentId) {
+          return;
+        }
+        const fetchToolWindow = async (limit: number, requestedOffset?: number) =>
+          getRuntimeAPI().getChat(
+            session.id,
+            targetAgentId,
+            {
+              includeMessages: false,
+              includeToolExecutions: true,
+              includeFullToolData: true,
+              toolExecutionLimit: limit,
+              toolExecutionOffset:
+                typeof requestedOffset === 'number' && Number.isFinite(requestedOffset)
+                  ? Math.max(0, Math.trunc(requestedOffset))
+                  : 0,
+            },
+            deviceId
+          );
+
+        let fetchedConversation: unknown = null;
+        if (offset !== null) {
+          const result = await fetchToolWindow(1, offset);
+          if (result.success && result.conversation) {
+            fetchedConversation = result.conversation;
+          }
+        }
+
+        let hydratedTool = extractToolFromConversation(fetchedConversation);
+        if (!hydratedTool || !hasFullToolDataHydrated(hydratedTool)) {
+          const fallbackResult = await fetchToolWindow(TOOL_DETAIL_FULL_DATA_SCAN_LIMIT, 0);
+          if (fallbackResult.success && fallbackResult.conversation) {
+            const fallbackConversation = fallbackResult.conversation;
+            hydratedTool = extractToolFromConversation(fallbackConversation);
+          }
+        }
+
+        if (!hydratedTool || !hasFullToolDataHydrated(hydratedTool)) {
+          return;
+        }
+
+        const detailTool = {
+          ...hydratedTool,
+          result: hydratedTool.fullToolData?.response ?? hydratedTool.result,
+        };
+        setSelectedTool(prev =>
+          prev && typeof prev.id === 'string' && prev.id.trim() === toolExecutionId
+            ? detailTool
+            : prev
+        );
+      } catch (error) {
+        console.warn('[TextChatTimeline] Failed to hydrate tool detail full payload:', error);
+      } finally {
+        delete fullToolHydrationInflightRef.current[toolExecutionId];
+      }
+    },
+    [agentId, deviceId, resolveToolExecutionOffset, session.agentId, session.id]
+  );
+
+  const handleToolBadgeClick = useCallback(
+    (tool: ToolExecutionRecord) => {
+      trackTimelineEvent('chat_tool_badge_clicked', {
+        tool_id: tool.toolId ?? tool.toolName ?? undefined,
+        tool_name: tool.toolName ?? undefined,
+      });
+      const hasActivePendingApproval = pendingApproval?.status === 'pending';
+      const isClickedPendingTool =
+        tool.approvalStatus === 'pending' ||
+        (typeof tool.id === 'string' &&
+          typeof pendingApproval?.id === 'string' &&
+          tool.id === pendingApproval.id);
+      if (hasActivePendingApproval && isClickedPendingTool) {
+        setSelectedTool(null);
+        handleOpenApprovalDialog();
+        return;
+      }
+      setSelectedTool(tool);
+      if (!hasFullToolDataHydrated(tool)) {
+        void hydrateToolDetailExecution(tool);
+      }
+    },
+    [
+      hydrateToolDetailExecution,
+      handleOpenApprovalDialog,
+      pendingApproval?.id,
+      pendingApproval?.status,
+      trackTimelineEvent,
+    ]
+  );
+
+  useEffect(() => {
+    const isOpen = Boolean(selectedTool);
+    if (isOpen && selectedTool && !toolDetailOpenRef.current) {
+      trackTimelineEvent('chat_tool_detail_dialog_opened', {
+        tool_id: selectedTool.toolId ?? selectedTool.toolName ?? undefined,
+        tool_name: selectedTool.toolName ?? undefined,
+      });
+    } else if (!isOpen && toolDetailOpenRef.current) {
+      trackTimelineEvent('chat_tool_detail_dialog_closed');
+    }
+    toolDetailOpenRef.current = isOpen;
+  }, [selectedTool, trackTimelineEvent]);
+
+  const cancelSmoothTimelineScroll = useCallback(() => {
+    if (smoothScrollFrameRef.current !== null) {
+      cancelAnimationFrame(smoothScrollFrameRef.current);
+      smoothScrollFrameRef.current = null;
+    }
+  }, []);
+  const pauseTimelineFollowing = useCallback(() => {
+    cancelSmoothTimelineScroll();
+    isAtBottomRef.current = false;
+    setIsAtBottom(false);
+  }, [cancelSmoothTimelineScroll]);
+  const scrollToTimelineEnd = useCallback(
+    (behavior: 'smooth' | 'auto' = 'smooth') => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      if (behavior === 'auto') cancelSmoothTimelineScroll();
+      if (isTimelineAtBottom(container.scrollHeight, container.scrollTop, container.clientHeight)) {
+        return;
+      }
+      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (behavior === 'auto' || reducedMotion) {
+        cancelSmoothTimelineScroll();
+        container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        return;
+      }
+      // Retarget the same animation as previews resize instead of restarting it or
+      // snapping to the end midway through the transition.
+      if (smoothScrollFrameRef.current !== null) return;
+      const startTop = container.scrollTop;
+      const start = performance.now();
+      const step = (now: number) => {
+        const progress = Math.min(1, Math.max(0, (now - start) / 320));
+        const eased = 1 - Math.pow(1 - progress, 3);
+        const targetTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        container.scrollTop = startTop + (targetTop - startTop) * eased;
+        if (progress < 1) {
+          smoothScrollFrameRef.current = requestAnimationFrame(step);
+        } else {
+          smoothScrollFrameRef.current = null;
+          isAtBottomRef.current = true;
+          setIsAtBottom(true);
+        }
+      };
+      smoothScrollFrameRef.current = requestAnimationFrame(step);
+    },
+    [cancelSmoothTimelineScroll]
+  );
+
+  const liveActivity = useMemo(
+    () => [
+      ...(session.messages ?? []).map((message, index) => ({
+        key: `message:${message.id ?? message.clientMessageId ?? `${message.role}:${toTimestampValue(message.timestamp) ?? index}`}`,
+        timestamp: toTimestampValue(message.timestamp) ?? 0,
+      })),
+      ...stableToolExecutions.map((tool, index) => ({
+        key: `tool:${resolveToolExecutionKey(tool, `activity-${index}`)}`,
+        timestamp: resolveToolTimelineTimestamp(tool),
+      })),
+    ],
+    [session.messages, stableToolExecutions]
+  );
+  useTimelineActivityFollow({
+    sessionId: session.id,
+    activity: liveActivity,
+    loadingHistory: effectiveLoadingOlderHistory,
+    historyRestoreRef: olderHistoryRestoreRef,
+    atBottomRef: isAtBottomRef,
+    scrollFrameRef: smoothScrollFrameRef,
+    scrollToEnd: scrollToTimelineEnd,
+  });
+
+  useEffect(() => cancelSmoothTimelineScroll, [cancelSmoothTimelineScroll, session.id]);
+
+  const didInitialScrollRef = useRef(false);
+  const initialViewportReadyRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    const scrollSessionId = session.id || sessionId;
+    return () => {
+      // StrictMode can clean up before the initial viewport has been measured.
+      // Never replace a retained reading position with that temporary layout.
+      if (container && scrollSessionId && initialViewportReadyRef.current) {
+        timelineScrollRestoration.save(
+          scrollSessionId,
+          container.scrollTop,
+          container.scrollHeight,
+          container.clientHeight
+        );
+      }
+    };
+  }, [session.id, sessionId]);
+
+  useEffect(() => {
+    didInitialScrollRef.current = false;
+    initialViewportReadyRef.current = false;
+    const followsEnd = timelineScrollRestoration.followsEnd(session.id || sessionId || '');
+    isAtBottomRef.current = followsEnd;
+    setIsAtBottom(followsEnd);
+  }, [session.id, sessionId]);
+
+  useEffect(() => {
+    if (!displayItems.length || !scrollContainerRef.current) {
+      return;
+    }
+
+    if (didInitialScrollRef.current) {
+      return;
+    }
+
+    didInitialScrollRef.current = true;
+
+    const frameIds: number[] = [];
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+    const markInitialViewportReady = () => {
+      const container = scrollContainerRef.current;
+      if (container) {
+        initialViewportReadyRef.current = true;
+        const atBottom = isTimelineAtBottom(
+          container.scrollHeight,
+          container.scrollTop,
+          container.clientHeight
+        );
+        isAtBottomRef.current = atBottom;
+        setIsAtBottom(atBottom);
+      }
+    };
+
+    const restoreInitialViewport = () => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      const restoredTop = timelineScrollRestoration.read(
+        session.id || sessionId || '',
+        container.scrollHeight,
+        container.clientHeight
+      );
+      if (restoredTop === null) scrollToTimelineEnd('auto');
+      else container.scrollTop = restoredTop;
+    };
+
+    const scheduleScroll = (remainingFrames: number) => {
+      const frameId = requestAnimationFrame(() => {
+        if (!scrollContainerRef.current) {
+          return;
+        }
+
+        restoreInitialViewport();
+
+        if (remainingFrames <= 0) {
+          markInitialViewportReady();
+          return;
+        }
+
+        scheduleScroll(remainingFrames - 1);
+      });
+
+      frameIds.push(frameId);
+    };
+
+    // Run twice to catch late layout/measurement updates from streaming content
+    scheduleScroll(2);
+
+    // Fallback guard in case rAF is throttled (hidden tab, reduced motion, etc.)
+    timeoutHandle = setTimeout(() => {
+      if (!scrollContainerRef.current) {
+        return;
+      }
+      restoreInitialViewport();
+      markInitialViewportReady();
+    }, 120);
+
+    return () => {
+      frameIds.forEach(id => cancelAnimationFrame(id));
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
+    };
+  }, [displayItems.length, scrollToTimelineEnd, session.id, sessionId]);
+
+  useLayoutEffect(() => {
+    const restoreState = olderHistoryRestoreRef.current;
+    const container = scrollContainerRef.current;
+    if (!restoreState || !restoreState.pending || !container || effectiveLoadingOlderHistory) {
+      return;
+    }
+
+    const heightDelta = container.scrollHeight - restoreState.previousScrollHeight;
+    if (restoreState.preserveReceiptPosition) {
+      // Receipts precede paginated messages. Loading older messages adds content below
+      // this anchor, so applying the message-height delta would hide the handoff cards.
+      container.scrollTop = restoreState.previousScrollTop;
+    } else if (heightDelta > 0) {
+      container.scrollTop = restoreState.previousScrollTop + heightDelta;
+    }
+    olderHistoryRestoreRef.current = null;
+  }, [displayItems.length, effectiveLoadingOlderHistory]);
+
+  // Scroll to bottom when dialog opens and has items
+  useLayoutEffect(() => {
+    // Scroll to bottom when dialog opens and has items
+    if (!isDialogOpen || !displayItems.length || !scrollContainerRef.current) {
+      return;
+    }
+
+    if (
+      !isAtBottom &&
+      (didInitialScrollRef.current ||
+        !timelineScrollRestoration.followsEnd(session.id || sessionId || ''))
+    ) {
+      return;
+    }
+
+    // Use RAF to ensure DOM is fully rendered
+    const raf = requestAnimationFrame(() => {
+      if (isAtBottomRef.current) {
+        scrollToTimelineEnd('auto');
+        setIsAtBottom(true);
+      }
+    });
+
+    return () => cancelAnimationFrame(raf);
+  }, [isDialogOpen, displayItems.length, scrollToTimelineEnd, session.id, sessionId]);
+
+  // An explicit send takes the user to the new message even after they scrolled up.
+  const previousUserMessageSentCounterRef = useRef(userMessageSentCounter);
+  useEffect(() => {
+    const previousCounter = previousUserMessageSentCounterRef.current;
+    previousUserMessageSentCounterRef.current = userMessageSentCounter;
+    // A retained counter on pane remount is history, not a new send.
+    if (previousCounter === userMessageSentCounter) {
+      return;
+    }
+    if (userMessageSentCounter === undefined || userMessageSentCounter === 0) {
+      return;
+    }
+
+    if (!scrollContainerRef.current) {
+      return;
+    }
+
+    olderHistoryRestoreRef.current = null;
+    // Let the optimistic message render before measuring the new bottom.
+    isAtBottomRef.current = true;
+    setIsAtBottom(true);
+    let secondFrame: number | null = null;
+    const raf = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(() => {
+        if (isAtBottomRef.current) scrollToTimelineEnd('smooth');
+      });
+    });
+
+    const fallback = setTimeout(() => {
+      if (isAtBottomRef.current) scrollToTimelineEnd('smooth');
+    }, 120);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (secondFrame !== null) cancelAnimationFrame(secondFrame);
+      clearTimeout(fallback);
+    };
+  }, [userMessageSentCounter, scrollToTimelineEnd]);
+
+  const renderTimelineItem = (
+    item: TextChatTimelineItem,
+    index: number
+  ): React.JSX.Element | null => {
+    if (item.type === 'task-message') {
+      const tool = item.data as ToolExecutionRecord;
+      return (
+        <div className="px-1 sm:px-3" data-task-message-entry>
+          <TaskMessagePreview
+            args={tool.arguments}
+            result={tool.result}
+            _meta={resolveToolPreviewMetadata(tool)}
+            isError={tool.isError}
+          />
+        </div>
+      );
+    }
+    if (item.type === 'task-assignment') {
+      const tool = item.data as ToolExecutionRecord;
+      return (
+        <div className="px-1 sm:px-3" data-task-assignment-entry>
+          <TaskAssignmentPreview
+            args={tool.arguments}
+            result={tool.result}
+            managerName={session.agentName}
+            _meta={resolveToolPreviewMetadata(tool)}
+            isError={tool.isError}
+            response={tool.result != null}
+          />
+        </div>
+      );
+    }
+    const messageData = item.data as AssistantMessageWithChain;
+    const isAssistant = messageData?.role === 'assistant';
+    const hasToolActivity = Array.isArray(messageData?.tools) && messageData.tools.length > 0;
+    const isLatest = Boolean(
+      isAssistant &&
+      latestAssistantCard &&
+      isSameAssistantMessage(
+        messageData as AssistantChainMessage,
+        latestAssistantCard as AssistantChainMessage
+      )
+    );
+    const isFinalAnswer = isAssistantFinalMessage(messageData as SessionMessage);
+    const isActivelyStreaming = isLatest && !isFinalAnswer && isAssistantTurnActive;
+    const shouldTruncate =
+      getChatCardKind(messageData) === 'thought' &&
+      !isActivelyStreaming &&
+      !effectiveShowHiddenMessages &&
+      !hasToolActivity;
+    const followingItem = displayItems[index + 1];
+    const compactReasoningDurationMs =
+      getChatCardKind(messageData) === 'thought' && followingItem
+        ? Math.max(0, followingItem.timestamp.getTime() - item.timestamp.getTime())
+        : null;
+
+    return (
+      <>
+        <MessageItem
+          deviceId={deviceId}
+          item={item}
+          index={index}
+          session={session}
+          latestAssistantMessage={latestAssistantCard}
+          collapsedMessages={collapsedMessages}
+          onToggleMessageCollapsed={onToggleMessageCollapsed}
+          formatTimestamp={formatTimestamp}
+          onToolBadgeClick={handleToolBadgeClick}
+          onAssistantCardClick={handleAssistantCardClick}
+          onSubtasksClick={message => setSubtasksParentMessage(message)}
+          isSessionActive={isAssistantTurnActive}
+          wasSessionManuallyStopped={wasSessionManuallyStopped}
+          truncateToOneLine={shouldTruncate}
+          compactReasoningDurationMs={compactReasoningDurationMs}
+          agentName={agentName}
+          pendingToolApproval={pendingToolApproval}
+          approvingToolId={approvingToolId}
+          compactSpacing={compactSizing}
+        />
+      </>
+    );
+  };
+
+  const handleLoadOlderHistory = useCallback(async () => {
+    if (effectiveLoadingOlderHistory) {
+      return;
+    }
+    if (!onLoadOlderHistory && !sessionId) {
+      return;
+    }
+    trackTimelineEvent('chat_history_load_older_clicked');
+
+    const container = scrollContainerRef.current;
+    if (container) {
+      const receipts = container.querySelector('[data-employee-task-receipts]');
+      olderHistoryRestoreRef.current = {
+        previousScrollHeight: container.scrollHeight,
+        previousScrollTop: container.scrollTop,
+        preserveReceiptPosition: Boolean(
+          receipts &&
+          receipts.getBoundingClientRect().bottom > container.getBoundingClientRect().top
+        ),
+        pending: true,
+      };
+    }
+
+    if (onLoadOlderHistory) {
+      try {
+        await Promise.resolve(onLoadOlderHistory());
+      } finally {
+        olderHistoryLoadPendingRef.current = false;
+      }
+      return;
+    }
+    requestTextTimelineLoadOlderHistory(sessionId);
+  }, [
+    effectiveLoadingOlderHistory,
+    onLoadOlderHistory,
+    requestTextTimelineLoadOlderHistory,
+    sessionId,
+    trackTimelineEvent,
+  ]);
+  const handleStreamPreviewOpen = useCallback(
+    (streamId: string, frameTimestamp?: number | null) => {
+      if (!streamId) {
+        return;
+      }
+      if (onLiveStreamPreviewOpen) {
+        onLiveStreamPreviewOpen(streamId, frameTimestamp);
+        return;
+      }
+      triggerStreamClick(sessionId, streamId);
+    },
+    [onLiveStreamPreviewOpen, sessionId, triggerStreamClick]
+  );
+  const handleOpenTodoDialog = useCallback(() => {
+    if (onOpenTodoDialog) {
+      onOpenTodoDialog();
+      return;
+    }
+    requestTextTimelineTodoDialogOpen(sessionId);
+  }, [onOpenTodoDialog, requestTextTimelineTodoDialogOpen, sessionId]);
+
+  const attachScrollContainer = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (scrollContainerRef.current === node) {
+        return;
+      }
+
+      if (scrollContainerRef.current && updateIsAtBottomRef.current) {
+        scrollContainerRef.current.removeEventListener('scroll', updateIsAtBottomRef.current);
+      }
+      if (scrollUpdateFrameRef.current !== null) {
+        cancelAnimationFrame(scrollUpdateFrameRef.current);
+        scrollUpdateFrameRef.current = null;
+      }
+
+      scrollContainerRef.current = node;
+
+      if (!node) {
+        return;
+      }
+
+      let previousScrollTop = node.scrollTop;
+      let previousScrollHeight = node.scrollHeight;
+      let previousClientHeight = node.clientHeight;
+      let pendingUpwardScroll = false;
+      const updateScrollState = (allowOlderHistoryRequest = false) => {
+        const currentScrollTop = node.scrollTop;
+        // Minimized panes may have zero-height layout by the time they unmount.
+        // Retain the last visible position as well as the cleanup snapshot.
+        if (initialViewportReadyRef.current) {
+          timelineScrollRestoration.save(
+            session.id || sessionId || '',
+            currentScrollTop,
+            node.scrollHeight,
+            node.clientHeight
+          );
+        }
+        // The synchronous update consumes the scroll delta before the RAF may request
+        // history. Retain the latest actual direction until that request check runs.
+        if (currentScrollTop !== previousScrollTop) {
+          pendingUpwardScroll = currentScrollTop < previousScrollTop;
+        }
+        const isScrollingTowardStart = pendingUpwardScroll;
+        if (allowOlderHistoryRequest) pendingUpwardScroll = false;
+        const nextIsAtBottom = isTimelineAtBottom(
+          node.scrollHeight,
+          currentScrollTop,
+          node.clientHeight
+        );
+        const nextFollowing = resolveTimelineFollowing(
+          isAtBottomRef.current,
+          currentScrollTop,
+          previousScrollTop,
+          node.scrollHeight,
+          previousScrollHeight,
+          node.clientHeight,
+          smoothScrollFrameRef.current !== null || Boolean(olderHistoryRestoreRef.current?.pending),
+          previousClientHeight
+        );
+        previousScrollTop = currentScrollTop;
+        previousScrollHeight = node.scrollHeight;
+        previousClientHeight = node.clientHeight;
+        if (isAtBottomRef.current !== nextFollowing) {
+          isAtBottomRef.current = nextFollowing;
+          setIsAtBottom(nextFollowing);
+          if (!nextFollowing) cancelSmoothTimelineScroll();
+        }
+
+        if (
+          smoothScrollFrameRef.current === null &&
+          shouldRequestOlderTimelineHistory({
+            allowRequest: allowOlderHistoryRequest,
+            scrollTop: currentScrollTop,
+            triggerOffset: TIMELINE_OLDER_HISTORY_TRIGGER_PX,
+            hasOlderHistory: effectiveHasOlderHistory,
+            canRequestOlderHistory,
+            isLoadingOlderHistory: effectiveLoadingOlderHistory,
+            isRequestPending: olderHistoryLoadPendingRef.current,
+            isAtBottom: nextIsAtBottom,
+            isScrollingTowardStart,
+          })
+        ) {
+          olderHistoryLoadPendingRef.current = true;
+          void handleLoadOlderHistory();
+        }
+      };
+
+      const handleScroll = () => {
+        // Hidden browser tabs can suspend animation frames. Update the follow
+        // position immediately so incoming messages cannot overwrite a scroll
+        // performed by a user or a background browser action.
+        updateScrollState(false);
+        if (scrollUpdateFrameRef.current !== null) {
+          return;
+        }
+        scrollUpdateFrameRef.current = requestAnimationFrame(() => {
+          scrollUpdateFrameRef.current = null;
+          updateScrollState(true);
+        });
+      };
+
+      updateIsAtBottomRef.current = handleScroll;
+      node.addEventListener('scroll', handleScroll, { passive: true } as EventListenerOptions);
+
+      requestAnimationFrame(() => {
+        updateScrollState();
+      });
+    },
+    [
+      canRequestOlderHistory,
+      effectiveHasOlderHistory,
+      effectiveLoadingOlderHistory,
+      handleLoadOlderHistory,
+      session.id,
+      sessionId,
+      cancelSmoothTimelineScroll,
+    ]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (scrollContainerRef.current && updateIsAtBottomRef.current) {
+        scrollContainerRef.current.removeEventListener('scroll', updateIsAtBottomRef.current);
+      }
+      if (scrollUpdateFrameRef.current !== null) {
+        cancelAnimationFrame(scrollUpdateFrameRef.current);
+        scrollUpdateFrameRef.current = null;
+      }
+      if (contentResizeFrameRef.current !== null) {
+        cancelAnimationFrame(contentResizeFrameRef.current);
+        contentResizeFrameRef.current = null;
+      }
+    };
+  }, []);
+
+  useTimelineEntryMotion(
+    timelineContentRef,
+    session.id,
+    displayItems.map((item, index) => buildTimelineItemKey(session.id, item, index))
+  );
+
+  const renderedItems = useMemo(() => {
+    return displayItems.map((item, index) => ({
+      key: buildTimelineItemKey(session.id, item, index),
+      content: renderTimelineItem(item, index),
+    }));
+  }, [displayItems, renderTimelineItem, session.id]);
+
+  const hidePrewarmStreaming =
+    !effectiveShowHiddenMessages &&
+    session.sessionContext?.hiddenUntilUserMessage === true &&
+    !hasVisibleUserMessage;
+
+  // Check if we have meaningful streaming text to display
+  const lastUserIndex = displayItems.reduce<number>(
+    (lastIndex, item, index) =>
+      item.type === 'message' && item.data?.role === 'user' ? index : lastIndex,
+    -1
+  );
+  const lastAssistantIndex = displayItems.reduce<number>(
+    (lastIndex, item, index) =>
+      item.type === 'message' && item.data?.role === 'assistant' ? index : lastIndex,
+    -1
+  );
+  const hasAssistantAfterLastUser = lastAssistantIndex > lastUserIndex;
+  const shouldSuppressStreamingPreview =
+    hasAssistantAfterLastUser && !effectiveIsStreamingTextSyntheticFiller;
+  const hasStreamingText = Boolean(
+    effectiveStreamingText &&
+    effectiveStreamingText.trim().length > 0 &&
+    !effectiveStreamingText.trim().startsWith('{') &&
+    !effectiveStreamingText.trim().startsWith('[') &&
+    !hidePrewarmStreaming &&
+    !shouldSuppressStreamingPreview
+  );
+
+  // Strip TTS formatting and substitute knowledge variables for clean display
+  const cleanStreamingText = effectiveStreamingText
+    ? stripAllTTSFormatting(effectiveStreamingText, userInfoForSubstitution)
+    : '';
+
+  const latestRenderedAssistantMessage = useMemo(() => {
+    for (let i = displayItems.length - 1; i >= 0; i -= 1) {
+      const item = displayItems[i];
+      if (item.type === 'message' && item.data?.role === 'assistant') {
+        return item.data as AssistantChainMessage;
+      }
+    }
+    return null;
+  }, [displayItems]);
+  const shouldHideSyntheticStreamingPreview =
+    effectiveIsStreamingTextSyntheticFiller && hasAssistantAfterLastUser;
+  const streamingPreviewVisible = Boolean(
+    hasStreamingText && cleanStreamingText && !shouldHideSyntheticStreamingPreview
+  );
+
+  // Keep hook order stable across empty/non-empty timeline renders.
+  useLayoutEffect(() => {
+    if (!scrollContainerRef.current || !isAtBottomRef.current || effectiveLoadingOlderHistory) {
+      return;
+    }
+    if (!displayItems.length && !streamingPreviewVisible) {
+      return;
+    }
+
+    scrollToTimelineEnd('auto');
+  }, [
+    cleanStreamingText.length,
+    displayItems.length,
+    isAtBottom,
+    isStreaming,
+    effectiveLoadingOlderHistory,
+    scrollToTimelineEnd,
+    streamingPreviewVisible,
+  ]);
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    const content = timelineContentRef.current;
+    if (!container || !content || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new ResizeObserver(() => {
+      if (
+        !isAtBottomRef.current ||
+        effectiveLoadingOlderHistory ||
+        olderHistoryRestoreRef.current?.pending
+      ) {
+        return;
+      }
+      if (contentResizeFrameRef.current !== null) {
+        return;
+      }
+      contentResizeFrameRef.current = requestAnimationFrame(() => {
+        contentResizeFrameRef.current = null;
+        if (
+          !scrollContainerRef.current ||
+          !isAtBottomRef.current ||
+          effectiveLoadingOlderHistory ||
+          olderHistoryRestoreRef.current?.pending
+        ) {
+          return;
+        }
+        scrollToTimelineEnd('auto');
+      });
+    });
+
+    observer.observe(content);
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+      if (contentResizeFrameRef.current !== null) {
+        cancelAnimationFrame(contentResizeFrameRef.current);
+        contentResizeFrameRef.current = null;
+      }
+    };
+  }, [effectiveLoadingOlderHistory, isStreaming, scrollToTimelineEnd, streamingPreviewVisible]);
+  const latestRenderedAssistantKey = useMemo(() => {
+    if (!latestRenderedAssistantMessage) {
+      return null;
+    }
+    return buildAssistantMessageKey(latestRenderedAssistantMessage);
+  }, [latestRenderedAssistantMessage]);
+  useEffect(() => {
+    if (!latestRenderedAssistantMessage || !latestRenderedAssistantKey) {
+      return;
+    }
+    if (lastRenderedAssistantKeyRef.current === latestRenderedAssistantKey) {
+      return;
+    }
+    lastRenderedAssistantKeyRef.current = latestRenderedAssistantKey;
+
+    const messageType = isAssistantFinalMessage(latestRenderedAssistantMessage as SessionMessage)
+      ? 'final'
+      : 'thought';
+    const toolCount = Array.isArray(latestRenderedAssistantMessage.tools)
+      ? latestRenderedAssistantMessage.tools.length
+      : 0;
+
+    trackTimelineEvent('chat_response_message_rendered', {
+      message_type: messageType,
+      tool_count: toolCount,
+      is_final: messageType === 'final' ? 1 : 0,
+    });
+  }, [latestRenderedAssistantKey, latestRenderedAssistantMessage, trackTimelineEvent]);
+
+  useEffect(() => {
+    if (streamingPreviewVisible && !streamingPreviewVisibleRef.current) {
+      trackTimelineEvent('chat_response_streaming_preview_visible');
+    }
+    streamingPreviewVisibleRef.current = streamingPreviewVisible;
+  }, [streamingPreviewVisible, trackTimelineEvent]);
+
+  const userActionCardElement = (
+    <>
+    {session.pausedAction?.type === 'manual' && session.pausedAction.status === 'pending' &&
+      session.pausedAction.agentId === agentId && session.pausedAction.sessionId === sessionId &&
+      session.pausedAction.userInputRequest ? (
+        <div className={timelineMessagePaddingClass}>
+          <NativeUserInputCard key={session.pausedAction.id}
+            request={session.pausedAction.userInputRequest}
+            onAnswer={async userInputAnswers => {
+              const result = await getRuntimeAPI().approvePendingTool(session.pausedAction!.id, {
+                agentId, sessionId, userInputAnswers,
+                ...(deviceId ? { ownerScope: { deviceId, agentId } } : {}),
+              });
+              if (!result.success) throw new Error('The question is no longer waiting for an answer.');
+            }} />
+        </div>
+      ) : null}
+    <UserActionChatDialogArea
+      className={timelineMessagePaddingClass}
+      approvalPending={isNativeApprovalPausedAction(pendingToolApproval) && pendingToolApproval.status === 'pending'}
+      approval={
+        isNativeApprovalPausedAction(pendingApproval) && canOpenApprovalDialog
+          ? {
+              title: t('chat.timeline.toolApprovalPending'),
+              description: t('chat.timeline.reviewRequestApproveReject'),
+              reviewLabel: t('chat.timeline.review'),
+              reviewTestId: 'tool-approval-review-button',
+              testId: 'tool-approval-banner',
+              onReview: handleOpenApprovalDialog,
+            }
+          : null
+      }
+      taskAction={taskActionCard}
+    />
+    </>
+  );
+
+  if (displayItems.length === 0) {
+    const shouldShowConversationLoadingState =
+      conversationLoading &&
+      !(effectiveShowExampleChipsInEmptyState && trimmedExamplePhrases.length > 0);
+
+    // Use swipeable mode for compact/narrow layouts and whenever more than one page exists.
+    const useSwipeableCarousel = shouldUseSwipeableCarousel;
+
+    return (
+      <div
+        className={`flex w-full h-full flex-col items-start justify-start ${timelineEmptyStatePaddingClass} text-left text-slate-300 overflow-y-auto`}
+      >
+        <div className={`flex flex-col items-start ${timelineEmptyStateGapClass} my-auto w-full`}>
+          {prewarmGreeting && !shouldHidePrewarmGreeting && !shouldShowConversationLoadingState ? (
+            <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
+              <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+                {prewarmGreeting}
+              </div>
+            </div>
+          ) : null}
+          {effectiveShowExampleChipsInEmptyState &&
+          !shouldShowConversationLoadingState &&
+          !showStreamingBanner &&
+          trimmedExamplePhrases.length > 0 ? (
+            <div
+              ref={exampleCarouselContainerRef}
+              className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}
+            >
+              {useSwipeableCarousel ? (
+                /* Swipeable horizontal carousel with dots - used when narrow or compact */
+                /* Each "page" shows 2 phrases stacked vertically (rows) */
+                <>
+                  <div
+                    ref={compactCarouselRef}
+                    className="flex w-full gap-4 overflow-x-auto px-1 pt-1 pb-0 [contain:content] snap-x snap-mandatory scroll-smooth scrollbar-hide"
+                    role="group"
+                    aria-label={t('chat.timeline.examplePhrasesCarousel')}
+                  >
+                    {Array.from({ length: swipeablePageCount }, (_, pageIndex) => {
+                      const startIdx = pageIndex * 2;
+                      const pageItems = trimmedExamplePhrases.slice(startIdx, startIdx + 2);
+                      return (
+                        <div
+                          key={pageIndex}
+                          className="flex w-full shrink-0 snap-center flex-col gap-2"
+                        >
+                          {pageItems.map((phrase, idx) => (
+                            <button
+                              key={`${startIdx + idx}-${phrase}`}
+                              type="button"
+                              onClick={() => handlePhraseSelect(phrase)}
+                              className="w-full rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-sm font-medium text-white hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words text-left"
+                            >
+                              <span className="block overflow-hidden [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical]">
+                                "{phrase}"
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-1 sticky bottom-0 z-10 flex flex-col items-center gap-0.5 bg-slate-950/50 py-0.5">
+                    {swipeablePageCount > 1 ? (
+                      <div
+                        className="flex items-center gap-1.5"
+                        role="tablist"
+                        aria-label={t('chat.timeline.carouselIndicators')}
+                      >
+                        {Array.from({ length: swipeablePageCount }, (_, index) => (
+                          <span
+                            key={index}
+                            role="tab"
+                            aria-selected={index === compactCarouselPageIndex}
+                            className={`h-1.5 w-1.5 rounded-full transition-all duration-200 ${
+                              index === compactCarouselPageIndex
+                                ? 'bg-sky-400 w-2 h-2'
+                                : 'bg-slate-600'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </>
+              ) : (
+                /* Default vertical layout with arrow buttons - used when wide enough */
+                <div className="flex w-full items-center justify-center gap-3">
+                  {trimmedExamplePhrases.length > visibleExampleCount ? (
+                    <button
+                      type="button"
+                      onClick={handleExamplePrev}
+                      disabled={!canStepPrev}
+                      aria-disabled={!canStepPrev}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-sky-400/40 disabled:hover:bg-slate-900/70"
+                      aria-label={t('chat.timeline.previousExamplePhrases')}
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                  ) : null}
+
+                  <div className="flex flex-1 flex-col items-center gap-2">
+                    {visibleExamplePhrases.map(({ phrase, key }) =>
+                      phrase ? (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => handlePhraseSelect(phrase)}
+                          className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-white transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+                        >
+                          <span className="block overflow-hidden text-left [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical]">
+                            "{phrase}"
+                          </span>
+                        </button>
+                      ) : (
+                        <span
+                          key={key}
+                          className="invisible w-full rounded-lg border border-transparent px-4 py-2"
+                          aria-hidden="true"
+                        />
+                      )
+                    )}
+                  </div>
+
+                  {trimmedExamplePhrases.length > visibleExampleCount ? (
+                    <button
+                      type="button"
+                      onClick={handleExampleNext}
+                      disabled={!canStepNext}
+                      aria-disabled={!canStepNext}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-sky-400/40 disabled:hover:bg-slate-900/70"
+                      aria-label={t('chat.timeline.nextExamplePhrases')}
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          ) : null}
+          {taskTriggerBanner ? (
+            <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
+              <div className="w-full max-w-[720px]">{taskTriggerBanner}</div>
+            </div>
+          ) : null}
+          {userActionCardElement}
+        </div>
+      </div>
+    );
+  }
+  // Streaming text element - styled to match regular assistant messages
+  // Keep the latest streamed message readable as its content grows.
+  const streamingTextElement = streamingPreviewVisible ? (
+    <div className="pb-2 last:pb-0">
+      <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
+        <ChatCard kind="thought" className={getChatCardBubbleClass('thought')} aria-live="polite">
+          <div className="relative z-10">
+            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
+              <ChatParticipantAvatar name={derivedAgentName} compact />
+              <span className="font-semibold text-neutral-700">{derivedAgentName}</span>
+              <span className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>
+            </div>
+            <div className="relative break-words">
+              <div
+                className={`${assistantStreamingTextClass} whitespace-pre-wrap break-words text-neutral-600 italic assistant-text-glow transition-opacity duration-100`}
+              >
+                {cleanStreamingText}
+              </div>
+            </div>
+          </div>
+        </ChatCard>
+      </div>
+    </div>
+  ) : null;
+
+  return (
+    <ToolPreviewScopeContext.Provider value={toolPreviewScope}>
+    <Fragment>
+      <div
+        ref={attachScrollContainer}
+        onPointerDownCapture={() => {
+          releaseComposerFocusForTimelineSelection();
+          cancelSmoothTimelineScroll();
+        }}
+        onWheelCapture={event => {
+          handleTimelineScrollInput(
+            scrollContainerRef.current,
+            timelineWheelDeltaPixels(
+              event.deltaY,
+              event.deltaMode,
+              event.currentTarget.clientHeight
+            ),
+            cancelSmoothTimelineScroll,
+            pauseTimelineFollowing
+          );
+        }}
+        onTouchStartCapture={event => {
+          timelineTouchYRef.current = event.touches[0]?.clientY ?? null;
+          cancelSmoothTimelineScroll();
+        }}
+        onTouchMoveCapture={event => {
+          const y = event.touches[0]?.clientY;
+          if (
+            y !== undefined &&
+            timelineTouchYRef.current !== null &&
+            y > timelineTouchYRef.current
+          ) {
+            handleTimelineScrollInput(
+              scrollContainerRef.current,
+              timelineTouchYRef.current - y,
+              cancelSmoothTimelineScroll,
+              pauseTimelineFollowing
+            );
+          }
+          timelineTouchYRef.current = y ?? null;
+        }}
+        className="session-timeline-virtuoso flex-1 min-h-0 w-full select-text overflow-y-auto"
+        style={
+          {
+            WebkitAppRegion: 'no-drag',
+            WebkitUserSelect: 'text',
+            userSelect: 'text',
+          } as React.CSSProperties & { WebkitAppRegion: string }
+        }
+      >
+        <div
+          ref={timelineContentRef}
+          className={`flex flex-col min-h-full ${timelineConversationPaddingClass}`}
+        >
+          {effectiveHasOlderHistory || effectiveLoadingOlderHistory ? (
+            <div className="flex w-full justify-center pb-3">
+              <button
+                type="button"
+                onClick={() => {
+                  void handleLoadOlderHistory();
+                }}
+                disabled={effectiveLoadingOlderHistory}
+                className="rounded-full border border-slate-700/80 bg-slate-900/70 px-3 py-1 text-xs font-medium text-slate-300 transition hover:border-slate-500 hover:text-white disabled:cursor-wait disabled:opacity-70"
+              >
+                {effectiveLoadingOlderHistory
+                  ? t('chat.timeline.loadingOlderHistory')
+                  : t('chat.timeline.loadOlderHistory')}
+              </button>
+            </div>
+          ) : null}
+          <TimelineRows rows={renderedItems} />
+          {streamingTextElement}
+          {taskTriggerBanner ? (
+            <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
+              <div className="w-full max-w-[720px]">{taskTriggerBanner}</div>
+            </div>
+          ) : null}
+          {userActionCardElement}
+        </div>
+      </div>
+
+      {/* Assistant Chain Dialog */}
+      {assistantDialogPayload && (
+        <AssistantReasoningDialog
+          isOpen={true}
+          onClose={closeAssistantDialog}
+          messages={assistantDialogPayload.messages}
+          fallbackToolExecutions={assistantDialogToolExecutions}
+          formatTimestamp={formatTimestamp}
+          sessionId={session.id ?? sessionId}
+          onStreamPreviewClick={handleStreamPreviewOpen}
+          onToolClick={handleToolBadgeClick}
+          onOpenTodoDialog={handleOpenTodoDialog}
+          compact={compactSizing || !isDialogOpen}
+          scrollRef={assistantDialogScrollRef}
+          timelineClassName={assistantDialogTimelineClass}
+          pendingToolApproval={pendingToolApproval}
+          approvingToolId={approvingToolId}
+        />
+      )}
+
+      {subtasksParentMessage ? (
+        <SubtasksDialog
+          parentMessage={subtasksParentMessage}
+          formatTimestamp={formatTimestamp}
+          compact={compactSizing || !isDialogOpen}
+          onClose={() => setSubtasksParentMessage(null)}
+          onStreamPreviewClick={handleStreamPreviewOpen}
+        />
+      ) : null}
+
+      {/* Tool Detail Dialog */}
+      {selectedTool && (
+        <ToolDetailDialog
+          execution={selectedTool}
+          onClose={() => {
+            setSelectedTool(null);
+          }}
+          sessionId={session.id ?? sessionId}
+        />
+      )}
+    </Fragment>
+    </ToolPreviewScopeContext.Provider>
+  );
+});

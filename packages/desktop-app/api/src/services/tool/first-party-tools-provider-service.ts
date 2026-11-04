@@ -46,50 +46,6 @@ export type RegisteredTool = ProviderTool & {
   execute: (args: Record<string, any>, context: ToolExecutionContext) => Promise<CallToolResult>;
 };
 
-const hasOwn = (value: Record<string, any>, key: string): boolean =>
-  Object.prototype.hasOwnProperty.call(value, key);
-
-export const applyRemoteBackgroundDefaults = (
-  toolId: string,
-  args: Record<string, any>,
-  context?: ToolExecutionContext
-): Record<string, any> => {
-  if (!context?.isRemoteSession) {
-    return args;
-  }
-
-  const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : undefined;
-  const isBrowserLaunch =
-    (toolId === 'p1_browser' && (action === 'navigate' || action === 'open_tab')) ||
-    toolId === 'p1_browser_navigate' ||
-    toolId === 'p1_browser_open_tab';
-  if (isBrowserLaunch) {
-    const hasBrowserFocusPreference =
-      hasOwn(args, 'openInBackground') || hasOwn(args, 'background') || hasOwn(args, 'active');
-    if (!hasBrowserFocusPreference) {
-      return {
-        ...args,
-        openInBackground: true,
-      };
-    }
-  }
-
-  const isDesktopOpen =
-    (toolId === 'p1_desktop' && action === 'open') || toolId === 'p1_desktop_open';
-  if (isDesktopOpen) {
-    const hasDesktopFocusPreference =
-      hasOwn(args, 'activateApp') || hasOwn(args, 'activate') || hasOwn(args, 'background');
-    if (!hasDesktopFocusPreference) {
-      return {
-        ...args,
-        activateApp: false,
-      };
-    }
-  }
-
-  return args;
-};
-
 @singleton()
 export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private static readonly DISABLED_FIRST_PARTY_TOOL_IDS = new Set<string>([]);
@@ -139,16 +95,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       matchPaths: ['file'],
       loader: async () => require('./first-party-providers/file/file-provider').FileProvider,
     },
-    {
-      key: 'draw',
-      matchPaths: ['draw'],
-      loader: async () => require('./first-party-providers/draw/draw-provider').DrawProvider,
-    },
-    {
-      key: 'music',
-      matchPaths: ['music'],
-      loader: async () => require('./first-party-providers/music/music-provider').MusicProvider,
-    },
+
     {
       key: 'pdf',
       matchPaths: ['pdf'],
@@ -161,46 +108,13 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         require('./first-party-providers/terminal/terminal-provider').TerminalProvider,
     },
     {
-      key: 'agentbuilder',
-      matchPaths: ['system/agent-builder-provider'],
-      loader: async () =>
-        require('./first-party-providers/system/agent-builder-provider').AgentBuilderProvider,
-    },
-    {
       key: 'system',
       matchPaths: ['system/system-tools', 'system/tools'],
       loader: async () =>
         require('./first-party-providers/system/system-tools').SystemToolsProvider,
     },
-    {
-      key: 'modelmanagement',
-      matchPaths: ['model-management'],
-      loader: async () =>
-        require('./first-party-providers/model-management/model-management-provider')
-          .ModelManagementProvider,
-    },
-    {
-      key: 'custom',
-      matchPaths: ['custom'],
-      loader: async () => require('./first-party-providers/custom/custom-provider').CustomProvider,
-    },
-    {
-      key: 'tv',
-      matchPaths: ['tv'],
-      loader: async () => require('./first-party-providers/tv/tv-provider').TvProvider,
-    },
-    {
-      key: 'printers',
-      matchPaths: ['printers'],
-      loader: async () =>
-        require('./first-party-providers/printers/printers-provider').PrintersProvider,
-    },
-    {
-      key: 'smart-home',
-      matchPaths: ['smart-home'],
-      loader: async () =>
-        require('./first-party-providers/smart-home/smart-home-provider').SmartHomeProvider,
-    },
+
+
   ];
   private static readonly PROVIDER_CATEGORY_MAP: Record<
     string,
@@ -209,7 +123,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     system: 'System',
     asset: 'System',
     agent: 'System',
-    agentbuilder: 'System',
     appbuilder: 'System',
     apple: 'App',
     browser: 'Browser',
@@ -223,11 +136,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     image: 'App',
     music: 'App',
     pdf: 'System',
-    modelmanagement: 'System',
     terminal: 'Shell',
     mobile: 'App',
-    tv: 'App',
-    printers: 'App',
     custom: 'System',
     // 'osa-browser': 'Browser', // Removed - OSA browser is now integrated into the unified BrowserProvider
   };
@@ -533,8 +443,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
             }
           }
 
-          finalArgs = applyRemoteBackgroundDefaults(toolId, finalArgs, context);
-
           if (tool.validateArgs) {
             tool.validateArgs(finalArgs);
           }
@@ -615,8 +523,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    await this.ensureInitialized();
-
     if (!toolName.startsWith('p1_')) {
       throw new Error(`Unsupported first-party tool id: ${toolName}`);
     }
@@ -624,6 +530,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     if (FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(toolName) || getToolSchema(toolName)?.isRetired) {
       throw new Error(`Tool ${toolName} is retired. Use p1_codex_browser for Chrome or p1_codex_computer for native apps.`);
     }
+
+    await this.ensureInitialized();
 
     const tool = this.tools.get(toolName);
     if (!tool) {

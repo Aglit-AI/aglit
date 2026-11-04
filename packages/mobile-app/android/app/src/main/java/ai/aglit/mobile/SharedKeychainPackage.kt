@@ -13,9 +13,10 @@ class SharedKeychainPackage : ReactPackage {
       MobileKeyboardModule(reactContext),
       MobileCodexModule(reactContext),
       MobileProviderProxyModule(reactContext),
+      MobileBrowserModule(reactContext),
       MobileWebAuthnModule(reactContext)
     )
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
-    emptyList()
+    listOf(MobileBrowserScopeManager(), MobileBrowserViewManager())
 }

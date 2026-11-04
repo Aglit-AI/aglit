@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build and admit device-only native inputs. stdout is one JSON manifest."""
 import argparse
+import atexit
 import ctypes
 import errno
 import fcntl
@@ -35,7 +36,7 @@ def stop_signal(_number, _frame):
     raise SystemExit('Native input build cancelled')
 
 
-def run_builder(command, log, env):
+def run_builder(command, log, env, timeout_seconds=10800):
     print('Building ' + log.stem, file=sys.stderr, flush=True)
     receipt = log.with_suffix('.process.json')
     observed_start = []
@@ -65,7 +66,7 @@ def run_builder(command, log, env):
         child = subprocess.Popen(command, env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             record(child)
-            status = child.wait(timeout=3600)
+            status = child.wait(timeout=timeout_seconds)
         except BaseException:
             try:
                 os.killpg(child.pid, signal.SIGTERM)
@@ -215,6 +216,86 @@ def pinned(path):
     return alive
 
 
+# One-time reuse of the reviewed pre-host-strip Codex compiler workspace.
+REUSE_BASELINE_REF = "42d7d1500a39c0c35f90d1353a3951dde8ce7f05"
+REUSE_BASELINE_INPUTS = {'packages/mobile-app/native/codex/Cargo.toml.in': '8516ce5a816ecbd6aecda7aae0d87befdb9ec0a2d8fced40a61a4810efe5e4c3', 'packages/mobile-app/native/codex/src/lib.rs': '39f10a0741901534fc831cca9ccd36409437d6ec4c30e9923cb22bcfe5669c2b', 'packages/mobile-app/native/vitre/src/iosMain/kotlin/app/aglit/mobile/AglitVitreHost.kt': '68bb26c095cf9527e9ef799e91690ecf50a7a68536585cee2b3a4bea12161bd6', 'scripts/mobile/build-codex-embed.py': 'b39a313a8258cf3387472f91bd74be041742e33264dbe3760e7c59c8ff420539', 'scripts/mobile/build-vitre-embed.py': 'bbe239e5ceefe8423f8fcb988a38c82261a7f51890d900f9bac62babd9807deb', 'scripts/mobile/cli-proxy-embed/build.py': 'a3c43df1f5c441dc1bb5ae3f467abf7b2fae74b43e73a2f51a14342a4c1930f5', 'scripts/mobile/cli-proxy-embed/main.go': 'd674ead6906aadd935427f5e5db2210168d2d24130da45cc7ced58b940ebba71', 'scripts/mobile/release-native-inputs.py': 'c7d43c52580c2990734d860520912e831cc93ba7fcd6bfa7c84672a047a31eb0'}
+HOST_STRIP_SUFFIX = '\n# Rust\'s implicit debug-info stripping can misalign host proc-macro dylibs\n# on newer macOS. Keep host build tools loadable without changing device options.\n[profile.dev.build-override]\nstrip = "none"\n\n[profile.release.build-override]\nstrip = "none"\n'
+REUSE_UPSTREAM_PATCHES = {'codex-rs/core/src/realtime_conversation.rs': '1da640880726a205b991ceab2a3ae60b8f8bee1175582d27c875af0f27710d42', 'codex-rs/core/src/tools/mod.rs': '2bb8f780768b8ddd63aebefe9d415d9050c7cb12157ceeac2e2e706bdb02f475', 'codex-rs/core/src/tools/spec_plan.rs': '1d002247237b635636188f8be0420c0a835c78f34a0752052bbb009e86f5d6c8'}
+MXC_REUSE_REF = '83f047c1ee95601f8674aee1c16187eea014049d'
+MXC_REUSE_INPUTS = {**REUSE_BASELINE_INPUTS,
+    'packages/mobile-app/native/codex/Cargo.toml.in': 'c5442113cf90de5a92f575e9a5d0ffe4a24a0df36f93da9997878bd6cf2aaa57',
+    'packages/mobile-app/native/codex/src/lib.rs': '3208b1f63a2856c3f29f1b9c12e4df408891a7763642ea0354f881462ea8298d',
+    'scripts/mobile/build-codex-embed.py': '42183d9a5082d993cb6373bab70f212304ded2f0498e98d5f02c479b9adb8170',
+    'scripts/mobile/release-native-inputs.py': '6c5a9258a15a068c58fe871051642cb6491e845b80536bc5c520cc13abaa4faf'}
+MXC_REUSE_PATCHES = {
+    'codex-rs/core/src/realtime_conversation.rs': '96b8371e88c5781594a1e0a5a4303f7835b0bff2370ad7db0078b99e390659c7',
+    'codex-rs/core/src/tools/mod.rs': '69ed942cc44f94e330125b72bd97b9d6e83cb8faf9b5342d73377a460ab6af6a',
+    'codex-rs/core/src/tools/spec_plan.rs': 'c947350699b33a7a3012be0da09a3fa981e5e1f0de50a888eea308df203b4ad6'}
+
+def closed_codex_reuse(previous, cohorts, identity):
+    previous = previous.absolute()
+    if previous != previous.resolve() or previous.parent != cohorts or not owned_cohort(previous):
+        raise RuntimeError('Exact owned sibling Codex cohort required')
+    if previous.stat().st_uid != os.getuid() or (previous / 'manifest.json').exists() or pinned(previous):
+        raise RuntimeError('Only an unpinned failed native cohort may supply a compiler cache')
+    mxc_recovery = previous.name == 'f9385e2252f323f133447ea41c8011dc06a62183205492d3fc338a6831770cfd'
+    baseline_inputs = MXC_REUSE_INPUTS if mxc_recovery else REUSE_BASELINE_INPUTS
+    baseline_ref = MXC_REUSE_REF if mxc_recovery else REUSE_BASELINE_REF
+    upstream_patches = MXC_REUSE_PATCHES if mxc_recovery else REUSE_UPSTREAM_PATCHES
+    baseline = {**identity, 'inputs': baseline_inputs}
+    if hashlib.sha256(json.dumps(baseline, sort_keys=True).encode()).hexdigest() != previous.name:
+        raise RuntimeError('Frozen baseline source/toolchain identity differs from previous cohort')
+    changed = {name for name in set(identity['inputs']) | set(baseline_inputs)
+               if identity['inputs'].get(name) != baseline_inputs.get(name)}
+    if mxc_recovery:
+        if changed != {'scripts/mobile/build-codex-embed.py', 'scripts/mobile/release-native-inputs.py'} or identity['inputs']['scripts/mobile/build-codex-embed.py'] != '7c6a97592cacb81772ce08d82e57d79c116599a135e13b4168bea5c8a092e26a':
+            raise RuntimeError('Codex cache reuse permits only the reviewed MXC portability and admission changes')
+    else:
+        if changed != {'packages/mobile-app/native/codex/Cargo.toml.in', 'scripts/mobile/release-native-inputs.py'}:
+            raise RuntimeError('Codex cache reuse permits only the reviewed host-strip and admission changes')
+        template = (ROOT / 'packages/mobile-app/native/codex/Cargo.toml.in').read_text()
+        if not template.endswith(HOST_STRIP_SUFFIX) or hashlib.sha256(template[:-len(HOST_STRIP_SUFFIX)].encode()).hexdigest() != REUSE_BASELINE_INPUTS['packages/mobile-app/native/codex/Cargo.toml.in']:
+            raise RuntimeError('Unexpected Cargo source delta')
+    def receipt(name):
+        file = previous / name
+        if file.is_symlink() or not file.is_file() or file.stat().st_uid != os.getuid() or file.stat().st_size > 8192:
+            raise RuntimeError('Owned bounded Codex closure receipt required')
+        return json.loads(file.read_text()), digest(file)
+    original, original_sha = receipt('codex-build.process.json')
+    proof, proof_sha = receipt('closed-codex-build-proof.json')
+    if original.get('owner') != OWNER or original.get('returncode') in (None, 0) or original.get('observedGroupAbsent') is not True:
+        raise RuntimeError('Original failed Codex builder has not closed')
+    if set(proof) != {'version', 'baselineRef', 'groups'} or proof['version'] != 1 or proof['baselineRef'] != baseline_ref or not 1 <= len(proof['groups']) <= 4:
+        raise RuntimeError('Explicit reviewed Codex proof closure required')
+    groups = [{'pgid': original['pgid'], 'occurrence': original['startedOccurrence']}] + proof['groups']
+    for group in groups:
+        native = group.get('occurrence')
+        if set(group) != {'pgid', 'occurrence'} or not isinstance(native, dict) or set(native) != {'pid', 'seconds', 'microseconds'} or any(type(v) is not int or v < 0 for v in native.values()) or type(group['pgid']) is not int or group['pgid'] < 1:
+            raise RuntimeError('Malformed native group closure')
+        if occurrence(native['pid']) == native:
+            raise RuntimeError('Codex cache owner still live')
+        try:
+            os.killpg(group['pgid'], 0)
+        except ProcessLookupError:
+            pass
+        else:
+            raise RuntimeError('Codex native group still live or unknown')
+    upstream = previous / 'codex/codex-upstream'
+    revision = '6ff1e1ca3b30fc8b914720681fcf5fe62e95f856' if mxc_recovery else 'be2951ea34f0d295ed0becf97079f92fa5f6950e'
+    if output(['git', '-C', str(upstream), 'rev-parse', 'HEAD']) != revision:
+        raise RuntimeError('Pinned Codex upstream changed')
+    if set(output(['git', '-C', str(upstream), 'diff', '--name-only']).splitlines()) != set(upstream_patches) or output(['git', '-C', str(upstream), 'ls-files', '--others', '--exclude-standard']):
+        raise RuntimeError('Unreviewed Codex workspace changes preserved')
+    if any(digest(upstream / name) != expected for name, expected in upstream_patches.items()):
+        raise RuntimeError('Reviewed mobile upstream patches changed')
+    for name in ['codex', 'cargo-cache', 'rust-target']:
+        path = previous / name
+        if path.is_symlink() or not path.is_dir() or path.stat().st_uid != os.getuid():
+            raise RuntimeError('Owned original Codex compiler directories required')
+    return {'cohort': str(previous), 'baselineRef': baseline_ref,
+            'originalFingerprint': previous.name, 'originalProcessReceiptSha256': original_sha,
+            'closedProofSha256': proof_sha, 'upstreamPatches': upstream_patches}
+
 def consumer_pin(path, native):
     directory = path / 'consumers'
     directory.mkdir(exist_ok=True)
@@ -224,6 +305,27 @@ def consumer_pin(path, native):
     with pin.open('x') as stream:
         json.dump({'owner': OWNER, 'fingerprint': path.name, 'occurrence': native}, stream)
     return str(pin)
+
+
+def remove_owned_cohort(path):
+    # Go module caches deliberately use read-only directories. Normalize only
+    # owner write permission before deletion, so rmtree cannot leave a cohort
+    # without its manifest/owner marker after hitting those directories.
+    if not owned_cohort(path):
+        raise RuntimeError('Owned native cache cohort required')
+    native = path.stat()
+    directories = []
+    def unreadable(error):
+        raise RuntimeError('Unreadable native cache preserved') from error
+    for directory, children, files in os.walk(path, followlinks=False, onerror=unreadable):
+        for entry in [Path(directory)] + [Path(directory) / name for name in children + files]:
+            value = entry.lstat()
+            if value.st_uid != os.getuid() or value.st_dev != native.st_dev:
+                raise RuntimeError('Unknown native cache ownership preserved')
+        directories.append(Path(directory))
+    for directory in directories:
+        directory.chmod(directory.stat().st_mode | 0o200)
+    shutil.rmtree(path)
 
 
 def prune(cohorts, current):
@@ -245,17 +347,20 @@ def prune(cohorts, current):
         candidate = next((path for path in reversed(completed) if not pinned(path)), None)
         if candidate is None:
             raise RuntimeError('Native cohort capacity protected by consumers/incomplete builds; verify native closure before explicit retirement')
-        shutil.rmtree(candidate)
+        remove_owned_cohort(candidate)
         completed.remove(candidate)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cache-root', type=Path, required=True)
+    parser.add_argument('--reuse-completed-components', type=Path,
+                        help='Reuse unchanged browser/OAuth device artifacts from an owned completed cohort')
     parser.add_argument('--proxy-source-archive', type=Path, default=Path.home() / '.aglit-ai/toolchains/cliproxyapi-ceb045a129d43f805e93a5e4aef3a59b108f34f7.tar.gz')
     parser.add_argument('--go', type=Path)
     parser.add_argument('--consumer-pid', type=int, default=os.getppid())
     parser.add_argument('--java-home', type=Path)
+    parser.add_argument('--reuse-closed-codex-build', type=Path)
     args = parser.parse_args()
     cache = args.cache_root.absolute()
     if cache != cache.resolve() or cache == ROOT or ROOT in cache.parents:
@@ -290,18 +395,44 @@ def main():
         if 'aarch64-apple-ios' not in output(['rustup', 'target', 'list', '--installed', '--toolchain', '1.95.0']).splitlines():
             raise RuntimeError('Provision Rust1.95.0 target aarch64-apple-ios')
         sdk = output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'])
+        sdk_path = output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'])
+        if not Path(sdk_path).is_absolute() or not (Path(sdk_path) / 'SDKSettings.plist').is_file():
+            raise RuntimeError('Installed iPhone device SDK path required')
         sdk_build = output(['xcodebuild', '-version'])
         archive = args.proxy_source_archive.resolve(strict=True)
         if digest(archive) != 'f4d23cd79d113a7ecbfe6964c6d2712ae75f7997b998990168815f72beccfdb1':
             raise RuntimeError('Pinned CLIProxyAPI8.0.39 source archive required')
-        sources = [ROOT / 'scripts/mobile/release-native-inputs.py', ROOT / 'scripts/mobile/build-codex-embed.py', ROOT / 'scripts/mobile/build-vitre-embed.py']
+        sources = [ROOT / 'packages/runtime-api/provider/codex-release.json', ROOT / 'scripts/mobile/release-native-inputs.py', ROOT / 'scripts/mobile/build-codex-embed.py', ROOT / 'scripts/mobile/build-vitre-embed.py']
         for directory in [ROOT / 'scripts/mobile/cli-proxy-embed', ROOT / 'packages/mobile-app/native/codex', ROOT / 'packages/mobile-app/native/vitre']:
             sources += [p for p in directory.rglob('*') if p.is_file() and p.suffix in ['.py', '.go', '.rs', '.kt', '.toml', '.in', '.lock'] and not any(x in p.relative_to(directory).parts for x in ['target', '__pycache__'])]
         inputs = {str(path.relative_to(ROOT)): digest(path) for path in sorted(set(sources))}
-        identity = {'inputs': inputs, 'rust': rust_version, 'go': output([go, 'version']), 'java': java_version, 'sdk': sdk, 'xcode': sdk_build, 'target': 'iphoneos-arm64-15.1'}
+        identity = {'inputs': inputs, 'rust': rust_version, 'go': output([go, 'version']), 'java': java_version, 'sdk': sdk, 'sdkPath': sdk_path, 'xcode': sdk_build, 'target': 'iphoneos-arm64-15.1'}
         fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         cohorts = cache / 'cohorts'; cohorts.mkdir(exist_ok=True)
+        reuse = closed_codex_reuse(args.reuse_closed_codex_build, cohorts, identity) if args.reuse_closed_codex_build else None
         current = cohorts / fingerprint
+        components = None
+        if args.reuse_completed_components:
+            prior_path = args.reuse_completed_components.absolute()
+            prior = prior_path.parent
+            if prior_path.name != 'manifest.json' or prior_path != prior_path.resolve() or prior.parent != cohorts or not owned_cohort(prior):
+                raise RuntimeError('Exact owned completed sibling native manifest required')
+            saved = json.loads(prior_path.read_text())
+            original_identity = saved['inputs']
+            if saved.get('owner') != OWNER or saved.get('fingerprint') != prior.name or hashlib.sha256(json.dumps(original_identity, sort_keys=True).encode()).hexdigest() != prior.name:
+                raise RuntimeError('Completed native source identity changed')
+            codex_only = {'packages/mobile-app/native/codex/src/lib.rs', 'scripts/mobile/build-codex-embed.py', 'scripts/mobile/release-native-inputs.py'}
+            strip_codex = lambda value: {**value, 'inputs': {key: item for key, item in value['inputs'].items() if key not in codex_only}}
+            if strip_codex(original_identity) != strip_codex(identity):
+                raise RuntimeError('Browser/OAuth source, toolchain or SDK changed')
+            for key, relative in [('vitre', 'vitre/aglit-vitre-embed/build/bin/iosArm64/debugFramework/AglitVitre.framework/AglitVitre'), ('proxy', 'proxy/aglit-oauth-proxy-device-arm64.a')]:
+                artifact = saved['artifacts'][key]
+                if artifact['path'] != str(prior / relative) or device_archive(Path(artifact['path'])) != artifact:
+                    raise RuntimeError('Completed native component custody changed')
+            components = {'sourceManifest': str(prior_path), 'sourceManifestSha256': digest(prior_path),
+                          'artifacts': {key: saved['artifacts'][key] for key in ['vitre', 'proxy']}}
+            component_pin = Path(consumer_pin(prior, consumer))
+            atexit.register(lambda: component_pin.unlink(missing_ok=True))
         if current.exists() and not owned_cohort(current):
             raise RuntimeError('Unknown native cohort preserved')
         if current.exists() and not (current / 'manifest.json').exists():
@@ -336,23 +467,55 @@ def main():
                 raise RuntimeError('Native archive consumer changed')
             manifest['consumerPinPath'] = consumer_pin(current, consumer)
             print(json.dumps(manifest)); return
+        device_sdk = output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'])
+        device_clang = output(['xcrun', '--sdk', 'iphoneos', '--find', 'clang'])
         env = {**os.environ, 'JAVA_HOME': java, 'RUSTUP_TOOLCHAIN': '1.95.0', 'IPHONEOS_DEPLOYMENT_TARGET': '15.1',
+               # An inherited macOS SDKROOT makes Rust C dependencies compile iOS
+               # targets against desktop headers even with DEVELOPER_DIR set.
+               'SDKROOT': sdk_path,
                'PATH': str(Path(java) / 'bin') + os.pathsep + os.environ['PATH'],
                'GRADLE_USER_HOME': str(current / 'gradle-cache'), 'KONAN_DATA_DIR': str(current / 'konan-cache'),
-               'CARGO_HOME': str(current / 'cargo-cache'), 'CARGO_TARGET_DIR': str(current / 'rust-target')}
+               'CARGO_HOME': str(current / 'cargo-cache'), 'CARGO_TARGET_DIR': str(current / 'rust-target'),
+               # /usr/bin/python3 can supply a macOS SDKROOT. Pin the device
+               # compiler explicitly rather than inheriting that host default.
+               'SDKROOT': device_sdk, 'CC_aarch64_apple_ios': device_clang,
+               'CXX_aarch64_apple_ios': output(['xcrun', '--sdk', 'iphoneos', '--find', 'clang++'])}
         # Cargo/rustup executables remain installed toolchain inputs; Cargo registry
         # and all native compiler outputs belong to this bounded cohort.
         if not complete_archive(codex):
-            run_builder([sys.executable, str(ROOT / 'scripts/mobile/build-codex-embed.py'), '--build-dir', str(current / 'codex'), '--target', 'aarch64-apple-ios', '--release'], current / 'codex-build.log', env)
+            codex_build = Path(reuse['cohort']) if reuse else current
+            codex_env = {**env, 'CARGO_HOME': str(codex_build / 'cargo-cache'), 'CARGO_TARGET_DIR': str(codex_build / 'rust-target')}
+            # Invoke the actual reviewed builder/template again; a proof binary is not admission.
+            run_builder([sys.executable, str(ROOT / 'scripts/mobile/build-codex-embed.py'), '--build-dir', str(codex_build / 'codex'), '--target', 'aarch64-apple-ios', '--release'], current / 'codex-build.log', codex_env)
+            if reuse:
+                built = codex_build / 'rust-target/aarch64-apple-ios/release/libaglit_mobile_codex.a'
+                inspected = device_archive(built)
+                codex.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(built, codex)
+                if digest(codex) != inspected['sha256']:
+                    raise RuntimeError('Rebuilt Codex archive changed during copy')
         if not complete_archive(framework / 'AglitVitre'):
-            run_builder([sys.executable, str(ROOT / 'scripts/mobile/build-vitre-embed.py'), '--build-dir', str(current / 'vitre'), '--device'], current / 'vitre-build.log', env)
+            if components:
+                framework.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(Path(components['artifacts']['vitre']['path']).parent, framework, symlinks=True)
+                if digest(framework / 'AglitVitre') != components['artifacts']['vitre']['sha256']:
+                    raise RuntimeError('Copied browser device artifact changed')
+            else:
+                run_builder([sys.executable, str(ROOT / 'scripts/mobile/build-vitre-embed.py'), '--build-dir', str(current / 'vitre'), '--device'], current / 'vitre-build.log', env)
         if not complete_archive(proxy):
             if (current / 'proxy').exists():
                 shutil.rmtree(current / 'proxy')  # Go's exact source expansion requires a fresh directory.
-            run_builder([sys.executable, str(ROOT / 'scripts/mobile/cli-proxy-embed/build.py'), '--source-archive', str(archive), '--go', go, '--output', str(current / 'proxy'), '--cache-root', str(current / 'go-cache'), '--target', 'device'], current / 'proxy-build.log', env)
+            if components:
+                proxy.parent.mkdir(parents=True)
+                shutil.copyfile(components['artifacts']['proxy']['path'], proxy)
+                if digest(proxy) != components['artifacts']['proxy']['sha256']:
+                    raise RuntimeError('Copied OAuth device artifact changed')
+            else:
+                run_builder([sys.executable, str(ROOT / 'scripts/mobile/cli-proxy-embed/build.py'), '--source-archive', str(archive), '--go', go, '--output', str(current / 'proxy'), '--cache-root', str(current / 'go-cache'), '--target', 'device'], current / 'proxy-build.log', env)
         artifacts = {'codex': device_archive(codex), 'vitre': device_archive(framework / 'AglitVitre'), 'proxy': device_archive(proxy)}
         manifest = {'version': 1, 'owner': OWNER, 'fingerprint': fingerprint, 'target': 'iphoneos', 'architecture': 'arm64', 'minimumIOS': '15.1',
-                    'manifestPath': str(manifest_path), 'artifacts': artifacts, 'inputs': identity,
+                    'manifestPath': str(manifest_path), 'artifacts': artifacts, 'inputs': identity, **({'codexBuildReuse': reuse} if reuse else {}),
+                    **({'completedComponentReuse': components} if components else {}),
                     'xcodebuildArgs': [key + '=' + value for key, value in settings.items()]}
         temporary = current / 'manifest.json.partial'
         temporary.write_text(json.dumps(manifest, indent=2) + '\n')

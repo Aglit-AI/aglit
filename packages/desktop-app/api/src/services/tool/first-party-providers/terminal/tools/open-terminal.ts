@@ -1,7 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
 import os from 'os';
 import { inject, singleton } from 'tsyringe';
-import { SessionManager } from '../../../../core/session-manager';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { resolveSessionPath } from '../../../../chat/session-path-resolver';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
@@ -17,7 +18,7 @@ import {
 @singleton()
 export class OpenTerminalTool {
   constructor(
-    @inject('SessionManager') private sessionManager: SessionManager
+    @inject('StorageManager') private storageManager: FileStorageManager
   ) {}
   get name(): string {
     return TERMINAL_SESSION_TOOL_ID;
@@ -101,10 +102,7 @@ export class OpenTerminalTool {
         );
       } else if (context?.agentId && context?.sessionId) {
         try {
-          resolvedWorkingDirectory = this.sessionManager.getSessionPath(
-            context.agentId,
-            context.sessionId
-          );
+          resolvedWorkingDirectory = resolveSessionPath(this.storageManager, { agentId: context.agentId, sessionId: context.sessionId, ensureDirectory: true });
           console.log(
             `🔍 [OpenTerminalTool] Resolved working directory from session path: ${resolvedWorkingDirectory}`
           );

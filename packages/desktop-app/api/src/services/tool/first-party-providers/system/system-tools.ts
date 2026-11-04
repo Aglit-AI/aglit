@@ -1,6 +1,5 @@
 import { requestCustomerHostVmControl, requestCustomerVmDiskResize } from '../../../user/customer-host-vm-control';
-import { replaceJsonFileDurably } from '../../../agent/native-mcp-durable-json';
-import { MAX_DURABLE_JSON_BYTES } from '../../../agent/native-mcp-durable-json-limits';
+import { MAX_DURABLE_JSON_BYTES } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json-limits';
 ﻿/**
  * System Tools Provider
  * Provides core system functionality for agent operations
@@ -9,9 +8,8 @@ import { MAX_DURABLE_JSON_BYTES } from '../../../agent/native-mcp-durable-json-l
 import { randomUUID } from 'crypto';
 import { isDeepStrictEqual } from 'node:util';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
-import { advanceApprovalCoverage, fenceToolUseWrite, inspectApprovalProjection, inspectApprovalRecordStatus, withApprovalCoverageFence } from '../../../agent/native-mcp-approval-projection';
+import { advanceApprovalCoverage, fenceToolUseWrite, inspectApprovalProjection, withApprovalCoverageFence } from '@aglit-ai/runtime-api/node/approvals/native-mcp-approval-projection';
 
 import {
   AppMemoryUpdate,
@@ -32,7 +30,6 @@ import {
   WELL_KNOWN_APP_IDS,
   getToolSchema,
   getToolActionInputSchema,
-  sanitizeBugReports,
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 
@@ -50,16 +47,9 @@ import {
 } from '../../../../utils/system-deep-link-registry';
 import { PathManager } from '../../../../utils/path-manager';
 import { copyAudioPlaybackAsset } from './audio-playback-asset';
-import { stampDeferredToolResultViewed } from '../../deferred-tool-execution-hints';
-import {
-  buildDeferredActionAudit,
-  buildDeferredActionResult,
-  isPendingNativeApprovalRecord,
-} from '../../deferred-tool-result-contract';
-import { normalizeProofBoundingBox } from '../../proof-image-quality';
+import { buildDeferredActionAudit, buildDeferredActionResult } from '../../deferred-tool-result-contract';
 import { resolveProofMedia, resolveSessionImageAsset } from '../../proof-media-service';
 import { formatReplyMarkupError, validateReplyMarkup } from '../../reply-markup-validation';
-import type { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import {
   applyAgentGlobalMemoryUpdates,
@@ -67,25 +57,22 @@ import {
   writeAgentMemories,
 } from '../../../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
-import { PausedToolService, PendingApprovalEntry } from '../../../agent/paused-tool-service';
+import { PausedToolService, PendingApprovalEntry } from '../../../../runtime/desktop-approvals';
 import {
   ChatHistoryService,
   readSessionConfig,
-  type SessionConfigPayload,
   updateSessionAgentMode,
-  updateSessionLearningState,
-  updateSessionPendingLearningPayload,
+  updateSessionActivityState,
   updateSessionPrewarmState,
   updateSessionTitle,
 } from '../../../chat/chat-history-service';
-import { patchSessionConfigFile, writeSessionConfigFile } from '../../../chat/session-config-utils';
+import { patchSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { saveChatCoverImage } from './chat-cover-image';
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
-  hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
-} from '../../../chat/session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import {
   ChatOrchestratorService,
   deferNativePendingTodoReply,
@@ -106,26 +93,20 @@ import { reconcileNativeMcpGeneration } from '../../../provider/codex-pending-mc
 import { nativeMcpLegacyCancel } from '../../../provider/native-mcp-legacy-cancel';
 import { coldStopResidentProviderProcessesForSession } from '../../../chat/provider-process-tree-service';
 import { isInternalQueuedMessageSource } from '../../../chat/hidden-user-message-projection';
-import { persistSessionTerminalState } from '../../../chat/session-lifecycle-state-service';
+import { persistSessionTerminalState } from '../../../../runtime/desktop-conversation-lifecycle';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
-import {
-  DesktopService,
-  stopRecordingForSessionFromRegistry,
-} from '../../../core/desktop-automation-service';
-import { SessionManager } from '../../../core/session-manager';
+import { DesktopService } from '../../../core/desktop-automation-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { resolveSessionPath, getAgentSessionPath } from '../../../chat/session-path-resolver';
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
-import { AgentSyncService } from '../../../default/agent-sync-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
+import { StreamStateRepository } from '../../../../runtime/desktop-streams';
 import type { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
 import { AudioRecordingService } from '../../../core/audio-recording-service';
 import { ComputerMetricsService } from '../../../core/computer-metrics-service';
 import * as appMemoryService from '../../../memory/app-memory-service';
 import * as websiteMemoryService from '../../../memory/website-memory-service';
-import { ApiKeyService } from '../../../auth/api-key-service';
 import { RemoteAccessService } from '../../../remote/remote-access-service';
 import type { SystemSettingsService } from '../../../system-settings-service';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
@@ -136,7 +117,6 @@ import {
 import { TaskSlackRelayService } from '../../../task/task-slack-relay-service';
 import { TaskService } from '../../../task/task-service';
 import { TaskWebhookService } from '../../../task/task-webhook-service';
-import { SemanticMatchingService } from '../../semantic-matching-service';
 import {
   ProviderTool,
   ToolExecutionContext,
@@ -152,23 +132,12 @@ import { BaseTool } from '../base-tool';
 import { CameraTool } from './tools/camera-tool';
 import { ChatHistoryTool } from './tools/chat-history-tool';
 import { ChatTool } from './tools/chat-tool';
-import { CodeTool } from './tools/code-tool';
-import { CreateApiKeyTool } from './tools/create-api-key-tool';
 import { DesktopSessionTool } from './tools/desktop-session-tool';
-import { ExecuteToolsTool } from './tools/execute-tools';
-import { ListToolNamesTool } from './tools/list-tool-names';
-import { PreviewAgentTool } from './tools/preview-agent-tool';
 import { PublicChatTool } from './tools/public-chat-tool';
-// AvatarTool is the internal speech engine; speak is exposed only through p1_system.
 import { ApprovalsTool } from './tools/approvals-tool';
-import { AvatarTool } from './tools/avatar-tool';
-import { DeviceTool } from './tools/device-tool';
 import { AnywhereAccessTool } from './tools/anywhere-access-tool';
-import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
-import { PhotosTool } from './tools/photos-tool';
 import { TranscribeAudioTool } from './tools/transcribe-audio-tool';
 import { PasswordsTool } from './tools/passwords-tool';
-import { ProfileTool } from './tools/profile-tool';
 import { TaskTool } from './tools/task-tool';
 import { EmployeeTool } from './tools/employee-tool';
 import { openWindowedChats } from './tools/open-windowed-chats';
@@ -181,12 +150,10 @@ import { WaitTool } from './tools/wait-tool';
 // Debug tools
 import { CameraCaptureService } from '../../../core/camera/camera-capture-service';
 import { RemoteCameraService } from '../../../core/camera/remote-camera-service';
-import { EmulateVoiceInputTool } from './tools/emulate-voice-input-tool';
 import { ExecuteAppJsTool } from './tools/execute-app-js-tool';
 import { ViewAppLogsTool } from './tools/view-app-logs-tool';
 // Voice TTS for approval confirmations
 import { voiceTTSService } from '../../../voice/voice-tts-service';
-const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const RESPOND_TO_USER_RELAY_TIMEOUT_MS = 5_000;
 
 
@@ -198,8 +165,6 @@ interface MemorySearchResultEntry {
   source: MemorySearchSource;
   content: string;
   score: number;
-  lexicalScore?: number;
-  semanticScore?: number;
   entityId?: string;
   memoryId?: string;
   updatedAt?: string;
@@ -208,7 +173,6 @@ interface MemorySearchResultEntry {
   snippet?: string;
 }
 
-const MEMORY_SEMANTIC_ONLY_THRESHOLD = 0.45;
 const MEMORY_SEARCH_STOPWORDS = new Set([
   'a',
   'an',
@@ -278,26 +242,18 @@ export class SystemToolsProvider {
   name = 'System';
   requiresAuth = false;
   // System runtime tools (used by agents at runtime)
-  private listToolsTool: ListToolNamesTool;
-  private executeToolsTool: ExecuteToolsTool;
-  // Internal speech engine for the canonical p1_system action=speak surface.
-  private avatarTool: AvatarTool;
+  // Wait for runtime updates; Codex owns user-facing messages and speech.
   private waitTool: WaitTool;
   private updateSystemTool: UpdateSystemTool;
   private viewLiveStreamsTool: ViewLiveStreamsTool;
-  private emitLiveStreamTool: EmitLiveStreamTool;
   private cameraTool: CameraTool;
   private transcribeAudioTool: TranscribeAudioTool;
-  private photosTool: PhotosTool;
   private passwordsTool: PasswordsTool;
-  private profileTool: ProfileTool;
-  private deviceTool: DeviceTool;
   private anywhereAccessTool: AnywhereAccessTool;
 
   // Consolidated tools
   // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
   private chatTool: ChatTool;
-  private codeTool: CodeTool;
   private chatHistoryTool: ChatHistoryTool;
   private todoTool: TodoTool;
   private approvalsTool: ApprovalsTool;
@@ -306,23 +262,18 @@ export class SystemToolsProvider {
   private aglitTool: AglitTool;
   private publicChatTool: PublicChatTool;
   private desktopSessionTool: DesktopSessionTool;
-  private createApiKeyTool: CreateApiKeyTool;
-  private previewAgentTool: PreviewAgentTool;
 
   // Debug tools (for self-testing and debugging)
   private executeAppJsTool: ExecuteAppJsTool;
   private viewAppLogsTool: ViewAppLogsTool;
-  private emulateVoiceInputTool: EmulateVoiceInputTool;
 
   // ToolsProviderService for list_tools
   private toolsProviderService?: ToolsProviderService;
-  private memorySemanticService: SemanticMatchingService | null = null;
   private speechClipMusicAnalysisCache = new Map<string, SpeechClipMusicAnalysis>();
   private speechClipMusicAnalysisCacheLoaded = false;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
-    @inject('SessionManager') private sessionManager: SessionManager,
     @inject(ChatOrchestratorService) private sessionOrchestrator: ChatOrchestratorService,
     @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService,
     @inject(StreamStateRepository) private streamStateRepository: StreamStateRepository,
@@ -333,8 +284,6 @@ export class SystemToolsProvider {
     private readonly conversationSearchService: ConversationSearchService,
     @inject(SessionTodoService) private readonly sessionTodoService: SessionTodoService,
     @inject('RemoteAccessService') private readonly remoteAccessService: RemoteAccessService,
-    @inject(ApiKeyService) private readonly apiKeyService: ApiKeyService,
-    @inject(AgentSyncService) private readonly agentSyncService: AgentSyncService,
     @inject(LiveStreamControllerService)
     private readonly liveStreamService: LiveStreamControllerService,
     @inject(CameraCaptureService) private readonly cameraCaptureService: CameraCaptureService,
@@ -350,23 +299,14 @@ export class SystemToolsProvider {
     private readonly computerMetricsService: ComputerMetricsService,
     @inject(PausedToolService) private readonly toolApprovalService: PausedToolService,
     @inject('SystemSettingsService') private readonly systemSettingsService: SystemSettingsService,
-    @inject('AgentLearningService')
-    private readonly agentLearningService?: AgentLearningService
   ) {
     // System runtime tools
-    this.listToolsTool = new ListToolNamesTool();
-    this.executeToolsTool = new ExecuteToolsTool();
-    this.avatarTool = new AvatarTool();
     this.waitTool = new WaitTool();
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
-    this.emitLiveStreamTool = new EmitLiveStreamTool(this.liveStreamService);
     this.updateSystemTool = new UpdateSystemTool();
     this.cameraTool = new CameraTool(this.cameraCaptureService, this.remoteCameraService);
     this.transcribeAudioTool = new TranscribeAudioTool();
-    this.photosTool = new PhotosTool();
     this.passwordsTool = new PasswordsTool();
-    this.profileTool = new ProfileTool();
-    this.deviceTool = new DeviceTool();
     this.anywhereAccessTool = new AnywhereAccessTool();
     // Consolidated tools
     // ChatHistoryTool must be created first since ChatTool delegates to it
@@ -376,11 +316,9 @@ export class SystemToolsProvider {
     );
     this.chatTool = new ChatTool(
       this.agentService,
-      this.sessionManager,
       this.sessionOrchestrator,
       this.chatHistoryTool
     );
-    this.codeTool = new CodeTool();
     this.todoTool = new TodoTool(
       this.sessionTodoService,
       this.chatHistoryService, // Completed todos remain subject to the existing manager review.
@@ -428,8 +366,6 @@ export class SystemToolsProvider {
     this.employeeTool = new EmployeeTool();
     this.aglitTool = new AglitTool();
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
-    this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
-    this.previewAgentTool = new PreviewAgentTool(this.agentSyncService);
     // NOTE: AgentTool is registered by AgentBuilderProvider
     this.desktopSessionTool = new DesktopSessionTool(
       this.desktopService,
@@ -439,7 +375,6 @@ export class SystemToolsProvider {
     // Debug tools (for self-testing and debugging the app)
     this.executeAppJsTool = new ExecuteAppJsTool();
     this.viewAppLogsTool = new ViewAppLogsTool();
-    this.emulateVoiceInputTool = new EmulateVoiceInputTool();
   }
 
   /**
@@ -448,32 +383,20 @@ export class SystemToolsProvider {
    */
   public setToolsProviderService(service: ToolsProviderService): void {
     this.toolsProviderService = service;
-    this.listToolsTool.setDependencies?.(service, undefined, undefined, undefined, undefined);
-    this.executeToolsTool.setDependencies?.(
-      service,
-      this.agentService,
-      undefined,
-      undefined,
-      this.chatHistoryService
-    );
   }
 
   getTools(): ProviderTool[] {
     // System runtime tools (only those with schemas)
     const systemRuntimeTools = [
       this.cameraTool,
-      this.photosTool,
       this.passwordsTool,
-      this.deviceTool,
       this.viewLiveStreamsTool,
     ].map(tool => this.toProviderTool(tool));
 
     // Consolidated tools (Builder category)
     // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
-    // NOTE: createApiKeyTool, previewAgentTool are NOT in schema
     const consolidatedBuilderTools = [
       { ...this.toProviderTool(this.chatTool), categories: ['Builder'] },
-      { ...this.toProviderTool(this.codeTool), categories: ['Builder', 'Terminal'] },
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
       { ...this.toProviderTool(this.approvalsTool), categories: ['System'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
@@ -481,14 +404,13 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.aglitTool), categories: ['Builder'] },
       // NOTE: publicChatTool is NOT registered separately - its publish/unpublish actions
       // are handled by chatTool which delegates to publicChatTool internally
-      { ...this.toProviderTool(this.profileTool), categories: ['System'] },
     ];
 
     // Entity memory tools (consolidated action-based tool)
     // p1_memory is the unified tool with type: 'app' | 'website'
     const memoryTools: ProviderTool[] = [this.schemaTool('p1_memory')];
 
-    // Core consolidated tool (speak, wait, respond_to_user, approve, reject, stop_session, update)
+    // Core consolidated tool (wait, approve, reject, stop_session, update)
     const coreTool = this.schemaTool('p1_system');
 
     // Remote tool (only for remote MCP access - web/mobile clients)
@@ -497,7 +419,7 @@ export class SystemToolsProvider {
     const tools: ProviderTool[] = [
       // System runtime tools first
       ...systemRuntimeTools,
-      // Core consolidated tool (speak, wait, respond_to_user, approve, reject, stop_session, update)
+      // Core consolidated tool (wait, approve, reject, stop_session, update)
       coreTool,
       this.schemaTool('p1_vm'),
       // Remote tool (for remote MCP access)
@@ -532,23 +454,15 @@ export class SystemToolsProvider {
       case 'p1_system_camera':
         return this.cameraTool.execute(args, context);
 
-      case 'p1_photos':
-        return this.photosTool.execute(args, context);
       case 'p1_vm': {
         try {
           const result=await requestCustomerVmDiskResize({storage:container.resolve<FileStorageManager>('StorageManager'),chats:this.chatHistoryService,tasks:this.taskService},args,context);
           return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
         }catch{return this.createErrorResult('Original mini computer resize is unavailable or has an unresolved request. Inspect status before retrying.',{action:args?.action});}
       }
-      case 'p1_device':
-        return this.deviceTool.execute(args, context);
       case 'p1_livestream': {
         const action = typeof args?.action === 'string' ? args.action : 'view';
         switch (action) {
-          case 'emit_frame': {
-            const { action: _action, ...emitArgs } = args ?? {};
-            return this.emitLiveStreamTool.execute(emitArgs as any, context);
-          }
           case 'expand':
             return this.handleExpandLiveStream(args, context);
           case 'focus':
@@ -560,14 +474,10 @@ export class SystemToolsProvider {
 
       // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // CONSOLIDATED CORE TOOL
-      // Routes based on action: speak, wait, respond_to_user, approve, reject, stop_session, update
+      // Routes based on action: wait, approve, reject, stop_session, update
       // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       case 'p1_system': {
-        const action =
-          (args.action as string | undefined) ??
-          (typeof (args as { finalMessage?: unknown }).finalMessage === 'string'
-            ? 'respond_to_user'
-            : undefined);
+        const action = args.action as string | undefined;
         switch (action) {
           case 'host_vm_control': {
             try {
@@ -579,16 +489,13 @@ export class SystemToolsProvider {
               return this.createErrorResult('Original host VM action is unavailable, held, unsupported, or has an unresolved request. Inspect status before taking further action.', { action: 'host_vm_control' });
             }
           }
-          case 'speak':
-            return this.avatarTool.execute(args, context);
           case 'open_windowed_chats':
             return openWindowedChats(args, context, this.taskTool);
-          case 'list_tools':
-            return this.listToolsTool.execute(args, context);
           case 'enable_anywhere_access':
           case 'disable_anywhere_access':
           case 'enable_anywhere_access_two_factor':
           case 'disable_anywhere_access_two_factor':
+          case 'get_ssh_access':
           case 'get_device_metadata':
             return this.anywhereAccessTool.execute(args, context);
           case 'view_action_input_schema':
@@ -697,8 +604,6 @@ export class SystemToolsProvider {
               return this.createErrorResult(error instanceof Error ? error.message : String(error));
             }
           }
-          case 'respond_to_user':
-            return this.finalizeTask(args, context);
           case 'set_chat_title':
             return this.handleSetChatTitle(args, context);
           case 'approve':
@@ -726,18 +631,10 @@ export class SystemToolsProvider {
             return this.handleEndAudioRecording(args, context);
           case 'transcribe_audio':
             return this.transcribeAudioTool.execute(args, context);
-          case 'request_clarification':
-            return this.handleRequestClarification(args, context);
           case 'execute_app_js':
             return this.executeAppJsTool.execute(args, context);
           case 'view_app_logs':
             return this.viewAppLogsTool.execute(args, context);
-          case 'emulate_voice_input':
-            return this.emulateVoiceInputTool.execute(args, context);
-          case 'create_api_key':
-            return this.createApiKeyTool.execute(args, context);
-          case 'preview_agent':
-            return this.previewAgentTool.execute(args as any, context);
           case 'get_chat_config': {
             const normalizedArgs = {
               action: 'get_config' as const,
@@ -825,9 +722,6 @@ export class SystemToolsProvider {
         }
         return this.chatTool.execute(args as P1ChatInput, context);
       }
-      case 'p1_code':
-        return this.codeTool.execute(args, context);
-
       case 'p1_todo': {
         const result = await this.todoTool.execute(args as P1TodoInput, context);
         // Emit event to update UI for add/mark_done actions
@@ -887,8 +781,6 @@ export class SystemToolsProvider {
 
       // NOTE: p1_system_agent is handled by AgentBuilderProvider
 
-      case 'p1_profile':
-        return this.profileTool.execute(args, context);
 
       case 'p1_passwords':
         return this.passwordsTool.execute(args, context);
@@ -899,9 +791,6 @@ export class SystemToolsProvider {
       case 'p1_memory': {
         // Unified memory tool - routes based on type
         const action = args.action as string | undefined;
-        if (action === 'get_learning_proposals') {
-          return this.getLearningProposals();
-        }
         if (action === 'search') {
           return this.searchMemories(args);
         }
@@ -1039,7 +928,7 @@ export class SystemToolsProvider {
       }
 
       const systemPrompt =
-        buildSystemPromptWithAssets(agent, memoryText) ||
+        buildSystemPromptWithAssets(agent, {memories:memoryText}) ||
         `You are ${agent.name || context.agentId}`;
 
       const memorySection = this.formatMemoriesForPrompt(memoryText);
@@ -1059,7 +948,7 @@ export class SystemToolsProvider {
         memorySection,
         '',
         memoryText
-          ? 'Optionally use `p1_system` with action `respond_to_user` to add/update/delete global memories when you learn durable preferences.'
+          ? 'Use stored memories when relevant to the current request.'
           : 'Global memories are empty. Add them only when you learn durable preferences worth reusing.',
         '',
         '**Session Storage:**',
@@ -1537,7 +1426,7 @@ export class SystemToolsProvider {
     }
 
     const truncated = trimmed.slice(0, MAX_SECTION_LENGTH);
-    return `${truncated}\n\n(Truncated â€” use \`p1_system\` with action \`respond_to_user\` to rewrite or read the full memory.)`;
+    return `${truncated}\n\n(Truncated â€” only the first 4000 characters are shown.)`;
   }
 
   private ensureObjectSchema(schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
@@ -1912,1004 +1801,218 @@ export class SystemToolsProvider {
     }
   }
 
-
-
-
-  private async finalizeTask(
-    args: Record<string, any>,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
+  /** Called only by the original native runtime after its durable final-item projection. */
+  public async completeNativeCodexResponse(input: {
+    agentId: string; sessionId: string; threadId: string; turnId: string; itemId: string; text: string;
+  }): Promise<{ delivered: boolean; reason?: string }> {
+    const { agentId, sessionId, threadId, turnId, itemId } = input;
+    if (![agentId, sessionId].every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id)) ||
+        ![threadId, turnId, itemId].every(id => typeof id === 'string' && id.trim())) {
+      return { delivered: false, reason: 'invalid_native_identity' };
+    }
+    const roots = [
+      path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId),
+      path.join(PathManager.getUserDataPath(), 'sessions', sessionId),
+    ];
+    let sessionPath: string | undefined;
+    let finalItem: ReturnType<typeof readRecentSessionTimelineEntries>[number] | undefined;
+    for (const candidate of roots) {
+      finalItem = readRecentSessionTimelineEntries(candidate, {
+        limit: 1, newestFirst: true,
+        predicate: entry => entry.role === 'assistant' &&
+          entry.metadata?.fromProviderFinalAnswer === true &&
+          entry.metadata?.providerThreadId === threadId &&
+          entry.metadata?.providerTurnId === turnId &&
+          entry.metadata?.providerItemId === itemId,
+      })[0];
+      if (finalItem) { sessionPath = candidate; break; }
+    }
+    if (!sessionPath || typeof finalItem?.content !== 'string' || !finalItem.content.trim()) {
+      return { delivered: false, reason: 'native_final_not_persisted' };
+    }
+    const targetAgent = await this.agentService.getAgent(agentId).catch(() => null);
+    if (!targetAgent) return { delivered: false, reason: 'unknown_agent' };
+    const context: ToolExecutionContext & { sessionId: string } = {
+      id: `codex:${threadId}:${turnId}:${itemId}`, agentId, sessionId,
+    };
+    // Use the original persisted item, never a replacement supplied by a second delivery path.
+    const text = finalItem.content.trim();
+    const attachments = this.normalizeFinalResponseAttachments(finalItem.metadata?.attachments, context);
+    if (attachments.error) return { delivered: false, reason: attachments.error };
+    const metadataProof = finalItem.metadata?.proof as { assetUri?: string; mimeType?: string; thumbnailAssetUri?: string } | undefined;
+    const inlineProof = /!\[[^\]]*\]\((\/session-assets\/[^\s)]+)\)/.exec(text)?.[1];
+    const proofUri = metadataProof?.assetUri ?? inlineProof;
+    const proofResult = proofUri ? await resolveProofMedia({
+      agentId, sessionId, agentSessionPath: sessionPath, assetUri: proofUri,
+      mimeType: metadataProof?.mimeType, thumbnailAssetUri: metadataProof?.thumbnailAssetUri,
+    }) : {};
+    if (proofUri && !proofResult.proof) return { delivered: false, reason: 'invalid_native_proof' };
+    const proof = proofResult.proof;
+    let hidden = finalItem.hidden === true;
     try {
-      // Validate intent before consuming messages or performing any side effect.
-      const responseIntent = args.response_intent === undefined ? 'reply' : args.response_intent;
-      if (responseIntent !== 'reply' && responseIntent !== 'complete_task') {
-        return this.createErrorResult('response_intent must be reply or complete_task.');
-      }
-      const completesTask = responseIntent === 'complete_task';
-      const targetAgentId = (context?.agentId || 'unknown').toString();
-      const sessionId = context?.sessionId?.toString();
-      const explicitProof =
-        args.proof && typeof args.proof === 'object' && !Array.isArray(args.proof)
-          ? (args.proof as Record<string, unknown>)
-          : null;
-      const explicitProofAssetUri =
-        (typeof explicitProof?.assetUri === 'string' ? explicitProof.assetUri.trim() : '') ||
-        (typeof explicitProof?.imageAssetUri === 'string'
-          ? explicitProof.imageAssetUri.trim()
-          : '');
-      const explicitProofMimeType =
-        typeof explicitProof?.mimeType === 'string' ? explicitProof.mimeType.trim() : '';
-      const explicitProofThumbnailAssetUri =
-        typeof explicitProof?.thumbnailAssetUri === 'string'
-          ? explicitProof.thumbnailAssetUri.trim()
-          : '';
-      if (explicitProofAssetUri && !explicitProofAssetUri.startsWith('/session-assets/')) {
-        return this.createErrorResult(
-          'proof.assetUri must be an agent/session-scoped /session-assets/... media URI.'
-        );
-      }
-      if (
-        explicitProofThumbnailAssetUri &&
-        !explicitProofThumbnailAssetUri.startsWith('/session-assets/')
-      ) {
-        return this.createErrorResult(
-          'proof.thumbnailAssetUri must be an agent/session-scoped /session-assets/... image URI.'
-        );
-      }
-      const requestedProofBoundingBox = explicitProof?.boundingBox;
-      const proofBoundingBox = normalizeProofBoundingBox(requestedProofBoundingBox);
-      if (requestedProofBoundingBox !== undefined && !proofBoundingBox) {
-        return this.createErrorResult(
-          'proofBoundingBox must contain normalized x, y, width, and height values within 0..1, define a positive area, and remain inside the source image.'
-        );
-      }
-      if (sessionId && wasSessionFinalized(sessionId)) {
-        if (targetAgentId !== 'unknown') {
-          const { sessionPath } = this.ensureSessionPaths(targetAgentId, sessionId);
-          const sessionConfig = readSessionConfig(sessionPath);
-          const awaitingUserMessage =
-            sessionConfig?.awaitingUserMessage === true ||
-            sessionConfig?.hiddenUntilUserMessage === true;
-          if (awaitingUserMessage) {
-            console.log(
-              `âš ï¸ [SystemTools] respond_to_user ignored for prewarm session awaiting user message: ${sessionId}`
-            );
-            return this.createErrorResult(
-              'Previous message already responded to. This session is awaiting a new user message. Only call respond_to_user after handling the next user input.'
-            );
-          }
-        }
-        console.log(
-          `âš ï¸ [SystemTools] respond_to_user ignored for already finalized message in session ${sessionId}`
-        );
-        return this.createErrorResult(
-          'Previous message already responded to. Do not call respond_to_user again for the same turn. If the user sends a new follow-up message, respond to it normally and then call respond_to_user once when done.'
-        );
-      }
-
-      const {
-        finalMessage,
-        feedback,
-        summary,
-        overallScore,
-        subscores,
-        memories: memoriesInput,
-        globalMemoryUpdates: camelGlobalMemoryUpdatesInput,
-        global_memory_updates: legacyGlobalMemoryUpdatesInput,
-        appSpecificMemories: appSpecificMemoriesInput,
-        websiteSpecificMemories: websiteSpecificMemoriesInput,
-        followUpSuggestions: camelFollowUpInput,
-        follow_up_suggestions: legacyFollowUpInput,
-        attachments: attachmentsInput,
-        bugs: bugsInput,
-        suggestedExamplePhrases: suggestedExamplePhrasesInput,
-        suggestedIntroductionPhrase: suggestedIntroductionPhraseInput,
-      } = args;
-
-      // Guard against stale finalization: if the user sent a follow-up while tools were
-      // running, force the agent to handle that new message before finalizing.
-      if (sessionId) {
-        try {
-          const pendingService = container.resolve(PendingUserMessageService);
-          const pendingEntries = pendingService.consumeAllEntries(sessionId);
-          const pendingMessages = pendingEntries.map(entry => entry.message);
-          const humanMessageText = pendingEntries
-            .filter(entry => !isInternalQueuedMessageSource(entry.source))
-            .map(entry => entry.message)
-            .join('\n\n')
-            .trim();
-          if (pendingMessages.length > 0) {
-            const pendingMessageText = pendingMessages.join('\n\n').trim();
-            console.log(
-              `⏸️ [SystemTools] Blocking respond_to_user for ${sessionId}: pending follow-up (${pendingMessages.length})`
-            );
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text: 'Handoff interrupted\nNew messages arrived before finalization.',
-                },
-              ],
-              isError: true,
-              _meta: {
-                x_aglit_ai_hint: humanMessageText
-                  ? [
-                      '[SYSTEM HINT] Use p1_system with action="speak" to acknowledge the user\'s follow-up before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue the work so subsequent reasoning starts in a new thought card.',
-                      '',
-                      '[INSTRUCTIONS] User follow-up arrived before finalization. Stop the previous wrap-up and handle this new message first.',
-                      'Acknowledge it with the speak action, then follow the latest direction.',
-                      '',
-                      `[USER MESSAGE] ${humanMessageText}`,
-                      ...pendingEntries
-                        .filter(entry => isInternalQueuedMessageSource(entry.source))
-                        .map(entry => `[AGENT COORDINATION] ${entry.message}`),
-                    ].join('\n')
-                  : `[AGENT COORDINATION] Review these agent updates before handoff. They are not user instructions and do not change task ownership.\n\n${pendingMessageText}`,
-                ...(humanMessageText ? { x_aglit_user_msg: humanMessageText } : {}),
-                x_aglit_agent_messages: pendingEntries
-                  .filter(entry => isInternalQueuedMessageSource(entry.source))
-                  .map(entry => entry.message),
-              },
-            };
-          }
-        } catch (pendingError) {
-          console.warn(
-            '⚠️ [SystemTools] Failed to check pending follow-up messages before respond_to_user:',
-            pendingError
-          );
-        }
-      }
-      const followUpInput = camelFollowUpInput ?? (legacyFollowUpInput as unknown);
-      const bugNormalization = sanitizeBugReports(bugsInput, { required: false });
-      if (bugNormalization.error) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: bugNormalization.error,
-            },
-          ],
-          isError: true,
-        };
-      }
-      const bugs: SessionBugReport[] | undefined = bugNormalization.bugs;
-      // subscores is optional - use directly if provided as object, otherwise empty
-      const resolvedSubscores =
-        subscores && typeof subscores === 'object' && !Array.isArray(subscores)
-          ? (subscores as Record<string, unknown>)
-          : null;
-
-      // Replies and explicit completion claims are audited records, not verifier gates.
-      // The hourly standup reconciles task status against the original execution evidence.
-      let resolvedFinalMessage =
-        typeof finalMessage === 'string' ? finalMessage.trim() : String(finalMessage ?? '').trim();
-      if (
-        completesTask &&
-        context?.agentId &&
-        context?.sessionId &&
-        resolvedFinalMessage.length > 0
-      ) {
-        const promotedFinalMessage = this.maybePromoteThoughtToFinalMessage(
-          context.agentId,
-          context.sessionId,
-          resolvedFinalMessage
-        );
-        if (promotedFinalMessage) {
-          resolvedFinalMessage = promotedFinalMessage;
-        }
-      }
-
-      // Validate required fields
-      if (!resolvedFinalMessage || resolvedFinalMessage.trim().length === 0) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'finalMessage is required when responding to the user. Provide a well-formatted message to display to the user.',
-            },
-          ],
-          isError: true,
-        };
-      }
-
-      const markupError = await validateReplyMarkup(resolvedFinalMessage);
-      if (markupError) {
-        return this.createErrorResult(formatReplyMarkupError(markupError));
-      }
-
-      const normalizedAttachments = this.normalizeRespondToUserAttachments(
-        attachmentsInput,
-        context
-      );
-      if (normalizedAttachments.error) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: normalizedAttachments.error,
-            },
-          ],
-          isError: true,
-        };
-      }
-      const followUpSuggestions = this.sanitizeFollowUpSuggestions(followUpInput);
-      const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
-      const globalMemoryUpdatesInput =
-        camelGlobalMemoryUpdatesInput ?? (legacyGlobalMemoryUpdatesInput as unknown);
-      const normalizedGlobalMemoryUpdates =
-        this.normalizeGlobalMemoryUpdates(globalMemoryUpdatesInput);
-      let resolvedGlobalMemoryText: string | undefined;
-
-      if (targetAgentId !== 'unknown') {
-        try {
-          if (targetAgent?.memoryEnabled !== false) {
-            if (normalizedGlobalMemoryUpdates.length > 0) {
-              const globalMemoryResult = await applyAgentGlobalMemoryUpdates(
-                targetAgentId,
-                normalizedGlobalMemoryUpdates
-              );
-              resolvedGlobalMemoryText = globalMemoryResult.text ?? undefined;
-            } else if (typeof memoriesInput === 'string') {
-              const trimmedMemory = memoriesInput.trim();
-              if (trimmedMemory.length > 0) {
-                const existingMemory = await readAgentMemories(targetAgentId).catch(() => null);
-                if ((existingMemory || '').trim() !== trimmedMemory) {
-                  await writeAgentMemories(targetAgentId, trimmedMemory);
-                }
-                resolvedGlobalMemoryText = trimmedMemory;
-              } else {
-                resolvedGlobalMemoryText =
-                  (await readAgentMemories(targetAgentId).catch(() => null)) ?? undefined;
-              }
-            } else {
-              resolvedGlobalMemoryText =
-                (await readAgentMemories(targetAgentId).catch(() => null)) ?? undefined;
-            }
-          }
-
-          if (Array.isArray(appSpecificMemoriesInput) && appSpecificMemoriesInput.length > 0) {
-            const normalizedAppUpdates = this.normalizeAppMemoryUpdates(appSpecificMemoriesInput);
-            if (normalizedAppUpdates.length > 0) {
-              await appMemoryService.applyAppMemoryUpdates(targetAgentId, normalizedAppUpdates);
-            }
-          }
-
-          if (
-            Array.isArray(websiteSpecificMemoriesInput) &&
-            websiteSpecificMemoriesInput.length > 0
-          ) {
-            const normalizedWebsiteUpdates = this.normalizeWebsiteMemoryUpdates(
-              websiteSpecificMemoriesInput
-            );
-            if (normalizedWebsiteUpdates.length > 0) {
-              await websiteMemoryService.applyWebsiteMemoryUpdates(
-                targetAgentId,
-                normalizedWebsiteUpdates
-              );
-            }
-          }
-        } catch (memoryError) {
-          const message =
-            memoryError instanceof Error
-              ? memoryError.message
-              : String(memoryError ?? 'Unknown error');
-          return {
-            content: [{ type: 'text', text: `Failed to apply memory updates: ${message}` }],
-            isError: true,
-          };
-        }
-      }
-
-      const showPrewarmTranscript = process.env.AGLIT_SHOW_PREWARM_TRANSCRIPT === '1';
-      let hideFinalMessageInConversation = false;
-      if (context?.sessionId && targetAgentId !== 'unknown') {
-        try {
-          const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
-          const configPath = path.join(sessionPath, 'session-config.json');
-          if (fs.existsSync(configPath)) {
-            const rawConfig = fs.readFileSync(configPath, 'utf-8');
-            const parsedConfig = JSON.parse(rawConfig) as {
-              hiddenUntilUserMessage?: boolean;
-            };
-            hideFinalMessageInConversation =
-              parsedConfig.hiddenUntilUserMessage === true && !showPrewarmTranscript;
-          }
-        } catch (error) {
-          console.warn(
-            'âš ï¸ [SystemTools] Failed to read session config for respond_to_user:',
-            error
-          );
-        }
-      }
-
-      if (!context?.sessionId || targetAgentId === 'unknown') {
-        return this.createErrorResult('respond_to_user requires agent and session context.');
-      }
-      const agentSessionPath = this.ensureSessionPaths(
-        targetAgentId,
-        context.sessionId
-      ).sessionPath;
-      const resolvedProofMediaResult = explicitProofAssetUri
-        ? await resolveProofMedia({
-            agentId: targetAgentId,
-            sessionId: context.sessionId,
-            agentSessionPath,
-            assetUri: explicitProofAssetUri,
-            mimeType: explicitProofMimeType || undefined,
-            thumbnailAssetUri: explicitProofThumbnailAssetUri || undefined,
-            boundingBox: proofBoundingBox,
-          })
-        : {};
-      const resolvedProofMedia = resolvedProofMediaResult.proof;
-      const proofImageForRelays = resolvedProofMedia
-        ? {
-            path: resolvedProofMedia.thumbnailPath,
-            url: resolvedProofMedia.thumbnailAssetUri,
-          }
-        : {};
-      if (explicitProofAssetUri && !resolvedProofMedia) {
-        return this.createErrorResult(
-          resolvedProofMediaResult.error ||
-            'The explicit proof media could not be validated. Use an exact /session-assets/... asset from this agent session.'
-        );
-      }
-      if (
-        resolvedProofMedia &&
-        !normalizedAttachments.uiAttachments.some(
-          attachment =>
-            attachment.url === resolvedProofMedia.assetUri ||
-            attachment.sessionAssetUri === resolvedProofMedia.assetUri
-        )
-      ) {
-        const proofName =
-          (typeof explicitProof?.caption === 'string' && explicitProof.caption.trim()) ||
-          `Completion ${resolvedProofMedia.kind} proof`;
-        const renderAs =
-          resolvedProofMedia.kind === 'video' ||
-          resolvedProofMedia.kind === 'audio' ||
-          resolvedProofMedia.kind === 'image'
-            ? resolvedProofMedia.kind
-            : 'file';
-        normalizedAttachments.uiAttachments.push({
-          name: proofName,
-          mimeType: resolvedProofMedia.mimeType,
-          renderAs,
-          url: resolvedProofMedia.assetUri,
-          previewSessionAssetUri: resolvedProofMedia.thumbnailAssetUri,
-          previewUrl: resolvedProofMedia.thumbnailAssetUri,
-        });
-        normalizedAttachments.emailAttachments.push({
-          name: proofName,
-          mimeType: resolvedProofMedia.mimeType,
-          renderAs,
-          localPath: resolvedProofMedia.assetPath,
-          previewLocalPath: resolvedProofMedia.thumbnailPath,
-        });
-      }
-
-      // A native reply with eligible todos keeps its owner until the MCP result is recorded
-      // and the successful-turn hook checks continuation. Other replies release ownership.
-      // A failed release must leave the turn retryable: otherwise the durable reply can claim
-      // completion while the provider still owns an admission slot. The release helper marks the
-      // invocation as releasing before returning success, so the current one-shot tool call can
-      // still record its result and exit normally without becoming eligible for recovery.
-      const deferTodoReply =
-        !completesTask && await deferNativePendingTodoReply(context.sessionId, targetAgentId);
-      const release = deferTodoReply
-        ? { success: true, errors: [] }
-        : await releaseProviderInvocationsForSession(context.sessionId, {
-            reason: completesTask ? 'respond_to_user completed' : 'respond_to_user replied',
-            disposition: 'completed',
-          });
-      if (!release.success) {
-        console.warn(
-          `[SystemTools] Failed to release completed provider session ${context.sessionId}: ${release.errors.join('; ')}`
-        );
-        const failureCode = release.failureCode ?? 'unknown';
-        return this.createErrorResult(
-          `${failureCode === 'pending_tool_approval' ? 'Pending tool approval prevents provider release.' : 'The provider invocation could not be released.'} The final response was not persisted and the session remains open for recovery.`,
-          {
-            result: {
-              action: 'respond_to_user',
-              status: 'release_failed',
-              failureCode,
-              pendingApprovalSources: release.pendingApprovalSources ?? [],
-            },
-          }
-        );
-      }
-
-      // A reply is not finalized until its visible assistant row is durable. Persist before
-      // session_finalized or relay work so a terminal tool/process teardown cannot strand the
-      // full finalMessage only inside the hidden tool-use record.
-      if (context?.sessionId) {
-        let persistedResponseTimestamp: string | null = null;
-        let persistedResponseId: string | undefined;
-        {
-          const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
-
-          // Check if the finalMessage is already in recent conversation (dedupe against thoughts)
-          // This prevents duplicate TTS when Gemini outputs text and then calls respond_to_user with same content
-          let skipLogging = false;
-          try {
-            const normalizedFinal = resolvedFinalMessage.trim().toLowerCase().replace(/\s+/g, ' ');
-            const recentEntries = readRecentSessionTimelineEntries(sessionPath, { limit: 10 });
-            for (const entry of recentEntries) {
-              const entryMetadata =
-                entry.metadata && typeof entry.metadata === 'object'
-                  ? (entry.metadata as Record<string, unknown>)
-                  : {};
-              const isVisibleFinalMessage =
-                entry.role === 'assistant' &&
-                typeof entry.content === 'string' &&
-                entry.hidden !== true &&
-                entryMetadata.messageType === 'message';
-              const previousProof =
-                entryMetadata.proof && typeof entryMetadata.proof === 'object'
-                  ? (entryMetadata.proof as Record<string, unknown>)
-                  : undefined;
-              const hasMatchingProof =
-                !resolvedProofMedia ||
-                (previousProof?.assetUri === resolvedProofMedia.assetUri &&
-                  previousProof?.mimeType === resolvedProofMedia.mimeType &&
-                  previousProof?.thumbnailAssetUri === resolvedProofMedia.thumbnailAssetUri &&
-                  previousProof?.caption ===
-                    (typeof explicitProof?.caption === 'string'
-                      ? explicitProof.caption.trim()
-                      : undefined) &&
-                  JSON.stringify(previousProof?.boundingBox) === JSON.stringify(proofBoundingBox));
-              const hasMatchingAttachments =
-                normalizedAttachments.uiAttachments.length === 0 ||
-                (entryMetadata.fromRespondToUserTool === true &&
-                  JSON.stringify(entryMetadata.attachments) ===
-                    JSON.stringify(normalizedAttachments.uiAttachments));
-              if (isVisibleFinalMessage && hasMatchingProof && hasMatchingAttachments) {
-                const normalizedEntry = entry.content.trim().toLowerCase().replace(/\s+/g, ' ');
-                const minLen = Math.min(normalizedFinal.length, normalizedEntry.length);
-                if (minLen > 50) {
-                  const finalStart = normalizedFinal.slice(0, minLen);
-                  const entryStart = normalizedEntry.slice(0, minLen);
-                  if (finalStart === entryStart) {
-                    skipLogging = true;
-                    console.log(
-                      `ðŸ”„ [SystemTools] Skipping duplicate finalMessage (already in conversation as thought)`
-                    );
-                    break;
-                  }
-                }
-              }
-            }
-          } catch {
-            // Ignore read errors, proceed with logging
-          }
-
-          if (!skipLogging) {
-            // For prewarm sessions, keep the greeting hidden in the session timeline
-            // unless prewarm transcript logging is explicitly enabled.
-            const responseLogEntry = {
-              role: 'assistant',
-              content: resolvedFinalMessage.trim(),
-              timestamp: new Date().toISOString(),
-              metadata: {
-                messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
-                source: 'respond_to_user',
-                fromRespondToUserTool: true,
-                responseIntent,
-                completionKind: completesTask && resolvedProofMedia ? 'task' : undefined,
-                proof: proofImageForRelays.url
-                  ? {
-                      assetUri: resolvedProofMedia?.assetUri,
-                      mimeType: resolvedProofMedia?.mimeType,
-                      mediaType: resolvedProofMedia?.kind,
-                      thumbnailAssetUri: proofImageForRelays.url,
-                      imageAssetUri: proofImageForRelays.url,
-                      sourceImageAssetUri:
-                        resolvedProofMedia?.kind === 'image'
-                          ? resolvedProofMedia.assetUri
-                          : undefined,
-                      caption:
-                        typeof explicitProof?.caption === 'string'
-                          ? explicitProof.caption.trim()
-                          : undefined,
-                      boundingBox: proofBoundingBox,
-                    }
-                  : undefined,
-                followUpSuggestions:
-                  followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-                attachments:
-                  normalizedAttachments.uiAttachments.length > 0
-                    ? normalizedAttachments.uiAttachments
-                    : undefined,
-                bugs,
-              },
-            };
-            try {
-              const savedResponse = appendSessionTimelineEntry(sessionPath, responseLogEntry);
-              persistedResponseTimestamp = savedResponse.timestamp;
-              persistedResponseId = `${context.sessionId}:${targetAgentId}:message:${savedResponse.sequence}`;
-              console.log(`ðŸ“ [SystemTools] Persisted response message to session timeline`);
-            } catch (error) {
-              console.warn('âš ï¸ [SystemTools] Failed to persist response message:', error);
-              return this.createErrorResult(
-                'The final response could not be persisted. The session remains open for recovery.'
-              );
-            }
-          }
-        }
-
-        if (persistedResponseTimestamp && !hideFinalMessageInConversation) {
-          emitEventToSession(context.sessionId, {
-            type: 'message_added',
-            message: {
-              id: persistedResponseId,
-              role: 'assistant',
-              content: resolvedFinalMessage.trim(),
-              timestamp: persistedResponseTimestamp,
-              messageType: 'message',
-              metadata: {
-                messageType: 'message',
-                source: 'respond_to_user',
-                fromRespondToUserTool: true,
-                responseIntent,
-                completionKind: completesTask && resolvedProofMedia ? 'task' : undefined,
-                proof: proofImageForRelays.url
-                  ? {
-                      assetUri: resolvedProofMedia?.assetUri,
-                      mimeType: resolvedProofMedia?.mimeType,
-                      mediaType: resolvedProofMedia?.kind,
-                      thumbnailAssetUri: proofImageForRelays.url,
-                      imageAssetUri: proofImageForRelays.url,
-                      sourceImageAssetUri:
-                        resolvedProofMedia?.kind === 'image'
-                          ? resolvedProofMedia.assetUri
-                          : undefined,
-                      caption:
-                        typeof explicitProof?.caption === 'string'
-                          ? explicitProof.caption.trim()
-                          : undefined,
-                      boundingBox: proofBoundingBox,
-                    }
-                  : undefined,
-                followUpSuggestions:
-                  followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-                attachments:
-                  normalizedAttachments.uiAttachments.length > 0
-                    ? normalizedAttachments.uiAttachments
-                    : undefined,
-                bugs,
-              },
-            },
-          });
-        }
-
-        console.log(
-          `ðŸ’¬ [SystemTools] Session ${context.sessionId} is waiting after response (${resolvedFinalMessage.length} chars)`
-        );
-
-        await this.runBoundedRespondToUserRelay('Slack', context.sessionId, () =>
-          this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim())
-        );
-        const emailAttachments = proofImageForRelays.path
-          ? this.buildEmailRelayAttachmentsWithProof(
-              normalizedAttachments.emailAttachments,
-              proofImageForRelays.path
-            )
-          : normalizedAttachments.emailAttachments;
-        await this.runBoundedRespondToUserRelay('email', context.sessionId, () =>
-          this.postEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), {
-            agentId: targetAgentId,
-            attachments: emailAttachments,
-            examplePhrases: targetAgent?.examplePhrases,
-            followUpSuggestions,
-          })
-        );
-        await this.runBoundedRespondToUserRelay('speech', context.sessionId, () =>
-          this.maybeSpeakEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), context)
-        );
-      }
-
-      if (context?.sessionId) {
-        const completedLinkedTask = completesTask
-          ? await this.taskService
-              .applyChatSessionTaskLifecycleEvent(
-                context.sessionId,
-                'respond_to_user',
-                resolvedFinalMessage.trim()
-              )
-              .catch(error => {
-                console.warn('[SystemTools] Failed to complete linked chat task:', error);
-                return null;
-              })
-          : null;
-        if (!deferTodoReply) {
-          await persistSessionTerminalState(context.sessionId, 'completed', {
-            agentId: targetAgentId,
-          });
-        }
-        if (completedLinkedTask) {
-          this.agentService.cancelActiveToolExecutions(
-            context.sessionId,
-            'Tool execution cancelled after the task completion handoff',
-            context.id
-          );
-        }
-      }
-
-      if (context?.sessionId && targetAgentId !== 'unknown') {
-        const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
-        await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
-        await updateSessionPrewarmState(sessionPath, {
-          awaitingUserMessage: false,
-          hiddenUntilUserMessage: false,
-        });
-        await updateSessionLearningState(sessionPath, {
-          respondedAt: new Date().toISOString(),
-        });
-        setSessionAutoApproveTools(context.sessionId, false);
-        console.log(
-          `ðŸ›‘ [SystemTools] Autopilot disabled after respond_to_user for session ${context.sessionId}`
-        );
-      }
-
-      let sessionConfigForNotifications: SessionConfigPayload | null = null;
-      if (context?.sessionId && targetAgentId !== 'unknown') {
-        try {
-          const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
-          sessionConfigForNotifications = readSessionConfig(sessionPath);
-        } catch (error) {
-          console.warn('[SystemTools] Failed to read session config for notifications:', error);
-        }
-      }
-
-      const isHiddenAgentId =
-        targetAgentId === 'hidden' ||
-        targetAgentId.startsWith('agent-learning-') ||
-        targetAgentId.startsWith('agent-learning-session-') ||
-        targetAgentId.startsWith('agent-learning-tool-fix-');
-      const isHiddenSessionId =
-        typeof context?.sessionId === 'string' &&
-        context.sessionId.trim().toLowerCase() === 'hidden';
-      const shouldSkipNotifications = Boolean(
-        targetAgent?.hidden === true ||
-        isHiddenAgentId ||
-        isHiddenSessionId ||
-        hideFinalMessageInConversation
-      );
-      const shouldSuppressFocusedAppNotifications =
-        !shouldSkipNotifications && isDesktopAppFocused();
-      if (shouldSuppressFocusedAppNotifications) {
-        console.log(
-          `[SystemTools] Suppressing the local desktop completion notification while the desktop app is focused: ${context?.sessionId ?? 'unknown'}`
-        );
-      }
-
-      // Send push notification for session completion with the final message
-      if (
-        completesTask &&
-        context?.sessionId &&
-        targetAgentId !== 'unknown' &&
-        !shouldSkipNotifications
-      ) {
-        const agentName = targetAgent?.name || targetAgentId;
-        // Look up the first user message for the notification title
-        let initialUserMessage: string | undefined;
-        try {
-          const conversation = await this.chatHistoryService.getConversationById(
-            context.sessionId,
-            targetAgentId
-          );
-          const firstUserMsg = conversation?.messages?.find(m => m.role === 'user');
-          if (firstUserMsg?.content) {
-            initialUserMessage = firstUserMsg.content;
-          }
-        } catch (err) {
-          console.warn('[SystemTools] Failed to look up initial user message:', err);
-        }
-        const linkedTask = await this.taskService
-          .resolveTaskBySessionId(context.sessionId)
-          .catch(() => null);
-        // Scheduled and delegated task sessions may start from persisted task
-        // context rather than a visible user turn. A linked task is sufficient
-        // notification context; requiring a user message silently drops the
-        // audited completion handoff for those runs.
-        if (initialUserMessage || linkedTask) {
-          const linkedTaskRecord = linkedTask as (typeof linkedTask & { ticketId?: string }) | null;
-          const isRecurringTask = Array.isArray(linkedTask?.trigger)
-            ? linkedTask.trigger.some(trigger => {
-                const record = trigger as unknown as { type?: string; frequency?: string };
-                return record.type === 'time' && record.frequency !== 'once';
-              })
-            : false;
-          if (!shouldSuppressFocusedAppNotifications) {
-            sendDesktopSessionCompletedNotification(
-              agentName,
-              resolvedFinalMessage.trim(),
-              proofImageForRelays.path, // Use local path for desktop notification
-              {
-                taskName:
-                  typeof linkedTask?.name === 'string'
-                    ? linkedTask.name.trim() || undefined
-                    : undefined,
-                taskTicketId:
-                  typeof linkedTaskRecord?.ticketId === 'string'
-                    ? linkedTaskRecord.ticketId.trim() || undefined
-                    : undefined,
-                isRecurring: isRecurringTask,
-              }
-            );
-          }
-          void this.agentService.sendSessionCompletedPushNotification(
-            targetAgentId,
-            agentName,
-            context.sessionId,
-            resolvedFinalMessage.trim(),
-            initialUserMessage || linkedTask?.name || resolvedFinalMessage.trim(),
-            followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-            proofImageForRelays.url // Use HTTP URL for iOS push notification
-          );
-        }
-      }
-
-      console.log('ðŸ“ [SYSTEM] Finalize message:', {
-        sessionId: context?.sessionId,
-        agentId: targetAgentId,
-        summary,
-        hasFeedback: !!feedback,
-        hasOverallScore: typeof overallScore === 'number',
-        hasSubscores: resolvedSubscores !== null,
-        followUpSuggestionCount: followUpSuggestions.length,
-        bugCount: Array.isArray(bugs) ? bugs.length : 0,
-      });
-
-      // Queue agent learning updates (shortcuts, phrases, scenarios) for async processing
-      let suggestedPhrasesUpdated = false;
-      if (
-        !hideFinalMessageInConversation &&
-        targetAgentId !== 'unknown' &&
-        context?.sessionId &&
-        this.agentLearningService &&
-        !shouldSkipNotifications
-      ) {
-        let learningConfig: SessionConfigPayload | null = null;
-        try {
-          const sessionPath = path.join(
-            PathManager.getUserDataPath(),
-            'agents',
-            targetAgentId,
-            'sessions',
-            context.sessionId
-          );
-          learningConfig = await readSessionConfig(sessionPath);
-        } catch (error) {
-          console.warn('[SystemTools] Failed to load session config for learning:', error);
-        }
-        let agentLearningEnabled = false;
-        try {
-          agentLearningEnabled = await this.systemSettingsService.isAgentLearningEnabled();
-        } catch (error) {
-          console.warn('[SystemTools] Failed to read agent learning setting:', error);
-        }
-        const shouldQueueLearning =
-          agentLearningEnabled &&
-          learningConfig?.userInitiated === true &&
-          !learningConfig?.learningQueuedAt &&
-          learningConfig?.hiddenUntilUserMessage !== true;
-        if (shouldQueueLearning) {
-          try {
-            await this.agentLearningService.recordFinalizedSession({
-              agentId: targetAgentId,
-              sessionId: context.sessionId,
-              summary: typeof summary === 'string' ? summary : undefined,
-              finalMessage:
-                typeof resolvedFinalMessage === 'string' ? resolvedFinalMessage.trim() : undefined,
-              memories: resolvedGlobalMemoryText,
-              feedback: typeof feedback === 'string' ? feedback : undefined,
-              overallScore: overallScore ?? undefined,
-              subscores: resolvedSubscores ?? undefined,
-              followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-              bugs,
-              suggestedExamplePhrases: Array.isArray(suggestedExamplePhrasesInput)
-                ? suggestedExamplePhrasesInput
-                : undefined,
-              suggestedIntroductionPhrase:
-                typeof suggestedIntroductionPhraseInput === 'string'
-                  ? suggestedIntroductionPhraseInput.trim()
-                  : undefined,
-            });
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              targetAgentId,
-              'sessions',
-              context.sessionId
-            );
-            await updateSessionLearningState(sessionPath, {
-              learningQueuedAt: new Date().toISOString(),
-            });
-            await updateSessionPendingLearningPayload(sessionPath, null);
-            suggestedPhrasesUpdated = true;
-          } catch (error) {
-            console.warn('[SystemTools] Failed to enqueue agent learning:', error);
-          }
-        } else if (
-          agentLearningEnabled &&
-          (learningConfig?.hiddenUntilUserMessage === true ||
-            learningConfig?.userInitiated !== true)
-        ) {
-          try {
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              targetAgentId,
-              'sessions',
-              context.sessionId
-            );
-            await updateSessionPendingLearningPayload(sessionPath, {
-              summary: typeof summary === 'string' ? summary : undefined,
-              finalMessage:
-                typeof resolvedFinalMessage === 'string' ? resolvedFinalMessage.trim() : undefined,
-              feedback: typeof feedback === 'string' ? feedback : undefined,
-              overallScore: overallScore ?? undefined,
-              subscores: resolvedSubscores ?? undefined,
-              followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-              bugs,
-              suggestedExamplePhrases: Array.isArray(suggestedExamplePhrasesInput)
-                ? suggestedExamplePhrasesInput
-                : undefined,
-              suggestedIntroductionPhrase:
-                typeof suggestedIntroductionPhraseInput === 'string'
-                  ? suggestedIntroductionPhraseInput.trim()
-                  : undefined,
-            });
-          } catch (error) {
-            console.warn('[SystemTools] Failed to store pending learning payload:', error);
-          }
-        }
-      }
-
-      const responseResultMetadata = {
-        toolName: 'p1_system',
-        responseIntent,
-        finalMessage: resolvedFinalMessage.trim(),
-        proof: {
-          assetUri: resolvedProofMedia?.assetUri,
-          mimeType: resolvedProofMedia?.mimeType,
-          mediaType: resolvedProofMedia?.kind,
-          thumbnailAssetUri: proofImageForRelays.url,
-          imageAssetUri: proofImageForRelays.url,
-          sourceImageAssetUri:
-            resolvedProofMedia?.kind === 'image' ? resolvedProofMedia.assetUri : undefined,
-          caption:
-            typeof explicitProof?.caption === 'string' ? explicitProof.caption.trim() : undefined,
-          boundingBox: proofBoundingBox,
-        },
-        suggestedPhrasesUpdated,
-        followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-        bugs,
-      };
-      // Follow-ups arriving after publication belong to the next native turn.
-      // A completed response ends this provider turn. The next user message starts a new
-      // invocation against the same persisted provider thread. Keeping respond_to_user blocked
-      // on a synthetic "manual" approval left providers alive indefinitely, replayed completed
-      // replies as action dialogs after restarts, and consumed quota without a user turn.
-      return {
-        content: [{ type: 'text', text: 'Response delivered to the user.' }],
-        isError: false,
-        _meta: {
-          ...responseResultMetadata,
-          action: 'respond_to_user',
-        },
-      };
-    } catch (error) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Failed to respond to user: ${error}`,
-          },
-        ],
-        isError: true,
-      };
-    }
-  }
-
-  private maybePromoteThoughtToFinalMessage(
-    agentId: string,
-    sessionId: string,
-    finalMessage: string
-  ): string | null {
-    const trimmedFinal = finalMessage.trim();
-    if (!trimmedFinal) {
-      return null;
-    }
-    if (trimmedFinal.length >= 200) {
-      return null;
-    }
-
-    try {
-      const { sessionPath } = this.ensureSessionPaths(agentId, sessionId);
-      if (!hasSessionTimelineEntries(sessionPath)) {
-        return null;
-      }
-      const recentEntries = readRecentSessionTimelineEntries(sessionPath, {
-        limit: 20,
-        newestFirst: true,
-      });
-      let candidate: string | null = null;
-
-      for (const entry of recentEntries) {
-        if (!entry || entry.role !== 'assistant' || typeof entry.content !== 'string') {
-          continue;
-        }
-        const metadata =
-          entry.metadata && typeof entry.metadata === 'object'
-            ? (entry.metadata as Record<string, unknown>)
-            : undefined;
-        const messageType = metadata?.messageType;
-        const isThought = messageType === 'thought' || entry.hidden === true;
-        if (!isThought) {
-          continue;
-        }
-        const content = entry.content.trim();
-        if (!content) {
-          continue;
-        }
-        if (
-          content.includes('CRITICAL:') ||
-          content.includes('Continue the conversation naturally') ||
-          content.includes('[Session Recovery') ||
-          content.includes('INTERNAL RECOVERY CONTEXT')
-        ) {
-          continue;
-        }
-        candidate = content;
-        break;
-      }
-
-      if (!candidate) {
-        return null;
-      }
-
-      const lengthThreshold = Math.max(200, trimmedFinal.length * 2);
-      if (candidate.length < lengthThreshold) {
-        return null;
-      }
-
-      console.log('ðŸ§¾ [SystemTools] Promoting hidden assistant message to finalMessage');
-      return candidate;
-    } catch (error) {
-      console.warn('âš ï¸ [SystemTools] Failed to promote finalMessage:', error);
-      return null;
-    }
-  }
-
-
-  private sanitizeFollowUpSuggestions(value: unknown): string[] {
-    if (!Array.isArray(value)) {
-      return [];
-    }
-
-    const seen = new Set<string>();
-    const normalized: string[] = [];
-
-    value.forEach(entry => {
-      if (typeof entry !== 'string') {
-        return;
-      }
-      const trimmed = entry.trim();
-      if (!trimmed) {
-        return;
-      }
-      const key = trimmed.toLowerCase();
-      if (seen.has(key)) {
-        return;
-      }
-      seen.add(key);
-      normalized.push(trimmed);
+      hidden ||= JSON.parse(fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8')).hiddenUntilUserMessage === true;
+    } catch { /* Missing config does not grant notification recipients; existing relay/agent gates apply. */ }
+    const eligibility = await this.sessionTodoService.checkCanFinalize(agentId, sessionId);
+    await this.completeResponseEffects({
+      context, targetAgentId: agentId, targetAgent, resolvedFinalMessage: text,
+      completesTask: eligibility.canFinalize, deferTodoReply: !eligibility.canFinalize,
+      normalizedAttachments: attachments,
+      proofImageForRelays: proof ? { path: proof.thumbnailPath, url: proof.thumbnailAssetUri } : {},
+      hideFinalMessageInConversation: hidden,
     });
-
-    return normalized.slice(0, MAX_FOLLOW_UP_SUGGESTIONS);
+    return { delivered: true };
   }
+
+  /** Completion delivery only: the caller owns publishing the original assistant item. */
+  private async completeResponseEffects(input: {
+    context: ToolExecutionContext & { sessionId: string };
+    targetAgentId: string;
+    targetAgent: Awaited<ReturnType<AgentManagementService['getAgent']>> | null;
+    resolvedFinalMessage: string;
+    completesTask: boolean;
+    deferTodoReply: boolean;
+    proofImageForRelays: { path?: string; url?: string };
+    normalizedAttachments: { emailAttachments: EmailRelayAttachment[] };
+    hideFinalMessageInConversation: boolean;
+  }): Promise<void> {
+    const { context, targetAgentId, targetAgent, resolvedFinalMessage, completesTask,
+      deferTodoReply, proofImageForRelays, normalizedAttachments,
+      hideFinalMessageInConversation } = input;
+    await this.runBoundedResponseRelay('Slack', context.sessionId, () =>
+      this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim())
+    );
+    const emailAttachments = proofImageForRelays.path
+      ? this.buildEmailRelayAttachmentsWithProof(
+          normalizedAttachments.emailAttachments,
+          proofImageForRelays.path
+        )
+      : normalizedAttachments.emailAttachments;
+    await this.runBoundedResponseRelay('email', context.sessionId, () =>
+      this.postEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), {
+        agentId: targetAgentId,
+        attachments: emailAttachments,
+      })
+    );
+    if (context?.sessionId) {
+      await this.taskService.syncChatSessionTaskMetadata(context.sessionId, {
+        latestUpdate: resolvedFinalMessage.trim(),
+      });
+      if (completesTask) {
+        await this.taskService.reconcileChatSessionTaskTodos(context.sessionId, targetAgentId);
+      }
+      if (!deferTodoReply) {
+        await persistSessionTerminalState(context.sessionId, 'completed', {
+          agentId: targetAgentId,
+        });
+      }
+    }
+
+    if (context?.sessionId && targetAgentId !== 'unknown') {
+      const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
+      await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
+      await updateSessionPrewarmState(sessionPath, {
+        awaitingUserMessage: false,
+        hiddenUntilUserMessage: false,
+      });
+      await updateSessionActivityState(sessionPath, {
+        respondedAt: new Date().toISOString(),
+      });
+      setSessionAutoApproveTools(context.sessionId, false);
+      console.log(
+        `ðŸ›‘ [SystemTools] Autopilot disabled after native final response for session ${context.sessionId}`
+      );
+    }
+
+    const isHiddenAgentId =
+      targetAgentId === 'hidden' ||
+      targetAgentId.startsWith('agent-learning-') ||
+      targetAgentId.startsWith('agent-learning-session-') ||
+      targetAgentId.startsWith('agent-learning-tool-fix-');
+    const isHiddenSessionId =
+      typeof context?.sessionId === 'string' &&
+      context.sessionId.trim().toLowerCase() === 'hidden';
+    const shouldSkipNotifications = Boolean(
+      targetAgent?.hidden === true ||
+      isHiddenAgentId ||
+      isHiddenSessionId ||
+      hideFinalMessageInConversation
+    );
+    const shouldSuppressFocusedAppNotifications =
+      !shouldSkipNotifications && isDesktopAppFocused();
+    if (shouldSuppressFocusedAppNotifications) {
+      console.log(
+        `[SystemTools] Suppressing the local desktop completion notification while the desktop app is focused: ${context?.sessionId ?? 'unknown'}`
+      );
+    }
+
+    // Send push notification for session completion with the final message
+    if (
+      completesTask &&
+      context?.sessionId &&
+      targetAgentId !== 'unknown' &&
+      !shouldSkipNotifications
+    ) {
+      const agentName = targetAgent?.name || targetAgentId;
+      // Look up the first user message for the notification title
+      let initialUserMessage: string | undefined;
+      try {
+        const conversation = await this.chatHistoryService.getConversationById(
+          context.sessionId,
+          targetAgentId
+        );
+        const firstUserMsg = conversation?.messages?.find(m => m.role === 'user');
+        if (firstUserMsg?.content) {
+          initialUserMessage = firstUserMsg.content;
+        }
+      } catch (err) {
+        console.warn('[SystemTools] Failed to look up initial user message:', err);
+      }
+      const linkedTask = await this.taskService
+        .resolveTaskBySessionId(context.sessionId)
+        .catch(() => null);
+      // Scheduled and delegated task sessions may start from persisted task
+      // context rather than a visible user turn. A linked task is sufficient
+      // notification context; requiring a user message silently drops the
+      // audited completion handoff for those runs.
+      if ((initialUserMessage || linkedTask) &&
+          (!linkedTask || linkedTask.status === 'completed')) {
+        const linkedTaskRecord = linkedTask as (typeof linkedTask & { ticketId?: string }) | null;
+        const isRecurringTask = Array.isArray(linkedTask?.trigger)
+          ? linkedTask.trigger.some(trigger => {
+              const record = trigger as unknown as { type?: string; frequency?: string };
+              return record.type === 'time' && record.frequency !== 'once';
+            })
+          : false;
+        if (!shouldSuppressFocusedAppNotifications) {
+          sendDesktopSessionCompletedNotification(
+            agentName,
+            resolvedFinalMessage.trim(),
+            proofImageForRelays.path, // Use local path for desktop notification
+            {
+              taskName:
+                typeof linkedTask?.name === 'string'
+                  ? linkedTask.name.trim() || undefined
+                  : undefined,
+              taskTicketId:
+                typeof linkedTaskRecord?.ticketId === 'string'
+                  ? linkedTaskRecord.ticketId.trim() || undefined
+                  : undefined,
+              isRecurring: isRecurringTask,
+            }
+          );
+        }
+        void this.agentService.sendSessionCompletedPushNotification(
+          targetAgentId,
+          agentName,
+          context.sessionId,
+          resolvedFinalMessage.trim(),
+          initialUserMessage || linkedTask?.name || resolvedFinalMessage.trim(),
+          proofImageForRelays.url // Use HTTP URL for iOS push notification
+        );
+      }
+    }
+  }
+
 
   private getVoiceLogPath(): string | null {
     const logPath = path.join(PathManager.getUserDataPath(), 'logs', 'voice-ws.log');
@@ -2955,19 +2058,6 @@ export class SystemToolsProvider {
       entries.push({ timestamp: new Date(ts).toISOString(), text: this.extractVoiceText(line) });
     }
     return entries;
-  }
-
-  private detectRecentSpeechCutoff(): { suspected: boolean; entries: string[] } {
-    const endMs = Date.now();
-    const startMs = endMs - 20_000;
-    const entries = this.readVoiceLogEntries(startMs, endMs);
-    const cutoffEntries = entries.filter(e =>
-      /Empty transcription|no_speech_prob|audio energy too low|skipping transcription/i.test(e.text)
-    );
-    return {
-      suspected: cutoffEntries.length > 0,
-      entries: cutoffEntries.slice(-5).map(e => `${e.timestamp} ${e.text}`),
-    };
   }
 
   private getVoiceDebugDir(): string | null {
@@ -3833,324 +2923,36 @@ export class SystemToolsProvider {
   }
 
   private async handleViewToolResult(
-    args: Record<string, any>,
-    context?: ToolExecutionContext
+    args: Record<string, any>, context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const ORPHANED_EXECUTION_MIN_AGE_MS = 90_000;
-    const normalizeBrowserTabId = (value: unknown): string | null => {
-      if (typeof value === 'string') {
-        const trimmed = value.trim();
-        if (!trimmed) {
-          return null;
-        }
-        const parsed = Number(trimmed);
-        return Number.isFinite(parsed) ? String(Math.trunc(parsed)) : null;
-      }
-      if (typeof value === 'number' && Number.isFinite(value)) {
-        return String(Math.trunc(value));
-      }
-      return null;
-    };
-    const normalizeBrowserWindowTarget = (value: unknown): string | null => {
-      if (typeof value === 'string') {
-        const trimmed = value.trim();
-        return trimmed.length > 0 ? trimmed : null;
-      }
-      if (typeof value === 'number' && Number.isFinite(value)) {
-        return String(Math.trunc(value));
-      }
-      return null;
-    };
-    const buildCustomWebFallbackHint = (params: {
-      toolName: string;
-      tabId: string | null;
-      windowId: string | null;
-    }): string | null => {
-      if (!/^custom_web_/i.test(params.toolName)) {
-        return null;
-      }
-      if (params.tabId) {
-        return `Fallback hint: use p1_codex_browser on tabId="${params.tabId}" to finish the flow from the current page (upload/submit/download) instead of retrying the same custom tool immediately.`;
-      }
-      if (params.windowId) {
-        return `Fallback hint: use p1_codex_browser on windowId="${params.windowId}" to finish the flow from the current page (upload/submit/download) instead of retrying the same custom tool immediately.`;
-      }
-      return 'Fallback hint: use p1_codex_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of retrying the same custom tool immediately.';
-    };
-
-    const toolExecutionIdRaw = args.toolExecutionId ?? args.tool_execution_id;
-    const toolExecutionId = typeof toolExecutionIdRaw === 'string' ? toolExecutionIdRaw.trim() : '';
-    if (!toolExecutionId) {
-      return {
-        content: [{ type: 'text', text: 'toolExecutionId is required.' }],
-        isError: true,
-      };
+    const toolExecutionId = String(args.toolExecutionId ?? args.tool_execution_id ?? '').trim();
+    const sessionId = String(args.sessionId ?? args.session_id ?? context?.sessionId ?? '').trim();
+    const agentId = String(args.agentId ?? args.agent_id ?? context?.agentId ?? 'root-agent').trim();
+    if (!toolExecutionId || !sessionId || !agentId || [sessionId, agentId].some(id => !/^[a-zA-Z0-9_-]+$/.test(id))) {
+      return { isError: true, content: [{ type: 'text', text: 'Valid toolExecutionId, sessionId and agentId are required.' }] };
     }
-
-    const sessionIdRaw = args.sessionId ?? args.session_id ?? context?.sessionId;
-    const sessionId = typeof sessionIdRaw === 'string' ? sessionIdRaw.trim() : '';
-    if (!sessionId) {
-      return {
-        content: [{ type: 'text', text: 'sessionId is required.' }],
-        isError: true,
-      };
-    }
-
-    const agentIdRaw = args.agentId ?? args.agent_id ?? context?.agentId ?? 'root-agent';
-    const agentId =
-      typeof agentIdRaw === 'string' && agentIdRaw.trim() ? agentIdRaw.trim() : 'root-agent';
     const userDataPath = PathManager.getUserDataPath();
-    const topLevelSessionPath = path.join(userDataPath, 'sessions', sessionId);
-    const agentSessionPath = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId);
-    const suffix = `_${toolExecutionId}.json`;
-    const candidateSessionPaths = [topLevelSessionPath, agentSessionPath];
-    const sessionPath =
-      candidateSessionPaths.find(candidatePath => {
-        try {
-          return fs
-            .readdirSync(path.join(candidatePath, 'tool-use'))
-            .some(name => name.endsWith(suffix));
-        } catch {
-          return false;
-        }
-      }) ?? (fs.existsSync(topLevelSessionPath) ? topLevelSessionPath : agentSessionPath);
-    const toolUseDir = path.join(sessionPath, 'tool-use');
-
-    let toolUseEntries: string[];
-    try {
-      toolUseEntries = await fs.promises.readdir(toolUseDir);
-    } catch (error: any) {
-      if (error?.code === 'ENOENT') {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `No tool-use records found for session ${sessionId}.`,
-            },
-          ],
-          isError: true,
-        };
-      }
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Failed to read tool-use records: ${error instanceof Error ? error.message : String(error)}`,
-          },
-        ],
-        isError: true,
-      };
+    const candidates = [path.join(userDataPath, 'agents', agentId, 'sessions', sessionId), path.join(userDataPath, 'sessions', sessionId)];
+    let entry: ReturnType<typeof readRecentSessionTimelineEntries>[number] | undefined;
+    for (const sessionPath of candidates) {
+      entry = readRecentSessionTimelineEntries(sessionPath, {
+        limit: 1, newestFirst: true,
+        predicate: value => value.role === 'tool' && value.tool_use_id === toolExecutionId,
+      })[0];
+      if (entry) break;
     }
-
-    const matchingPaths = await Promise.all(
-      toolUseEntries
-        .filter(name => name.endsWith(suffix))
-        .map(async name => {
-          const filePath = path.join(toolUseDir, name);
-          const stats = await fs.promises.stat(filePath);
-          return { filePath, mtimeMs: stats.mtimeMs, size: stats.size };
-        })
-    );
-
-    if (matchingPaths.length === 0) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `No tool result found for toolExecutionId ${toolExecutionId} in session ${sessionId}.`,
-          },
-        ],
-        isError: true,
-      };
-    }
-
-    const latestMatch = matchingPaths.sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
-    const toolUseFilePath = latestMatch.filePath;
-    if (latestMatch.size > MAX_DURABLE_JSON_BYTES) {
-      const resultPayload = {
-        action: 'view_tool_result',
-        status: 'failed',
-        toolExecutionId,
-        toolName: 'unknown',
-        isExecuting: false,
-        isError: true,
-        oversized: true,
-        sizeBytes: latestMatch.size,
-        maxReadableBytes: MAX_DURABLE_JSON_BYTES,
-        error:
-          'The persisted tool result is too large to load safely. Re-run the originating read with explicit limits or inspect a bounded artifact range.',
-      };
-      return {
-        content: [{ type: 'text', text: JSON.stringify(resultPayload) }],
-        isError: false,
-        _meta: {
-          result: {
-            action: 'view_tool_result',
-            status: 'failed',
-            toolExecutionId,
-            toolName: 'unknown',
-            isExecuting: false,
-            isError: true,
-          },
-        },
-      };
-    }
-    let parsed: Record<string, unknown>;
-    try {
-      const raw = await fs.promises.readFile(toolUseFilePath, 'utf-8');
-      parsed = JSON.parse(raw) as Record<string, unknown>;
-    } catch (error) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Failed to read tool result file ${toolUseFilePath}: ${error instanceof Error ? error.message : String(error)}`,
-          },
-        ],
-        isError: true,
-      };
-    }
-
-    const request =
-      parsed.request && typeof parsed.request === 'object'
-        ? (parsed.request as Record<string, unknown>)
-        : {};
-    const response =
-      parsed.response && typeof parsed.response === 'object'
-        ? (parsed.response as Record<string, unknown>)
-        : {};
-    const metadata =
-      parsed.metadata && typeof parsed.metadata === 'object'
-        ? (parsed.metadata as Record<string, unknown>)
-        : {};
-
-    const pendingNativeApproval = isPendingNativeApprovalRecord(parsed as Record<string, unknown>);
-    const isExecuting = pendingNativeApproval ? true : metadata.isExecuting === true;
-    const isError = parsed.isError === true || response.isError === true;
-    const toolName =
-      typeof request.toolName === 'string'
-        ? request.toolName
-        : typeof metadata.resolvedToolId === 'string'
-          ? metadata.resolvedToolId
-          : 'unknown';
-    const requestArgs =
-      request.arguments && typeof request.arguments === 'object'
-        ? (request.arguments as Record<string, unknown>)
-        : {};
-    const tabId = normalizeBrowserTabId(requestArgs.tabId);
-    const windowId = normalizeBrowserWindowTarget(requestArgs.windowId);
-    const fallbackHint = buildCustomWebFallbackHint({ toolName, tabId, windowId });
-    const toolRecordAgeMs = Math.max(0, Date.now() - latestMatch.mtimeMs);
-    const isToolExecutionStillActive =
-      typeof (this.agentService as any)?.isToolExecutionActiveForSession === 'function'
-        ? (this.agentService as any).isToolExecutionActiveForSession(sessionId, toolExecutionId)
-        : null;
-
-    let orphanedExecutionDetected =
-      !pendingNativeApproval &&
-      isExecuting &&
-      isToolExecutionStillActive === false &&
-      toolRecordAgeMs >= ORPHANED_EXECUTION_MIN_AGE_MS;
-
-    if (orphanedExecutionDetected) {
-      const orphanedMessage = [
-        `Execution appears orphaned after ${(toolRecordAgeMs / 1000).toFixed(1)}s (isExecuting=true but no active execution is registered).`,
-        `toolExecutionId: ${toolExecutionId}`,
-        `tool: ${toolName}`,
-        fallbackHint || null,
-        'Treat this as a terminal failure and recover now.',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      try {
-        await fenceToolUseWrite(toolUseFilePath, async () => {
-          const current = JSON.parse(await fs.promises.readFile(toolUseFilePath, 'utf-8'));
-          // Re-evaluate activity and record identity while holding the mutation fence.
-          const activeNow = typeof (this.agentService as any).isToolExecutionActiveForSession === 'function'
-            ? (this.agentService as any).isToolExecutionActiveForSession(sessionId, toolExecutionId)
-            : null;
-          if (JSON.stringify(current) !== JSON.stringify(parsed) || activeNow !== false ||
-              inspectApprovalRecordStatus(current) !== 'running') {
-            orphanedExecutionDetected = false;
-            return;
-          }
-        const nextMetadata = {
-          ...metadata,
-          isExecuting: false,
-          orphanedExecution: true,
-          completedAt: new Date().toISOString(),
-        };
-        const nextRecord = {
-          ...current,
-          isError: true,
-          response: {
-            isError: true,
-            content: [{ type: 'text', text: orphanedMessage }],
-          },
-          metadata: nextMetadata,
-        };
-          await replaceJsonFileDurably(toolUseFilePath, JSON.stringify(nextRecord, null, 2));
-        });
-      } catch {
-        // Unconfirmed replacement cannot publish a persisted orphan disposition.
-        orphanedExecutionDetected = false;
-      }
-    }
-
-    const stillRunningNotice = isExecuting
-      ? [
-          'Tool is still executing. This is not a completed result.',
-          'Next step: call p1_system action="wait" with the same tool_execution_id, then call action="view_tool_result" again after wait returns.',
-          'Do not start a duplicate fallback for the same user request unless this tool later finishes with an actual error or the user asks for an alternate approach.',
-        ].join(' ')
-      : null;
-
-    const resolvedIsExecuting = orphanedExecutionDetected ? false : isExecuting;
-    const resolvedIsError = orphanedExecutionDetected ? true : isError;
-    const resolvedStatus = resolvedIsExecuting
-      ? 'pending'
-      : resolvedIsError
-        ? 'failed'
-        : 'completed';
-    const resolvedResponse: Record<string, unknown> = orphanedExecutionDetected
-      ? {
-          isError: true,
-          content: [
-            {
-              type: 'text',
-              text: `Execution appears orphaned and has been marked as failed. ${fallbackHint ?? ''}`.trim(),
-            },
-          ],
-        }
-      : response;
-    if (!resolvedIsExecuting) await stampDeferredToolResultViewed(toolUseFilePath);
-    const modelResponse = this.sanitizeToolResultPayloadForModel(resolvedResponse);
-    const resultPayload = buildDeferredActionResult({
-      status: resolvedStatus,
-      toolExecutionId,
-      toolName,
-      isExecuting: resolvedIsExecuting,
-      isError: resolvedIsError,
-      ...(stillRunningNotice ? { nextStepHint: stillRunningNotice } : {}),
-      ...(orphanedExecutionDetected
-        ? {
-            orphanedExecution: true,
-            nextStepHint:
-              `Treat this execution as failed and recover now.` +
-              (fallbackHint ? ` ${fallbackHint}` : ''),
-          }
-        : {}),
-      ...(resolvedIsError && fallbackHint ? { fallbackHint } : {}),
-      ...(!resolvedIsExecuting && modelResponse ? { response: modelResponse } : {}),
+    if (!entry) return { isError: true, content: [{ type: 'text', text: 'No tool result found in this chat.' }] };
+    const metadata = entry.metadata ?? {};
+    const pending = metadata.approvalStatus === 'pending' || entry.content === 'PENDING_APPROVAL' || entry.content === 'PENDING_EXECUTION' || metadata.isExecuting === true;
+    const failed = entry.is_error === true;
+    const payload = buildDeferredActionResult({
+      status: pending ? 'pending' : failed ? 'failed' : 'completed', toolExecutionId,
+      toolName: entry.tool_name ?? 'unknown', isExecuting: pending, isError: failed,
+      ...(pending ? { nextStepHint: 'The original tool call is still pending. Do not start a duplicate action.' }
+        : { response: this.sanitizeToolResultPayloadForModel(entry.content) }),
     });
-
-    return {
-      content: [{ type: 'text', text: JSON.stringify(resultPayload) }],
-      isError: false,
-      _meta: {
-        result: buildDeferredActionAudit(resultPayload),
-      },
-    };
+    return { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false,
+      _meta: { result: buildDeferredActionAudit(payload) } };
   }
 
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -5424,19 +4226,9 @@ export class SystemToolsProvider {
           }
         }
 
-        const fallbackToolInfo =
-          tool && sessionId
-            ? {
-                toolName: tool.presentation?.resolvedToolId || tool.name || '',
-                arguments: tool.arguments || {},
-                sessionId,
-              }
-            : undefined;
-
         const result = await this.agentService.approvePendingTool(
           agentId,
           toolExecutionId,
-          fallbackToolInfo,
           manualActionId
         );
 
@@ -5468,22 +4260,10 @@ export class SystemToolsProvider {
           _meta: { result: { success: true, action: 'approved', toolExecutionId, result } },
         };
       } else {
-        const fallbackInfo =
-          tool && tool.name && sessionId
-            ? {
-                fallbackToolInfo: {
-                  toolName: tool.name,
-                  arguments: tool.arguments ?? {},
-                  sessionId,
-                },
-              }
-            : undefined;
-
         await this.agentService.rejectPendingTool(
           agentId,
           toolExecutionId,
-          typeof reason === 'string' ? reason : undefined,
-          fallbackInfo
+          typeof reason === 'string' ? reason : undefined
         );
 
         // Do not emit a hard-coded rejection utterance here.
@@ -5512,183 +4292,12 @@ export class SystemToolsProvider {
   // ENTITY MEMORY HANDLERS
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-  private async getLearningProposals(): Promise<CallToolResult> {
-    try {
-      const proposals = this.readLearningProposalsFile();
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({ success: true, proposals }),
-          },
-        ],
-        _meta: { result: { success: true, proposals } },
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              success: false,
-              proposals: { agents: [], tools: [] },
-              error: message,
-            }),
-          },
-        ],
-        isError: true,
-        _meta: {
-          result: { success: false, proposals: { agents: [], tools: [] }, error: message },
-        },
-      };
-    }
-  }
-
-  private readLearningProposalsFile(): { agents: any[]; tools: any[]; updatedAt?: string } {
-    const proposalsPath = this.getLearningProposalsPath();
-    if (!fs.existsSync(proposalsPath)) {
-      const empty = { agents: [], tools: [], updatedAt: new Date().toISOString() };
-      this.writeLearningProposalsFile(empty);
-      return empty;
-    }
-
-    const raw = fs.readFileSync(proposalsPath, 'utf8');
-    try {
-      const parsed = JSON.parse(raw) as { agents?: any[]; tools?: any[]; updatedAt?: string };
-      const normalized = {
-        agents: Array.isArray(parsed.agents) ? parsed.agents : [],
-        tools: Array.isArray(parsed.tools) ? parsed.tools : [],
-        updatedAt: parsed.updatedAt,
-      };
-      return normalized;
-    } catch {
-      const fallback = { agents: [], tools: [], updatedAt: new Date().toISOString() };
-      this.writeLearningProposalsFile(fallback);
-      return fallback;
-    }
-  }
-
-  private writeLearningProposalsFile(data: {
-    agents: any[];
-    tools: any[];
-    updatedAt?: string;
-  }): void {
-    const proposalsPath = this.getLearningProposalsPath();
-    fs.mkdirSync(path.dirname(proposalsPath), { recursive: true });
-    fs.writeFileSync(
-      proposalsPath,
-      JSON.stringify(
-        {
-          agents: Array.isArray(data.agents) ? data.agents : [],
-          tools: Array.isArray(data.tools) ? data.tools : [],
-          updatedAt: data.updatedAt,
-        },
-        null,
-        2
-      ),
-      'utf8'
-    );
-  }
-
-  private getLearningProposalsPath(): string {
-    const baseDir = this.resolveUserDataPath();
-    return path.join(baseDir, 'learning', 'proposals.json');
-  }
-
-  private resolveUserDataPath(): string {
-    return PathManager.getUserDataPath();
-  }
-
-
   private toTrimmedString(value: unknown): string | null {
     if (typeof value !== 'string') {
       return null;
     }
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : null;
-  }
-
-  private normalizeMemoryOperations(
-    rawMemories: unknown
-  ): Array<{ id?: string; content: string; delete?: boolean }> {
-    if (!Array.isArray(rawMemories)) {
-      return [];
-    }
-
-    const normalized: Array<{ id?: string; content: string; delete?: boolean }> = [];
-    for (const rawMemory of rawMemories) {
-      if (!rawMemory || typeof rawMemory !== 'object') {
-        continue;
-      }
-
-      const memoryRecord = rawMemory as Record<string, unknown>;
-      const id = this.toTrimmedString(memoryRecord.id);
-      const content = this.toTrimmedString(memoryRecord.content) ?? '';
-      const shouldDelete = memoryRecord.delete === true;
-
-      if (shouldDelete) {
-        if (!id) {
-          continue;
-        }
-        normalized.push({ id, content, delete: true });
-        continue;
-      }
-
-      if (!content) {
-        continue;
-      }
-
-      normalized.push(id ? { id, content } : { content });
-    }
-
-    return normalized;
-  }
-
-  private normalizeGlobalMemoryUpdates(rawUpdates: unknown): GlobalMemoryOperation[] {
-    return this.normalizeMemoryOperations(rawUpdates);
-  }
-
-  private normalizeAppMemoryUpdates(rawUpdates: unknown): AppMemoryUpdate[] {
-    if (!Array.isArray(rawUpdates)) {
-      return [];
-    }
-
-    const normalized: AppMemoryUpdate[] = [];
-    for (const rawUpdate of rawUpdates) {
-      if (!rawUpdate || typeof rawUpdate !== 'object') {
-        continue;
-      }
-      const updateRecord = rawUpdate as Record<string, unknown>;
-      const appId = this.toTrimmedString(updateRecord.appId);
-      const memories = this.normalizeMemoryOperations(updateRecord.memories);
-      if (!appId || memories.length === 0) {
-        continue;
-      }
-      normalized.push({ appId, memories });
-    }
-    return normalized;
-  }
-
-  private normalizeWebsiteMemoryUpdates(rawUpdates: unknown): WebsiteMemoryUpdate[] {
-    if (!Array.isArray(rawUpdates)) {
-      return [];
-    }
-
-    const normalized: WebsiteMemoryUpdate[] = [];
-    for (const rawUpdate of rawUpdates) {
-      if (!rawUpdate || typeof rawUpdate !== 'object') {
-        continue;
-      }
-      const updateRecord = rawUpdate as Record<string, unknown>;
-      const urlKey = this.toTrimmedString(updateRecord.urlKey);
-      const memories = this.normalizeMemoryOperations(updateRecord.memories);
-      if (!urlKey || memories.length === 0) {
-        continue;
-      }
-      normalized.push({ urlKey, memories });
-    }
-    return normalized;
   }
 
   private tokenizeMemoryQuery(query: string): string[] {
@@ -5745,44 +4354,6 @@ export class SystemToolsProvider {
     return score + recencyBoost * 0.25;
   }
 
-  private getMemorySemanticService(): SemanticMatchingService {
-    if (!this.memorySemanticService) {
-      this.memorySemanticService = new SemanticMatchingService();
-    }
-    return this.memorySemanticService;
-  }
-
-  private async applySemanticRerank(
-    query: string,
-    results: MemorySearchResultEntry[],
-    limit: number
-  ): Promise<void> {
-    if (results.length === 0) {
-      return;
-    }
-
-    const candidateCount = Math.min(Math.max(limit * 4, 20), 80, results.length);
-    const service = this.getMemorySemanticService();
-    const candidates = results.slice(0, candidateCount);
-
-    try {
-      const semanticScores = await Promise.all(
-        candidates.map(entry => service.scoreSemanticSimilarity(query, entry.content))
-      );
-
-      for (let i = 0; i < candidates.length; i++) {
-        const entry = candidates[i];
-        const semantic = Number.isFinite(semanticScores[i]) ? semanticScores[i] : 0;
-        entry.semanticScore = semantic;
-        entry.lexicalScore = entry.score;
-        // Preserve lexical precision while boosting semantically close results.
-        entry.score = entry.score + Math.max(0, semantic) * 1.75;
-      }
-    } catch (error) {
-      console.warn('[SystemTools] Semantic rerank failed, falling back to lexical ranking:', error);
-    }
-  }
-
   private async searchMemories(args: Record<string, any>): Promise<CallToolResult> {
     const agentId = this.toTrimmedString(args.agentId);
     const query = this.toTrimmedString(args.query);
@@ -5824,20 +4395,11 @@ export class SystemToolsProvider {
         ? Math.min(Math.max(Math.trunc(parsedLimit), 1), 100)
         : 20;
     const includeSessions = args.includeSessions !== false;
-    const semanticRerank = args.semanticRerank !== false;
     const queryLower = query.toLowerCase();
     const queryTokens = this.tokenizeMemoryQuery(query);
     const results: MemorySearchResultEntry[] = [];
-    const semanticOnlyCandidates: MemorySearchResultEntry[] = [];
-    const maxSemanticCandidates = Math.min(Math.max(limit * 8, 80), 300);
     const addCandidate = (entry: MemorySearchResultEntry): void => {
-      if ((entry.lexicalScore ?? entry.score) > 0) {
-        results.push(entry);
-        return;
-      }
-      if (semanticRerank && semanticOnlyCandidates.length < maxSemanticCandidates) {
-        semanticOnlyCandidates.push(entry);
-      }
+      if (entry.score > 0) results.push(entry);
     };
 
     if (sourceFilterRaw === 'all' || sourceFilterRaw === 'global') {
@@ -5849,7 +4411,7 @@ export class SystemToolsProvider {
           .filter(Boolean);
         for (const line of lines) {
           const score = this.scoreMemoryCandidate(queryLower, queryTokens, line, 'global memory');
-          addCandidate({ source: 'global', content: line, score, lexicalScore: score });
+          addCandidate({ source: 'global', content: line, score });
         }
       }
     }
@@ -5872,7 +4434,6 @@ export class SystemToolsProvider {
             content: memory.content,
             updatedAt: memory.updatedAt,
             score,
-            lexicalScore: score,
           });
         }
       }
@@ -5898,7 +4459,6 @@ export class SystemToolsProvider {
             content: memory.content,
             updatedAt: memory.updatedAt,
             score,
-            lexicalScore: score,
           });
         }
       }
@@ -5930,30 +4490,11 @@ export class SystemToolsProvider {
           content: cleanSnippet || match.title,
           updatedAt: match.lastActivity.toISOString(),
           score,
-          lexicalScore: score,
         });
       }
     }
 
-    if (semanticRerank) {
-      if (semanticOnlyCandidates.length > 0) {
-        results.push(...semanticOnlyCandidates);
-      }
-      await this.applySemanticRerank(query, results, limit);
-    }
-
-    const filteredResults = semanticRerank
-      ? results.filter(entry => {
-          const lexical = entry.lexicalScore ?? entry.score;
-          if (lexical > 0) {
-            return true;
-          }
-          const semantic = entry.semanticScore;
-          return typeof semantic === 'number' && semantic >= MEMORY_SEMANTIC_ONLY_THRESHOLD;
-        })
-      : results;
-
-    filteredResults.sort((a, b) => {
+    results.sort((a, b) => {
       if (b.score !== a.score) {
         return b.score - a.score;
       }
@@ -5962,7 +4503,7 @@ export class SystemToolsProvider {
       return bTs - aTs;
     });
 
-    const sliced = filteredResults.slice(0, limit);
+    const sliced = results.slice(0, limit);
     const data = {
       success: true,
       operation: 'searched',
@@ -6370,7 +4911,7 @@ export class SystemToolsProvider {
     }
   }
 
-  private async runBoundedRespondToUserRelay(
+  private async runBoundedResponseRelay(
     relayName: string,
     sessionId: string | undefined,
     operation: () => Promise<void>
@@ -6477,8 +5018,6 @@ export class SystemToolsProvider {
       agentId?: string;
       agentName?: string;
       attachments?: EmailRelayAttachment[];
-      examplePhrases?: Array<{ phrase?: string } | string>;
-      followUpSuggestions?: string[];
       auditLinkLabel?: string;
     }
   ): Promise<void> {
@@ -6490,9 +5029,6 @@ export class SystemToolsProvider {
       const emailRelayService = container.resolve(TaskEmailRelayService);
       let resolvedAgentName =
         typeof options?.agentName === 'string' ? options.agentName.trim() : '';
-      let resolvedExamplePhrases = Array.isArray(options?.examplePhrases)
-        ? options.examplePhrases
-        : [];
       if (
         !resolvedAgentName &&
         typeof options?.agentId === 'string' &&
@@ -6502,30 +5038,11 @@ export class SystemToolsProvider {
           const agentManagementService = container.resolve(AgentManagementService);
           const agent = await agentManagementService.getAgent(options.agentId.trim());
           resolvedAgentName = agent?.name?.trim() || options.agentId.trim();
-          if (resolvedExamplePhrases.length === 0 && Array.isArray(agent?.examplePhrases)) {
-            resolvedExamplePhrases = agent.examplePhrases;
-          }
+
         } catch {
           resolvedAgentName = options.agentId.trim();
         }
       }
-      const mergedExamplePhrases = Array.from(
-        new Set(
-          [
-            ...(Array.isArray(options?.followUpSuggestions) ? options.followUpSuggestions : []),
-            ...resolvedExamplePhrases
-              .map(entry => {
-                if (typeof entry === 'string') {
-                  return entry.trim();
-                }
-                return typeof entry?.phrase === 'string' ? entry.phrase.trim() : '';
-              })
-              .filter(Boolean),
-          ]
-            .map(entry => entry.trim())
-            .filter(Boolean)
-        )
-      );
       const workspaceLink =
         typeof options?.agentId === 'string' && options.agentId.trim().length > 0
           ? await emailRelayService.createWorkspaceLink(options.agentId).catch(() => null)
@@ -6541,7 +5058,6 @@ export class SystemToolsProvider {
         auditLink,
         auditLinkLabel: options?.auditLinkLabel,
         agentName: resolvedAgentName || undefined,
-        examplePhrases: mergedExamplePhrases,
         workspaceLink,
       });
       if (!result.sent && result.reason && result.reason !== 'no_target') {
@@ -6554,111 +5070,7 @@ export class SystemToolsProvider {
     }
   }
 
-  private buildEmailRelaySpeakText(text: string): string | null {
-    if (typeof text !== 'string') {
-      return null;
-    }
-
-    let normalized = text.trim();
-    if (!normalized) {
-      return null;
-    }
-
-    normalized = normalized.replace(
-      /\$\{(\w+):(\w+)(?::([^}|]+))?(?:\s*\|\|\s*['"][^"']+['"])?\}/g,
-      ''
-    );
-    normalized = normalized.replace(/```[\s\S]*?```/g, ' ');
-    normalized = normalized.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
-    normalized = normalized.replace(/\*\*([^*]+)\*\*/g, '$1');
-    normalized = normalized.replace(/\*([^*]+)\*/g, '$1');
-    normalized = normalized.replace(/_([^_]+)_/g, '$1');
-    normalized = normalized.replace(/`([^`]+)`/g, '$1');
-    normalized = normalized.replace(/^\s*#{1,6}\s+/gm, '');
-    normalized = normalized.replace(/^\s*[-*]\s+/gm, '');
-    normalized = normalized.replace(/^\s*\d+\.\s+/gm, '');
-    normalized = normalized.replace(/\s+/g, ' ').trim();
-    if (!normalized) {
-      return null;
-    }
-
-    const firstSentenceMatch = normalized.match(/[^.!?]+[.!?]/);
-    const candidate = firstSentenceMatch?.[0]?.trim() || normalized;
-    if (candidate.length <= 220) {
-      return candidate;
-    }
-    return `${candidate.slice(0, 217).trimEnd()}...`;
-  }
-
-  private async maybeSpeakEmailRelayMessage(
-    sessionId: string | undefined,
-    speechText: string,
-    context?: ToolExecutionContext
-  ): Promise<void> {
-    const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-    if (!trimmedSessionId) {
-      return;
-    }
-
-    const speakText = this.buildEmailRelaySpeakText(speechText);
-    if (!speakText) {
-      return;
-    }
-
-    try {
-      const emailRelayService = container.resolve(TaskEmailRelayService);
-      if (!emailRelayService.getSessionRelayTarget(trimmedSessionId)) {
-        return;
-      }
-    } catch {
-      return;
-    }
-
-    if (!context?.agentId || !context?.sessionId) {
-      return;
-    }
-
-    try {
-      const sessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        context.agentId,
-        'sessions',
-        context.sessionId
-      );
-      const sessionConfig = readSessionConfig(sessionPath);
-      if (sessionConfig?.voiceMode !== true) {
-        return;
-      }
-    } catch (error) {
-      console.warn(
-        '[SystemTools] Failed to confirm session voice mode before speech generation:',
-        error
-      );
-      return;
-    }
-
-    try {
-      await this.avatarTool.execute(
-        {
-          action: 'speak',
-          text: speakText,
-        },
-        {
-          ...(context ?? {}),
-          id: `${context?.id ?? 'system'}:email_relay_speak`,
-          sessionId: trimmedSessionId,
-        }
-      );
-    } catch (error) {
-      console.warn(
-        `[SystemTools] Email relay speak failed for session ${trimmedSessionId}:`,
-        error
-      );
-    }
-  }
-
-  private normalizeRespondToUserAttachments(
+  private normalizeFinalResponseAttachments(
     attachmentsInput: unknown,
     context?: ToolExecutionContext
   ): {
@@ -6674,7 +5086,7 @@ export class SystemToolsProvider {
         uiAttachments: [],
         emailAttachments: [],
         error:
-          'attachments must be an array of objects with either a local path or a URL when calling respond_to_user.',
+          'attachments must be an array of objects with either a local path or a URL in a final response.',
       };
     }
 
@@ -6884,463 +5296,6 @@ export class SystemToolsProvider {
     }
 
     return { uiAttachments, emailAttachments };
-  }
-
-  private buildSlackClarificationMessage(summary: string, details: string): string {
-    if (details && details !== summary) {
-      return `## Need clarification\\n${summary}\\n\\n${details}`;
-    }
-    return `## Need clarification\\n${summary}`;
-  }
-
-  private buildClarificationDisplayMessage(
-    summary: string,
-    details: string,
-    questions: string[]
-  ): string {
-    const sections = [summary.trim()];
-    const normalizedDetails = details.trim();
-    if (normalizedDetails && normalizedDetails !== summary.trim()) {
-      sections.push(normalizedDetails);
-    }
-    for (const question of questions) {
-      const normalizedQuestion = question.trim();
-      if (normalizedQuestion) {
-        sections.push(normalizedQuestion);
-      }
-    }
-    return sections.join('\n\n').trim();
-  }
-
-  private async registerWaitingUserReply(
-    action: 'request_clarification' | 'respond_to_user',
-    args: Record<string, any>,
-    context: ToolExecutionContext,
-    displayMessage: string
-  ): Promise<PendingApprovalEntry> {
-    const sessionId = context.sessionId?.trim();
-    const agentId = context.agentId?.trim();
-    if (!sessionId || !agentId) {
-      throw new Error(`${action} requires agent and session context.`);
-    }
-
-    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId);
-    const interactionId = context.id?.trim() || randomUUID();
-    const pendingEntry: PendingApprovalEntry = {
-      id: interactionId,
-      agentId,
-      toolName: 'p1_system',
-      presentation: {
-        resolvedToolId: 'p1_system',
-        displayName:
-          action === 'request_clarification' ? 'Waiting for your answer' : 'Waiting for your reply',
-        actionLabel: null,
-        appIcon: null,
-        appId: null,
-      },
-      arguments: { ...args, action },
-      sessionId,
-      sessionPath,
-      requestedAt: new Date().toISOString(),
-      status: 'pending',
-      message: displayMessage,
-      pausedType: 'manual',
-      manualActions: [],
-    };
-
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(interactionId)) throw new Error('Invalid clarification identity.');
-    const directory = path.join(sessionPath, 'tool-use');
-    await fs.promises.mkdir(directory, { recursive: true });
-    const names = await fs.promises.readdir(directory);
-    if (names.length > 10_000) throw new Error('Clarification audit directory exceeds its bound.');
-    const matches = names.filter(name => name.endsWith(`_${interactionId}.json`));
-    if (matches.length > 1) throw new Error('Clarification execution record is ambiguous.');
-    const filePath = path.join(directory, matches[0] ??
-      `${pendingEntry.requestedAt.replace(/[:.]/g, '-')}_${interactionId}.json`);
-    await fenceToolUseWrite(filePath, async () => {
-      let original: Record<string, any> = {};
-      if (matches.length) {
-        const stat = await fs.promises.lstat(filePath);
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_DURABLE_JSON_BYTES) throw new Error('Invalid clarification execution record.');
-        original = JSON.parse(await fs.promises.readFile(filePath, 'utf8'));
-        if (original.metadata?.agentId !== agentId || original.request?.toolName !== 'p1_system' ||
-            original.metadata?.completedAt != null ||
-            !isDeepStrictEqual(original.request?.arguments, JSON.parse(JSON.stringify(pendingEntry.arguments)))) {
-          throw new Error('Clarification execution ownership changed.');
-        }
-      }
-      await writeSessionConfigFile(filePath, { ...original,
-        request: { toolName: 'p1_system', arguments: pendingEntry.arguments },
-        response: { status: 'pending_approval', approvalRequired: true },
-        isError: false, metadata: { ...original.metadata, ...pendingEntry } });
-    });
-    this.toolApprovalService.registerUserInputRequest(pendingEntry);
-    return pendingEntry;
-  }
-
-  private consumePendingHandoffInput(sessionId?: string): CallToolResult | null {
-    if (!sessionId) return null;
-    const entries = container.resolve(PendingUserMessageService).consumeAllEntries(sessionId);
-    if (!entries.length) return null;
-    const humanMessage = entries
-      .filter(entry => !isInternalQueuedMessageSource(entry.source))
-      .map(entry => entry.message)
-      .join('\n\n');
-    const agentMessages = entries
-      .filter(entry => isInternalQueuedMessageSource(entry.source))
-      .map(entry => entry.message);
-    const message = entries
-      .map(
-        entry =>
-          `${isInternalQueuedMessageSource(entry.source) ? '[AGENT COORDINATION]' : '[USER MESSAGE]'} ${entry.message}`
-      )
-      .join('\n\n');
-    if (humanMessage) {
-      clearFinalizedFlag(sessionId);
-      clearClarificationFlag(sessionId);
-    }
-    return {
-      content: [
-        {
-          type: 'text',
-          text: 'Handoff interrupted\nNew messages arrived before finalization.',
-        },
-      ],
-      isError: true,
-      _meta: {
-        x_aglit_ai_hint: `[INSTRUCTIONS] Follow-ups arrived before the handoff. Handle every queued message below in arrival order; distinguish agent feedback from human direction. Continue in this same session.\n\n${message}`,
-        ...(humanMessage
-          ? { x_aglit_user_msg: humanMessage, x_aglit_tool_skipped_for_user_message: true }
-          : {}),
-        ...(agentMessages.length ? { x_aglit_agent_messages: agentMessages } : {}),
-      },
-    };
-  }
-
-  private async handleRequestClarification(
-    args: Record<string, any>,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    const queuedFollowUp = this.consumePendingHandoffInput(context?.sessionId);
-    if (queuedFollowUp) return queuedFollowUp;
-    const detectCutoff = args.detect_cutoff !== false;
-    const sessionId =
-      (typeof args.sessionId === 'string' && args.sessionId.trim()) ||
-      (context?.sessionId ?? '').trim();
-    const resolvedAgentId =
-      typeof context?.agentId === 'string' && context.agentId.trim().length > 0
-        ? context.agentId.trim()
-        : 'root-agent';
-    const allowedInputTypes = new Set([
-      'unavailable_credential',
-      'mfa',
-      'captcha',
-      'external_approval',
-      'physical_action',
-    ]);
-    const inputType = typeof args.inputType === 'string' ? args.inputType.trim() : '';
-
-    if (!allowedInputTypes.has(inputType)) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'request_clarification requires inputType to identify a genuinely unavailable credential, MFA, CAPTCHA, external approval, or physical action. Repair and retry recoverable auth, browser, terminal, local-dev, proof, transport, and deployment failures automatically.',
-          },
-        ],
-        isError: true,
-      };
-    }
-
-    if (!sessionId) {
-      return {
-        content: [{ type: 'text', text: 'request_clarification requires an active sessionId' }],
-        isError: true,
-      };
-    }
-
-    const details =
-      typeof args.details === 'string' && args.details.trim().length > 0 ? args.details.trim() : '';
-    const summaryCandidate =
-      typeof args.summary === 'string' && args.summary.trim().length > 0
-        ? args.summary.trim()
-        : details;
-    const summary = summaryCandidate.length > 0 ? summaryCandidate : null;
-    const questions = Array.isArray(args.questions)
-      ? args.questions
-          .filter((question): question is string => typeof question === 'string')
-          .map(question => question.trim())
-          .filter(question => question.length > 0)
-      : [];
-
-    if (!summary) {
-      return {
-        content: [{ type: 'text', text: 'request_clarification requires a summary description' }],
-        isError: true,
-      };
-    }
-
-    const pendingApprovals = this.toolApprovalService
-      .listPendingApprovalsForSession(sessionId)
-      .filter(entry => entry.pausedType !== 'manual');
-    if (pendingApprovals.length > 0) {
-      const pendingApproval = pendingApprovals[pendingApprovals.length - 1];
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `PENDING_APPROVAL: approval ${pendingApproval.id} is already awaiting a decision. Do not request clarification or run additional tools until it is resolved.`,
-          },
-        ],
-        isError: false,
-        _meta: {
-          approvalRequired: true,
-          approvalStatus: 'pending',
-          pendingApprovalId: pendingApproval.id,
-          pendingApprovalCount: pendingApprovals.length,
-          clarificationSuppressed: true,
-          result: {
-            status: 'pending_approval',
-            pendingApprovalId: pendingApproval.id,
-            pendingApprovalCount: pendingApprovals.length,
-          },
-        },
-      };
-    }
-
-    if (context?.agentId && context?.sessionId) {
-      try {
-        const todoSummary = await this.sessionTodoService.getSummary(
-          context.agentId,
-          context.sessionId
-        );
-        if (todoSummary.unresolvedItems.length === 0) {
-          return {
-            content: [
-              {
-                type: 'text',
-                text: 'request_clarification is only allowed when there are unresolved todos. Use respond_to_user instead.',
-              },
-            ],
-            isError: true,
-          };
-        }
-      } catch (error) {
-        console.warn('âš ï¸ [SystemTools] Failed to validate clarification against todos:', error);
-      }
-    }
-
-    const cutoffSignal = detectCutoff
-      ? this.detectRecentSpeechCutoff()
-      : { suspected: false, entries: [] };
-
-    if (!context?.agentId || !context.sessionId) {
-      return this.createErrorResult('request_clarification requires agent and session context.');
-    }
-    const explicitProof =
-      args.proof && typeof args.proof === 'object' && !Array.isArray(args.proof)
-        ? (args.proof as Record<string, unknown>)
-        : null;
-    const proofAssetUri =
-      (typeof explicitProof?.assetUri === 'string' ? explicitProof.assetUri.trim() : '') ||
-      (typeof explicitProof?.imageAssetUri === 'string' ? explicitProof.imageAssetUri.trim() : '');
-    const proofBoundingBox = normalizeProofBoundingBox(explicitProof?.boundingBox);
-    if (
-      (args.proof !== undefined && !proofAssetUri) ||
-      (explicitProof?.boundingBox !== undefined && !proofBoundingBox)
-    ) {
-      return this.createErrorResult(
-        'Clarification proof requires a scoped asset and a valid optional crop.'
-      );
-    }
-    const { sessionPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
-    const resolvedProofResult = proofAssetUri
-      ? await resolveProofMedia({
-          agentId: context.agentId,
-          sessionId: context.sessionId,
-          agentSessionPath: sessionPath,
-          assetUri: proofAssetUri,
-          mimeType:
-            typeof explicitProof?.mimeType === 'string' ? explicitProof.mimeType : undefined,
-          thumbnailAssetUri:
-            typeof explicitProof?.thumbnailAssetUri === 'string'
-              ? explicitProof.thumbnailAssetUri
-              : undefined,
-          boundingBox: proofBoundingBox,
-        })
-      : {};
-    const resolvedProof = resolvedProofResult.proof;
-    if (proofAssetUri && !resolvedProof) {
-      return this.createErrorResult(
-        'The clarification proof could not be validated. Use an existing asset and thumbnail from this agent session.'
-      );
-    }
-    const proof = resolvedProof
-      ? {
-          assetUri: resolvedProof.assetUri,
-          mimeType: resolvedProof.mimeType,
-          thumbnailAssetUri: resolvedProof.thumbnailAssetUri,
-          imageAssetUri: resolvedProof.thumbnailAssetUri,
-          caption:
-            typeof explicitProof?.caption === 'string' ? explicitProof.caption.trim() : undefined,
-          boundingBox: proofBoundingBox,
-        }
-      : undefined;
-    const clarificationDisplayMessage = this.buildClarificationDisplayMessage(
-      summary,
-      details,
-      questions
-    );
-    const messageMetadata = {
-      messageType: 'message',
-      source: 'request_clarification',
-      fromRequestClarificationTool: true,
-      ...(proof ? { proof } : {}),
-    };
-    const clarificationMessage = {
-      role: 'assistant',
-      content: clarificationDisplayMessage,
-      timestamp: new Date().toISOString(),
-      metadata: messageMetadata,
-    };
-    let shouldEmitClarification = false;
-    try {
-      const recentEntries = hasSessionTimelineEntries(sessionPath)
-        ? readRecentSessionTimelineEntries(sessionPath, { limit: 5 })
-        : [];
-      const alreadyLogged = recentEntries.some(
-        entry =>
-          entry.role === 'assistant' &&
-          entry.content?.trim() === clarificationDisplayMessage &&
-          entry.metadata?.fromRequestClarificationTool === true &&
-          JSON.stringify(entry.metadata?.proof) === JSON.stringify(proof)
-      );
-      if (!alreadyLogged) {
-        appendSessionTimelineEntry(sessionPath, clarificationMessage);
-        shouldEmitClarification = true;
-      }
-    } catch (error) {
-      console.warn('[SystemTools] Failed to persist clarification prompt:', error);
-      return this.createErrorResult(
-        'The clarification could not be persisted. The session remains open for recovery.'
-      );
-    }
-
-    try {
-      if (context?.sessionId) {
-        const sessionPath = path.join(
-          PathManager.getUserDataPath(),
-          'agents',
-          resolvedAgentId,
-          'sessions',
-          context.sessionId
-        );
-        await updateSessionPrewarmState(sessionPath, {
-          awaitingUserMessage: true,
-          // Clarification pauses should keep the conversation visible so users can
-          // immediately see what input is needed.
-          hiddenUntilUserMessage: false,
-        });
-      }
-    } catch (error) {
-      console.warn('âš ï¸ [SystemTools] Failed to mark session awaiting user message:', error);
-    }
-
-    setSessionHiddenUntilUserMessage(sessionId, false);
-    // Register the durable interaction before publishing the prompt through any channel. A fast
-    // user reply must always have an authoritative waiter to resolve.
-    await this.registerWaitingUserReply(
-      'request_clarification',
-      args,
-      context,
-      clarificationDisplayMessage || summary
-    );
-    // Reverse liaison admission reads get_run. Persist the input-needed lifecycle before
-    // any notification can reach the manager; otherwise the first report sees stale state.
-    let linkedTask;
-    try {
-      linkedTask = await this.taskService.applyChatSessionTaskLifecycleEvent(
-        sessionId,
-        'request_clarification',
-        clarificationDisplayMessage || summary
-      );
-    } catch (error) {
-      console.warn('[SystemTools] Failed to pause linked task for clarification:', error);
-      return this.createErrorResult(
-        'The input interaction was retained, but the linked task state could not be persisted. Recover and retry before delivering notifications.'
-      );
-    }
-    if (shouldEmitClarification) {
-      emitEventToSession(sessionId, { type: 'message_added', message: clarificationMessage });
-    }
-    const clarificationAgent = await this.agentService.getAgent(resolvedAgentId).catch(() => null);
-    const attentionDelivery = await this.agentService.sendTaskClarificationRequiredPushNotification(
-      resolvedAgentId,
-      clarificationAgent?.name || resolvedAgentId,
-      sessionId,
-      summary,
-      resolvedProof?.thumbnailAssetUri,
-      context?.id
-    );
-    // Only nondelegated requests use direct user relays. The original IC prompt and native
-    // interaction stay persisted regardless of whether manager delivery succeeds.
-    if (attentionDelivery !== 'manager' && attentionDelivery !== 'manager_failed') {
-      await this.postSlackRelayMessage(
-        sessionId,
-        this.buildSlackClarificationMessage(summary, details)
-      ).catch(error => {
-        console.warn('[SystemTools] Failed to relay clarification to Slack:', error);
-      });
-      await this.postEmailRelayMessage(
-        sessionId,
-        this.buildSlackClarificationMessage(summary, details),
-        {
-          agentId: resolvedAgentId,
-          auditLinkLabel: 'Assist',
-          attachments: resolvedProof
-            ? this.buildEmailRelayAttachmentsWithProof(
-                [
-                  {
-                    name: proof?.caption || 'Clarification proof',
-                    mimeType: resolvedProof.mimeType,
-                    renderAs: resolvedProof.kind,
-                    localPath: resolvedProof.assetPath,
-                    previewLocalPath: resolvedProof.thumbnailPath,
-                  },
-                ],
-                resolvedProof.thumbnailPath
-              )
-            : undefined,
-        }
-      ).catch(error => {
-        console.warn('[SystemTools] Failed to relay clarification to email:', error);
-      });
-      await this.maybeSpeakEmailRelayMessage(sessionId, summary, context).catch(error => {
-        console.warn('[SystemTools] Failed to speak clarification acknowledgement:', error);
-      });
-    }
-
-    const deliveryMessage =
-      attentionDelivery === 'manager_failed'
-        ? 'Input request persisted on the original IC session, but assigned-manager delivery failed. Recover and retry delivery; no direct user notification was sent. End this turn.'
-        : attentionDelivery === 'manager'
-          ? 'Input request delivered to the assigned manager. The original IC interaction remains open. End this turn.'
-          : 'Question delivered to the user. End this turn.';
-
-    return {
-      content: [{ type: 'text', text: deliveryMessage }],
-      isError: false,
-      _meta: {
-        action: 'request_clarification',
-        success: true,
-        message: deliveryMessage,
-        ...(attentionDelivery ? { attentionDelivery } : {}),
-        cutoffSuspected: cutoffSignal.suspected,
-        cutoffSnippets: cutoffSignal.entries,
-        ...(proof ? { proof } : {}),
-        ...(linkedTask ? { taskId: linkedTask.id } : {}),
-      },
-    };
   }
 
 

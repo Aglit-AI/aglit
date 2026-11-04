@@ -2,10 +2,15 @@
 #import <React/RCTEventEmitter.h>
 #import <React/RCTViewManager.h>
 @interface RCT_EXTERN_MODULE(MobileVitreModule, RCTEventEmitter)
+RCT_EXTERN_METHOD(navigateForTab:(NSString *)tabId address:(NSString *)address resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(navigationForTab:(NSString *)tabId operation:(NSString *)operation resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(exchangeForTab:(NSString *)tabId identifier:(NSString *)identifier message:(NSString *)message resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(exchangeForTabWithLease:(NSString *)tabId identifier:(NSString *)identifier message:(NSString *)message lease:(NSString *)lease resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(cancelForTab:(NSString *)tabId identifier:(NSString *)identifier)
 RCT_EXTERN_METHOD(approveForTab:(NSString *)tabId identifier:(nonnull NSNumber *)identifier allow:(BOOL)allow)
+RCT_EXTERN_METHOD(backForTabWithLease:(NSString *)tabId lease:(NSString *)lease resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(backForTab:(NSString *)tabId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(networkDiagnosticsForTab:(NSString *)tabId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(loopbackForTab:(NSString *)tabId address:(NSString *)address resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(previewForTab:(NSString *)tabId message:(NSString *)message resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(exchange:(NSString *)identifier message:(NSString *)message resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
@@ -20,5 +25,8 @@ RCT_EXPORT_VIEW_PROPERTY(tabId, NSString)
 @end
 
 @interface RCT_EXTERN_REMAP_MODULE(MobileVitreBrowserScope, MobileVitreBrowserScopeManager, RCTViewManager)
+RCT_EXPORT_VIEW_PROPERTY(profileId, NSString)
 RCT_EXPORT_VIEW_PROPERTY(linuxHandle, NSString)
+RCT_EXPORT_VIEW_PROPERTY(aglitCookies, NSString)
+RCT_EXPORT_VIEW_PROPERTY(aglitOrigin, NSString)
 @end

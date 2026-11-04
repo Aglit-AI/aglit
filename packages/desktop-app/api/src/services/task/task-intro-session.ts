@@ -2,7 +2,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { writeSessionConfigFile } from '../chat/session-config-utils';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { type InitSessionDeps, initializeAgentSession } from '../chat/session-init-service';
 import { getAgentSessionPath } from '../chat/session-path-resolver';
 

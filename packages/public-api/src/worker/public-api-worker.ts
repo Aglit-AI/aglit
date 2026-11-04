@@ -1,8 +1,11 @@
+import { getAppBaseUrl } from './remote-access/http-security';
+import { loadStaticChatTemplate } from './remote-access/static-shell';
+import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
 import type { MobileBillingEnv } from './mobile-subscription-service';
 import { handlePrivateSites, normalizeSitesLoginCookies } from './sites-integration';
 import { isSitesHostname } from './sites-catalog';
 import { teamManagementApp } from './team-management-worker';
-import { isTeamManagementRequest, isTeamManagementPage, authorizeTeamManagementActor } from './team-management-access';
+import { isTeamManagementRequest, authorizeTeamManagementActor } from './team-management-access';
 import { unpackPublicApiHttpConfig } from './public-api-http-config';
 import { requestKvMiddleware } from './request-kv';
 import { authorizePackageCdRunner, packageCdRunnerPrefix } from './pipeline-package-cd-auth';
@@ -88,9 +91,8 @@ import { handleDeviceHeartbeat } from './device-heartbeat-handler';
 import { createRemoteRequestMiddleware } from './remote-access/worker-app';
 import { hasAuthorizedRemoteContext } from './remote-access/authorized-context';
 import { authenticateVmRestartRequest } from './vm-restart-auth';
-import { authenticateMusicRequest, createMusicWorker, type MusicEnv } from './music-worker';
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv, PipelineEnv, MobileBillingEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBillingEnv {
   SITES_STATE?: DurableObjectNamespace;
   VM_RESTART_STATE?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
@@ -98,6 +100,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv, PipelineEnv, 
   USER_NOTIFICATION_EVENTS?: DurableObjectNamespace;
   TEAM_ACCESS_STATE?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
+  USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
   PUSH_DEVICES: KVNamespace;
@@ -132,7 +135,6 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv, PipelineEnv, 
   STRIPE_SECRET_KEY: string;
   STRIPE_PRO_PRICE_ID: string;
   STRIPE_BUSINESS_PRICE_ID: string;
-  STRIPE_ENTERPRISE_PRICE_ID: string;
   STRIPE_WEBHOOK_SECRET: string;
   DOMAIN_NAME: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
@@ -165,7 +167,6 @@ const pushNotificationManagementApp = createPushNotificationManagementWorker(
   createPushNotificationManagementWorkerDependencies()
 );
 const modelsApp = createModelsWorker(createAuthenticatedPublicApiWorkerDependencies());
-const musicApp = createMusicWorker();
 const openedChatApp = createOpenedChatWorker(requireAuth);
 const chatStarApp = createChatStarWorker({ requireAuth, authorizeScope: authorizeChatStarScope });
 const userManagementRootRoutes = userManagementApp.routes;
@@ -174,7 +175,7 @@ const userManagementApiRoutes = [...userManagementApp.routes, ...userManagementA
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://accounts.google.com https://apis.google.com https://appleid.cdn-apple.com https://static.cloudflareinsights.com https://www.googletagmanager.com; connect-src 'self' blob: https://console.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://appleid.apple.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: aglit-ai: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://www.google-analytics.com; media-src 'self' data: blob: https: aglit-ai:; frame-src 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; object-src 'none'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' blob: https://accounts.google.com https://apis.google.com https://appleid.cdn-apple.com https://static.cloudflareinsights.com https://www.googletagmanager.com; connect-src 'self' blob: https://console.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://appleid.apple.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: aglit-ai: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://www.google-analytics.com; media-src 'self' data: blob: https: aglit-ai:; frame-src 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; object-src 'none'; upgrade-insecure-requests",
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -242,6 +243,8 @@ const metadataFreeNotFoundResponse = (): Response =>
   Response.json({ error: 'Not Found' }, { status: 404 });
 
 const PARENT_PUBLIC_API_ROUTES = [
+  // Stripe authenticates this exact metadata-free callback with its raw-body HMAC.
+  buildRouteMatcher('POST', /^\/api\/subscriptions\/webhook$/),
   // Exact metadata-free static document only, never a native/remote capability.
   buildRouteMatcher('GET', /^\/setup\/local-employee$/),
   buildRouteMatcher('HEAD', /^\/setup\/local-employee$/),
@@ -278,6 +281,7 @@ const authenticateManagedDeviceApiRequest = async (
   const isDeviceConnectorRegistration =
     method === 'POST' && pathname === '/api/subdomains/register-device';
   const isDeviceHeartbeat = method === 'POST' && pathname === '/api/devices/heartbeat';
+  const isDeviceTransportHealth = method === 'GET' && pathname === '/api/subdomains/device-health';
   const isManagedEmployeeEmailAccess =
     method === 'POST' && pathname === '/api/companies/email-access';
   const isManagedModelRequest =
@@ -285,6 +289,7 @@ const authenticateManagedDeviceApiRequest = async (
   if (
     (!isDeviceConnectorRegistration &&
       !isDeviceHeartbeat &&
+      !isDeviceTransportHealth &&
       !isManagedNotificationDelivery &&
       !isManagedModelRequest &&
       !isManagedEmployeeEmailAccess) ||
@@ -380,10 +385,7 @@ const authenticateManagedDeviceApiRequest = async (
 const requireApiAuth = createDefaultDenyAuthMiddleware(
   PARENT_PUBLIC_API_ROUTES,
   async (c, next) => {
-    const music = await authenticateMusicRequest(c as Context);
-    if (music instanceof Response) return music;
-    if (music) { (c as Context).set('musicPrincipal', music); return next(); }
-    const recovery = await authenticateVmRestartRequest(c.req.raw);
+    const recovery = await authenticateVmRestartRequest(c.req.raw, c.env);
     if (recovery instanceof Response) return recovery;
     if (recovery) {
       if (!c.env.VM_RESTART_STATE) return c.json({ error: 'Recovery queue unavailable' }, 503);
@@ -448,6 +450,7 @@ const DEV_REMOTE_SURFACE_ROOT_ASSET_PATHS = new Set([
 ]);
 
 const isLocalViteAssetPath = (pathname: string): boolean =>
+  pathname.startsWith('/.cache/vite/') ||
   pathname.startsWith('/src/') ||
   pathname.startsWith('/shared/') ||
   pathname.startsWith('/@vite/') ||
@@ -492,7 +495,6 @@ const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
 const ALLOWED_ORIGINS = [
   // Production
   'https://console.aglit.ai',
-  'https://teams.aglit.ai',
   'https://app.aglit.ai',
   'https://aglit.ai',
   // Development
@@ -503,11 +505,11 @@ const ALLOWED_ORIGINS = [
   'http://localhost:49117',
 ];
 
-const isAllowedCorsOrigin = (origin: string | undefined): origin is string => {
+const isAllowedCorsOrigin = (origin: string | undefined, env: Env): origin is string => {
   if (!origin) {
     return false;
   }
-  if (ALLOWED_ORIGINS.includes(origin)) {
+  if ([`https://console.${env.DOMAIN_NAME || 'aglit.ai'}`, `https://${env.DOMAIN_NAME || 'aglit.ai'}`, `https://teams.${env.DOMAIN_NAME || 'aglit.ai'}`, ...ALLOWED_ORIGINS].includes(origin)) {
     return true;
   }
   try {
@@ -549,7 +551,7 @@ app.use('*',async(c,next)=>{
 // Custom CORS middleware
 app.use('*', async (c, next) => {
   const origin = c.req.header('Origin');
-  const isAllowed = isAllowedCorsOrigin(origin);
+  const isAllowed = isAllowedCorsOrigin(origin, c.env);
 
   // Handle preflight
   if (c.req.method === 'OPTIONS') {
@@ -612,17 +614,14 @@ app.use('*', async (c, next) => {
   }
   if (isTeamManagementRequest(url, c.req.path)) {
     c.header('Cache-Control', 'private, no-store');
-    if (c.req.path === '/team/login' && c.req.method === 'GET') return next();
-    if (url.hostname === 'teams.aglit.ai' && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
     ensureUserManagementAuthServices(c as never);
     const result = await requireAuth(c as never, async () => {
       const denial = authorizeTeamManagementActor(c as Context);
       if (denial) { c.res = denial; return; }
-      const known = isTeamManagementPage(url, c.req.path) || c.req.path === '/api/team/access';
+      const known = ['/api/team/access', '/api/team/setup', '/api/team/enrollment'].includes(c.req.path);
       if (!known) { c.res = c.json({ error: 'Not found' }, 404); return; }
       await next();
     });
-    if (result instanceof Response && result.status === 401 && isTeamManagementPage(url, c.req.path) && c.req.method === 'GET') return renderStandaloneSignIn(c,'Teams',url.pathname==='/access'?'/access':'/');
     return result;
   }
   if (isPipelineRequest(url,c.req.path)) {
@@ -730,7 +729,7 @@ app.route('/', teamManagementApp);
 app.route('/', pipelineApp);
 app.use('*', async (c,next) => {
   if (new URL(c.req.url).hostname === 'pipelines.aglit.ai' && /^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(c.req.path)) return next();
-  if (['pipelines.aglit.ai', 'teams.aglit.ai'].includes(new URL(c.req.url).hostname) && !isStandaloneEmailLoginRequest(new URL(c.req.url),c.req.method) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
+  if (new URL(c.req.url).hostname === 'pipelines.aglit.ai' && !isStandaloneEmailLoginRequest(new URL(c.req.url),c.req.method) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
   return next();
 });
 
@@ -779,9 +778,9 @@ const serveRemoteDeviceSurfaceAsset = (
 
 // Finish before mounted user/remote wildcard auth or runtime bootstrap. The
 // document contains static shared UI only; it never resolves a device or user.
-app.get('/setup/local-employee', c => {
-  c.header('Cache-Control','no-store');
-  return serveRemoteDeviceSurfaceAsset(c,'/');
+app.get('/setup/local-employee', async c => {
+  c.header('Cache-Control', 'no-store');
+  return c.html(await loadStaticChatTemplate(c.env));
 });
 app.on('HEAD','/setup/local-employee', c => {
   c.header('Cache-Control','no-store');
@@ -789,13 +788,24 @@ app.on('HEAD','/setup/local-employee', c => {
 });
 app.route('/', invitationPublicSurfaces);
 
+// Browser fallback is the same public, metadata-free icon as the declared PNG.
+app.on(['GET', 'HEAD'], ['/favicon.ico', '/apple-touch-icon.png', '/remote-access/favicon.ico'], c => c.redirect('/favicon.png', 302));
 app.get('/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 app.on('HEAD', '/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 // OAuth providers return the browser to this SPA route before an Aglit session
 // exists. Serve only document navigations here; every other /oauth request stays
 // behind the consolidated API authentication boundary.
-app.get('/oauth/callback', c => serveRemoteDeviceSurfaceAsset(c, '/'));
-app.on('HEAD', '/oauth/callback', c => serveRemoteDeviceSurfaceAsset(c, '/'));
+app.on(['GET', 'HEAD'], '/oauth/callback', async c => {
+  c.header('Cache-Control', 'no-store');
+  c.header('Referrer-Policy', 'no-referrer');
+  try {
+    const target = desktopOAuthCallbackTarget(c.req.url);
+    if (target) return c.redirect(target, 302);
+  } catch {
+    return c.text('Invalid desktop sign-in callback', 400);
+  }
+  return c.html(await loadStaticChatTemplate(c.env));
+});
 app.post('/api/demo-requests', handleDemoRequest);
 // Recovery is executed by the consolidated signed boundary; handlers fail closed
 // if that boundary ever stops recognizing the route.
@@ -807,13 +817,12 @@ app.post('/api/device-recovery/result', c => c.json({ error: 'Device signature r
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
 app.post('/api/devices/heartbeat', handleDeviceHeartbeat);
 app.route('/api/subdomains', publicSubdomainManagementApp);
-// Music has already passed consolidated auth. Keep its dedicated worker
-// principal out of the human-only service catch-all middleware.
-app.route('/api/users', musicApp);
 // Public installer handlers must finish before the mounted user worker's
 // wildcard authentication. The consolidated boundary still admits only the
 // exact GET download exceptions; private and malformed routes stay protected.
 app.route('/', createPublicCustomerDownloadWorker());
+// Subscription callbacks verify Stripe signatures before the human-only catch-all.
+app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
 app.route('/api/users', userManagementApp);
@@ -822,7 +831,6 @@ app.route('/api/users', pushNotificationManagementApp);
 app.route('/api/users', chatStarApp);
 app.route('/api/users', openedChatApp);
 app.route('/api/companies', companyManagementApp);
-app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/push', pushNotificationApp);
 app.route('/api/models', modelsApp);
 
@@ -848,7 +856,6 @@ validatePublicApiRouteSpecCoverage({
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[1],
       routes: [
         ...chatStarApp.routes,
-        ...musicApp.routes,
         ...openedChatApp.routes,
         ...userManagementApiRoutes,
         ...pushNotificationManagementApp.routes,
@@ -879,25 +886,7 @@ type DemoRequestRecord = {
   lastRequestedAt: string;
   requestCount: number;
   source: string;
-  requestType: 'whitelist' | 'hire_employee';
-  maxAnnualCommitUsd?: number;
-  computerCount?: number;
-  workflowDescription?: string;
-  workflowFrequency?: string;
-};
-
-const normalizeDemoRequestType = (value: unknown): DemoRequestRecord['requestType'] =>
-  value === 'hire_employee' ? 'hire_employee' : 'whitelist';
-
-const normalizeBoundedText = (value: unknown, maxLength: number): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const normalized = value.trim().replace(/\r\n/g, '\n');
-  if (!normalized) {
-    return null;
-  }
-  return normalized.slice(0, maxLength);
+  requestType: 'whitelist';
 };
 
 const escapeHtml = (value: string): string =>
@@ -956,7 +945,6 @@ const isDemoRequestNotificationEmailConfigured = (env: Env): boolean =>
 
 const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRecord) => {
   if (!isDemoRequestNotificationEmailConfigured(env)) {
-    if (record.requestType === 'hire_employee') throw new Error('Cloud employee request email unavailable');
     if (env.ENVIRONMENT !== 'test') {
       console.warn(
         '[PublicApi] Skipping demo request notification email: Gmail sending is not configured.'
@@ -965,8 +953,7 @@ const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRec
     return;
   }
 
-  const requestLabel =
-    record.requestType === 'hire_employee' ? 'Hire employee request' : 'Whitelist request';
+  const requestLabel = 'Whitelist request';
   const fields: Array<[string, string]> = [
     ['Type', requestLabel],
     ['Email', record.email],
@@ -974,19 +961,6 @@ const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRec
     ['Request count', String(record.requestCount)],
     ['Requested at', record.lastRequestedAt],
   ];
-  if (typeof record.maxAnnualCommitUsd === 'number') {
-    fields.push(['Annual budget', `$${record.maxAnnualCommitUsd.toLocaleString('en-US')}`]);
-  }
-  if (typeof record.computerCount === 'number') {
-    fields.push(['Computer count', String(record.computerCount)]);
-  }
-  if (record.workflowFrequency) {
-    fields.push(['Workflow frequency', record.workflowFrequency]);
-  }
-  if (record.workflowDescription) {
-    fields.push(['Workflows', record.workflowDescription]);
-  }
-
   const text = fields.map(([label, value]) => `${label}: ${value}`).join('\n');
   const htmlRows = fields
     .map(
@@ -1009,23 +983,15 @@ const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRec
 };
 
 async function handleDemoRequest(c: any) {
-  let payload: {
-    email?: string;
-    requestType?: unknown;
-    maxAnnualCommitUsd?: unknown;
-    computerCount?: unknown;
-    workflowDescription?: unknown;
-    workflowFrequency?: unknown;
-  } | null = null;
+  let payload: { email?: unknown; requestType?: unknown } | null = null;
   try {
-    payload = (await c.req.json()) as {
-      email?: string;
-      requestType?: unknown;
-      maxAnnualCommitUsd?: unknown;
-      computerCount?: unknown;
-      workflowDescription?: unknown;
-      workflowFrequency?: unknown;
-    };
+    const input = await c.req.json();
+    if (!input || typeof input !== 'object' || Array.isArray(input) ||
+        Object.keys(input).some(key => !['email', 'requestType'].includes(key)) ||
+        (input.requestType !== undefined && input.requestType !== 'whitelist')) {
+      return c.json({ error: 'Bad Request', message: 'A Console access request is required.' }, 400);
+    }
+    payload = input;
   } catch {
     return c.json(
       {
@@ -1036,7 +1002,7 @@ async function handleDemoRequest(c: any) {
     );
   }
 
-  const normalizedEmail = payload?.email?.trim().toLowerCase() ?? '';
+  const normalizedEmail = typeof payload?.email === 'string' ? payload.email.trim().toLowerCase() : '';
   if (!EMAIL_PATTERN.test(normalizedEmail)) {
     return c.json(
       {
@@ -1046,54 +1012,7 @@ async function handleDemoRequest(c: any) {
       400
     );
   }
-  const requestType = normalizeDemoRequestType(payload?.requestType);
-
-  const normalizePositiveInteger = (value: unknown): number | null => {
-    if (value === undefined || value === null || value === '') {
-      return null;
-    }
-    if (typeof value !== 'number' && typeof value !== 'string') {
-      return Number.NaN;
-    }
-    const parsed = typeof value === 'number' ? value : Number.parseInt(String(value).trim(), 10);
-    return Number.isInteger(parsed) && parsed > 0 ? parsed : Number.NaN;
-  };
-
-  const maxAnnualCommitUsd = normalizePositiveInteger(payload?.maxAnnualCommitUsd);
-  if (Number.isNaN(maxAnnualCommitUsd)) {
-    return c.json(
-      {
-        error: 'Bad Request',
-        message: 'maxAnnualCommitUsd must be a positive integer when provided.',
-      },
-      400
-    );
-  }
-
-  const computerCount = normalizePositiveInteger(payload?.computerCount);
-  if (Number.isNaN(computerCount)) {
-    return c.json(
-      {
-        error: 'Bad Request',
-        message: 'computerCount must be a positive integer when provided.',
-      },
-      400
-    );
-  }
-
-  const workflowDescription = normalizeBoundedText(payload?.workflowDescription, 4000);
-  const workflowFrequency = normalizeBoundedText(payload?.workflowFrequency, 1000);
-  if (requestType === 'hire_employee') {
-    if (!workflowDescription) {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message: 'workflowDescription is required for hire_employee requests.',
-        },
-        400
-      );
-    }
-  }
+  const requestType = 'whitelist' as const;
 
   const requestTimestamp = new Date().toISOString();
   const key = `demo-request:${requestType}:${normalizedEmail}`;
@@ -1117,10 +1036,6 @@ async function handleDemoRequest(c: any) {
         : 1,
     source,
     requestType,
-    ...(typeof maxAnnualCommitUsd === 'number' ? { maxAnnualCommitUsd } : {}),
-    ...(typeof computerCount === 'number' ? { computerCount } : {}),
-    ...(workflowDescription ? { workflowDescription } : {}),
-    ...(workflowFrequency ? { workflowFrequency } : {}),
   };
 
   await c.env.DEMO_REQUESTS.put(key, JSON.stringify(record));
@@ -1128,8 +1043,6 @@ async function handleDemoRequest(c: any) {
     await sendDemoRequestNotificationEmail(c.env, record);
   } catch (error) {
     console.error('[PublicApi] Failed to send demo request notification email:', error);
-    if (requestType === 'hire_employee') return c.json({ error: 'Service Unavailable',
-      message: 'Your cloud employee request could not be emailed. Please try again.' }, 503);
   }
 
   return c.json(
@@ -1172,7 +1085,7 @@ app.post('/auth/apple/callback', async c => {
           `aglit-ai://oauth/apple/callback?apple_error=${encodeURIComponent(error)}`
         );
       }
-      return c.redirect(`https://console.aglit.ai?apple_error=${encodeURIComponent(error)}`);
+      return c.redirect(`${getAppBaseUrl(c.env)}?apple_error=${encodeURIComponent(error)}`);
     }
 
     if (!idToken) {
@@ -1180,7 +1093,7 @@ app.post('/auth/apple/callback', async c => {
       if (state && state.includes('::desktop::')) {
         return c.redirect('aglit-ai://oauth/apple/callback?apple_error=missing_token');
       }
-      return c.redirect('https://console.aglit.ai?apple_error=missing_token');
+      return c.redirect(`${getAppBaseUrl(c.env)}?apple_error=missing_token`);
     }
 
     // Parse user data if provided (only on first sign-in)
@@ -1232,12 +1145,12 @@ app.post('/auth/apple/callback', async c => {
       originHostname = '';
     }
     const isLocalDev = isLocalDevHostname(callbackHostname) || isLocalDevHostname(originHostname);
-    const redirectBase = isLocalDev ? getLocalAppPublicOrigin() : 'https://console.aglit.ai';
+    const redirectBase = isLocalDev ? getLocalAppPublicOrigin() : getAppBaseUrl(c.env);
 
     return c.redirect(`${redirectBase}/?${redirectParams.toString()}`);
   } catch (error) {
     console.error('Apple Sign In callback error:', error);
-    return c.redirect('https://console.aglit.ai?apple_error=callback_failed');
+    return c.redirect(`${getAppBaseUrl(c.env)}?apple_error=callback_failed`);
   }
 });
 

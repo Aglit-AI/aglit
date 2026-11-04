@@ -14,9 +14,6 @@ function descriptor(pin){
  const original=files.read(pin.path);need(original&&original.sha256===pin.sha256);
  return {original,value:parseRelease(JSON.parse(original.bytes))};
 }
-function requireSigningCredentials(credentials,environment=process.env){
- for(const name of ['AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN_PASSWORD','AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD'])if(!(environment[name]||credentials[name])?.trim())throw Error('Mac App Store signing requires both signing and login keychain credentials in the original private release credential file; no build started');
-}
 
 // Use the compiler's existing task-local namespace; keep one release-scoped
 // controller output and bind its cleanup to the original source manifest.
@@ -29,7 +26,7 @@ function nativeBuild(work,pin){
  for(const key of ['AGLIT_MAC_STORE_DEVELOPMENT_GUEST_RESOURCES','AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE','AGLIT_CUSTOMER_SETUP_SOURCE','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_ENTRY_MANIFEST','AGLIT_CUSTOMER_CONTROLLER_BUILD','AGLIT_CUSTOMER_OUTPUT_DIR','AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY','AGLIT_MAC_STORE_RUNTIME_MANIFEST','CSC_LINK','CSC_KEY_PASSWORD','CSC_IDENTITY_AUTO_DISCOVERY','CSC_NAME','NODE_PATH','NODE_OPTIONS'])delete env[key];
  // Use the same code-owned v2 input names as native admission. The runtime
  // creates this release's entry before the controller compiler consumes it.
- for(const name of require('./cd-native-inputs-v2.schema.json').properties.inputs.required)need(typeof env[name]==='string'&&path.isAbsolute(env[name])&&path.resolve(env[name])===env[name]);
+ for(const name of require('./cd-native-inputs-mac-store.schema.json').properties.inputs.required)need(typeof env[name]==='string'&&path.isAbsolute(env[name])&&path.resolve(env[name])===env[name]);
  const runtime=path.join(work,'runtime'),controller=controllerOutput(version,value.buildNumber),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
  const log=fs.openSync(path.join(work,'native-build.log'),'wx',0o600);
  try{
@@ -42,6 +39,7 @@ function nativeBuild(work,pin){
  const own=createRequire(path.join(root,'packages/host-app/package.json'));
  // Only the public app/installer producer inherits this mask. Its private
  // work, input custody and log were created under the original operator mask.
+ env.CSC_KEYCHAIN=require('../../../scripts/deploy/mac-store-signing-keychain.cjs').prepare().keychainPath;
  const packageMask=process.umask(0o022);
  try{
  run('package',[own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app/electron-builder.mac-store.config.cjs'),'--mac','mas','--arm64']);
@@ -75,8 +73,7 @@ async function macAppStore({source,nativeAdmission},buildOnly){
  const work=path.join(parent,value.marketingVersion+'-'+value.buildNumber),recordFile=path.join(work,'build-complete.json');
  await nativeAdmission.verify();
  if(!fs.existsSync(work)){
-  requireSigningCredentials(require('../../../scripts/deploy/release-credentials.cjs').loadReleaseCredentials());
-  require('../../../scripts/deploy/macos-signing-keychain.cjs').prepareManagedMacSigningKeychain();
+  process.env.CSC_KEYCHAIN=require('../../../scripts/deploy/mac-store-signing-keychain.cjs').prepare().keychainPath;
   files.exclusiveDirectory(work);
   files.exclusive(path.join(work,'build-intent.json'),JSON.stringify({source,descriptorSha256:original.sha256,nativeBuildInputSha256:nativeAdmission.identity,createdAt:Date.now()})+'\n');
   const environment=require('./cd-native-inputs.cjs').buildEnvironment(process.env,nativeAdmission);
@@ -127,4 +124,4 @@ if(require.main===module){
  try{const args=process.argv.slice(2);need(args.length===4&&args[0]==='--native-build'&&/^[a-f0-9]{64}$/.test(args[3]));nativeBuild(args[1],{path:args[2],sha256:args[3]});}
  catch(error){console.error(error?.code==='AGLIT_MAC_STORE_NATIVE_BUILD'&&['runtime','controller','oauth','package'].includes(error.stage)?'Mac App Store native build failed ('+error.stage+'); retain the original private output.':'Mac App Store distribution build is unconfirmed; retain the original private output.');process.exitCode=1;}
 }
-module.exports={parseRelease,requireSigningCredentials,readProfile,unchangedProfile,nativeBuild,buildMacAppStore,publishMacAppStore};
+module.exports={parseRelease,readProfile,unchangedProfile,nativeBuild,buildMacAppStore,publishMacAppStore};

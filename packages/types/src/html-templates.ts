@@ -174,108 +174,45 @@ export function generateSuccessPage(options: SuccessPageOptions): string {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${title}</title>
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-    }
-
+    * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
-      font-family: 'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif;
-      background: linear-gradient(180deg, #0b172a 0%, #101f38 55%, #0a1629 100%);
+      font-family: 'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #fff;
+      color: #000;
       display: flex;
       align-items: center;
       justify-content: center;
       min-height: 100vh;
-      color: #fafafa;
-      margin: 0;
-      padding: 0;
+      min-height: 100svh;
+      padding: 24px;
+      color-scheme: light;
     }
-
     .container {
+      width: 100%;
+      max-width: 440px;
+      padding: 40px 28px;
       text-align: center;
-      background: rgba(37, 99, 235, 0.12);
-      backdrop-filter: blur(24px);
-      border-radius: 20px;
-      padding: 3rem 2rem;
-      box-shadow: 0 12px 48px -24px rgba(15, 23, 42, 0.85);
-      border: 1px solid rgba(56, 189, 248, 0.25);
-      max-width: 400px;
-      width: 90%;
+      background: #fff;
+      border: 1px solid #e5e5e5;
+      border-radius: 16px;
     }
-
     .success-icon {
-      width: 80px;
-      height: 80px;
-      margin: 0 auto 1.5rem;
-      background: linear-gradient(135deg, #2563eb 0%, #38bdf8 100%);
-      border-radius: 50%;
+      width: 56px;
+      height: 56px;
+      margin: 0 auto 24px;
       display: flex;
       align-items: center;
       justify-content: center;
-      animation: scaleIn 0.5s ease-out;
-      box-shadow: 0 8px 32px rgba(37, 99, 235, 0.4);
+      background: #000;
+      color: #fff;
+      border-radius: 50%;
     }
-
-    .icon-svg {
-      width: 40px;
-      height: 40px;
-      stroke: white;
-      stroke-width: 3;
-      fill: none;
-      animation: drawIcon 0.8s ease-in-out 0.3s both;
-    }
-
-    @keyframes scaleIn {
-      from { transform: scale(0); }
-      to { transform: scale(1); }
-    }
-
-    @keyframes drawIcon {
-      0% { stroke-dasharray: 0, 100; }
-      100% { stroke-dasharray: 100, 0; }
-    }
-
-    h1 {
-      font-size: 2rem;
-      font-weight: 700;
-      margin-bottom: 1rem;
-      opacity: 0;
-      animation: fadeInUp 0.6s ease-out 0.5s both;
-    }
-
-    .welcome-message {
-      font-size: 1.1rem;
-      margin-bottom: 1.5rem;
-      opacity: 0.9;
-      opacity: 0;
-      animation: fadeInUp 0.6s ease-out 0.7s both;
-    }
-
-    .close-message {
-      font-size: 0.95rem;
-      opacity: 0.8;
-      margin-bottom: 2rem;
-      opacity: 0;
-      animation: fadeInUp 0.6s ease-out 0.9s both;
-    }
-
-    @keyframes fadeInUp {
-      from {
-        opacity: 0;
-        transform: translateY(20px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
-
-    .countdown {
-      font-size: 0.85rem;
-      opacity: 0.6;
-      margin-top: 1rem;
-    }
+    .icon-svg { width: 28px; height: 28px; stroke: currentColor; stroke-width: 2; fill: none; }
+    h1 { font-size: 24px; line-height: 1.3; font-weight: 600; letter-spacing: -0.04em; margin-bottom: 16px; }
+    p { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+    .welcome-message { color: #000; }
+    .close-message { color: #000; margin-top: 12px; }
+    @media (max-width: 480px) { .container { padding: 32px 20px; } }
   </style>
 </head>
 <body>
@@ -400,7 +337,7 @@ export const SuccessTemplates = {
   oauth: (code: string, state: string): string =>
     generateSuccessPage({
       title: 'Authentication Successful',
-      heading: 'Authentication Successful!',
+      heading: 'Authentication successful',
       message: 'Welcome back! Please complete authentication in the desktop app.',
       closeMessage: 'You can close this window and return to the app.',
       icon: 'checkmark',
@@ -418,7 +355,7 @@ export const SuccessTemplates = {
   subscription: (plan: string): string =>
     generateSuccessPage({
       title: 'Subscription Successful',
-      heading: 'Subscription Activated!',
+      heading: 'Subscription activated',
       message: `Your ${plan} plan has been successfully activated. Welcome to premium!`,
       closeMessage: 'You can close this window and return to the app.',
       icon: 'star',
@@ -427,7 +364,7 @@ export const SuccessTemplates = {
   payment: (amount: string): string =>
     generateSuccessPage({
       title: 'Payment Successful',
-      heading: 'Payment Complete!',
+      heading: 'Payment complete',
       message: `Your payment of ${amount} has been processed successfully.`,
       closeMessage: 'You can close this window and return to the app.',
       icon: 'checkmark',

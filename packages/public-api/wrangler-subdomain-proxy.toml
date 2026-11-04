@@ -12,6 +12,7 @@ routes = [
 
 # Environment variables for subdomain proxy worker
 [vars]
+AGLIT_DEVICE_TRANSPORT = "private"
 ENVIRONMENT = "production"
 CLOUDFLARE_ACCOUNT_ID = "8ccd8a0c0c37fbe50594937c55680004"
 DOMAIN_NAME = "aglit.ai"
@@ -44,3 +45,110 @@ head_sampling_rate = 0.1
 # Never overwrite merged fixes from an outdated task checkout.
 [build]
 command = "node ../../scripts/deploy/verify-public-api-release-source.cjs"
+
+[vars.AGLIT_PRIVATE_DEVICE_PORTS]
+6455fae0-2616-4cd1-8be2-6b94792a3bb7 = 49128
+f7a52289-a221-4bb9-adaf-c4e79e73c0b0 = 49118
+e0677a88-c13e-4c39-bcd6-0f08628f67eb = 49118
+164113b09bc60bdf = 49118
+17c125cde5b5f413 = 49118
+1941d46707f6af42 = 49118
+3e0c83e6338dfd67 = 49118
+591197d57223499c = 49118
+6274c588cc041450 = 49118
+6ff440cb793a8849 = 49118
+7ff0961a4b103a28 = 49118
+94443920c0050e6e = 49118
+9ebc83c5d85d7b0e = 49118
+ac89116073c26299 = 49118
+b027fd2083b6feac = 49118
+b4894ad3-c534-4798-848a-1da9fa80d049 = 57328
+b7f37ff4110138b2 = 49438
+cea65653a6c673fa = 49218
+d288d44e-29a6-449f-8b55-bc2cdb9ca579 = 57318
+ecc0ab8810cb1ebf = 49118
+fc9035e43a728bf5 = 49118
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_164113B09BC60BDF"
+tunnel_id = "6d16e295-fb50-423f-95df-cd02344f7fbd"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_17C125CDE5B5F413"
+tunnel_id = "fb1867ca-0579-494f-8046-cd015b0df0ef"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_1941D46707F6AF42"
+tunnel_id = "97fd2ada-0061-4f19-81b7-d8d84da18723"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_3E0C83E6338DFD67"
+tunnel_id = "311093d8-057f-4016-acde-707d7d950757"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_591197D57223499C"
+tunnel_id = "8a7ae0e4-35d9-46b3-b04f-1d6099320bb3"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_6274C588CC041450"
+tunnel_id = "963d71fc-867d-431f-9b83-fb5bee7dee14"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_6FF440CB793A8849"
+tunnel_id = "ef0a4bed-3ff3-40b9-8ef6-b43746507fe6"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_7FF0961A4B103A28"
+tunnel_id = "ed04cc4f-8a84-4357-b217-d2389976d5e0"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_94443920C0050E6E"
+tunnel_id = "6d98c424-ffae-4821-b720-b759696b913b"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_9EBC83C5D85D7B0E"
+tunnel_id = "aa3bcc3d-608e-4017-b3d3-9cad1b1ff25b"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_AC89116073C26299"
+tunnel_id = "9e8aa4a4-e961-4810-b43a-cf51d39c9f33"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_B027FD2083B6FEAC"
+tunnel_id = "41b32c6b-edee-49a8-9c85-01067fcce139"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_B4894AD3_C534_4798_848A_1DA9FA80D049"
+tunnel_id = "d34362b6-4784-42b1-98a3-c48aae45a3fc"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_B7F37FF4110138B2"
+tunnel_id = "c2c9121f-4292-4449-a435-3fe3dd5e4858"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_CEA65653A6C673FA"
+tunnel_id = "1114ce23-b458-4ded-807f-2b96a12e4d7f"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_D288D44E_29A6_449F_8B55_BC2CDB9CA579"
+tunnel_id = "805916e7-c81e-41c8-a888-719f8f841fcd"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_ECC0AB8810CB1EBF"
+tunnel_id = "01011b46-2128-4c22-900f-adbff9ee7489"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_FC9035E43A728BF5"
+tunnel_id = "f56b05f5-5000-4741-9674-df01fd76a19d"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_E0677A88_C13E_4C39_BCD6_0F08628F67EB"
+tunnel_id = "9c1baeee-db65-4361-859c-a5d58caea861"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_F7A52289_A221_4BB9_ADAF_C4E79E73C0B0"
+tunnel_id = "908787fa-94ee-4150-a1c0-7ed6eef1b145"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_6455FAE0_2616_4CD1_8BE2_6B94792A3BB7"
+tunnel_id = "0de593c2-d649-44d9-8001-0280681b82c0"

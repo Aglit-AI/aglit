@@ -6,13 +6,17 @@ import OpenDirectory
 func enrolledSystemPromptPassword() throws -> String {
     let unavailable = NSError(domain: "AglitSystemPrompt", code: 1,
         userInfo: [NSLocalizedDescriptionKey: "Enrolled guest system credential unavailable"])
-    guard getuid() == 501 else { throw unavailable }
+    guard getuid() == 501, let guestHome = NSHomeDirectoryForUser("admin"),
+          URL(fileURLWithPath: guestHome).pathComponents == ["/", "Users", "admin"] else { throw unavailable }
     let script = #"""
-import json,os,plistlib,stat,subprocess,sys
+import json,os,plistlib,pwd,stat,subprocess,sys
 def require(value):
  if not value: raise RuntimeError('enrolled guest unavailable')
 require(os.getuid()==0 and os.environ.get('SUDO_UID')=='501')
 require(stat.S_ISFIFO(os.fstat(1).st_mode))
+account=pwd.getpwnam('admin')
+require(account.pw_uid==501 and account.pw_dir.split('/')==['','Users','admin'])
+guest_home=account.pw_dir
 def read(path,uid,limit,private=True):
  parts=path.strip('/').split('/'); fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY)
  try:
@@ -21,7 +25,7 @@ def read(path,uid,limit,private=True):
    current+='/'+part
    child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
    os.close(fd);fd=child;s=os.fstat(fd)
-   owner=501 if current=='/Users/admin' or current.startswith('/Users/admin/') else 0
+   owner=501 if current==guest_home or current.startswith(guest_home+'/') else 0
    require(s.st_uid==owner and s.st_mode&0o022==0)
   child=os.open(parts[-1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
   try:
@@ -34,7 +38,7 @@ def read(path,uid,limit,private=True):
   finally: os.close(child)
  finally: os.close(fd)
 require(subprocess.check_output(['/usr/sbin/sysctl','-n','hw.model'],timeout=3).decode().strip().startswith('VirtualMac'))
-owner=json.loads(read('/Users/admin/Library/Application Support/Aglit Customer Guest/profile/native-local-owner.json',501,4096))
+owner=json.loads(read(os.path.join(guest_home,'Library/Application Support/Aglit Customer Guest/profile/native-local-owner.json'),501,4096))
 receipt=json.loads(read('/private/var/db/aglit-customer-vendor/receipt.json',0,8192))
 require(owner.get('kind')=='customer-local-guest-owner-v1' and owner.get('guestUid')==501)
 require(receipt.get('kind')=='aglit-customer-vendor-bootstrap-receipt-v1' and receipt.get('state')=='enrolled' and receipt.get('guestUser')=='admin' and receipt.get('guestUid')==501)
@@ -59,7 +63,7 @@ finally:
     let child = Process(), output = Pipe()
     child.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
     child.arguments = ["-n", "/usr/bin/python3", "-I", "-B", "-c", script]
-    child.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/Users/admin"]
+    child.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": guestHome]
     child.standardInput = FileHandle.nullDevice
     child.standardOutput = output
     child.standardError = FileHandle.nullDevice

@@ -9,8 +9,8 @@ const REPO_ROOT = path.resolve(PACKAGE_DIR, '..', '..');
 const ROOT_NODE_MODULES = path.join(REPO_ROOT, 'node_modules');
 const DIST_ELECTRON_DIR = resolveElectronDistDir({ packageDir: PACKAGE_DIR });
 // Bump to invalidate cached dev runtime roots when the assembly logic changes.
-const RUNTIME_LAYOUT_VERSION = 8;
-const WORKSPACE_RUNTIME_PACKAGES = ['@aglit-ai/types'];
+const RUNTIME_LAYOUT_VERSION = 9;
+const WORKSPACE_RUNTIME_PACKAGES = ['@aglit-ai/types', '@aglit-ai/runtime-api'];
 
 function getDefaultBaseDirectory() {
   // Keep dev runtime emulation in a stable project-local cache path.

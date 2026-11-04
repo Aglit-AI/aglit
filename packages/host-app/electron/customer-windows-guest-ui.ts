@@ -220,6 +220,14 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
     // routes. Only generated schema SDK routes receive the guest-owner token.
     if(!url.pathname.startsWith('/remote-access/')&&managedViewerSdkSecured(method,url.pathname))
       headers['x-aglit-sdk-authorization']=lease.sdkToken.toString('utf8');
+    const approval = headers[ANYWHERE_ACCESS_APPROVAL_HEADER];
+    delete headers[ANYWHERE_ACCESS_APPROVAL_HEADER];
+    if (approval !== undefined) {
+      if (method !== 'PUT' || !/^\/(?:api\/)?system\/settings\/anywhere-access$/.test(url.pathname) ||
+        typeof headers['x-aglit-sdk-authorization'] !== 'string') throw Error('Local settings approval scope denied');
+      headers[ANYWHERE_ACCESS_APPROVAL_HEADER] = forwardAnywhereAccessApproval(capability.toString('hex'),
+        headers['x-aglit-sdk-authorization'] as string, approval);
+    }
     return headers;
   };
   server=createServer(async(req,res)=>{
@@ -259,3 +267,4 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
     await lease.assertLive();return {requestNativePipelineExchange,renew:renewOrDetach,url:`http://127.0.0.1:${address.port}`,token:capability.toString('hex'),detach,isLive:()=>!revoked&&!detachPromise&&Date.now()<expiresAt&&lease.isLive?.()===true,onInvalidated:listener=>{listeners.add(listener);return()=>{listeners.delete(listener);};}};
   }catch(error){await detach();throw error;}
 }
+import { ANYWHERE_ACCESS_APPROVAL_HEADER, forwardAnywhereAccessApproval } from '../../host-setup-shared/src/native/anywhere-access-approval';

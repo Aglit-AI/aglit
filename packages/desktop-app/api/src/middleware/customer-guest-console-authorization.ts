@@ -5,7 +5,7 @@ import { assertManagedCustomToolScope } from './managed-custom-tool-scope';
 import { bindCustomerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { readCustomerGuestAideEvidence, type CustomerGuestAideEvidence } from './customer-guest-aide-evidence';
 export { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
-import { PausedToolService } from '../services/agent/paused-tool-service';
+import { PausedToolService } from '../runtime/desktop-approvals';
 import { TaskService } from '../services/task/task-service';
 import { getTaskDefinitionAgentId } from '../services/task/task-definition-contract';
 import type { Request, Response } from 'express';
@@ -23,20 +23,19 @@ import { managedRuntimeRegistry } from '../services/core/managed-runtime-data';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { nativeDesktopSessionId } from '../services/core/desktop/remote-desktop-host-service';
-import type { TerminalService } from '../services/core/terminal/terminal-automation-service';
-import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, parseSessionAssetReference, type Task } from '@aglit-ai/types';
 
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.
 // Routing values only locate records after the private SDK and OS enrollment checks.
 const operations = new Set([
-  'getAgentModelCatalog', 'updateAgentModelSelection',
+  'answerCodexVoiceOffer', 'stopCodexVoiceCall',
+  'getAgentCodexMemories', 'updateAgentCodexMemory', 'getAgentModelCatalog', 'updateAgentModelSelection', 'updateAgentApprovalSettings', 'updateAgentName', 'updateAgentSystemPrompt', 'getAgentSkillOverview', 'updateAgentSkills', 'updateAgentSkill',
   'getAgentDevices','attachAgentDevice','listEmployeeStreamDevices',
   'getUserSettings','updateUserSettings','getSystemSettings','updateAnywhereAccess',
   'approveToolPublic','rejectToolPublic','getSessionQueue','executeAgentTool','startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera','listChats','activeChatsStream','providerStreamPublic','getSessionLiveStreams','listAgents','getAgent','initSession','getAgentChatConfig','getChat','stopChat',
   'updateAgentMode','updateVoiceMode','getPendingMessage','queuePendingMessage',
   'sessionEventsStream',
-  'getSessionProactiveExamplePhrases',
   'startDesktopLiveStream','stopDesktopLiveStream','createRemoteDesktopWebRtcSession','connectRemoteDesktopWebRtcHost',
   'getRegisteredDeviceWebRtcVideo','getRegisteredDeviceWebRtcFrame',
   'submitRemoteDesktopWebRtcInput','getRemoteDesktopWebRtcClipboard','setRemoteDesktopWebRtcOffer',
@@ -145,8 +144,10 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   if (local && req.body?.deviceId === `agent:${receipt.agentId}`) req.body.deviceId = deviceId;
   if(operationId==='updateAnywhereAccess') {
     if(Object.keys(params).length || Object.keys(req.query).length ||
-       !req.body || Array.isArray(req.body) || Object.keys(req.body).join(',')!=='enableAnywhereAccess' ||
-       typeof req.body.enableAnywhereAccess!=='boolean') throw Error('Closed native settings input required');
+       !req.body || Array.isArray(req.body) ||
+       Object.keys(req.body).some(key=>!['enableAnywhereAccess','requireTwoFactor'].includes(key)) ||
+       typeof req.body.enableAnywhereAccess!=='boolean' ||
+       req.body.requireTwoFactor!==undefined&&typeof req.body.requireTwoFactor!=='boolean') throw Error('Closed native settings input required');
   }
   if(operationId==='getUserSettings'||operationId==='getSystemSettings'||operationId==='updateUserSettings'){
     if(Object.keys(params).length||Object.keys(req.query).length)throw Error('Closed native settings scope required');
@@ -320,10 +321,9 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       // Keep the provider's native PTY owner/chat refresh mandatory. External
       // GUI terminal selectors do not carry that registry ownership receipt.
       const persist=payload._meta?.persistExecution;
-      const terminalService=container.resolve<TerminalService>('TerminalService');
       if(persist!==undefined&&persist!==true ||
          [args.windowId,payload._meta?.terminalSessionId].some(value=>
-           typeof value==='string'&&terminalService.isOsaTerminal(value.trim())))
+           typeof value==='string'&&/^(osa-terminal-|external-)/.test(value.trim())))
         throw Error('Native guest terminal policy required');
     }
     const ownerTodoCancellation=!managed&&payload.params.name==='p1_todo'&&

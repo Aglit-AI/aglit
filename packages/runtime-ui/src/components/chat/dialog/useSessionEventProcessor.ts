@@ -1,0 +1,527 @@
+import { enrichTaskAssignmentSnapshot } from '../../../utils/taskAssignmentSignature';
+import { useEffect, type Dispatch, type SetStateAction } from 'react';
+
+import type {
+  SessionConversation,
+  SessionPausedAction,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
+import { isNativeApprovalPausedAction } from '@aglit-ai/types';
+import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
+import {
+  areConversationsEquivalent,
+  useSessionConversationStore,
+} from '../../../stores/sessionConversationStore';
+import type { SessionEvent } from './chatDialogStateHistory';
+import { taskAssignmentAttention } from './taskAssignmentAttention';
+import {
+  areProviderSettingsEqual,
+  buildMessageSignature,
+  buildPausedActionFromPendingExecution,
+  conversationToEvents,
+  ensureDate,
+  getUnprocessedSessionEventStartIndex,
+  isExecuteToolsPendingExecution,
+  isPendingApprovalExecution,
+  isResolvedApprovalExecution,
+  resolveExecuteToolsParentExecutionId,
+} from './chatDialogStateHelpers';
+
+type SessionContextEntry = {
+  sessionId: string;
+  agentId: string;
+  agentName?: string;
+  sessionPath?: string;
+  startTime: Date;
+  sessionContext?: SessionConversation['sessionContext'];
+  title?: string;
+};
+
+export type UseSessionEventProcessorParams = {
+  sessionId: string | null;
+  deviceId?: string | null;
+  currentSession: SessionConversation | null;
+  storeSessionKey: string | null;
+  agentId: string | null | undefined;
+  resolvedAgent: { id: string } | null;
+  storeSessionEnded: boolean;
+  storeSessionStopped: boolean;
+  pendingToolApproval: SessionPausedAction | null;
+  sessionIdRef: { current: string | null };
+  initialSession: SessionConversation | null;
+  processedEventCursorsRef: { current: Record<string, number> };
+  liveProcessedEventBufferRef: { current: Record<string, Set<string>> };
+  lastLiveEventSignatureRef: { current: Record<string, { signature: string; timestamp: number }> };
+  serializeEvent: (event: { type: string }) => string | null;
+  processStreamEventRef: {
+    current: (
+      event: { type: string },
+      options: { sessionId: string; markAsActive?: boolean }
+    ) => void;
+  };
+  storeActiveSession:
+    | {
+        pausedAction?: SessionPausedAction | null;
+        hasPendingApproval?: boolean;
+        status?: string;
+      }
+    | null
+    | undefined;
+  wasResolvedApproval: (approvalId: string) => boolean;
+  resolvedApprovalVersion: number;
+  setPendingToolApproval: Dispatch<SetStateAction<SessionPausedAction | null>>;
+  isOpen: boolean;
+  hydrateSession: (sessionId: string, options?: { force?: boolean }) => Promise<void>;
+  pendingApprovalHydrationAttemptAtRef: { current: Record<string, number> };
+  clearPausedAction: (sessionId: string) => void;
+  sessionContextRef: { current: Record<string, SessionContextEntry> };
+  sessionEventsRef: { current: Record<string, object[]> };
+  setCurrentSession: Dispatch<SetStateAction<SessionConversation | null>>;
+};
+
+export const useSessionEventProcessor = (params: UseSessionEventProcessorParams) => {
+  const {
+    sessionId,
+    deviceId,
+    currentSession,
+    storeSessionKey,
+    agentId,
+    resolvedAgent,
+    pendingToolApproval,
+    sessionIdRef,
+    initialSession,
+    processedEventCursorsRef,
+    liveProcessedEventBufferRef,
+    lastLiveEventSignatureRef,
+    serializeEvent,
+    processStreamEventRef,
+    storeActiveSession,
+    wasResolvedApproval,
+    resolvedApprovalVersion,
+    setPendingToolApproval,
+    isOpen,
+    hydrateSession,
+    pendingApprovalHydrationAttemptAtRef,
+    clearPausedAction,
+    sessionContextRef,
+    sessionEventsRef,
+    setCurrentSession,
+  } = params;
+
+  useEffect(() => {
+    if (!sessionId) {
+      return;
+    }
+    if (!isOpen) {
+      delete processedEventCursorsRef.current[sessionId];
+      delete liveProcessedEventBufferRef.current[sessionId];
+      delete lastLiveEventSignatureRef.current[sessionId];
+    }
+  }, [isOpen, sessionId]);
+
+  useEffect(() => {
+    const targetSessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
+    const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+    if (!targetSessionId || !targetAgentId) {
+      return;
+    }
+
+    let unsubscribed = false;
+    const release =
+      deviceId
+        ? sessionEventsManager.retainSession(targetSessionId, targetAgentId, {
+            deviceId,
+          })
+        : undefined;
+
+    const ensureSubscription = () => {
+      if (unsubscribed) {
+        return;
+      }
+
+      if (!sessionEventsManager.isSubscribed(targetSessionId)) {
+        sessionEventsManager
+          .subscribeToSession(
+            targetSessionId,
+            targetAgentId,
+            deviceId ? { deviceId, } : undefined
+          )
+          .catch(error => {
+            console.warn('[ChatDialogController] Failed to subscribe to session events', {
+              targetSessionId,
+              targetAgentId,
+              error,
+            });
+          });
+      }
+    };
+
+    ensureSubscription();
+
+    const interval = window.setInterval(() => {
+      ensureSubscription();
+    }, 30_000);
+
+    return () => {
+      unsubscribed = true;
+      release?.();
+      window.clearInterval(interval);
+    };
+  }, [
+    sessionId,
+    deviceId,
+    currentSession?.id,
+    currentSession?.agentId,
+    agentId,
+    resolvedAgent?.id,
+    storeSessionKey,
+  ]);
+
+  useEffect(() => {
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+    if (!targetSessionId) {
+      return;
+    }
+
+    const processPendingEvents = () => {
+      const events = sessionEventsManager.getSessionEvents(targetSessionId) as Array<{
+        type: string;
+      }>;
+      if (!events || events.length === 0) {
+        return;
+      }
+
+      const currentCursor = sessionEventsManager.getEventCursor(targetSessionId);
+      let processedCursor = processedEventCursorsRef.current[targetSessionId] ?? 0;
+      if (processedCursor > currentCursor) {
+        processedCursor = 0;
+      }
+
+      const startIndex = getUnprocessedSessionEventStartIndex(
+        events.length,
+        currentCursor,
+        processedCursor
+      );
+
+      for (let index = startIndex; index < events.length; index += 1) {
+        const event = events[index];
+        const signature = serializeEvent(event);
+        if (signature) {
+          const buffer = liveProcessedEventBufferRef.current[targetSessionId];
+          if (buffer && buffer.has(signature)) {
+            continue;
+          }
+        }
+
+        try {
+          processStreamEventRef.current(event, { sessionId: targetSessionId });
+        } catch (error) {
+          console.warn(`⚠️ [Dialog] Failed to process event:`, error);
+        }
+      }
+
+      processedEventCursorsRef.current[targetSessionId] = currentCursor;
+    };
+
+    processPendingEvents();
+
+    const unsubscribe = sessionEventsManager.subscribe(eventSessionId => {
+      if (eventSessionId !== targetSessionId) {
+        return;
+      }
+      processPendingEvents();
+    });
+
+    return () => {
+      unsubscribe();
+      delete liveProcessedEventBufferRef.current[targetSessionId];
+      delete lastLiveEventSignatureRef.current[targetSessionId];
+    };
+  }, [sessionId, initialSession?.id, storeSessionKey]);
+
+  useEffect(() => {
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+    if (!targetSessionId) {
+      return;
+    }
+
+    if (pendingToolApproval?.status === 'pending' && wasResolvedApproval(pendingToolApproval.id)) {
+      setPendingToolApproval(null);
+    }
+
+    const approvalExecutionCandidates = [
+      ...(initialSession?.toolExecutions ?? []),
+      ...(currentSession?.toolExecutions ?? []),
+    ];
+    if (pendingToolApproval && approvalExecutionCandidates.some(
+      execution => execution.id === pendingToolApproval.id && isResolvedApprovalExecution(execution)
+    )) {
+      setPendingToolApproval(previous => previous?.id === pendingToolApproval.id ? null : previous);
+    }
+    const storePausedAction = storeActiveSession?.pausedAction ?? null;
+    const storePausedActionWasResolved = Boolean(
+      storePausedAction &&
+      approvalExecutionCandidates.some(
+        execution => execution.id === storePausedAction.id && isResolvedApprovalExecution(execution)
+      )
+    );
+    if (storePausedAction && storePausedActionWasResolved) {
+      clearPausedAction(targetSessionId);
+      setPendingToolApproval(prev => (prev?.id === storePausedAction.id ? null : prev));
+    }
+    if (
+      isNativeApprovalPausedAction(storePausedAction) &&
+      !storePausedActionWasResolved &&
+      storePausedAction.status === 'pending' &&
+      !wasResolvedApproval(storePausedAction.id)
+    ) {
+      const normalizedStorePausedAction: SessionPausedAction = {
+        ...storePausedAction,
+        createdAt: ensureDate(storePausedAction.createdAt ?? Date.now()),
+        ...(storePausedAction.updatedAt
+          ? { updatedAt: ensureDate(storePausedAction.updatedAt) }
+          : {}),
+      };
+      if (
+        pendingToolApproval?.id !== normalizedStorePausedAction.id ||
+        pendingToolApproval?.status !== normalizedStorePausedAction.status
+      ) {
+        setPendingToolApproval(normalizedStorePausedAction);
+      }
+      return;
+    }
+    if (storePausedAction?.type === 'manual') {
+      setPendingToolApproval(previous =>
+        previous?.sessionId === targetSessionId ? null : previous
+      );
+    }
+
+    const pendingExecutionCandidates = (() => {
+      const candidates = approvalExecutionCandidates;
+      if (candidates.length <= 1) {
+        return candidates;
+      }
+      const dedupedById = new Map<string, ToolExecutionRecord>();
+      const withoutId: ToolExecutionRecord[] = [];
+      for (const execution of candidates) {
+        if (typeof execution.id === 'string' && execution.id.trim().length > 0) {
+          // Current live records follow the opening snapshot and win for the same ID.
+          dedupedById.set(execution.id, execution);
+        } else {
+          withoutId.push(execution);
+        }
+      }
+      return [...dedupedById.values(), ...withoutId];
+    })();
+    const pendingExecutions = pendingExecutionCandidates.filter(execution => {
+      if (!isPendingApprovalExecution(execution)) {
+        return false;
+      }
+      if (typeof execution.id === 'string' && execution.id.trim().length > 0) {
+        if (wasResolvedApproval(execution.id.trim())) {
+          return false;
+        }
+      }
+      const parentExecutionId = resolveExecuteToolsParentExecutionId(
+        execution.metadata && typeof execution.metadata === 'object'
+          ? (execution.metadata as Record<
+              string,
+              object | string | number | boolean | null | Date | undefined
+            >)
+          : null
+      );
+      if (parentExecutionId && wasResolvedApproval(parentExecutionId)) {
+        return false;
+      }
+      return true;
+    });
+    const hasPendingApprovalHint = Boolean(
+      storeActiveSession?.hasPendingApproval ||
+      currentSession?.sessionContext?.hasPendingApproval ||
+      initialSession?.sessionContext?.hasPendingApproval
+    );
+
+    if (pendingExecutions.length > 0) {
+      const latestPendingExecution =
+        [...pendingExecutions].reverse().find(isExecuteToolsPendingExecution) ??
+        pendingExecutions[pendingExecutions.length - 1];
+      const fallbackApproval = buildPausedActionFromPendingExecution({
+        execution: latestPendingExecution,
+        agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? 'root-agent',
+        sessionId: currentSession?.id ?? sessionId ?? targetSessionId,
+      });
+      if (
+        fallbackApproval &&
+        !wasResolvedApproval(fallbackApproval.id) &&
+        (pendingToolApproval?.id !== fallbackApproval.id ||
+          pendingToolApproval?.status !== fallbackApproval.status)
+      ) {
+        setPendingToolApproval(fallbackApproval);
+        return;
+      }
+    }
+
+    if (!hasPendingApprovalHint) {
+      delete pendingApprovalHydrationAttemptAtRef.current[targetSessionId];
+      return;
+    }
+
+    if (!isOpen) {
+      return;
+    }
+    const now = Date.now();
+    const lastAttemptAt = pendingApprovalHydrationAttemptAtRef.current[targetSessionId] ?? 0;
+    if (now - lastAttemptAt < 4000) {
+      return;
+    }
+    pendingApprovalHydrationAttemptAtRef.current[targetSessionId] = now;
+    void hydrateSession(targetSessionId, { force: true });
+  }, [
+    pendingToolApproval,
+    storeActiveSession?.pausedAction,
+    storeActiveSession?.hasPendingApproval,
+    currentSession?.toolExecutions,
+    currentSession?.sessionContext?.hasPendingApproval,
+    currentSession?.id,
+    currentSession?.agentId,
+    agentId,
+    sessionId,
+    initialSession?.id,
+    initialSession?.toolExecutions,
+    initialSession?.sessionContext?.hasPendingApproval,
+    storeSessionKey,
+    pendingToolApproval?.id,
+    pendingToolApproval?.status,
+    resolvedApprovalVersion,
+    wasResolvedApproval,
+    hydrateSession,
+    isOpen,
+  ]);
+
+  useEffect(() => {
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+    const pausedApprovalId = storeActiveSession?.pausedAction?.id ?? null;
+    if (!targetSessionId || !pausedApprovalId) {
+      return;
+    }
+    if (!wasResolvedApproval(pausedApprovalId)) {
+      return;
+    }
+    clearPausedAction(targetSessionId);
+    setPendingToolApproval(prev => (prev?.id === pausedApprovalId ? null : prev));
+  }, [
+    clearPausedAction,
+    initialSession?.id,
+    pendingToolApproval?.id,
+    resolvedApprovalVersion,
+    sessionId,
+    storeActiveSession?.pausedAction?.id,
+    storeSessionKey,
+    wasResolvedApproval,
+  ]);
+
+  const sharedConversationSessionId =
+    sessionId ?? initialSession?.id ?? storeSessionKey ?? currentSession?.id ?? null;
+  const sharedConversation = useSessionConversationStore(state =>
+    sharedConversationSessionId ? (state.conversations[sharedConversationSessionId] ?? null) : null
+  );
+
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    for (const tool of sharedConversation?.toolExecutions ?? []) {
+      const notification = taskAssignmentAttention(tool);
+      if (notification)
+        window.dispatchEvent(new CustomEvent('aglit:task-notification', { detail: notification }));
+    }
+  }, [isOpen, sharedConversation]);
+
+  useEffect(() => {
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+    if (!targetSessionId) {
+      return;
+    }
+
+    if (!sharedConversation) {
+      return;
+    }
+
+    const localMessageCount = currentSession?.messages?.length ?? 0;
+    const sharedMessageCount = sharedConversation.messages?.length ?? 0;
+    const localToolCount = currentSession?.toolExecutions?.length ?? 0;
+    const sharedToolCount = sharedConversation.toolExecutions?.length ?? 0;
+    const providerSettingsChanged = !areProviderSettingsEqual(
+      sharedConversation.sessionContext?.providerSettings,
+      currentSession?.sessionContext?.providerSettings
+    );
+
+    const localTotal = localMessageCount + localToolCount;
+    const sharedTotal = sharedMessageCount + sharedToolCount;
+
+    if (currentSession?.id === targetSessionId && sharedTotal < localTotal) {
+      return;
+    }
+
+    if (currentSession?.id === targetSessionId) {
+      const sharedSignatures = new Set(
+        (sharedConversation.messages ?? []).map(message => buildMessageSignature(message))
+      );
+      const localHasExtraMessages = (currentSession.messages ?? []).some(
+        message => !sharedSignatures.has(buildMessageSignature(message))
+      );
+      if (localHasExtraMessages) {
+        return;
+      }
+    }
+
+    if (
+      currentSession?.id === targetSessionId &&
+      sharedTotal === localTotal &&
+      !providerSettingsChanged &&
+      areConversationsEquivalent(currentSession, sharedConversation)
+    ) {
+      return;
+    }
+
+    sessionContextRef.current[targetSessionId] = {
+      sessionId: targetSessionId,
+      agentId: sharedConversation.agentId,
+      agentName: sharedConversation.agentName,
+      sessionPath: sharedConversation.sessionPath ?? '',
+      startTime: sharedConversation.startTime,
+      sessionContext: sharedConversation.sessionContext,
+      title: sharedConversation.title,
+    };
+    const existingEvents = sessionEventsRef.current[targetSessionId];
+    if (!existingEvents || existingEvents.length === 0 || currentSession?.id !== targetSessionId) {
+      sessionEventsRef.current[targetSessionId] = conversationToEvents(sharedConversation);
+    } else {
+      // Preserve live events while upgrading their persisted snapshots. Otherwise the
+      // next event rebuild restores stale presentation after the store was enriched.
+      const sharedTools = new Map(
+        (sharedConversation.toolExecutions ?? []).map(tool => [tool.id, tool])
+      );
+      sessionEventsRef.current[targetSessionId] = (existingEvents as SessionEvent[]).map(event => {
+        if (event.kind !== 'tool_snapshot') return event;
+        const sharedTool = sharedTools.get(event.record.id);
+        const enriched = sharedTool
+          ? enrichTaskAssignmentSnapshot(event.record, sharedTool)
+          : event.record;
+        return enriched === event.record ? event : { ...event, record: enriched };
+      });
+    }
+
+    setCurrentSession(sharedConversation);
+  }, [
+    sessionId,
+    initialSession?.id,
+    storeSessionKey,
+    sharedConversation,
+    sharedConversationSessionId,
+    currentSession,
+    setCurrentSession,
+  ]);
+};

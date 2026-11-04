@@ -70,7 +70,7 @@ $defs:
         oneOf:
           - $ref: '#/$defs/TaskEmployeeDirectoryEntry'
           - type: 'null'
-        description: Current code-owned employee, or null when the workspace has no employee assignments.
+        description: Current code-owned employee, or the configured local agent on a personal installation. Personal installations expose self only and confer no team membership. Null when a workspace has no employee assignments.
       delegationCapability:
         $ref: './delegation_capability.yaml#/$defs/P1EmployeeDelegationCapability'
         readOnly: true

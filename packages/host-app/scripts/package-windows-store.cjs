@@ -84,7 +84,7 @@ async function build(mode){
  custody.writePrivateWindowsFile(path.join(resources,'AppxManifest.xml'),manifestBytes);
  const output=path.join(releaseRoot,'customer-'+id),controller=path.join(root,'packages/host-app/.build/customer-controller-'+suffix,'customer-controller-build.json'),entry=path.join(releaseRoot,'github-build-'+suffix,'customer-controller-entry.json');
  const env=native.environment(process.env,admission);
- Object.assign(env,{NODE_ENV:'production',CSC_IDENTITY_AUTO_DISCOVERY:'false',AGLIT_CUSTOMER_WINDOWS_SIGNED:'0',AGLIT_CUSTOMER_ENTRY_MANIFEST:entry,AGLIT_CUSTOMER_CONTROLLER_BUILD:controller,AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_PACKAGE_RELEASE_VERSION:built.version,AGLIT_CUSTOMER_WINDOWS_STORE_MODE:mode,AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES:resources});
+ Object.assign(env,{NODE_ENV:'production',CSC_IDENTITY_AUTO_DISCOVERY:'false',AGLIT_CUSTOMER_WINDOWS_SIGNED:'0',AGLIT_CUSTOMER_ENTRY_MANIFEST:entry,AGLIT_CUSTOMER_CONTROLLER_BUILD:controller,AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY:path.join(releaseRoot,'github-build-'+suffix,'oauth-proxy'),AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_PACKAGE_RELEASE_VERSION:built.version,AGLIT_CUSTOMER_WINDOWS_STORE_MODE:mode,AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES:resources});
  await admission.verify();
  run(process.execPath,[own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app/electron-builder.windows-store.config.cjs'),'--win','appx','--x64'],env);
  await admission.verify();

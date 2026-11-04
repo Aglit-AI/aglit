@@ -2,8 +2,8 @@ import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
 import { DesktopService } from '../../../../core/desktop-automation-service';
-import { SessionManager } from '../../../../core/session-manager';
-import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { resolveSessionPath } from '../../../../chat/session-path-resolver';
 import {
   TerminalSecurityOptions,
   TerminalService,
@@ -12,7 +12,6 @@ import {
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import {
   PTYTextProcessor,
-  TYPING_TOOL_DESCRIPTION_TEMPLATE,
 } from '../../../shared/text-input-processor';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
@@ -21,14 +20,6 @@ import {
 } from '../terminal-history-service';
 import { sanitizeTerminalOutput, sanitizeTerminalPreview } from '../terminal-output-service';
 import { extractReasonFromArgs, TERMINAL_SESSION_TOOL_ID } from './terminal-tool-utils';
-
-/**
- * Extended context that includes OSA terminal provider
- */
-interface ExtendedToolContext extends ToolExecutionContext {
-  osaTerminalProvider?: DesktopAutomationTerminalProvider;
-  isOsaTerminal?: boolean;
-}
 
 const textProcessor = new PTYTextProcessor();
 
@@ -162,18 +153,6 @@ export class TypeTool {
         typeof context?.windowId === 'string' && context.windowId.trim().length > 0
           ? context.windowId.trim()
           : undefined;
-
-      // Check if this is an OSA (external) terminal session
-      const extContext = context as ExtendedToolContext | undefined;
-      const candidateId = requestedTerminalId || contextTerminalId;
-      const isOsaTerminal =
-        extContext?.isOsaTerminal ||
-        (candidateId &&
-          (candidateId.startsWith('osa-terminal-') || candidateId.startsWith('external-')));
-
-      if (isOsaTerminal && extContext?.osaTerminalProvider && candidateId) {
-        return this.typeOsaTerminal(extContext.osaTerminalProvider, candidateId, rawArgs, context);
-      }
 
       resolvedTerminalId = resolveTerminalIdSelection(terminalService, {
         requestedId: requestedTerminalId,
@@ -602,148 +581,6 @@ Confirm the session is active with \`p1_terminal\` \`{"action":"list"}\`.`,
     }
   }
 
-  /**
-   * Type text into an OSA (external) terminal session
-   */
-  private async typeOsaTerminal(
-    osaProvider: DesktopAutomationTerminalProvider,
-    terminalIdOrSessionId: string,
-    args: Record<string, unknown>,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    const reason = extractReasonFromArgs(args, 'Send keystrokes');
-    const rawTextInput = typeof args.text === 'string' ? args.text : '';
-    // Keep absolute paths as-is for OSA terminals too
-    const rawText = rawTextInput;
-
-    // Find the session - could be sessionId or windowId
-    let sessionInfo = osaProvider.getSessionInfo(terminalIdOrSessionId);
-
-    // If not found by sessionId, try to find by windowId
-    if (!sessionInfo) {
-      const sessions = osaProvider.listSessions();
-      sessionInfo = sessions.find(s => s.windowId === terminalIdOrSessionId) || null;
-    }
-
-    if (!sessionInfo) {
-      const osaSessions = osaProvider.listSessions();
-
-      let availableText = '';
-      if (osaSessions.length > 0) {
-        availableText = `\n\n**Attached OSA Sessions:**\n${osaSessions
-          .map(s => `- \`${s.sessionId}\` (${s.terminalApp}: ${s.title || 'Untitled'})`)
-          .join('\n')}`;
-      }
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `**OSA Terminal Not Found**
-
-Terminal \`${terminalIdOrSessionId}\` is not an active OSA terminal session.
-
-Use \`p1_terminal\` \`{"action":"list"}\` to find available terminals, then attach with the appropriate tool.${availableText}`,
-          },
-        ],
-        isError: true,
-        _meta: {
-          toolName: 'type',
-          windowId: terminalIdOrSessionId,
-          action: 'type',
-          reason,
-          toolReason: reason,
-          providerType: 'osa',
-        },
-      };
-    }
-
-    // Process the text for OSA
-    const submitCommand = this.resolveSubmitCommand(args, rawText);
-    const submitCommandExplicitlyDisabled = args.submit_command === false;
-    const interpretEscapeSequences = args.interpret_escape_sequences === true;
-    // Append \r to execute the command when submit_command is true
-    const textToProcess = submitCommand ? `${rawText}\r` : rawText;
-    const processedText = interpretEscapeSequences
-      ? textProcessor.process(textToProcess)
-      : textToProcess;
-
-    // Type into the terminal
-    const typeResult = await osaProvider.type(sessionInfo.sessionId, processedText, {
-      pressEnter: false, // The text already includes enter keys if needed
-    });
-
-    if (!typeResult.success) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `**OSA Terminal Type Error**
-
-Failed to send keystrokes to ${sessionInfo.terminalApp || 'terminal'} window.
-
-**Error:** ${typeResult.error}
-
-**Possible causes:**
-- Terminal window may have been closed
-- Accessibility permissions may be required
-- System Events may have timed out`,
-          },
-        ],
-        isError: true,
-        _meta: {
-          toolName: 'type',
-          sessionId: sessionInfo.sessionId,
-          windowId: sessionInfo.windowId,
-          action: 'type',
-          reason,
-          toolReason: reason,
-          providerType: 'osa',
-        },
-      };
-    }
-
-    const executionHint = submitCommandExplicitlyDisabled
-      ? '\n\n**Execution Hint**: `submit_command` is set to `false`, so this input was typed without an explicit Enter key. For normal command execution, set `submit_command` to `true`.'
-      : '';
-    const message = `**Input Sent to External Terminal**
-
-**App:** ${sessionInfo.terminalApp || 'Terminal'} | **Window:** ${sessionInfo.title || 'Untitled'}
-**Session ID:** \`${sessionInfo.sessionId}\` | **Terminal ID:** \`${sessionInfo.windowId}\`
-**Input:** \`${rawText}\`
-**Reason:** ${reason}
-
-Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"view","windowId":"${sessionInfo.windowId}"}\` to see the terminal output.${executionHint}`;
-
-    const result: CallToolResult = {
-      content: [
-        {
-          type: 'text',
-          text: message,
-        },
-      ],
-      isError: false,
-      _meta: {
-        toolName: 'type',
-        sessionId: sessionInfo.sessionId,
-        windowId: sessionInfo.windowId,
-        appId: 'terminal',
-        terminalApp: sessionInfo.terminalApp,
-        windowTitle: sessionInfo.title,
-        input: rawText,
-        processedInput: processedText,
-        action: 'type',
-        reason,
-        toolReason: reason,
-        interpretEscapeSequences,
-        submitCommand,
-        submitCommandExplicitlyDisabled,
-        providerType: 'osa',
-      },
-    };
-    return result;
-  }
-
   private async initializeTerminalSession(
     terminalService: TerminalService,
     sessionId: string,
@@ -756,8 +593,7 @@ Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"view
 
     if (agentId) {
       try {
-        const sessionManager = container.resolve<SessionManager>(SessionManager);
-        resolvedWorkingDirectory = sessionManager.getSessionPath(agentId, sessionId);
+        resolvedWorkingDirectory = resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { agentId, sessionId, ensureDirectory: true });
       } catch (error) {
         console.warn(
           '⚠️ [TypeTool] Failed to resolve session path for auto-created terminal:',

@@ -1832,7 +1832,6 @@ export class PushNotificationService {
       deviceId?: string;
           imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
-      followUpSuggestions?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const dedupeKey = options?.taskId?.trim()
@@ -1863,13 +1862,6 @@ export class PushNotificationService {
       deviceId: notificationDeviceId,
       ticketId: options?.taskTicketId,
     });
-    const followUpSuggestions = (options?.followUpSuggestions ?? [])
-      .map(suggestion => notificationFallbackBody(suggestion, ''))
-      .filter(Boolean)
-      .slice(0, 3);
-    const followUpData = Object.fromEntries(
-      followUpSuggestions.map((suggestion, index) => [`followUp${index + 1}`, suggestion])
-    ) as { followUp1?: string; followUp2?: string; followUp3?: string };
     const actionCredential = await this.issueNotificationActionCredential(['reply'], {
       agentId,
       sessionId,
@@ -1889,7 +1881,6 @@ export class PushNotificationService {
       deviceId: notificationDeviceId,
       allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
       deepLink,
-      ...followUpData,
       urgent: true,
       ...notificationProofImagePayload(options?.imageUrl),
     };
@@ -2213,7 +2204,6 @@ export class PushNotificationService {
       deviceId?: string;
           imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
-      followUpSuggestions?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     // Generic title/body for unencrypted envelope (what Apple servers see)
@@ -2238,13 +2228,6 @@ export class PushNotificationService {
       options?.finalMessage,
       isSpeak ? 'Open the chat for an update' : 'Your task is complete'
     );
-    const followUpSuggestions = (options?.followUpSuggestions ?? [])
-      .map(suggestion => notificationFallbackBody(suggestion, ''))
-      .filter(Boolean)
-      .slice(0, 3);
-    const followUpData = Object.fromEntries(
-      followUpSuggestions.map((suggestion, index) => [`followUp${index + 1}`, suggestion])
-    ) as { followUp1?: string; followUp2?: string; followUp3?: string };
     const completionContentHash = crypto
       .createHash('sha256')
       .update(`${genericTitle}\0${genericBody}\0${options?.imageUrl ?? ''}`)
@@ -2292,7 +2275,6 @@ export class PushNotificationService {
       isRecurring: options?.isRecurring,
       allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
       deepLink,
-      ...followUpData,
       ...notificationProofImagePayload(options?.imageUrl),
     };
 
@@ -2325,8 +2307,7 @@ export class PushNotificationService {
           : options?.taskName
             ? 'taskCompleted'
             : 'chatReplies',
-        ...followUpData,
-        ...(options?.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
+          ...(options?.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
       },
       ...notificationProofImagePayload(options?.imageUrl),
     };

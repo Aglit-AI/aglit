@@ -8,7 +8,7 @@ import { readHostSnapshotJobs } from './pipeline-host-snapshot';
 import { pipelineSqlCost } from './pipeline-sql-cost';
 import {unmutatedListenerTarget,parseListenerInspection} from './pipeline-listener-inspection';
 import {nativeCommandDeviceIds,nativeLocalWindowsCommandSupported,nativePendingQuery} from './pipeline-native-command-routing';
-import {parseWindowsDesktopProfile,sameWindowsDesktopProfile,nativeDesktopAdmissionMatches,originalNativeListenerPlatform,validNativeListenerPredecessor,recordNativeListenerPredecessor,nativeCommandScopeMatches,windowsDesktopDevice,windowsDesktopHost,type NativeDesktopQualification} from './pipeline-desktop-qualification';
+import {parseWindowsDesktopProfile,sameWindowsDesktopProfile,nativeDesktopAdmissionMatches,originalNativeListenerPlatform,validNativeListenerPredecessor,recordNativeListenerPredecessor,nativeCommandScopeMatches,windowsDesktopDevice,windowsDesktopHost,macDesktopDevice,macDesktopHost,type NativeDesktopQualification} from './pipeline-desktop-qualification';
 import { installPipelineJobIndexes } from './pipeline-job-indexes';
 import { readRetentionPins } from './pipeline-retention-pins';
 import { readPipelineRetentionInputs } from './pipeline-retention-inputs';
@@ -579,7 +579,7 @@ export class PipelineState {
     // Uncertain device deployments stay quarantined; they are not live listener work.
     // Native handoff separately proves both original listeners are childless.
     const update=listener.listenerUpdate;
-    const platform=listener.listenerPlatform==='win'&&update?.version===3&&update.deviceId===windowsDesktopDevice&&update.physicalHost===windowsDesktopHost?'win':listener.listenerPlatform===undefined&&update?.version===2&&update.deviceId==='6274c588cc041450'&&update.physicalHost==='allens-macbook-pro.tailnet.ts.net'?'mac':null;
+    const platform=listener.listenerPlatform==='win'&&update?.version===3&&update.deviceId===windowsDesktopDevice&&update.physicalHost===windowsDesktopHost?'win':listener.listenerPlatform===undefined&&update?.version===2&&update.deviceId===macDesktopDevice&&update.physicalHost===macDesktopHost?'mac':null;
     const other=platform==='mac'?'win':'mac',targets=platform?pipelineTargets().flatMap(team=>team.devices):[];
     const independentBuild=(job:PipelineJob)=>{
       if(!platform||job.action!=='build'||job.listenerUpdateOnly||typeof job.sha!=='string'||!/^[a-f0-9]{40}$/.test(job.sha)||new Set(job.deviceIds).size!==job.deviceIds.length||!nativeCommandScopeMatches(job.deviceIds,other,targets))return false;
@@ -672,7 +672,7 @@ export class PipelineState {
         if(listenerContinuation)this.ctx.storage.sql.exec('INSERT INTO listener_continuations VALUES (?,?,?)',listenerContinuation.parentJobId,id,JSON.stringify(listenerContinuation));
         if(command.listenerUpdateOnly){
           const initial={buildOldPid:null,buildNewPid:null,buildBirthDigest:null,newBirthDigest:null,state:'waiting-idle' as const,source:command.sha,revision:0,requestedAt:Date.now(),updatedAt:Date.now(),oldPid:null,newPid:null,reason:'none' as const};
-          job.listenerUpdate=command.listenerPlatform==='win'?{...initial,version:3,deviceId:windowsDesktopDevice,physicalHost:windowsDesktopHost}:{...initial,version:2,deviceId:'6274c588cc041450',physicalHost:'allens-macbook-pro.tailnet.ts.net'};
+          job.listenerUpdate=command.listenerPlatform==='win'?{...initial,version:3,deviceId:windowsDesktopDevice,physicalHost:windowsDesktopHost}:{...initial,version:2,deviceId:macDesktopDevice,physicalHost:macDesktopHost};
         }
         this.save(job);return {job,created:true};
       }
@@ -1655,7 +1655,7 @@ export class PipelineState {
             const listener=this.read(n.jobId)?.listenerUpdate;
             const stage=[...this.ctx.storage.sql.exec<{ticket:string;plan_digest:string}>('SELECT ticket,plan_digest FROM listener_stage_handoffs WHERE job_id=? AND kind=?',n.jobId,'build')][0];
             if(hostBuildPlatform==='win')return this.nativeWindowsDesktopQualified&&this.runnerSockets.matchesQualifiedWindowsBuildReceipt(n)&&listener?.version===3&&listener.state==='verified'&&listener.deviceId===windowsDesktopDevice&&listener.physicalHost===windowsDesktopHost&&listener.source===n.source&&listener.buildNewPid===n.pid&&listener.buildBirthDigest===n.birthDigest&&stage?.plan_digest===n.planDigest&&stage.ticket===n.ticket;
-            return this.nativeMacDesktopQualified&&this.runnerSockets.matchesQualifiedMacBuild(n)&&listener?.state==='verified'&&listener.deviceId==='6274c588cc041450'&&listener.physicalHost==='allens-macbook-pro.tailnet.ts.net'&&listener.source===n.source&&listener.buildNewPid===n.pid&&listener.buildBirthDigest===n.birthDigest&&stage?.plan_digest===n.planDigest&&stage.ticket===n.ticket;
+            return this.nativeMacDesktopQualified&&this.runnerSockets.matchesQualifiedMacBuild(n)&&listener?.state==='verified'&&listener.deviceId===macDesktopDevice&&listener.physicalHost===macDesktopHost&&listener.source===n.source&&listener.buildNewPid===n.pid&&listener.buildBirthDigest===n.birthDigest&&stage?.plan_digest===n.planDigest&&stage.ticket===n.ticket;
           },hostInstallTarget&&target.releaseId?this.read(target.releaseId):undefined);const receipt={...parsedReceipt,outcome:reconciliationOutcome(target,parsedReceipt,results)};
           if(isDownloadResource(target.resourceId)&&receipt.resource?.downloadInspection?.state==='published')parseDownloadReceipt(receipt.resource.downloadInspection.completionProof,target,nativeBuild,p=>this.qualifiedDownloadCaller(target.resourceId,p));
           job.reconciliation=receipt;job.results=Object.fromEntries(results.map(r=>[r.deviceId,r]));job.state='succeeded';

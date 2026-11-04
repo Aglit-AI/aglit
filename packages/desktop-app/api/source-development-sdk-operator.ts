@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import type { Request } from 'express';
 
 let sourceProfile: { path: string; configPath: string; dev: number; ino: number } | undefined;
@@ -16,12 +17,22 @@ const enrolledRuntime = (): boolean =>
 export function configureSourceDevelopmentSdkOperator(profile: string, configPath: string): void {
   const entry = path.resolve(process.argv[1] ?? '');
   const sourceServer = entry === path.join(__dirname, 'dev-server.ts');
-  const sourceElectron = (process as any).type === 'browser' &&
-    entry === path.join(__dirname, 'main.js') && !require('electron').app.isPackaged;
+  const electron = (process as any).type === 'browser' && !require('electron').app.isPackaged;
+  const sourceElectron = electron && entry === path.join(__dirname, 'main.js');
+  let computerUseProfile: string | undefined;
+  if (electron && process.env.AGLIT_DEV_COMPUTER_USE_ROOT) {
+    const receipt = require('../shared/computer-use-development.cjs').readComputerUseDevelopment();
+    const appPath = require('electron').app.getAppPath();
+    const manifest = JSON.parse(fs.readFileSync(path.join(appPath, 'package.json'), 'utf8'));
+    if (receipt && entry === appPath && fs.realpathSync(process.execPath) === receipt.executable &&
+        manifest.name === 'aglit-computer-use-source' && manifest.main === path.join(__dirname, 'main.js') &&
+        createHash('sha256').update(fs.readFileSync(receipt.executable)).digest('hex') === receipt.sha256)
+      computerUseProfile = receipt.profile;
+  }
   if (process.env.NODE_ENV !== 'development' || enrolledRuntime() ||
-      (!sourceServer && !sourceElectron)) return;
+      (!sourceServer && !sourceElectron && !computerUseProfile)) return;
   const resolved = path.resolve(profile);
-  if (!path.basename(resolved).includes('(Dev)') ||
+  if ((!path.basename(resolved).includes('(Dev)') && resolved !== computerUseProfile) ||
       path.resolve(configPath) !== path.join(resolved, 'ipc', 'sdk-ipc.json')) return;
   const stat = fs.lstatSync(resolved);
   if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() ||
@@ -30,6 +41,23 @@ export function configureSourceDevelopmentSdkOperator(profile: string, configPat
 }
 
 export const isSourceDevelopmentSdkRuntime = (): boolean => !!sourceProfile;
+
+/** Recheck the actual source owner's custody for private local model transports. */
+export function assertSourceDevelopmentSdkOwner(): void {
+  const owner = sourceProfile;
+  if (!owner || process.env.NODE_ENV !== 'development' || enrolledRuntime() ||
+      process.env.AGLIT_API_SDK_IPC_CONFIG_PATH !== owner.configPath) {
+    throw new Error('Private source development owner required');
+  }
+  const root = fs.lstatSync(owner.path);
+  if (root.dev !== owner.dev || root.ino !== owner.ino ||
+      ![owner.path, path.dirname(owner.configPath), owner.configPath].every((file, index) => {
+        const stat = fs.lstatSync(file);
+        return fs.realpathSync(file) === file && !stat.isSymbolicLink() &&
+          stat.uid === process.getuid?.() && !(stat.mode & (index === 0 ? 0o022 : 0o077)) &&
+          (index < 2 ? stat.isDirectory() : stat.isFile() && stat.nlink === 1);
+      })) throw new Error('Private source development custody changed');
+}
 
 /** Called only after the consolidated middleware authenticates the SDK credential. */
 export function isSourceDevelopmentSdkOperator(req: Request, profile: string): boolean {
@@ -40,13 +68,7 @@ export function isSourceDevelopmentSdkOperator(req: Request, profile: string): b
       !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') ||
       req.path.startsWith('/remote-access/')) return false;
   try {
-    const root = fs.lstatSync(owner.path);
-    if (root.dev !== owner.dev || root.ino !== owner.ino) return false;
-    return [owner.path, path.dirname(owner.configPath), owner.configPath].every((file, index) => {
-      const stat = fs.lstatSync(file);
-      return fs.realpathSync(file) === file && !stat.isSymbolicLink() &&
-        stat.uid === process.getuid?.() && !(stat.mode & (index === 0 ? 0o022 : 0o077)) &&
-        (index < 2 ? stat.isDirectory() : stat.isFile() && stat.nlink === 1);
-    });
+    assertSourceDevelopmentSdkOwner();
+    return true;
   } catch { return false; }
 }

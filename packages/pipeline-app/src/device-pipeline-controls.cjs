@@ -2,11 +2,46 @@
 const requestId = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const conflict = message => Object.assign(Error(message), {code:'PIPELINE_CONFLICT'});
 
+// Unavailable, never-admitted branches must not hold completed branches forever.
+// A paused artifact, external continuation, retry or uncertain owner stays held.
+function isIdleUnavailableRun(run, gates = {}) {
+  if (run.imported || run.historicalOnly || run.commands.some(command =>
+    !['pending','skipped','failed','interrupted','succeeded'].includes(command.status) ||
+    command.retryAt || command.capacityRetryAt || command.attempts.some(attempt => attempt.closureConfirmed !== true))) return false;
+  const pending = run.commands.filter(command => command.status === 'pending');
+  if (!pending.length || pending.some(command => command.attempts.length)) return false;
+  const commands = new Map(run.commands.map(command => [command.id,command]));
+  const unavailable = new Set(run.nodes.filter(node => {
+    const command = commands.get(node.key);
+    return command?.status === 'pending' && (command.admissionNotStarted === true || command.waitReason === 'Required native runner unavailable') &&
+      (gates[node.key] ?? node.enabledByDefault) !== false &&
+      node.needs.every(key => commands.get(key)?.status === 'succeeded');
+  }).map(node => node.key));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const node of run.nodes) if (commands.get(node.key)?.status === 'pending' && (gates[node.key] ?? node.enabledByDefault) !== false && !unavailable.has(node.key) &&
+      node.needs.some(key => unavailable.has(key)) &&
+      node.needs.every(key => unavailable.has(key) || commands.get(key)?.status === 'succeeded')) {
+      unavailable.add(node.key); changed = true;
+    }
+  }
+  return pending.every(command => unavailable.has(command.id));
+}
+function retireIdleRun(run, now, reason) {
+  for (const command of run.commands) if (command.status === 'pending') {
+    command.status = 'skipped'; command.reason = reason;
+    for (const key of ['retryAt','waitReason','capacityRetryAt']) delete command[key];
+  }
+  run.status = run.commands.some(command => command.status === 'failed') ? 'failed' : 'interrupted';
+  run.completedAt = now();
+}
+
 // Only the service's serialized mutation boundary calls these controls.
 // A retry keeps the frozen run and never replays an attempt without closure.
 function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,safePublicPipeline,publicRun,now}) {
   return {
-    requestRun(id,input={}) {
+    async requestRun(id,input={}) {
       if (!input || Object.keys(input).some(key=>!['requestedBy','sourceCommit','requestId','expectedRunId'].includes(key))) throw Error('Invalid pipeline run request');
       const value=pipeline(id);
       if (value.status==='configuration-error') throw conflict('Fix the pipeline configuration before requesting a run');
@@ -19,6 +54,19 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       }
       if (sourceCommit!==value.sourceCommit) throw conflict('Pipeline source changed; refresh before requesting a run');
       if (Object.hasOwn(input,'expectedRunId') && input.expectedRunId!==(value.activeRunId||value.lastRunId||null)) throw conflict('Pipeline run changed; refresh before requesting a run');
+      // An explicit replacement may retire an idle failed run. Never infer
+      // native closure from a missing process or abandon an executing branch.
+      if(value.activeRunId&&input.expectedRunId===value.activeRunId){
+        const previous=getRunRecord(id,value.activeRunId);
+        await reconcile(previous);
+        const failed=previous.commands.some(command=>['failed','interrupted'].includes(command.status));
+        const closed=previous.commands.every(command=>['pending','skipped','failed','interrupted','succeeded'].includes(command.status)&&
+          command.attempts.every(attempt=>attempt.closureConfirmed===true));
+        if((failed&&closed||isIdleUnavailableRun(previous,value.gates))&&!previous.imported&&!previous.historicalOnly){
+          retireIdleRun(previous,now,'Superseded by requested build');saveRun(previous);
+          value.lastRunId=previous.id;delete value.activeRunId;
+        }
+      }
       value.pendingSourceCommit=sourceCommit;value.requestedAt=now();
       if (input.requestId) {
         value.lastRequestId=input.requestId;
@@ -33,15 +81,34 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       if(expectedRevision!==undefined&&expectedRevision!==revision)throw conflict('Pipeline progression changed; refresh before changing it');
       value.gates[stageId]=enabled;value.gateRevision=revision+1;save();return safePublicPipeline(value);
     },
-    async retryCommand(id,runId,commandId,attemptId) {
+    async retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId) {
       const value=pipeline(id),run=getRunRecord(id,runId);
       if(run.imported||run.historicalOnly)throw conflict('Historical runs are preserved; start a new build instead');
-      if(value.activeRunId&&value.activeRunId!==runId||!value.activeRunId&&value.lastRunId!==runId)throw conflict('Pipeline run changed; refresh before retrying');
+      const currentRunId=value.activeRunId||value.lastRunId;
+      const retained=currentRunId!==runId;
+      let replaced;
+      if(retained){
+        // Trusted recovery explicitly acknowledges the latest retained run.
+        // Ordinary viewer retries still use the original four-argument contract.
+        if(!currentRunId||expectedCurrentRunId===undefined||expectedCurrentRunId!==currentRunId||!value.runIds?.includes(runId)||value.preparationHold)
+          throw conflict('Pipeline run changed; refresh before retrying');
+        replaced=getRunRecord(id,currentRunId);await reconcile(replaced);
+        const closed=item=>!item.imported&&!item.historicalOnly&&item.commands.every(command=>
+          ['pending','skipped','failed','interrupted','succeeded'].includes(command.status)&&
+          !command.retryAt&&!command.capacityRetryAt&&command.attempts.every(attempt=>attempt.closureConfirmed===true));
+        if(!closed(run)||!closed(replaced)||!replaced.commands.some(command=>['failed','interrupted'].includes(command.status)))
+          throw conflict('Original retained and replacement work must have confirmed closure before retrying');
+      }else if(expectedCurrentRunId!==undefined&&expectedCurrentRunId!==currentRunId)
+        throw conflict('Pipeline run changed; refresh before retrying');
       await reconcile(run);
       const command=run.commands.find(item=>item.id===commandId),node=run.nodes.find(item=>item.key===commandId),attempt=command?.attempts.at(-1);
       if(!node||!attempt||attempt.id!==attemptId)throw conflict('Pipeline attempt changed; refresh before retrying');
       if(command.status==='pending'&&value.activeRunId===runId)return publicRun(run);
       if(!['failed','interrupted'].includes(command.status)||attempt.closureConfirmed!==true||attempt.historicalOnly)throw conflict('Original attempt must have confirmed closure before retrying');
+      if(replaced){
+        retireIdleRun(replaced,now,'Superseded by explicit retained-command recovery');saveRun(replaced);
+        value.pendingSourceCommit=value.sourceCommit;
+      }
       command.status='pending';
       for(const key of ['retryAt','reason','waitReason','capacityRetryAt'])delete command[key];
       const descendants=new Set([node.key]);let changed=true;
@@ -52,4 +119,4 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
     },
   };
 }
-module.exports={createPipelineControls};
+module.exports={createPipelineControls,isIdleUnavailableRun,retireIdleRun};

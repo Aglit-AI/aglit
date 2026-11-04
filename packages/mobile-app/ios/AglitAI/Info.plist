@@ -2,8 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>NSUserActivityTypes</key>
-  <array><string>INSendMessageIntent</string></array>
 	<key>AglitAPNsEnvironment</key>
 	<string>$(APS_ENVIRONMENT)</string>
 	<key>AppIdentifierPrefix</key>
@@ -31,7 +29,7 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.4.0</string>
+	<string>1.4.16331</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleURLTypes</key>
@@ -46,13 +44,15 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>404</string>
+	<string>408</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NFCReaderUsageDescription</key>
+	<string>Use your NFC security key to sign in to websites on your remote desktop.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
@@ -79,10 +79,6 @@
 			</dict>
 		</dict>
 	</dict>
-	<key>NFCReaderUsageDescription</key>
-	<string>Use your NFC security key to sign in to websites on your remote desktop.</string>
-	<key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key>
-	<array><string>A0000006472F0001</string></array>
 	<key>NSCameraUsageDescription</key>
 	<string>Aglit AI needs camera access for photo and video capture features in your agents.</string>
 	<key>NSFaceIDUsageDescription</key>
@@ -91,12 +87,37 @@
 	<string>Aglit AI connects to the local development server on your network for physical-device testing and Fast Refresh.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Aglit AI needs microphone access for voice input and recording features in your agents.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Aglit AI saves images to Photos when you ask.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Aglit AI uses your phone photos to create photo-based chat suggestions on mobile.</string>
+	<string>Aglit AI accesses photos you select to use in your computer tasks.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INSendMessageIntent</string>
+	</array>
 	<key>RCTNewArchEnabled</key>
 	<false/>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Aglit</string>
+					<key>UISceneClassName</key>
+					<string>UIWindowScene</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).AglitSceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
@@ -131,5 +152,9 @@
 	<string>Automatic</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<false/>
+	<key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key>
+	<array>
+		<string>A0000006472F0001</string>
+	</array>
 </dict>
 </plist>

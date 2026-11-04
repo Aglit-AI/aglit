@@ -1,4 +1,4 @@
-const ROOT_AGENT_SCOPED_TOOL_NAMES = new Set(['p1_photos']);
+const ROOT_AGENT_SCOPED_TOOL_NAMES = new Set<string>();
 const INVALID_AGENT_ID_PREFIXES = ['vm-device:'];
 
 const toRecord = (value: unknown): Record<string, unknown> | null =>

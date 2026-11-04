@@ -1,3 +1,5 @@
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { AgentManagementService } from '../agent/agent-management-service';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
@@ -54,7 +56,20 @@ export async function listManagedEmployees(
   if (!context?.agentId) throw new Error('Employee discovery requires an agent session');
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
-  if (!workspace.workspaceId) throw new Error('Employee discovery requires a company pack');
+  if (!workspace.workspaceId) {
+    if (context.employeeTaskDelegation) throw new Error('Delegated employee discovery requires a company pack');
+    const agent = await container.resolve(AgentManagementService).getAgent(context.agentId, { skipProviderHydration: true });
+    const deviceId = getLocalSessionDeviceId();
+    if (!agent?.name || agent.id !== context.agentId || !deviceId) {
+      throw new Error('The configured local task owner is unavailable');
+    }
+    return {
+      success: true, action: 'list',
+      self: { employee_id: agent.id, agent_id: agent.id, device_id: deviceId,
+        name: agent.name, description: agent.description ?? agent.shortDescription ?? '' },
+      employees: [], teammates: [],
+    };
+  }
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(
     storage,

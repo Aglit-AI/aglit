@@ -4,7 +4,7 @@ import { createHash } from 'crypto';
 import {
   appendSessionTimelineEntry,
   readRecentSessionTimelineEntries,
-} from './session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { withMessageSenderContext } from './message-sender-context';
 import type { PendingUserMessageService } from './pending-user-message-service';
 

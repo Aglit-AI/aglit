@@ -1,5 +1,6 @@
+import { ToolRegistry } from '@aglit-ai/runtime-api/provider/tools';
 import { isCustomerVmOnlyHost } from '../../middleware/customer-vm-host-boundary';
-import { CallToolResult, getToolSchema, isRetiredCustomTool, isRetiredWebsiteTool } from '@aglit-ai/types';
+import { CallToolResult, getToolSchema, isRetiredCustomTool, retiredCustomToolMessage } from '@aglit-ai/types';
 import {
   withTaskLifecycleActor,
   resolveTaskLifecycleActor,
@@ -8,27 +9,22 @@ import {
 import { isInternalQueuedMessageSource } from '../chat/hidden-user-message-projection';
 import { container, inject, singleton, delay } from 'tsyringe';
 
-import { perfLog } from '../../utils/perf-log';
 import { runWithLoggingContext } from '../../utils/logging-context';
 import { attachSessionResourceLink } from './session-resource-links';
 import { buildPendingUserMessageNotice } from './pending-user-message-notice';
-import { StreamStateRepository } from '../live-stream/stream-state-repository';
+import { StreamStateRepository } from '../../runtime/desktop-streams';
 import {
   ProviderDescriptor,
   ProviderTool,
   ToolExecutionContext,
-  ToolProviderAdapter,
   normalizeProviderId,
   normalizeToolName,
   buildToolId,
   parseToolId,
 } from './tool-provider-types';
-import { normalizeSampleUtterances } from './sample-utterance-matching-service';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from './tool-response-size';
 import { buildPresentationToolReason } from './tool-reason';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
-import { LocalToolsProviderService } from './local-tools-provider-service';
-import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
 import { ToolMetricsService } from './tool-metrics-service';
@@ -42,82 +38,7 @@ import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { authorizeEmployeeTaskControl } from '../devices/employee-task-dispatch';
 import { isTaskPauseAction } from './first-party-providers/system/tools/task-action-authorization';
 import { assertEmployeeChatDispatch } from './employee-chat-target';
-import { SemanticMatchingService } from './semantic-matching-service';
 import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-feature-flag';
-const RECOMMENDED_TOOL_STOPWORDS = new Set([
-  'about',
-  'after',
-  'again',
-  'also',
-  'and',
-  'any',
-  'are',
-  'but',
-  'can',
-  'could',
-  'did',
-  'does',
-  'for',
-  'from',
-  'have',
-  'help',
-  'how',
-  'into',
-  'just',
-  'like',
-  'make',
-  'need',
-  'now',
-  'please',
-  'should',
-  'some',
-  'than',
-  'that',
-  'the',
-  'their',
-  'then',
-  'there',
-  'this',
-  'those',
-  'want',
-  'what',
-  'when',
-  'where',
-  'who',
-  'we',
-  'with',
-  'many',
-  'you',
-  'your',
-  'create',
-  'find',
-  'get',
-  'show',
-  'tell',
-  'why',
-]);
-const RECOMMENDED_TOOL_SHORT_KEYWORDS = new Set(['ai', 'ar', 'ui', 'ux', 'vr']);
-const MUSIC_INTENT_KEYWORDS = new Set([
-  'audio',
-  'beat',
-  'beats',
-  'compose',
-  'composer',
-  'edm',
-  'instrumental',
-  'lyrics',
-  'lyric',
-  'melody',
-  'melodies',
-  'music',
-  'song',
-  'songs',
-  'track',
-  'tracks',
-]);
-
-const RECOMMENDED_TOOL_TOKEN_REGEX = /[a-z0-9]+/g;
-const THREE_D_INTENT_REGEX = /\b3d\b|three[-\s]?dimensional/i;
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
 const RESOURCE_HEALTH_HINT_COOLDOWN_MS = 60_000;
 const HIGH_SYSTEM_CPU_PERCENT = Number(process.env.AGLIT_TOOL_HINT_SYSTEM_CPU_PERCENT ?? 85);
@@ -160,65 +81,14 @@ const formatPendingUserMessage = (pendingMessages: string[]): string | null => {
   return message || null;
 };
 
-const tokenizeRecommendationText = (value: string): string[] =>
-  (value.toLowerCase().replace(/_/g, ' ').match(RECOMMENDED_TOOL_TOKEN_REGEX) || []) as string[];
-
-const getActionEnumsFromCustomTool = (customTool: any): string[] | undefined => {
-  const enumValues = customTool?.tool?.inputSchema?.properties?.action?.enum;
-  if (!Array.isArray(enumValues)) {
-    return undefined;
-  }
-  const normalized = enumValues
-    .map((entry: unknown) => (typeof entry === 'string' ? entry.trim() : ''))
-    .filter(Boolean);
-  return normalized.length > 0 ? Array.from(new Set(normalized)) : undefined;
-};
-
-const getReadOnlyActionsFromCustomTool = (customTool: any): string[] | undefined => {
-  const setting = customTool?.tool?.isReadOnly;
-  if (Array.isArray(setting)) {
-    const normalized = setting
-      .map((entry: unknown) => (typeof entry === 'string' ? entry.trim() : ''))
-      .filter(Boolean);
-    return normalized.length > 0 ? normalized : undefined;
-  }
-  if (setting === true) {
-    const enumValues = customTool?.tool?.inputSchema?.properties?.action?.enum;
-    if (!Array.isArray(enumValues)) {
-      return undefined;
-    }
-    const normalized = enumValues
-      .map((entry: unknown) => (typeof entry === 'string' ? entry.trim() : ''))
-      .filter(Boolean);
-    return normalized.length > 0 ? normalized : undefined;
-  }
-  return undefined;
-};
-
-interface ProviderEntry {
-  descriptor: ProviderDescriptor;
-  adapter: ToolProviderAdapter;
-}
-
 @singleton()
-export class ToolsProviderService {
-  private readonly adapters: Array<{
-    type: ProviderDescriptor['type'];
-    adapter: ToolProviderAdapter;
-  }>;
-  private toolCache: Map<string, ProviderTool> | null = null;
+export class ToolsProviderService extends ToolRegistry {
   private dependencyInjectionComplete = false;
-  private refreshPromise: Promise<void> | null = null;
   private readonly resourceHintLastEmittedAtBySession = new Map<string, number>();
-  private readonly RECOMMENDED_CUSTOM_TOOLS_LIMIT = 5;
 
   constructor(
     @inject(FirstPartyToolsProviderService)
     private readonly firstPartyProvider: FirstPartyToolsProviderService,
-    @inject(delay(() => LocalToolsProviderService))
-    private readonly localProvider: LocalToolsProviderService,
-    @inject(ThirdPartyMcpToolsProviderService)
-    private readonly thirdPartyProvider: ThirdPartyMcpToolsProviderService,
     @inject('AgentManagementService')
     private readonly agentManagementService: AgentManagementService,
     @inject(delay(() => ToolExecutionStreamingInterceptor))
@@ -229,48 +99,32 @@ export class ToolsProviderService {
     private readonly pendingUserMessageService?: PendingUserMessageService,
     @inject(delay(() => ComputerMetricsService))
     private readonly computerMetricsService?: ComputerMetricsService,
-    @inject(SemanticMatchingService)
-    private readonly semanticService?: SemanticMatchingService,
     @inject(delay(() => SessionTodoService))
     private readonly sessionTodoService?: SessionTodoService,
     @inject(delay(() => StreamStateRepository))
     private readonly streamStateRepository?: StreamStateRepository
   ) {
-    this.adapters = [
-      { type: 'first-party', adapter: this.firstPartyProvider },
-      { type: 'local', adapter: this.localProvider },
-      { type: 'third-party', adapter: this.thirdPartyProvider },
-    ];
+    super([
+      { type: 'first-party', adapter: firstPartyProvider },
+    ]);
   }
 
   /**
    * Ensure first-party providers have access to this ToolsProviderService.
    * Called lazily before operations that might need it.
    */
-  private ensureDependencyInjection(): void {
+  protected isToolEnabled(tool: ProviderTool): boolean {
+    return !getToolSchema(tool.id)?.isRetired &&
+      (areCustomToolsEnabled() || !isCustomToolIdentifier(tool.name || tool.id));
+  }
+
+  protected prepareTools(): void {
     if (this.dependencyInjectionComplete) {
       return;
     }
     this.dependencyInjectionComplete = true;
     // Inject ourselves into first-party providers that need it (e.g., SystemToolsProvider for list_tools)
     this.firstPartyProvider.injectToolsProviderService(this);
-  }
-
-  async listProviders(): Promise<ProviderDescriptor[]> {
-    const descriptors: ProviderDescriptor[] = [];
-
-    for (const { type, adapter } of this.adapters) {
-      const providerDescriptors = await adapter.getProviderDescriptors();
-      providerDescriptors.forEach(descriptor => {
-        descriptors.push({ ...descriptor, type: descriptor.type || type });
-      });
-    }
-
-    return descriptors;
-  }
-
-  public invalidateToolCache(): void {
-    this.toolCache = null;
   }
 
   public async reloadFirstPartyProvidersForPaths(changedFiles: string[]): Promise<string[]> {
@@ -393,133 +247,6 @@ export class ToolsProviderService {
     }
   }
 
-  async getAllProviderTools(): Promise<ProviderTool[]> {
-    this.ensureDependencyInjection();
-    if (!this.toolCache) {
-      await this.refreshToolCache();
-    }
-
-    return Array.from(this.toolCache!.values()).filter(tool =>
-      !getToolSchema(tool.id)?.isRetired
-    );
-  }
-
-  async getRecommendedCustomTools(
-    query: string | undefined,
-    limit: number = this.RECOMMENDED_CUSTOM_TOOLS_LIMIT
-  ): Promise<
-    Array<{
-      id: string;
-      name: string;
-      description: string;
-      actions?: string[];
-      readOnlyActions?: string[];
-    }>
-  > {
-    if (!areCustomToolsEnabled()) {
-      return [];
-    }
-
-    if (!query || typeof query !== 'string') {
-      return [];
-    }
-
-    const customTools = await this.localProvider.getCustomTools?.();
-    if (!customTools || customTools.length === 0) {
-      return [];
-    }
-
-    const queryLower = query.toLowerCase();
-    const rawKeywords = tokenizeRecommendationText(queryLower).filter(
-      word => word.length > 2 || /[0-9]/.test(word) || RECOMMENDED_TOOL_SHORT_KEYWORDS.has(word)
-    );
-    const keywords = rawKeywords.filter(word => !RECOMMENDED_TOOL_STOPWORDS.has(word));
-    const effectiveKeywords = Array.from(new Set(keywords.length > 0 ? keywords : rawKeywords));
-    const hasMusicIntent = rawKeywords.some(word => MUSIC_INTENT_KEYWORDS.has(word));
-    const has3dIntent = effectiveKeywords.includes('3d') || THREE_D_INTENT_REGEX.test(queryLower);
-    const scoringKeywords = effectiveKeywords;
-
-    if (scoringKeywords.length === 0) {
-      return [];
-    }
-
-    const scoredToolsById = new Map<string, { tool: any; score: number }>();
-    const upsertScoredTool = (customTool: any, score: number): void => {
-      if (!customTool?.tool) {
-        return;
-      }
-      const id = (customTool.id || customTool.tool?.id || '').toLowerCase();
-      if (!id) {
-        return;
-      }
-      const existing = scoredToolsById.get(id);
-      if (!existing || score > existing.score) {
-        scoredToolsById.set(id, { tool: customTool, score });
-      }
-    };
-
-    for (const customTool of customTools) {
-      const tool = customTool.tool;
-      if (!tool) {
-        continue;
-      }
-
-      const id = (tool.id || '').toLowerCase();
-      const name = (tool.name || '').toLowerCase();
-      const description = (tool.description || '').toLowerCase();
-      const categoriesArr = (tool.categories || []).map((c: string) => c.toLowerCase());
-      const utterancesArr = normalizeSampleUtterances(tool.sampleUtterances || []).map(entry =>
-        entry.utterance.toLowerCase()
-      );
-      const idTokens = new Set(tokenizeRecommendationText(id));
-      const nameTokens = new Set(tokenizeRecommendationText(name));
-      const descriptionTokens = new Set(tokenizeRecommendationText(description));
-      const categoryTokens = new Set(categoriesArr.flatMap(tokenizeRecommendationText));
-      const utteranceTokens = new Set(utterancesArr.flatMap(tokenizeRecommendationText));
-
-      let score = 0;
-      if (hasMusicIntent) {
-        if (categoryTokens.has('music')) {
-          score += 30;
-        }
-      }
-      if (has3dIntent && categoryTokens.has('3d')) {
-        score += 25;
-      }
-      for (const keyword of scoringKeywords) {
-        if (categoryTokens.has(keyword)) {
-          score += 20;
-        }
-        if (utteranceTokens.has(keyword)) {
-          score += 12;
-        }
-        if (idTokens.has(keyword)) score += 8;
-        if (nameTokens.has(keyword)) score += 5;
-        if (descriptionTokens.has(keyword)) score += 3;
-      }
-
-      if (score > 0) {
-        upsertScoredTool(customTool, score);
-      }
-    }
-
-    const scoredTools = Array.from(scoredToolsById.values());
-    scoredTools.sort((a, b) => b.score - a.score);
-    const topTools = scoredTools.slice(0, limit);
-
-    return topTools.map(({ tool: customTool }) => {
-      const actions = getActionEnumsFromCustomTool(customTool);
-      const readOnlyActions = getReadOnlyActionsFromCustomTool(customTool);
-      return {
-        id: customTool.id || customTool.tool?.id || 'unknown',
-        name: customTool.tool?.name || customTool.id || 'Unknown Tool',
-        description: customTool.tool?.description || 'No description available',
-        ...(actions ? { actions } : {}),
-        ...(readOnlyActions ? { readOnlyActions } : {}),
-      };
-    });
-  }
-
   /**
    * Execute a tool by its full tool ID (e.g., "p1_open_browser", "local_my_tool", "p3_github_search")
    * The provider is automatically extracted from the tool ID.
@@ -564,10 +291,8 @@ export class ToolsProviderService {
         } catch { /* Invalid aliases continue through ordinary input validation. */ }
       }
     }
-    if (retiredToolId) return { isError: true, content: [{ type: 'text', text: isRetiredWebsiteTool(retiredToolId)
-      ? 'This website wrapper is retired. Use p1_codex_browser for website interaction.'
-      : 'This legacy VM tool is retired. Use the Host app controls or p1_system host_vm_control.' }] };
-    this.ensureDependencyInjection();
+    if (retiredToolId) return { isError: true, content: [{ type: 'text', text: retiredCustomToolMessage(retiredToolId) }] };
+    this.prepareTools();
     if (getToolSchema(toolId)?.isRetired) {
       return { isError: true, content: [{ type: 'text', text: `Tool ${toolId} is retired. Use p1_codex_browser for Chrome or p1_codex_computer for native apps.` }] };
     }
@@ -624,7 +349,7 @@ export class ToolsProviderService {
         content: [
           {
             type: 'text',
-            text: 'Tool skipped: new user input is being delivered to the native conversation. [SYSTEM HINT] Once the user follow-up arrives, use p1_system with action="speak" to acknowledge it before any other tool or extended reasoning. Keep the acknowledgment to one short sentence, then continue following the latest direction.',
+            text: 'Tool skipped: new user input is being delivered to the native conversation. [SYSTEM HINT] Once the user follow-up arrives, use native assistant commentary to acknowledge it before any other tool or extended reasoning. Keep the acknowledgment to one short sentence, then continue following the latest direction.',
           },
         ],
         _meta: {
@@ -837,7 +562,7 @@ export class ToolsProviderService {
         (toolId === 'p1_employee' &&
           ['create', 'update', 'pause_until', 'run'].includes(args.action)) ||
         (toolId === 'p1_system' &&
-          ['respond_to_user', 'stop_session', 'set_chat_title'].includes(args.action))
+          ['stop_session', 'set_chat_title'].includes(args.action))
       ) {
         lifecycleActor = await resolveTaskLifecycleActor(
           enrichedContext,
@@ -897,18 +622,7 @@ export class ToolsProviderService {
         }
       }
 
-      const completedHandoff =
-        toolId === 'p1_system' &&
-        (args.action === 'respond_to_user' || args.action === 'request_clarification') &&
-        result.isError !== true &&
-        result._meta?.action === args.action &&
-        !result._meta?.x_aglit_tool_skipped_for_user_message;
-
-      // Check for and inject pending user messages even after a successful handoff.
-      // A follow-up can race with respond_to_user after its internal mailbox check but
-      // before this provider result is returned. Leaving that message queued strands it
-      // behind a completed session; returning it here keeps the active provider turn
-      // alive so the user is acknowledged immediately.
+      // Deliver follow-ups through the original native conversation.
       if (
         enrichedContext?.sessionId &&
         this.pendingUserMessageService &&
@@ -953,7 +667,7 @@ export class ToolsProviderService {
       }
 
       // Do not instruct another tool call after a successful native handoff.
-      if (!isQueueMessageAction && !completedHandoff) {
+      if (!isQueueMessageAction) {
         const resourceHint = this.buildResourceHealthHint(enrichedContext);
         if (resourceHint) {
           const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
@@ -980,7 +694,6 @@ export class ToolsProviderService {
       // Read only this session's checklist; do not require another todo-view tool call.
       if (
         !isQueueMessageAction &&
-        !completedHandoff &&
         providerToolCall &&
         enrichedContext?.agentId &&
         enrichedContext.sessionId
@@ -1068,372 +781,6 @@ export class ToolsProviderService {
     }
   }
 
-  async getProvider(providerId: string) {
-    return this.thirdPartyProvider.getProvider(providerId);
-  }
-
-  async addProvider(config: Parameters<ThirdPartyMcpToolsProviderService['addProvider']>[0]) {
-    const provider = await this.thirdPartyProvider.addProvider(config);
-    await this.refreshToolCache();
-    return provider;
-  }
-
-  async removeProvider(providerId: string) {
-    const result = await this.thirdPartyProvider.removeProvider(providerId);
-    await this.refreshToolCache();
-    return result;
-  }
-
-  async initiateOAuth(providerId: string) {
-    return this.thirdPartyProvider.initiateOAuth(providerId);
-  }
-
-  async completeOAuth(code: string, state: string) {
-    return this.thirdPartyProvider.completeOAuth(code, state);
-  }
-
-  async handleOAuthCallback(code: string, state: string) {
-    return this.thirdPartyProvider.handleOAuthCallback(code, state);
-  }
-
-  async testConnection(providerId: string) {
-    return this.thirdPartyProvider.testConnection(providerId);
-  }
-
-  async getProviderStatus() {
-    return this.thirdPartyProvider.getProviderStatus();
-  }
-
-  async reconnectProvider(providerId: string) {
-    const result = await this.thirdPartyProvider.reconnectProvider(providerId);
-    await this.refreshToolCache();
-    return result;
-  }
-
-  async getOAuthProviderIdForTool(toolId: string): Promise<string | undefined> {
-    for (const { adapter } of this.adapters) {
-      if (typeof adapter.getOAuthProviderIdForTool === 'function') {
-        const identifier = adapter.getOAuthProviderIdForTool(toolId);
-        if (identifier) {
-          return identifier;
-        }
-      }
-    }
-
-    return undefined;
-  }
-
-  async getTool(toolId: string): Promise<ProviderTool | undefined> {
-    if (getToolSchema(toolId)?.isRetired) return undefined;
-    if (!this.toolCache) {
-      await this.refreshToolCache();
-    }
-
-    const direct = this.toolCache?.get(toolId);
-    if (direct) {
-      return direct;
-    }
-
-    // Third-party MCP tools can expose a display/SDK name distinct from the canonical id.
-    // Resolve both `tool.id` and `tool.name` so agent validation/execution can use stable IDs.
-    for (const tool of this.toolCache?.values() || []) {
-      if (tool.id === toolId || tool.name === toolId) {
-        return tool;
-      }
-    }
-
-    // Cache can get stale when new custom tools are created/updated via /user/tools.
-    // Refresh-on-miss keeps cache behavior correct without requiring routers to poke it.
-    if (this.toolCache) {
-      await this.refreshToolCache();
-      const refreshedDirect = this.toolCache?.get(toolId);
-      if (refreshedDirect) {
-        return refreshedDirect;
-      }
-      for (const tool of this.toolCache?.values() || []) {
-        if (tool.id === toolId || tool.name === toolId) {
-          return tool;
-        }
-      }
-    }
-
-    return undefined;
-  }
-
-  /**
-   * Get custom preview payload metadata for a tool before execution.
-   * Used to compute approval/request UI previewPayload plus any derived argument fields
-   * before the tool runs.
-   */
-  async getToolPreview(
-    toolId: string,
-    args: Record<string, any>,
-    sessionId?: string
-  ): Promise<Record<string, any> | null> {
-    const normalizedToolId = typeof toolId === 'string' ? toolId.trim() : '';
-    if (!normalizedToolId) {
-      return null;
-    }
-
-    const candidateToolIds: string[] = [];
-    const addCandidate = (value: unknown): void => {
-      if (typeof value !== 'string') {
-        return;
-      }
-      const trimmed = value.trim();
-      if (!trimmed || candidateToolIds.includes(trimmed)) {
-        return;
-      }
-      candidateToolIds.push(trimmed);
-    };
-
-    const addMcpSuffixCandidate = (value: string): void => {
-      if (!value.includes('__')) {
-        return;
-      }
-      const suffix = value
-        .split('__')
-        .map(segment => segment.trim())
-        .filter(Boolean)
-        .pop();
-      if (suffix) {
-        addCandidate(suffix);
-      }
-    };
-
-    addCandidate(normalizedToolId);
-    addMcpSuffixCandidate(normalizedToolId);
-
-    try {
-      const resolvedTool = await this.findTool(normalizedToolId);
-      addCandidate(resolvedTool?.name);
-      addCandidate(resolvedTool?.id);
-      if (typeof resolvedTool?.name === 'string') {
-        addMcpSuffixCandidate(resolvedTool.name);
-      }
-      if (typeof resolvedTool?.id === 'string') {
-        addMcpSuffixCandidate(resolvedTool.id);
-      }
-    } catch {
-      // Best-effort preview resolution; fallback to direct candidate list.
-    }
-
-    for (const { adapter } of this.adapters) {
-      const getToolPreviewFn = adapter.getToolPreview;
-      if (typeof getToolPreviewFn !== 'function') {
-        continue;
-      }
-
-      for (const candidateToolId of candidateToolIds) {
-        const preview = await getToolPreviewFn.call(adapter, candidateToolId, args, sessionId);
-        if (preview) {
-          return preview;
-        }
-      }
-    }
-    return null;
-  }
-
-  async findTool(identifier: string): Promise<ProviderTool | undefined> {
-    const resolveOnce = async (): Promise<ProviderTool | undefined> => {
-      if (!identifier) {
-        return undefined;
-      }
-
-      const direct = await this.getTool(identifier);
-      if (direct) {
-        return direct;
-      }
-
-      const normalizedCandidate = this.safeNormalizeToolName(identifier);
-      const lowerCandidate = identifier.toLowerCase();
-      const allTools = await this.getAllProviderTools();
-
-      for (const tool of allTools) {
-        if (tool.name === identifier) {
-          return tool;
-        }
-
-        if (tool.displayName?.toLowerCase() === lowerCandidate) {
-          return tool;
-        }
-
-        const humanReadable = (tool as any).humanReadableName;
-        if (typeof humanReadable === 'string' && humanReadable.toLowerCase() === lowerCandidate) {
-          return tool;
-        }
-
-        if (!normalizedCandidate) {
-          continue;
-        }
-
-        if (tool.normalizedName === normalizedCandidate) {
-          return tool;
-        }
-
-        if (tool.name?.endsWith(`:${normalizedCandidate}`)) {
-          return tool;
-        }
-
-        if (tool.providerId) {
-          try {
-            const derivedId = buildToolId(tool.providerId, normalizedCandidate);
-            if (tool.name === derivedId) {
-              return tool;
-            }
-          } catch {
-            // Ignore invalid derived ids
-          }
-        }
-      }
-
-      return undefined;
-    };
-
-    // Resolve once using the current cache. If we miss, refresh and retry once.
-    const initial = await resolveOnce();
-    if (initial) {
-      return initial;
-    }
-
-    await this.refreshToolCache();
-    return await resolveOnce();
-  }
-
-  async refreshToolCache(): Promise<void> {
-    // Prevent duplicate concurrent refreshes - reuse in-flight promise
-    if (this.refreshPromise) {
-      perfLog('[PERF] refreshToolCache: reusing in-flight refresh');
-      return this.refreshPromise;
-    }
-
-    this.refreshPromise = this.doRefreshToolCache();
-    try {
-      await this.refreshPromise;
-    } finally {
-      this.refreshPromise = null;
-    }
-  }
-
-  private async doRefreshToolCache(): Promise<void> {
-    const totalStart = performance.now();
-    const newCache = new Map<string, ProviderTool>();
-
-    // Fetch tools from all adapters in parallel for faster refresh
-    const adapterTimings: string[] = [];
-    const results = await Promise.all(
-      this.adapters.map(async ({ type, adapter }) => {
-        const adapterStart = performance.now();
-        try {
-          const tools = await adapter.listTools();
-          adapterTimings.push(
-            `${type}:${(performance.now() - adapterStart).toFixed(1)}ms(${tools.length})`
-          );
-          return tools;
-        } catch (error) {
-          adapterTimings.push(`${type}:FAILED(${(performance.now() - adapterStart).toFixed(1)}ms)`);
-          console.warn(`[ToolsProviderService] Failed to list tools from adapter:`, error);
-          return [];
-        }
-      })
-    );
-
-    // Merge results into cache (first adapter wins on conflicts)
-    for (const tools of results) {
-      for (const tool of tools) {
-        if (!areCustomToolsEnabled() && isCustomToolIdentifier(tool.name || tool.id)) {
-          continue;
-        }
-        if (!newCache.has(tool.name)) {
-          newCache.set(tool.name, tool);
-        }
-      }
-    }
-
-    this.toolCache = newCache;
-    perfLog(
-      `[PERF] refreshToolCache: ${(performance.now() - totalStart).toFixed(1)}ms total, ${newCache.size} tools [${adapterTimings.join(', ')}]`
-    );
-
-    // Warm up semantic embeddings for all tool samples
-    if (this.semanticService) {
-      try {
-        const allSamples: string[] = [];
-        for (const tool of this.toolCache.values()) {
-          if (tool.sampleUtterances && Array.isArray(tool.sampleUtterances)) {
-            const configs = normalizeSampleUtterances(tool.sampleUtterances);
-            for (const config of configs) {
-              if (config.utterance && !config.utterance.includes('{')) {
-                // Only cache static samples, not patterns
-                allSamples.push(config.utterance);
-              }
-            }
-          }
-        }
-
-        if (allSamples.length > 0) {
-          // Fire and forget - don't block tool cache refresh on embedding generation
-          // But log errors
-          this.semanticService.cacheEmbeddings(allSamples).catch(err => {
-            console.warn('[ToolsProviderService] Background embedding cache failed:', err);
-          });
-        }
-      } catch (err) {
-        console.warn('[ToolsProviderService] Failed to queue embedding cache:', err);
-      }
-    }
-  }
-
-  async getToolsByCategory(category: string): Promise<ProviderTool[]> {
-    const tools = await this.getAllProviderTools();
-    return tools.filter(
-      tool => Array.isArray(tool.categories) && tool.categories.includes(category)
-    );
-  }
-
-  private async resolveProvider(
-    providerId: string
-  ): Promise<{ entry: ProviderEntry; normalizedProviderId: string }> {
-    const normalizedTarget = normalizeProviderId(providerId);
-    const entries = await this.collectProviderEntries();
-
-    const entry = entries.find(candidate => {
-      const descriptorId = candidate.descriptor.id;
-      const originalId = candidate.descriptor.originalId;
-      return (
-        descriptorId === providerId ||
-        normalizeProviderId(descriptorId) === normalizedTarget ||
-        originalId === providerId ||
-        normalizeProviderId(originalId) === normalizedTarget
-      );
-    });
-    if (!entry) {
-      throw new Error(`Provider ${providerId} not found`);
-    }
-
-    const normalizedProviderId = normalizeProviderId(entry.descriptor.id);
-    return { entry, normalizedProviderId };
-  }
-
-  private async collectProviderEntries(): Promise<ProviderEntry[]> {
-    const entries: ProviderEntry[] = [];
-
-    for (const { type, adapter } of this.adapters) {
-      const providerDescriptors = await adapter.getProviderDescriptors();
-      providerDescriptors.forEach(descriptor => {
-        entries.push({
-          descriptor: {
-            ...descriptor,
-            type: descriptor.type || type,
-          },
-          adapter,
-        });
-      });
-    }
-
-    return entries;
-  }
-
   private recordToolExecutionMetric(
     descriptor: ProviderDescriptor,
     toolId: string,
@@ -1478,14 +825,5 @@ export class ToolsProviderService {
       return undefined;
     }
     return Math.min(Math.max(0, requestedSeconds * 1000), Math.max(0, measuredDurationMs));
-  }
-
-  private safeNormalizeToolName(value: string): string | undefined {
-    try {
-      return normalizeToolName(value);
-    } catch {
-      const normalized = value.toLowerCase().replace(/[^a-z0-9]/g, '');
-      return normalized || undefined;
-    }
   }
 }

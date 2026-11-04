@@ -66,7 +66,7 @@ const relaySource = (await text('./employee-task-delegation-auth.ts'))
   .replace("'@aglit-ai/types/employee-task-delegation'", JSON.stringify(typesUrl))
   .replace("'../third-party-api/device-signature-auth'", JSON.stringify(signatureUrl))
   .replace(
-    "import workspaces from '../generated-enterprise-workspaces.json';",
+    "import workspaces from '../team-device-roster.json';",
     'const workspaces=' + JSON.stringify(fixture) + ';'
   );
 const { authenticateEmployeeRequest: authenticate } = await import(moduleUrl(relaySource));

@@ -256,24 +256,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListToolsResponse'
 
-    post:
-      operationId: createTool
-      summary: Create a custom tool
-      tags: [User Tools]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateToolRequest'
-      responses:
-        '201':
-          description: Created tool
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CustomToolApiModel'
-
   /user/tools/metrics:
     get:
       operationId: getToolMetrics
@@ -293,158 +275,6 @@ paths:
                     items:
                       $ref: '#/components/schemas/ToolMetricsSummary'
 
-  /user/tools/{toolId}:
-    get:
-      operationId: getTool
-      summary: Get a specific tool
-      tags: [User Tools]
-      parameters:
-        - $ref: '#/components/parameters/ToolId'
-        - name: version
-          in: query
-          schema:
-            type: integer
-      responses:
-        '200':
-          description: Tool details
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Tool'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-    put:
-      operationId: updateTool
-      summary: Update a custom tool
-      tags: [User Tools]
-      parameters:
-        - $ref: '#/components/parameters/ToolId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateToolRequest'
-      responses:
-        '200':
-          description: Updated tool
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CustomToolApiModel'
-
-    delete:
-      operationId: deleteTool
-      summary: Delete a custom tool
-      tags: [User Tools]
-      parameters:
-        - $ref: '#/components/parameters/ToolId'
-        - name: version
-          in: query
-          schema:
-            type: integer
-      responses:
-        '200':
-          description: Deletion result
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessResponse'
-
-  /user/tools/{toolId}/versions:
-    get:
-      operationId: getToolVersions
-      summary: Get tool version history
-      tags: [User Tools]
-      parameters:
-        - $ref: '#/components/parameters/ToolId'
-      responses:
-        '200':
-          description: Version history
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [versions]
-                properties:
-                  versions:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/CustomToolApiModel'
-
-  /user/tools/{toolId}/metadata:
-    get:
-      operationId: getToolMetadata
-      summary: Get tool metadata
-      tags: [User Tools]
-      parameters:
-        - $ref: '#/components/parameters/ToolId'
-      responses:
-        '200':
-          description: Tool metadata
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ToolMetadata'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-  /user/tools/{toolId}/rollback:
-    post:
-      operationId: rollbackTool
-      summary: Rollback tool to a previous version
-      tags: [User Tools]
-      parameters:
-        - $ref: '#/components/parameters/ToolId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [version]
-              properties:
-                version:
-                  type: integer
-      responses:
-        '200':
-          description: Rolled back tool
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Tool'
-
-  # --------------------------------------------------------------------------
-  # BROWSER PROFILES
-  # --------------------------------------------------------------------------
-
-  /system/model-endpoints:
-    get:
-      operationId: getManagedModelEndpoints
-      summary: Discover preconfigured model endpoints using this device's existing signer
-      tags: [System]
-      security:
-        - oauthBearer: []
-      responses:
-        '200':
-          description: Verified managed endpoints; empty on unmanaged devices
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ManagedModelEndpointsResponse'
-        '400':
-          description: Unknown input
-        '401':
-          description: Authentication required
-        '403':
-          description: Device access denied
-        '503':
-          description: Managed model endpoint unavailable
-
-  # --------------------------------------------------------------------------
-  # SYSTEM - Health & Status
-  # --------------------------------------------------------------------------
   /__aglit/deploy/status:
     get:
       operationId: getRuntimeDeploymentStatus
@@ -875,8 +705,6 @@ paths:
                         type: boolean
                       remoteAccessDeviceId:
                         type: string
-                      remoteAccessDeviceName:
-                        type: string
                       isDemoComputer:
                         type: boolean
                       requireTwoFactor:
@@ -884,10 +712,6 @@ paths:
                       toolApprovalMode:
                         type: string
                         enum: [all, read_only, intelligent, none]
-                      proactiveAgentModeEnabled:
-                        type: boolean
-                      proactiveUILearningEnabled:
-                        type: boolean
                       wakeWordSummonEnabled:
                         type: boolean
                       wakeWordSummonMode:
@@ -897,9 +721,6 @@ paths:
                         type: boolean
                       interactiveLearningDiarizationEnabled:
                         type: boolean
-                      agentLearningEnabled:
-                        type: boolean
-  
     put:
       operationId: updateSystemSettings
       summary: Update system settings
@@ -914,10 +735,6 @@ paths:
                 toolApprovalMode:
                   type: string
                   enum: [all, read_only, intelligent, none]
-                proactiveAgentModeEnabled:
-                  type: boolean
-                proactiveUILearningEnabled:
-                  type: boolean
                 wakeWordSummonEnabled:
                   type: boolean
                 wakeWordSummonMode:
@@ -926,8 +743,6 @@ paths:
                 interactiveLearningEnabled:
                   type: boolean
                 interactiveLearningDiarizationEnabled:
-                  type: boolean
-                agentLearningEnabled:
                   type: boolean
                 providerSettings:
                   type: object
@@ -948,10 +763,6 @@ paths:
                       toolApprovalMode:
                         type: string
                         enum: [all, read_only, intelligent, none]
-                      proactiveAgentModeEnabled:
-                        type: boolean
-                      proactiveUILearningEnabled:
-                        type: boolean
                       wakeWordSummonEnabled:
                         type: boolean
                       wakeWordSummonMode:
@@ -999,8 +810,8 @@ paths:
   /system/settings/anywhere-access:
     put:
       operationId: updateAnywhereAccess
-      summary: Update Anywhere Access from desktop agent settings
-      description: Requires the owned local desktop main frame and its active signed-in account. Remote and tool callers cannot change this setting.
+      summary: Update Anywhere Access from local user settings
+      description: Requires the original desktop or Host main frame, its active signed-in account, and fresh OS authentication bound to this change. Remote and tool callers cannot change this setting.
       x-aglit-desktop-settings-only: true
       x-aglit-local-sdk-alternative: true
       security:
@@ -1015,6 +826,9 @@ paths:
               properties:
                 enableAnywhereAccess:
                   type: boolean
+                requireTwoFactor:
+                  type: boolean
+                  description: Require a security code for new remote sessions. Defaults to on when unset.
               required: [enableAnywhereAccess]
               additionalProperties: false
       responses:
@@ -1131,8 +945,6 @@ paths:
                         type: boolean
                       remoteAccessDeviceId:
                         type: string
-                      remoteAccessDeviceName:
-                        type: string
                       developerModeEnabled:
                         type: boolean
                       isDemoComputer:
@@ -1144,10 +956,6 @@ paths:
                       toolApprovalMode:
                         type: string
                         enum: [all, read_only, intelligent, none]
-                      proactiveAgentModeEnabled:
-                        type: boolean
-                      proactiveUILearningEnabled:
-                        type: boolean
                       wakeWordSummonEnabled:
                         type: boolean
                       wakeWordSummonMode:
@@ -1156,8 +964,6 @@ paths:
                       interactiveLearningEnabled:
                         type: boolean
                       interactiveLearningDiarizationEnabled:
-                        type: boolean
-                      agentLearningEnabled:
                         type: boolean
                       showHiddenChats:
                         type: boolean
@@ -1209,8 +1015,6 @@ paths:
                         type: boolean
                       remoteAccessDeviceId:
                         type: string
-                      remoteAccessDeviceName:
-                        type: string
                       developerModeEnabled:
                         type: boolean
                       isDemoComputer:
@@ -1220,10 +1024,6 @@ paths:
                       toolApprovalMode:
                         type: string
                         enum: [all, read_only, intelligent, none]
-                      proactiveAgentModeEnabled:
-                        type: boolean
-                      proactiveUILearningEnabled:
-                        type: boolean
                       wakeWordSummonEnabled:
                         type: boolean
                       wakeWordSummonMode:
@@ -1232,8 +1032,6 @@ paths:
                       interactiveLearningEnabled:
                         type: boolean
                       interactiveLearningDiarizationEnabled:
-                        type: boolean
-                      agentLearningEnabled:
                         type: boolean
                       showHiddenChats:
                         type: boolean
@@ -1411,22 +1209,25 @@ paths:
   /system/enable-remote-mcp:
     post:
       operationId: enableRemoteMcp
-      summary: Enable remote MCP access
+      summary: Remote MCP access is retired
+      deprecated: true
       tags: [System]
       responses:
-        '200':
-          description: Enable result
+        '410':
+          description: Remote MCP access has been retired
           content:
             application/json:
               schema:
                 type: object
-                required: [success, timestamp]
+                required: [success, error, timestamp]
                 properties:
                   success:
                     type: boolean
+                  error:
+                    type: string
                   timestamp:
                     type: string
-  
+
   /system/disable-remote-mcp:
     post:
       operationId: disableRemoteMcp
@@ -2733,6 +2534,51 @@ paths:
                         type: string
                         nullable: true
 
+  /system/voice/tts/preview:
+    post:
+      operationId: previewVoiceSpeech
+      summary: Synthesize speech using the configured Cartesia voice service
+      tags: [System]
+      security:
+        - oauthBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                voice:
+                  type: string
+      responses:
+        '200':
+          description: Synthesized audio
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, audio, mimeType]
+                properties:
+                  success:
+                    type: boolean
+                  audio:
+                    type: string
+                  mimeType:
+                    type: string
+        '400':
+          description: Invalid speech request
+        '401':
+          description: Authentication required
+        '403':
+          description: Device access denied
+        '500':
+          description: Speech synthesis unavailable
+
   # --------------------------------------------------------------------------
   # OAUTH
   # --------------------------------------------------------------------------
@@ -2943,145 +2789,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-
-  # --------------------------------------------------------------------------
-  # TOOL PROVIDERS
-  # --------------------------------------------------------------------------
-  /tool-providers:
-    get:
-      operationId: listToolProviders
-      summary: List all tool providers
-      tags: [Tool Providers]
-      responses:
-        '200':
-          description: List of tool providers
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ToolProvidersResponse'
-
-    post:
-      operationId: createToolProvider
-      summary: Create a new tool provider
-      tags: [Tool Providers]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateToolProviderRequest'
-      responses:
-        '200':
-          description: Tool provider created
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ToolProviderMutationResponse'
-
-  /tool-providers/status/summary:
-    get:
-      operationId: getToolProviderStatusSummary
-      summary: Get status summary of all tool providers
-      tags: [Tool Providers]
-      responses:
-        '200':
-          description: Status summary
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ToolProviderStatusSummaryResponse'
-
-  /tool-providers/{providerId}:
-    delete:
-      operationId: deleteToolProvider
-      summary: Delete a tool provider
-      tags: [Tool Providers]
-      parameters:
-        - name: providerId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Tool provider identifier
-      responses:
-        '200':
-          description: Tool provider deleted
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ToolProviderMutationResponse'
-
-  /tool-providers/{providerId}/oauth:
-    post:
-      operationId: initiateToolProviderOAuth
-      summary: Initiate OAuth flow for a tool provider
-      tags: [Tool Providers]
-      parameters:
-        - name: providerId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Tool provider identifier
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-      responses:
-        '200':
-          description: OAuth URL
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ToolProviderOAuthResponse'
-
-  /tool-providers/{providerId}/status:
-    get:
-      operationId: getToolProviderStatus
-      summary: Get status of a specific tool provider
-      tags: [Tool Providers]
-      parameters:
-        - name: providerId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Tool provider identifier
-      responses:
-        '200':
-          description: Tool provider status
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ToolProviderMutationResponse'
-
-  /tool-providers/{providerId}/reconnect:
-    post:
-      operationId: reconnectToolProvider
-      summary: Reconnect a tool provider
-      tags: [Tool Providers]
-      parameters:
-        - name: providerId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Tool provider identifier
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-      responses:
-        '200':
-          description: Reconnection initiated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ToolProviderMutationResponse'
 
 # Remote Access Public Runtime API
 # Routes: /remote-access/public/*
@@ -4719,24 +4426,6 @@ components:
           items:
             type: string
 
-    ManagedModelEndpointsResponse:
-      type: object
-      additionalProperties: false
-      required: [endpoints]
-      properties:
-        endpoints:
-          type: array
-          items:
-            type: object
-            additionalProperties: false
-            required: [endpoint, chatProvider]
-            properties:
-              endpoint:
-                $ref: '#/components/schemas/RegisteredEndpoint'
-              chatProvider:
-                type: string
-                enum: [aglit]
-
     RegisteredEndpoint:
       type: object
       required: [id, name, endpointUrl, capabilities]
@@ -4792,20 +4481,14 @@ components:
       properties:
         chatProvider:
           $ref: '#/components/schemas/Provider'
+        useModelProxy:
+          type: boolean
+          description: Use the user-configured model proxy connection.
         chatModel:
           type: string
-        aglitRoutedProvider:
-          $ref: '#/components/schemas/Provider'
-          description: Last Aglit-routed backend after hash/4xx account rotation.
-        aglitRoutedModel:
-          type: string
-          description: Model id last used after Aglit 4xx rotation.
-        aglitRouteTargets:
-          type: array
-          items:
-            $ref: '#/components/schemas/Provider'
         chatEndpointId:
           type: string
+          description: Configured model connection ID or legacy custom endpoint ID. The original device validates account ownership and model access.
         visionProvider:
           $ref: '#/components/schemas/Provider'
         visionModel:
@@ -5233,8 +4916,8 @@ components:
 
     Provider:
       type: string
-      enum: [aglit, claude, codex, gemini, grok, qwen, copilot, ollama, mock, custom]
-      description: Supported AI providers (includes 'aglit' for smart provider routing, 'grok' for xAI Grok Build, 'copilot' for GitHub Copilot, 'ollama' for local models, and 'custom' for user-registered endpoints)
+      enum: [claude, codex, gemini, grok, qwen, copilot, ollama, mock, custom]
+      description: Supported AI providers (includes 'grok' for xAI Grok Build, 'copilot' for GitHub Copilot, 'ollama' for local models, and 'custom' for user-registered endpoints)
 
     TTSProvider:
       type: string
@@ -7118,8 +6801,6 @@ components:
           type: boolean
         remoteAccessDeviceId:
           type: string
-        remoteAccessDeviceName:
-          type: string
         developerModeEnabled:
           type: boolean
         isDemoComputer:
@@ -7129,10 +6810,6 @@ components:
         toolApprovalMode:
           type: string
           enum: [all, read_only, intelligent, none]
-        proactiveAgentModeEnabled:
-          type: boolean
-        proactiveUILearningEnabled:
-          type: boolean
         wakeWordSummonEnabled:
           type: boolean
         wakeWordSummonMode:
@@ -7141,8 +6818,6 @@ components:
         interactiveLearningEnabled:
           type: boolean
         interactiveLearningDiarizationEnabled:
-          type: boolean
-        agentLearningEnabled:
           type: boolean
         showHiddenChats:
           type: boolean
@@ -7880,21 +7555,12 @@ components:
     SubscriptionCheckoutRequest:
       type: object
       additionalProperties: false
-      description: Request to create a checkout session
+      description: Create Pro checkout using the signed-in desktop account. Email and identity are never supplied by the caller.
       required: [plan]
       properties:
         plan:
           type: string
-          description: Plan ID to checkout
-        email:
-          type: string
-          description: Optional checkout contact email for unauthenticated upgrades
-        seatAction:
-          type: string
-          description: Optional seat action (e.g. 'addSeats')
-        seatQuantity:
-          type: integer
-          description: Number of seats when adding seats
+          enum: [Pro]
 
     SubscriptionCheckoutResponse:
       type: object

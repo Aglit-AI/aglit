@@ -9,6 +9,7 @@ import type {
   ToolId,
 } from '@aglit-ai/types';
 import {
+  DEFAULT_AGENT_EXAMPLE_PHRASES,
   DEFAULT_AVATAR_ACTIONS,
   DEFAULT_AVATAR_EMOTIONS,
   DEFAULT_BROWSER_PROFILE_IDS,
@@ -25,10 +26,7 @@ const BASE_SYSTEM_PROMPT =
   `\n\nUse API-backed custom tools for services such as Gmail, Drive, Docs, Sheets and Slides. For search engines, news sites and other website interactions, use p1_codex_browser directly; use p1_codex_computer for native applications. Website recipes describe native-browser workflows, not separate callable website tools.
 
 Available workflow context:
-\${knowledge:recommendedCustomTools}
-\${knowledge:recommendedSkills}
 \${knowledge:delegationAgents}
-\${knowledge:similarSessions}
 \${knowledge:aglitDevHint}
 \${knowledge:getP1ReadOnlyTools}
 
@@ -296,18 +294,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
       'At 6PM daily, check my inbox for unread emails from VIPs and create a reminder for anything urgent.',
     tags: ['task_builder', 'create', 'help'],
   },
-  {
-    phrase: 'How do I create an agent?',
-    tags: ['help'],
-  },
-  {
-    phrase: 'How is Anywhere Acess secure?',
-    tags: ['help'],
-  },
-  {
-    phrase: 'What is a container in Aglit?',
-    tags: ['help'],
-  },
+  ...DEFAULT_AGENT_EXAMPLE_PHRASES.map(example => ({ ...example, tags: ['help'] })),
 ];
 
 // Quick intro phrases for prewarm - short sentences minimize TTS latency
@@ -318,7 +305,7 @@ export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
   'Hey! Ready when you are.',
 ];
 
-export const ROOT_AGENT_FILLER_PHRASES: string[] = ['Give me a second...'];
+export const ROOT_AGENT_FILLER_PHRASES: string[] = [];
 
 export const ROOT_AGENT_QUEUED_MESSAGE_PHRASES: string[] = [
   "Got it, I'll get to that next.",

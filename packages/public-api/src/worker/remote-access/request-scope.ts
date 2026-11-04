@@ -89,7 +89,6 @@ const id = (value: string): string => {
 /** Classify the route before reading device claims or ambient remote cookies. */
 export const isRemoteRequest = (request: Request): boolean => {
   const url = new URL(request.url);
-  if (url.hostname.toLowerCase() === 'teams.aglit.ai') return false;
   if (url.hostname.toLowerCase() === 'pipelines.aglit.ai' &&
       !/^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$|session\/sync$)/.test(url.pathname)) return false;
   const safe = request.method === "GET" || request.method === "HEAD";

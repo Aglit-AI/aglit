@@ -12,10 +12,9 @@ import { AppleTool } from './types';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
-import { formatAppStreamLabel } from '../../desktop/base-desktop-tool';
+import { formatAppStreamLabel } from '../../../../provider/support/app-stream-label';
 import { DesktopAppSecurityService } from '../../../../core/desktop/desktop-app-security-service';
 import { GlobalToolLock } from '../../desktop/utils/app-focus-lock';
-import { PhotosTool } from './tools/photos';
 
 import { REQUIRED_PERMISSIONS } from './constants';
 
@@ -47,7 +46,6 @@ export class AppleProvider {
     this.desktopService = desktopService;
 
     // Register macOS app tools for internal dispatch (not exposed in schema).
-    this.registerTools([PhotosTool]);
 
     logger.log(`🍎 [AppleProvider] Initialized with ${this.tools.size} Apple Script tools`);
   }

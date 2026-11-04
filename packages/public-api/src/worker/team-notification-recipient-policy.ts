@@ -1,10 +1,11 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
+import type { ComputerIdentityEnv } from './computer-identity';
 
 import { resolveVerifiedNotificationSource } from './notification-preference-policy';
-import { TEAM_ACCESS_CATALOG, type TeamDefinition } from './team-access-catalog';
+import { teamsForDevice, type TeamDefinition } from './team-access-catalog';
 import { type TeamAccessEnv, requestTeamPolicy } from './team-access-state';
 
-export type TeamNotificationMembershipEnv = TeamAccessEnv & { USER_REGISTRY?: KVNamespace };
+export type TeamNotificationMembershipEnv = TeamAccessEnv & ComputerIdentityEnv & { USER_REGISTRY?: KVNamespace };
 export const notificationMembershipKey = (team: TeamDefinition, email: string) =>
   `team-notification-membership:v1:${team.companyId}:${team.teamId}:${email.trim().toLowerCase()}`;
 
@@ -64,9 +65,9 @@ export async function acceptedTeamNotificationRecipient(
   email: string
 ): Promise<boolean> {
   const actor = source.agentId
-    ? resolveVerifiedNotificationSource(source.deviceId, source.agentId)
+    ? await resolveVerifiedNotificationSource(env, source.deviceId, source.agentId)
     : undefined;
-  const teams = TEAM_ACCESS_CATALOG.filter(
+  const teams = (await teamsForDevice(env, source.deviceId)).filter(
     team =>
       team.deviceIds.includes(source.deviceId) &&
       (!actor || (actor.companyId === team.companyId && actor.teamIds.includes(team.teamId)))

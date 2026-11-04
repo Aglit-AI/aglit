@@ -1,0 +1,277 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Authenticated PublicAPI builder artifact handoff",
+  "$defs": {
+    "manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "kind",
+        "sourceCommit",
+        "builder",
+        "runId",
+        "buildAttemptId",
+        "configFile",
+        "stateFile",
+        "configBase64",
+        "stateBase64",
+        "closedAt",
+        "files",
+        "archive",
+        "sourceOwnerBase64"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "aglit-public-api-builder-artifacts-v1"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "builder": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "host",
+            "hardwareUuid",
+            "uid"
+          ],
+          "properties": {
+            "host": {
+              "type": "string",
+              "maxLength": 253
+            },
+            "hardwareUuid": {
+              "type": "string",
+              "pattern": "^[A-F0-9-]{36}$"
+            },
+            "uid": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          }
+        },
+        "runId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "buildAttemptId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "configFile": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "stateFile": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "configBase64": {
+          "type": "string",
+          "maxLength": 131072
+        },
+        "stateBase64": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "closedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 32
+        },
+        "files": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "bytes",
+              "sha256"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^packages/public-api/(dist/bundle|remote-access-dist)/[A-Za-z0-9._/-]+$",
+                "maxLength": 255
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 67108864
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          }
+        },
+        "archive": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bytes",
+            "sha256"
+          ],
+          "properties": {
+            "bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 134217728
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "sourceOwnerBase64": {
+          "type": "string",
+          "maxLength": 32768
+        },
+        "builderSelector": {
+          "$ref": "#/$defs/builderSelector"
+        }
+      }
+    },
+    "importMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "builderHost",
+        "sourceCommit",
+        "builderRunId",
+        "builderAttemptId",
+        "manifestSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "artifact-import"
+        },
+        "builderHost": {
+          "type": "string",
+          "maxLength": 253
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "builderRunId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "builderAttemptId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "manifestSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "builder": {
+          "$ref": "#/$defs/builderSelector"
+        }
+      }
+    },
+    "importReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "kind",
+        "sourceCommit",
+        "localRunId",
+        "localAttemptId",
+        "importedAt",
+        "manifestSha256",
+        "provenance"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "aglit-public-api-artifact-import-v1"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "localRunId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "localAttemptId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "importedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 32
+        },
+        "manifestSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "builderHost",
+            "sourceCommit",
+            "builderRunId",
+            "builderAttemptId",
+            "manifestSha256"
+          ],
+          "properties": {
+            "kind": {
+              "const": "artifact-import"
+            },
+            "builderHost": {
+              "type": "string",
+              "maxLength": 253
+            },
+            "sourceCommit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "builderRunId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            },
+            "builderAttemptId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            },
+            "manifestSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "builder": {
+              "$ref": "#/$defs/builderSelector"
+            }
+          }
+        }
+      }
+    },
+    "builderSelector": {
+      "type": "string",
+      "enum": [
+        "brian",
+        "mike"
+      ]
+    }
+  }
+}

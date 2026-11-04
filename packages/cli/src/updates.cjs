@@ -117,7 +117,7 @@ function initialize(channel) {
   if (channel && channel !== value.channel) { saveSettings({channel}); value = state(); }
   const updating = path.join(installation.root, 'updating.lock');
   if (fs.existsSync(updating)) { const owner = privateJson(updating); if (owner.pid !== process.pid && live(owner.pid)) return value; }
-  if (!value.current || compareVersions(identity.version, value.current.version) > 0) {
+  if (!value.current || (!installation.miniComputer && compareVersions(identity.version, value.current.version) > 0)) {
     const parent = path.join(installation.root, 'cli'); fs.mkdirSync(parent, {recursive: true, mode: 0o700});
     const prefix = path.join(parent, identity.version + '-' + crypto.randomUUID());
     copyPackage(ownPackage, packageDirectory(prefix), true);
@@ -128,8 +128,12 @@ function initialize(channel) {
 function delegate(entry) {
   if (!fs.existsSync(stateFile)) return null;
   const current = state().current;
-  if (!current || compareVersions(current.version, identity.version) <= 0) return null;
-  const target = path.join(packageDirectory(current.directory), 'bin/aglit.cjs');
+  if (!current || (!installation.miniComputer && compareVersions(current.version, identity.version) <= 0)) return null;
+  const selectedPackage = fs.realpathSync(packageDirectory(current.directory));
+  // A Host seed version is not a registry release ranking. Follow the admitted
+  // pointer, but never recurse between the two bins of that same package.
+  if (installation.miniComputer && path.dirname(path.dirname(fs.realpathSync(entry))) === selectedPackage) return null;
+  const target = path.join(selectedPackage, installation.miniComputer ? 'bin/aglit-mini-computer.cjs' : 'bin/aglit.cjs');
   if (fs.realpathSync(entry) === fs.realpathSync(target)) return null;
   const result = spawnSync(process.execPath, [target, ...process.argv.slice(2)], {stdio: 'inherit', windowsHide: true});
   if (result.error) throw Error('Updated CLI could not start'); return result.status ?? 1;
@@ -143,9 +147,9 @@ async function manifest(name, selector) {
     try { await response.body?.cancel(); } catch {}
   }
   if (response.status === 404) {
-    if (/^runtime-(?:darwin-arm64|win32-x64)-/.test(selector)) throw Error('No published signed Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel ' + selector);
+    if (/^runtime-(?:darwin-arm64|win32-x64)-/.test(selector)) throw Error('No published verified Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel ' + selector);
     if (name === '@aglit-ai/cli') throw Error('The Aglit CLI npm release ' + selector + ' has not been published yet');
-    if (name === runtimePackage()) throw Error('No published signed Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel/version ' + selector);
+    if (name === runtimePackage()) throw Error('No published verified Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel/version ' + selector);
     throw Error('A required verified Desktop runtime part is not published yet');
   }
   need(response.ok && response.body, 'Published npm release is unavailable');
@@ -255,9 +259,15 @@ function lock(file) {
   return () => { if (fs.existsSync(file) && privateJson(file).nonce === nonce) fs.unlinkSync(file); };
 }
 async function offers(selected) {
-  const cli = await manifest('@aglit-ai/cli', selected);
+  let cli = await manifest('@aglit-ai/cli', selected);
+  // An explicitly installed qualified candidate must bootstrap its own pair.
+  // Stable installations never consult the candidate tag.
+  if (identity.aglitDesktopRuntimeVersions && compareVersions(identity.version, cli.version) > 0) cli = await manifest('@aglit-ai/cli', identity.version);
   need(cli.bin?.aglit === 'bin/aglit.cjs' && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected channel does not identify the CLI launcher');
-  const runtime = await manifest('@aglit-ai/cli', runtimeTag(selected));
+  const pin = cli.aglitDesktopRuntimeVersions?.[process.platform + '-' + process.arch];
+  const match = /^(\d+\.\d+\.\d+-runtime\.(?:darwin-arm64|win32-x64))$/.exec(pin || '');
+  need(match, 'Published CLI is missing its compatible Desktop runtime; release is incomplete. Current installation preserved.');
+  const runtime = await manifest('@aglit-ai/cli', match[1]);
   runtimeVersion(runtime);
   return {cli, runtime};
 }
@@ -269,6 +279,25 @@ async function status() {
     runtimeVersion: installedRuntimeVersion, availableRuntimeVersion: runtimeVersion(latest.runtime),
     updateAvailable: compareVersions(latest.cli.version, version) > 0 || installedRuntimeVersion !== null && compareVersions(runtimeVersion(latest.runtime), installedRuntimeVersion) > 0};
 }
+function verifiedOtherMacProfile(pid, executable) {
+  try {
+    const identity = () => execFileSync('/bin/ps', ['-p', String(pid), '-o', 'pid=,uid=,lstart=,comm='], {encoding: 'utf8', timeout: 5000, maxBuffer: 8192}).trim();
+    const before = identity(), fields = before.split(/\s+/);
+    if (fields[0] !== String(pid) || fields[1] !== String(process.getuid()) || fields.slice(7).join(' ') !== executable) return false;
+    const args = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'command='], {encoding: 'utf8', timeout: 5000, maxBuffer: 16384});
+    if (/(?:^|\s)--computer-use(?:\s|=|$)/.test(args)) return false;
+    const profile = fs.realpathSync(installation.profile);
+    const database = path.join(os.homedir(), 'Library/Application Support/Aglit AI/storage-v2.sqlite');
+    const stat = fs.lstatSync(database);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || fs.realpathSync(database) !== database || database.startsWith(profile + path.sep)) return false;
+    const rows = execFileSync('/usr/sbin/lsof', ['-nP', '-a', '-p', String(pid), '-Fn'], {encoding: 'utf8', timeout: 5000, maxBuffer: 2 * 1024**2}).trim().split('\n');
+    if (rows[0] !== 'p' + pid) return false;
+    const opened = rows.filter(row => row.startsWith('n')).map(row => row.slice(1));
+    // Ignore only a positively separate legacy owner. Unknown/starting apps,
+    // Computer Use launches and any handle in our protected profile still hold.
+    return opened.includes(database) && !opened.some(file => file === profile || file.startsWith(profile + path.sep)) && identity() === before;
+  } catch { return false; }
+}
 function runtimeStopped(installed) {
   installation.canonical(installed.executable);
   if (process.platform === 'darwin') {
@@ -276,7 +305,8 @@ function runtimeStopped(installed) {
     const lines = output.trim().split('\n'); need(lines.length > 1, 'Native process inventory unavailable');
     return !lines.some(line => {
       const found = /^\s*(\d+)\s+(-?\d+)\s+(.+)$/.exec(line); need(found, 'Native process inventory is incomplete');
-      return found[3].trim() === installed.executable;
+      return found[3].trim() === installed.executable &&
+        (found[2] !== String(process.getuid()) || !verifiedOtherMacProfile(Number(found[1]), installed.executable));
     });
   }
   if (process.platform === 'win32') {
@@ -320,13 +350,29 @@ function removeHold(runtime) {
     hold.sha256 === runtime.sha256 && hold.sourceCommit === runtime.sourceCommit && hold.root === installation.root && hold.profile === installation.profile, 'Candidate activation hold changed');
   fs.unlinkSync(file);
 }
-async function acceptCandidate(config, pid, version) {
+async function acceptCandidate(config, pid, runtime, original) {
+  const version = runtime.version;
   // The native contract makes this action idempotent for one running occurrence.
   // Retry only this explicit acknowledgement, never general mutation commands.
   let result;
   for (let attempt = 0; attempt < 2; attempt++) {
     try { result = await control(config, 'update-accept'); break; }
-    catch (error) { if (attempt === 1) throw error; await delay(250); }
+    catch (error) {
+      if (attempt === 1) {
+        // Published runtimes before this native acknowledgement can finish a
+        // signed-out migration only. An active account still requires its native
+        // continuity acknowledgement; never accept a lost or changed identity.
+        if (error.message !== 'Unknown Computer Use command or field' || original.email !== null || original.enabled !== false) throw error;
+        const observed = await control(config, 'status');
+        need(observed.pid === pid && observed.connected === false && continuity(observed, original, runtime), 'Signed-out migration continuity differs');
+        const hold = privateJson(path.join(installation.root, 'update-activation.json'));
+        need(JSON.stringify(hold) === JSON.stringify(activationHold(runtime, original)), 'Signed-out migration hold differs');
+        installation.verifyRuntime(runtime.executable, runtime);
+        removeHold(runtime);
+        return {accepted: true, pid, version, legacySignedOut: true};
+      }
+      await delay(250);
+    }
   }
   need(result?.accepted === true && result.pid === pid && result.version === version, 'Updated runtime did not accept its continuity hold');
   return result;
@@ -352,7 +398,7 @@ async function recoverActivation(ownedLock = false) {
         await delay(1000);
       } while (Date.now() < deadline && !runtimeStopped(current));
       if (measured) {
-        if (fs.existsSync(holdFile)) { await acceptCandidate(config, measured.pid, tx.runtime.version); }
+        if (fs.existsSync(holdFile)) { await acceptCandidate(config, measured.pid, tx.runtime, tx.original); }
         fs.unlinkSync(file); const pending = path.join(installation.root, 'pending-update.json'); if (fs.existsSync(pending)) fs.unlinkSync(pending);
         return {recovered: true, accepted: true, runtimePid: measured.pid};
       }
@@ -425,7 +471,7 @@ async function update({check = false, channel} = {}) {
       need(bundle && compareVersions(bundle.release.version, installed.version) > 0, 'Desktop update would not advance this computer');
       const generations = path.join(installation.root, 'runtimes'); fs.mkdirSync(generations, {recursive: true, mode: 0o700});
       const generation = fs.mkdtempSync(path.join(generations, bundle.release.version + '-')); fs.chmodSync(generation, 0o700);
-      const runtime = await installation.stageRuntime(bundle, path.join(generation, 'runtime')); cancelled();
+      const runtime = await installation.stageRuntime(bundle, path.join(generation, 'runtime'), installed.windowsSigningPolicy === 'unsigned-user-accepted'); cancelled();
       prepared = {kind: 'aglit-cli-pending-update-v1', cliVersion: cli.version, runtimeVersion: runtime.version, previousArchive: installed.sha256, candidate, runtime};
       writeJson(pendingFile, prepared);
     }
@@ -471,7 +517,7 @@ async function update({check = false, channel} = {}) {
         } catch { /* Allow the replacement account/provider settings to restore. */ }
       } while (live(launched.pid) && Date.now() < deadline);
       need(replacement, 'Updated Desktop continuity did not match before its readiness deadline'); cancelled();
-      await acceptCandidate(config, launched.pid, runtime.version);
+      await acceptCandidate(config, launched.pid, runtime, original);
       accepted = true;
       let windowRestored = true;
       if ((retiring?.mode || original.mode) === 'headed') { try { await control(config, 'window', {mode: 'headed'}); } catch { windowRestored = false; } }
@@ -481,7 +527,7 @@ async function update({check = false, channel} = {}) {
       if (accepted) return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: launched.pid, recoveryMetadataPending: true};
       // A candidate can be retired only through its own authenticated idle
       // handoff. Never kill an unproven process or start two profile owners.
-      let candidateStopped = !launched || !live(launched.pid);
+      let candidateStopped = runtimeStopped(runtime);
       if (launched && !candidateStopped) {
         try { const closing = await control(config, 'update-prepare'); if (closing.quitting && closing.pid === launched.pid) {
           const deadline = Date.now() + 30000; while (live(launched.pid) && Date.now() < deadline) await delay(250); candidateStopped = !live(launched.pid);
@@ -533,6 +579,7 @@ function ensureWorker(runtimePid) {
   const script = path.join(packageDirectory(value.current.directory), 'src/update-worker.cjs'); installation.canonical(script);
   const log = fs.openSync(path.join(installation.root, 'updater.log'), 'a', 0o600);
   const env = {...process.env}; for (const key of Object.keys(env)) if (/^AGLIT_|^VITE_|^NODE_OPTIONS$|^NODE_PATH$|^ELECTRON_RUN_AS_NODE$/.test(key)) delete env[key];
+  if (installation.miniComputer) env.AGLIT_CLI_MINI_COMPUTER = '1';
   const child = spawn(process.execPath, [script, String(runtimePid)], {detached: true, windowsHide: true, env, stdio: ['ignore', log, log]}); child.on('error', () => {}); child.unref(); fs.closeSync(log);
 }
 module.exports = {compareVersions, state, initialize, delegate, manifest, bootstrap, adoptBootstrap, status, update, automatic, ensureWorker, stopWorker, prepareUninstall, lock, writeJson, privateJson, live, stage, settings, runtimeStopped, rememberStatus, recoverActivation, runtimeVersion, runtimeTag, releaseManifests, validateInstalledGraph};

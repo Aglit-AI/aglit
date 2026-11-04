@@ -11,6 +11,7 @@ export type SystemPromptResult = {
   status: string;
   challenge_id?: string;
   expires_at?: string;
+  screenshotPath?: string;
   response?: "allow_once" | "deny";
   prompt?: {
     app_id: string;
@@ -35,6 +36,7 @@ type Snapshot = {
 type Challenge = {
   scope: string;
   snapshot: Snapshot;
+  screenshotPath?: string;
   expires: number;
   cancelled: boolean;
   detach(): void;
@@ -64,6 +66,7 @@ export class DesktopSystemPromptController {
   constructor(
     private readonly desktop: Pick<
       DesktopService,
+      | "captureSystemPromptFrame"
       | "prepareSystemPromptInput"
       | "getWindows"
       | "getAccessibilityTree"
@@ -277,6 +280,17 @@ export class DesktopSystemPromptController {
       signal?.throwIfAborted();
       if (this.inspections.get(scopeKey) !== inspection)
         return { status: "execution_cancelled" };
+      // Capture only the inspected window; never substitute a full desktop or
+      // a different prompt. Recheck its identity after the native capture.
+      let screenshotPath: string | undefined;
+      try {
+        screenshotPath = await this.desktop.captureSystemPromptFrame(scope, matches[0].prompt) ?? undefined;
+      } catch { /* Inspection remains usable when window capture is unavailable. */ }
+      await authorize();
+      signal?.throwIfAborted();
+      const current = await this.current(matches[0]);
+      if (!current || current.fingerprint !== matches[0].fingerprint ||
+          this.inspections.get(scopeKey) !== inspection) return { status: "stale_challenge" };
       const id = randomUUID(),
         expires = Date.now() + lifetimeMs,
         abort = () => this.close(scope);
@@ -295,6 +309,7 @@ export class DesktopSystemPromptController {
       this.challenges.set(id, {
         scope: this.key(scope),
         snapshot: matches[0],
+        ...(screenshotPath ? { screenshotPath } : {}),
         expires,
         cancelled: false,
         detach,
@@ -304,6 +319,7 @@ export class DesktopSystemPromptController {
         challenge_id: id,
         expires_at: new Date(expires).toISOString(),
         prompt: matches[0].prompt,
+        ...(screenshotPath ? { screenshotPath } : {}),
       };
     } catch {
       return {
@@ -436,7 +452,10 @@ export class DesktopSystemPromptController {
       for (let attempt = 0; attempt < 4; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 200));
         const after = await this.current(original);
-        if (!after) return { status: "responded", response };
+        if (!after) return {
+          status: "responded", response,
+          ...(entry.screenshotPath ? { screenshotPath: entry.screenshotPath } : {}),
+        };
         if (after.fingerprint !== original.fingerprint)
           return { status: "authentication_failed" };
       }

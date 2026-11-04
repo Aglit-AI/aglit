@@ -18,13 +18,17 @@ async function main() {
   const snapshots = pagesTargets.map(target => snapshotPagesBuild(target, revision));
   const pnpm = packageManager.nativePackageManager('pnpm');
   await run(pnpm.executable, [...pnpm.args, 'run', 'security-scan']);
-  for (const snapshot of snapshots) {
+  const publications = await Promise.allSettled(snapshots.map(async snapshot => {
     assertBuildUnchanged(snapshot);
     const target = snapshot.target;
     await run(process.execPath, [resolve(packageRoot, '../../scripts/deploy/with-cloudflare-token.mjs'), '--', 'wrangler', 'pages', 'deploy', target.directory, '--project-name=' + target.project, '--branch=main', '--commit-dirty']);
     await verifyPagesPublication(snapshot);
     assertBuildUnchanged(snapshot);
-  }
+  }));
+  // Both independent uploads must close before this command can finish, even
+  // when one fails. A retry must never overlap a surviving publication.
+  const failed = publications.find(publication => publication.status === 'rejected');
+  if (failed) throw failed.reason;
 }
 
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

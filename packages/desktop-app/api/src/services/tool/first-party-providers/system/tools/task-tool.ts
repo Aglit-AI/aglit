@@ -36,7 +36,6 @@ import path from 'node:path';
 import { container } from 'tsyringe';
 
 import { PathManager } from '../../../../../utils/path-manager';
-import { AgentLearningService } from '../../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { ChatHistoryService, readSessionConfig } from '../../../../chat/chat-history-service';
 import {
@@ -46,7 +45,7 @@ import {
 import { getEmployeeCoordinationAuthor } from '../../../../chat/delegated-task-author';
 import { compactDirectorSummary } from '../../../../chat/director-speak-sanitizer';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
-import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveTaskContinuationSender } from '../../../../chat/task-continuation-sender';
 import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
@@ -54,7 +53,7 @@ import { delegatedTaskExecution } from '../../../../devices/canonical-employee-t
 import { assertEmployeeTaskBinding } from '../../../../devices/employee-task-binding';
 import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
 import { SystemSettingsService } from '../../../../system-settings-service';
-import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
+import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-runtime';
 import { AideControllerService } from '../../../../task/aide-controller-service';
 import { readAideRunEvidence } from '../../../../task/aide-run-evidence';
 import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
@@ -3397,7 +3396,6 @@ export class TaskTool extends BaseTool {
 
           systemSettingsService: container.resolve(SystemSettingsService),
           pendingUserMessageService: container.resolve(PendingUserMessageService),
-          agentLearningService: container.resolve(AgentLearningService),
 
           taskService: this.taskService,
         }

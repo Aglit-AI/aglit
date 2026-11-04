@@ -1,0 +1,74 @@
+#!/usr/bin/env node
+'use strict';
+// Native Host entry, separate from physical Computer Use registration.
+const {parseArgs} = require('node:util');
+const {values,positionals} = parseArgs({options:{json:{type:'boolean'},channel:{type:'string'},'accept-unsigned-windows':{type:'boolean'},check:{type:'boolean'}},allowPositionals:true,strict:true});
+const [command, action] = positionals;
+if (!['install','start','run','status','update','updates'].includes(command) || positionals.length !== (command === 'updates' ? 2 : 1) ||
+    command === 'updates' && !['on','off','status'].includes(action) ||
+    values.channel !== undefined && !['latest','canary'].includes(values.channel) ||
+    values.check && command !== 'update' || values['accept-unsigned-windows'] && !['install','run'].includes(command))
+  throw Error('Use the native mini computer install, start, run, status, update or updates command');
+process.env.AGLIT_CLI_MINI_COMPUTER = '1';
+if (!['start','run'].includes(command)) require('./aglit.cjs');
+else {
+  if (command === 'start' && (values.channel !== undefined || values.check || values['accept-unsigned-windows'])) throw Error('Mini computer start accepts only --json');
+  const installation = require('../src/installation.cjs'), updates = require('../src/updates.cjs');
+  const {control} = require('../src/control.cjs');
+  const path = require('node:path');
+  const fs = require('node:fs'),crypto=require('node:crypto');
+  const stateFile=path.join(installation.miniComputer.parent,'cli-bootstrap-state.json');
+  const saveState=(state,fields={})=>{
+    const file=stateFile+'.'+crypto.randomUUID();
+    fs.writeFileSync(file,JSON.stringify({kind:'aglit-mini-computer-cli-state-v1',ownerSha256:installation.miniComputer.ownerSha256,state,updatedAt:Date.now(),...fields})+'\n',{flag:'wx',mode:0o600});
+    fs.renameSync(file,stateFile);
+  };
+  (async()=>{
+    const delegated = updates.delegate(__filename);
+    if (delegated !== null) { process.exitCode = delegated; return; }
+    saveState('installing');
+    const installed = command === 'run' ? await installation.install(values.channel ?? 'latest',values['accept-unsigned-windows'] === true) : installation.readInstallation();
+    const current = updates.delegate(__filename);
+    if (current !== null) { process.exitCode=current;return; }
+    const recovery=await updates.recoverActivation();
+    if(recovery.updating)throw Error('A paired update is still active; retry after its native handoff');
+    saveState('starting');
+    const config = path.join(installation.profile,'ipc/sdk-ipc.json');
+    let status;
+    try { status = await control(config,'status'); } catch { /* Start only this verified installation below. */ }
+    if (!status?.running) {
+      require('../src/mini-computer-installation.cjs').assertNoLegacyRuntime(installation.miniComputer);
+      installation.start();
+      const deadline = Date.now()+120000;
+      do {
+        await new Promise(resolve=>setTimeout(resolve,1000));
+        try { status = await control(config,'status'); if (status?.running) break; } catch { /* Original native socket is not ready yet. */ }
+      } while (Date.now()<deadline);
+    }
+    if (!status?.running || status.miniComputerOwnerSha256 !== installation.miniComputer.ownerSha256 || status.version !== installed.version)
+      throw Error('The original mini computer CLI runtime is not ready; its profile was preserved');
+    updates.initialize(); updates.ensureWorker(status.pid);
+    saveState('ready',{pid:status.pid,version:status.version,sourceCommit:status.sourceCommit,bootstrapVersion:status.bootstrapVersion});
+    process.stdout.write(JSON.stringify({...status,profile:installation.profile})+'\n');
+    if (command === 'run') {
+      let unavailableSince = 0;
+      for (;;) {
+        await new Promise(resolve=>setTimeout(resolve,5000));
+        try {
+          const current = await control(config,'status'), selected = installation.readInstallation();
+          if (!current?.running || current.miniComputerOwnerSha256 !== installation.miniComputer.ownerSha256 || current.version !== selected.version)
+            throw Error('Mini computer runtime continuity changed');
+          unavailableSince = 0;
+        } catch {
+          unavailableSince ||= Date.now();
+          // A paired update may briefly retire its old process. Keep the native
+          // startup owner alive across that bounded handoff, without a second app.
+          if (Date.now()-unavailableSince > 120000) throw Error('Mini computer runtime stopped; native startup may retry');
+        }
+      }
+    }
+  })().catch(error=>{
+    try{saveState('failed',{reason:/existing Desktop/.test(error.message)?'legacy-desktop-active':/does not support/.test(error.message)?'desktop-compatibility-unavailable':'cli-bootstrap-failed'});}catch{/* Original native task retains its failure result. */}
+    process.stderr.write(error.message+'\n');process.exitCode=1;
+  });
+}

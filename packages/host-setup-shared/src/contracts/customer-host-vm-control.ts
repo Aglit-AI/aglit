@@ -1,4 +1,7 @@
 /** Native lifecycle transport only. Selectors never establish host or guest authority. */
+export type CustomerHostPhysicalCapacity = Readonly<{
+  kind: 'aglit-enrolled-host-capacity-v1'; observedAt: number; freeBytes: number; diskIdentity: string;
+}>;
 export type CustomerHostVmControlState = Readonly<{
   state: 'running' | 'stopped' | 'starting' | 'unavailable';
   canStart: boolean; canStop: boolean; canRestart: boolean;
@@ -12,9 +15,11 @@ export type CustomerHostVmControlRequest = Readonly<{
 }> & (Readonly<{ operation: 'stop' | 'restart' }> | Readonly<{ operation: 'resize'; disk_gb: number }>) ;
 
 export type CustomerHostVmControlExchangeInput =
-  | Readonly<{ version: 1; action: 'poll'; owner: CustomerHostVmControlOwner; lease_id: string; state: CustomerHostVmControlState }>
+  | Readonly<{ version: 1; action: 'poll'; owner: CustomerHostVmControlOwner; lease_id: string; state: CustomerHostVmControlState; physicalCapacity?: CustomerHostPhysicalCapacity | null }>
+  | Readonly<{ version: 1; action: 'read-capacity'; nonce: string }>
   | Readonly<{ version: 1; action: 'ack'; owner: CustomerHostVmControlOwner; lease_id: string; request_id: string; outcome: 'accepted' | 'failed' }>;
 export type CustomerHostVmControlExchangeResult =
+  | Readonly<{ version: 1; action: 'read-capacity'; nonce: string; owner: CustomerHostVmControlOwner; lease_id: string; capacity: CustomerHostPhysicalCapacity }>
   | Readonly<{ version: 1; action: 'poll'; lease_id: string; request: CustomerHostVmControlRequest | null }>
   | Readonly<{ version: 1; action: 'ack'; lease_id: string; request_id: string; outcome: 'accepted' | 'failed' }>;
 
@@ -26,6 +31,12 @@ function closed(value: unknown, keys: string): Record<string, unknown> {
 }
 function id(value: unknown): string { if (typeof value !== 'string' || !uuid.test(value)) return fail(); return value; }
 function outcome(value: unknown): 'accepted' | 'failed' { if (value !== 'accepted' && value !== 'failed') return fail(); return value; }
+export function parseCustomerHostPhysicalCapacity(input: unknown): CustomerHostPhysicalCapacity {
+  const value=closed(input,'diskIdentity,freeBytes,kind,observedAt');
+  if(value.kind!=='aglit-enrolled-host-capacity-v1'||!Number.isSafeInteger(value.observedAt)||Number(value.observedAt)<=0||
+    !Number.isSafeInteger(value.freeBytes)||Number(value.freeBytes)<0||typeof value.diskIdentity!=='string'||!/^[a-f0-9]{64}$/.test(value.diskIdentity))return fail();
+  return Object.freeze(value) as unknown as CustomerHostPhysicalCapacity;
+}
 export function parseCustomerHostVmControlState(input: unknown): CustomerHostVmControlState {
   const hasDisk = !!input && typeof input === 'object' && Object.prototype.hasOwnProperty.call(input, 'disk');
   const value = closed(input, hasDisk ? 'canRestart,canStart,canStop,disk,state' : 'canRestart,canStart,canStop,state');
@@ -55,16 +66,26 @@ export function parseCustomerHostVmControlOwner(input: unknown): CustomerHostVmC
 export function parseCustomerHostVmControlExchangeInput(input: unknown): CustomerHostVmControlExchangeInput {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail();
   const action = (input as Record<string, unknown>).action;
-  const value = closed(input, action === 'poll' ? 'action,lease_id,owner,state,version' : 'action,lease_id,outcome,owner,request_id,version');
+  if(action==='read-capacity'){
+    const value=closed(input,'action,nonce,version');if(value.version!==1)return fail();
+    return Object.freeze({version:1,action,nonce:id(value.nonce)});
+  }
+  const hasCapacity=action==='poll'&&Object.prototype.hasOwnProperty.call(input,'physicalCapacity');
+  const value = closed(input, action === 'poll' ? hasCapacity?'action,lease_id,owner,physicalCapacity,state,version':'action,lease_id,owner,state,version' : 'action,lease_id,outcome,owner,request_id,version');
   if (value.version !== 1) return fail();
   const owner = parseCustomerHostVmControlOwner(value.owner), lease_id = id(value.lease_id);
-  if (action === 'poll') return Object.freeze({ version: 1, action, owner, lease_id, state: parseCustomerHostVmControlState(value.state) });
+  if (action === 'poll') return Object.freeze({ version: 1, action, owner, lease_id, state: parseCustomerHostVmControlState(value.state),
+    ...(hasCapacity?{physicalCapacity:value.physicalCapacity===null?null:parseCustomerHostPhysicalCapacity(value.physicalCapacity)}:{}) });
   if (action !== 'ack') return fail();
   return Object.freeze({ version: 1, action, owner, lease_id, request_id: id(value.request_id), outcome: outcome(value.outcome) });
 }
 export function parseCustomerHostVmControlExchangeResult(input: unknown): CustomerHostVmControlExchangeResult {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail();
   const action = (input as Record<string, unknown>).action;
+  if(action==='read-capacity'){
+    const value=closed(input,'action,capacity,lease_id,nonce,owner,version');if(value.version!==1)return fail();
+    return Object.freeze({version:1,action,nonce:id(value.nonce),owner:parseCustomerHostVmControlOwner(value.owner),lease_id:id(value.lease_id),capacity:parseCustomerHostPhysicalCapacity(value.capacity)});
+  }
   const value = closed(input, action === 'poll' ? 'action,lease_id,request,version' : 'action,lease_id,outcome,request_id,version');
   if (value.version !== 1) return fail();
   const lease_id = id(value.lease_id);

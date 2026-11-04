@@ -1,4 +1,8 @@
-import { isLocalDevHostname } from '@aglit-ai/types';
+import {
+  isLegacyLocalDevHostname,
+  isLocalAppHostname,
+  isLocalDevHostname,
+} from '../../types/src/local-dev-origins';
 import { matchesConfiguredLocalAppHostname } from './utils/localAppHostname';
 
 export { matchesConfiguredLocalAppHostname } from './utils/localAppHostname';
@@ -16,23 +20,33 @@ const chatBaseEnv =
 export const LOCAL_DEV_APP_HOSTNAME =
   typeof import.meta !== 'undefined' ? (import.meta.env?.VITE_LOCAL_APP_HOSTNAME ?? '').trim() : '';
 
+// One deployment domain drives console navigation, callbacks and cookie scope.
+export const DOMAIN_NAME = (import.meta.env?.VITE_DOMAIN_NAME || 'aglit.ai').trim().toLowerCase();
+export const APP_ORIGIN = (import.meta.env?.VITE_APP_HOST ||
+  (typeof window !== 'undefined' && isLocalWebDevHost(window.location.hostname)
+    ? window.location.origin : `https://console.${DOMAIN_NAME}`)).replace(/\/+$/, '');
+export const HOME_ORIGIN = `https://${DOMAIN_NAME}`;
+
 /**
  * Detect if running on localhost and return appropriate default URLs.
  * In local dev, use relative URLs so Vite proxy can forward to localhost:8787.
  * In production, use console.aglit.ai absolute URLs.
  */
 /** Check if the hostname is a local development address */
-export const isLocalWebDevHost = (hostname: string): boolean =>
-  isLocalDevHostname(hostname) ||
-  matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME);
+export function isLocalWebDevHost(hostname: string): boolean {
+  return isLocalDevHostname(hostname) ||
+    matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME);
+}
 
 export const isLocalWebAppHost = (hostname: string): boolean =>
-  hostname === 'app.aglit.ai' || hostname === 'console.aglit.ai' || hostname.startsWith('console.') || isLocalWebDevHost(hostname);
+  hostname === `app.${DOMAIN_NAME}` || hostname === new URL(APP_ORIGIN).hostname ||
+  isLocalAppHostname(hostname) || isLegacyLocalDevHostname(hostname) ||
+  matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME);
 
 const isVanityWorkspaceHost = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
   return (
-    (normalized.endsWith('.aglit.ai') && normalized !== 'console.aglit.ai' && normalized !== 'app.aglit.ai') ||
+    (normalized.endsWith(`.${DOMAIN_NAME}`) && normalized !== `console.${DOMAIN_NAME}` && normalized !== `app.${DOMAIN_NAME}`) ||
     (normalized.endsWith('.aglit.test') && normalized !== 'console.aglit.test') ||
     (normalized.endsWith('.aglit.app') && normalized !== 'console.aglit.app')
   );
@@ -50,7 +64,7 @@ const getDefaultApiBaseUrl = (): string => {
       return '/api';
     }
   }
-  return 'https://console.aglit.ai/api';
+  return `${APP_ORIGIN}/api`;
 };
 
 const getDefaultChatBaseUrl = (): string => {
@@ -66,7 +80,7 @@ const getDefaultChatBaseUrl = (): string => {
       return '';
     }
   }
-  return 'https://console.aglit.ai';
+  return APP_ORIGIN;
 };
 
 export const API_BASE_URL = apiBaseEnv.length > 0 ? apiBaseEnv : getDefaultApiBaseUrl();

@@ -9,8 +9,7 @@ export const PROOF_QUALITY_HINT =
   'Proof reminder: For UI or visible bug fixes, exercise the original failing case in the tested app and capture the actual changed component and resulting state. Inspect the exact screenshot or short recording at about 390px wide; fix poor design or framing and recapture. Source files, diffs and PR receipts do not prove a UI fix. Caption the tested environment, action and observed result. Nonvisual bugs need actual reproducer/regression output. Files remain appropriate for reading/review. Attach that inspected evidence, then explicitly mark the todo done.';
 
 export const isTodoCompletionCheckpoint = (toolId: string, action?: string): boolean =>
-  (toolId === 'p1_todo' && ['add', 'view', 'mark_done'].includes(action ?? '')) ||
-  (toolId === 'p1_system' && action === 'respond_to_user');
+  toolId === 'p1_todo' && ['add', 'view', 'mark_done'].includes(action ?? '');
 
 /** Occasional reminders during work; completion checkpoints request both explicitly. */
 export const appendTodoProgressHint = (

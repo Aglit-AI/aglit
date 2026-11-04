@@ -11,9 +11,12 @@ const args = process.argv.slice(2);
 const configIndex = args.indexOf('--config');
 const configPath = configIndex >= 0 ? args[configIndex + 1] : null;
 const extensionIndex = args.indexOf('--extension-id');
-const extensionId = extensionIndex >= 0 ? args[extensionIndex + 1] : null;
+const configuredExtensionId = extensionIndex >= 0 ? args[extensionIndex + 1] : null;
 const origin = args.find(arg => arg.startsWith('chrome-extension://'));
-if (!configPath || !path.isAbsolute(configPath) || typeof extensionId !== 'string' || !/^[a-p]{32}$/.test(extensionId) || origin !== `chrome-extension://${extensionId}/`) process.exit(1);
+const publicStoreId = require('./store-identity.json').extensionId;
+if (!configPath || !path.isAbsolute(configPath) || typeof configuredExtensionId !== 'string' || !/^[a-p]{32}$/.test(configuredExtensionId) ||
+    ![configuredExtensionId, publicStoreId].some(id => origin === `chrome-extension://${id}/`)) process.exit(1);
+const extensionId = origin.slice('chrome-extension://'.length, -1);
 let input = Buffer.alloc(0);
 let socket = null;
 let handshake = null;

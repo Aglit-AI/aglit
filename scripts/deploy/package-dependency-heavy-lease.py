@@ -50,6 +50,17 @@ class OwnedHeavyLease:
                     'lease-owned-parent')
 
     def read(self):
+        # The supported heartbeat atomically replaces owner.json. Reopen after
+        # a colliding read; every attempt still checks the full file and parents.
+        # Callers separately require the original stable owner fields to match.
+        for attempt in range(3):
+            try:
+                return self._read_once()
+            except RuntimeError as error:
+                if str(error) not in ('lease-owned-open', 'lease-owned-bytes', 'Directory changed while opening') or attempt == 2:
+                    raise
+
+    def _read_once(self):
         core, require = self.core, self.require
         root_fd = core['open_dir'](self.root)
         parent_fd = None

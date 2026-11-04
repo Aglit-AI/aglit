@@ -1,3 +1,4 @@
+import { stripeWebStatus, type StripeWebEnv } from './stripe-web-billing';
 import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 import type { MobileStoreSubscription } from '@aglit-ai/types';
@@ -6,11 +7,13 @@ import { verifyMicrosoftSubscription } from './microsoft-subscription-service';
 import { accountSubscriptionTrial } from './account-subscription-trial';
 
 export const MOBILE_SUBSCRIPTION_PRODUCT = 'ai.aglit.anywhere.monthly';
-export const MAC_SUBSCRIPTION_PRODUCT = 'ai.aglit.desktop.monthly';
+export const MAC_SUBSCRIPTION_PRODUCT = MOBILE_SUBSCRIPTION_PRODUCT;
+// Retain verification of existing purchases from the retired standalone Mac record.
+const LEGACY_MAC_SUBSCRIPTION_PRODUCT = 'ai.aglit.desktop.monthly';
 const PACKAGE_ID = 'ai.aglit.mobile';
 export type MobileStore = 'apple' | 'google' | 'microsoft';
 export type StoreSubscription = MobileStoreSubscription;
-export type MobileBillingEnv = {
+export type MobileBillingEnv = StripeWebEnv & {
   TEAM_ACCESS_STATE?: DurableObjectNamespace;
   MOBILE_SUBSCRIPTION_EXPIRY?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
@@ -19,7 +22,7 @@ export type MobileBillingEnv = {
   APP_STORE_SERVER_KEY_ID?: string;
   APP_STORE_SERVER_PRIVATE_KEY?: string;
   APP_STORE_SERVER_ENVIRONMENT?: string;
-  /** Numeric identity from the actual Mac App Store Connect app record. No default. */
+  /** Retired standalone Mac record, used only to refresh historical purchases. No default. */
   APP_STORE_MAC_APP_ID?: string;
   GOOGLE_PLAY_SERVICE_ACCOUNT_JSON?: string;
   MICROSOFT_STORE_TENANT_ID?: string;
@@ -49,7 +52,7 @@ export function billingState(env: MobileBillingEnv, userId: string) {
     },
     writeStoreSubscription: async (record: StoreSubscription) => {
       const { user } = await users.getUser(userId);
-      const slot = record.store === 'apple' && record.productId === MAC_SUBSCRIPTION_PRODUCT ? 'appleMac' : record.store;
+      const slot = record.store === 'apple' && record.productId === LEGACY_MAC_SUBSCRIPTION_PRODUCT ? 'appleMac' : record.store;
       const subscriptions = { ...user.mobileSubscriptions, [slot]: record };
       const current = user.mobileSubscriptions?.[slot];
       if ((current?.verifiedAt ?? 0) >= record.verifiedAt ||
@@ -82,10 +85,10 @@ function appleServerPayload(jws: string) {
   if (parts.length !== 3) throw new Error('Invalid Apple server response');
   return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))));
 }
-async function verifyApple(env: MobileBillingEnv, userId: string, purchaseId: string, mac = false): Promise<StoreSubscription> {
-  const bundleId = mac ? 'ai.aglit.desktop.store' : PACKAGE_ID;
-  const productId = mac ? MAC_SUBSCRIPTION_PRODUCT : MOBILE_SUBSCRIPTION_PRODUCT;
-  if (mac && !/^[1-9][0-9]{0,19}$/.test(env.APP_STORE_MAC_APP_ID ?? '')) throw new Error('Mac App Store identity unavailable');
+async function verifyApple(env: MobileBillingEnv, userId: string, purchaseId: string, legacyMac = false): Promise<StoreSubscription> {
+  const bundleId = legacyMac ? 'ai.aglit.desktop.store' : PACKAGE_ID;
+  const productId = legacyMac ? LEGACY_MAC_SUBSCRIPTION_PRODUCT : MOBILE_SUBSCRIPTION_PRODUCT;
+  if (legacyMac && !/^[1-9][0-9]{0,19}$/.test(env.APP_STORE_MAC_APP_ID ?? '')) throw new Error('Mac App Store identity unavailable');
   if (!env.APP_STORE_SERVER_ISSUER_ID || !env.APP_STORE_SERVER_KEY_ID || !env.APP_STORE_SERVER_PRIVATE_KEY) throw new Error('Apple server credentials unavailable');
   const now = Math.floor(Date.now() / 1000);
   const token = await signJwt(env.APP_STORE_SERVER_PRIVATE_KEY, 'ES256', { alg: 'ES256', kid: env.APP_STORE_SERVER_KEY_ID, typ: 'JWT' },
@@ -101,8 +104,8 @@ async function verifyApple(env: MobileBillingEnv, userId: string, purchaseId: st
     result = await request();
   }
   const account = await billingAccountIds(userId);
-  if (mac && (String(result.appAppleId) !== env.APP_STORE_MAC_APP_ID || result.bundleId !== bundleId || result.environment !== environment))
-    throw new StorePurchaseError('Purchase does not belong to the configured Mac app');
+  if (String(result.appAppleId) !== (legacyMac ? env.APP_STORE_MAC_APP_ID : '6754395814') || result.bundleId !== bundleId || result.environment !== environment)
+    throw new StorePurchaseError('Purchase does not belong to the configured Apple app');
   const candidates: StoreSubscription[] = [];
   for (const group of result.data ?? []) for (const entry of group.lastTransactions ?? []) {
     const transaction = appleServerPayload(entry.signedTransactionInfo);
@@ -147,7 +150,7 @@ export async function verifyStoreSubscription(env: MobileBillingEnv, userId: str
 }
 export async function verifyMacStoreSubscription(env: MobileBillingEnv, userId: string, purchaseId: string) {
   if (!/^[1-9][0-9]{0,19}$/.test(purchaseId)) throw new StorePurchaseError('Invalid Apple purchase identifier');
-  return verifyApple(env, userId, purchaseId, true);
+  return verifyApple(env, userId, purchaseId);
 }
 export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id: string; email: string }, schedule = true) {
   const state = billingState(env, user.id);
@@ -155,14 +158,15 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
   const stored = Object.values(account.mobileSubscriptions ?? {}).filter((record): record is StoreSubscription => Boolean(record));
   const verified: StoreSubscription[] = [];
   let verificationUnavailable: unknown;
-  for (const record of releasePolicy.paidAccessEnabled ? stored : []) {
+  const verifySubscriptions = releasePolicy.purchasesEnabled || releasePolicy.paidAccessEnabled;
+  for (const record of verifySubscriptions ? stored : []) {
     // Store APIs refresh at most once per minute; expiry is always enforced, even inside that interval.
     let current: StoreSubscription;
     try {
-      const mac = record.store === 'apple' && record.productId === MAC_SUBSCRIPTION_PRODUCT;
-      if (mac && !/^[1-9][0-9]{0,19}$/.test(env.APP_STORE_MAC_APP_ID ?? '')) throw new Error('Mac App Store identity unavailable');
-      current = record.verifiedAt + 60000 > Date.now() && record.expiresAt > Date.now() ? record : mac
-        ? await verifyMacStoreSubscription(env, user.id, record.purchaseId) : await verifyStoreSubscription(env, user.id, record.store, record.purchaseId, record.microsoftStoreKey);
+      const legacyMac = record.store === 'apple' && record.productId === LEGACY_MAC_SUBSCRIPTION_PRODUCT;
+      if (legacyMac && !/^[1-9][0-9]{0,19}$/.test(env.APP_STORE_MAC_APP_ID ?? '')) throw new Error('Mac App Store identity unavailable');
+      current = record.verifiedAt + 60000 > Date.now() && record.expiresAt > Date.now() ? record : legacyMac
+        ? await verifyApple(env, user.id, record.purchaseId, true) : await verifyStoreSubscription(env, user.id, record.store, record.purchaseId, record.microsoftStoreKey);
     }
     catch (error) {
       if (error instanceof StorePurchaseError) current = { ...record, active: false, verifiedAt: Date.now() };
@@ -172,11 +176,16 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
     verified.push(current);
   }
   const trial = await accountSubscriptionTrial(env.USER_REGISTRY, account);
-  const currentSubscriptions = releasePolicy.paidAccessEnabled ? verified : stored;
+  const currentSubscriptions = verifySubscriptions ? verified : stored;
   const subscription = currentSubscriptions.filter(record => record.active && record.expiresAt > Date.now()).sort((a, b) => b.expiresAt - a.expiresAt)[0] ?? currentSubscriptions[0];
-  const hasSubscription = Boolean(subscription?.active && subscription.expiresAt > Date.now());
-  if (!trial.trialActive && !hasSubscription && verificationUnavailable) throw verificationUnavailable;
-  const expiresAt = Math.max(trial.trialActive ? trial.trialExpiresAt! : 0, hasSubscription ? subscription!.expiresAt : 0) || null;
+  const stripe = await stripeWebStatus(env, user.id, false, account.stripeWebBilling ?? null).catch(error => {
+    if (account.stripeWebBilling?.active) verificationUnavailable = error;
+    return null;
+  });
+  const stripeActive = Boolean(stripe?.active && stripe.expiresAt > Date.now());
+  const hasSubscription = stripeActive || Boolean(subscription?.active && subscription.expiresAt > Date.now());
+  if (releasePolicy.paidAccessEnabled && !trial.trialActive && !hasSubscription && verificationUnavailable) throw verificationUnavailable;
+  const expiresAt = Math.max(trial.trialActive ? trial.trialExpiresAt! : 0, stripeActive ? stripe!.expiresAt : hasSubscription ? subscription!.expiresAt : 0) || null;
   if (schedule && releasePolicy.paidAccessEnabled) {
     if (!env.MOBILE_SUBSCRIPTION_EXPIRY) throw new Error('Subscription expiry scheduler unavailable');
     const scheduler = env.MOBILE_SUBSCRIPTION_EXPIRY.get(env.MOBILE_SUBSCRIPTION_EXPIRY.idFromName(`mobile-subscription:v1:${user.id}`)) as unknown as {
@@ -184,6 +193,6 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
     };
     await scheduler.schedule(user.id, expiresAt ? Math.min(expiresAt, Date.now() + 60 * 60 * 1000) : Date.now() + 1000);
   }
-  return { userId: user.id, hasSubscription, teamExempt: false as const, ...trial, entitled: !releasePolicy.paidAccessEnabled || hasSubscription || trial.trialActive, store: subscription?.store ?? null,
-    expiresAt: releasePolicy.paidAccessEnabled ? expiresAt : null, productId: subscription?.productId ?? MOBILE_SUBSCRIPTION_PRODUCT, ...ids };
+  return { userId: user.id, hasSubscription, teamExempt: false as const, ...trial, entitled: !releasePolicy.paidAccessEnabled || hasSubscription || trial.trialActive, store: stripeActive ? 'stripe' as const : subscription?.store ?? null,
+    expiresAt: releasePolicy.paidAccessEnabled ? expiresAt : null, productId: stripeActive ? env.STRIPE_WEB_PRO_PRICE_ID! : subscription?.productId ?? MOBILE_SUBSCRIPTION_PRODUCT, ...ids };
 }

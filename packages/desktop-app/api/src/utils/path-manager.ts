@@ -118,7 +118,7 @@ export class PathManager {
     // Ordinary path discovery must not inspect or seed the physical user's accounts.
     const managed = ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST', 'AGLIT_CUSTOMER_VM_ONLY_HOST']
       .some(key => enabled(process.env[key])) ||
-      Boolean(process.env.AGLIT_MANAGED_DEVICE_ID?.trim() || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim());
+      Boolean(process.env.AGLIT_MANAGED_DEVICE_ID?.trim());
     return discoverProviderHomes({
       userHome: os.homedir(), appRuntimeRoot: this.getUserDataPath(),
       platform: process.platform, env: process.env, managed,
@@ -2078,58 +2078,6 @@ export class PathManager {
     );
     addCandidate(path.join(this.getAppInstallationPath(), 'native', 'WindowsInputHelper.exe'));
     return candidates;
-  }
-
-  static getHomeAssistantHelperPath(): string {
-    if (this.isDevMode()) {
-      const workspaceRoot = this.findWorkspaceRoot();
-      if (!workspaceRoot) {
-        throw new Error('Cannot find workspace root for dev home-assistant-helper');
-      }
-      const appPath = path.join(
-        workspaceRoot,
-        'packages',
-        'desktop-app',
-        'dist-electron',
-        'desktop-app',
-        'bin',
-        'AglitHomeAssistantHelper.app',
-        'Contents',
-        'MacOS',
-        'aglit-ai-home-assistant'
-      );
-      if (fs.existsSync(appPath)) {
-        return appPath;
-      }
-      return path.join(
-        workspaceRoot,
-        'packages',
-        'desktop-app',
-        'native',
-        'home-assistant-helper',
-        '.build',
-        'debug',
-        'aglit-ai-home-assistant'
-      );
-    }
-
-    const appPath = this.getRuntimePath(
-      'dist-electron',
-      'desktop-app',
-      'bin',
-      'AglitHomeAssistantHelper.app',
-      'Contents',
-      'MacOS',
-      'aglit-ai-home-assistant'
-    );
-    if (fs.existsSync(appPath)) {
-      return appPath;
-    }
-    return this.getRuntimePath('dist-electron', 'desktop-app', 'bin', 'aglit-ai-home-assistant');
-  }
-
-  static getHomeAssistantHelperCandidates(): string[] {
-    return [this.getHomeAssistantHelperPath()];
   }
 
   static getSdkIpcHelperPath(): string {

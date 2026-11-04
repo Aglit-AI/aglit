@@ -1,8 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
-import { inspectRecoverySession, type RecoveryApprovalStore } from '../agent/native-mcp-recovery-gate';
-import { inspectApprovalProjection, withApprovalCoverageFence } from '../agent/native-mcp-approval-projection';
+import { inspectRecoverySession, type RecoveryApprovalStore } from '@aglit-ai/runtime-api/node/approvals/native-mcp-recovery-gate';
+import { inspectApprovalProjection, withApprovalCoverageFence } from '@aglit-ai/runtime-api/node/approvals/native-mcp-approval-projection';
 
 const NAMESPACE = 'native-mcp-legacy-abandonments';
 const MAX_BYTES = 64 * 1024;

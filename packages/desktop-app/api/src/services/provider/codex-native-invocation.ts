@@ -1,6 +1,14 @@
+import { projectCodexResponse } from '@aglit-ai/runtime-api/provider/codex-response-stream';
+import { formatUntrustedToolData, visibleUserMessage } from '@aglit-ai/runtime-api/provider/prompt';
+import { holdClosingCodexHistoryHome, releaseCodexHistoryHomeLaunch } from './codex-history-home-custody';
+import { createCodexVoiceGateway } from '@aglit-ai/runtime-api/provider/codex-voice';
+import type { CodexHistoryOwner } from '@aglit-ai/runtime-api/provider/codex-history';
+import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
+import type { CodexRuntimeTools } from './codex-runtime-tools';
 import { codexAmbientTurnContext, type CodexAmbientContext } from './codex-native-ambient-context';
-import { isSuccessfulCodexReplyToolCall } from './codex-native-reply';
-import { drainCodexLifecycleHooks } from './codex-native-lifecycle-hooks';
+import { CodexAdapter, codexTextInput, resolveCodexUserInput } from '@aglit-ai/runtime-api/provider/codex-adapter';
+import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
+import { CODEX_LIFECYCLE_HOOK_FILENAME, drainCodexLifecycleHooks, writeCodexLifecycleHook } from './codex-native-lifecycle-hooks';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
@@ -14,14 +22,15 @@ import type {
   NativeUserSubmissionBoundary,
 } from '../chat/pending-user-message-service';
 import type { CodexNativeGuard } from './codex-native-hooks';
+import { codexNativeGuardManifest } from './codex-native-hooks';
 import {
   beginCodexPendingMcpGeneration,
   type CodexPendingMcpGeneration,
 } from './codex-pending-mcp-guard';
-import { codexNativeErrorSummary } from './codex-native-error-summary';
 import { captureNativeMcpChildBinding } from './codex-pending-mcp-ownership';
 import { resolveCodexNativeCommand } from './codex-native-command';
 import { nativeUserHistory, NativeUserHistory } from './codex-native-user-history';
+import { requestCodexUserInput } from './codex-native-user-input';
 import { isNativeMailboxContinuation } from '../chat/native-mailbox-continuation';
 import {
   readCustomerDevelopmentCodexAuthTokens,
@@ -68,7 +77,10 @@ export interface CodexNativeInput {
   ambientContext?: CodexAmbientContext;
   coldDeveloperInstructions?: string;
   prompt: string;
+  clientUserMessageId?: string;
   resumeSessionId?: string | null;
+  resumeRolloutPath?: string;
+  nativeModelProvider?: string;
   developerInstructions?: string;
   imagePath?: string;
 }
@@ -82,14 +94,46 @@ type NativeStartupDiagnostics = {
   childClosed: boolean;
 };
 
-type RpcMessage = {
-  id?: number | string;
-  method?: string;
-  params?: any;
-  result?: any;
-  error?: { code?: number; message: string };
-};
-const activeCustomerNativeConversations = new Map<string, CodexNativeConversation>();
+const activeNativeConversations = new Map<string, CodexNativeConversation>();
+const pendingNativeVoiceOffers = new Map<string, { agentId: string; callId: string; abort: AbortController }>();
+export function hasOwnedCodexHistoryOwner(sessionId: string, agentId: string, home: string): boolean {
+  const owner = activeNativeConversations.get(sessionId);
+  if (!owner) return false;
+  owner.assertHistoryOwner(agentId, home);
+  return true;
+}
+type NativeHistoryScope = Pick<CodexHistoryOwner,
+  'originalDeviceId' | 'agentId' | 'agentName' | 'accountNamespace' | 'originalCodexHome'>;
+
+/** Backend authority supplies this scope; saved bindings and HTTP selectors cannot admit a lease. */
+export async function acquireOwnedCodexHistoryLease(options: {
+  sessionId: string;
+  authorize(): Promise<NativeHistoryScope>;
+}): Promise<CodexHistoryOwner> {
+  const scope = Object.freeze({ ...await options.authorize() });
+  const owner = activeNativeConversations.get(options.sessionId);
+  if (!owner || ['originalDeviceId', 'agentId', 'agentName', 'accountNamespace', 'originalCodexHome']
+      .some(key => typeof scope[key as keyof NativeHistoryScope] !== 'string' || !scope[key as keyof NativeHistoryScope].trim()))
+    throw new Error('Original native history owner unavailable');
+  const assertCurrent = async () => {
+    const current = await options.authorize();
+    if (activeNativeConversations.get(options.sessionId) !== owner ||
+        Object.keys(scope).some(key => current[key as keyof NativeHistoryScope] !== scope[key as keyof NativeHistoryScope]))
+      throw new Error('Native history authority changed');
+    owner.assertHistoryOwner(scope.agentId, scope.originalCodexHome);
+  };
+  await assertCurrent();
+  return Object.freeze({ ...scope, assertCurrent,
+    request: async (method: string, params: Record<string, unknown>) => {
+      if (!['thread/list', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(method))
+        throw new Error('Native history lease is readonly');
+      await assertCurrent();
+      const result = await owner.readHistory(method, params);
+      await assertCurrent();
+      return result;
+    },
+  });
+}
 export interface ActiveCustomerNativeCatalog {
   sessionId: string; invocationId: string; threadId: string; codexHome: string;
   executableSha256: string; server: 'cua_repl'; available: boolean; tools: string[];
@@ -101,41 +145,102 @@ export async function inspectActiveCustomerCodexNativeRuntime(
   if (process.env.AGLIT_LOCAL_GUEST !== '1' || !/^[A-Za-z0-9._-]{1,128}$/.test(sessionId))
     throw new Error('Actual customer guest native session required');
   await assertAuthorized();
-  const conversation = activeCustomerNativeConversations.get(sessionId);
+  const conversation = activeNativeConversations.get(sessionId);
   if (!conversation) throw new Error('Start a Codex chat in this VM before validating native tools');
   const result = await conversation.inspectNativeCatalog();
   await assertAuthorized();
-  if (activeCustomerNativeConversations.get(sessionId) !== conversation)
+  if (activeNativeConversations.get(sessionId) !== conversation)
     throw new Error('Actual native invocation changed during inspection');
   return result;
 }
 
+/** The existing native owner handles voice; HTTP callers must supply their admitted chat scope. */
+export async function answerOwnedCodexVoice(options: {
+  sessionId: string; agentId: string; input: { callId: string; sdp: string; voice: string };
+  assertAuthorized(): Promise<void>;
+  signal?: AbortSignal;
+}): Promise<{ sdp: string }> {
+  await options.assertAuthorized();
+  if (options.signal?.aborted) throw new Error('Voice start was cancelled');
+  if (pendingNativeVoiceOffers.has(options.sessionId) || pendingNativeVoiceOffers.size >= 8)
+    throw new Error('A native voice offer is already pending');
+  const pending = { agentId: options.agentId, callId: options.input.callId, abort: new AbortController() };
+  pendingNativeVoiceOffers.set(options.sessionId, pending);
+  let owner: CodexNativeConversation | undefined;
+  let starting = false;
+  const cancel = () => {
+    pending.abort.abort();
+    if (starting) void owner?.stopVoice(options.agentId, options.input.callId).catch(() => {});
+  };
+  options.signal?.addEventListener('abort', cancel, { once: true });
+  if (options.signal?.aborted) cancel();
+  try {
+    const deadline = Date.now() + 15000;
+    // A new-chat utterance can be admitted before its original native process is ready.
+    // Join that owner; never manufacture a user turn or a second process to warm it.
+    while (!(owner = activeNativeConversations.get(options.sessionId)) && Date.now() < deadline) {
+      if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
+      await new Promise<void>(resolve => setTimeout(resolve, 100));
+    }
+    if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
+    if (!owner) throw new Error('The native chat owner is not ready for Voice');
+    await options.assertAuthorized();
+    if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
+    starting = true;
+    const answer = await owner.startVoice(options.agentId, options.input, options.assertAuthorized);
+    if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
+    await options.assertAuthorized();
+    if (activeNativeConversations.get(options.sessionId) !== owner)
+      throw new Error('The original native chat owner changed');
+    return answer;
+  } catch (error) {
+    if (starting) await owner?.stopVoice(options.agentId, options.input.callId);
+    throw error;
+  } finally {
+    options.signal?.removeEventListener('abort', cancel);
+    if (pendingNativeVoiceOffers.get(options.sessionId) === pending) pendingNativeVoiceOffers.delete(options.sessionId);
+  }
+}
+export async function stopOwnedCodexVoice(options: {
+  sessionId: string; agentId: string; callId: string; assertAuthorized(): Promise<void>;
+}): Promise<void> {
+  await options.assertAuthorized();
+  const pending = pendingNativeVoiceOffers.get(options.sessionId);
+  if (pending?.agentId === options.agentId && pending.callId === options.callId) pending.abort.abort();
+  await activeNativeConversations.get(options.sessionId)?.stopVoice(options.agentId, options.callId);
+}
+
 /** In-memory original-process proof only; identifiers never grant dispatch authority. */
 export function isOwnedResidentCodexProcess(sessionId: string, agentId: string, pid: number, idleOnly = false): boolean {
-  const original = activeCustomerNativeConversations.get(sessionId);
+  const original = activeNativeConversations.get(sessionId);
   return Boolean(original?.ownsProcess(agentId, pid) && (!idleOnly || original.canRetain()));
 }
 
 /** Preserve only the original process's evidence queue, never a credential or caller grant. */
 export function idleResidentCodexHookGeneration(sessionId: string, agentId: string, home: string): string | null {
-  return activeCustomerNativeConversations.get(sessionId)?.hookGeneration(agentId, home) ?? null;
+  return activeNativeConversations.get(sessionId)?.hookGeneration(agentId, home) ?? null;
+}
+
+/** Internal stop coordination uses the live native item lifecycle, not transcript logs. */
+export async function waitForCodexToolBoundary(sessionId: string, timeoutMs = 15000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    const conversation = activeNativeConversations.get(sessionId);
+    if (!conversation) return false;
+    if (conversation.atToolBoundary()) return true;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  } while (Date.now() < deadline);
+  return false;
 }
 
 /** Codex's native conversation protocol owns user input, independently of tool execution. */
 export class CodexNativeConversation {
+  private readonly harness = new CodexAdapter((method, params) => this.request(method, params));
   private developmentAccountId: string | null = null;
   private ambientContextSupported = false;
   private coldFallback = false;
   private startupObservedAt = performance.now();
-  private nextId = 0;
-  private pending = new Map<
-    number,
-    {
-      resolve: (result: any) => void;
-      reject: (error: Error) => void;
-      timeout: NodeJS.Timeout;
-    }
-  >();
+    private readonly rpc = new ProviderRpc(message => this.options.write(message));
   private threadId: string | null = null;
   private rolloutPath: string | null = null;
   private turnId: string | null = null;
@@ -143,14 +248,23 @@ export class CodexNativeConversation {
   private submitted = new Map<string, string>();
   private reconciled = new Map<string, string>();
   private finalMessage: string | null = null;
+  private finalMessageIdentity: { itemId: string; threadId: string; turnId: string } | null = null;
   private usage: Record<string, number> | undefined;
   private stopped = false;
   private idle = false;
   private closing = false;
   private reattachmentPending = false;
   private historyAbort = new AbortController();
-  private retryNotificationCount = 0;
+  private readonly toolsAbort = new AbortController();
   private pendingMcpCalls = new Set<string>();
+  private readonly nativeQuestions = new Map<string, { itemId: string; turnId: string; pendingId: string; controller: AbortController; resolved: boolean }>();
+  private readonly nativeVoiceListeners = new Set<(message: RpcMessage) => void>();
+  private voice: ReturnType<typeof createCodexVoiceGateway> | undefined;
+  private voiceLease = false;
+  private voiceCallId: string | undefined;
+  private voiceTurn = false;
+  private voiceBroker: typeof import('../chat/chat-orchestrator-service') | undefined;
+  private voiceAuthorityTimer: NodeJS.Timeout | undefined;
   private pendingMcpGeneration: CodexPendingMcpGeneration | null = null;
   private readonly invocationId = randomUUID();
   private nativeChild: Awaited<ReturnType<typeof captureNativeMcpChildBinding>> = null;
@@ -165,16 +279,19 @@ export class CodexNativeConversation {
       sessionId: string;
       agentId: string;
       codexHome?: string;
+      modelConnectionApiKey?: string;
       cwd?: string;
       guard?: CodexNativeGuard;
       nativeControlEnabled?: boolean;
       input: CodexNativeInput;
       mailbox: NativeUserMailbox;
+      tools: CodexRuntimeTools;
       history?: NativeUserHistory;
       write: (message: RpcMessage) => void;
       emit: (event: Record<string, unknown>) => void;
       finish: (failed: boolean) => void;
       onTurnCompleted?: () => Promise<void>;
+      onHistoryBinding?: (threadId: string, rolloutPath?: string) => Promise<void>;
       resident?: boolean;
       beforeTurnSubmission?: () => Promise<void>;
       startupDiagnostics?: () => NativeStartupDiagnostics;
@@ -185,26 +302,11 @@ export class CodexNativeConversation {
 
   private request(method: string, params: unknown, timeoutMs?: number): Promise<any> {
     if (this.stopped) return Promise.reject(new Error('Native conversation closed'));
-    const id = ++this.nextId;
     const startedAt = performance.now();
-    return new Promise((resolve, reject) => {
-      // Startup and resume can backfill/replay native storage under device pressure.
-      // They need a bounded loading deadline longer than ordinary control RPCs.
-      const timeout = setTimeout(
-        () => {
-          this.pending.delete(id);
-          reject(new Error('Codex native request timed out: ' + method));
-        },
-        timeoutMs ?? (method === 'initialize' || method === 'thread/resume' ? 120_000 : 30_000)
-      );
-      this.pending.set(id, { resolve, reject, timeout });
-      try {
-        this.options.write({ id, method, params });
-      } catch (error) {
-        clearTimeout(timeout);
-        this.pending.delete(id);
-        reject(error);
-      }
+    // Preserve native startup deadlines and platform timing observation.
+    return this.rpc.request(method, params, {
+      timeoutMs: timeoutMs ?? (method === 'initialize' || method === 'thread/resume' ? 120_000 : 30_000),
+      timeoutMessage: 'Codex native request timed out: ' + method,
     }).finally(() => {
       try { this.options.protocolTiming?.(method, Math.round(performance.now() - startedAt)); }
       catch { /* Timing observation cannot change native delivery. */ }
@@ -220,7 +322,7 @@ export class CodexNativeConversation {
         capabilities: { experimentalApi: true },
       });
       this.ambientContextSupported = typeof initialized?.userAgent === 'string' && initialized.userAgent.length <= 1024 &&
-        /^[A-Za-z0-9._-]+\/(?:0\.155\.0|0\.155\.1|0\.159\.2)(?:\s|$)/.test(initialized.userAgent);
+        /^[A-Za-z0-9._-]+\/(?:0\.155\.0|0\.155\.1|0\.159\.2|0\.166\.0)(?:\s|$)/.test(initialized.userAgent);
       this.options.write({ method: 'initialized', params: {} });
       if (this.options.resident && !this.ambientContextSupported) {
         // Compatibility qualifies the optimization, never the user's model access.
@@ -243,6 +345,10 @@ export class CodexNativeConversation {
           throw new Error('Original development Codex account login failed');
         }
       }
+      if (this.options.modelConnectionApiKey) {
+        const login = await this.request('account/login/start', { type: 'apiKey', apiKey: this.options.modelConnectionApiKey });
+        if (login?.type !== 'apiKey') throw new Error('Original model broker login failed');
+      }
       await this.prepareGuard();
       if (this.options.nativeControlEnabled) {
         if (!this.options.codexHome) throw new Error('Native plugin requires its scoped provider home');
@@ -256,27 +362,24 @@ export class CodexNativeConversation {
         }
       }
       const resumed = Boolean(this.options.input.resumeSessionId);
-      const response = await this.request(
-        resumed ? 'thread/resume' : 'thread/start',
-        resumed
-          ? {
-              threadId: this.options.input.resumeSessionId,
-              // Compaction reduces model context, not the persisted audit history.
-              // Do not hydrate every old tool result into one enormous RPC response.
-              excludeTurns: true,
-              ...(this.options.input.developerInstructions !== undefined
-                ? {
-                    developerInstructions: this.options.input.developerInstructions,
-                  }
-                : {}),
-            }
-          : { experimentalRawEvents: true, ...(this.coldFallback ? {developerInstructions: this.options.input.developerInstructions} : {}) }
-      );
+      const response = await this.harness.openThread({
+        threadId: this.options.input.resumeSessionId,
+        start: { experimentalRawEvents: true, dynamicTools: this.options.tools.definitions, ...(this.coldFallback ? { developerInstructions: this.options.input.developerInstructions } : {}) },
+        resume: {
+          ...(this.options.input.resumeRolloutPath ? { path: this.options.input.resumeRolloutPath } : {}),
+          ...(this.options.input.developerInstructions !== undefined
+            ? { developerInstructions: this.options.input.developerInstructions }
+            : {}),
+        },
+      });
       this.threadId = response.thread.id;
-      if (process.env.AGLIT_LOCAL_GUEST === '1') activeCustomerNativeConversations.set(this.options.sessionId, this);
+      activeNativeConversations.set(this.options.sessionId, this);
+      releaseCodexHistoryHomeLaunch(this.options.codexHome);
       this.pendingMcpGeneration?.bindThread(this.threadId!);
       this.rolloutPath = response.thread.path ?? null;
-      this.options.emit({ type: 'thread.started', thread_id: this.threadId });
+      await this.options.onHistoryBinding?.(this.threadId!, this.rolloutPath ?? undefined);
+      this.emit({ type: 'thread.started', thread_id: this.threadId });
+      if (this.rolloutPath) this.emit({ type: 'native.history_binding', threadId: this.threadId, rolloutPath: this.rolloutPath, originalCodexHome: this.options.codexHome });
       this.options.mailbox.registerNativeUserDelivery?.(this.options.sessionId);
       // Recover the crash window between native persistence and outbox acknowledgement.
       // Compare both identity and full content; matching a preview is never delivery.
@@ -299,14 +402,53 @@ export class CodexNativeConversation {
   retainsNativeProcess(): boolean { return this.options.resident === true; }
 
   isResidentIdle(): boolean {
-    return this.options.resident === true && this.idle && !this.stopped &&
+    return this.options.resident === true && this.idle && !this.stopped && !this.voiceLease &&
       this.nativeChildIsLive?.() === true && !this.turnId && !this.sending &&
-      !this.pendingMcpCalls.size && !this.pending.size;
+      !this.pendingMcpCalls.size && !this.nativeQuestions.size && this.rpc.pendingCount === 0;
   }
 
   canRetain(): boolean { return !this.closing && this.isResidentIdle(); }
 
+  private emit(event: Record<string, any>): void {
+    if (!this.voiceTurn) { this.options.emit(event); return; }
+    // The original native log remains authoritative. Publish its live projection
+    // through the existing scoped stream, without restarting the request engine.
+    const events: Record<string, unknown>[] = [];
+    const message = event.message, params = message?.params, item = params?.item;
+    if (event.type === 'turn.started') events.push({ type: 'message_stream_start' });
+    else if (event.type === 'native.response') {
+      for (const response of projectCodexResponse(message)) {
+        if (response.type === 'text_delta') {
+          events.push({ type: 'text_delta', delta: response.delta, id: response.id });
+          continue;
+        }
+        const reasoning = response.type === 'reasoning';
+        events.push({ type: 'message_added', message: { id: response.id, role: 'assistant', content: response.text,
+          sessionId: this.options.sessionId, timestamp: new Date().toISOString(), finalized: true,
+          messageType: reasoning ? 'thought' : 'message', ...(reasoning ? { isReasoning: true } : {}),
+          metadata: { nativeThreadId: params.threadId, nativeTurnId: params.turnId, nativeItemId: response.id } } });
+      }
+      if (message?.method === 'item/completed' && item?.type === 'userMessage' && typeof item.id === 'string') {
+        const content = (item.content ?? []).filter((part: any) => part.type === 'text' && typeof part.text === 'string')
+          .map((part: any) => part.text).join('\n');
+        if (content) events.push({ type: 'message_added', message: { id: item.id, role: 'user', content: visibleUserMessage(content),
+          sessionId: this.options.sessionId, timestamp: new Date().toISOString(),
+          metadata: { nativeThreadId: params.threadId, nativeTurnId: params.turnId, nativeItemId: item.id } } });
+      }
+    }
+    else if (event.type === 'turn.completed') {
+      this.voiceBroker!.setOwnedNativeVoiceTurnState(this.options.sessionId, this.options.agentId, this.nativeChild!.childPid, false);
+      events.push({ type: 'message_stream_end' }, { type: 'history_refresh' }, { type: 'session_finalized' });
+    }
+    else if (event.type === 'turn.failed') events.push({ type: 'provider_error', message: 'Native voice turn failed.' });
+    if (!events.length) return;
+    if (this.stopped || activeNativeConversations.get(this.options.sessionId) !== this) return;
+    for (const value of events)
+      this.voiceBroker?.emitEventToSession(this.options.sessionId, value, this.options.agentId);
+  }
+
   beginResidentClose(): void {
+    if (this.voiceLease) throw new Error('The original native voice call is still active');
     if (this.stopped) return;
     if (!this.isResidentIdle()) throw new Error('Active native work cannot be evicted');
     this.closing = true;
@@ -367,15 +509,16 @@ export class CodexNativeConversation {
         await this.deliverFollowUps();
         if (this.stopped) return;
         if (!this.turnId) throw new Error('Pending native user input did not start a turn');
-      } else {
+      } else if (this.options.input.prompt || this.options.input.imagePath) {
         // Initial requests and explicit image input still need their own prompt.
-        const input: any[] = [{ type: 'text', text: this.options.input.prompt, text_elements: [] }];
+        const input: any[] = [codexTextInput(this.options.input.prompt)];
         if (this.options.input.imagePath) {
           input.push({ type: 'localImage', path: this.options.input.imagePath });
         }
-        const started = await this.request('turn/start', {
-          threadId: this.threadId,
+        const started = await this.harness.submit({
+          threadId: this.threadId!,
           input,
+          clientUserMessageId: this.options.input.clientUserMessageId,
           ...codexAmbientTurnContext(this.options.input.ambientContext),
         });
         this.turnId = started.turn.id;
@@ -522,7 +665,7 @@ export class CodexNativeConversation {
       if (!layer || layer.errors?.length) throw new Error('Cannot load the Codex command guard');
       const hooks = (layer.hooks ?? []).filter((hook: any) => hook.sourcePath === sourcePath);
       if (hooks.length !== expected.length)
-        throw new Error('Codex command guard differs from the runtime-owned policy');
+        throw new Error('Codex command guard differs from the runtime-owned policy (hook_count)');
       return expected.map(policy => {
         const hook = hooks.find((entry: any) => entry.eventName === policy.eventName && entry.command === policy.command);
         if (
@@ -536,7 +679,16 @@ export class CodexNativeConversation {
           typeof hook.key !== 'string' ||
           !/^sha256:[a-f0-9]{64}$/.test(hook.currentHash)
         ) {
-          throw new Error('Codex command guard differs from the runtime-owned policy');
+          const fields = !hook ? ['command'] : [
+            hook.handlerType !== 'command' && 'handler',
+            hook.command !== policy.command && 'command',
+            hook.matcher !== policy.matcher && 'matcher',
+            !hook.enabled && 'enabled', hook.async && 'async',
+            Number(hook.timeoutSec) !== 5 && 'timeout',
+            typeof hook.key !== 'string' && 'key',
+            !/^sha256:[a-f0-9]{64}$/.test(hook.currentHash) && 'hash',
+          ].filter(Boolean);
+          throw new Error(`Codex command guard differs from the runtime-owned policy (${fields.join(',')})`);
         }
         return hook;
       });
@@ -621,12 +773,12 @@ export class CodexNativeConversation {
         }
         this.submitted.set(key, entry.message);
         try {
-          const response = await this.request(activeTurnId ? 'turn/steer' : 'turn/start', {
-            threadId: this.threadId,
-            ...(activeTurnId ? { expectedTurnId: activeTurnId } : {}),
+          const response = await this.harness.submit({
+            threadId: this.threadId!,
+            turnId: activeTurnId,
             clientUserMessageId: key,
             ...codexAmbientTurnContext(this.options.input.ambientContext),
-            input: [{ type: 'text', text: entry.message, text_elements: [] }],
+            input: [codexTextInput(entry.message)],
           });
           // This response acknowledges enqueueing only. Do not remove the outbox record
           // until item/completed confirms the exact native user message.
@@ -648,7 +800,7 @@ export class CodexNativeConversation {
   private drainLifecycleHooks(): void {
     if (!this.threadId || !this.turnId || !this.options.guard) return;
     drainCodexLifecycleHooks(this.options.guard.lifecycleDirectory, this.threadId, this.turnId,
-      hook => this.options.emit({ type: 'native.tool_hook', hook }));
+      hook => this.emit({ type: 'native.tool_hook', hook }));
   }
 
   private async refreshDevelopmentAccountTokens(message: RpcMessage): Promise<void> {
@@ -672,6 +824,16 @@ export class CodexNativeConversation {
 
   receive(message: RpcMessage): void {
     if (this.stopped) return;
+    for (const listener of this.nativeVoiceListeners) {
+      try { listener(message); } catch { /* Voice presentation cannot change tool authorization. */ }
+    }
+    if (message.params?.threadId === this.threadId &&
+        ['thread/realtime/closed', 'thread/realtime/error'].includes(message.method ?? '')) {
+      clearInterval(this.voiceAuthorityTimer); this.voiceAuthorityTimer = undefined;
+      this.voiceLease = false; this.voiceCallId = undefined;
+      this.voice?.close();
+      this.voice = undefined;
+    }
     if (message.id === undefined && message.method === 'mcpServer/startupStatus/updated') {
       // Preserve vendor startup timing without server names, thread IDs or errors.
       const status = message.params?.status;
@@ -682,22 +844,84 @@ export class CodexNativeConversation {
     }
     try {
       this.drainLifecycleHooks();
-      if (!message.method && typeof message.id === 'number' && this.pending.has(message.id)) {
-        const request = this.pending.get(message.id)!;
-        clearTimeout(request.timeout);
-        this.pending.delete(message.id);
-        if (message.error) request.reject(new Error(message.error.message));
-        else request.resolve(message.result);
-        return;
-      }
+      if (this.rpc.receive(message)) return;
       if (message.id !== undefined && message.method) {
+        if (message.method === 'item/tool/call') {
+          const params = message.params ?? {};
+          const callId = randomUUID();
+          if (!this.threadId || params.threadId !== this.threadId || !this.turnId ||
+              params.turnId !== this.turnId || params.namespace !== 'aglit' ||
+              typeof params.tool !== 'string' || !params.arguments ||
+              typeof params.arguments !== 'object' || Array.isArray(params.arguments)) {
+            this.options.write({ id: message.id, error: { code: -32602, message: 'Invalid runtime tool request' } });
+            return;
+          }
+          this.pendingMcpCalls.add(callId);
+          void this.options.tools.execute(params.tool, params.arguments, callId, this.toolsAbort.signal).then(result => {
+            if (!this.stopped) this.options.write({ id: message.id, result: {
+              contentItems: (Array.isArray(result.content) ? result.content : []).filter((item: any) => item.type === 'text')
+                .map((item: any) => ({ type: 'inputText', text: formatUntrustedToolData(String(item.text ?? '')) })), success: !result.isError,
+            } });
+          }).catch(error => {
+            if (!this.stopped) this.options.write({ id: message.id, result: {
+              contentItems: [{ type: 'inputText', text: formatUntrustedToolData(error instanceof Error ? error.message : 'Tool failed') }], success: false,
+            } });
+          }).finally(() => {
+            this.pendingMcpCalls.delete(callId);
+            if (this.pendingTurnCompletion) void this.completeTurn();
+          });
+          return;
+        }
+        if (message.method === 'item/tool/requestUserInput') {
+          const params = message.params;
+          if (!this.threadId || !this.turnId || params?.threadId !== this.threadId ||
+              params?.turnId !== this.turnId || typeof params?.itemId !== 'string' || !params.itemId) {
+            this.options.write({ id: message.id, error: {
+              code: -32602, message: 'User input request does not belong to the active Codex turn',
+            } });
+            return;
+          }
+          const pendingId = `native-user-input:${params.itemId}`;
+          if ([...this.nativeQuestions.values()].some(question => question.itemId === params.itemId)) {
+            this.options.write({ id: message.id, error: {
+              code: -32602, message: 'User input request is already pending',
+            } });
+            return;
+          }
+          const questionKey = `${typeof message.id}:${message.id}`;
+          const question = { itemId: params.itemId, turnId: this.turnId, pendingId, controller: new AbortController(), resolved: false };
+          const abortQuestion = () => question.controller.abort();
+          this.toolsAbort.signal.addEventListener('abort', abortQuestion, { once: true });
+          this.nativeQuestions.set(questionKey, question);
+          if (params.isBlocking === true) this.pendingMcpCalls.add(pendingId);
+          void resolveCodexUserInput(params, {
+            threadId: this.threadId,
+            turnId: this.turnId,
+            signal: question.controller.signal,
+            request: (request, signal) => requestCodexUserInput({
+              agentId: this.options.agentId, sessionId: this.options.sessionId, request, signal,
+            }),
+          }).then(result => {
+            if (!this.stopped && !question.resolved) this.options.write({ id: message.id, result });
+          }).catch(() => {
+            if (!this.stopped && !question.resolved) this.options.write({ id: message.id, error: {
+              code: -32000, message: 'User input request was cancelled or could not be resolved',
+            } });
+          }).finally(() => {
+            this.toolsAbort.signal.removeEventListener('abort', abortQuestion);
+            this.nativeQuestions.delete(questionKey);
+            this.pendingMcpCalls.delete(pendingId);
+            if (this.pendingTurnCompletion) void this.completeTurn();
+          });
+          return;
+        }
         if (message.method === 'account/chatgptAuthTokens/refresh') {
           void this.refreshDevelopmentAccountTokens(message).catch(() => {
             this.fail(new Error('Original development Codex account response failed'));
           });
           return;
         }
-        // Aglit's MCP server owns approvals and user questions. Unsupported native
+        // Tool approvals retain their existing policy boundary. Unsupported native
         // requests cannot silently grant permission or invent user answers.
         const params = message.params ?? {}, meta = params._meta ?? {};
         let turn: any;
@@ -728,10 +952,28 @@ export class CodexNativeConversation {
         return;
       }
       const params = message.params ?? {};
+      if (typeof params.threadId === 'string' && this.threadId && params.threadId !== this.threadId) return;
+      if (message.method === 'serverRequest/resolved' && params.threadId === this.threadId) {
+        const question = this.nativeQuestions.get(`${typeof params.requestId}:${params.requestId}`);
+        if (question) {
+          question.resolved = true;
+          question.controller.abort();
+          this.pendingMcpCalls.delete(question.pendingId);
+          if (this.pendingTurnCompletion) void this.completeTurn();
+        }
+        return;
+      }
       if (message.method === 'turn/started') {
+        if (this.voiceLease && this.idle) {
+          this.voiceBroker!.setOwnedNativeVoiceTurnState(this.options.sessionId, this.options.agentId, this.nativeChild!.childPid, true);
+          this.voiceTurn = true; this.idle = false;
+        }
         this.turnId = params.turn.id;
         this.finalMessage = null;
-        this.options.emit({ type: 'turn.started' });
+        this.finalMessageIdentity = null;
+        this.emit({ type: 'turn.started' });
+      } else if (message.method === 'item/agentMessage/delta') {
+        this.emit({ type: 'native.response', message });
       } else if (message.method === 'item/started' && params.item?.type === 'mcpToolCall') {
         if (typeof params.item.id !== 'string')
           throw new Error('Native pending MCP call has no identity');
@@ -740,79 +982,27 @@ export class CodexNativeConversation {
       } else if (message.method === 'item/completed') {
         const item = params.item;
         this.confirmUserItem(item);
+        if (this.voiceTurn && item?.type === 'userMessage') this.emit({ type: 'native.response', message });
         if (item?.type === 'agentMessage') {
-          if (item.phase === 'final_answer') this.finalMessage = item.text;
-          else
-            this.options.emit({
-              type: 'item.completed',
-              item: {
-                id: item.id,
-                type: 'agent_message',
-                text: item.text,
-              },
-            });
+          if (item.phase === 'final_answer') {
+            this.finalMessage = item.text;
+            this.finalMessageIdentity = typeof item.id === 'string' && typeof params.threadId === 'string' && typeof params.turnId === 'string'
+              ? { itemId: item.id, threadId: params.threadId, turnId: params.turnId } : null;
+          }
+          else this.emit({ type: 'native.response', message });
         } else if (item?.type === 'mcpToolCall') {
           this.pendingMcpCalls.delete(item.id);
           if (this.pendingMcpGeneration) this.persistPendingMcpCalls();
-          this.options.emit({
+          this.emit({
             type: 'item.completed',
             item: {
               ...item,
               type: 'mcp_tool_call',
             },
           });
-          const replyDelivered = isSuccessfulCodexReplyToolCall(item, this.options.agentId) &&
-            !this.sending && this.pendingMcpCalls.size === 0 &&
-            this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length === 0;
-          if (replyDelivered) {
-            // The audited reply already closed the customer job. Do not ask the
-            // model for another response against that now-completed authority.
-            // A concurrent tool/input keeps the ordinary native drain path.
-            this.finalMessage = null;
-            this.pendingTurnCompletion = true;
-          }
-          if (this.pendingTurnCompletion) void this.completeTurn(replyDelivered);
-        } else if (item?.type === 'commandExecution') {
-          this.options.emit({
-            type: 'item.completed',
-            item: {
-              ...item,
-              type: 'command_execution',
-              aggregated_output: item.aggregatedOutput,
-              exit_code: item.exitCode,
-            },
-          });
-        } else if (item?.type === 'imageView') {
-          this.options.emit({
-            type: 'item.completed',
-            item: {
-              id: item.id,
-              type: 'mcp_tool_execution',
-              tool_name: 'view_image',
-              arguments: { path: item.path },
-            },
-          });
-        } else if (item?.type === 'fileChange') {
-          this.options.emit({
-            type: 'item.completed',
-            item: {
-              ...item,
-              type: 'file_change',
-              changes: (item.changes ?? []).map((change: any) => ({
-                ...change,
-                kind: change.kind?.type,
-              })),
-            },
-          });
+          if (this.pendingTurnCompletion) void this.completeTurn();
         } else if (item?.type === 'reasoning') {
-          this.options.emit({
-            type: 'item.completed',
-            item: {
-              ...item,
-              type: 'reasoning',
-              text: (item.summary ?? []).join('\n'),
-            },
-          });
+          this.emit({ type: 'native.response', message });
         }
       } else if (message.method === 'thread/tokenUsage/updated') {
         const last = params.tokenUsage?.last;
@@ -826,38 +1016,73 @@ export class CodexNativeConversation {
         const completedTurnId = params.turn.id;
         if (typeof completedTurnId !== 'string' || this.completedTurns.has(completedTurnId)) return;
         if (completedTurnId !== this.turnId) return;
+        if (this.voiceTurn && params.turn.status === 'interrupted') {
+          for (const question of this.nativeQuestions.values()) if (question.turnId === completedTurnId) {
+            question.resolved = true; question.controller.abort(); this.pendingMcpCalls.delete(question.pendingId);
+          }
+        }
         this.completedTurns.add(completedTurnId);
         if (this.completedTurns.size > 512)
           this.completedTurns.delete(this.completedTurns.values().next().value!);
         this.turnId = null;
-        if (params.turn.status !== 'completed') {
+        if (params.turn.status !== 'completed' && !(this.voiceTurn && params.turn.status === 'interrupted')) {
           this.fail(new Error(params.turn.error?.message ?? 'Codex native turn interrupted'));
           return;
         }
         this.pendingTurnCompletion = true;
         void this.completeTurn();
       } else if (message.method === 'error') {
-        if (params.willRetry) {
-          // Use the ordinary persisted chat path, without final-answer phase. Raw
-          // transport diagnostics can contain private request data and stay native.
-          this.options.emit({
-            type: 'item.completed',
-            item: {
-              id: `native-retry-${++this.retryNotificationCount}`,
-              type: 'agent_message',
-              text: `${codexNativeErrorSummary(params.error)}. Retrying your request; your task is still open.`,
-            },
-          });
-        } else {
-          this.fail(new Error(params.error?.message ?? 'Codex native error'));
-        }
+        if (!params.willRetry) this.fail(new Error(params.error?.message ?? 'Codex native error'));
       }
     } catch (error) {
       this.fail(error);
     }
   }
 
-  private async completeTurn(replyDelivered = false): Promise<void> {
+  async startVoice(agentId: string, input: { callId: string; sdp: string; voice: string }, assertAuthorized: () => Promise<void>): Promise<{ sdp: string }> {
+    if (this.options.agentId !== agentId || this.stopped || !this.threadId || !this.options.resident ||
+        !this.nativeChild || !this.nativeChildIsLive?.())
+      throw new Error('The original native conversation must be ready before starting Voice');
+    if (this.voiceLease) throw new Error('A native voice call is already active in this chat');
+    this.voice ??= createCodexVoiceGateway({
+      generation: this.nativeChild?.childPid ?? 0, provider: 'codex',
+      request: (method, params) => this.request(method, params),
+      subscribe: listener => { this.nativeVoiceListeners.add(listener); return () => this.nativeVoiceListeners.delete(listener); },
+    }, () => !this.stopped && Boolean(this.threadId), OPENAI_CODEX_REALTIME_VOICES, {
+      getThreadId: async () => this.threadId!,
+    });
+    this.voiceLease = true; this.voiceCallId = input.callId;
+    try {
+      this.voiceBroker = await import('../chat/chat-orchestrator-service');
+      if (this.stopped || !this.voiceLease || this.voiceCallId !== input.callId)
+        throw new Error('Voice start was cancelled');
+      const answer = await this.voice.gateway.answerOffer(input);
+      if (this.stopped || !this.voiceLease || this.voiceCallId !== input.callId)
+        throw new Error('Voice start was cancelled');
+      let checking = false;
+      this.voiceAuthorityTimer = setInterval(() => {
+        if (checking) return; checking = true;
+        void assertAuthorized().catch(() => this.stopVoice(agentId, input.callId))
+          .finally(() => { checking = false; }).catch(() => {});
+      }, 1000);
+      this.voiceAuthorityTimer.unref();
+      return answer;
+    }
+    catch (error) {
+      if (this.voiceCallId === input.callId) { this.voiceLease = false; this.voiceCallId = undefined; }
+      throw error;
+    }
+  }
+
+  async stopVoice(agentId: string, callId: string): Promise<void> {
+    if (this.options.agentId !== agentId) throw new Error('Original native voice owner required');
+    if (this.voiceCallId !== callId) return;
+    clearInterval(this.voiceAuthorityTimer); this.voiceAuthorityTimer = undefined;
+    await this.voice?.gateway.stop(callId);
+    if (this.voiceCallId === callId) { this.voiceLease = false; this.voiceCallId = undefined; }
+  }
+
+  private async completeTurn(): Promise<void> {
     if (
       this.stopped ||
       this.sending ||
@@ -869,46 +1094,39 @@ export class CodexNativeConversation {
       return;
     this.pendingTurnCompletion = false;
     try {
-      if (!replyDelivered && this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
+      if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
         await this.deliverFollowUps();
         return;
       }
       this.completingTurn = true;
       try {
-        if (!replyDelivered) await this.options.onTurnCompleted?.();
+        if (!this.voiceTurn) await this.options.onTurnCompleted?.();
       } finally {
         this.completingTurn = false;
       }
       if (this.stopped) return;
-      if (!replyDelivered && this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
+      if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
         await this.deliverFollowUps();
         return;
       }
       if (this.finalMessage) {
-        this.options.emit({
-          type: 'item.completed',
-          item: {
-            type: 'agent_message',
-            text: this.finalMessage,
-            phase: 'final_answer',
+        this.emit({ type: 'native.response', message: {
+          method: 'item/completed', params: {
+            threadId: this.finalMessageIdentity?.threadId, turnId: this.finalMessageIdentity?.turnId,
+            item: { id: this.finalMessageIdentity?.itemId, type: 'agentMessage', text: this.finalMessage, phase: 'final_answer' },
           },
-        });
-        this.options.emit({
-          type: 'response_item',
-          payload: {
-            type: 'message',
-            role: 'assistant',
-            phase: 'final_answer',
-            content: [{ type: 'output_text', text: this.finalMessage }],
-          },
-        });
+        } });
       }
-      this.options.emit({ type: 'turn.completed', usage: this.usage });
+      this.emit({ type: 'turn.completed', usage: this.usage });
       if (this.options.resident) {
         this.idle = true;
         if (this.poll) clearInterval(this.poll);
         this.poll = null;
       } else this.stop();
+      if (this.voiceTurn) {
+        this.voiceTurn = false;
+        return;
+      }
       this.options.finish(false);
     } catch (error) {
       this.fail(error);
@@ -920,10 +1138,10 @@ export class CodexNativeConversation {
     if (error instanceof Error && error.message === 'Codex native request timed out: initialize') {
       const diagnostics = this.options.startupDiagnostics?.();
       if (diagnostics) {
-        this.options.emit({ type: 'native.protocol_diagnostic', method: 'initialize', ...diagnostics });
+        this.emit({ type: 'native.protocol_diagnostic', method: 'initialize', ...diagnostics });
       }
     }
-    this.options.emit({
+    this.emit({
       type: 'turn.failed',
       error: {
         message: error instanceof Error ? error.message : String(error),
@@ -948,7 +1166,7 @@ export class CodexNativeConversation {
     if (!this.pendingMcpGeneration) return;
     const generationId = this.pendingMcpGeneration.id;
     this.pendingMcpGeneration.retireAfterProcessExit(code, signal);
-    this.options.emit({
+    this.emit({
       type: 'native.pending_mcp_generation_retired',
       generationId,
       code,
@@ -965,6 +1183,22 @@ export class CodexNativeConversation {
     // The original ChildProcess object is stronger provenance than ps lstart.
     // Exit can precede close while inherited stdio stays open; never bind a reused PID.
     if (originalChildIsLive()) { this.nativeChild = binding; this.nativeChildIsLive = originalChildIsLive; }
+  }
+
+  atToolBoundary(): boolean {
+    return !this.stopped && this.threadId !== null && this.pendingMcpCalls.size === 0;
+  }
+
+  assertHistoryOwner(agentId: string, codexHome: string): void {
+    if (this.stopped || !this.nativeChildIsLive?.() || !this.threadId ||
+        this.options.agentId !== agentId || this.options.codexHome !== codexHome)
+      throw new Error('Original live native history owner unavailable');
+  }
+
+  readHistory(method: string, params: Record<string, unknown>): Promise<any> {
+    if (!['thread/list', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(method))
+      throw new Error('Native history lease is readonly');
+    return this.request(method, params);
   }
 
   async inspectNativeCatalog(): Promise<ActiveCustomerNativeCatalog> {
@@ -986,18 +1220,22 @@ export class CodexNativeConversation {
   stop(): void {
     if (this.stopped) return;
     try { this.drainLifecycleHooks(); } catch {
-      this.options.emit({ type: 'native.hook_evidence_failed' });
+      this.emit({ type: 'native.hook_evidence_failed' });
     }
     this.stopped = true;
-    if (activeCustomerNativeConversations.get(this.options.sessionId) === this)
-      activeCustomerNativeConversations.delete(this.options.sessionId);
+    if (this.options.startupDiagnostics?.().childClosed === false)
+      holdClosingCodexHistoryHome(this.options.codexHome);
+    if (activeNativeConversations.get(this.options.sessionId) === this)
+      activeNativeConversations.delete(this.options.sessionId);
     this.historyAbort.abort();
+    this.toolsAbort.abort();
+    this.voice?.close();
+    clearInterval(this.voiceAuthorityTimer); this.voiceAuthorityTimer = undefined;
+    this.voice = undefined; this.voiceLease = false; this.voiceCallId = undefined;
+    this.nativeVoiceListeners.clear();
+    this.nativeQuestions.clear();
     if (this.poll) clearInterval(this.poll);
-    for (const request of this.pending.values()) {
-      clearTimeout(request.timeout);
-      request.reject(new Error('Native conversation closed before acknowledgement'));
-    }
-    this.pending.clear();
+    this.rpc.reset(new Error('Native conversation closed before acknowledgement'));
   }
 }
 
@@ -1011,10 +1249,12 @@ export interface CodexNativeInvocationOptions {
   input: CodexNativeInput;
   guard: CodexNativeGuard;
   mailbox: NativeUserMailbox;
+  tools: CodexRuntimeTools;
   displayCommand: string;
   cleanupFn: () => Promise<void>;
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
   onTurnCompleted?: () => Promise<void>;
+  onHistoryBinding?: (threadId: string, rolloutPath?: string) => Promise<void>;
 
   resident?: boolean;
   assertResidentTurnAuthorized?: () => Promise<void>;
@@ -1103,6 +1343,28 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   const cleanup = async () => { if (!cleaned) { cleaned = true; await lifetimeCleanup(); } };
   const emit = (event: Record<string, unknown>) => turn.emit(event);
   const nativeCommand = resolveCodexNativeCommand(options.command, options.args, options.env);
+  const originalGuard = options.guard;
+  const unboundManifest = codexNativeGuardManifest(originalGuard);
+  const lifecyclePath = path.join(nativeCommand.env.CODEX_HOME!, CODEX_LIFECYCLE_HOOK_FILENAME);
+  const unboundLifecycle = fs.readFileSync(lifecyclePath);
+  // The native hook protocol also concatenates namespace and function names.
+  // Enumerate exact registered aliases; a shared prefix grants no authority.
+  nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES = JSON.stringify(options.tools.definitions
+    .flatMap(namespace => namespace.tools.flatMap(tool => [tool.name,
+      `${namespace.name}.${tool.name}`, `${namespace.name}__${tool.name}`, `${namespace.name}${tool.name}`])));
+  writeCodexLifecycleHook(nativeCommand.env, JSON.parse(nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES));
+  const boundLifecycle = fs.readFileSync(lifecyclePath);
+  // Hook environments can be empty. Bind the exact host-owned registration and
+  // audit location into the trusted command, preserving shell inherit=none.
+  const guardPolicy = Buffer.from(JSON.stringify({
+    tools: JSON.parse(nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES),
+    nativeIoEnabled: nativeCommand.env.AGLIT_CODEX_NATIVE_IO_ENABLED === '1',
+    home: nativeCommand.env.CODEX_HOME,
+  })).toString('base64url');
+  options = { ...options, guard: { ...options.guard,
+    command: `${options.guard.command} ${guardPolicy}` } };
+  const boundManifest = codexNativeGuardManifest(options.guard);
+  fs.writeFileSync(options.guard.manifestPath, boundManifest);
   let child: ReturnType<typeof spawn>;
   try {
     child = spawn(
@@ -1156,8 +1418,12 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     guard: options.guard,
     nativeControlEnabled: options.env.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1',
     input: options.input,
+    modelConnectionApiKey: options.input.nativeModelProvider === 'openai' && !usesCustomerDevelopmentCodexAccount()
+      ? nativeCommand.env.AGLIT_PROXY_DUMMY_TOKEN : undefined,
     mailbox: options.mailbox,
+    tools: options.tools,
     onTurnCompleted: () => options.onTurnCompleted?.() ?? Promise.resolve(),
+    onHistoryBinding: (threadId, rolloutPath) => options.onHistoryBinding?.(threadId, rolloutPath) ?? Promise.resolve(),
     resident,
     beforeTurnSubmission: () => resident ? admission.promise : Promise.resolve(),
     startupDiagnostics: () => ({ childPid: child.pid ?? null, stdoutChars, stderrChars, stdoutLines, bufferedStdoutChars: buffer.length, stdinDestroyed: nativeStdin.destroyed, childClosed: closed !== null }),
@@ -1231,6 +1497,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     }
     terminate();
     closed = { code: failed ? 1 : code, signal: failed ? null : signal };
+    releaseCodexHistoryHomeLaunch(nativeCommand.env.CODEX_HOME);
     turn.close(closed.code, closed.signal);
     void cleanup();
     onNativeClosed?.();
@@ -1280,6 +1547,20 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
       reattachNative: async next => {
         await turn.settled();
         if (!conversation.canRetain()) throw new Error('Original native owner is not idle');
+        // The ordinary config writer stages an unbound guard for a new process.
+        // Reuse must restore this original child's exact registered policy, not
+        // drop its arguments or reset its lifecycle catalogue to an empty set.
+        if (next.guard.manifestPath !== originalGuard.manifestPath ||
+            next.guard.lifecycleDirectory !== originalGuard.lifecycleDirectory ||
+            codexNativeGuardManifest(next.guard) !== unboundManifest)
+          throw new Error('Changed developer policy requires a new native process');
+        const stagedManifest = fs.readFileSync(originalGuard.manifestPath, 'utf8');
+        const stagedLifecycle = fs.readFileSync(lifecyclePath);
+        if (![unboundManifest, boundManifest].includes(stagedManifest) ||
+            !stagedLifecycle.equals(unboundLifecycle) && !stagedLifecycle.equals(boundLifecycle))
+          throw new Error('Changed developer policy requires a new native process');
+        fs.writeFileSync(originalGuard.manifestPath, boundManifest);
+        fs.writeFileSync(lifecyclePath, boundLifecycle);
         // Rejected proof must retain the previous owner's teardown authority and
         // completed channels; the next request's handle does not exist yet.
         await conversation.reattach(next.input);

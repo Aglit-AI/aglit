@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),{fork}=require('node:child_process');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
-const {createControllerPeer}=require('./pipeline-controller-peer.cjs');
+const {createControllerPeer,isControllerReturnedError}=require('./pipeline-controller-peer.cjs');
 const {createControllerParentBridge}=require('./pipeline-controller-parent-bridge.cjs');
 const {verifyManifest}=require('./pipeline-controller-manifest.cjs');
 const {createControllerParentRetention}=require('./pipeline-controller-custody.cjs');
@@ -34,7 +34,9 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   resident={child,exit,hasExited:()=>exited};
   const peer=createControllerPeer({endpoint:child,channel,dispatch:async()=>{throw Error('Unissued controller callback refused');}});
   child.once('error',()=>{peer.close();onError(error());});
-  const allowedOptions={stateRoot};for(const key of callbacks)if(bridge.options[key]!==undefined)allowedOptions[key]=bridge.options[key];
+  let transferStarted=false;
+  const allowedOptions={stateRoot,...(bridge.options.localSdkControlPath?{localSdkControlPath:bridge.options.localSdkControlPath}:{})};for(const key of callbacks)if(bridge.options[key]!==undefined)allowedOptions[key]=key==='controllerOwnershipTransfer'
+   ? (...args)=>{transferStarted=true;return bridge.options[key](...args);} : bridge.options[key];
   try{
    await retention.retain({pid:child.pid,entry:verified.entry,manifestSha256:verified.manifestSha256});
    const revision=await peer.call('initialize',[allowedOptions]);
@@ -45,7 +47,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
     if(JSON.stringify(actual?.binding)!==JSON.stringify(activation))throw Error('Prepared activation has no exact durable catalog binding');
    }
    custody?.assertCurrent();
-   const selected={child,peer,exit,custody,hasExited:()=>exited,verified,revision,handoff};resident=selected;return selected;
+   const selected={child,peer,exit,custody,hasExited:()=>exited,verified,revision,handoff,activationCallState:'never-sent',transferStarted:()=>transferStarted};resident=selected;return selected;
   }catch(error){
    // No activate frame has been sent from open(). Only this positively unstarted
    // child can acknowledge SQL closure without draining underlying package work.
@@ -77,7 +79,9 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    throw cause;
   }
   phase='activating';
-  const actual=await next.peer.call('activate',[{binding,receipt:receipt||null}]);
+  let actual;next.activationCallState='pending';
+  try{actual=await next.peer.call('activate',[{binding,receipt:receipt||null}]);next.activationCallState='settled';}
+  catch(cause){next.activationCallState=isControllerReturnedError(cause)?'settled':'unknown';throw cause;}
   if(!actual||!/^[a-f0-9]{64}$/.test(actual.stateSha256)||actual.previousStateSha256!==binding.previousStateSha256||
    JSON.stringify(actual.binding)!==JSON.stringify(binding)||actual.occurrence?.pid!==next.child.pid||
    actual.occurrence.birth!==nativeProcessIdentity(next.child.pid).birth)
@@ -87,16 +91,19 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   return next.revision;
  }
  async function reconcilePrepared(selected,replacement){
-  if(process.platform==='darwin'&&replacement&&!resident&&phase==='idle'&&JSON.stringify(replacement.manifest)!==JSON.stringify(selected.candidate.manifest)){
-   const recovery=require('./pipeline-controller-activation-recovery.cjs').prepareReplacement(stateRoot,selected,replacement);
+  let committed;
+  if(process.platform==='darwin'&&replacement&&phase==='idle'&&JSON.stringify(replacement.manifest)!==JSON.stringify(selected.candidate.manifest)){
+   const recoveryModule=require('./pipeline-controller-activation-recovery.cjs');
+   committed=recoveryModule.committedPreparedActivation(stateRoot,selected);
+   const recovery=committed||resident?undefined:recoveryModule.prepareReplacement(stateRoot,selected,replacement);
    if(recovery){
     const next=await open(replacement);
     const revision=await activateConfirmed(replacement,next,undefined,undefined,recovery);
     active=next;phase='active';return revision;
    }
   }
-  const binding=selected.activation;
-  if(!binding||binding.version!==1||binding.previousStateSha256!==selected.stateSha256)throw Error('Prepared activation binding unavailable');
+  const binding=committed?.binding||selected.activation;
+  if(!binding||binding.version!==1||!committed&&binding.previousStateSha256!==selected.stateSha256)throw Error('Prepared activation binding unavailable');
   let next;
   if(resident&&!resident.hasExited()){
    if(!resident.peer||resident.verified?.manifestSha256!==binding.manifestSha256)throw Error('Actual prepared worker occurrence remains unknown');
@@ -111,6 +118,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   }
   if(replacement&&JSON.stringify(replacement.manifest)!==JSON.stringify(selected.candidate.manifest)){
    const status=await next.peer.call('activationStatus',[binding]);
+   if(committed){committed.assertCurrent();if(status.stateSha256!==committed.stateSha256||JSON.stringify(status.binding)!==JSON.stringify(binding))throw Error('Original committed activation changed before drain handoff');}
    if(JSON.stringify(status.binding)===JSON.stringify(binding)){
     const drain=await next.peer.call('inspectControllerDrain');
     if(drain.drainId){
@@ -127,6 +135,28 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
      const revision=await activateConfirmed(replacement,successor,receipt);
      active=successor;phase='active';return revision;
     }
+   }
+  }
+  if(replacement&&selected.handoff&&JSON.stringify(replacement.manifest)!==JSON.stringify(selected.candidate.manifest)){
+   // Old workers need not expose an in-flight flag. Only this parent's own
+   // never-sent or positively returned activation can authorize unstarted abort.
+   // A timeout/disconnect remains unknown even when a later status is unbound.
+   const status=await next.peer.call('activationStatus',[binding]);
+   if(!status.binding){
+   if(!['never-sent','settled'].includes(next.activationCallState)||next.transferStarted())throw Error('Original activation outcome or owner transfer remains unknown');
+   if(status.activated!==false||status.stateSha256!==binding.previousStateSha256||
+      next.peer.inspect().pending||next.peer.inspect().active||next.hasExited()||next.transferStarted())throw Error('Original candidate is not positively unactivated');
+   require('./pipeline-controller-activation-recovery.cjs').assertPriorControllerParentsClosed(stateRoot,nativeProcessIdentity(process.pid));
+   const aborted=await next.peer.call('abortUnactivated');
+   if(aborted?.neverActivated!==true||aborted.leaseClosed!==true)throw Error('Original unactivated candidate closure remains unconfirmed');
+   await next.peer.call('shutdown');await next.exit;
+   next.peer.close();await next.custody?.close();resident=undefined;
+   // The exact closed handoff is already durable. Preserve it across a crash
+   // between candidate closure and successor preparation; never rewrite owners.
+   await persist({version:1,phase:'closed',candidate:selected.candidate,handoff:selected.handoff},Buffer.from(JSON.stringify(selected)));
+   const successor=await open(replacement,selected.handoff);
+   const revision=await activateConfirmed(replacement,successor,selected.handoff);
+   active=successor;phase='active';return revision;
    }
   }
   const revision=await activateConfirmed(selected.candidate,next,selected.handoff||undefined,binding);

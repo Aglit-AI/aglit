@@ -1,9 +1,11 @@
-import type { PipelineNativeAdmission, PipelineNativeAuthorizationRequest, PipelineNativeReceiptRead, PipelineNativeBindingRequest, PipelineNativeAuthorizationRevokeRequest } from './generated/runtime-api-types';
-export type { PipelineNativeAdmission, PipelineNativeAuthorizationRequest, PipelineNativeReceiptRead, PipelineNativeReceipt, PipelineNativeAuthorization, PipelineNativeLog, PipelineNativeBinding, PipelineNativeBindingRequest, PipelineNativeAuthorizationRevokeRequest } from './generated/runtime-api-types';
+import type { PipelineNativeAdmission, PipelineNativeAuthorizationRequest, PipelineNativeReceiptRead, PipelineNativeBindingRequest, PipelineNativeAuthorizationRevokeRequest, PipelineNativeCliAcceptanceRead } from './generated/runtime-api-types';
+export type { PipelineNativeCliAcceptanceRead, PipelineNativeCliAcceptanceProjection, PipelineNativeCliAcceptanceLocalProof, PipelineNativeAdmission, PipelineNativeAuthorizationRequest, PipelineNativeReceiptRead, PipelineNativeReceipt, PipelineNativeAuthorization, PipelineNativeLog, PipelineNativeBinding, PipelineNativeBindingRequest, PipelineNativeAuthorizationRevokeRequest } from './generated/runtime-api-types';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const id = /^[a-z0-9][a-z0-9-]{0,127}$/;
 const digest = /^[a-f0-9]{64}$/;
+const device = /^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
+export const isPipelineDeviceId = (value: unknown): value is string => typeof value === 'string' && device.test(value);
 const text = (value: unknown, maximum: number): value is string =>
   typeof value === 'string' && Boolean(value) && value.length <= maximum && !/[\x00-\x1f\x7f]/.test(value);
 function exact(value: unknown, keys: string[]): asserts value is Record<string, unknown> {
@@ -29,8 +31,10 @@ export function parsePipelineNativeReceiptRead(value: unknown): PipelineNativeRe
   return value as unknown as PipelineNativeReceiptRead;
 }
 export function parsePipelineNativeAuthorizationRequest(value: unknown): PipelineNativeAuthorizationRequest {
-  exact(value, ['sourceDeviceId', 'sourcePipelineId', 'repositoryUrl', 'branch', 'configPath']);
-  if (!/^[a-f0-9]{16}$/.test(String(value.sourceDeviceId)) || !id.test(String(value.sourcePipelineId)) ||
+  const scoped = value as Record<string, unknown> | null;
+  exact(value, ['sourceDeviceId', 'sourcePipelineId', 'repositoryUrl', 'branch', 'configPath', ...(scoped && Object.prototype.hasOwnProperty.call(scoped, 'scopeKind') ? ['scopeKind'] : [])]);
+  if (value.scopeKind !== undefined && !['workspace','owner-account'].includes(String(value.scopeKind))) throw Error('Invalid native pipeline scope');
+  if (!isPipelineDeviceId(value.sourceDeviceId) || !id.test(String(value.sourcePipelineId)) ||
       !text(value.repositoryUrl, 2048) || !text(value.branch, 200) ||
       !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value.branch) || value.branch.includes('..') || value.branch.includes('//') || value.branch.endsWith('/') || value.branch.endsWith('.lock') ||
       !text(value.configPath, 1024) || !/^(?:[a-zA-Z0-9._-]+\/)*\.aglit\/pipelines\.yaml$/.test(value.configPath) ||
@@ -40,9 +44,12 @@ export function parsePipelineNativeAuthorizationRequest(value: unknown): Pipelin
 }
 
 export function parsePipelineNativeBindingRequest(value: unknown): PipelineNativeBindingRequest {
-  exact(value, ['sourcePipelineId','platform','targetDeviceId','workspaceId','authorizationId']);
+  const scoped = value as Record<string, unknown> | null;
+  const owner = scoped?.scopeKind === 'owner-account';
+  exact(value, ['sourcePipelineId','platform','targetDeviceId','authorizationId', ...(owner ? ['scopeKind'] : ['workspaceId', ...(scoped && Object.prototype.hasOwnProperty.call(scoped,'scopeKind') ? ['scopeKind'] : [])]), ...(scoped && Object.prototype.hasOwnProperty.call(scoped,'nodeKey') ? ['nodeKey'] : [])]);
   if (!id.test(String(value.sourcePipelineId)) || !['darwin','win32','linux'].includes(String(value.platform)) ||
-      !/^[a-f0-9]{16}$/.test(String(value.targetDeviceId)) || !/^[A-Za-z0-9_-]{1,256}$/.test(String(value.workspaceId)) ||
+      !isPipelineDeviceId(value.targetDeviceId) || (!owner && (!/^[A-Za-z0-9_-]{1,256}$/.test(String(value.workspaceId)) || value.scopeKind !== undefined && value.scopeKind !== 'workspace')) ||
+      value.nodeKey !== undefined && !/^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63}){0,8}$/.test(String(value.nodeKey)) ||
       !uuid.test(String(value.authorizationId))) throw Error('Invalid native pipeline binding');
   return value as unknown as PipelineNativeBindingRequest;
 }
@@ -51,4 +58,12 @@ export function parsePipelineNativeAuthorizationRevokeRequest(value: unknown): P
   exact(value, ['authorizationId']);
   if (!uuid.test(String(value.authorizationId))) throw Error('Invalid native pipeline authorization');
   return value as unknown as PipelineNativeAuthorizationRevokeRequest;
+}
+
+export function parsePipelineNativeCliAcceptanceRead(value: unknown): PipelineNativeCliAcceptanceRead {
+  exact(value, ['authorizationId','pipelineId','runId','nodeKey','sourceCommit','configRevision','sourceAttemptId','receiptId']);
+  const {receiptId,...admission}=value;
+  parsePipelineNativeAdmission({...admission,kind:'command',command:'deploy',scriptSha256:'0'.repeat(64)});
+  if(!uuid.test(String(receiptId)))throw Error('Invalid native CLI acceptance selector');
+  return value as unknown as PipelineNativeCliAcceptanceRead;
 }

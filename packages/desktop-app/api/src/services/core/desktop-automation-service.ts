@@ -4,6 +4,7 @@ import { exec, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { randomUUID } from 'node:crypto';
 import type { VisualFrame, LiveStreamController, WindowIdentitySeed } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
@@ -11,7 +12,7 @@ import {
   isSessionActive,
   shouldCaptureSessionLiveStreams,
 } from '../chat/chat-orchestrator-service';
-import { StreamStateRepository } from '../live-stream/stream-state-repository';
+import { StreamStateRepository } from '../../runtime/desktop-streams';
 import { ERROR_MESSAGES } from '../tool/first-party-providers/desktop/constants';
 import {
   IDesktopAutomation,
@@ -4261,6 +4262,34 @@ export class DesktopService {
       throw Error('Guarded system prompt input is unavailable');
     }
     await this.automation.prepareSystemPromptInput();
+  }
+
+  async captureSystemPromptFrame(
+    scope: SystemPromptScope,
+    prompt: { app_id: string; window_id: number; pid: number }
+  ): Promise<string | null> {
+    if (!this.desktopCapturerService) return null;
+    // Use the same native identity snapshot as prompt inspection. The general
+    // window lookup can return application-list entries without an owner PID.
+    const matches = (await this.getWindows(prompt.app_id)).filter(window =>
+      Number(window.id) === prompt.window_id && window.ownerProcessId === prompt.pid &&
+      window.appId === prompt.app_id
+    );
+    if (matches.length !== 1) return null;
+    const window = matches[0];
+    const buffer = await this.desktopCapturerService.captureWindowScreenshotBuffer({
+      id: String(prompt.window_id), numericId: prompt.window_id,
+      appId: prompt.app_id, appName: window.ownerName, bounds: window.bounds,
+    }, {
+      format: 'png', allowFocus: false, allowRetry: false, sessionId: scope.sessionId,
+    });
+    const filename = `prompt-${randomUUID()}.png`;
+    const directory = this.storageManager.getFullFilePath(
+      ['agents', scope.agentId, 'sessions', scope.sessionId, 'system-prompts'],
+      { ensureDirectory: true }
+    );
+    await fs.promises.writeFile(path.join(directory, filename), buffer, { flag: 'wx', mode: 0o600 });
+    return `/session-assets/${encodeURIComponent(scope.agentId)}/${encodeURIComponent(scope.sessionId)}/system-prompts/${filename}`;
   }
 
   async inspectSystemPrompt(scope: SystemPromptScope, authorize: () => Promise<void>, signal?: AbortSignal) {

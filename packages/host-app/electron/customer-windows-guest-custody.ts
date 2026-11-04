@@ -15,6 +15,12 @@ export interface CustomerWindowsGuestRecord {
   kind: 'customer-windows-guest-v1'; sid: string; hostBinding: string; installationId: string;
   vmId: string; phase: 'creating' | 'setup'; imageSha256: string;
 }
+/** Source Host only. Metadata routes a read; native parent/peer proof is still required. */
+export interface CustomerWindowsInstallerConsoleContext {
+ readonly enginePid:number;readonly parentPid:number;readonly enginePath:string;readonly parentPath:string;
+ readonly profile:string;readonly sid:string;readonly port:number;readonly signal:AbortSignal;
+ assertCurrent():void;dispose():void;
+}
 export interface CustomerWindowsGuestDependencies {
   /** Native app.getPath('userData'), never a renderer-selected directory. */
   profile: string;
@@ -400,7 +406,7 @@ export class CustomerWindowsGuestCustody {
       throw new Error('VM state unavailable');
     return state;
   }
-  async create(_resources?: ComputerSetupResources): Promise<CustomerWindowsGuestRecord | null> {
+  async create(_resources?: ComputerSetupResources, _signal?: AbortSignal): Promise<CustomerWindowsGuestRecord | null> {
     if (this.busy) throw new Error('Mini computer setup is already active');
     this.busy = true;
     try {
@@ -632,4 +638,4 @@ export class CustomerWindowsGuestCustody {
 }
 
 /** Public native transport surface, shared by customer VM engines. */
-export type CustomerWindowsCustody=Omit<Pick<CustomerWindowsGuestCustody,keyof CustomerWindowsGuestCustody>,'startHeadless'|'waitForGuestDesktop'|'open'>&{open:(display?:'separate'|'headless',signal?:AbortSignal)=>Promise<void>}&Partial<Pick<CustomerWindowsGuestCustody,'startHeadless'|'waitForGuestDesktop'>>&{readDisk?:()=>Promise<{bytes:number;identifier:string}>;expandDisk?:(targetBytes:number,expected:{bytes:number;identifier:string},signal?:AbortSignal)=>Promise<void>;assertNeverCreated?:()=>Promise<void>;powerState?:()=>Promise<'running'|'stopped'|'suspended'|'unavailable'>;save?:(beforeSave?:()=>Promise<unknown>)=>Promise<void>;growDisk?:(additionalBytes:number,signal:AbortSignal)=>Promise<void>;ownerMetadata?:()=>Promise<Readonly<CustomerWindowsGuestRecord>>;runGuestProgram?:(user:CustomerWindowsGuestUser,passwordFile:string,source:string,data:object,scope:{guestHardwareId:string;guestSid:string|null},timeout:number,signal?:AbortSignal)=>Promise<string>;openDevelopmentRelay?:(user:CustomerWindowsGuestUser,passwordFile:string)=>Promise<import('node:child_process').ChildProcessByStdio<import('node:stream').Writable,import('node:stream').Readable,import('node:stream').Readable|null>>;openUiRelay?:(user:CustomerWindowsGuestUser,passwordFile:string)=>Promise<import('node:child_process').ChildProcessByStdio<import('node:stream').Writable,import('node:stream').Readable,import('node:stream').Readable|null>>};
+export type CustomerWindowsCustody=Omit<Pick<CustomerWindowsGuestCustody,keyof CustomerWindowsGuestCustody>,'startHeadless'|'waitForGuestDesktop'|'open'>&{open:(display?:'separate'|'headless',signal?:AbortSignal)=>Promise<void>}&Partial<Pick<CustomerWindowsGuestCustody,'startHeadless'|'waitForGuestDesktop'>>&{developmentInstallerConsole?:()=>Promise<CustomerWindowsInstallerConsoleContext>;readDisk?:()=>Promise<{bytes:number;identifier:string}>;expandDisk?:(targetBytes:number,expected:{bytes:number;identifier:string},signal?:AbortSignal)=>Promise<void>;assertNeverCreated?:()=>Promise<void>;powerState?:()=>Promise<'running'|'stopped'|'suspended'|'unavailable'>;save?:(beforeSave?:()=>Promise<unknown>)=>Promise<void>;growDisk?:(additionalBytes:number,signal:AbortSignal)=>Promise<void>;ownerMetadata?:()=>Promise<Readonly<CustomerWindowsGuestRecord>>;runGuestProgram?:(user:CustomerWindowsGuestUser,passwordFile:string,source:string,data:object,scope:{guestHardwareId:string;guestSid:string|null},timeout:number,signal?:AbortSignal)=>Promise<string>;openDevelopmentRelay?:(user:CustomerWindowsGuestUser,passwordFile:string)=>Promise<import('node:child_process').ChildProcessByStdio<import('node:stream').Writable,import('node:stream').Readable,import('node:stream').Readable|null>>;openUiRelay?:(user:CustomerWindowsGuestUser,passwordFile:string)=>Promise<import('node:child_process').ChildProcessByStdio<import('node:stream').Writable,import('node:stream').Readable,import('node:stream').Readable|null>>};

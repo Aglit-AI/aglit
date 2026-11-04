@@ -50,8 +50,7 @@ export interface CustomerWindowsSetupDependencies {
   assertControlActive?():void;
 }
 /** Root mounts this only behind first-party native IPC, not public account APIs. */
-export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies) {
-  let imageSource: 'automatic' | 'downloaded' = 'automatic';
+export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies) {  let imageSource: 'automatic' | 'downloaded' = 'automatic';
   let owner: {sid:string;hostBinding:string}|undefined;
   let operation:AbortController|undefined,operationClosed:Promise<void>|undefined;
   let operationSettled: Promise<void> = Promise.resolve();
@@ -77,6 +76,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const media=await deps.installationMedia?.selectInstallationMedia(signal);
       await live();if(media){if(media.platform!=='windows'||media.sha256!==CUSTOMER_WINDOWS_ISO_SHA256||media.bytes!==9047330816)throw Error('Reviewed official Windows media required');return{path:media.path,sha256:media.sha256};}
       const selected=imageSource==='downloaded'?await deps.selectWindowsIso():null;
+      if(selected)reportActivation('Verifying your Windows download…');
       const file = imageSource === 'downloaded' ? selected&&await rememberCustomerWindowsIso({
         profile:deps.profile,file:selected,assertRuntime:deps.assertRuntime,assertLive:async()=>{await live();},signal:operation!.signal,
       }) : await acquireCustomerWindowsIso({
@@ -242,7 +242,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       suspendComputer:async()=>{await closeOriginalVm('host-close');return lifecycleState();},
       resumeComputer:async()=>{await vmControls.execute('start');return lifecycleState();}},
     assertSelectionIdle() { if (operation) throw Error('Finish the current computer action first'); },
-    progress: () => activationPhase,
+    progress: () => ({...(activationPhase?{phase:activationPhase}:{}),...(downloadingWindows?{downloadedBytes}:{})}),
     async getState():Promise<CustomerWindowsSetupState> {
       const facts = await live();
       const platform = customerWindowsHostPlatform(facts,vmEngine);
@@ -255,7 +255,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       // Offer recovery after Host restart instead of showing an endless busy state.
       if(configuration?.state==='bootstrapping'&&!operation)configuration={state:'error'};
       const selectionLocked=!!configuration&&!(configuration.state==='installed'&&!configuration.agentId);
-      const creationRetryAvailable=saved.state==='creating'&&!operation&&await custody.canResumeCreation();
+      const creationRetryAvailable=!operation&&(saved.state==='creating'||
+        saved.state==='setup'&&guestState==='unprepared'&&'runtime' in saved&&saved.runtime==='stopped')&&await custody.canResumeCreation();
       const vm:CustomerWindowsSetupState['vm']={creationRetryAvailable,state:guestState==='enrolled'?'enrolled':saved.state,vmId:saved.vmId,selectionLocked,
         ...(downloadingWindows ? {state:'creating' as const,phase:'Downloading and verifying Windows…',downloadedBytes} : {}),
         ...(guestState==='installing-windows'?{phase:'runtime' in saved&&saved.runtime==='stopped'?'windows-installation-stopped':'installing-windows'}:{}),
@@ -326,7 +327,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
         if(saved.state==='setup'){
           if(!await custody.canResumeCreation())throw Error('Existing mini computer preserved');
           await deps.assertConsent('create-mini-computer',saved.vmId);created={vmId:saved.vmId};
-        }else created=await custody.create(resources);
+        }else created=await custody.create(resources,signal);
       }
       finally { downloadingWindows = false; }
       if(!created)return null;
@@ -427,10 +428,11 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     openVm:() => exclusive(async signal => {
       if(!await custody.hasPreparedInstallation()){reportActivation('Preparing Windows…');await runtime.resumeUnattendedPreparation(signal);}
       reportActivation('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate',signal);
-      await runtime.waitForEnrollment(signal);
+      reportActivation('waiting for Windows guest enrollment');await runtime.waitForEnrollment(signal);
       await diskGrowth?.complete((expand,expected)=>runtime.diskGeometry(expand,signal,expected));
       if(await configured())reportActivation('Connecting your mini computer…');
     }),
+    developmentInstallerConsole:async()=>{await live();if(!custody.developmentInstallerConsole)throw Error('Original source installer console unavailable');return custody.developmentInstallerConsole();},
     retireDevelopmentSoftware:(apply=false) => exclusive(signal => runtime.retireDevelopmentSoftware(signal,apply)),
     stopVm:() => exclusive(async () => custody.stop()),
     cancelAndStop,

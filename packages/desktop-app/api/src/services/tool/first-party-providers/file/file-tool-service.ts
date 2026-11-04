@@ -216,11 +216,6 @@ export function normalizeInputPath(filePath: string): string {
     }
   }
 
-  // If path points directly into ~/.aglit-ai but user data dir is relocated, rebase it
-  if (candidate.startsWith(path.join(os.homedir(), '.aglit-ai'))) {
-    return finalizePath(rebaseToUserDataPath(candidate));
-  }
-
   return finalizePath(candidate);
 }
 

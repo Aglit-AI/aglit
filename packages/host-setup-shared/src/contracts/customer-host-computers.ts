@@ -2,18 +2,17 @@ import type { CustomerHostVmControlState } from './customer-host-vm-control';
 
 /** Presentation IDs are resolved in the original OS owner's native catalog. */
 export type CustomerHostComputerOption = { id: string; name: string; selected: boolean; controls: CustomerHostVmControlState };
-export type CustomerHostComputersRequest = { action: 'list' | 'create' } |
+export type CustomerHostComputersRequest = { action: 'list' } |
   { action: 'select' | 'shutdown'; computerId: string };
 export interface CustomerHostComputersBridge {
   list(): Promise<CustomerHostComputerOption[]>;
-  create(): Promise<void>;
   select(computerId: string): Promise<void>;
   shutdown(computerId: string): Promise<void>;
 }
 export function parseCustomerHostComputersRequest(input: unknown): CustomerHostComputersRequest {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Closed computer action required');
   const value = input as Record<string, unknown>;
-  if (['list', 'create'].includes(value.action as string) && Object.keys(value).join(',') === 'action')
+  if (value.action === 'list' && Object.keys(value).join(',') === 'action')
     return value as CustomerHostComputersRequest;
   if (['select', 'shutdown'].includes(value.action as string) && Object.keys(value).sort().join(',') === 'action,computerId' &&
       typeof value.computerId === 'string' && (value.computerId === 'original' || /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.computerId)))

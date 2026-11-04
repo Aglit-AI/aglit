@@ -29,7 +29,7 @@ function parsePackage(value){
 }
 function parseInput(value){return value?.kind===packageSchema.properties.kind.const?parsePackage(value):parse(value);}
 async function packageReleaseArchive(input){
- native.original();const value=parsePackage(input);native.frozen(value.toolingSourceCommit);admitCanonicalQueues(native.repo);
+ native.assertNativeBuilder();const value=parsePackage(input);native.frozen(value.toolingSourceCommit);admitCanonicalQueues(native.repo);
  const saved=native.held(value.buildReceipt,32768);let archive,outputLock;
  try{
   const built=JSON.parse(saved.bytes),producer=path.dirname(path.dirname(value.buildReceipt));
@@ -87,7 +87,7 @@ async function packageReleaseArchive(input){
 }
 async function packageArchive(input){
  if(input?.kind===packageSchema.properties.kind.const)return packageReleaseArchive(input);
- native.original();const value=parse(input);native.frozen(value.toolingSourceCommit);admitCanonicalQueues(native.repo);
+ native.assertNativeBuilder();const value=parse(input);native.frozen(value.toolingSourceCommit);admitCanonicalQueues(native.repo);
  native.resources(value.appPath);native.publisher(value.appPath);
  native.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',value.appPath]);
  need(native.command('/usr/libexec/PlistBuddy',['-c','Print :CFBundleIdentifier',path.join(value.appPath,'Contents/Info.plist')])==='ai.aglit.desktop');
@@ -121,7 +121,7 @@ async function packageArchive(input){
 module.exports={parse,parsePackage,packageArchive,packageReleaseArchive};
 if(require.main===module){
  if(process.argv.length!==3||!path.isAbsolute(process.argv[2]))throw Error('One protected archive-only input required');
- native.original();const held=native.held(process.argv[2],16384);let value;
+ native.assertNativeBuilder();const held=native.held(process.argv[2],16384);let value;
  try{value=parseInput(require('../vm/mac/customer-factory-qualification/build-contract.cjs').parse(held.bytes.toString('utf8')));held.assertCurrent();}finally{held.close();}
  void packageArchive(value).then(result=>console.log(JSON.stringify(result))).catch(()=>{console.error('Native archive-only guest stopped; private App and partials preserved, no publication or installation.');process.exitCode=1;});
 }

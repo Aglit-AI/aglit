@@ -5,6 +5,11 @@
 // inputs. Keep their defining modules and conditional signer/schema imports.
 // Mac-only command reconciliation is not part of these Windows entrypoints.
 const WINDOWS_DEPLOY_INPUTS=Object.freeze([
+ 'scripts/deploy/prepare-mini-computer-cli.cjs',
+ 'scripts/deploy/customer-cli-bootstrap-vendors.json',
+ 'scripts/deploy/verify-cli-bootstrap-vendor.py',
+ 'scripts/deploy/npm-package-release.cjs',
+ 'scripts/deploy/scan-npm-release.py',
  'scripts/deploy/README-package-publication-windows-retirement.md',
  'scripts/deploy/README-windows-build-output-custody.md',
  'scripts/deploy/action-tools-artifact-cache.cjs',
@@ -93,6 +98,9 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/package-native-build-receipt.schema.json',
  'scripts/deploy/package-native-publication.schema.json',
  'scripts/deploy/package-output-allocation.cjs',
+ 'scripts/deploy/package-expanded-stage.cjs',
+ 'scripts/deploy/package-output-slots.cjs',
+ 'scripts/deploy/package-output-slots.schema.json',
  'scripts/deploy/package-output-build-capacity.cjs',
  'scripts/deploy/package-output-lifecycle.cjs',
  'scripts/deploy/package-output-reader-policy.cjs',
@@ -141,10 +149,12 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/pipeline-disk-budget.cjs',
  'scripts/deploy/pipeline-generated-route-proof.cjs',
  'scripts/deploy/pipeline-git-environment.cjs',
+ 'scripts/deploy/pipeline-git-refresh.cjs',
  'scripts/deploy/pipeline-host-artifact-import.cjs',
  'scripts/deploy/pipeline-host-artifact-source.schema.json',
  'scripts/deploy/pipeline-host-cache.cjs',
  'scripts/deploy/pipeline-host-cache.schema.json',
+ 'scripts/deploy/pipeline-host-capacity-sdk.cjs',
  'scripts/deploy/pipeline-host-controller-transport.cjs',
  'scripts/deploy/pipeline-host-controller-update.cjs',
  'scripts/deploy/pipeline-host-controller-update.schema.json',
@@ -264,12 +274,12 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/pipeline-app/src/pipeline-controller-manifest.cjs',
  'packages/pipeline-app/src/pipeline-controller-source.cjs',
  'packages/host-app/electron/customer-mac-vendor-consumer.ts',
- 'packages/desktop-app/src/components/CompanyEmailLoginDialog.tsx',
- 'packages/desktop-app/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
- 'packages/desktop-app/src/components/settings/SettingsDialog.tsx',
+ 'packages/runtime-ui/src/components/CompanyEmailLoginDialog.tsx',
+ 'packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
+ 'packages/runtime-ui/src/components/settings/SettingsDialog.tsx',
  'packages/shared-ui/src/components/UnmanagedEmployeeSetup.tsx',
- 'packages/desktop-app/src/components/aglit/RemoteEmployeeSelector.model.ts',
- 'packages/desktop-app/src/components/settings/TeamAccessSettings.tsx',
+ 'packages/runtime-ui/src/components/aglit/RemoteEmployeeSelector.model.ts',
+ 'packages/runtime-ui/src/components/settings/TeamAccessSettings.tsx',
  'packages/sdk/LICENSE',
  'packages/sdk/package.json',
  'packages/sdk/ruby/aglit-ai-sdk-ruby.gemspec',
@@ -316,10 +326,13 @@ function releaseInputs(packageName,platform,readManifest){
   }
  };
  include(packageName,'@aglit-ai/'+packageName);
+ if(packageName==='desktop-app')include('runtime-ui','@aglit-ai/runtime-ui');
  for(const relative of ['assets/icons','patches'])paths.add(relative);
  if(packageName==='desktop-app'){
+  paths.add('packages/cli/src/runtime-download.cjs');
+  paths.add('packages/cli/src/control.cjs');
   // Native runtime/workspace inputs already watched by normal package CD.
-  for(const relative of ['packages/public-api/src/worker','packages/host-app/electron','packages/pipeline-app/data/managed-device-registry.json','packages/pipeline-app/workspaces','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
+  for(const relative of ['packages/public-api/src/worker','packages/host-app/electron','packages/host-app/src/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/pipeline-app/data/managed-device-registry.json','packages/pipeline-app/workspaces','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS,'scripts/build','scripts/dev','scripts/install','scripts/sync','scripts/tools','scripts/vm/mac/customer-vendor-consumer.schema.json','packages/chrome-extension',
    'packages/host-app/src/managed-viewer-route-policy.ts',
    'packages/host-app/windows-store-identity.json',
@@ -331,6 +344,8 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/model-proxy-service/src/oauth-proxy-library.ts');
   paths.add('packages/model-proxy-service/src/grok-browser-oauth.ts');
   paths.add('packages/model-proxy-service/src/codex-account-models.ts');
+  paths.add('packages/model-proxy-service/src/muse-device-authorization.ts');
+  paths.add('packages/runtime-api/provider/response-tools.cjs');
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
   if(platform==='win'){
@@ -355,6 +370,10 @@ function releaseInputs(packageName,platform,readManifest){
     'packages/pipeline-app/src/device-pipeline-command-entry.cjs',
     'packages/pipeline-app/src/device-pipeline-command.cjs',
     'packages/pipeline-app/src/device-pipeline-execution-context.cjs',
+    'packages/pipeline-app/src/device-pipeline-local-context.schema.json',
+    'scripts/deploy/pipeline-host-capacity-sdk.cjs',
+    'packages/pipeline-app/src/device-pipeline-local-execution.cjs',
+    'packages/pipeline-app/src/device-pipeline-local-execution.schema.json',
     'packages/pipeline-app/src/device-pipeline-repository.cjs',
     'packages/pipeline-app/src/device-pipeline-result.cjs',
     'packages/pipeline-app/src/original-windows-handoff-install-entry.cjs',

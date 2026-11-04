@@ -23,23 +23,6 @@ const temporaryRoot = path.join(os.tmpdir(), `aglit-company-assets-${syncKey}`);
 const stagingRoot = path.join(temporaryRoot, `staging-${process.pid}`);
 const lockRoot = path.join(temporaryRoot, 'lock');
 const backupRoot = path.join(temporaryRoot, `backup-${process.pid}`);
-const generatedWorkspacesPath = path.join(
-  repoRoot,
-  'packages',
-  'pipeline', 'data', 'generated-enterprise-workspaces.json'
-);
-const enterpriseWorkspaceAssetsRoot = path.join(
-  repoRoot,
-  'packages',
-  'pipeline', 'workspaces', 'enterprise',
-  'dist',
-  'defaults',
-  'workspaces'
-);
-const standaloneWorkspaceRoots = {
-  'aglit-workspace': path.join(repoRoot, 'packages', 'pipeline', 'workspaces', 'aglit', 'dist', 'defaults'),
-};
-
 if (!fs.existsSync(sourceRoot)) {
   throw new Error(`Missing public API company assets source: ${sourceRoot}`);
 }
@@ -140,42 +123,6 @@ withLock(() => {
       fs.cpSync(path.join(sourceDir, entry.name), path.join(destinationDir, entry.name));
     }
   };
-
-  const copyWorkspaceCompanyAssets = (workspaceEntry, assetSourceDir) => {
-    if (
-      !workspaceEntry ||
-      !Array.isArray(workspaceEntry.vanitySubdomains) ||
-      workspaceEntry.vanitySubdomains.length === 0
-    ) {
-      return;
-    }
-    copyCompanyAssetFiles(
-      assetSourceDir,
-      path.join(stagingRoot, workspaceEntry.vanitySubdomains[0])
-    );
-  };
-
-  const generatedWorkspaces = fs.existsSync(generatedWorkspacesPath)
-    ? require(generatedWorkspacesPath)
-    : { workspaces: [] };
-
-  for (const workspaceEntry of generatedWorkspaces.workspaces || []) {
-    const workspaceKey =
-      typeof workspaceEntry.workspaceKey === 'string' ? workspaceEntry.workspaceKey.trim() : '';
-    if (workspaceKey && standaloneWorkspaceRoots[workspaceKey]) {
-      copyWorkspaceCompanyAssets(
-        workspaceEntry,
-        path.join(standaloneWorkspaceRoots[workspaceKey], 'assets')
-      );
-      continue;
-    }
-    if (workspaceKey) {
-      copyWorkspaceCompanyAssets(
-        workspaceEntry,
-        path.join(enterpriseWorkspaceAssetsRoot, workspaceKey, 'assets')
-      );
-    }
-  }
 
   for (const entry of fs.readdirSync(sourceRoot, { withFileTypes: true })) {
     if (!entry.isDirectory()) {

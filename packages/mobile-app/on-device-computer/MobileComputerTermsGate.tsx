@@ -1,12 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Linking, Platform, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { useMobileLegalDocuments } from '../components/MobileLegalDocuments';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import productCopy from '../../types/src/product-copy.json';
 import { mobileComputerTerms } from '../../host-setup-shared/src/contracts/mobile-computer-terms';
 import { acceptMobileComputerTerms, hasAcceptedMobileComputerTerms } from './mobileComputerTerms';
 
 /** Mount no computer, provider setup or runtime bridge until native acceptance is saved. */
-export function MobileComputerTermsGate({ children }: { children: ReactNode }) {
+export function MobileComputerTermsGate({ children, review = false, onContinue }: { children: ReactNode; review?: boolean; onContinue?(): void }) {
+  const openLegalDocument = useMobileLegalDocuments();
   const [ready, setReady] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [checked, setChecked] = useState(false);
@@ -22,12 +24,11 @@ export function MobileComputerTermsGate({ children }: { children: ReactNode }) {
   const agree = async () => {
     if (!checked || saving) return;
     setSaving(true); setError('');
-    try { await acceptMobileComputerTerms(checked); setAccepted(true); }
+    try { await acceptMobileComputerTerms(checked); setAccepted(true); onContinue?.(); }
     catch { setError('Unable to save your acceptance. Please try again.'); }
     finally { setSaving(false); }
   };
-  if (accepted) return <>{children}</>;
-  return <SafeAreaView style={s.page}>
+  const terms = <SafeAreaView style={s.page}>
     <StatusBar barStyle="dark-content" hidden={false} />
     {!ready ? <ActivityIndicator accessibilityLabel="Loading setup terms" style={s.loading} /> : <ScrollView contentContainerStyle={s.content}>
       <View accessible={false} style={s.illustration}>
@@ -45,7 +46,7 @@ export function MobileComputerTermsGate({ children }: { children: ReactNode }) {
       <Text style={s.description}>A private workspace on this phone for your AI’s browser, files, and apps.</Text>
       </View>
       <View style={s.terms}>
-        {mobileComputerTerms.documents.map(document => <Pressable key={document.id} accessibilityRole="link" onPress={() => { void Linking.openURL(document.url).catch(() => setError('Unable to open this document. Please try again.')); }} style={[s.document, document.id === 'terms' && s.documentDivider]}><Text style={s.link}>{document.label}</Text><Svg width={16} height={16} viewBox="0 0 16 16" fill="none"><Path d="M9 3h4v4M13 3 7 9M6 3H3v10h10v-3" stroke="#737373" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" /></Svg></Pressable>)}
+        {mobileComputerTerms.documents.map(document => <Pressable key={document.id} accessibilityRole="link" onPress={() => openLegalDocument(document.url)} style={[s.document, document.id === 'terms' && s.documentDivider]}><Text style={s.link}>{document.label}</Text><Svg width={16} height={16} viewBox="0 0 16 16" fill="none"><Path d="M9 3h4v4M13 3 7 9M6 3H3v10h10v-3" stroke="#737373" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" /></Svg></Pressable>)}
       </View>
         <Pressable accessibilityRole="checkbox" accessibilityLabel="Accept Terms of Service and acknowledge Privacy Policy" accessibilityState={{ checked, disabled: saving }} disabled={saving} onPress={() => setChecked(value => !value)} style={s.checkboxRow}>
           <View style={[s.checkbox, checked && s.checked]}><Text style={s.checkmark}>{checked ? '✓' : ''}</Text></View>
@@ -58,6 +59,10 @@ export function MobileComputerTermsGate({ children }: { children: ReactNode }) {
       <Text style={s.note}>Runs on this phone. No Aglit account required.</Text>
     </ScrollView>}
   </SafeAreaView>;
+  return <View style={{ flex: 1 }}>
+    {accepted && <View collapsable={false} pointerEvents={review ? 'none' : 'auto'} accessibilityElementsHidden={review} importantForAccessibility={review ? 'no-hide-descendants' : 'auto'} style={[{ flex: 1 }, review && { opacity: 0 }]}>{children}</View>}
+    {(!accepted || review) && <View style={accepted ? StyleSheet.absoluteFill : { flex: 1 }}>{terms}</View>}
+  </View>;
 }
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#fff', paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0 },

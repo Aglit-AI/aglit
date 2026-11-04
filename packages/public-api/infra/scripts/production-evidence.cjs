@@ -17,7 +17,19 @@ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i,sha=/^[a-f0-9]{40}$/
 const fail=()=>{throw Error('Public API production evidence is incomplete; preserve the original operation');};
 const ordered=value=>Array.isArray(value)?value.map(ordered):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,ordered(value[key])])):value;
 const equal=(a,b)=>JSON.stringify(ordered(a))===JSON.stringify(ordered(b));
-const owner=()=>({host:os.hostname(),uid:typeof process.getuid==='function'?process.getuid():null});
+let machineIdentity;
+const owner=()=>{
+  // DHCP/reverse DNS can change gethostname() during a deployment. Bind custody
+  // to this original Mac's hardware identity and OS account instead.
+  if(!machineIdentity){
+    if(process.platform!=='darwin')fail();
+    const value=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8',timeout:5000,maxBuffer:65536});
+    const id=value.match(/"IOPlatformUUID"\s*=\s*"([A-Fa-f0-9-]{36})"/)?.[1];
+    if(!uuid.test(id||''))fail();machineIdentity=files.hash(id.toLowerCase());
+  }
+  return {machineIdentity,uid:process.getuid()};
+};
+const ownerMatches=value=>equal(value,owner())||equal(value,{host:os.hostname(),uid:process.getuid()});
 const closed=(value,keys)=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==keys.length||Object.keys(value).some(key=>!keys.includes(key)))fail();};
 const stamp=stat=>[stat.dev,stat.ino,stat.size,stat.mode,stat.uid,stat.nlink,stat.mtimeNs,stat.ctimeNs].map(String).join(':');
 function read(file,maximum=32*1024*1024){
@@ -40,7 +52,7 @@ function snapshot(){
   const manifest=JSON.parse(committed('packages/public-api/package.json'));
   if(manifest.name!=='@aglit-ai/public-api'||manifest.scripts?.deploy!=='pnpm run security-scan && node infra/scripts/deploy-hybrid.js'||
       manifest.scripts?.['deploy:verify-production']!=='node infra/scripts/verify-production.cjs'||manifest.scripts.predeploy!==undefined||manifest.scripts.postdeploy!==undefined)fail();
-  for(const name of ['deploy-hybrid.js','deployment-error.cjs','production-evidence.cjs','production-receipt.cjs','verify-production.cjs','verify-remote-ui.cjs'])committed('packages/public-api/infra/scripts/'+name);
+  for(const name of ['deploy-hybrid.js','deployment-error.cjs','production-evidence.cjs','public-http-failure.schema.json','production-receipt.cjs','verify-production.cjs','verify-remote-ui.cjs','reconcile-cli-production.cjs','cli-publication-quiescence.cjs'])committed('packages/public-api/infra/scripts/'+name);
   const workers=bindings.map(binding=>{
     const config=committed('packages/public-api/'+binding.config),top=config.toString('utf8').split(/^\s*\[/m)[0];
     if(top.match(/^name\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==binding.name||top.match(/^account_id\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==accountId)fail();
@@ -102,7 +114,7 @@ async function body(response,maximum){
 }
 async function provider(worker,suffix,credential,deadline){
   if(!bindings.some(binding=>binding.name===worker.name)||!/^\/(?:deployments|versions\/[a-f0-9-]{36}|content\/v2)$/.test(suffix))fail();
-  const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/workers/scripts/'+worker.name+suffix,{method:'GET',headers:{Authorization:'Bearer '+credential,Accept:'application/json'},redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.any([deadline,AbortSignal.timeout(12000)])});
+  const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/workers/scripts/'+worker.name+suffix,{method:'GET',headers:{Authorization:'Bearer '+credential,Accept:'application/json'},redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.any([deadline,AbortSignal.timeout(suffix==='/content/v2'?180000:12000)])});
   const serverTime=Date.parse(response.headers.get('date')||'');
   if(!response.ok||!Number.isFinite(serverTime)||Math.abs(Date.now()-serverTime)>120000){await response.body?.cancel();fail();}return response;
 }
@@ -146,9 +158,32 @@ async function inspect(worker,expected,credential,deadline){
   if(expected&&!equal(first,expected))fail();await verifyContent(worker,credential,first,deadline);
   if(!equal(first,await active(worker,credential,deadline)))fail();return first;
 }
+// Only this module can mint a recoverable public HTTP observation. Arbitrary
+// exceptions, provider failures and caller-shaped objects never become evidence.
+const publicFailures=new WeakMap();
+function publicFailure(value,snapshot,notBefore=0,notAfter=Date.now()){
+  closed(value,['kind','url','expectedStatus','status','observedAt','bodySha256','bodyBytes']);
+  const urls=new Map([
+    ...snapshot.uiAssets.map(asset=>{if(!/^assets\/[A-Za-z0-9_.-]+\.(?:js|css)$/.test(asset.asset))fail();return ['https://console.aglit.ai/remote-access/'+asset.asset,200];}),
+    ['https://console.aglit.ai/health',200],['https://3p-api.aglit.ai/health',200],
+    ['https://pipelines.aglit.ai/api/pipeline/package-cd',401],['https://console.aglit.ai/api/team/access',401],
+  ]);
+  if(value.kind!=='aglit-public-http-status-failure-v1'||typeof value.url!=='string'||value.url.length>2048||urls.get(value.url)!==value.expectedStatus||
+      !Number.isInteger(value.status)||value.status<100||value.status>599||value.status===value.expectedStatus||
+      !Number.isSafeInteger(value.observedAt)||value.observedAt<notBefore||value.observedAt>notAfter||
+      !/^[a-f0-9]{64}$/.test(value.bodySha256||'')||!Number.isSafeInteger(value.bodyBytes)||value.bodyBytes<0||value.bodyBytes>65536)fail();
+  return value;
+}
+function recoverPublicFailure(error,snapshot,notBefore){
+  const value=publicFailures.get(error);if(!value)throw error;
+  return publicFailure(value,snapshot,notBefore);
+}
 async function request(url,status,deadline,maximum=2*1024*1024){
     const response=await fetch(url,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',headers:{'Cache-Control':'no-cache',Pragma:'no-cache'},signal:AbortSignal.any([deadline,AbortSignal.timeout(15000)])});
-    if(response.status!==status){await response.body?.cancel();fail();}
+    if(response.status!==status){
+      const bytes=await body(response,65536),error=Error('Public HTTP status does not match the original publication');
+      publicFailures.set(error,Object.freeze({kind:'aglit-public-http-status-failure-v1',url,expectedStatus:status,status:response.status,observedAt:Date.now(),bodySha256:files.hash(bytes),bodyBytes:bytes.length}));throw error;
+    }
     const bytes=await body(response,maximum);return {response,bytes};
 }
 async function verifyUi(snapshot,deadline){
@@ -159,7 +194,7 @@ async function publicChecks(snapshot,deadline){
   for(const [id,url,key,value]of [['public-api','https://console.aglit.ai/health','status','healthy'],['third-party-api','https://3p-api.aglit.ai/health','worker','3PAPIWorker']]){
     const {response,bytes}=await request(url,200,deadline,65536);if(!/^application\/json(?:;|$)/i.test(response.headers.get('content-type')||'')||JSON.parse(bytes)[key]!==value)fail();probes.push({id,status:200});
   }
-  for(const [id,url]of [['pipeline-auth','https://pipelines.aglit.ai/api/pipeline/package-cd'],['team-auth','https://teams.aglit.ai/api/team/access']]){
+  for(const [id,url]of [['pipeline-auth','https://pipelines.aglit.ai/api/pipeline/package-cd'],['team-auth','https://console.aglit.ai/api/team/access']]){
     const {response,bytes}=await request(url,401,deadline,65536);if(!/^application\/json(?:;|$)/i.test(response.headers.get('content-type')||'')||typeof JSON.parse(bytes).error!=='string'||!/no-store/i.test(response.headers.get('cache-control')||''))fail();probes.push({id,status:401});
   }
   for(const [id,authorization]of [['pipeline-publication-auth',undefined],['pipeline-publication-wrong-bearer','Bearer invalid-publication-proof']]){
@@ -174,4 +209,4 @@ async function publicChecks(snapshot,deadline){
   }
   return probes;
 }
-module.exports={root,packageRoot,accountId,bindings,uuid,sha,fail,equal,ordered,closed,owner,read,snapshot,unchanged,token,active,version,inspect,verifyUi,publicChecks};
+module.exports={root,packageRoot,accountId,bindings,uuid,sha,fail,equal,ordered,closed,owner,ownerMatches,read,snapshot,unchanged,token,active,version,inspect,verifyUi,publicChecks,publicFailure,recoverPublicFailure};

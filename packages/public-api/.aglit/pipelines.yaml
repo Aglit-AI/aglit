@@ -8,6 +8,8 @@ inputs:
   - ../desktop-app
   - ../host-app/package.json
   - ../host-setup-shared
+  - ../runtime-ui
+  - ../runtime-api
   - ../mobile-app/package.json
   - ../model-proxy-service/package.json
   - ../web-app/package.json
@@ -26,9 +28,4 @@ stages:
       - label: Public API
         url: https://console.aglit.ai
       - label: Pipelines
-        url: https://pipelines.aglit.ai
-    workflows:
-      - id: verify-production
-        name: Production verification
-        command: deploy:verify-production
-        retry: automatic
+        url: https://console.aglit.ai

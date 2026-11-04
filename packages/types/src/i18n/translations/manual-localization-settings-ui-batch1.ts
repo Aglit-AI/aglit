@@ -84,30 +84,6 @@ const enSettingsUiBatch1 = {
           claimFailed: 'Failed to claim unlock.',
         },
       },
-      sttCorrections: {
-        title: 'Speech Corrections',
-        subtitle: 'Fix commonly misheard words',
-        noCorrectionsConfigured: 'No corrections configured',
-        correctionCount: '{{count}} correction',
-        correctionCount_other: '{{count}} corrections',
-        dialogDescription:
-          'Add corrections for words that are commonly misheard by speech recognition. For example, "you kiss" might be misheard for "Lucas".',
-        fields: {
-          misheard: 'Misheard',
-          corrected: 'Corrected',
-          misheardWord: 'Misheard word',
-          correctWord: 'Correct word',
-        },
-        actions: {
-          removeCorrection: 'Remove correction',
-          addNewCorrection: 'Add new correction',
-          addCorrection: 'Add correction',
-        },
-        errors: {
-          loadFailed: 'Failed to load STT corrections:',
-          saveFailed: 'Failed to save STT corrections:',
-        },
-      },
     },
   },
 } as const;
@@ -188,30 +164,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             activateFailed: '无法激活 Anywhere Access，请重试。',
             alreadyClaimed: '该账号已使用过一次性社交解锁。请升级以继续使用 Anywhere Access。',
             claimFailed: '领取解锁失败。',
-          },
-        },
-        sttCorrections: {
-          title: '语音纠错',
-          subtitle: '修正常见误识别词',
-          noCorrectionsConfigured: '尚未配置纠错',
-          correctionCount: '{{count}} 条纠错',
-          correctionCount_other: '{{count}} 条纠错',
-          dialogDescription:
-            '添加语音识别中常见误听词的修正。例如 "you kiss" 可能被误听成 "Lucas"。',
-          fields: {
-            misheard: '误识别词',
-            corrected: '修正词',
-            misheardWord: '误识别词',
-            correctWord: '正确词',
-          },
-          actions: {
-            removeCorrection: '删除纠错',
-            addNewCorrection: '添加新纠错',
-            addCorrection: '添加纠错',
-          },
-          errors: {
-            loadFailed: '加载 STT 纠错失败：',
-            saveFailed: '保存 STT 纠错失败：',
           },
         },
       },
@@ -297,30 +249,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             claimFailed: '解除の申請に失敗しました。',
           },
         },
-        sttCorrections: {
-          title: '音声認識補正',
-          subtitle: 'よくある聞き取りミスを修正',
-          noCorrectionsConfigured: '補正は未設定です',
-          correctionCount: '{{count}} 件の補正',
-          correctionCount_other: '{{count}} 件の補正',
-          dialogDescription:
-            '音声認識でよく誤認識される語の補正を追加します。例: "you kiss" が "Lucas" と誤認識される場合。',
-          fields: {
-            misheard: '誤認識',
-            corrected: '正しい語',
-            misheardWord: '誤認識語',
-            correctWord: '正しい語',
-          },
-          actions: {
-            removeCorrection: '補正を削除',
-            addNewCorrection: '新しい補正を追加',
-            addCorrection: '補正を追加',
-          },
-          errors: {
-            loadFailed: 'STT補正の読み込みに失敗:',
-            saveFailed: 'STT補正の保存に失敗:',
-          },
-        },
       },
     },
   },
@@ -399,30 +327,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             alreadyClaimed:
               '이 계정은 1회 소셜 잠금 해제를 이미 사용했습니다. 계속 사용하려면 업그레이드하세요.',
             claimFailed: '잠금 해제 신청에 실패했습니다.',
-          },
-        },
-        sttCorrections: {
-          title: '음성 교정',
-          subtitle: '자주 잘못 인식되는 단어를 수정',
-          noCorrectionsConfigured: '설정된 교정이 없습니다',
-          correctionCount: '{{count}}개 교정',
-          correctionCount_other: '{{count}}개 교정',
-          dialogDescription:
-            '음성 인식에서 자주 잘못 들리는 단어 교정을 추가합니다. 예: "you kiss"가 "Lucas"로 오인식될 수 있습니다.',
-          fields: {
-            misheard: '오인식',
-            corrected: '수정값',
-            misheardWord: '오인식 단어',
-            correctWord: '정답 단어',
-          },
-          actions: {
-            removeCorrection: '교정 삭제',
-            addNewCorrection: '새 교정 추가',
-            addCorrection: '교정 추가',
-          },
-          errors: {
-            loadFailed: 'STT 교정 로드 실패:',
-            saveFailed: 'STT 교정 저장 실패:',
           },
         },
       },
@@ -510,30 +414,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             claimFailed: 'अनलॉक क्लेम नहीं हो सका।',
           },
         },
-        sttCorrections: {
-          title: 'स्पीच करेक्शन',
-          subtitle: 'आम गलत सुने गए शब्द ठीक करें',
-          noCorrectionsConfigured: 'कोई करेक्शन कॉन्फ़िगर नहीं है',
-          correctionCount: '{{count}} करेक्शन',
-          correctionCount_other: '{{count}} करेक्शन',
-          dialogDescription:
-            'उन शब्दों के लिए करेक्शन जोड़ें जिन्हें speech recognition अक्सर गलत सुनती है। जैसे "you kiss" को "Lucas" समझ लिया जाए।',
-          fields: {
-            misheard: 'गलत सुना गया',
-            corrected: 'सही शब्द',
-            misheardWord: 'गलत सुना गया शब्द',
-            correctWord: 'सही शब्द',
-          },
-          actions: {
-            removeCorrection: 'करेक्शन हटाएँ',
-            addNewCorrection: 'नया करेक्शन जोड़ें',
-            addCorrection: 'करेक्शन जोड़ें',
-          },
-          errors: {
-            loadFailed: 'STT करेक्शन लोड नहीं हो सके:',
-            saveFailed: 'STT करेक्शन सेव नहीं हो सके:',
-          },
-        },
       },
     },
   },
@@ -610,30 +490,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             alreadyClaimed:
               'Esta cuenta ya usó el desbloqueo social único. Mejora el plan para mantener Anywhere Access.',
             claimFailed: 'No se pudo reclamar el desbloqueo.',
-          },
-        },
-        sttCorrections: {
-          title: 'Correcciones de voz',
-          subtitle: 'Corrige palabras mal entendidas con frecuencia',
-          noCorrectionsConfigured: 'No hay correcciones configuradas',
-          correctionCount: '{{count}} corrección',
-          correctionCount_other: '{{count}} correcciones',
-          dialogDescription:
-            'Agrega correcciones para palabras que el reconocimiento de voz suele entender mal. Por ejemplo, "you kiss" podría oírse como "Lucas".',
-          fields: {
-            misheard: 'Mal oído',
-            corrected: 'Corregido',
-            misheardWord: 'Palabra mal oída',
-            correctWord: 'Palabra correcta',
-          },
-          actions: {
-            removeCorrection: 'Eliminar corrección',
-            addNewCorrection: 'Agregar nueva corrección',
-            addCorrection: 'Agregar corrección',
-          },
-          errors: {
-            loadFailed: 'Error al cargar correcciones STT:',
-            saveFailed: 'Error al guardar correcciones STT:',
           },
         },
       },
@@ -716,30 +572,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             alreadyClaimed:
               'Ce compte a déjà utilisé le déverrouillage social unique. Passez à un plan payant pour conserver Anywhere Access.',
             claimFailed: 'Échec de la demande de déverrouillage.',
-          },
-        },
-        sttCorrections: {
-          title: 'Corrections vocales',
-          subtitle: 'Corrigez les mots souvent mal reconnus',
-          noCorrectionsConfigured: 'Aucune correction configurée',
-          correctionCount: '{{count}} correction',
-          correctionCount_other: '{{count}} corrections',
-          dialogDescription:
-            'Ajoutez des corrections pour les mots souvent mal compris par la reconnaissance vocale. Par exemple, « you kiss » peut être entendu comme « Lucas ».',
-          fields: {
-            misheard: 'Entendu',
-            corrected: 'Corrigé',
-            misheardWord: 'Mot mal entendu',
-            correctWord: 'Mot correct',
-          },
-          actions: {
-            removeCorrection: 'Supprimer la correction',
-            addNewCorrection: 'Ajouter une correction',
-            addCorrection: 'Ajouter',
-          },
-          errors: {
-            loadFailed: 'Échec du chargement des corrections STT :',
-            saveFailed: 'Échec de l’enregistrement des corrections STT :',
           },
         },
       },
@@ -827,30 +659,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             claimFailed: 'Freischaltung konnte nicht beantragt werden.',
           },
         },
-        sttCorrections: {
-          title: 'Sprachkorrekturen',
-          subtitle: 'Häufig falsch erkannte Wörter korrigieren',
-          noCorrectionsConfigured: 'Keine Korrekturen konfiguriert',
-          correctionCount: '{{count}} Korrektur',
-          correctionCount_other: '{{count}} Korrekturen',
-          dialogDescription:
-            'Füge Korrekturen für Wörter hinzu, die von der Spracherkennung häufig falsch verstanden werden. Beispiel: „you kiss“ wird als „Lucas“ erkannt.',
-          fields: {
-            misheard: 'Fehlgehört',
-            corrected: 'Korrekt',
-            misheardWord: 'Fehlgehörtes Wort',
-            correctWord: 'Korrektes Wort',
-          },
-          actions: {
-            removeCorrection: 'Korrektur entfernen',
-            addNewCorrection: 'Neue Korrektur hinzufügen',
-            addCorrection: 'Korrektur hinzufügen',
-          },
-          errors: {
-            loadFailed: 'STT-Korrekturen konnten nicht geladen werden:',
-            saveFailed: 'STT-Korrekturen konnten nicht gespeichert werden:',
-          },
-        },
       },
     },
   },
@@ -929,30 +737,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             alreadyClaimed:
               'Questo account ha già usato lo sblocco social una tantum. Aggiorna il piano per mantenere Anywhere Access.',
             claimFailed: 'Impossibile richiedere lo sblocco.',
-          },
-        },
-        sttCorrections: {
-          title: 'Correzioni vocali',
-          subtitle: 'Correggi parole spesso capite male',
-          noCorrectionsConfigured: 'Nessuna correzione configurata',
-          correctionCount: '{{count}} correzione',
-          correctionCount_other: '{{count}} correzioni',
-          dialogDescription:
-            'Aggiungi correzioni per parole spesso fraintese dal riconoscimento vocale. Ad esempio, "you kiss" può essere sentito come "Lucas".',
-          fields: {
-            misheard: 'Frainteso',
-            corrected: 'Corretto',
-            misheardWord: 'Parola fraintesa',
-            correctWord: 'Parola corretta',
-          },
-          actions: {
-            removeCorrection: 'Rimuovi correzione',
-            addNewCorrection: 'Aggiungi nuova correzione',
-            addCorrection: 'Aggiungi correzione',
-          },
-          errors: {
-            loadFailed: 'Impossibile caricare correzioni STT:',
-            saveFailed: 'Impossibile salvare correzioni STT:',
           },
         },
       },
@@ -1037,30 +821,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             claimFailed: 'Falha ao reivindicar desbloqueio.',
           },
         },
-        sttCorrections: {
-          title: 'Correções de fala',
-          subtitle: 'Corrija palavras comumente reconhecidas errado',
-          noCorrectionsConfigured: 'Nenhuma correção configurada',
-          correctionCount: '{{count}} correção',
-          correctionCount_other: '{{count}} correções',
-          dialogDescription:
-            'Adicione correções para palavras que o reconhecimento de fala costuma entender errado. Ex.: "you kiss" pode ser ouvido como "Lucas".',
-          fields: {
-            misheard: 'Ouvido errado',
-            corrected: 'Correto',
-            misheardWord: 'Palavra ouvida errado',
-            correctWord: 'Palavra correta',
-          },
-          actions: {
-            removeCorrection: 'Remover correção',
-            addNewCorrection: 'Adicionar nova correção',
-            addCorrection: 'Adicionar correção',
-          },
-          errors: {
-            loadFailed: 'Falha ao carregar correções STT:',
-            saveFailed: 'Falha ao salvar correções STT:',
-          },
-        },
       },
     },
   },
@@ -1139,30 +899,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             alreadyClaimed:
               'Этот аккаунт уже использовал разовую social-разблокировку. Обновите план, чтобы сохранить Anywhere Access.',
             claimFailed: 'Не удалось запросить разблокировку.',
-          },
-        },
-        sttCorrections: {
-          title: 'Исправления речи',
-          subtitle: 'Исправляйте часто неверно распознанные слова',
-          noCorrectionsConfigured: 'Исправления не настроены',
-          correctionCount: '{{count}} исправление',
-          correctionCount_other: '{{count}} исправления',
-          dialogDescription:
-            'Добавьте исправления для слов, которые распознавание речи часто слышит неверно. Например, "you kiss" может быть распознано как "Lucas".',
-          fields: {
-            misheard: 'Ошибочно услышано',
-            corrected: 'Исправлено',
-            misheardWord: 'Неверно услышанное слово',
-            correctWord: 'Правильное слово',
-          },
-          actions: {
-            removeCorrection: 'Удалить исправление',
-            addNewCorrection: 'Добавить новое исправление',
-            addCorrection: 'Добавить исправление',
-          },
-          errors: {
-            loadFailed: 'Не удалось загрузить STT-исправления:',
-            saveFailed: 'Не удалось сохранить STT-исправления:',
           },
         },
       },
@@ -1245,30 +981,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             claimFailed: 'Nie udało się odebrać odblokowania.',
           },
         },
-        sttCorrections: {
-          title: 'Korekty mowy',
-          subtitle: 'Popraw często błędnie rozpoznawane słowa',
-          noCorrectionsConfigured: 'Brak skonfigurowanych korekt',
-          correctionCount: '{{count}} korekta',
-          correctionCount_other: '{{count}} korekty',
-          dialogDescription:
-            'Dodaj korekty dla słów, które rozpoznawanie mowy często błędnie słyszy. Np. "you kiss" może zostać usłyszane jako "Lucas".',
-          fields: {
-            misheard: 'Źle usłyszane',
-            corrected: 'Poprawne',
-            misheardWord: 'Źle usłyszane słowo',
-            correctWord: 'Poprawne słowo',
-          },
-          actions: {
-            removeCorrection: 'Usuń korektę',
-            addNewCorrection: 'Dodaj nową korektę',
-            addCorrection: 'Dodaj korektę',
-          },
-          errors: {
-            loadFailed: 'Nie udało się wczytać korekt STT:',
-            saveFailed: 'Nie udało się zapisać korekt STT:',
-          },
-        },
       },
     },
   },
@@ -1347,30 +1059,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             claimFailed: 'Ontgrendeling claimen mislukt.',
           },
         },
-        sttCorrections: {
-          title: 'Spraakcorrecties',
-          subtitle: 'Corrigeer vaak verkeerd herkende woorden',
-          noCorrectionsConfigured: 'Geen correcties geconfigureerd',
-          correctionCount: '{{count}} correctie',
-          correctionCount_other: '{{count}} correcties',
-          dialogDescription:
-            'Voeg correcties toe voor woorden die spraakherkenning vaak verkeerd hoort. Bijvoorbeeld "you kiss" kan als "Lucas" worden gehoord.',
-          fields: {
-            misheard: 'Verkeerd gehoord',
-            corrected: 'Gecorrigeerd',
-            misheardWord: 'Verkeerd gehoord woord',
-            correctWord: 'Correct woord',
-          },
-          actions: {
-            removeCorrection: 'Correctie verwijderen',
-            addNewCorrection: 'Nieuwe correctie toevoegen',
-            addCorrection: 'Correctie toevoegen',
-          },
-          errors: {
-            loadFailed: 'Laden van STT-correcties mislukt:',
-            saveFailed: 'Opslaan van STT-correcties mislukt:',
-          },
-        },
       },
     },
   },
@@ -1438,27 +1126,6 @@ export const manualLocalizationSettingsUiBatch1 = {
             alreadyClaimed: '此帳戶已用過一次性社交解鎖。請升級以保留 Anywhere Access。',
             claimFailed: '申請解鎖失敗。',
           },
-        },
-        sttCorrections: {
-          title: '語音修正',
-          subtitle: '修正常見聽錯字詞',
-          noCorrectionsConfigured: '未設定任何修正',
-          correctionCount: '{{count}} 項修正',
-          correctionCount_other: '{{count}} 項修正',
-          dialogDescription:
-            '新增語音辨識常見誤聽字詞修正。例如「you kiss」可能會被聽成「Lucas」。',
-          fields: {
-            misheard: '誤聽詞',
-            corrected: '修正詞',
-            misheardWord: '誤聽字詞',
-            correctWord: '正確字詞',
-          },
-          actions: {
-            removeCorrection: '移除修正',
-            addNewCorrection: '新增修正',
-            addCorrection: '加入修正',
-          },
-          errors: { loadFailed: '載入 STT 修正失敗：', saveFailed: '儲存 STT 修正失敗：' },
         },
       },
     },

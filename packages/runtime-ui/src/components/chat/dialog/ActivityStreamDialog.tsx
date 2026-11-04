@@ -1,0 +1,116 @@
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
+import { memo, useCallback, useMemo, useState } from 'react';
+
+import type { LiveStream } from '@aglit-ai/types';
+import { Focus, Loader2 } from 'lucide-react';
+
+import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
+import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
+import { ChatSurfaceDialog } from './ChatSurfaceDialog';
+
+type ActivityStreamDialogProps = {
+  isOpen: boolean;
+  stream: LiveStream | null;
+  sessionId?: string | null;
+  agentId?: string | null;
+  deviceId?: string | null;
+  interactionBlocked?: boolean;
+  onClose: () => void;
+};
+
+const getLatestVisualFrameTimestamp = (stream: LiveStream): number | undefined => {
+  for (let index = (stream.frames?.length ?? 0) - 1; index >= 0; index -= 1) {
+    const frame = stream.frames?.[index];
+    if (frame?.type === 'visual' && Number.isFinite(frame.timestamp)) {
+      return frame.timestamp;
+    }
+  }
+  return undefined;
+};
+
+export const ActivityStreamDialog = memo(function ActivityStreamDialog({
+  isOpen,
+  stream,
+  sessionId,
+  agentId,
+  deviceId,
+  interactionBlocked = false,
+  onClose,
+}: ActivityStreamDialogProps) {
+  const [focusing, setFocusing] = useState(false);
+  const title =
+    stream?.displayName?.trim() ||
+    stream?.windowName?.trim() ||
+    stream?.tabName?.trim() ||
+    stream?.appName?.trim() ||
+    'Activity';
+  const latestFrameTimestamp = useMemo(
+    () => (stream ? getLatestVisualFrameTimestamp(stream) : undefined),
+    [stream]
+  );
+
+  const handleFocus = useCallback(async () => {
+    if (!stream || focusing) {
+      return;
+    }
+    setFocusing(true);
+    try {
+      await focusLiveStreamPreviewTarget({
+        stream,
+        agentId: stream.agentId ?? agentId,
+        sessionId: stream.sessionId ?? sessionId,
+        deviceId,
+      });
+    } catch (error) {
+      console.warn('[ActivityStreamDialog] Failed to focus stream target:', error);
+    } finally {
+      setFocusing(false);
+    }
+  }, [agentId, deviceId, focusing, sessionId, stream,]);
+
+  if (!stream) {
+    return null;
+  }
+
+  return (
+    <ChatSurfaceDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      title={title}
+      headerExtra={
+        <button
+          type="button"
+          onClick={() => void handleFocus()}
+          disabled={focusing}
+          className="inline-flex h-9 items-center gap-2 rounded-full border border-neutral-200 bg-white px-3.5 text-sm font-medium text-neutral-700 shadow-sm transition hover:bg-neutral-50 hover:text-neutral-950 disabled:cursor-wait disabled:opacity-60"
+          aria-label={`Bring ${title} to front`}
+        >
+          {focusing ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Focus className="h-4 w-4" aria-hidden="true" />
+          )}
+          <span>Bring to front</span>
+        </button>
+      }
+    >
+      <LiveStreamWindow
+        event={stream}
+        interactionBlocked={interactionBlocked}
+        attachmentSessionId={sessionId ?? stream.sessionId}
+        signalingSessionId={sessionId ?? stream.sessionId}
+        variant="full"
+        isFullscreenOverride={isMobileNativeRuntimeView()}
+        onToggleFullscreen={isMobileNativeRuntimeView() ? onClose : undefined}
+        startFrame={latestFrameTimestamp}
+        onClose={onClose}
+        showControls={false}
+        showAuditFramesByDefault
+        hideWindowHeader
+        borderless
+        deviceId={deviceId}
+        className="h-full min-h-0 w-full overflow-hidden rounded-none border-0 bg-black shadow-none"
+      />
+    </ChatSurfaceDialog>
+  );
+});

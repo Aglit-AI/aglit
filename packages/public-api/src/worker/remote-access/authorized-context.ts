@@ -1,4 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
+import { REMOTE_SESSION_COOKIE_NAMES } from "./auth-session";
 import type {
   AuthenticatedUser,
   DeviceRegistration,
@@ -150,7 +151,30 @@ export const createAuthorizedRemoteMiddleware =
       return principal;
     }
     const authorized = await dependencies.authorize(c, inputs, principal);
-    if (authorized instanceof Response) return authorized;
+    if (authorized instanceof Response) {
+      const url = new URL(c.req.url);
+      // A stale browser selection cannot strand the account's entry page.
+      // Explicit destinations and API requests retain the original denial.
+      const recoverableRoot = principal.kind === "human" && principal.transport === "cookie" &&
+        inputs.isDocument && ["/", "/remote-access"].includes(inputs.rawPathname) &&
+        !inputs.target.explicitDevice && !inputs.claims.workspaceIds.length &&
+        !url.searchParams.has("remoteSession") && !c.req.header("x-aglit-remote-session") &&
+        (inputs.target.deviceSource === "cookie" || inputs.credentials.remoteSessionToken);
+      if (authorized.status === 403 && recoverableRoot) {
+        const body: unknown = await authorized.clone().json().catch(() => null);
+        if (body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === 1 &&
+            (body as Record<string, unknown>).error === "device_forbidden") {
+          const headers = new Headers({ location: inputs.rawPathname + url.search, "cache-control": "no-store" });
+          const secure = url.protocol === "https:" ? " Secure;" : "";
+          for (const name of ["aglit_chat_device_id", "aglit_chat_agent_id", ...REMOTE_SESSION_COOKIE_NAMES]) {
+            for (const path of REMOTE_SESSION_COOKIE_NAMES.has(name) ? ["/", "/remote-access"] : ["/"])
+              headers.append("set-cookie", `${name}=; Path=${path}; HttpOnly;${secure} SameSite=Strict; Max-Age=0`);
+          }
+          return new Response(null, { status: 302, headers });
+        }
+      }
+      return authorized;
+    }
     const context = Object.freeze({
       inputs,
       principal: immutable(structuredClone(principal)),

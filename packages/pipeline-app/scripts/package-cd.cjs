@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
@@ -6,7 +5,6 @@ const { execFileSync, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { randomUUID } = require('node:crypto');
 
-const { DatabaseSync } = require('node:sqlite');
 const { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, parsePackageCdReport, parsePackageCdGate, packageCdGateKey, packageCdRecoveryKey, parsePackageCdRecoveryRequest, parsePackageCdRecoveryStatus, packageCdBuildKey, parsePackageCdBuildRequest } = require('../src/package-cd-report.cjs');
 const { resolveCloudflareDeployToken } = require('../../../scripts/deploy/cloudflare-deploy-auth.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
@@ -22,9 +20,7 @@ const {automaticRetryDecision,capacityWaitRecord}=require('./package-cd-automati
 const dispatch = require('./package-cd-dispatcher.cjs');
 const sourcePolicy = require('../../../scripts/deploy/package-source-policy.cjs');
 const receiptFiles = require('../../../scripts/deploy/package-receipt-files.cjs');
-const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
-const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
-const controller=require('./package-cd-controller.cjs');
+const sourceReadTransport = require('../../../scripts/deploy/package-source-read-transport.cjs');
 const {targetPipeline}=require('./package-pipeline-config.cjs');
 const {reportingMobileReleaseCapability}=require('./package-cd-mobile.cjs');
 const {readMobileCandidate}=require('./package-cd-mobile-candidate.cjs');
@@ -50,10 +46,15 @@ function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw Error(`Invalid ${label}`);
 }
 function configAt(file) {
-  const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-  object(config, ['branch', 'stateDirectory', 'intervalSeconds', 'targets', 'report'], 'CD config');
+  const configBytes = fs.readFileSync(file, 'utf8'), config = JSON.parse(configBytes);
+  object(config, ['branch', 'stateDirectory', 'intervalSeconds', 'targets', 'report', 'sourceReadTransport'], 'CD config');
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(config.branch || '') || !path.isAbsolute(config.stateDirectory || '') || !Array.isArray(config.targets) || !config.targets.length) throw Error('Set branch, absolute stateDirectory and targets');
   if (!Number.isInteger(config.intervalSeconds) || config.intervalSeconds < 15 || config.intervalSeconds > 3600) throw Error('intervalSeconds must be 15–3600');
+  if (config.sourceReadTransport !== undefined) {
+    sourceReadTransport.validate(config.sourceReadTransport);
+    const held = receiptFiles.read(file);
+    if (config.branch !== 'master' || !held || !held.bytes.equals(Buffer.from(configBytes))) throw Error('Private original master source transport configuration required');
+  }
   if (config.report !== undefined) {
     if(config.report?.runner!==undefined) {
       object(config.report,['runner','credentialPath'],'CD runner report config');
@@ -102,14 +103,10 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId, sourceAdmission, macNotaryProfile) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId, sourceAdmission, macNotaryProfile, artifactImport) {
   const command = nativePackageManager('pnpm');
   const env = { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit, AGLIT_PACKAGE_CD_STATE_DIRECTORY:stateDirectory };
   delete env[sourcePolicy.ENV];
-  // Scope generated branding to the package actually dispatched, rather than
-  // inheriting a stale launcher value through nested package lifecycles.
-  delete env.AGLIT_PACKAGE_CD_PACKAGE_DIRECTORY;
-  if(args.length===4&&args[0]==='--dir'&&args[2]==='run'&&/^packages\/[a-z0-9-]+$/.test(args[1]))env.AGLIT_PACKAGE_CD_PACKAGE_DIRECTORY=args[1];
   delete env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
   delete env.AGLIT_PACKAGE_CD_EMPLOYEE_ID;
   delete env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL;
@@ -121,8 +118,24 @@ async function run(directory, args, sourceCommit, stateDirectory, onCommand, nat
     if(process.platform!=='darwin'||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/desktop-app'||args[2]!=='run'||typeof macNotaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(macNotaryProfile))throw Error('Mac Desktop notarization profile scope changed');
     env.APPLE_NOTARY_PROFILE=macNotaryProfile;
   }
-  const execute=(begin,onOutput)=>storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();sourceAdmission?.(env);},onOutput);
-  return recorder?recorder.run(stepId,env,execute):execute();
+  if(artifactImport!==undefined){
+    object(artifactImport,['builderRunId','targetId','builder'],'PublicAPI artifact import');
+    if(artifactImport.builder!==undefined)require('../../../scripts/deploy/public-api-artifact-handoff.cjs').builderSelector(artifactImport.builder);
+    if(stepId!=='build'||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/public-api'||args[2]!=='run'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(artifactImport.builderRunId||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(artifactImport.targetId||'')||nativeBuildInput!==undefined||employeeId!==undefined)throw Error('Closed PublicAPI build artifact import required');
+  }
+  const execute=async(begin,onOutput)=>{
+    const executable=artifactImport?process.execPath:command.executable;
+    const selected=artifactImport?[path.join(directory,'scripts/deploy/public-api-artifact-handoff.cjs'),'--import','--target',artifactImport.targetId,'--source',sourceCommit,'--run',artifactImport.builderRunId,...(artifactImport.builder!==undefined?['--builder',artifactImport.builder]:[])]:[...command.args,...args];
+    const result=await storage.run(executable,selected,{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();sourceAdmission?.(env);},onOutput);
+    if(artifactImport){
+      const state=JSON.parse(fs.readFileSync(path.join(stateDirectory,artifactImport.targetId+'.json'),'utf8')),attempt=state.execution?.attempts.at(-1);
+      const receipt=require('../../../scripts/deploy/public-api-artifact-handoff.cjs').importedReceipt(stateDirectory,attempt.id);
+      if(receipt.value.sourceCommit!==sourceCommit||receipt.value.localRunId!==state.execution.run.id||receipt.value.localAttemptId!==attempt.id||receipt.value.provenance.builderRunId!==artifactImport.builderRunId||(receipt.value.provenance.builder??'brian')!==(artifactImport.builder??'brian'))throw Error('Original import command receipt differs');
+      return {...result,artifactImport:receipt.value.provenance};
+    }
+    return result;
+  };
+  return recorder?recorder.run(stepId,env,execute,artifactImport?'artifact-import':undefined):execute();
 }
 
 function stageScript(stage,target) {
@@ -144,15 +157,6 @@ function admittedReportTarget(config,target,state){
   if(git(target.directory,['rev-parse',state.sha+'^{commit}'])!==state.sha)throw Error('Original report source changed');
   const selected={...target};let signature;
   try{signature=JSON.parse(state.signature);}catch{throw Error('Original report pipeline admission differs');}
-  const nativeInputs=Array.isArray(signature)?signature.slice(5).filter(item=>item&&typeof item==='object'&&Object.hasOwn(item,'nativeBuildInput')):[];
-  // Report retained work with its original input selector. The configured target
-  // still carries the new selector for a separately admitted successor build.
-  delete selected.nativeBuildInput;
-  if(nativeInputs.length){
-    const input=nativeInputs[0];
-    if(nativeInputs.length!==1||Object.keys(input).length!==1||typeof input.nativeBuildInput!=='string'||!path.isAbsolute(input.nativeBuildInput)||path.resolve(input.nativeBuildInput)!==input.nativeBuildInput||/[\x00-\x1f\x7f]/.test(input.nativeBuildInput))throw Error('Original report native build input invalid');
-    selected.nativeBuildInput=input.nativeBuildInput;
-  }
   const profiles=Array.isArray(signature)?signature.slice(5).filter(item=>item&&typeof item==='object'&&Object.hasOwn(item,'macNotaryProfile')):[];
   if(selected.package==='packages/desktop-app'&&selected.platform==='darwin')delete selected.macNotaryProfile;
   if(profiles.length){
@@ -228,9 +232,10 @@ function affected(directory, packagePath, previous, current, extraInputs = [], r
   include([...packages.values()].find(entry => entry.path === packagePath));
   return changed.some(file => included.size === 0 || [...included, ...extraInputs].some(prefix => file === prefix || file.startsWith(`${prefix.replace(/\/$/, '')}/`)) || (rootScriptScope === 'all' && file.startsWith('scripts/')) || /^(package.json|pnpm-lock.yaml|pnpm-workspace.yaml|nx.json|tsconfig[^/]*|\.npmrc)$/.test(file));
 }
-async function latestRemoteHead(directory, branch, stateDirectory) {
+async function latestRemoteHead(directory, branch, stateDirectory, transport) {
   const ref = `refs/heads/${branch}`;
   const observe = () => {
+    if (transport !== undefined) return sourceReadTransport.observe(directory, branch, transport);
     const rows = git(directory, ['ls-remote', '--exit-code', '--refs', 'origin', ref]).split('\n');
     if (rows.length !== 1) throw Error('Release branch head is unavailable');
     const [sha, name] = rows[0].split(/\s+/);
@@ -241,7 +246,8 @@ async function latestRemoteHead(directory, branch, stateDirectory) {
     const sha = observe();
     // Import objects only. Keep the frozen checkout, index, FETCH_HEAD and
     // remote-tracking refs unchanged while inspecting a newer release source.
-    await storage.run('git', ['fetch', '--no-tags', '--no-auto-maintenance', '--no-recurse-submodules',
+    if (transport !== undefined) sourceReadTransport.localCommit(directory, sha);
+    else await storage.run('git', ['fetch', '--no-tags', '--no-auto-maintenance', '--no-recurse-submodules',
       '--no-write-fetch-head', '--refmap=', 'origin', sha],{cwd:directory,stdio:'inherit',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},storage.configuration(directory,stateDirectory));
     if (observe() === sha) return sha;
   }
@@ -487,10 +493,15 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.macNotaryProfile===undefined?[]:[{macNotaryProfile:target.macNotaryProfile}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[]),...(target.pipelinePlan?.dependencies?[{pipelineDependencies:target.pipelinePlan.dependencies}]:[])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(config.sourceReadTransport===undefined?[]:[{sourceReadTransport:config.sourceReadTransport}]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.macNotaryProfile===undefined?[]:[{macNotaryProfile:target.macNotaryProfile}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[]),...(target.pipelinePlan?.dependencies?[{pipelineDependencies:target.pipelinePlan.dependencies}]:[])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   target={...target}; // Freeze this invocation; later config reads cannot alter it.
+  if(recovery.publicApiArtifactImport!==undefined){
+    object(recovery.publicApiArtifactImport,['builderRunId','builder'],'PublicAPI artifact import recovery');
+    if(recovery.publicApiArtifactImport.builder!==undefined)require('../../../scripts/deploy/public-api-artifact-handoff.cjs').builderSelector(recovery.publicApiArtifactImport.builder);
+    if(target.package!=='packages/public-api'||recovery.stateFile!==undefined||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(recovery.publicApiArtifactImport.builderRunId||''))throw Error('Only an original configured PublicAPI import is supported');
+  }
   const directory = target.directory;
   const statusFile = recovery.stateFile || path.join(config.stateDirectory, `${target.id}.json`);
   let recorder;
@@ -598,7 +609,12 @@ async function release(config, target, retry, stopped, recovery = {}) {
   if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
-  for (const stage of target.stages) if (!pkg.scripts[stageScript(stage,target)]) throw Error(`${target.package} has no deploy command for ${stage}`);
+  for (const stage of target.stages) {
+    // The committed plan already validates task workflows. They have no package
+    // script; stageScript still refuses them if this runner reaches execution.
+    if (target.pipelinePlan?.steps.find(step=>step.id===stage)?.agent) continue;
+    if (!pkg.scripts[stageScript(stage,target)]) throw Error(`${target.package} has no deploy command for ${stage}`);
+  }
   const changed = Boolean(commandSuccessor) || state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
     delete state.queuedSource;
@@ -614,7 +630,10 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.phase = 'building'; state.stage = 'build'; await save();
       let admittedHead;
       const admitBuild = async () => {
-        if(state.sourcePolicyEligible===true)admittedHead=await latestRemoteHead(directory,config.branch,config.stateDirectory);
+        if(state.sourcePolicyEligible===true)admittedHead=await latestRemoteHead(directory,config.branch,config.stateDirectory,config.sourceReadTransport);
+        if(config.sourceReadTransport!==undefined&&state.sourcePolicyEligible===true&&admittedHead!==sha){
+          state.phase='waiting';state.error='Original owner source head differs from the frozen native build';await save();return false;
+        }
         if (stopped()) { state.phase = 'waiting'; await save(); return false; }
         const gate = await readGate(config, target, 'build');
         state.gateObservations = [...state.gateObservations.filter(value => value.stage !== 'build'), gate];
@@ -639,11 +658,16 @@ async function release(config, target, retry, stopped, recovery = {}) {
         if(state.sourcePolicyEligible!==true||!sourcePolicy.selected(target))return;
         // A changed head before native admission retains the strict legacy
         // publication rule; it cannot retrospectively qualify this build.
-        const current=git(directory,['ls-remote','--exit-code','--refs','origin','refs/heads/'+config.branch]).split(/\s+/)[0];
+        const current=config.sourceReadTransport===undefined ? git(directory,['ls-remote','--exit-code','--refs','origin','refs/heads/'+config.branch]).split(/\s+/)[0]
+          : sourceReadTransport.admissionHead(directory,config.branch,config.sourceReadTransport,sha,admittedHead);
         if(current!==sha||admittedHead!==sha)return;
         state.sourceAdmission=sourcePolicy.admit({state,target,stateFile:statusFile});persist();
         env[sourcePolicy.ENV]=JSON.stringify(state.sourceAdmission);
-      },target.macNotaryProfile);
+      },target.macNotaryProfile,recovery.publicApiArtifactImport&&{...recovery.publicApiArtifactImport,targetId:target.id});
+      if(recovery.publicApiArtifactImport){
+        const attempt=state.execution.attempts.at(-1),receipt=require('../../../scripts/deploy/public-api-artifact-handoff.cjs').importedReceipt(config.stateDirectory,attempt.id);
+        state.publicApiArtifactImport={file:receipt.file,sha256:receipt.sha256,provenance:receipt.value.provenance};
+      }
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }
@@ -660,7 +684,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       let newest;
       try {
         storage.assertCapacity(storage.configuration(directory, config.stateDirectory));
-        newest = await latestRemoteHead(directory, config.branch, config.stateDirectory);
+        newest = await latestRemoteHead(directory, config.branch, config.stateDirectory, config.sourceReadTransport);
       } catch (error) {
         if(pausedCanary)assertPausedState();
         if(error.nativeClosureUnconfirmed){state.stage=stage;throw error;}
@@ -808,7 +832,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
 
       for (const originalTarget of observed) {
         if (stopped()) break;
-        let target=originalTarget,targetWorkAttempted=false,nativeInputCycle;
+        let target=originalTarget,targetWorkAttempted=false;
         try {
           let currentContext=targetContext(config,originalTarget);
           let file=currentContext.stateFile;
@@ -882,29 +906,12 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
                 const successorTarget={...originalTarget};
                 applyPackagePipeline(successorTarget,currentContext.target.directory,nextSource,config);
                 successor=await freshBuild.admitLatestCommandSuccessor({config,target:successorTarget,journal:buildJournal,signature:releaseSignature(config,successorTarget),recoveryJournal,packageSourceCommit:nextSource,
-                  publish:()=>publishReport(config),assertClosedCommandPredecessor:workerAdmission?.assertClosedCommandPredecessor,assertCurrentTargetPreparation:workerAdmission?.assertCurrentTargetPreparation,serialOwner:workerAdmission?.serialOwner,shouldStop:stopped});
+                  publish:()=>publishReport(config),assertClosedCommandPredecessor:workerAdmission?.assertClosedCommandPredecessor,serialOwner:workerAdmission?.serialOwner,shouldStop:stopped});
               }finally{if(successor!==false&&!successor?.ordinary){packageWorkAttempted=true;targetWorkAttempted=true;}}
               ordinarySuccessor=successor?.ordinary;
               currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;
               await publishReport(config);
               if(!successor)continue;
-            }
-          }
-          // A changed Store build descriptor is a new native build cycle even
-          // when its authored source is unchanged. No other signature delta
-          // gains this admission, and Retry keeps its original frozen meaning.
-          if(!ordinarySuccessor&&failedCommand&&!matchingRetry&&options['--retry']!==target.id&&!currentContext.record&&packageSourceCommit===failedBuild.sha){
-            const cycle=require('./package-cd-host-native-input-cycle.cjs');
-            if(cycle.candidate(config,target,failedBuild,packageSourceCommit)){
-              const assertRecoveryClosed=()=>{if(recoveryJournal.deferred(target.id)||recoveryJournal.unresolved(target.id)||recoveries.get(target.id)?.available!==true||recoveries.get(target.id)?.request)throw Error('Host native-input recovery custody unavailable');};
-              assertRecoveryClosed();if(stopped()||(await readGate(config,target,'build')).enabled!==true)continue;
-              storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
-              nativeInputCycle=await cycle.prepare({config,target,state:failedBuild,stateFile:file,nextSource:packageSourceCommit,assertCurrentTargetPreparation:workerAdmission?.assertCurrentTargetPreparation});
-              if(!nativeInputCycle)continue;
-              ordinarySuccessor=await require('./package-cd-failed-build.cjs').preserveClosedCommandFailure({config,target,stateFile:file,nextSource:packageSourceCommit,nativeInputCycle:nativeInputCycle.cycle,
-                assertClosedCommandPredecessor:workerAdmission?.assertClosedHostNativeInputPredecessor,assertRecoveryClosed});
-              if(!ordinarySuccessor)continue;
-              ordinarySuccessor.assertGate=async()=>{assertRecoveryClosed();await nativeInputCycle.verify();if(stopped()||(await readGate(config,target,'build')).enabled!==true)throw Error('Host native-input build gate is not enabled');storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));};
             }
           }
           currentContext=freshBuild.originalQueueContext(currentContext);
@@ -969,223 +976,16 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           }
         }
         catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); if (error.nativeClosureUnconfirmed) { nativeHeld = true; break; } }
-        finally { await nativeInputCycle?.close(); if(!targetWorkAttempted&&!nativeHeld)workerAdmission?.noteTargetMetadataOnly?.(originalTarget.id); }
+        finally { if(!targetWorkAttempted&&!nativeHeld)workerAdmission?.noteTargetMetadataOnly?.(originalTarget.id); }
       }
 
     await publishReport(config);
     return {failed,nativeHeld,metadataOnly:!packageWorkAttempted};
   } finally { recoveryJournal?.close(); }
 }
-async function observeHead(config,target) {
-  try {
-    const {stdout}=await exec('git',['ls-remote','--exit-code','origin','refs/heads/'+config.branch],{cwd:target.directory,encoding:'utf8',timeout:15000,maxBuffer:1024,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}});
-    const parts=stdout.trim().split(/\s+/);
-    if(parts.length===2 && /^[a-f0-9]{40}$/.test(parts[0]) && parts[1]==='refs/heads/'+config.branch) return parts[0];
-  } catch { /* Keep the last durable observation on a transport outage. */ }
+// Retained build/history helpers only. Repository polling belongs to the device Pipeline service.
+if (require.main === module) {
+  console.error('The legacy Package CD scheduler is retired. Use pipelines:poll for repository polling and execution.');
+  process.exitCode = 1;
 }
-async function publishReadOnlyStatus(config,targets) {
-  if(workerMode||buildJournal||dispatchJournal)throw Error('Stopped controller status owner required');
-  buildJournal=freshBuild.createBuildJournal(config.stateDirectory,true);
-  try {
-    const nativeTargets=config.targets.filter(target=>!target.platform||target.platform===process.platform);
-    const ownership=readCapacityOwnership(config.stateDirectory,[...new Set(nativeTargets.map(dispatch.canonicalPackageOwner))]);
-    dispatchJournal={snapshot:owner=>({active:ownership.get(owner)})};
-    // Read committed state and fixed remote metadata only. No source fetch,
-    // journal reconciliation, target writes or package command is admitted.
-    await Promise.all(targets.map(async target=>{
-      const current=targetContext(config,target);
-      const state=fs.existsSync(current.stateFile)?JSON.parse(fs.readFileSync(current.stateFile,'utf8')):{},projection=admittedReportTarget(config,current.target,state);
-      const [gates]=await Promise.all([Promise.all(['build',...projection.stages].map(stage=>readGate(config,projection,stage))),readRecovery(config,target),
-        freshBuild.supported(config,target)&&canObserveBuildSelection(current)?readBuildCurrent(config,target):undefined]);
-      gateReports.set(target.id,{directory:projection.directory,source:state.sha,signature:state.signature,observations:gates});
-    }));
-    await publishReport(config);
-  }finally{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;}
-}
-async function reserveOrReportCapacity({config,configPath,args,reservationId,targets,watch=false,shouldStop=()=>false}) {
-  for(let attempt=0;attempt<2&&!shouldStop();attempt++) {
-    try {return await dispatchReservation({config,configPath,args,reservationId});}
-    catch(error) {
-      if(!error.capacityReason)throw error;
-      console.error(error.message);
-      // The existing outer watch loop owns cadence. Do not remain indefinitely
-      // inside status-only polling while below-floor maintenance is due again.
-      const status=await runCapacityStatus({config,watch:false,shouldStop,publish:()=>publishReadOnlyStatus(config,targets)});
-      if(!status.capacityReady)return {reserved:false,exitCode:0};
-    }
-  }
-  return {reserved:false,exitCode:0};
-}
-async function main() {
-  let invocation, returned=false;
-  try { const result=await runMain(value=>{invocation=value;}); returned=true; return result; }
-  finally { await invocation?.close({returned,exitCode:process.exitCode??0}); }
-}
-async function runMain(setInvocation) {
-  const args=process.argv.slice(2).filter(arg=>arg!=='--'), options={};
-  for(let i=0;i<args.length;i++) {
-    const key=args[i];
-    if(['--watch','--status','--plan'].includes(key)) options[key]=true;
-    else if(['--config','--target','--retry','--prepare-unstarted-build','--package-worker','--dispatch-reserved','--controller-generation'].includes(key) && args[i+1] && !args[i+1].startsWith('--') && !Object.hasOwn(options,key)) options[key]=args[++i];
-    else throw Error('Usage: package-cd.cjs --config <file> [--watch | --status | --plan] [--target <id>] [--retry <id> | --prepare-unstarted-build <private-request.json>]');
-  }
-  if(!options['--config'])throw Error('Provide --config <file>');
-  if(options['--watch']&&options['--retry'])throw Error('Retry is a one-time operator action');
-  if(options['--prepare-unstarted-build']&&(!options['--target']||['--watch','--retry','--status','--plan'].some(key=>options[key])||!path.isAbsolute(options['--prepare-unstarted-build'])))throw Error('Unstarted preparation requires one explicit finite target and private request');
-  const configPath=fs.realpathSync(path.resolve(options['--config'])),config=configAt(configPath);
-  let invocation;
-  if(options['--controller-generation']&&process.env.AGLIT_PACKAGE_CD_INSTALLED_WATCHER!==undefined)throw Error('One original controller invocation required');
-  if(options['--controller-generation']) {
-    invocation=controller.validateInvocation({config,configPath,args,entryScript:__filename});
-    setInvocation(invocation);
-    // The immutable parent can create active.json in the SQLite gap. Only this
-    // authenticated new child coordinates with the original native collector,
-    // before any package reservation/worker admission. Unknown holders refuse.
-    await invocation.waitForSourceCollector?.();
-    args.splice(0,args.length,...invocation.args);
-    delete options['--controller-generation'];
-  }else if(process.env.AGLIT_PACKAGE_CD_CONTROLLER_INVOCATION!==undefined)throw Error('Original controller generation invocation required');
-  else if(process.env.AGLIT_PACKAGE_CD_INSTALLED_WATCHER!==undefined){invocation=controller.validateInstalledWatcher({config,configPath,args,entryScript:__filename});setInvocation(invocation);}
-  workerMode=options['--package-worker']!==undefined;
-  if(workerMode && (options['--watch']||options['--plan']||options['--status']||options['--dispatch-reserved']||!supportsDispatchReservation()))throw Error('Invalid internal package worker mode');
-  if(options['--dispatch-reserved']&&!supportsDispatchReservation())throw Error('Reserved dispatch is unavailable on this platform');
-  if(workerMode)dispatch.validatePackageOwner(options['--package-worker']);
-  const targets=config.targets.filter(target=>(!target.platform||target.platform===process.platform)&&(!options['--target']||target.id===options['--target'])&&(!options['--retry']||target.id===options['--retry'])&&(!workerMode||dispatch.canonicalPackageOwner(target)===options['--package-worker']));
-  if(!targets.length)throw Error('No matching targets on this platform');
-  // An explicit finite target retains the same reservation, journal and worker
-  // lane. Its coordinator need not wait for unrelated workflows to drain.
-  const finiteTargetCoordinator=process.platform==='darwin'&&supportsDispatchReservation()&&!workerMode&&!invocation&&
-    typeof options['--target']==='string'&&targets.length===1&&!options['--watch']&&!options['--status']&&!options['--plan'];
-  // Keep the canonical four-argument LaunchAgent stable. Its installed watcher
-  // observes the configured targets; normal package updates replace its code.
-  if(process.platform==='darwin'&&config.report?.key==='package-cd:agle'&&!invocation&&args.length===2&&args[0]==='--config'&&args[1]===configPath) {
-    const result=await controller.runController({config,configPath,args,entryScript:__filename,publishStatus:()=>publishReadOnlyStatus(config,targets)});
-    process.exitCode=result.exitCode;return;
-  }
-  if(options['--plan']) { for(const target of targets)applyPackagePipeline(target,target.directory,git(target.directory,['rev-parse','HEAD']),config);console.log(JSON.stringify(targets.map(target=>({...target,commands:[`pnpm run ${target.buildScript??'build'}`,...target.stages.map(stage=>`pnpm run ${stageScript(stage,target)}`)]})),null,2));return; }
-  if(options['--status']) {
-    const journal=process.platform==='darwin'?freshBuild.createBuildJournal(config.stateDirectory,true):undefined;
-    try { for(const target of targets) { const file=freshBuild.context(config,target,journal).stateFile;console.log(fs.existsSync(file)?fs.readFileSync(file,'utf8'):JSON.stringify({id:target.id,phase:'not-run'})); } } finally {journal?.close();}return;
-  }
-  let reservation;
-  if(!workerMode && supportsDispatchReservation()) {
-    // Each drained pass keeps independent invocation custody. Idle polling
-    // creates no machine build mutex; canonical package lanes remain exclusive.
-    if(options['--watch']&&!options['--dispatch-reserved']) {
-      let outerStopping=invocation?.shouldStop()===true;
-      const stopOuter=()=>{outerStopping=true;};
-      process.on('SIGTERM',stopOuter);process.on('SIGINT',stopOuter);
-      try {
-        while(!outerStopping) {
-          const result=await reserveOrReportCapacity({config,configPath,args:args.filter(arg=>arg!=='--watch'),targets,watch:true,shouldStop:()=>outerStopping});
-          if(result.exitCode)process.exitCode=result.exitCode;
-          for(let seconds=0;seconds<config.intervalSeconds&&!outerStopping;seconds++)await new Promise(resolve=>setTimeout(resolve,1000));
-        }
-      }finally{process.off('SIGTERM',stopOuter);process.off('SIGINT',stopOuter);}
-      return;
-    }
-    reservation=await reserveOrReportCapacity({config,configPath,args,reservationId:options['--dispatch-reserved'],targets,shouldStop:()=>invocation?.shouldStop()===true});
-    if(!reservation.reserved){process.exitCode=reservation.exitCode;return;}
-  }
-  fs.mkdirSync(config.stateDirectory,{recursive:true,mode:0o700});
-  let lock,lane,workerJournal,workerBinding,dispatcher,heartbeat,stopping=false,serialLockHeld=false;
-  const stopped=()=>stopping||reservation?.shouldStop()===true||invocation?.shouldStop()===true;
-  const stop=()=>{stopping=true;};
-  process.on('SIGTERM',stop);process.on('SIGINT',stop);
-  try {
-    if(workerMode) {
-      lane=dispatch.acquirePackageLane(config.stateDirectory,options['--package-worker']);
-      if(lane.busy){process.exitCode=dispatch.busyExitCode;return;}
-      workerJournal=dispatch.createDispatchJournal(config.stateDirectory);
-      workerBinding=dispatch.validatedWorkerBinding({stateDirectory:config.stateDirectory,owner:options['--package-worker'],journal:workerJournal});
-      workerJournal.attachWorker(workerBinding.owner,workerBinding.attemptId,workerBinding);
-    } else {
-      const file=path.join(config.stateDirectory,finiteTargetCoordinator?'runner-'+dispatch.canonicalPackageOwner(targets[0])+'-coordinator.sqlite':'runner-lock.sqlite');
-      let original;
-      if(finiteTargetCoordinator){
-        try{fs.closeSync(fs.openSync(file,'wx',0o600));}catch(error){if(error.code!=='EEXIST')throw error;}
-        original=fs.lstatSync(file);
-        if(!original.isFile()||original.isSymbolicLink()||original.nlink!==1||original.uid!==process.getuid()||original.mode&0o077||fs.realpathSync(file)!==file)throw Error('Private package coordinator lease required');
-      }
-      lock=new DatabaseSync(file);
-      if(original){const held=fs.lstatSync(file);if(['dev','ino','uid','mode','nlink'].some(key=>held[key]!==original[key]))throw Error('Package coordinator lease changed');}
-      try {lock.exec('BEGIN EXCLUSIVE');serialLockHeld=true;}catch{throw Error('Another package CD runner is active');}
-    }
-    // The finite coordinator still reports every configured target from its
-    // existing journal; it never reconciles or executes a sibling's state.
-    if(process.platform==='darwin'&&(finiteTargetCoordinator?config.targets:targets).some(target=>freshBuild.supported(config,target)))buildJournal=freshBuild.createBuildJournal(config.stateDirectory);
-    if(workerMode) {
-      let noted=false;
-      const packageSourceCommit=workerJournal.snapshot(workerBinding.owner).active.requested_source;
-      const outcome=await runPass(config,targets,options,stopped,(sha,targetId)=>{
-        workerJournal.noteTargetSource(workerBinding.owner,workerBinding.attemptId,targetId,sha);
-        if(!noted){workerJournal.noteSource(workerBinding.owner,sha);noted=true;}
-      },packageSourceCommit,
-        {assertClosedPreparationPredecessor:(source,targetId,requestedAt)=>workerJournal.assertClosedPreparationPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,requestedAt),
-          assertUnstartedTarget:(targetId,createdAt,source)=>workerJournal.assertUnstartedTarget(workerBinding.owner,workerBinding.attemptId,targetId,createdAt,source),
-          assertClosedCommandPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedCommandPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
-          assertClosedHostNativeInputPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedHostNativeInputPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
-          assertCurrentTargetPreparation:(targetId,source)=>workerJournal.assertCurrentTargetPreparation(workerBinding.owner,workerBinding.attemptId,targetId,source),
-          assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
-          assertSuccessfulPausedTarget:(source,targetId,completedAt)=>workerJournal.assertSuccessfulPausedTarget(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
-          noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
-      // This receipt is written while the package lease is still held and only
-      // after all awaited command/cleanup paths have returned. It says nothing
-      // about publication success; per-target state remains authoritative.
-      workerJournal.complete(workerBinding.owner,workerBinding.attemptId,{outcome:outcome.nativeHeld?'held':'closed',metadataOnly:!outcome.nativeHeld&&outcome.metadataOnly===true});
-      if(outcome.failed)process.exitCode=1;
-      return;
-    }
-    if(reservation) {
-      let failed=false, oneTimeRetryClosed=false;
-      const workerArgs=['--target','--retry','--prepare-unstarted-build'].flatMap(key=>options[key]?[key,options[key]]:[]);
-      dispatcher=dispatch.createPackageDispatcher({configPath,scriptPath:__filename,stateDirectory:config.stateDirectory,targets,intervalMs:config.intervalSeconds*1000,workerArgs,workerEnv:base=>reservation.workerEnv(base),
-        admit:async(_owner,configured)=>oneTimeRetryClosed?[]:configured.filter(nativeBuildInputReady).map(target=>target.id),
-        observe:async journal=>{
-          await Promise.all([...new Set(targets.map(dispatch.canonicalPackageOwner))].map(async owner=>{
-            const target=targets.find(item=>dispatch.canonicalPackageOwner(item)===owner),sha=await observeHead(config,target);
-            if(sha)journal.observe(owner,{sourceCommit:sha});
-          }));
-        },
-        publish:async()=>{await observeTargets(config,targets,stopped,false);await publishReport(config);},
-        onExit:async result=>{
-          if(result.exitCode!==0)failed=true;
-          // A finite --retry belongs to one admitted native attempt. Keep busy
-          // admission waiting and uncertain custody held, but never force a new
-          // build after that attempt has durably closed (success or failure).
-          if(options['--retry']&&result.outcome==='closed')oneTimeRetryClosed=true;
-        },
-        onError:kind=>{failed=true;console.error('Package CD '+kind+'; admitted work is preserved.');},
-      });
-      dispatchJournal=dispatcher.journal;
-      heartbeat=config.report?setInterval(()=>{if(!reportPending)void publishReport(config);},60000):undefined;
-      let nextTick=0;
-      do {
-        if(!stopped()&&Date.now()>=nextTick){await dispatcher.tick();nextTick=Date.now()+config.intervalSeconds*1000;}
-        if(stopped()||oneTimeRetryClosed||!options['--watch']&&dispatcher.settled&&!dispatcher.hasUnclosedWork())break;
-        // Continue polling idle package lanes while another package is building.
-        await new Promise(resolve=>setTimeout(resolve,Math.min(1000,config.intervalSeconds*1000)));
-      }while(true);
-      await dispatcher.drain();
-      if(failed)process.exitCode=1;
-    }else {
-      // Preserve native Windows host custody until its parallel reservation is
-      // qualified. Its existing serial runner still advances every enabled step.
-      heartbeat=config.report?setInterval(()=>{if(!reportPending)void publishReport(config);},60000):undefined;
-      do {
-        const result=await runPass(config,targets,options,stopped,undefined,undefined,
-          {serialOwner:()=>!workerMode&&serialLockHeld&&lock?.isOpen===true});
-        if(result.failed)process.exitCode=1;
-        if(!options['--watch'])break;
-        for(let seconds=0;seconds<config.intervalSeconds&&!stopped();seconds++)await new Promise(resolve=>setTimeout(resolve,1000));
-      }while(!stopped());
-    }
-  }finally {
-    if(heartbeat!==undefined)clearInterval(heartbeat);
-    process.off('SIGTERM',stop);process.off('SIGINT',stop);
-    try{if(dispatcher){await dispatcher.drain();await dispatcher.close();}await reportPending;}
-    finally{try{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;workerJournal?.close();}finally{lane?.close?.();serialLockHeld=false;lock?.close();reservation?.close();}}
-  }
-}
-if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
 module.exports = { controllerDeployToken, commandFailurePhase, configAt, affected, latestRemoteHead, publishReport, writeReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline, admittedReportTarget, stageDependencies, release, observeTargets, targetForRecovery };

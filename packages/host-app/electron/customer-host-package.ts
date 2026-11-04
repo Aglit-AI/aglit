@@ -187,7 +187,7 @@ export function isCustomerHostPackage(runtime: {
     // Preserve the isolated legacy customer bundle. New customer releases retain
     // the standard app identity, so the same signed app can run managed or personal.
     if (!customerMacStoreMode()&&/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.customer-host<\/string>/.test(plist)) return true;
-    if (!(customerMacStoreMode()?/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.desktop\.store<\/string>/:/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.desktop<\/string>/).test(plist) ||
+    if (!(customerMacStoreMode()?/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.mobile<\/string>/:/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.desktop<\/string>/).test(plist) ||
         hasManagedCustomerEnvironment() || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) return false;
     } else {
       if (path.basename(process.execPath).toLowerCase() !== 'aglit ai.exe' ||
@@ -325,7 +325,7 @@ export function configureCustomerHostProfile(app: {
       if(!customerMacStoreMode()||!match)throw Error('Signed Mac development profile required');
       // Only an actual Apple Development signature may select this fixed
       // container-local namespace. Store distributions cannot use the selector.
-      execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple generic and identifier "ai.aglit.desktop.store" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists and certificate leaf[subject.OU] = "JXF6MR68Q8"',process.execPath],
+      execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple generic and identifier "ai.aglit.mobile" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists and certificate leaf[subject.OU] = "JXF6MR68Q8"',process.execPath],
         {stdio:['ignore','pipe','pipe'],timeout:30000,maxBuffer:8192,env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});
       const developmentRoot=path.join(root,'Development Profiles');
       fs.mkdirSync(root,{recursive:true,mode:0o700});

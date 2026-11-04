@@ -3,8 +3,9 @@
 // tarball path adds that private path to the public _from/_resolved metadata.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {spawnSync} = require('node:child_process');
+const {createRequire} = require('node:module');
 const root = path.resolve(__dirname, '../..');
-const files = ['README.md', 'bin/aglit.cjs', 'package.json', 'src/control.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/ui.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
+const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'package.json', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs', 'src/command-groups.cjs', 'src/setup-account.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/model-connections.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/ui.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
 const registry = 'https://registry.npmjs.org/';
 const privacy = require('./release-privacy-policy.cjs');
 function need(value, code) { if (!value) throw Object.assign(Error(code), {code}); }
@@ -20,7 +21,7 @@ function run(program, args, options = {}) {
   need(!result.error && !result.signal && result.status === 0, 'RELEASE_COMMAND_FAILED');
   return result.stdout;
 }
-function prepare(directory, {revision} = {}) {
+function prepare(directory, {revision, bootstrap = false} = {}) {
   need(revision === undefined || /^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   const source = path.join(root, 'packages/cli');
   for (const name of files) {
@@ -31,18 +32,44 @@ function prepare(directory, {revision} = {}) {
     const bytes = revision ? run('git', ['show', revision + ':packages/cli/' + name], {cwd: root, encoding: null}) : fs.readFileSync(file);
     fs.writeFileSync(output, bytes, {flag: 'wx', mode: name.startsWith('bin/') ? 0o755 : 0o644});
   }
+  // Imports of this CLI's own source must resolve in the publication. Syntax
+  // checks alone miss a helper that only init loads inside an error handler.
+  for (const name of files.filter(name => name.endsWith('.cjs'))) {
+    const file = path.join(directory, name), resolve = createRequire(file).resolve;
+    for (const match of fs.readFileSync(file, 'utf8').matchAll(/\brequire\s*\(\s*(['"])(\.\.?\/[^'"\r\n]+)\1\s*\)/g)) {
+      // Source-only development adapters outside packages/cli are not shipped.
+      if (!path.resolve(path.dirname(path.join(source, name)), match[2]).startsWith(source + path.sep)) continue;
+      let dependency; try { dependency = resolve(match[2]); } catch { need(false, 'RELEASE_LOCAL_MODULE_MISSING'); }
+      need(dependency.startsWith(directory + path.sep) && fs.lstatSync(dependency).isFile(), 'RELEASE_LOCAL_MODULE_OUTSIDE_PACKAGE');
+    }
+  }
   const manifestFile = path.join(directory, 'package.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile));
-  const allowed = ['name', 'version', 'description', 'license', 'type', 'bin', 'files', 'engines', 'dependencies', 'devDependencies', 'publishConfig', 'scripts'];
+  const allowed = ['name', 'version', 'description', 'license', 'type', 'bin', 'files', 'engines', 'os', 'cpu', 'dependencies', 'devDependencies', 'publishConfig', 'scripts'];
   need(Object.keys(manifest).every(key => allowed.includes(key)) && manifest.name === '@aglit-ai/cli' && /^\d+\.\d+\.\d+$/.test(manifest.version), 'RELEASE_SOURCE_MANIFEST');
+  need(manifest.os === undefined && manifest.cpu === undefined || JSON.stringify(manifest.os) === '["darwin"]' && JSON.stringify(manifest.cpu) === '["arm64"]' || JSON.stringify(manifest.os) === '["darwin","win32"]' && JSON.stringify(manifest.cpu) === '["arm64","x64"]', 'RELEASE_SUPPORTED_PLATFORMS');
+  if (process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== undefined) {
+    const source = process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT;
+    need(/^[a-f0-9]{40}$/.test(source) && run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === source, 'RELEASE_SOURCE_REVISION');
+    if (!bootstrap) manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', source, true);
+  }
   delete manifest.scripts;
   delete manifest.devDependencies;
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
 }
-function registryMetadata(value, manifest, receipt) {
+async function pairRuntime(manifest, revision, manifestFile, channel = 'stable') {
+  need(['stable', 'canary'].includes(channel), 'RELEASE_RUNTIME_CHANNEL');
+  const platforms = manifest.os?.includes('win32') ? ['mac', 'win'] : ['mac'];
+  const readiness = require('./npm-runtime-readiness.cjs');
+  const runtimes = channel === 'stable' ? await readiness.assertLatestReady(platforms) : await Promise.all(platforms.map(platform => readiness.ready(platform, 'canary')));
+  need(runtimes.every(runtime => runtime.sourceCommit === revision), 'RELEASE_RUNTIME_SOURCE_MISMATCH');
+  manifest.aglitDesktopRuntimeVersions = Object.fromEntries(runtimes.map(runtime => [runtime.platform === 'mac' ? 'darwin-arm64' : 'win32-x64', runtime.runtimeVersion]));
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+}
+function registryMetadata(value, manifest, receipt, tag = 'latest') {
   const version = value?.versions?.[manifest.version];
-  need(version?.dist?.integrity === receipt.integrity && value['dist-tags']?.latest === manifest.version, 'RELEASE_REGISTRY_INTEGRITY');
+  need(version?.dist?.integrity === receipt.integrity && (tag === null || value['dist-tags']?.[tag] === manifest.version) && JSON.stringify(version.aglitDesktopRuntimeVersions) === JSON.stringify(manifest.aglitDesktopRuntimeVersions), 'RELEASE_REGISTRY_INTEGRITY');
   need(!('_from' in version) && !('_resolved' in version), 'RELEASE_PRIVATE_REGISTRY_PATH');
   need(version._npmUser && Object.keys(version._npmUser).sort().join(',') === 'email,name' && version._npmUser.name === 'aglit-ai-dev' && version._npmUser.email === 'developers@aglit.ai', 'RELEASE_PUBLISHER_IDENTITY');
   for (const person of [...(value.maintainers || []), ...(version.maintainers || [])]) {
@@ -52,11 +79,45 @@ function registryMetadata(value, manifest, receipt) {
   const publicVersion = {...version}; delete publicVersion._npmUser; delete publicVersion.maintainers;
   require('./host-release-privacy.cjs').assertPublicHostBytes(Buffer.from(JSON.stringify({version: publicVersion, readme: value.readme})));
 }
+function candidateResult(manifest, receipt, sourceCommit, environment = process.env) {
+  const value = {sourceCommit, version: manifest.version, integrity: receipt.integrity, sha256: receipt.sha256, candidate: true, tag: 'cli-candidate', runtimePins: manifest.aglitDesktopRuntimeVersions};
+  const file = environment.AGLIT_PIPELINE_RESULT_FILE;
+  if (file !== undefined) {
+    need(typeof file === 'string' && path.isAbsolute(file) && environment.AGLIT_PIPELINE_SOURCE_COMMIT === sourceCommit &&
+      environment.AGLIT_PIPELINE_PENDING_RESULT_VERSION === '1' && /^[a-f0-9-]{36}$/.test(environment.AGLIT_PIPELINE_RUN_ID || ''), 'RELEASE_CANDIDATE_RESULT_CONTEXT');
+    const files = require('./package-receipt-files.cjs'); files.directory(path.dirname(file), true);
+    const previous = files.read(file), bytes = JSON.stringify({version: 1, message: JSON.stringify(value)}) + '\n';
+    if (previous) files.replace(file, bytes, previous); else files.exclusive(file, bytes);
+  }
+  return value;
+}
+async function promoteCandidate(value, manifest, receipt, revision, config, options, checked, parent) {
+  registryMetadata(value, manifest, receipt, 'cli-candidate');
+  const acceptance = await require('./cli-device-acceptance.cjs').admit({sourceRoot: root, source: revision, version: manifest.version, integrity: receipt.integrity, runtimePins: manifest.aglitDesktopRuntimeVersions});
+  try {
+    await acceptance.verify();
+    const intent = path.join(parent, 'promotion-' + manifest.version + '.json');
+    if (fs.existsSync(intent)) {
+      const previous = JSON.parse(fs.readFileSync(intent, 'utf8'));
+      need(previous.sourceCommit === revision && previous.receipt?.integrity === receipt.integrity && previous.accepted === true, 'RELEASE_RETAINED_PROMOTION_UNCERTAIN');
+      return;
+    }
+    const token = require('../dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
+    need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'RELEASE_PUBLISHING_CREDENTIAL');
+    fs.writeFileSync(intent, JSON.stringify({...checked, accepted: false}) + '\n', {flag: 'wx', mode: 0o600});
+    fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
+    await acceptance.verify();
+    run('npm', ['dist-tag', 'add', '@aglit-ai/cli@' + manifest.version, 'latest', '--registry', registry, '--logs-max=0', '--json'], options);
+    fs.writeFileSync(intent, JSON.stringify({...checked, accepted: true}) + '\n', {mode: 0o600});
+    await acceptance.verify();
+  } finally { await acceptance.close(); }
+}
 async function main() {
   const args = process.argv.slice(2).filter(value => value !== '--');
-  need(args.length === 0 || args.length === 1 && ['--check', '--verify'].includes(args[0]), 'RELEASE_ARGUMENTS');
+  need(args.length === 0 || args.length === 1 && ['--check', '--verify', '--candidate'].includes(args[0]), 'RELEASE_ARGUMENTS');
   const check = args[0] === '--check';
   const verify = args[0] === '--verify';
+  const candidate = args[0] === '--candidate', tag = candidate ? 'cli-candidate' : 'latest';
   const revision = run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim();
   need(/^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   if (!check && !verify) {
@@ -74,6 +135,7 @@ async function main() {
   const config = path.join(directory, 'npmrc');
   try {
     const manifest = prepare(stage, check ? {} : {revision});
+    if (!check) await pairRuntime(manifest, revision, path.join(stage, 'package.json'), candidate ? 'canary' : 'stable');
     fs.writeFileSync(config, 'registry=' + registry + '\n', {flag: 'wx', mode: 0o600});
     const options = {cwd: stage, env: {...env, NPM_CONFIG_USERCONFIG: config}};
     const packed = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', directory], options));
@@ -85,16 +147,22 @@ async function main() {
     fs.writeFileSync(path.join(directory, 'checked-package.json'), JSON.stringify(checked) + '\n', {flag: 'wx', mode: 0o600});
     if (check) { console.log(JSON.stringify({...receipt, published: false})); return; }
     need(run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
-    await require('./npm-runtime-readiness.cjs').assertLatestReady();
+    // Publish the CLI only after the same-source qualified Desktop runtimes.
     const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
     if (existing.ok) {
       const value = await existing.json();
       if (value.versions?.[manifest.version]) {
-        registryMetadata(value, manifest, receipt);
-        console.log(JSON.stringify({...receipt, verifiedSourceCommit: revision, published: true, reused: true})); return;
+        if (!candidate && !verify && value['dist-tags']?.latest !== manifest.version) {
+          await promoteCandidate(value, manifest, receipt, revision, config, options, checked, parent);
+          const readback = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
+          need(readback.ok, 'RELEASE_REGISTRY_READBACK'); registryMetadata(await readback.json(), manifest, receipt);
+        } else registryMetadata(value, manifest, receipt, tag);
+        if (candidate) candidateResult(manifest, receipt, revision);
+        console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, published: true, reused: true})); return;
       }
     } else need(existing.status === 404, 'RELEASE_REGISTRY_READBACK');
     need(!verify, 'RELEASE_REGISTRY_VERSION_UNAVAILABLE');
+    need(candidate, 'RELEASE_PAIRED_CANDIDATE_REQUIRED');
     const intentFile = path.join(parent, 'publication-' + manifest.version + '.json');
     if (fs.existsSync(intentFile)) {
       const previous = JSON.parse(fs.readFileSync(intentFile, 'utf8'));
@@ -105,10 +173,11 @@ async function main() {
       need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'RELEASE_PUBLISHING_CREDENTIAL');
       fs.writeFileSync(intentFile, JSON.stringify({...checked, accepted: false}) + '\n', {flag: 'wx', mode: 0o600});
       fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
-      run('npm', ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry', registry, '--logs-max=0', '--json'], options);
+      run('npm', ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry', registry, '--tag', tag, '--logs-max=0', '--json'], options);
       fs.writeFileSync(intentFile, JSON.stringify({...checked, accepted: true}) + '\n', {mode: 0o600});
     }
-    console.log(JSON.stringify({...receipt, sourceCommit: revision, accepted: true, published: false, availability: 'registry scan pending'}));
+    console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, accepted: true, published: false, availability: 'registry scan pending'}));
+    if (require('./npm-publication-pending.cjs').retainAcceptedPublication(manifest.name, manifest.version)) return;
     // npm can delay availability while its own scanner runs. Never republish
     // after an accepted upload, or treat acceptance as a passing public check.
     for (let attempt = 0; attempt < 60; attempt++) {
@@ -116,8 +185,9 @@ async function main() {
       if (response.ok) {
         const value = await response.json();
         if (value.versions?.[manifest.version]) {
-          registryMetadata(value, manifest, receipt);
-          console.log(JSON.stringify({...receipt, sourceCommit: revision, accepted: true, published: true})); return;
+          registryMetadata(value, manifest, receipt, tag);
+          candidateResult(manifest, receipt, revision);
+          console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, accepted: true, published: true})); return;
         }
       } else need(response.status === 404, 'RELEASE_REGISTRY_READBACK');
       await new Promise(resolve => setTimeout(resolve, 15000));
@@ -125,5 +195,5 @@ async function main() {
     throw Object.assign(Error('RELEASE_REGISTRY_SCAN_PENDING'), {code: 'RELEASE_REGISTRY_SCAN_PENDING'});
   } finally { fs.writeFileSync(config, 'registry=' + registry + '\n', {mode: 0o600}); }
 }
-module.exports = {prepare, registryMetadata};
-if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_INSPECTION_INCOMPLETE')); process.exitCode = 1; });
+module.exports = {prepare, registryMetadata, pairRuntime, candidateResult, promoteCandidate};
+if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_INSPECTION_INCOMPLETE')); if (Array.isArray(error.runtimeFailures) && error.runtimeFailures.length <= 2 && error.runtimeFailures.every(value => ['mac','win'].includes(value.platform) && /^NPM_RUNTIME_[A-Z_]+$/.test(value.reason))) console.error(JSON.stringify({runtimeFailures:error.runtimeFailures})); process.exitCode = 1; });

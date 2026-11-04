@@ -9,7 +9,7 @@ const exists=file=>{try{fs.lstatSync(file);return true;}catch(error){if(error.co
 function dictionary(file){const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size<=1048576);const value=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',file],{encoding:'utf8',timeout:10000,maxBuffer:1048576}));need(value&&typeof value==='object'&&!Array.isArray(value));return value;}
 function identity(flavor){
  need(flavor===undefined||flavor==='mac-app-store'||flavor==='computer-use');
- return flavor==='mac-app-store'?{name:'Aglit',bundle:'ai.aglit.desktop.store',display:'Aglit Mini Computer'}:{name:'Aglit AI',bundle:'ai.aglit.desktop',display:flavor==='computer-use'?'Aglit Computer Use':'Aglit Mini Computer'};
+ return flavor==='mac-app-store'?{name:'Aglit',bundle:'ai.aglit.mobile',display:'Aglit Mini Computer'}:{name:'Aglit AI',bundle:'ai.aglit.desktop',display:flavor==='computer-use'?'Aglit Computer Use':'Aglit Mini Computer'};
 }
 const escape=value=>value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
 // Electron's native startup looks up helpers using the raw main CFBundleName.

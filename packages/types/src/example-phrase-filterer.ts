@@ -70,3 +70,16 @@ export const collectConfiguredExamplePhraseStrings = (...sources: unknown[]): st
   }
   return [];
 };
+
+// Shared onboarding suggestions for agent configurations without usable examples.
+export const DEFAULT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
+  { phrase: 'How do I use Aglit?' },
+  { phrase: 'What can you help me with?' },
+  { phrase: 'Show me how to get started.' },
+];
+
+export const withDefaultAgentExamplePhrases = <T extends { examplePhrases?: AgentExamplePhrase[] }>(
+  config: T
+): T => normalizeExamplePhraseList(config.examplePhrases).length > 0
+  ? config
+  : { ...config, examplePhrases: DEFAULT_AGENT_EXAMPLE_PHRASES.map(example => ({ ...example })) };

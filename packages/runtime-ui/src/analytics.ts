@@ -1,0 +1,1016 @@
+/* eslint-disable max-lines */
+/**
+ * Custom Analytics Service for Electron App
+ * Tracks page views and user interactions for desktop/mobile renderer surfaces.
+ */
+
+const DEFAULT_GA_MEASUREMENT_ID = 'G-9BD7CF7579';
+const GA_SCRIPT_ID = 'aglit-ga-script';
+const MOBILE_ANALYTICS_PLATFORMS = new Set(['ios', 'android']);
+const ANALYTICS_FORWARD_EVENT = 'aglit-analytics-event';
+const DESKTOP_ANALYTICS_BASE_URL = 'https://desktop.aglit.ai';
+const UNKNOWN_TELEMETRY_VALUE = 'unknown';
+
+const isAnalyticsDebugLoggingEnabled = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    return window.localStorage?.getItem('aglit-debug-analytics') === '1';
+  } catch {
+    return false;
+  }
+};
+
+type AnalyticsPlatform = 'web' | 'ios' | 'android';
+
+declare global {
+  interface Window {
+    dataLayer?: unknown[];
+    gtag?: (...args: any[]) => void;
+    __AGLIT_MOBILE_CLIENT__?: boolean;
+    __AGLIT_MOBILE_PLATFORM__?: string;
+    __AGLIT_ANALYTICS_PLATFORM__?: string;
+    __AGLIT_ANALYTICS_MEASUREMENT_ID__?: string;
+    __AGLIT_ANALYTICS_MEASUREMENT_IDS__?: Partial<Record<AnalyticsPlatform, string>>;
+    __AGLIT_ANALYTICS_FORWARD_ONLY__?: boolean;
+    __AGLIT_DISABLE_GOOGLE_ANALYTICS__?: boolean | string;
+    __AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__?: boolean | string;
+    aglit_location?: {
+      href: string;
+      origin: string;
+      hostname: string;
+      pathname: string;
+      search: string;
+      hash: string;
+    };
+  }
+}
+
+interface AnalyticsEvent {
+  page: string;
+  title?: string;
+  referrer?: string;
+  timestamp: number;
+  userAgent: string;
+}
+
+type AnalyticsPayload = Record<string, any>;
+
+class AnalyticsService {
+  private baseUrl = DESKTOP_ANALYTICS_BASE_URL;
+  private isEnabled = true;
+  private isGoogleAnalyticsEnabled = true;
+  private isCloudflareAnalyticsEnabled = true;
+  private gtagJsInitialized = false;
+  private configuredMeasurementIds = new Set<string>();
+  private readonly isDev = Boolean(import.meta.env?.DEV);
+  private readonly gaSessionId = Math.floor(Date.now() / 1000);
+  private readonly desktopOs = this.resolveDesktopOs();
+  private desktopAppVersionId = UNKNOWN_TELEMETRY_VALUE;
+  private desktopAppVersionLookupStarted = false;
+
+  constructor() {
+    this.init();
+  }
+
+  private init() {
+    this.isEnabled = this.shouldEnable();
+    this.isGoogleAnalyticsEnabled = this.shouldEnableGoogleAnalytics();
+    this.isCloudflareAnalyticsEnabled = this.shouldEnableCloudflareAnalytics();
+    this.ensureDesktopAppVersion();
+    this.setupCustomLocation();
+    if (this.isGoogleAnalyticsEnabled) {
+      this.resetInvalidGaSessionState();
+    }
+    if (this.isEnabled && this.isGoogleAnalyticsEnabled) {
+      this.ensureGtag();
+    }
+  }
+
+  private shouldEnable() {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    // Always enable analytics in desktop UI across dev and prod.
+    return true;
+  }
+
+  private shouldEnableGoogleAnalytics() {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+
+    // Disable GA in local desktop dev.
+    if (this.isDev) {
+      return false;
+    }
+
+    if (this.isAnalyticsDisabledByFlag(window.__AGLIT_DISABLE_GOOGLE_ANALYTICS__)) {
+      return false;
+    }
+
+    return true;
+  }
+
+  private shouldEnableCloudflareAnalytics() {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+
+    // Disable Cloudflare analytics in local desktop dev.
+    if (this.isDev) {
+      return false;
+    }
+
+    if (this.isAnalyticsDisabledByFlag(window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__)) {
+      return false;
+    }
+
+    return true;
+  }
+
+  private isAnalyticsDisabledByFlag(disableFlag: boolean | string | undefined): boolean {
+    if (disableFlag === true) {
+      return true;
+    }
+    if (typeof disableFlag === 'string') {
+      const normalized = disableFlag.trim().toLowerCase();
+      return (
+        normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on'
+      );
+    }
+    return false;
+  }
+
+  private shouldForwardOnly(): boolean {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    return window.__AGLIT_ANALYTICS_FORWARD_ONLY__ === true;
+  }
+
+  private normalizeTelemetryValue(
+    value: unknown,
+    fallback = UNKNOWN_TELEMETRY_VALUE,
+    maxLength = 80
+  ): string {
+    if (typeof value === 'string') {
+      const normalized = value.trim();
+      return normalized.length > 0 ? normalized.slice(0, maxLength) : fallback;
+    }
+    if (typeof value === 'number' || typeof value === 'boolean') {
+      return String(value).slice(0, maxLength);
+    }
+    return fallback;
+  }
+
+  private resolveDesktopOs(): string {
+    if (typeof window === 'undefined') {
+      return UNKNOWN_TELEMETRY_VALUE;
+    }
+
+    const electronPlatform = (window as any).electronAPI?.platform;
+    if (typeof electronPlatform === 'string' && electronPlatform.trim().length > 0) {
+      return this.normalizeTelemetryValue(electronPlatform.toLowerCase());
+    }
+
+    const uaDataPlatform = (navigator as any)?.userAgentData?.platform;
+    if (typeof uaDataPlatform === 'string' && uaDataPlatform.trim().length > 0) {
+      return this.normalizeTelemetryValue(uaDataPlatform.toLowerCase());
+    }
+
+    return this.normalizeTelemetryValue(
+      (navigator.platform || navigator.userAgent || '').toLowerCase()
+    );
+  }
+
+  private ensureDesktopAppVersion() {
+    if (typeof window === 'undefined' || this.desktopAppVersionLookupStarted) {
+      return;
+    }
+
+    const getAppVersion = (window as any).electronAPI?.getAppVersion;
+    if (typeof getAppVersion !== 'function') {
+      return;
+    }
+
+    this.desktopAppVersionLookupStarted = true;
+    try {
+      const appVersionResult = getAppVersion();
+      if (appVersionResult && typeof (appVersionResult as Promise<unknown>).then === 'function') {
+        void (appVersionResult as Promise<unknown>)
+          .then(appVersion => {
+            this.desktopAppVersionId = this.normalizeTelemetryValue(appVersion);
+          })
+          .catch(() => undefined);
+        return;
+      }
+      this.desktopAppVersionId = this.normalizeTelemetryValue(appVersionResult);
+    } catch {
+      // Ignore and keep unknown fallback.
+    }
+  }
+
+  private resolveAnalyticsPlatform(): AnalyticsPlatform {
+    if (typeof window === 'undefined') {
+      return 'web';
+    }
+
+    const explicitPlatform = window.__AGLIT_ANALYTICS_PLATFORM__;
+    if (
+      explicitPlatform === 'ios' ||
+      explicitPlatform === 'android' ||
+      explicitPlatform === 'web'
+    ) {
+      return explicitPlatform;
+    }
+
+    if (window.__AGLIT_MOBILE_CLIENT__) {
+      const mobilePlatform = window.__AGLIT_MOBILE_PLATFORM__;
+      if (mobilePlatform === 'ios' || mobilePlatform === 'android') {
+        return mobilePlatform;
+      }
+      const ua = (navigator.userAgent || '').toLowerCase();
+      if (ua.includes('android')) return 'android';
+      if (ua.includes('iphone') || ua.includes('ipad') || ua.includes('ipod')) return 'ios';
+    }
+
+    return 'web';
+  }
+
+  private resolveAnalyticsSurface(): string {
+    const platform = this.resolveAnalyticsPlatform();
+    if (MOBILE_ANALYTICS_PLATFORMS.has(platform)) {
+      return `mobile_${platform}`;
+    }
+    if (typeof window !== 'undefined' && Boolean((window as any).electronAPI)) {
+      return 'desktop_app';
+    }
+    return 'web_app';
+  }
+
+  private resolveMeasurementId(): string {
+    if (typeof window === 'undefined') {
+      return DEFAULT_GA_MEASUREMENT_ID;
+    }
+
+    // Force desktop renderer surfaces onto the desktop GA stream.
+    if (this.resolveAnalyticsSurface() === 'desktop_app') {
+      return DEFAULT_GA_MEASUREMENT_ID;
+    }
+
+    const explicitMeasurementId = window.__AGLIT_ANALYTICS_MEASUREMENT_ID__;
+    if (typeof explicitMeasurementId === 'string' && explicitMeasurementId.trim().length > 0) {
+      return explicitMeasurementId.trim();
+    }
+
+    const platform = this.resolveAnalyticsPlatform();
+    const ids = window.__AGLIT_ANALYTICS_MEASUREMENT_IDS__;
+    const candidate = ids?.[platform];
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+
+    const webCandidate = ids?.web;
+    if (typeof webCandidate === 'string' && webCandidate.trim().length > 0) {
+      return webCandidate.trim();
+    }
+
+    return DEFAULT_GA_MEASUREMENT_ID;
+  }
+
+  private ensureGtag() {
+    if (!this.isEnabled || !this.isGoogleAnalyticsEnabled) {
+      return;
+    }
+
+    if (this.shouldForwardOnly()) {
+      return;
+    }
+
+    const measurementId = this.resolveMeasurementId();
+    if (!measurementId) {
+      return;
+    }
+
+    window.dataLayer = window.dataLayer || [];
+    window.gtag =
+      window.gtag ||
+      function gtag() {
+        window.dataLayer!.push(arguments);
+      };
+
+    const expectedScriptSrc = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
+    const existingScript = document.getElementById(GA_SCRIPT_ID) as HTMLScriptElement | null;
+    if (existingScript && existingScript.src !== expectedScriptSrc) {
+      existingScript.remove();
+    }
+
+    if (!document.getElementById(GA_SCRIPT_ID)) {
+      const script = document.createElement('script');
+      script.id = GA_SCRIPT_ID;
+      script.async = true;
+      script.src = expectedScriptSrc;
+      if (this.isDev) {
+        script.addEventListener('load', () => {
+          console.info(`[analytics] gtag script loaded measurementId=${measurementId}`);
+        });
+        script.addEventListener('error', () => {
+          console.error(
+            `[analytics] failed to load gtag script measurementId=${measurementId} src=${script.src}`
+          );
+        });
+      }
+      document.head?.appendChild(script);
+    }
+
+    const baseConfig = {
+      send_page_view: false,
+      page_location: window.aglit_location?.href || `${this.baseUrl}/home`,
+      page_referrer: this.baseUrl,
+      // Force GA collection host root so downstream path composition stays valid
+      // even if external tag settings previously pointed at a /g/collect path.
+      transport_url: 'https://www.google-analytics.com',
+    };
+
+    if (!this.gtagJsInitialized) {
+      window.gtag('js', new Date());
+      this.gtagJsInitialized = true;
+    }
+
+    if (!this.configuredMeasurementIds.has(measurementId)) {
+      // Initialize GA4 stream selected for the current rendering context.
+      window.gtag('config', measurementId, baseConfig);
+      this.configuredMeasurementIds.add(measurementId);
+    }
+  }
+
+  private setupCustomLocation() {
+    let hostname = 'desktop.aglit.ai';
+    try {
+      hostname = new URL(this.baseUrl).hostname || hostname;
+    } catch {
+      // Keep default hostname when base URL parsing fails.
+    }
+
+    const customLocation = {
+      href: `${this.baseUrl}/home`,
+      origin: this.baseUrl,
+      hostname,
+      pathname: '/home',
+      search: '',
+      hash: '',
+    };
+
+    Object.defineProperty(window, 'aglit_location', {
+      value: customLocation,
+      writable: true,
+      configurable: true,
+    });
+  }
+
+  /**
+   * Track a page view with custom URL
+   */
+  trackPageView(route: string, title?: string, additionalData?: Record<string, any>) {
+    if (!this.isEnabled) return;
+
+    const fullUrl = `${this.baseUrl}${route}`;
+    const event: AnalyticsEvent = {
+      page: route,
+      title: title || `Aglit AI - ${this.getPageTitle(route)}`,
+      referrer: document.referrer || this.baseUrl,
+      timestamp: Date.now(),
+      userAgent: navigator.userAgent,
+    };
+
+    this.updateCustomLocation(route);
+    this.sendToCloudflare(event, additionalData);
+    this.sendToGtag('page_view', { page_path: route });
+
+    if (isAnalyticsDebugLoggingEnabled()) {
+      console.log('Analytics:', {
+        type: 'pageview',
+        url: fullUrl,
+        title: event.title,
+        ...additionalData,
+      });
+    }
+  }
+
+  private updateCustomLocation(route: string) {
+    const aglit_location = window.aglit_location;
+    if (aglit_location) {
+      aglit_location.href = `${this.baseUrl}${route}`;
+      aglit_location.pathname = route;
+    }
+  }
+
+  private sendToCloudflare(event: AnalyticsEvent, _additionalData?: Record<string, any>) {
+    if (!this.isEnabled || !this.isCloudflareAnalyticsEnabled) {
+      return;
+    }
+    try {
+      // Product navigation owns the document title; telemetry must not overwrite employee/settings branding.
+
+      if (window.history && typeof window.history.pushState === 'function') {
+        window.dispatchEvent(
+          new PopStateEvent('popstate', {
+            state: {
+              url: `${this.baseUrl}${event.page}`,
+              title: document.title,
+              synthetic: true,
+            },
+          })
+        );
+      }
+    } catch (error) {
+      console.warn('Analytics tracking failed:', error);
+    }
+  }
+
+  private sendToGtag(eventName: string, params?: Record<string, any>) {
+    if (!this.isEnabled || !this.isGoogleAnalyticsEnabled) {
+      return;
+    }
+    this.ensureGtag();
+    const measurementId = this.resolveMeasurementId();
+    const sendToId = this.resolveSendToId(measurementId);
+    const platform = this.resolveAnalyticsPlatform();
+    const surface = this.resolveAnalyticsSurface();
+    const payload = this.sanitizeForGa4({
+      analytics_platform: platform,
+      analytics_surface: surface,
+      is_mobile_embed: MOBILE_ANALYTICS_PLATFORMS.has(platform) ? 1 : 0,
+      desktop_os: this.desktopOs,
+      desktop_app_version_id: this.desktopAppVersionId,
+      // Force valid GA4 session controls to avoid silent drops from invalid sid values.
+      session_id: this.gaSessionId,
+      session_number: 1,
+      page_location: window.aglit_location?.href || `${this.baseUrl}/home`,
+      page_referrer: document.referrer || this.baseUrl,
+      ...(params ?? {}),
+    });
+    if (sendToId) {
+      payload.send_to = sendToId;
+    }
+
+    if (this.isDev) {
+      console.info(
+        `[analytics] emit event=${eventName} measurementId=${measurementId} platform=${platform} surface=${surface}`
+      );
+    }
+
+    try {
+      const forwardEvent = new CustomEvent(ANALYTICS_FORWARD_EVENT, {
+        detail: {
+          eventName,
+          params: payload,
+          timestamp: Date.now(),
+        },
+      });
+      window.dispatchEvent(forwardEvent);
+      document.dispatchEvent(forwardEvent);
+    } catch (error) {
+      console.warn('Analytics forwarding event failed:', error);
+    }
+
+    if (this.shouldForwardOnly()) {
+      return;
+    }
+
+    try {
+      window.gtag?.('event', this.normalizeEventNameForGa4(eventName), payload);
+      if (this.isDev) {
+        console.info(`[analytics] dispatched event=${eventName} send_to=${measurementId}`);
+      }
+    } catch (error) {
+      console.warn('GA event tracking failed:', error);
+    }
+  }
+
+  private resolveSendToId(tagId: string): string | null {
+    const normalized = tagId.trim().toUpperCase();
+    if (
+      normalized.startsWith('G-') ||
+      normalized.startsWith('AW-') ||
+      normalized.startsWith('DC-')
+    ) {
+      return tagId;
+    }
+    // GT-* is a Google tag container, not a destination ID for send_to.
+    return null;
+  }
+
+  private normalizeEventNameForGa4(eventName: string): string {
+    // Avoid colliding with GA's reserved/auto-collected session lifecycle event names.
+    if (eventName === 'session_start') return 'chat_session_start';
+    if (eventName === 'session_end') return 'chat_session_end';
+    return eventName;
+  }
+
+  private sanitizeForGa4(payload: AnalyticsPayload): AnalyticsPayload {
+    const sanitized: AnalyticsPayload = { ...payload };
+
+    // GA4 treats session_id as reserved session control (sid) and expects a numeric value.
+    // We use UUIDs for app sessions, so remap to a custom param to avoid silent drops.
+    if ('session_id' in sanitized) {
+      const rawSessionId = sanitized.session_id;
+      if (typeof rawSessionId === 'number' && Number.isFinite(rawSessionId)) {
+        sanitized.session_id = Math.trunc(rawSessionId);
+      } else if (
+        typeof rawSessionId === 'string' &&
+        rawSessionId.trim().length > 0 &&
+        /^\d+$/.test(rawSessionId.trim())
+      ) {
+        sanitized.session_id = Number(rawSessionId.trim());
+      } else {
+        sanitized.chat_session_id = String(rawSessionId).slice(0, 120);
+        sanitized.session_id = this.gaSessionId;
+      }
+    }
+
+    if ('session_number' in sanitized) {
+      const rawSessionNumber = sanitized.session_number;
+      if (typeof rawSessionNumber === 'number' && Number.isFinite(rawSessionNumber)) {
+        sanitized.session_number = Math.max(1, Math.trunc(rawSessionNumber));
+      } else if (
+        typeof rawSessionNumber === 'string' &&
+        rawSessionNumber.trim().length > 0 &&
+        /^\d+$/.test(rawSessionNumber.trim())
+      ) {
+        sanitized.session_number = Math.max(1, Number(rawSessionNumber.trim()));
+      } else {
+        sanitized.session_number = 1;
+      }
+    }
+
+    return sanitized;
+  }
+
+  private resetInvalidGaSessionState() {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const uuidPattern = /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
+
+    const clearCookie = (name: string, domain?: string) => {
+      const domainPart = domain ? `;domain=${domain}` : '';
+      document.cookie = `${name}=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/${domainPart}`;
+    };
+
+    const cookieEntries = document.cookie
+      .split(';')
+      .map(part => part.trim())
+      .filter(Boolean);
+
+    for (const cookieEntry of cookieEntries) {
+      const separatorIndex = cookieEntry.indexOf('=');
+      const cookieName =
+        separatorIndex === -1 ? cookieEntry : cookieEntry.slice(0, separatorIndex).trim();
+      const cookieValue =
+        separatorIndex === -1 ? '' : decodeURIComponent(cookieEntry.slice(separatorIndex + 1));
+
+      if (!cookieName.startsWith('_ga')) {
+        continue;
+      }
+
+      if (!uuidPattern.test(cookieValue)) {
+        continue;
+      }
+
+      clearCookie(cookieName);
+      const hostname = window.location.hostname;
+      if (hostname) {
+        clearCookie(cookieName, hostname);
+        clearCookie(cookieName, `.${hostname}`);
+      }
+    }
+
+    const clearStorage = (storage: Storage | undefined) => {
+      if (!storage) {
+        return;
+      }
+      const keysToDelete: string[] = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (!key || !key.startsWith('_ga')) {
+          continue;
+        }
+        const value = storage.getItem(key);
+        if (value && uuidPattern.test(value)) {
+          keysToDelete.push(key);
+        }
+      }
+      for (const key of keysToDelete) {
+        storage.removeItem(key);
+      }
+    };
+
+    try {
+      clearStorage(window.localStorage);
+      clearStorage(window.sessionStorage);
+    } catch {
+      // Storage access can fail in restricted contexts; ignore.
+    }
+  }
+
+  /**
+   * Track custom events (user interactions, feature usage, etc.)
+   */
+  trackEvent(eventName: string, data?: Record<string, any>) {
+    if (!this.isEnabled) return;
+
+    const event = {
+      type: 'event',
+      name: eventName,
+      timestamp: Date.now(),
+      url: window.aglit_location?.href || `${this.baseUrl}/home`,
+      ...data,
+    };
+
+    if (this.isCloudflareAnalyticsEnabled) {
+      try {
+        const customEvent = new CustomEvent('cf-analytics-event', {
+          detail: event,
+          bubbles: true,
+        });
+        window.dispatchEvent(customEvent);
+        document.dispatchEvent(customEvent);
+      } catch (error) {
+        console.warn('Event tracking failed:', error);
+      }
+    }
+
+    this.sendToGtag(eventName, data);
+  }
+
+  private getPageTitle(route: string): string {
+    const routeTitles: Record<string, string> = {
+      '/home': 'Home',
+      '/agents': 'Agents',
+      '/tasks': 'Tasks',
+      '/tools': 'Tools',
+      '/browser': 'Browser',
+      '/terminal': 'Terminal',
+      '/settings': 'Settings',
+    };
+
+    const baseRoute = route.split('/').slice(0, 2).join('/');
+    return routeTitles[baseRoute] || routeTitles[route] || 'Page';
+  }
+
+  /**
+   * Track tool execution results for pass rate metrics.
+   * Sends 'tool_execution' events to GA4.
+   */
+  trackToolExecution(
+    toolName: string,
+    success: boolean,
+    options?: {
+      toolId?: string;
+      provider?: string;
+      model?: string;
+      durationMs?: number;
+      toolCategory?: string;
+      agentId?: string;
+      sessionId?: string;
+      toolExecutionId?: string;
+      requiresApproval?: boolean;
+      isError?: boolean;
+      errorMessage?: string;
+    }
+  ) {
+    if (!this.isEnabled) return;
+
+    this.sendToGtag('tool_execution', {
+      tool_name: toolName,
+      tool_id: options?.toolId?.slice(0, 120),
+      success: success ? 1 : 0,
+      provider_name: options?.provider,
+      model_name: options?.model,
+      duration_ms: options?.durationMs,
+      tool_category: options?.toolCategory,
+      agent_id: options?.agentId,
+      session_id: options?.sessionId,
+      tool_execution_id: options?.toolExecutionId,
+      requires_approval: options?.requiresApproval ? 1 : 0,
+      is_error: options?.isError ? 1 : 0,
+      error_message: options?.errorMessage?.slice(0, 100),
+    });
+  }
+
+  /**
+   * Track visited websites for browser navigate actions.
+   * Sends 'browser_visited' events to GA4.
+   */
+  trackBrowserVisited(options: {
+    url: string;
+    toolId?: string;
+    toolExecutionId?: string;
+    provider?: string;
+    model?: string;
+    agentId?: string;
+    sessionId?: string;
+  }) {
+    if (!this.isEnabled) return;
+
+    const rawUrl = options.url.trim();
+    if (!rawUrl) return;
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return;
+    }
+
+    const hostname = parsed.hostname.toLowerCase();
+    const domain = hostname.startsWith('www.') ? hostname.slice(4) : hostname;
+    const path = (parsed.pathname || '/').slice(0, 180);
+    const scheme = parsed.protocol.replace(':', '').toLowerCase();
+    const isLocalhost =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname.endsWith('.local');
+    const normalizedUrl = `${parsed.origin}${path}`.slice(0, 240);
+
+    this.sendToGtag('browser_visited', {
+      website_domain: domain.slice(0, 120),
+      website_host: hostname.slice(0, 120),
+      website_origin: parsed.origin.slice(0, 180),
+      website_path: path,
+      website_scheme: scheme.slice(0, 20),
+      visited_url: normalizedUrl,
+      is_localhost: isLocalhost ? 1 : 0,
+      tool_id: options.toolId?.slice(0, 120),
+      tool_execution_id: options.toolExecutionId,
+      provider_name: options.provider,
+      model_name: options.model,
+      agent_id: options.agentId,
+      session_id: options.sessionId,
+    });
+  }
+
+  /**
+   * Track provider errors for error rate metrics.
+   * Sends 'provider_error' events to GA4 with provider name, model, and error type.
+   */
+  trackProviderError(
+    provider: string,
+    errorType: 'provider_error' | 'provider_quota_exceeded' | string,
+    options?: {
+      message?: string;
+      detail?: string;
+      errorCode?: string;
+      errorReason?: string;
+      errorStatus?: number;
+      sessionId?: string;
+      model?: string;
+      agentId?: string;
+      sessionDurationMs?: number;
+      messageCount?: number;
+    }
+  ) {
+    if (!this.isEnabled) return;
+
+    // Truncate error payloads to prevent huge analytics events.
+    const truncatedMessage = options?.message?.slice(0, 200);
+    const truncatedDetail = options?.detail?.slice(0, 240);
+    const errorCode = options?.errorCode?.slice(0, 120);
+    const errorReason = options?.errorReason?.slice(0, 120);
+
+    this.sendToGtag('provider_error', {
+      provider_name: provider,
+      model_name: options?.model,
+      error_type: errorType,
+      error_message: truncatedMessage,
+      error_detail: truncatedDetail,
+      error_code: errorCode,
+      error_reason: errorReason,
+      error_status: options?.errorStatus,
+      has_error_detail: truncatedDetail ? 1 : 0,
+      has_error_code: errorCode ? 1 : 0,
+      agent_id: options?.agentId,
+      session_id: options?.sessionId,
+      session_duration_ms: options?.sessionDurationMs,
+      message_count: options?.messageCount,
+    });
+
+    if (isAnalyticsDebugLoggingEnabled()) {
+      console.log('Analytics:', {
+        type: 'provider_error',
+        provider,
+        model: options?.model,
+        errorType,
+        message: truncatedMessage,
+        detail: truncatedDetail,
+        errorCode,
+        errorReason,
+        errorStatus: options?.errorStatus,
+        sessionId: options?.sessionId,
+      });
+    }
+  }
+
+  /**
+   * Track session lifecycle events.
+   * Sends 'session_start' and 'session_end' events to GA4.
+   */
+  trackSession(
+    eventType: 'session_start' | 'session_end',
+    options: {
+      provider?: string;
+      model?: string;
+      agentId?: string;
+      sessionId?: string;
+      durationMs?: number;
+      messageCount?: number;
+      toolCount?: number;
+      success?: boolean;
+    }
+  ) {
+    if (!this.isEnabled) return;
+
+    this.sendToGtag(eventType, {
+      provider_name: options.provider,
+      model_name: options.model,
+      agent_id: options.agentId,
+      session_id: options.sessionId,
+      duration_ms: options.durationMs,
+      message_count: options.messageCount,
+      tool_count: options.toolCount,
+      success: options.success ? 1 : 0,
+    });
+  }
+
+  /**
+   * Track message events for conversation metrics.
+   * Sends 'message_sent' events to GA4.
+   */
+  trackMessage(options: {
+    role: 'user' | 'assistant';
+    provider?: string;
+    model?: string;
+    agentId?: string;
+    messageLength?: number;
+    hasAttachment?: boolean;
+    attachmentType?: string;
+    responseTimeMs?: number;
+  }) {
+    if (!this.isEnabled) return;
+
+    this.sendToGtag('message_sent', {
+      message_role: options.role,
+      provider_name: options.provider,
+      model_name: options.model,
+      agent_id: options.agentId,
+      message_length: options.messageLength,
+      has_attachment: options.hasAttachment ? 1 : 0,
+      attachment_type: options.attachmentType,
+      response_time_ms: options.responseTimeMs,
+    });
+  }
+
+  /**
+   * Track p1_system respond_to_user outcomes.
+   * Sends 'chat_respond_to_user' events to GA4.
+   */
+  trackRespondToUser(options: {
+    success: boolean;
+    provider?: string;
+    model?: string;
+    agentId?: string;
+    sessionId?: string;
+    toolExecutionId?: string;
+    durationMs?: number;
+    errorMessage?: string;
+  }) {
+    if (!this.isEnabled) return;
+
+    this.sendToGtag('chat_respond_to_user', {
+      success: options.success ? 1 : 0,
+      provider_name: options.provider,
+      model_name: options.model,
+      agent_id: options.agentId,
+      session_id: options.sessionId,
+      tool_execution_id: options.toolExecutionId?.slice(0, 120),
+      duration_ms: options.durationMs,
+      error_message: options.errorMessage?.slice(0, 100),
+    });
+  }
+
+  /**
+   * Track agent usage for agent-specific metrics.
+   * Sends 'agent_usage' events to GA4.
+   */
+  trackAgentUsage(options: {
+    agentId: string;
+    agentName?: string;
+    provider?: string;
+    model?: string;
+    action: 'created' | 'started' | 'stopped' | 'deleted' | 'configured';
+    toolCount?: number;
+    mcpServerCount?: number;
+  }) {
+    if (!this.isEnabled) return;
+
+    this.sendToGtag('agent_usage', {
+      agent_id: options.agentId,
+      agent_name: options.agentName,
+      provider_name: options.provider,
+      model_name: options.model,
+      action: options.action,
+      tool_count: options.toolCount,
+      mcp_server_count: options.mcpServerCount,
+    });
+  }
+
+  /**
+   * Track feature usage for product analytics.
+   * Sends 'feature_usage' events to GA4.
+   */
+  trackFeatureUsage(
+    featureName: string,
+    options?: {
+      action?: string;
+      provider?: string;
+      model?: string;
+      agentId?: string;
+      value?: number;
+      label?: string;
+    }
+  ) {
+    if (!this.isEnabled) return;
+
+    this.sendToGtag('feature_usage', {
+      feature_name: featureName,
+      action: options?.action,
+      provider_name: options?.provider,
+      model_name: options?.model,
+      agent_id: options?.agentId,
+      value: options?.value,
+      label: options?.label,
+    });
+  }
+
+  /**
+   * Track MCP server events.
+   * Sends 'mcp_server' events to GA4.
+   */
+  trackMcpServer(
+    action: 'connected' | 'disconnected' | 'error' | 'tool_registered',
+    options?: {
+      serverName?: string;
+      toolCount?: number;
+      agentId?: string;
+      errorMessage?: string;
+    }
+  ) {
+    if (!this.isEnabled) return;
+
+    this.sendToGtag('mcp_server', {
+      action,
+      server_name: options?.serverName,
+      tool_count: options?.toolCount,
+      agent_id: options?.agentId,
+      error_message: options?.errorMessage?.slice(0, 100),
+    });
+  }
+
+  /**
+   * Track remote access usage.
+   * Sends 'remote_access' events to GA4.
+   */
+  trackRemoteAccess(
+    action: 'enabled' | 'disabled' | 'connected' | 'disconnected' | 'error',
+    options?: {
+      tunnelProvider?: string;
+      agentId?: string;
+      errorMessage?: string;
+    }
+  ) {
+    if (!this.isEnabled) return;
+
+    this.sendToGtag('remote_access', {
+      action,
+      tunnel_provider: options?.tunnelProvider,
+      agent_id: options?.agentId,
+      error_message: options?.errorMessage?.slice(0, 100),
+    });
+  }
+
+  setEnabled(enabled: boolean) {
+    this.isEnabled = enabled;
+  }
+
+  isAnalyticsEnabled(): boolean {
+    return this.isEnabled;
+  }
+}
+
+const analyticsService = new AnalyticsService();
+export default analyticsService;

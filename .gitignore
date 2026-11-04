@@ -261,7 +261,7 @@ release-staging-*/
 packages/desktop-app/release-fast/
 packages/desktop-app/release-seed/
 packages/desktop-app/public/remote-access/
-packages/desktop-app/src/generated/
+packages/runtime-ui/src/generated/
 packages/desktop-app/api/src/generated/
 packages/types/src/generated/
 packages/pipeline-app/workspaces/defaults/src/tools/shared-runtime/generated/
@@ -419,3 +419,13 @@ packages/pipeline-app/workspaces/*/dist-dev/
 /docs/remote-access/zero-downtime-*.stop
 /docs/remote-access/mac-bootstrap-deploy-health-*.ndjson
 /docs/remote-access/primary-assistant-email-canary-*.json
+
+# Generated files retained from the desktop-to-runtime-ui source migration.
+packages/desktop-app/src/generated/agent-interface-reference.ts
+packages/desktop-app/src/generated/output-schema-reference.ts
+packages/desktop-app/src/generated/task-interface-reference.ts
+packages/desktop-app/src/generated/tool-client.ts
+packages/desktop-app/src/generated/tool-interface-reference.ts
+
+# Temporary PNG normalization left by an interrupted native icon export.
+packages/types/assets/branding/generated/icns-pngs/

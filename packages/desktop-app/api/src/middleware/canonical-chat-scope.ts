@@ -29,6 +29,15 @@ export function assertCanonicalChatScope(input: {
   const { userDataPath, sessionId, authorizedAgentId } = input;
   if (!safeId(sessionId) || !safeId(authorizedAgentId)) throw new Error('Invalid session scope');
   const canonical = readConfig(path.join(userDataPath, 'sessions', sessionId));
+  if (canonical?.nativeHistorySourceSessionId !== undefined) {
+    const sourceId = text(canonical.nativeHistorySourceSessionId);
+    if (!safeId(sourceId) || sourceId === sessionId) throw new Error('Invalid native source scope');
+    const sourceCanonical = readConfig(path.join(userDataPath, 'sessions', sourceId));
+    const sourceOwned = readConfig(path.join(userDataPath, 'agents', authorizedAgentId, 'sessions', sourceId));
+    if (sourceCanonical?.nativeHistorySourceSessionId || sourceOwned?.nativeHistorySourceSessionId)
+      throw new Error('Chained native source scope denied');
+    assertCanonicalChatScope({ ...input, sessionId: sourceId, requirePersistedScope: true });
+  }
   const canonicalOwner = text(canonical?.agentId);
   const owner = canonicalOwner || authorizedAgentId;
   if (!safeId(owner)) throw new Error('Invalid canonical session owner');

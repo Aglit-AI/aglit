@@ -27,7 +27,6 @@ allowBuilds:
   esbuild: true
   gl: true
   keytar: true
-  # Optional binding requires system liblzma and pkg-config.
   node-liblzma: false
   node-pty: true
   nx: true
@@ -49,7 +48,6 @@ overrides:
   '@grpc/grpc-js@1.9.15': 1.14.6
   '@grpc/grpc-js@1.14.3': 1.14.6
   '@opentelemetry/propagator-jaeger@2.7.1': 2.9.0
-  '@xenova/transformers>sharp': 0.35.5
   'onnx-proto>protobufjs': 7.6.6
   brace-expansion@1.1.14: 1.1.21
   brace-expansion@2.0.1: 2.1.7

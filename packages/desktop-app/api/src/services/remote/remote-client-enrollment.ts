@@ -1,0 +1,87 @@
+import { createHash, createPublicKey, sign, verify } from 'node:crypto';
+import * as path from 'node:path';
+import { enrollmentData, ENROLLMENT_LIFETIME_MS, verifyClientEnrollment,
+  type RemoteClientEnrollment, type RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
+import { verifyRemoteRequestProof } from '@aglit-ai/crypto/request-proof';
+import { readRemoteDeviceIdentity } from './remote-device-identity';
+import { RemoteRequestReplayGuard } from './remote-request-replay-guard';
+
+export type EnrollmentTeam = { teamId: string; computers: Array<{ deviceId: string; publicKey: string }> };
+const der = (pem: string) => {
+  const key = pem.startsWith('-----BEGIN') ? createPublicKey(pem) :
+    createPublicKey({ key: Buffer.from(pem, 'base64'), type: 'spki', format: 'der' });
+  if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048)
+    throw new Error('Enrollment identity unavailable');
+  return key.export({ type: 'spki', format: 'der' }).toString('base64');
+};
+
+/** The same locally approved team keys used for encrypted employee communication. */
+async function trustedComputers(profile: string, deviceId: string, team: EnrollmentTeam | null) {
+  if (!team || !team.teamId || !team.computers.length || team.computers.length > 50) return null;
+  const identity = await readRemoteDeviceIdentity(profile);
+  const computers = team.computers.map(computer => ({ deviceId: computer.deviceId, publicKey: der(computer.publicKey) }));
+  const own = computers.filter(computer => computer.deviceId === deviceId);
+  if (own.length !== 1 || own[0].publicKey !== identity.publicKey ||
+    new Set(computers.map(computer => computer.deviceId)).size !== computers.length)
+    throw new Error('Team enrollment identity unavailable');
+  return { identity, computers, teamId: team.teamId };
+}
+
+export async function issueClientEnrollment(input: {
+  profile: string; deviceId: string; account: string; team: EnrollmentTeam | null;
+  clientInstanceId: string; signingPublicKey: string; signingKeyAlgorithm: 'Ed25519' | 'RSA-SHA256';
+  encryptionPublicKey: string;
+  teamRequestId?: string;
+}): Promise<RemoteClientEnrollment | null> {
+  const trusted = await trustedComputers(input.profile, input.deviceId, input.team);
+  if (!trusted || trusted.computers.length < (input.teamRequestId ? 1 : 2)) return null;
+  const certificate: RemoteClientEnrollment = { version: 1, teamId: trusted.teamId, issuerDeviceId: input.deviceId,
+    ...(input.teamRequestId ? { teamRequestId: input.teamRequestId } : {}),
+    issuerPublicKey: trusted.identity.publicKey, account: input.account,
+    clientInstanceId: input.clientInstanceId, signingPublicKey: input.signingPublicKey,
+    signingKeyAlgorithm: input.signingKeyAlgorithm, encryptionPublicKey: input.encryptionPublicKey,
+    issuedAt: Date.now(), expiresAt: Date.now() + ENROLLMENT_LIFETIME_MS,
+    computers: trusted.computers, signature: 'AA==' };
+  certificate.signature = sign('RSA-SHA256', Buffer.from(enrollmentData(certificate)), trusted.identity.key).toString('base64');
+  return certificate;
+}
+
+export async function verifyEnrollmentRequest(input: {
+  profile: string; deviceId: string; account: string; team: EnrollmentTeam | null;
+  request: RemoteClientEnrollmentRequest;
+}) {
+  const { request } = input;
+  if (!request || Object.keys(request).length !== 2 || !request.certificate || !request.proof ||
+    Object.keys(request.proof).sort().join(',') !== 'nonce,signature,timestamp') throw new Error('Invalid enrollment request');
+  const certificate = request.certificate;
+  const trusted = await trustedComputers(input.profile, input.deviceId, input.team);
+  const issuer = trusted?.computers.find(computer => computer.deviceId === certificate.issuerDeviceId);
+  if (!issuer || !trusted || certificate.teamId !== trusted.teamId) throw new Error('Enrollment issuer is not locally trusted');
+  const fingerprint = (value: string) => createHash('sha256').update(Buffer.from(value, 'base64')).digest('hex');
+  const targetFingerprint = await verifyClientEnrollment(certificate, {
+    account: input.account, signingPublicKey: certificate.signingPublicKey,
+    encryptionPublicKey: certificate.encryptionPublicKey, targetDeviceId: input.deviceId,
+    issuerFingerprint: fingerprint(issuer.publicKey),
+  }, { sha256: bytes => createHash('sha256').update(bytes).digest('hex'),
+    verifyRsa: (key, data, signature) => verify('RSA-SHA256', Buffer.from(data),
+      createPublicKey({ key: Buffer.from(key, 'base64'), type: 'spki', format: 'der' }), Buffer.from(signature, 'base64')) });
+  if (targetFingerprint !== trusted.identity.fingerprint) throw new Error('Enrollment destination changed');
+  const key = createPublicKey({ key: Buffer.from(certificate.signingPublicKey, 'base64'), type: 'spki', format: 'der' });
+  if (certificate.signingKeyAlgorithm === 'Ed25519' ? key.asymmetricKeyType !== 'ed25519' :
+    key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048)
+    throw new Error('Invalid enrollment signing key');
+  const guard = new RemoteRequestReplayGuard(path.join(input.profile, 'security', 'enrollment-nonces'));
+  const result = await verifyRemoteRequestProof({
+    body: { certificate, targetDeviceId: input.deviceId }, nonce: request.proof.nonce,
+    signature: request.proof.signature, context: { version: '2', timestamp: request.proof.timestamp,
+      method: 'POST', path: '/auth/enrollment', sessionToken: certificate.signature },
+    verifySignature: (data, signature) => verify(key.asymmetricKeyType === 'ed25519' ? null : 'RSA-SHA256',
+      Buffer.from(data), key, Buffer.from(signature, 'base64')),
+    claimNonce: async (nonce, expiry) => {
+      await guard.cleanup();
+      return guard.claim(fingerprint(certificate.signingPublicKey), nonce, expiry);
+    },
+  });
+  if (!result.valid) throw new Error('Enrollment possession proof failed');
+  return certificate;
+}

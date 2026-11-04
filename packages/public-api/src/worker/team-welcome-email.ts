@@ -18,11 +18,15 @@ export function buildTeamWelcomeEmail(
   team: TeamDefinition,
   member: Pick<TeamMember, 'email'> & Partial<Omit<TeamMember, 'email'>>,
   environment?: string,
-  senderEmail = team.managerEmail
+  senderEmail = team.managerEmail,
+  allowReplies = true
 ) {
   const name = safeName(member.inviterName || member.invitedBy || 'Your team administrator');
   const introducer = `${escapeMarkdown(name)} (${escapeMarkdown(member.invitedBy || '')})`;
-  const markdown = `Hi, my name is ${escapeMarkdown(team.managerName)}. ${introducer} has hired me to help with any tasks you might have.\n\nI can handle long-running projects, manage sprints, do recurring work, and proactively help with issues that come up.\n\nReply to this email and tell me what you’d like help with, or [email me directly](mailto:${team.managerEmail}). To work with me and the rest of ${escapeMarkdown(team.teamName)} in Aglit, click **Accept invitation**. You’ll accept using this email address.\n\nGet the Aglit app: [iPhone](${IOS_APP_STORE_URL}) or [Android](${ANDROID_PLAY_STORE_URL}).`;
+  const replyInstructions = allowReplies
+    ? `Reply to this email and tell me what you’d like help with, or [email me directly](mailto:${team.managerEmail}). `
+    : 'This mailbox does not accept replies. Sign in with the invited email address and review the team before accepting. No work starts on a team computer until you accept. ';
+  const markdown = `Hi, my name is ${escapeMarkdown(team.managerName)}. ${introducer} has hired me to help with any tasks you might have.\n\nI can handle long-running projects, manage sprints, do recurring work, and proactively help with issues that come up.\n\n${replyInstructions}To work with me and the rest of ${escapeMarkdown(team.teamName)} in Aglit, click **Accept invitation**. You’ll accept using this email address.\n\nGet the Aglit app: [iPhone](${IOS_APP_STORE_URL}) or [Android](${ANDROID_PLAY_STORE_URL}).`;
   const subject = `Meet ${safeName(team.managerName)}, your Aglit manager`;
   // Use the configured worker environment, never a caller-supplied Origin or Host.
   const appOrigin =
@@ -39,14 +43,15 @@ export function buildTeamWelcomeEmail(
     headline: `Meet ${team.managerName}`,
     auditUrl: acceptUrl,
     auditLabel: 'Accept invitation',
-    replyToEmail: team.managerEmail,
-    continueConversation: true,
+    replyToEmail: allowReplies ? team.managerEmail : undefined,
+    continueConversation: allowReplies,
+    allowReplies,
   });
-  const text = `${markdownToAglitEmailText(markdown)}\n\nAccept invitation: ${acceptUrl}\nReply to: ${team.managerEmail}`;
+  const text = `${markdownToAglitEmailText(markdown)}\n\nAccept invitation: ${acceptUrl}${allowReplies ? `\nReply to: ${team.managerEmail}` : ''}`;
   const boundary = `aglit-invite-${crypto.randomUUID()}`;
   const raw = [
     `From: =?UTF-8?B?${base64(team.managerName)}?= <${senderEmail}>`,
-    `Reply-To: ${team.managerEmail}`,
+    ...(allowReplies ? [`Reply-To: ${team.managerEmail}`] : []),
     `To: ${member.email}`,
     `Subject: =?UTF-8?B?${base64(subject)}?=`,
     'MIME-Version: 1.0',

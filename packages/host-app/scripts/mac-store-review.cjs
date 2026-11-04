@@ -12,26 +12,29 @@ const need=(value,message)=>{if(!value)throw Error(message);};
 const state=row=>row?.attributes?.appVersionState??row?.attributes?.appStoreState;
 const pending=new Set(['WAITING_FOR_REVIEW','IN_REVIEW','PENDING_DEVELOPER_RELEASE','PENDING_APPLE_RELEASE','PROCESSING_FOR_DISTRIBUTION','READY_FOR_DISTRIBUTION','READY_FOR_SALE']);
 
-async function review({request,candidate,buildId,verify=async()=>{},authorize=async()=>{},intent=()=>{},preview=false}){
+async function review({request,candidate,buildId,verify=async()=>{},authorize=async()=>{},intent=()=>{},preview=false,automaticPublication=false}){
  need(candidate?.appId===upload.appId&&candidate.bundleId===upload.bundleId&&id(buildId),'Exact uploaded Host build required for review');
+ need(typeof automaticPublication==='boolean','Explicit Host publication mode required');
+ const releaseType=automaticPublication?'AFTER_APPROVAL':'MANUAL';
  const read=async route=>{await verify();const value=await request(route);await verify();return value;};
  const mutate=async(name,route,body)=>{
   await verify();const authorization=await authorize();
   need(authorization===undefined||authorization.authorized===true&&authorization.submitForReview===true&&authorization.compileOnly!==true,'Pipeline Host review authority required');
+  if(automaticPublication)need(authorization===undefined||authorization.automaticPublication===true,'Automatic Host publication authority required');
   intent(name,body);
   // A failed response is uncertain. The durable intent prevents blind replay.
   let value;try{value=await request(route,{method:route==='/v1/reviewSubmissions'||route==='/v1/reviewSubmissionItems'?'POST':'PATCH',body:JSON.stringify(body)});}
   catch{throw Error('Host review operation unconfirmed; preserve its intent and reconcile Apple status before retrying');}
   await verify();return value;
  };
- await upload.admitStore(read,candidate);
+ await upload.admitStore(read,candidate,automaticPublication?['MANUAL','AFTER_APPROVAL']:['MANUAL']);
  const observed=await upload.observeBuild(read,candidate);
  need(observed?.processingState==='VALID'&&observed.buildId===buildId,'Exact processed Host upload unavailable; no review submitted');
  const versions=await read('/v1/apps/'+upload.appId+'/appStoreVersions?'+new URLSearchParams({'filter[platform]':'MAC_OS','filter[versionString]':candidate.version,include:'build',limit:'200'}));
  need(Array.isArray(versions.data)&&versions.data.length===1&&!versions.links?.next,'One exact Host Store version required');
  let version=versions.data[0];
- need(id(version.id)&&version.attributes?.platform==='MAC_OS'&&version.attributes.versionString===candidate.version&&version.attributes.releaseType==='MANUAL','Exact manual-release Host version required');
- const inventory=await read('/v1/apps/'+upload.appId+'/reviewSubmissions?limit=200');
+ need(id(version.id)&&version.attributes?.platform==='MAC_OS'&&version.attributes.versionString===candidate.version&&['MANUAL',releaseType].includes(version.attributes.releaseType),'Exact Host version and publication mode required');
+ const inventory=await read('/v1/apps/'+upload.appId+'/reviewSubmissions?filter[platform]=MAC_OS&limit=200');
  need(Array.isArray(inventory.data)&&!inventory.links?.next,'Complete Host review inventory required');
  const active=inventory.data.filter(row=>!['COMPLETE','CANCELED'].includes(row.attributes?.state));
  need(active.length<=1,'Multiple Host review submissions must be reconciled; existing reviews preserved');
@@ -42,9 +45,15 @@ async function review({request,candidate,buildId,verify=async()=>{},authorize=as
   need(Array.isArray(items.data)&&!items.links?.next,'Complete Host review items required');
   need(items.data.some(row=>row.relationships?.appStoreVersion?.data?.id===version.id),'Unrelated or incomplete Host review submission preserved');
   need(submission.attributes.state!=='UNRESOLVED_ISSUES','Host review has unresolved Apple issues; existing app and subscription items preserved');
-  if(pending.has(state(version))&&version.relationships?.build?.data?.id===buildId)
-   return {version:candidate.version,build:candidate.build,buildId,submissionId:submission.id,state:submission.attributes.state,submittedForReview:true,released:false,reused:true};
+  if(pending.has(state(version))&&version.relationships?.build?.data?.id===buildId){
+   need(version.attributes.releaseType===releaseType,'Existing Host publication hold preserved');
+   return {version:candidate.version,build:candidate.build,buildId,submissionId:submission.id,state:submission.attributes.state,submittedForReview:true,released:false,reused:true,releaseType};
+  }
   need(submission.attributes.state==='READY_FOR_REVIEW','Existing Host review must be preserved');
+ }
+ if(!submission&&pending.has(state(version))&&version.relationships?.build?.data?.id===buildId){
+  need(version.attributes.releaseType===releaseType,'Existing Host publication hold preserved');
+  return {version:candidate.version,build:candidate.build,buildId,versionId:version.id,state:state(version),submittedForReview:true,released:false,reused:true,releaseType};
  }
  need(['PREPARE_FOR_SUBMISSION','READY_FOR_REVIEW','DEVELOPER_REJECTED','REJECTED','METADATA_REJECTED'].includes(state(version)),'Host Store version is not editable; existing release preserved');
  const required=await compliance.subscriptionReviewPlan(read,upload.appId);
@@ -57,7 +66,12 @@ async function review({request,candidate,buildId,verify=async()=>{},authorize=as
   await mutate('attach-build','/v1/appStoreVersions/'+version.id+'/relationships/build',{data:{type:'builds',id:buildId}});
   version=(await read('/v1/appStoreVersions/'+version.id+'?include=build')).data;
  }
- need(version.relationships?.build?.data?.id===buildId&&version.attributes?.releaseType==='MANUAL','Host build attachment and manual release were not confirmed');
+ need(version.relationships?.build?.data?.id===buildId,'Host build attachment was not confirmed');
+ if(version.attributes.releaseType!==releaseType){
+  await mutate('publication-mode','/v1/appStoreVersions/'+version.id,{data:{type:'appStoreVersions',id:version.id,attributes:{releaseType}}});
+  version=(await read('/v1/appStoreVersions/'+version.id+'?include=build')).data;
+ }
+ need(version.relationships?.build?.data?.id===buildId&&version.attributes.releaseType===releaseType,'Exact Host publication mode was not confirmed');
  if(!submission){
   submission=(await mutate('create-submission','/v1/reviewSubmissions',{data:{type:'reviewSubmissions',attributes:{platform:'MAC_OS'},relationships:{app:{data:{type:'apps',id:upload.appId}}}}})).data;
   need(id(submission?.id),'Created Host review identity unconfirmed; preserve its intent');
@@ -70,11 +84,27 @@ async function review({request,candidate,buildId,verify=async()=>{},authorize=as
  };
  await compliance.includeSubscriptions(guarded,submission.id,version.id,required);
  const finalVersion=(await read('/v1/appStoreVersions/'+version.id+'?include=build')).data;
- need(finalVersion?.relationships?.build?.data?.id===buildId&&finalVersion.attributes?.releaseType==='MANUAL','Host Store version changed before review; pending inputs preserved');
+ need(finalVersion?.relationships?.build?.data?.id===buildId&&finalVersion.attributes?.releaseType===releaseType,'Host Store version changed before review; pending inputs preserved');
  await mutate('submit-review','/v1/reviewSubmissions/'+submission.id,{data:{type:'reviewSubmissions',id:submission.id,attributes:{submitted:true}}});
  const confirmed=(await read('/v1/reviewSubmissions/'+submission.id)).data;
  need(['WAITING_FOR_REVIEW','IN_REVIEW','COMPLETE'].includes(confirmed?.attributes?.state),'Apple has not confirmed Host review submission; inspect its original intent');
- return {version:candidate.version,build:candidate.build,buildId,submissionId:submission.id,state:confirmed.attributes.state,submittedForReview:true,released:false};
+ return {version:candidate.version,build:candidate.build,buildId,submissionId:submission.id,state:confirmed.attributes.state,submittedForReview:true,released:false,releaseType};
+}
+
+async function verifyPublication({request,candidate,buildId,verify=async()=>{}}){
+ need(candidate?.appId===upload.appId&&candidate.bundleId===upload.bundleId&&id(buildId),'Exact uploaded Host build required for publication');
+ await verify();
+ await upload.admitStore(request,candidate,['MANUAL','AFTER_APPROVAL']);
+ const observed=await upload.observeBuild(request,candidate);
+ need(observed?.processingState==='VALID'&&observed.buildId===buildId,'Exact processed Host upload unavailable');
+ const versions=await request('/v1/apps/'+upload.appId+'/appStoreVersions?'+new URLSearchParams({'filter[platform]':'MAC_OS','filter[versionString]':candidate.version,include:'build',limit:'200'}));
+ need(Array.isArray(versions.data)&&versions.data.length===1&&!versions.links?.next,'One exact Host Store version required');
+ const version=versions.data[0],current=state(version);
+ need(id(version.id)&&version.attributes?.platform==='MAC_OS'&&version.attributes.versionString===candidate.version&&version.relationships?.build?.data?.id===buildId,'Exact Host Store build changed');
+ need(version.attributes.releaseType==='AFTER_APPROVAL','Existing Host publication hold preserved');
+ need(pending.has(current),'Host publication stopped in Apple state '+String(current));
+ await verify();
+ return {version:candidate.version,build:candidate.build,buildId,versionId:version.id,state:current,published:['READY_FOR_DISTRIBUTION','READY_FOR_SALE'].includes(current)};
 }
 
 function appleRequest(credential,key){
@@ -93,7 +123,7 @@ function appleRequest(credential,key){
  };
 }
 
-async function main({source,preview=false}={}){
+async function main({source,preview=false,verifyOnly=false}={}){
  need(process.platform==='darwin'&&process.arch==='arm64','Original Mac arm64 Store runner required');
  source??=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
  const selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
@@ -124,11 +154,19 @@ async function main({source,preview=false}={}){
   if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&!process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION)throw Error('Pipeline review authorization required');
   return require('../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
  };
- const result=await review({request:appleRequest(value.appStoreConnect,snapshots.get(value.appStoreConnect.keyPath).bytes),candidate,buildId:uploaded.buildId,verify,authorize,intent,preview});
+ const request=appleRequest(value.appStoreConnect,snapshots.get(value.appStoreConnect.keyPath).bytes);
+ const continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source;
+ const result=verifyOnly?await verifyPublication({request,candidate,buildId:uploaded.buildId,verify}):await review({request,candidate,buildId:uploaded.buildId,verify,authorize,intent,preview,automaticPublication:continuous});
+ if(verifyOnly){
+  const file=process.env.AGLIT_PIPELINE_RESULT_FILE;
+  need(typeof file==='string'&&path.isAbsolute(file)&&process.env.AGLIT_PIPELINE_PENDING_RESULT_VERSION==='1','Pipeline publication result path required');
+  const bytes=JSON.stringify({version:1,pending:!result.published,message:'Mac App Store '+candidate.version+' ('+candidate.build+'): '+result.state})+'\n';
+  const previous=files.read(file);if(previous)files.replace(file,bytes,previous);else files.exclusive(file,bytes);
+ }
  console.log(JSON.stringify({store:'mac-app-store',...result}));
  return result;
 }
-module.exports={review,main};
+module.exports={review,verifyPublication,main};
 if(require.main===module){
  const args=process.argv.slice(2);
  if(args.length>1||args.length===1&&args[0]!=='--preview'){console.error('Use mac-store-review.cjs [--preview]');process.exitCode=1;}

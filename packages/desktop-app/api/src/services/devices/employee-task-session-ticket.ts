@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { Task, TaskRun } from '@aglit-ai/types';
-import { patchSessionConfigFile } from '../chat/session-config-utils';
+import { patchSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 
 /** Called only after authenticated canonical employee ticket adoption has persisted. */
 export async function adoptEmployeeTaskSessionTicket(

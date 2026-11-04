@@ -14,8 +14,10 @@ RESOURCE_KEY = 'Resources/assets/icons/aglit-trayTemplate@2x.png'
 RESOURCE_NAMES = ('Aglit AI.app/Contents/' + RESOURCE_KEY, 'Contents/' + RESOURCE_KEY)
 SEAL_NAMES = ('Aglit AI.app/Contents/_CodeSignature/CodeResources',
               'Contents/_CodeSignature/CodeResources')
-_SOURCE_BYTES = 779
-_SOURCE_SHA256 = '6c0ce9461d665fc9c721041b3af7fe0d75501f5295670d3ab3719ab1885ef30e'
+_SOURCES = {
+    (779, '6c0ce9461d665fc9c721041b3af7fe0d75501f5295670d3ab3719ab1885ef30e'),
+    (1183, 'b7ca282662ee5b4f205561b407550319c37e920033a228f6d4bc63e26caea3ea'),
+}
 _DOCTYPE = b'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
 
 
@@ -26,8 +28,7 @@ def _need(value):
 
 def source(source_commit, blob):
     _need(type(source_commit) is str and re.fullmatch('[a-f0-9]{40}', source_commit))
-    _need(type(blob) is bytes and len(blob) == _SOURCE_BYTES and
-          hashlib.sha256(blob).hexdigest() == _SOURCE_SHA256 and
+    _need(type(blob) is bytes and (len(blob), hashlib.sha256(blob).hexdigest()) in _SOURCES and
           blob.startswith(b'\x89PNG\r\n\x1a\n'))
     return blob
 

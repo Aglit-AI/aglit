@@ -15,7 +15,6 @@ const path = require('path');
 const os = require('os');
 const { hasReleaseArtifacts } = require('../../../scripts/deploy/release-artifact-retention.cjs');
 const { runDeployStartupCleanup } = require('../../../scripts/deploy/deploy-startup-cleanup.cjs');
-const actionToolsArtifactCache = require('../../../scripts/deploy/action-tools-artifact-cache.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const {
   assertGeneratedOutputsExcludedFromGit,
@@ -308,7 +307,6 @@ const DEFAULT_RUNTIME_TOOL_TAG = 'runtime';
 const RUNTIME_TOOL_MANIFEST_NAME = 'runtime-tools-manifest.json';
 const DEFAULT_RUNTIME_MODELS_ARCHIVE_NAME = 'dist-models.tar.gz';
 const RUNTIME_TOOL_EXTRA_ENTRY_PACKAGES = [
-  '@xenova/transformers',
   'onnxruntime-node',
   'onnxruntime-web',
 ];
@@ -704,17 +702,11 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
   },
   {
     project: '@aglit-ai/pipeline-app',
-    trackedPrefixes: ['packages/pipeline-app/workspaces/aglit/'],
+    trackedPrefixes: ['packages/pipeline-app/workspaces/defaults/'],
     dependents: [],
     // Runtime deltas preserve the active generation's bundled workspace resources. Re-export
     // them only when their canonical source changes; a clean committed-source tree having no
     // gitignored dist directory is not itself a reason to rebuild every workspace.
-    outputMarker: null,
-  },
-  {
-    project: '@aglit-ai/pipeline-app',
-    trackedPrefixes: ['packages/pipeline-app/workspaces/enterprise/'],
-    dependents: [],
     outputMarker: null,
   },
 ];
@@ -727,6 +719,7 @@ const PUBLIC_API_REMOTE_ACCESS_DEPLOY_PREFIXES = [
 ];
 const MANAGED_DESKTOP_TARGET_RULES = {
   'typecheck-ui': [
+    'packages/runtime-ui/',
     'packages/desktop-app/src/',
     'packages/desktop-app/index.html',
     'packages/desktop-app/preview-capture.html',
@@ -738,6 +731,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/types/',
   ],
   'build-ui': [
+    'packages/runtime-ui/',
     'packages/desktop-app/src/',
     'packages/desktop-app/index.html',
     'packages/desktop-app/preview-capture.html',
@@ -752,7 +746,6 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/electron/',
     'packages/desktop-app/tsconfig.electron.json',
     'packages/desktop-app/api/tsconfig.json',
-    'packages/pipeline-app/workspaces/enterprise/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -763,7 +756,6 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/api/tsconfig.json',
     'packages/desktop-app/scripts/utils/desktop-managed-data.cjs',
     'packages/desktop-app/scripts/write-build-info.js',
-    'packages/pipeline-app/workspaces/enterprise/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -777,7 +769,6 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/scripts/build-electron-main.js',
     'packages/desktop-app/scripts/utils/desktop-managed-data.cjs',
     'packages/desktop-app/scripts/write-build-info.js',
-    'packages/pipeline-app/workspaces/enterprise/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -803,7 +794,8 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/pipeline-app/workspaces/defaults/',
   'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
-  'packages/desktop-app/src/',
+  'packages/runtime-ui/',
+    'packages/desktop-app/src/',
   'packages/desktop-app/api/src/',
   'packages/desktop-app/api/',
   'packages/desktop-app/electron/',
@@ -830,8 +822,7 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
-  'packages/pipeline-app/workspaces/aglit/',
-  'packages/pipeline-app/workspaces/enterprise/',
+  'packages/pipeline-app/workspaces/defaults/',
   'scripts/sync/',
 ];
 const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
@@ -839,7 +830,8 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/pipeline-app/workspaces/defaults/',
   'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
-  'packages/desktop-app/src/',
+  'packages/runtime-ui/',
+    'packages/desktop-app/src/',
   'packages/desktop-app/api/',
   'packages/desktop-app/electron/',
   'packages/desktop-app/shared/',
@@ -867,8 +859,7 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/electron-bootstrap.js',
   'packages/shared-ui/',
   'packages/sdk/',
-  'packages/pipeline-app/workspaces/aglit/',
-  'packages/pipeline-app/workspaces/enterprise/',
+  'packages/pipeline-app/workspaces/defaults/',
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
@@ -2913,9 +2904,16 @@ function buildNxRunCommand({ project, target }) {
 }
 
 function runManagedWorkspacePackageBuilds({ projects, env = process.env }) {
-  const filters = [...new Set(projects)].map(project => `--filter ${quote(`${project}...`)}`).join(' ');
-  run(`pnpm ${filters} --workspace-concurrency=1 run build`, { env, cwd: REPO_ROOT });
-
+  const selected = [...new Set(projects)];
+  const filters = selected.map(project => `--filter ${quote(`${project}...`)}`).join(' ');
+  // Generic build aliases also start Host/Public API apps and default-workspace
+  // compilation. Prepare native contracts and managed workspaces explicitly;
+  // root action-tool artifacts have their own packaging step below.
+  run('pnpm --filter @aglit-ai/host-setup-shared run build:native', { env, cwd: REPO_ROOT });
+  run(`pnpm ${filters} --filter ${quote('!@aglit-ai/host-setup-shared')} --filter ${quote('!@aglit-ai/pipeline-app')} --filter ${quote('!@aglit-ai/root-workspace')} --workspace-concurrency=1 run build`, { env, cwd: REPO_ROOT });
+  if (selected.includes('@aglit-ai/pipeline-app')) {
+    run('pnpm --filter @aglit-ai/pipeline-app run build:managed-workspaces', { env, cwd: REPO_ROOT });
+  }
 }
 
 function runManagedWorkspaceBuilds({ files = null, env = process.env }) {
@@ -4010,11 +4008,6 @@ function buildManagedMacBundleArtifacts({
     run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
     run('pnpm run build:camera-capture-helper', { env, cwd: DESKTOP_APP_DIR });
     run('pnpm run build:windows-input-helper', { env, cwd: DESKTOP_APP_DIR });
-    if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') {
-      run('pnpm run build:home-assistant-helper', { env, cwd: DESKTOP_APP_DIR });
-    } else {
-      log('Skipping home-assistant-helper build (disabled by default)');
-    }
     run('pnpm run build:sdk-xpc-client', { env, cwd: DESKTOP_APP_DIR });
     run('pnpm run build:sdk-xpc-broker', { env, cwd: DESKTOP_APP_DIR });
   }
@@ -4036,15 +4029,11 @@ function buildManagedMacBundleArtifacts({
     }
     // build:ui runs export:defaults, which imports compiled workspace package entrypoints.
     // A committed-source tree excludes gitignored dist, so skip-if-unchanged workspace
-    // pruning cannot leave enterprise-workspace without dist/src/index.js.
+    // pruning must include the default workspace entry point.
     const missingWorkspaceProjects = [
       {
         project: '@aglit-ai/pipeline-app',
-        marker: path.join(REPO_ROOT, 'packages/pipeline-app/workspaces/aglit/dist/src/index.js'),
-      },
-      {
-        project: '@aglit-ai/pipeline-app',
-        marker: path.join(REPO_ROOT, 'packages/pipeline-app/workspaces/enterprise/dist/src/index.js'),
+        marker: path.join(REPO_ROOT, 'packages/pipeline-app/workspaces/defaults/dist/src/index.js'),
       },
     ]
       .filter(entry => !fs.existsSync(entry.marker))
@@ -4112,7 +4101,14 @@ function buildManagedMacBundleArtifacts({
     log('Skipping build-electron; no relevant tracked changes for managed rollout.');
   }
   run('pnpm run smart-rebuild', { env, cwd: DESKTOP_APP_DIR });
-  if (cleanedDist || shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+  const runtimeReady = [
+    path.join(DESKTOP_APP_DIR, 'dist-electron', 'runtime', process.platform === 'win32' ? 'node.exe' : 'node'),
+    path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'scripts', 'install-ffmpeg.js'),
+  ].every(file => {
+    try { const stat = fs.statSync(file); return stat.isFile() && stat.size > 0; } catch { return false; }
+  });
+  if (cleanedDist || !runtimeReady || shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+    if (!runtimeReady) log('Preparing missing packaged Node/runtime resources before signing.');
     if (cleanedDist && !shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
       log('Running prepare-runtime because clean:dist removed packaged runtime assets.');
     }
@@ -4837,7 +4833,6 @@ function buildManagedFastPathArtifacts({
         'packages/desktop-app/tsconfig.electron.json',
         'packages/desktop-app/scripts/build-electron-main.js',
         'packages/desktop-app/scripts/utils/desktop-managed-data.cjs',
-        'packages/pipeline-app/workspaces/enterprise/',
         'packages/public-api-client/',
         'packages/crypto/',
         'packages/types/',
@@ -5098,7 +5093,7 @@ function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}
     path.join(REPO_ROOT, 'packages', 'crypto', 'dist', 'esm', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'sdk', 'dist', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'public-api-client', 'dist', 'index.js'),
-    path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'aglit', 'dist', 'defaults', 'metadata.json'),
+    path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'defaults', 'dist', 'defaults', 'metadata.json'),
     path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'enterprise', 'dist', 'defaults', 'workspaces'),
   ];
   if (requiredWorkspaceOutputs.some(outputPath => !fs.existsSync(outputPath))) {
@@ -5328,23 +5323,10 @@ function syncManagedWorkspaceResources(
   const workspaceResourcesDir = path.join(resourcesDir, 'workspaces');
   const workspaceSources = [
     {
-      source: path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'aglit', 'dist', 'defaults'),
+      source: path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'defaults', 'dist', 'defaults'),
       target: path.join(workspaceResourcesDir, 'aglit-workspace'),
-      sourcePrefix: 'packages/pipeline-app/workspaces/aglit/',
+      sourcePrefix: 'packages/pipeline-app/workspaces/defaults/',
       primary: true,
-    },
-    {
-      source: path.join(
-        REPO_ROOT,
-        'packages',
-        'pipeline-app', 'workspaces', 'enterprise',
-        'dist',
-        'defaults',
-        'workspaces'
-      ),
-      target: workspaceResourcesDir,
-      sourcePrefix: 'packages/pipeline-app/workspaces/enterprise/',
-      primary: false,
     },
   ];
 
@@ -5398,121 +5380,6 @@ function syncManagedWorkspaceResources(
       `Managed workspace payload does not contain the required aglit-agle-agent in ${primaryAgentPath}`
     );
   }
-}
-
-let managedActionToolsBuilt = false;
-function syncManagedActionToolsDist() {
-  if (managedActionToolsBuilt) return;
-  // Root owns shared tool sources; the compiler preserves the installed artifact layout.
-  run('pnpm --filter @aglit-ai/root-workspace run build:tools', { cwd: REPO_ROOT });
-  managedActionToolsBuilt = true;
-}
-
-function validateManagedActionToolsDist() {
-  return;
-}
-
-function collectJavaScriptFiles(rootDir) {
-  if (!fs.existsSync(rootDir)) {
-    return [];
-  }
-  const files = [];
-  const visit = current => {
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const entryPath = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        visit(entryPath);
-        continue;
-      }
-      if (entry.isFile() && /\.(?:mjs|cjs|js)$/.test(entry.name)) {
-        files.push(entryPath);
-      }
-    }
-  };
-  visit(rootDir);
-  return files;
-}
-
-function validateManagedActionToolsResources(actionToolsResourcesDir) {
-  const toolsDir = path.join(actionToolsResourcesDir, 'tools');
-  const forbiddenRuntimeImports = [
-    {
-      packageName: '@aglit-ai/types',
-      reason:
-        'managed action-tools are packaged as a standalone resource tree and do not include @aglit-ai/types at runtime',
-    },
-  ];
-
-  const offenders = [];
-  for (const filePath of collectJavaScriptFiles(toolsDir)) {
-    const source = fs.readFileSync(filePath, 'utf8');
-    for (const { packageName, reason } of forbiddenRuntimeImports) {
-      const escapedName = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const importPattern = new RegExp(
-        String.raw`(?:from\s+['"]${escapedName}(?:/[^'"]*)?['"]|import\(\s*['"]${escapedName}(?:/[^'"]*)?['"]\s*\)|require\(\s*['"]${escapedName}(?:/[^'"]*)?['"]\s*\))`
-      );
-      if (importPattern.test(source)) {
-        offenders.push(`${path.relative(REPO_ROOT, filePath)} imports ${packageName}: ${reason}`);
-      }
-    }
-  }
-
-  if (offenders.length > 0) {
-    throw new Error(
-      `Managed action-tools contain unpackaged runtime imports:\n${offenders
-        .map(offender => `- ${offender}`)
-        .join('\n')}`
-    );
-  }
-}
-
-function syncManagedActionToolsResources(resourcesDir) {
-  const actionToolsResourcesDir = path.join(resourcesDir, 'action-tools');
-  const cacheRoot = path.join(DEPLOY_STATE_DIR, 'component-artifacts', 'action-tools');
-  let key = null;
-  try {
-    key = actionToolsArtifactCache.artifactKey({
-      gitRoot: process.env.AGLIT_DEPLOY_SOURCE_GIT_ROOT || REPO_ROOT,
-      skipChecks: process.argv.includes('--skip-checks'),
-    });
-    if (actionToolsArtifactCache.restore({ cacheRoot, key,
-      destination: actionToolsResourcesDir, validate: validateManagedActionToolsResources, log })) {
-      return;
-    }
-  } catch (error) {
-    log(`Action-tool component key unavailable; rebuilding: ${error.message}`);
-  }
-  syncManagedActionToolsDist();
-
-  const toolsDist = path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'defaults', 'dist', 'tools');
-  const actionToolSources = [
-    { source: toolsDist, target: path.join(actionToolsResourcesDir, 'tools') },
-    {
-      source: path.join(toolsDist, 'app-tools', 'tools'),
-      target: path.join(actionToolsResourcesDir, 'app-tools'),
-    },
-    {
-      source: path.join(toolsDist, 'device-tools', 'tools'),
-      target: path.join(actionToolsResourcesDir, 'device-tools'),
-    },
-  ];
-
-  fs.rmSync(actionToolsResourcesDir, { recursive: true, force: true });
-  for (const { source, target } of actionToolSources) {
-    if (!fs.existsSync(source)) {
-      log(`Skipping managed action-tools resource sync; source missing: ${source}`);
-      continue;
-    }
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.cpSync(source, target, {
-      recursive: true,
-      dereference: true,
-      force: true,
-      errorOnExist: false,
-    });
-  }
-  validateManagedActionToolsResources(actionToolsResourcesDir);
-  actionToolsArtifactCache.publish({ cacheRoot, key, source: actionToolsResourcesDir, log });
 }
 
 function syncManagedWebAuthnResources(resourcesDir) {
@@ -5759,7 +5626,6 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources =
   const { desktopElectronAppDist, desktopElectronDist, desktopUiDist } = sourceDirs;
   const plainAppDir = path.join(resourcesDir, 'app');
   if (mode === 'unpacked-runtime-only') {
-    syncManagedActionToolsResources(resourcesDir);
     syncManagedWebAuthnResources(resourcesDir);
 
     if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
@@ -5800,7 +5666,6 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources =
     return;
   }
 
-  syncManagedActionToolsResources(resourcesDir);
   syncManagedWebAuthnResources(resourcesDir);
 
   if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
@@ -6188,7 +6053,6 @@ async function prepareManagedMacFastPayload({
       changedFiles,
       preserveUnchanged: true,
     });
-    syncManagedActionToolsResources(resourcesDir);
     syncManagedWebAuthnResources(resourcesDir);
     success(
       `Prepared managed macOS runtime delta in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`
@@ -7439,7 +7303,6 @@ async function prepareManagedWindowsFastPayload({
       changedFiles,
       preserveUnchanged: true,
     });
-    syncManagedActionToolsResources(stageDir);
     syncManagedWebAuthnResources(stageDir);
     if (seededRuntimeRoot && !fs.existsSync(seededRuntimeRoot)) {
       throw new Error(`Managed Windows seed runtime root is missing: ${seededRuntimeRoot}`);
@@ -7761,7 +7624,6 @@ function prepareManagedLinuxFastPayload() {
   copyManagedLinuxUnpackedRootNodeModules(unpackedDir);
   validateManagedLinuxUnpackedRootNodeModules(unpackedDir);
   syncManagedWorkspaceResources(resourcesDir);
-  syncManagedActionToolsResources(resourcesDir);
   syncManagedWebAuthnResources(resourcesDir);
   assertManagedLinuxPayloadHasNoNonLinuxNativeFiles(stageDir);
   createTarArchive({
@@ -8234,7 +8096,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     }
   }
 
-  if (platform === 'darwin' && !noSign && !managedVmShell) {
+  if (platform === 'darwin' && !noSign && !managedVmShell && !githubRelease) {
     assertMacNotarizationCredentials();
   }
 
@@ -8263,11 +8125,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     if (!standardArchiveOnly) validateMacReleaseArtifacts(releaseDir, version, { requireUpdaterManifest: !githubRelease });
     if (!noSign) {
       verifyMacCodeSigning(releaseDir);
-      if (!managedVmShell) verifyMacNotarization(releaseDir);
-      if (githubRelease && !managedVmShell && !standardArchiveOnly) {
-        const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-        await require('./notarize').notarizeDmg(path.join(releaseDir, `Aglit.AI-${version}-mac-${arch}.dmg`));
-      }
+      if (!managedVmShell && !githubRelease) verifyMacNotarization(releaseDir);
     }
   }
 
@@ -8383,7 +8241,6 @@ async function packageManagedMacBundle({
   log('Packaging managed macOS bundle (dir target only, legacy release flow disabled)...');
   const packageStartMs = Date.now();
   buildManagedMacBundleArtifacts({ env, changedFiles, reuseManagedFastPathArtifacts });
-  syncManagedActionToolsDist();
   withWorkspaceDistLock('managed mac package action-tools read', () => {
     const desktopDistSnapshot = path.join(DESKTOP_APP_DIR, '.desktop-dist-snapshot');
     fs.rmSync(desktopDistSnapshot, { recursive: true, force: true });
@@ -10373,8 +10230,7 @@ const COMMITTED_SOURCE_REUSABLE_BUILD_OUTPUTS = [
   'packages/crypto/dist',
   'packages/sdk/dist',
   'packages/public-api-client/dist',
-  'packages/pipeline-app/workspaces/aglit/dist',
-  'packages/pipeline-app/workspaces/enterprise/dist',
+  'packages/pipeline-app/workspaces/defaults/dist',
   'packages/desktop-app/dist',
   'packages/desktop-app/api/dist',
   'packages/desktop-app/dist-electron',
@@ -11503,6 +11359,12 @@ async function deploySharedInstallerArchive(args) {
 
 async function main() {
   const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log('Legacy Desktop installation is retired. Use aglit install and aglit update. Native npm asset production supports --build-only.');
+    return;
+  }
+  const buildFlags = new Set(['--build-only', '--no-bump', '--no-pull', '--skip-startup-cleanup', '--skip-checks', '--no-sign', '--sign']);
+  if (!args.includes('--build-only') || args.some(arg => !buildFlags.has(arg))) throw new Error('Legacy Desktop deployment is retired. Install with aglit install; update with aglit update. Publish verified runtime assets through the Desktop npm Pipeline.');
   if (await require('../../../scripts/deploy/pipeline-native-cache-adoption.cjs').runCachedNative(args)) return;
 
   // The shared release route is artifact-only. Dispatch before all legacy source
@@ -12337,7 +12199,7 @@ async function main() {
       const generatedWorkspacesChanged =
         Array.isArray(managedRolloutChangedFiles) &&
         managedRolloutChangedFiles.includes(
-          'packages/pipeline-app/data/generated-enterprise-workspaces.json'
+          'packages/pipeline-app/data/team-device-roster.json'
         );
       const shouldSyncManagedRegistry = !pipelineReusePayload && (!skipChecks || managedRegistryChanged);
       const shouldSyncModelAllowlist =

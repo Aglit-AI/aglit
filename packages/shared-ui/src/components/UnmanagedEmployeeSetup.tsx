@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from 'react';
 
-import { DEFAULT_AGLIT_MODEL, PROVIDER_MODELS, type Provider } from '@aglit-ai/types';
+import { DEFAULT_CODEX_MODEL, PROVIDER_MODELS, type Provider } from '@aglit-ai/types';
 
 export type UnmanagedProviderAccount = {
   id: string;
@@ -98,7 +98,7 @@ export function UnmanagedEmployeeSetup({
   });
   const defaultModel =
     modelOptions.find(
-      option => option.provider === 'codex' && option.model === DEFAULT_AGLIT_MODEL
+      option => option.provider === 'codex' && option.model === DEFAULT_CODEX_MODEL
     ) ??
     modelOptions.find(option => option.provider === 'codex') ??
     modelOptions.find(option => option.provider === 'grok' && option.model === 'grok-4.6') ??

@@ -4,6 +4,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import type { ConfigureOnDeviceComputerInput } from '@aglit-ai/types/generated/runtime-api-types';
 import type { ComputerPersistence } from './runtime';
+import type { BrowserPersistence, BrowserSnapshot } from './browserState';
 import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 
 const PREFIX = 'aglit_on_device_computer_v1_';
@@ -19,38 +20,104 @@ async function write(key: string, value: string | null) {
   else await SecureStore.setItemAsync(PREFIX + key, value, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
 }
 
-export async function openComputerPersistence(computer?: LocalComputerRef): Promise<ComputerPersistence> {
+export type MissingSnapshotKind = 'workspace' | 'sessions' | 'tasks';
+type MissingSnapshotHandler = (kind: MissingSnapshotKind) => void;
+
+function nativeSnapshot(root: string, kind: MissingSnapshotKind | 'previews' | 'browser', readValue: (key: string) => Promise<string | null>, writeValue: (key: string, text: string) => Promise<void>, onMissing?: MissingSnapshotHandler, byteLimit?: number) {
+  let loadedSlot: 'a' | 'b' | undefined;
+  return {
+    async load(): Promise<unknown> {
+      const slot = await readValue(`${kind}_slot`);
+      if (slot === null) return null;
+      if (slot !== 'a' && slot !== 'b') throw new Error(`Invalid saved ${kind} slot`);
+      for (const candidate of [slot, slot === 'a' ? 'b' : 'a'] as const) {
+        const path = root + `${kind}-${candidate}.json`, info = await FileSystem.getInfoAsync(path);
+        if (!info.exists) continue;
+        if (info.isDirectory) throw new Error(`Saved ${kind} slot ${candidate} is a directory, not a file`);
+        if (byteLimit !== undefined && info.size > byteLimit) throw new Error(`Saved ${kind} exceeds the mobile storage limit`);
+        const snapshot = JSON.parse(await FileSystem.readAsStringAsync(path));
+        // Repair the pointer before a later save can overwrite the missing slot.
+        if (candidate !== slot) await writeValue(`${kind}_slot`, candidate);
+        loadedSlot = candidate;
+        return snapshot;
+      }
+      // iOS Keychain can survive a reinstall after the app's files are gone.
+      // Establish an empty committed baseline without changing identity/settings.
+      // A failed later save must not make its inactive slot look committed.
+      const path = root + `${kind}-${slot}.json`;
+      if ((await FileSystem.getInfoAsync(path)).exists) throw new Error(`Saved ${kind} changed while opening; retry`);
+      await FileSystem.writeAsStringAsync(path, 'null');
+      loadedSlot = slot;
+      if (kind !== 'previews' && kind !== 'browser') onMissing?.(kind);
+      return null;
+    },
+    async save(snapshot: unknown) {
+      const slot = (loadedSlot ?? await readValue(`${kind}_slot`)) === 'a' ? 'b' : 'a';
+      await FileSystem.writeAsStringAsync(root + `${kind}-${slot}.json`, JSON.stringify(snapshot));
+      await writeValue(`${kind}_slot`, slot);
+      loadedSlot = slot;
+    },
+  };
+}
+
+export async function openComputerPersistence(computer?: LocalComputerRef, onMissing?: MissingSnapshotHandler): Promise<ComputerPersistence> {
   const binding = computer ? computerStorageBinding(computer) : null;
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
   const readValue = (value: string) => read(key(value));
   const writeValue = (value: string, text: string) => write(key(value), text);
   let deviceId = await readValue('device_id');
   if (!deviceId) { deviceId = `mobile-${Crypto.randomUUID()}`; await writeValue('device_id', deviceId); }
+  // This is the same employee ID used by the native chat/session store.
+  let employeeId = await readValue('agent_id');
+  if (!employeeId) { employeeId = Crypto.randomUUID(); await writeValue('agent_id', employeeId); }
   const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
   if (Platform.OS !== 'web') {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
     await FileSystem.makeDirectoryAsync(root, { intermediates: true });
   }
+  const workspace = nativeSnapshot(root, 'workspace', readValue, writeValue, onMissing, 12 * 1024 * 1024);
   return {
     ...(computer ? { providerNamespace: computer.accountNamespace } : {}),
-    deviceId, platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
+    ...(computer ? { employeeName: computer.name } : {}),
+    deviceId, employeeId, platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
+    async openBrowserProfile(accountKey: string): Promise<BrowserPersistence> {
+      // The caller supplies the native account context, never a tool/page value.
+      const accountHash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, JSON.stringify([employeeId, accountKey]));
+      const profileKey = 'browser_profile_' + accountHash;
+      let profileId = await readValue(profileKey);
+      if (profileId === null) { profileId = Crypto.randomUUID(); await writeValue(profileKey, profileId); }
+      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(profileId)) throw new Error('Saved browser profile could not be opened');
+      const browserRoot = root + 'browser/' + profileId + '/';
+      if (Platform.OS !== 'web') await FileSystem.makeDirectoryAsync(browserRoot, { intermediates: true });
+      const profileRead = (name: string) => readValue('browser_' + profileId + '_' + name);
+      const profileWrite = (name: string, text: string) => writeValue('browser_' + profileId + '_' + name, text);
+      const snapshot = nativeSnapshot(browserRoot, 'browser', profileRead, profileWrite, undefined, 1024 * 1024);
+      let saving: Promise<void> = Promise.resolve();
+      return {
+        profileId,
+        async load() {
+          await saving.catch(() => {});
+          if (Platform.OS !== 'web') return snapshot.load();
+          const text = await profileRead('snapshot');
+          if (text !== null && text.length > 1024 * 1024) throw new Error('Saved browser data exceeds its storage limit');
+          return text === null ? null : JSON.parse(text);
+        },
+        save(value: BrowserSnapshot) {
+          const text = JSON.stringify(value);
+          if (text.length > 1024 * 1024) return Promise.reject(new Error('Browser data exceeds its storage limit'));
+          const task = saving.catch(() => {}).then(() => Platform.OS === 'web' ? profileWrite('snapshot', text) : snapshot.save(JSON.parse(text)));
+          saving = task;
+          return task;
+        },
+      };
+    },
     async loadWorkspace() {
       if (Platform.OS === 'web') { const saved = await readValue('workspace'); return saved === null ? null : JSON.parse(saved); }
-      const slot = await readValue('workspace_slot');
-      if (slot === null) return null;
-      if (slot !== 'a' && slot !== 'b') throw new Error('Invalid saved workspace slot');
-      const path = root + `workspace-${slot}.json`;
-      const info = await FileSystem.getInfoAsync(path);
-      if (!info.exists || info.isDirectory || info.size > 12 * 1024 * 1024) throw new Error('Saved workspace is missing or exceeds the mobile limit');
-      return JSON.parse(await FileSystem.readAsStringAsync(path));
+      return workspace.load();
     },
     async saveWorkspace(snapshot) {
       if (Platform.OS === 'web') { await writeValue('workspace', JSON.stringify(snapshot)); return; }
-      // Write the inactive slot, then atomically switch the small Keychain pointer.
-      // A failed or interrupted write leaves the previously committed workspace readable.
-      const slot = await readValue('workspace_slot') === 'a' ? 'b' : 'a';
-      await FileSystem.writeAsStringAsync(root + `workspace-${slot}.json`, JSON.stringify(snapshot));
-      await writeValue('workspace_slot', slot);
+      await workspace.save(snapshot);
     },
     async loadLinuxMigration() { return await readValue('linux_workspace_imported_v1') === 'yes'; },
     saveLinuxMigration: () => writeValue('linux_workspace_imported_v1', 'yes'),
@@ -78,7 +145,7 @@ export async function shareComputerFile(name: string, content: string) {
 }
 
 /** Histories stay inside this installation; the Keychain pointer commits each snapshot. */
-export async function openNativeSessionPersistence(computer?: LocalComputerRef) {
+export async function openNativeSessionPersistence(computer?: LocalComputerRef, onMissing?: MissingSnapshotHandler) {
   const binding = computer ? computerStorageBinding(computer) : null;
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
   const readValue = (value: string) => read(key(value));
@@ -90,27 +157,21 @@ export async function openNativeSessionPersistence(computer?: LocalComputerRef) 
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
     await FileSystem.makeDirectoryAsync(root, { intermediates: true });
   }
+  const sessions = nativeSnapshot(root, 'sessions', readValue, writeValue, onMissing);
   return {
     agentId,
     async load(): Promise<unknown> {
       if (Platform.OS === 'web') { const saved = await readValue('sessions'); return saved === null ? null : JSON.parse(saved); }
-      const slot = await readValue('sessions_slot');
-      if (slot === null) return null;
-      if (slot !== 'a' && slot !== 'b') throw new Error('Invalid saved sessions slot');
-      const path = root + `sessions-${slot}.json`, info = await FileSystem.getInfoAsync(path);
-      if (!info.exists || info.isDirectory || info.size > 12 * 1024 * 1024) throw new Error('Saved sessions are missing or exceed the mobile limit');
-      return JSON.parse(await FileSystem.readAsStringAsync(path));
+      return sessions.load();
     },
     async save(snapshot: import('./sessionStore').NativeSessionSnapshot) {
       if (Platform.OS === 'web') { await writeValue('sessions', JSON.stringify(snapshot)); return; }
-      const slot = await readValue('sessions_slot') === 'a' ? 'b' : 'a';
-      await FileSystem.writeAsStringAsync(root + `sessions-${slot}.json`, JSON.stringify(snapshot));
-      await writeValue('sessions_slot', slot);
+      await sessions.save(snapshot);
     },
   };
 }
 
-export async function openNativeTaskPersistence(computer?: LocalComputerRef) {
+export async function openNativeTaskPersistence(computer?: LocalComputerRef, onMissing?: MissingSnapshotHandler) {
   const binding = computer ? computerStorageBinding(computer) : null;
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
   const readValue = (value: string) => read(key(value));
@@ -120,21 +181,26 @@ export async function openNativeTaskPersistence(computer?: LocalComputerRef) {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
     await FileSystem.makeDirectoryAsync(root, { intermediates: true });
   }
+  const tasks = nativeSnapshot(root, 'tasks', readValue, writeValue, onMissing, 4_000_000);
   return {
     async load(): Promise<unknown> {
       if (Platform.OS === 'web') { const saved = await readValue('tasks'); return saved === null ? null : JSON.parse(saved); }
-      const slot = await readValue('tasks_slot');
-      if (slot === null) return null;
-      if (slot !== 'a' && slot !== 'b') throw new Error('Invalid saved tasks slot');
-      const path = root + `tasks-${slot}.json`, info = await FileSystem.getInfoAsync(path);
-      if (!info.exists || info.isDirectory || info.size > 4_000_000) throw new Error('Saved tasks are missing or exceed the mobile limit');
-      return JSON.parse(await FileSystem.readAsStringAsync(path));
+      return tasks.load();
     },
     async save(snapshot: import('./taskStore').NativeTaskSnapshot) {
       if (Platform.OS === 'web') { await writeValue('tasks', JSON.stringify(snapshot)); return; }
-      const slot = await readValue('tasks_slot') === 'a' ? 'b' : 'a';
-      await FileSystem.writeAsStringAsync(root + `tasks-${slot}.json`, JSON.stringify(snapshot));
-      await writeValue('tasks_slot', slot);
+      await tasks.save(snapshot);
     },
   };
+}
+
+/** Small device/account-local cache of real captured preview frames, separate from chat history. */
+export async function openNativePreviewPersistence(computer?: LocalComputerRef) {
+  const binding = computer ? computerStorageBinding(computer) : null;
+  const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
+  const key = (value: string) => (binding?.keyPrefix ?? '') + value;
+  if (Platform.OS === 'web') return { load: async () => null, save: async (_value: unknown) => {} };
+  if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
+  await FileSystem.makeDirectoryAsync(root, { intermediates: true });
+  return nativeSnapshot(root, 'previews', value => read(key(value)), (value, text) => write(key(value), text), undefined, 6 * 1024 * 1024);
 }

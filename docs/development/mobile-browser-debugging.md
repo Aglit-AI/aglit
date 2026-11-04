@@ -1,0 +1,52 @@
+# On-device browser debugging
+
+The mobile mini computer uses the existing in-process Vitre transport on iOS
+(WebKit) and Android (System WebView). It does not start an Appium, CDP, Node or
+paired-Mac server on the phone.
+
+Privileged JavaScript is enabled by default, as explicitly requested on November
+3, 2026. `browser_evaluate` executes a JavaScript expression with the page's
+existing authority and awaits a Promise result. Wrap statements in an IIFE and
+return bounded JSON. This is not a protected-field sandbox: scripts can read
+page secrets and change controls outside the ordinary click/type protections.
+The existing task risk/approval gate, exact owned tab, originating native RPC,
+one-use script-matched challenge, cancellation and background lease still apply.
+Cancellation stops the pending result; it cannot undo already submitted page
+code or stop a JavaScript loop. Do not blindly retry an unknown mutation outcome.
+
+Call `browser_capabilities` on the actual installed app. It reads native
+`tools/list`; an old framework that lacks `evaluate` reports no available debug
+actions. The generated request schema and native framework must be packaged as
+one coherent source set. Existing chats retain their validated local_tool fallback.
+
+| Action | Coverage |
+| --- | --- |
+| `browser_evaluate` | Privileged page expressions, Promise results; 32,000-character input and 64,000-character JSON result |
+| `browser_debug_console` | Bounded console messages, errors and unhandled rejections after first debugger call; object arguments summarized without invoking getters |
+| `browser_debug_network` | Page fetch/XHR status, method, sanitized URL and duration after first debugger call, plus resource timing; no headers/bodies, workers, WebSockets or native protocol capture |
+| `browser_debug_frames` | Direct child frame metadata and opaque references; same-origin frames evaluable, cross-origin contents unavailable; frame eval may be restricted by CSP |
+| `browser_debug_scripts` | DOM script elements and document-scoped references; excludes dynamic imports, removed scripts and eval-generated code |
+| `browser_script_source` | Current inline DOM text, or an explicitly re-fetched same-origin external script (may differ from executed bytes); streaming cap 1 MiB and paginated result |
+
+Page observations are untrusted and can be forged or changed by the website.
+Capture starts on the first debug action in that document/frame, not before page
+load. Console/network buffers hold 100 entries with eviction counts. Navigation
+invalidates document references; detached/replaced frames and script elements
+fail closed. Source reads do not bypass CORS or follow redirects.
+
+There are no breakpoint/stepping tools or general cross-origin frame debugger.
+Full development inspection remains external: Safari Web Inspector for iOS,
+and Android WebView DevTools/CDP (Chrome DevTools MCP's Android workflow is
+experimental). Appium MCP context switching is not itself a console/network or
+source debugger. These external tools are not production on-device adapters.
+
+For a frozen mobile build, run the canonical runtime API generator, then
+`scripts/mobile/prepare-browser-debugger-cohort.cjs --base <cohort-generated-file>
+--generated <canonical-generated-file> --output <separate-overlay-file>`.
+This copies only the generated tool input type and operation request schema,
+preserving other cohort operations such as the System prompt repair. Include
+`browserDebugging.ts`, `ComputerBrowser.tsx`, `provider.ts`, `toolTrust.ts`, and the
+matching platform Kotlin host; do not overwrite newer provider/model fixes with
+an old cohort. Native compilation and actual product acceptance are separate
+requirements; local DOM fixtures and bundled helper checks do not establish
+phone readiness.

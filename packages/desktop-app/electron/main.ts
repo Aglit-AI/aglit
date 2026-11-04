@@ -1,11 +1,18 @@
+import {miniComputerCliRuntime} from './mini-computer-environment';
 import './computer-use-environment';
 import 'reflect-metadata';
+import {initializeMiniComputerCli} from './mini-computer-cli';
+import { initializeRemoteSecurityWindow } from './remote-security-window';
+import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
+
 import { registerNativeChatReads } from './native-chat-read';
 import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
-import { requestComputerUsePermissions } from './computer-use-permissions';
-import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-control';
+import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
+import { configureComputerUseTray } from './computer-use-tray';
+import { executeComputerUseControl, COMPUTER_USE_CONTROL_PATH } from '../api/src/services/sdk/computer-use-control';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
+import { mountSourceDevelopmentModelCatalog } from '../api/source-development-model-catalog';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
@@ -16,7 +23,7 @@ import { readCustomerGuestModelEnvironment } from './customer-guest-model-config
 import { setupGuestMicrophoneCable } from './guest-microphone-cable-setup';
 import { mountCustomerModelCatalog } from '../api/src/services/provider/customer-model-catalog';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../api/src/services/user/customer-guest-local-owner';
-import { getLocalSessionDeviceId } from '../api/src/services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { createNativeCaptureConsentRuntime } from '../../host-setup-shared/src/contracts/native-capture-consent-source';
 import { closeCustomerNativeAutomationPreparation } from '../api/src/services/core/desktop/customer-native-automation-preparation';
 import { admittedCustomerDevelopmentSource } from './customer-development-control';
@@ -83,15 +90,6 @@ import { NativeExecutionAdmission } from '../api/src/services/native-execution-a
 import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
-import {
-  setupSessionOverlayHandlers,
-  enableSessionOverlay,
-  broadcastOverlayFocusState,
-  disableSessionOverlay,
-  sweepOrphanOverlayWindows,
-  pruneInactiveSessionOverlays,
-  isSessionOverlayVoiceWebContents,
-} from './session-overlay';
 import { setupScreenOverlayHandlers } from './screen-overlay';
 import {
   ORPHAN_PROCESS_PATTERNS,
@@ -1702,7 +1700,6 @@ let BrowserWindow: any,
   app: any,
   ipcMain: any,
   electronDesktopCapturer: any,
-  BrowserView: any,
   protocol: any,
   electronScreen: any,
   electronSession: any,
@@ -1779,7 +1776,6 @@ try {
   ipcMain = electron.ipcMain;
   electronDesktopCapturer = electron.desktopCapturer;
   electronSession = electron.session;
-  BrowserView = electron.BrowserView;
   protocol = electron.protocol;
   electronScreen = electron.screen;
   powerMonitor = electron.powerMonitor;
@@ -2984,19 +2980,14 @@ const attachWebContentsConsoleLogging = (webContents: WebContents | undefined, l
 
 // Import API services and routers from the centralized API package
 import {
-  ApiKeyOAuthProvider,
   ApiKeyService,
   AutoUpdaterService,
   BaseRouter,
   BrowserProfileService,
-  BugReportService,
-  ChatGPTDesktopManager,
   ChatHistoryService,
   ChatOrchestratorService,
-  ClaudeDesktopManager,
   ConversationSearchService,
   createAgentRouter,
-  createBugReportRouter,
   createChatsRouter,
   createDesktopSessionRouter,
   createCanonicalUserApiRouter,
@@ -3013,26 +3004,19 @@ import {
   createSubscriptionRouter,
   createSystemRouter,
   createTerminalSessionsRouter,
-  createToolProvidersRouter,
   createUserOAuthRouter,
-  recoverStaleCodexProviderInvocations,
   createUserRouter,
   createUserSettingsRouter,
   DesktopAppProfileService,
   DesktopAppSecurityService,
   DesktopService,
-  DynamicClientRegistry,
-  EvaluationStorageService,
-  HomeAssistantService,
   killProviderInvocation,
   LiveStreamEventStore,
-  OAuthCredentialService,
   OAuthManager,
-  PdfConversionService,
   PushNotificationService,
   RemoteAccessService,
   RouteRegistry,
-  SessionManager,
+
   setupCSRFMiddleware,
   startRemoteAccessServer,
   startRemoteWebhookServer,
@@ -3057,8 +3041,6 @@ import {
   startRuntimeGenerationSupervisor,
 } from '../api/src/services/deploy/runtime-generation-supervisor';
 import { startDevLogJanitor } from '../api/src/services/dev/dev-log-janitor';
-import { startActionToolsBundleAutoUpdateJob } from '../api/src/services/tool/action-tools-bundle-auto-update-service';
-import { LocalToolsProviderService } from '../api/src/services/tool/local-tools-provider-service';
 
 import { getFetch } from '../api/src/utils/fetch';
 import { PathManager } from '../api/src/utils/path-manager';
@@ -3414,10 +3396,9 @@ const ensureSelfAutomationDebugging = () => {
 // };
 
 // RSA services
-import { RSAKeyManagerService } from '../api/src';
 
 // Tool approval service
-import { PausedToolService } from '../api/src/services/agent/paused-tool-service';
+import { PausedToolService } from '../api/src/runtime/desktop-approvals';
 
 // Agent management service
 import { AgentManagementService } from '../api/src/services/agent/agent-management-service';
@@ -3571,6 +3552,7 @@ if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 
 const shouldStartHiddenForManagedRuntime = (): boolean => {
+  if (miniComputerCliRuntime) return true;
   if (isComputerUse()) return !isComputerUseHeaded();
   // The desktop app is a bridge/runtime, so local development should not steal focus
   // merely because the dev stack restarted. Developers can opt into the local shell
@@ -4306,8 +4288,7 @@ let mainWindow: any = null;
 const isOwnedLocalProductFrame = (contents: any, frame: any): boolean => {
   try {
     if (!contents || contents.isDestroyed() || !frame || frame.detached || frame !== contents.mainFrame) return false;
-    if (!(mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents) &&
-        !isSessionOverlayVoiceWebContents(contents)) return false;
+    if (!(mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents)) return false;
     const port = Number(process.env.SERVER_PORT || 49117);
     const dev = new URL(process.env.VITE_DEV_SERVER_URL || `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`);
     const origins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`,
@@ -4481,7 +4462,6 @@ const ensureSupervisedGenerationKeepAlive = (): void => {
 };
 const pendingDeepLinks: string[] = [];
 let processingPendingDeepLinks = false;
-const browserViews = new Map<string, any>();
 let autoUpdaterService: AutoUpdaterService | null = null;
 let sleepBlockerId: number | null = null;
 let appSuspensionBlockerId: number | null = null;
@@ -4976,23 +4956,9 @@ const openNewChatFromTray = async (
       throw new Error('Main window unavailable');
     }
 
-    const result = await enableSessionOverlay(
-      mainWindow,
-      agent.id,
-      null,
-      mode,
-      agent.name,
-      undefined,
-      undefined,
-      false,
-      undefined,
-      undefined,
-      false
-    );
-    if (!result?.success) {
-      throw new Error(result?.error || 'Failed to launch chat');
-    }
-  } catch (error) {
+    mainWindow.webContents.send('deep-link-navigate', { view: 'chat', agentId: agent.id });
+    focusMainApplicationWindow({ forceReveal: true });
+} catch (error) {
     console.error(`❌ [Tray] Failed to open ${mode} chat for ${agent.id}:`, error);
     showTrayNotification('Aglit', `Could not open ${mode} chat for ${agent.name}.`);
   }
@@ -5434,27 +5400,9 @@ const refreshStatusTrayMenu = async () => {
   }
 
   if (isComputerUse()) {
-    try {
-      const command = (action: string) => executeComputerUseControl({ method: 'POST', path: '/computer-use/control', body: { action } });
-      const status = await command('status') as { name?: string; enabled: boolean; connected: boolean };
-      statusTray.setToolTip(`Aglit Computer Use — ${status.connected ? 'Connected' : status.enabled ? 'Connecting' : 'Disabled'}`);
-      statusTray.setContextMenu(Menu.buildFromTemplate([
-        { label: status.name || 'Aglit Computer Use', enabled: false },
-        { label: status.connected ? 'Anywhere Access connected' : status.enabled ? 'Anywhere Access enabled; connecting' : 'Anywhere Access disabled', enabled: false },
-        { label: status.enabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access', click: () => {
-          void command(status.enabled ? 'disable' : 'enable').then(() => refreshStatusTrayMenu()).catch(error => {
-            showTrayNotification('Aglit Computer Use', error instanceof Error ? error.message : 'Access update failed');
-          });
-        } },
-        { label: 'Open Console', click: () => { void shell.openExternal('https://console.aglit.ai/'); } },
-        { type: 'separator' },
-        { label: 'Quit Aglit Computer Use', click: () => app.quit() },
-      ]));
-    } catch (error) {
-      console.warn('[ComputerUse] Tray status unavailable:', error);
-    } finally {
-      scheduleTrayMenuRefresh();
-    }
+    configureComputerUseTray(statusTray, () => executeComputerUseControl({
+      method: 'POST', path: COMPUTER_USE_CONTROL_PATH, body: { action: 'window', mode: 'headed' },
+    }), isDevModeEarly());
     return;
   }
 
@@ -5621,7 +5569,8 @@ const initializeStatusTray = async (): Promise<void> => {
   }
 
   statusTray = new Tray(trayIcon);
-  statusTray.setToolTip('Aglit Computer Use — Manage running sessions');
+  statusTray.setToolTip(`Aglit Computer Use${isDevModeEarly() ? ' (Dev)' : ''} — Manage running sessions`);
+  if (process.platform === 'darwin') statusTray.setTitle(isDevModeEarly() ? 'DEV' : '');
   if (typeof statusTray.setIgnoreDoubleClickEvents === 'function') {
     statusTray.setIgnoreDoubleClickEvents(true);
   }
@@ -7402,79 +7351,6 @@ if (process.platform === 'darwin') {
   }
 }
 
-// Global function to create browser views from tools (no longer needed for external browser approach)
-/*
-global.createBrowserViewFromTool = async function(url: string, userProfilePath?: string): Promise<string> {
-  const viewId = `browser-view-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-
-  try {
-    console.log(`🚀 Creating browser view from 'tool for URL: ${url}`)';
-
-    // Configure browser view with optional user profile support
-    const webPreferences: any = {
-      nodeIntegration: false,
-      contextIsolation: true,
-      webSecurity: true,
-      allowRunningInsecureContent: false,
-    };
-
-    // Add user profile support if specified
-    const profilePath = userProfilePath || process.env.BROWSER_PROFILE_PATH;
-    if (profilePath) {
-      // Use persistent session with user profile
-      const { session } = require('electron');
-      const userSession = session.fromPartition(`persist:user-profile`, {
-        cache: true
-      });
-
-      // Configure the session to use user profile data
-      webPreferences.session = userSession;
-      console.log(`🔐 Using user profile path: ${profilePath}`);
-    }
-
-    const browserView = new BrowserView({
-      webPreferences
-    });
-
-    // Set the bounds to cover most of the main window
-    const windowBounds = mainWindow ? mainWindow.getBounds() : { width: 1200, height: 800 };
-    const viewBounds = {
-      x: 50,
-      y: 100, // Leave space for title bar
-      width: Math.max(800, windowBounds.width - 100),
-      height: Math.max(600, windowBounds.height - 150)
-    };
-    browserView.setBounds(viewBounds);
-
-    // Store the browser view
-    browserViews.set(viewId, browserView);
-
-    // Add the browser view to the main window and make it visible
-    if (mainWindow) {
-      mainWindow.addBrowserView(browserView);
-
-      // Bring the main window to front
-      if (!mainWindow.isVisible()) {
-        mainWindow.show();
-      }
-      mainWindow.focus();
-
-      console.log(`🌐 Browser view added to main window with bounds:`, viewBounds);
-    }
-
-    // Load the URL after adding to window
-    await browserView.webContents.loadURL(url);
-    console.log(`🌐 Loaded URL: ${url}`);
-
-    console.log(`✅ Browser view created with ID: ${viewId}`);
-    return viewId;
-  } catch (error) {
-    console.error('❌ Failed to create browser view from tool:', error);
-    throw error;
-  }
-};
-*/
-
 // Detect if we're running as MCP server for Claude Desktop
 // When Claude Desktop runs this, it expects stdio MCP only, no Express server
 const isElectronContext = !!app; // Electron app object is available
@@ -7519,31 +7395,8 @@ const observeSourceQuitLifecycle = (
   } catch { /* Observation cannot change window or quit policy. */ }
 };
 
-let staleCodexRecoveryScheduled = false;
-
-const scheduleStaleCodexRecoveryPasses = (): void => {
-  if (staleCodexRecoveryScheduled || process.env.AGLIT_DISABLE_STALE_CODEX_RECOVERY === '1') {
-    return;
-  }
-  staleCodexRecoveryScheduled = true;
-  const runRecovery = (label: string): void => {
-    void recoverStaleCodexProviderInvocations()
-      .then(result => {
-        console.log(`[Startup] ${label} Codex native recovery result:`, result);
-      })
-      .catch(error => {
-        console.warn(`⚠️ [Startup] ${label} Codex native recovery failed:`, error);
-      });
-  };
-  // Recovery performs bounded synchronous filesystem reads. Keep those off the critical startup
-  // path so the API health listener is available before preserved sessions are inspected.
-  setTimeout(() => runRecovery('Initial delayed'), 30_000).unref?.();
-  setTimeout(() => runRecovery('Follow-up delayed'), 90_000).unref?.();
-};
-
 const scheduleActiveRuntimeStartup = (): void => {
   if (!isSupervisedRuntimeGeneration) {
-    scheduleStaleCodexRecoveryPasses();
     installManagedChromeExtensionResources();
     return;
   }
@@ -7591,8 +7444,7 @@ const scheduleActiveRuntimeStartup = (): void => {
         clearInterval(pollTimer);
         pollTimer = null;
       }
-      scheduleStaleCodexRecoveryPasses();
-      installManagedChromeExtensionResources();
+        installManagedChromeExtensionResources();
     } catch {
       // Promotion can briefly make the supervisor status endpoint unavailable. Keep polling the
       // stable endpoint; a candidate must never recover sessions before it becomes active.
@@ -7929,12 +7781,6 @@ async function initializeServices() {
     logStartupMilestone('initializeServices_enter');
     console.log('🔧 Initializing services...');
 
-    // Initialize default configurations
-    const {
-      DefaultConfigurationService,
-    } = require('../api/src/services/default-configuration-service');
-    DefaultConfigurationService.initializeDefaults();
-
     // Initialize system dependencies (run in background)
     // DependencyInstallationService removed - dependency installation disabled
 
@@ -7958,10 +7804,6 @@ async function initializeServices() {
 
       registerSessionAssetProtocol(storageManager);
 
-      // Initialize and register SessionManager (depends on StorageManager)
-      const sessionManager = container.resolve<SessionManager>(SessionManager);
-      container.registerInstance('SessionManager', sessionManager);
-      console.log('✅ SessionManager initialized and registered');
 
       // Initialize and register SessionHistoryService (depends on StorageManager)
       const sessionService = container.resolve<ChatHistoryService>(ChatHistoryService);
@@ -8059,40 +7901,15 @@ async function initializeServices() {
       container.registerInstance('TerminalService', terminalService);
       container.registerInstance('SystemSettingsService', systemSettingsService);
       container.registerInstance(SystemSettingsService, systemSettingsService);
+      await systemSettingsService.getSettings();
       const nativeExecutionAdmission = new NativeExecutionAdmission(storageManager, systemSettingsService);
       systemSettingsService.registerExecutionAdmission(nativeExecutionAdmission);
-
-      const homeAssistantService = container.resolve<HomeAssistantService>(HomeAssistantService);
-      container.registerInstance('HomeAssistantService', homeAssistantService);
-      container.registerInstance(HomeAssistantService, homeAssistantService);
-      console.log('ℹ️ [HomeAssistant] Startup is lazy (will launch on first smart-home use)');
 
       // Initialize PausedToolService (needed by AgentManagementService)
       const toolApprovalService = new PausedToolService(storageManager);
       container.registerInstance('PausedToolService', toolApprovalService);
       container.registerInstance(PausedToolService, toolApprovalService);
       console.log('✅ Tool approval service initialized');
-
-      // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
-      const dynamicClientRegistry = container.resolve<DynamicClientRegistry>(DynamicClientRegistry);
-      container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
-
-      // Register OAuth provider as singleton (shared across all services)
-      const oauthStart = Date.now();
-      const oauthProvider = new ApiKeyOAuthProvider(
-        apiKeyService,
-        dynamicClientRegistry,
-        storageManager
-      );
-      {
-        const start = Date.now();
-        appendStartupProfile('oauthProvider_initialize_start');
-        await oauthProvider.initialize();
-        appendStartupProfile('oauthProvider_initialize_end', { durationMs: Date.now() - start });
-      }
-      container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
-      logTiming('OAuthProvider', oauthStart);
-      console.log('✅ OAuth provider registered as singleton');
 
       // Initialize RemoteAccessService early so dependent services can receive it
       const remoteAccessService = container.resolve<RemoteAccessService>(RemoteAccessService);
@@ -8119,12 +7936,11 @@ async function initializeServices() {
       const agentMgmtStart = Date.now();
       const agentManagementService = new AgentManagementService(
         null as any,
-        null as any,
         storageManager,
         toolApprovalService,
         liveStreamControllerService,
         remoteAccessService,
-        sessionManager,
+
         systemSettingsService
       );
       {
@@ -8137,6 +7953,7 @@ async function initializeServices() {
       }
       container.registerInstance('AgentManagementService', agentManagementService);
       container.registerInstance(AgentManagementService, agentManagementService);
+      remoteAccessService.startAfterEmployeeInitialization();
       logTiming('AgentManagementService', agentMgmtStart);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 
@@ -8146,20 +7963,8 @@ async function initializeServices() {
 
       logTiming('ServicesBeforeExpress', startTime);
 
-      // Initialize EvaluationStorageService
-      const evaluationStorageService = new EvaluationStorageService(storageManager);
-      container.registerInstance('EvaluationStorageService', evaluationStorageService);
 
-      // Initialize PdfConversionService
-      const pdfConversionService = new PdfConversionService();
-      container.registerInstance('PdfConversionService', pdfConversionService);
-      console.log('✅ PdfConversionService initialized and registered');
-      console.log('✅ Evaluation storage service initialized');
 
-      // Initialize RSA service for secure remote access (needed by OAuthCredentialService)
-      const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
-      container.registerInstance('RSAKeyManagerService', rsaKeyManager);
-      console.log('✅ RSA key manager service initialized');
 
       try {
         const settings = await systemSettingsService.getSettings();
@@ -8177,15 +7982,7 @@ async function initializeServices() {
         );
       }
 
-      // Register OAuth credential service (depends on RemoteAccessService)
-      // IMPORTANT: This must be registered BEFORE ToolsProviderService
-      const oauthCredentialService =
-        container.resolve<OAuthCredentialService>(OAuthCredentialService);
-      container.registerInstance('OAuthCredentialService', oauthCredentialService);
-      console.log('✅ OAuth credential service initialized');
-
       // Initialize ToolsProviderService with manual instantiation to avoid circular dependencies
-      // NOTE: ToolsProviderService depends on ThirdPartyMcpToolsProviderService which needs OAuthCredentialService
       console.log('🔧 Preparing ToolsProviderService instance...');
       const toolsProviderService = container.resolve<ToolsProviderService>(ToolsProviderService);
       container.registerInstance('ToolsProviderService', toolsProviderService);
@@ -8205,20 +8002,6 @@ async function initializeServices() {
       container.registerInstance(ProviderProcessManagerService, providerProcessManager);
       console.log('✅ Provider process manager service initialized and registered');
 
-      let stopActionToolsAutoUpdate = () => {};
-      try {
-        const localToolsProviderService =
-          container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
-        stopActionToolsAutoUpdate = startActionToolsBundleAutoUpdateJob({
-          storageManager,
-          localToolsProviderService,
-          toolsProviderService,
-        });
-        console.log('✅ Action-tools auto-update job initialized');
-      } catch (error) {
-        console.warn('⚠️ Failed to initialize action-tools auto-update job:', error);
-      }
-
       // Initialize auto-updater service (only in Electron context)
       if (isElectronContext) {
         autoUpdaterService = new AutoUpdaterService(storageManager);
@@ -8233,7 +8016,8 @@ async function initializeServices() {
           app.isReady() && app.hasSingleInstanceLock());
         pipelineRuntime.configureDevicePipelineInstalledRuntimeUpdater(autoUpdaterService.createPipelineControllerUpdateAdapter());
         autoUpdaterService.setPipelineControllerActivationGuard(() => pipelineRuntime.prepareDevicePipelineInstalledPromotion());
-        autoUpdaterService.enableAutoUpdater();
+        // Computer Use updates are coordinated by the private npm CLI updater.
+        if (!isComputerUse()) autoUpdaterService.enableAutoUpdater();
         console.log('✅ Auto-updater service initialized');
       }
 
@@ -8249,16 +8033,6 @@ async function initializeServices() {
           console.warn('⚠️ [Background] Tool cache refresh failed:', err);
         }
       }, 5000); // Delay 5 seconds to let window show first
-
-      const agentLearningService = container.resolve<
-        import('../api/src/services/agent/agent-learning-service').AgentLearningService
-      >(require('../api/src/services/agent/agent-learning-service').AgentLearningService);
-      container.registerInstance('AgentLearningService', agentLearningService);
-      agentLearningService.start();
-      if (agentManagementService?.setAgentLearningService) {
-        agentManagementService.setAgentLearningService(agentLearningService);
-      }
-      console.log('✅ AgentLearningService initialized');
 
       // StorageInterface already registered above with StorageManager
 
@@ -8440,7 +8214,7 @@ async function initializeServices() {
       // IMPORTANT: Keep in sync with index.html meta CSP - browsers enforce the intersection of both
       expressApp.use((req: any, res: any, next: any) => {
         const csp =
-          "default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: file: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: file: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+          "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: file: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: file: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
 
         // DEBUG: Log CSP for HTML requests to help diagnose VRM loading issues
@@ -8540,18 +8314,6 @@ async function initializeServices() {
         }
       );
       console.log('✅ User router created');
-
-      // Create tool providers router (ToolsProviderService already created earlier)
-      console.log('🔧 Creating tool providers router...');
-      const toolProvidersRouter = createToolProvidersRouter(
-        {
-          toolsProviderService,
-        },
-        {
-          prefix: 'tool-providers',
-        }
-      );
-      console.log('✅ Tool providers router created');
 
       // Create OAuth router
       console.log('🔧 Creating OAuth router...');
@@ -8798,10 +8560,7 @@ async function initializeServices() {
       console.log('✅ Session live stream router created');
 
       console.log('🔧 Creating bug report router...');
-      const bugReportRouter = createBugReportRouter({
-        bugReportService: container.resolve(BugReportService),
-        storageManager,
-      });
+
       console.log('✅ Bug report router created');
 
       // Create and mount the tasks router
@@ -8846,7 +8605,6 @@ async function initializeServices() {
         if (customerHostSession) await customerHostSession.dispose();
         workspaceStartStreamHeartbeatService.stop();
         console.log('🛑 [App] Shutting down services...');
-        stopActionToolsAutoUpdate();
         taskScheduler.stop();
         try {
           resolveEvaluationPublisher()?.stop();
@@ -8863,13 +8621,6 @@ async function initializeServices() {
             '⚠️ [App] Failed to shutdown remote access service:',
             error instanceof Error ? error.message : error
           );
-        }
-
-        try {
-          const homeAssistantService = container.resolve(HomeAssistantService);
-          await homeAssistantService.stop();
-        } catch (error) {
-          console.warn('⚠️ [App] Failed to stop Home Assistant:', error);
         }
 
         stopSdkXpcBroker();
@@ -9106,54 +8857,6 @@ async function initializeServices() {
         }
       });
 
-      // Add Claude Desktop configuration endpoint
-      expressApp.post('/configure-claude-desktop', async (req: any, res: any) => {
-        try {
-          // Use the shared AgentManagementService from MCP router
-          const claudeDesktopManager = new ClaudeDesktopManager(agentManagementService);
-
-          const configPath = await claudeDesktopManager.writeClaudeDesktopConfig();
-
-          res.json({
-            success: true,
-            configPath,
-            message: 'Claude Desktop configuration updated successfully',
-            mcpServers: await claudeDesktopManager.getMCPServerStatus(),
-          });
-        } catch (error: any) {
-          console.error('Failed to configure Claude Desktop:', error);
-          res.status(500).json({
-            success: false,
-            message: 'Failed to configure Claude Desktop',
-            error: error.message,
-          });
-        }
-      });
-
-      // Add ChatGPT Desktop configuration endpoint
-      expressApp.post('/configure-chatgpt-desktop', async (req: any, res: any) => {
-        try {
-          // Use the shared AgentManagementService from MCP router
-          const chatgptDesktopManager = new ChatGPTDesktopManager(agentManagementService);
-
-          const configPath = await chatgptDesktopManager.writeChatGPTDesktopConfig();
-
-          res.json({
-            success: true,
-            configPath,
-            message: 'ChatGPT Desktop configuration updated successfully',
-            mcpServers: await chatgptDesktopManager.getMCPServerStatus(),
-          });
-        } catch (error: any) {
-          console.error('Failed to configure ChatGPT Desktop:', error);
-          res.status(500).json({
-            success: false,
-            message: 'Failed to configure ChatGPT Desktop',
-            error: error.message,
-          });
-        }
-      });
-
       // Mount routers
       // IMPORTANT: Mount parameterized routes BEFORE static routes for proper matching
 
@@ -9225,6 +8928,7 @@ async function initializeServices() {
       validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
       validateAndMountRouter('/workspaces', workspaceRouter, 'Workspaces');
       validateAndMountRouter('/system', systemRouter, 'System');
+      validateAndMountRouter('/models', createLocalModelConnectionsRouter(storageManager), 'Local Model Settings');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
       // Note: live-stream-interactions is now mounted inside chats router at /chats/live-streams
 
@@ -9238,7 +8942,6 @@ async function initializeServices() {
       validateAndMountRouter('/api/chats', chatsRouter, 'Chats (API compatibility)');
       validateAndMountRouter('/skills', createSkillsRouter(), 'Skills');
       validateAndMountRouter('/api/skills', createSkillsRouter(), 'Skills (API compatibility)');
-      validateAndMountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
       // The hidden capture renderer uses the bundled frontend too. Its public
       // CSS/JS must not enter the private session-asset authorization middleware.
       const customerDevelopmentRenderer=mountCustomerDevelopmentRenderer(expressApp);
@@ -9251,7 +8954,6 @@ async function initializeServices() {
         'Session Live Streams'
       );
       // Session layouts router removed (deprecated)
-      validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
       // VM routers removed - VMs too slow and can't screenshare
       // Domain router removed - functionality consolidated into RemoteAccessService
       // OAuth Server router removed - OAuth discovery handled by MCP router
@@ -9430,7 +9132,7 @@ async function initializeServices() {
         ownsFrame: isOwnedLocalProductFrame,
         routingEpoch: () => localChatSettings.getLocalChatReadEpoch(),
         admitRead: () => localChatSettings.admitLocalExecution(),
-        deviceId: () => remoteAccessService.getRegisteredDeviceId(),
+        deviceId: async () => getLocalSessionDeviceId(),
         subscribeRouting: listener => localChatSettings.subscribeLocalChatRouting(listener),
         read: path => BaseRouter.handleApiRequest({ method: 'GET', path }, { isIpc: true }),
       });
@@ -9449,6 +9151,9 @@ async function initializeServices() {
       } catch (error) {
         console.warn('⚠️ [LocalSDK] Failed to start local SDK IPC server:', error);
       }
+
+      // Source model admission needs the private IPC credential written above.
+      await mountSourceDevelopmentModelCatalog();
 
       // Add installation info endpoint directly
       expressApp.get('/installation-info', (req: any, res: any) => {
@@ -9589,7 +9294,7 @@ async function initializeServices() {
           return next();
         }
         // Skip .html file requests - let express.static serve them directly
-        // This ensures session-overlay.html and other windows are served correctly
+        // Serve the product renderer and native screen overlay.
         if (req.path.endsWith('.html')) {
           return next();
         }
@@ -9652,24 +9357,6 @@ async function initializeServices() {
             console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:agentId`);
             console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
             console.log(`⚠️  This server is for LOCAL UI only - not exposed to internet`);
-
-            // Prewarm cloud speech on server start
-            try {
-              const {
-                prewarmCartesiaSpeech,
-              } = require('../api/src/services/voice/cartesia-speech-service');
-              console.log('🔊 [Main] Starting Cartesia speech warmup...');
-              {
-                const start = Date.now();
-                appendStartupProfile('cartesia_speech_warmup_start');
-                prewarmCartesiaSpeech();
-                appendStartupProfile('cartesia_speech_warmup_end', {
-                  durationMs: Date.now() - start,
-                });
-              }
-            } catch (speechErr) {
-              console.warn('⚠️ [Main] Cartesia speech warmup failed:', speechErr);
-            }
 
             // Set up WebSocket server for voice streaming
             try {
@@ -10207,7 +9894,7 @@ async function initializeServices() {
 
             // Renderer receives SSE bytes, never the local SDK credential. Requests
             // still pass the real HTTP authorization middleware and route guards.
-            const terminalIpcStreams = new Map<string, { senderId: number; controller: AbortController; credit: boolean; resume?: () => void }>();
+            const runtimeIpcStreams = new Map<string, { senderId: number; controller: AbortController; credit: boolean; resume?: () => void }>();
             const assertTerminalStreamRenderer = (event: any): void => {
               if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
                   event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Terminal stream requires the owned main renderer');
@@ -10217,32 +9904,34 @@ async function initializeServices() {
               const origins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`, ...(isDev && ['localhost', '127.0.0.1'].includes(dev.hostname) ? [dev.origin] : [])]);
               if (!origins.has(current.origin) || current.username || current.password || current.searchParams.has('aglitRemoteDesktopHost')) throw new Error('Untrusted terminal stream renderer origin');
             };
-            ipcMain.removeHandler('terminal-stream:start');
-            ipcMain.handle('terminal-stream:start', async (event: any, args: unknown) => {
+            ipcMain.removeHandler('runtime-stream:start');
+            ipcMain.handle('runtime-stream:start', async (event: any, args: unknown) => {
               assertTerminalStreamRenderer(event);
               if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid terminal stream request');
               const input = args as Record<string, unknown>;
               if (Object.keys(input).some(key => !['streamId', 'terminalId', 'agentId', 'sessionId', 'deviceId', 'routeKind'].includes(key))) throw new Error('Unknown terminal stream input');
               if (typeof input.streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.streamId)) throw new Error('Invalid stream receipt');
               const routeKind = input.routeKind ?? 'terminal';
-              if (!['terminal', 'setup', 'system_setup'].includes(routeKind as string)) throw new Error('Invalid terminal stream route kind');
+              if (!['terminal', 'setup', 'system_setup', 'task_changes'].includes(routeKind as string)) throw new Error('Invalid terminal stream route kind');
+              if (routeKind === 'task_changes' && ['terminalId', 'agentId', 'sessionId', 'deviceId'].some(key => input[key] !== undefined)) throw new Error('Task changes require the original local runtime scope');
               for (const key of ['terminalId', 'agentId', 'sessionId']) {
+                if (routeKind === 'task_changes') continue;
                 if (routeKind !== 'terminal' && key !== 'terminalId' && input[key] === undefined) continue;
                 if (typeof input[key] !== 'string' || !(input[key] as string).trim() || (input[key] as string).length > 256 || /[\x00-\x1f]/.test(input[key] as string)) throw new Error('Invalid terminal stream scope');
               }
               if (input.deviceId !== undefined && (typeof input.deviceId !== 'string' || !/^[a-f0-9]{16}$/i.test(input.deviceId))) throw new Error('Invalid terminal device selector');
-              if (terminalIpcStreams.has(input.streamId) || terminalIpcStreams.size >= 16) throw new Error('Terminal stream capacity exceeded');
+              if (runtimeIpcStreams.has(input.streamId) || runtimeIpcStreams.size >= 16) throw new Error('Terminal stream capacity exceeded');
               const streamId = input.streamId;
               const controller = new AbortController();
               const sender = event.sender;
               const frame = event.senderFrame;
               const receipt = { senderId: sender.id, controller, credit: false } as { senderId: number; controller: AbortController; credit: boolean; resume?: () => void };
-              terminalIpcStreams.set(streamId, receipt);
+              runtimeIpcStreams.set(streamId, receipt);
               const cancel = () => controller.abort();
               sender.once('destroyed', cancel);
               sender.once('did-start-navigation', cancel);
               const cleanup = () => {
-                controller.abort(); terminalIpcStreams.delete(streamId);
+                controller.abort(); runtimeIpcStreams.delete(streamId);
                 sender.removeListener('destroyed', cancel); sender.removeListener('did-start-navigation', cancel);
               };
               const waitForPull = async (): Promise<void> => {
@@ -10256,13 +9945,14 @@ async function initializeServices() {
               };
               const deliver = (payload: unknown): void => {
                 if (sender.isDestroyed() || frame.detached || sender.mainFrame !== frame) { cancel(); return; }
-                frame.send(`terminal-stream:data:${streamId}`, payload);
+                frame.send(`runtime-stream:data:${streamId}`, payload);
               };
               const port = Number(process.env.SERVER_PORT || 49117);
               if (!Number.isInteger(port) || port < 1 || port > 65535) { cleanup(); throw new Error('Invalid local runtime port'); }
-              const routePath = routeKind === 'terminal' ? `/terminal/sessions/${encodeURIComponent(input.terminalId as string)}/stream`
+              const routePath = routeKind === 'task_changes' ? '/chats/active' : routeKind === 'terminal' ? `/terminal/sessions/${encodeURIComponent(input.terminalId as string)}/stream`
                 : `${routeKind === 'system_setup' ? '/system' : ''}/setup/terminal/${encodeURIComponent(input.terminalId as string)}/stream`;
               const url = new URL(routePath, `http://127.0.0.1:${port}`);
+              if (routeKind === 'task_changes') url.searchParams.set('tasksOnly', 'true');
               if (input.agentId) url.searchParams.set('agentId', input.agentId as string);
               if (input.sessionId) url.searchParams.set('sessionId', input.sessionId as string);
               if (input.deviceId) url.searchParams.set('deviceId', input.deviceId as string);
@@ -10294,11 +9984,11 @@ async function initializeServices() {
                 return { status: response.status };
               } catch (error) { clearTimeout(connectTimeout); cleanup(); throw error; }
             });
-            ipcMain.removeHandler('terminal-stream:pull');
-            ipcMain.handle('terminal-stream:pull', (event: any, streamId: unknown) => {
+            ipcMain.removeHandler('runtime-stream:pull');
+            ipcMain.handle('runtime-stream:pull', (event: any, streamId: unknown) => {
               assertTerminalStreamRenderer(event);
               if (typeof streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(streamId)) throw new Error('Invalid stream receipt');
-              const receipt = terminalIpcStreams.get(streamId);
+              const receipt = runtimeIpcStreams.get(streamId);
               // A final pull can race the end event after owned cleanup. This is
               // a read-only no-op and does not create or authorize a stream.
               if (!receipt) return { active: false };
@@ -10306,11 +9996,11 @@ async function initializeServices() {
               if (receipt.resume) receipt.resume(); else receipt.credit = true;
               return { active: true };
             });
-            ipcMain.removeHandler('terminal-stream:cancel');
-            ipcMain.handle('terminal-stream:cancel', (event: any, streamId: unknown) => {
+            ipcMain.removeHandler('runtime-stream:cancel');
+            ipcMain.handle('runtime-stream:cancel', (event: any, streamId: unknown) => {
               assertTerminalStreamRenderer(event);
               if (typeof streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(streamId)) throw new Error('Invalid stream receipt');
-              const stream = terminalIpcStreams.get(streamId);
+              const stream = runtimeIpcStreams.get(streamId);
               if (stream && stream.senderId !== event.sender.id) throw new Error('Terminal stream receipt is not owned by this renderer');
               stream?.controller.abort();
             });
@@ -10829,8 +10519,6 @@ async function initializeServices() {
             // Register shared app-level handlers (version, focus, quit)
             registerAppLevelIpcHandlers();
 
-            // Initialize BrowserView handlers
-            setupBrowserViewHandlers();
 
             // Note: Avatar Overlay mode handlers are initialized earlier in createWindow()
             // to ensure they're available before the renderer tries to use them
@@ -10962,7 +10650,7 @@ function getWindowsIconPath(): string | undefined {
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, isCustomerVmOnlyHost() ? 'customer-setup-preload.js' : 'preload.js');
-  const windowTitle = isComputerUse() ? 'Aglit Computer Use' : isDev ? 'Aglit Mini Computer (Dev)' : 'Aglit Mini Computer';
+  const windowTitle = isComputerUse() ? `Aglit Computer Use${isDev ? ' (Dev)' : ''}` : isDev ? 'Aglit Mini Computer (Dev)' : 'Aglit Mini Computer';
   const disableBackgroundThrottling =
     parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
     shouldKeepManagedRendererHotWhenHidden();
@@ -11253,24 +10941,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       console.log('🎯 [GlobalShortcut] Opening root agent chat via', shortcutKey);
       try {
         // Open the root agent in text mode
-        const result = await enableSessionOverlay(
-          mainWindow,
-          'root-agent', // agentId
-          null, // sessionId (new session)
-          'text', // mode
-          undefined, // agentName
-          undefined, // introductionPhrases
-          undefined, // examplePhrases
-          false, // skipIntroPhrase
-          undefined, // hideLiveStreams
-          undefined, // summonMessage
-          false // wakeWordDetected
-        );
-        // Note: We intentionally do NOT show/focus the main window here.
-        // The overlay window gets focus in enableSessionOverlay().
-        // This allows the user to quickly open the overlay without bringing
-        // the main app into focus.
-      } catch (error) {
+        await handleDeepLink(`${APP_SCHEME}://chats`);
+} catch (error) {
         console.error('❌ [GlobalShortcut] Failed to open root agent chat:', error);
       }
     });
@@ -11283,7 +10955,6 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   // Initialize Avatar Overlay mode handlers before the renderer loads (so invoke calls don't race)
   if (!isCustomerVmOnlyHost()) {
-    setupSessionOverlayHandlers(mainWindow);
     setupScreenOverlayHandlers();
   }
   if (powerMonitor && !systemSuspendListenerRegistered) {
@@ -11292,52 +10963,18 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('system:suspend');
       }
-      broadcastOverlayFocusState(false);
     });
     powerMonitor.on('lock-screen', () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('system:suspend');
       }
-      broadcastOverlayFocusState(false);
     });
     powerMonitor.on('resume', () => {
-      try {
-        const activeSessionIds = getActiveProviderInvocations()
-          .map(inv => inv.sessionId)
-          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
-        void pruneInactiveSessionOverlays(mainWindow, activeSessionIds).catch(error => {
-          console.warn('⚠️ [Main] Failed to prune inactive overlays on resume:', error);
-        });
-        const sweepResult = sweepOrphanOverlayWindows();
-        if (sweepResult.closedOrphans > 0 || sweepResult.removedStateEntries > 0) {
-          console.log(
-            `[Main] Overlay sweep on resume: closedOrphans=${sweepResult.closedOrphans}, removedStateEntries=${sweepResult.removedStateEntries}`
-          );
-        }
-      } catch (error) {
-        console.warn('⚠️ [Main] Overlay sweep on resume failed:', error);
-      }
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('system:resume');
       }
     });
     powerMonitor.on('unlock-screen', () => {
-      try {
-        const activeSessionIds = getActiveProviderInvocations()
-          .map(inv => inv.sessionId)
-          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
-        void pruneInactiveSessionOverlays(mainWindow, activeSessionIds).catch(error => {
-          console.warn('⚠️ [Main] Failed to prune inactive overlays on unlock:', error);
-        });
-        const sweepResult = sweepOrphanOverlayWindows();
-        if (sweepResult.closedOrphans > 0 || sweepResult.removedStateEntries > 0) {
-          console.log(
-            `[Main] Overlay sweep on unlock: closedOrphans=${sweepResult.closedOrphans}, removedStateEntries=${sweepResult.removedStateEntries}`
-          );
-        }
-      } catch (error) {
-        console.warn('⚠️ [Main] Overlay sweep on unlock failed:', error);
-      }
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('system:resume');
       }
@@ -11632,7 +11269,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   mainWindow.on('close', (event: any) => {
     observeSourceQuitLifecycle('main-window-close', event);
     if (
-      (process.platform === 'darwin' || (process.platform === 'win32' && statusTray !== null)) &&
+      (isComputerUse() || process.platform === 'darwin' || (process.platform === 'win32' && statusTray !== null)) &&
       !app.isQuitting
     ) {
       logMacDockState('mainWindow:close:before-hide');
@@ -11645,9 +11282,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     if (process.platform !== 'darwin' && !app.isQuitting) {
       event.preventDefault();
       (app as any).isQuitting = true;
-      Promise.resolve(disableSessionOverlay(mainWindow)).finally(() => {
-        app.quit();
-      });
+      app.quit();
       return;
     }
   });
@@ -12138,8 +11773,10 @@ if (shouldRunRuntimeSupervisor) {
         logStartupMilestone('initializeServices_end', { durationMs: Date.now() - start });
       }
       servicesInitialized = true;
+      initializeMiniComputerCli();
+      initializeRemoteSecurityWindow(container.resolve(RemoteSessionService));
       initializeComputerUse({
-        permissions: getMacOSSetupPermissionStatus,
+        permissions: getComputerUsePermissionStatus,
         windowVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
         setWindowMode: mode => setComputerUseWindowMode(mode, {
           getWindow: () => mainWindow,
@@ -12352,24 +11989,6 @@ if (shouldRunRuntimeSupervisor) {
     try {
       await initializeServices();
       servicesInitialized = true; // Mark as initialized
-      if (process.env.AGLIT_DISABLE_STALE_CODEX_RECOVERY !== '1') {
-        void recoverStaleCodexProviderInvocations()
-          .then(result => {
-            console.log('[Startup] Codex native recovery result:', result);
-          })
-          .catch(error => {
-            console.warn('⚠️ [Startup] Codex native recovery failed:', error);
-          });
-        setTimeout(() => {
-          void recoverStaleCodexProviderInvocations()
-            .then(result => {
-              console.log('[Startup] Delayed Codex native recovery result:', result);
-            })
-            .catch(error => {
-              console.warn('⚠️ [Startup] Delayed Codex native recovery failed:', error);
-            });
-        }, 10_000).unref?.();
-      }
       console.log('✅ MCP Server started successfully in Node.js mode');
       // Keep process running for Claude Desktop stdio communication
     } catch (error) {
@@ -12939,7 +12558,7 @@ if (shouldStartElectronApp) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    if (process.platform !== 'darwin' && !isComputerUse()) app.quit();
   });
 
   app.on('activate', () => {
@@ -13435,14 +13054,14 @@ function setupExternalUrlHandlers() {
         event.senderFrame !== mainWindow.webContents.mainFrame || !isCustomerAuthenticationUrl(url)))
       return { success: false, error: 'Authentication navigation unavailable' };
     try {
-      if (!isCustomerVmOnlyHost()) console.log('📖 Main process: openExternal called with URL:', url);
+      if (!isCustomerVmOnlyHost()) console.log('📖 Main process: Opening external URL');
       const { shell } = require('electron');
       await shell.openExternal(url);
       console.log('📖 Main process: Successfully opened URL in external browser');
       return { success: true, message: 'URL opened in external browser' };
     } catch (error) {
       if (isCustomerVmOnlyHost()) return { success: false, error: 'Authentication navigation unavailable' };
-      console.error('📖 Main process: Failed to open external URL:', error);
+      console.error('📖 Main process: Failed to open external URL');
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -13547,340 +13166,4 @@ function setupAutoUpdaterHandlers() {
   });
 
   console.log('✅ AutoUpdater IPC handlers setup complete');
-}
-
-/**
- * Setup BrowserView IPC handlers for browser automation
- */
-function setupBrowserViewHandlers() {
-  console.log('🌐 Setting up BrowserView IPC handlers...');
-
-  // Create a new browser view
-  ipcMain.handle(
-    'browser-view:create',
-    async (
-      event: any,
-      options: {
-        url: string;
-        bounds: { x: number; y: number; width: number; height: number };
-        userProfilePath?: string;
-      }
-    ) => {
-      try {
-        const viewId = `browser-view-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-        // Configure browser view with optional user profile support
-        const webPreferences: any = {
-          nodeIntegration: false,
-          contextIsolation: true,
-          webSecurity: true,
-          allowRunningInsecureContent: false,
-        };
-
-        // Add user profile support if specified
-        const userProfilePath = options.userProfilePath || process.env.BROWSER_PROFILE_PATH;
-        if (userProfilePath) {
-          // Use persistent session with user profile
-          const { session } = require('electron');
-          const userSession = session.fromPartition(`persist:user-profile`, {
-            cache: true,
-          });
-
-          // Configure the session to use user profile data
-          webPreferences.session = userSession;
-          console.log(`🔐 Using user profile path: ${userProfilePath}`);
-        }
-
-        const browserView = new BrowserView({
-          webPreferences,
-        });
-
-        // Configure external link handling for browser view
-        browserView.webContents.setWindowOpenHandler(({ url }: { url: string }) => {
-          console.log('🔗 Browser view intercepting window.open for URL:', url);
-          // Open in native browser
-          const { shell } = require('electron');
-          shell.openExternal(url);
-          // Prevent creating new Electron windows
-          return { action: 'deny' };
-        });
-
-        // Handle new window navigation for browser view
-        browserView.webContents.on('new-window', (event: any, navigationUrl: string) => {
-          console.log('🔗 Browser view intercepting new-window for URL:', navigationUrl);
-          event.preventDefault();
-          const { shell } = require('electron');
-          shell.openExternal(navigationUrl);
-        });
-
-        // Handle external navigation for browser view
-        browserView.webContents.on('will-navigate', (event: any, navigationUrl: string) => {
-          const parsedUrl = new URL(navigationUrl);
-          const currentUrl = browserView.webContents.getURL();
-
-          // Check if this is an external link (different domain)
-          try {
-            const currentParsedUrl = new URL(currentUrl);
-            if (parsedUrl.origin !== currentParsedUrl.origin) {
-              console.log(
-                '🔗 Browser view redirecting external navigation to native browser:',
-                navigationUrl
-              );
-              event.preventDefault();
-              const { shell } = require('electron');
-              shell.openExternal(navigationUrl);
-            }
-          } catch (error) {
-            // If current URL is not valid (e.g., about:blank), allow navigation
-            console.log(
-              '🔗 Browser view allowing navigation from invalid current URL:',
-              navigationUrl
-            );
-          }
-        });
-
-        // Set the bounds to cover most of the main window
-        const windowBounds = mainWindow ? mainWindow.getBounds() : { width: 1200, height: 800 };
-        const viewBounds = {
-          x: 50,
-          y: 100, // Leave space for title bar
-          width: Math.max(800, windowBounds.width - 100),
-          height: Math.max(600, windowBounds.height - 150),
-        };
-        browserView.setBounds(viewBounds);
-
-        // Store the browser view
-        browserViews.set(viewId, browserView);
-
-        // Add the browser view to the main window and make it visible
-        if (mainWindow) {
-          mainWindow.addBrowserView(browserView);
-
-          // Bring the main window to front
-          if (!mainWindow.isVisible()) {
-            mainWindow.show();
-          }
-          mainWindow.focus();
-
-          console.log(`🌐 Browser view added to main window with bounds:`, viewBounds);
-        }
-
-        // Load the URL after adding to window
-        await browserView.webContents.loadURL(options.url);
-        console.log(`🌐 Loaded URL: ${options.url}`);
-
-        console.log(`🌐 Browser view created with ID: ${viewId}`);
-        return viewId;
-      } catch (error) {
-        console.error('❌ Failed to create browser view:', error);
-        throw error;
-      }
-    }
-  );
-
-  // Destroy a browser view
-  ipcMain.handle('browser-view:destroy', async (event: any, viewId: string) => {
-    try {
-      const browserView = browserViews.get(viewId);
-      if (browserView) {
-        // Remove from window first
-        if (mainWindow) {
-          try {
-            mainWindow.removeBrowserView(browserView);
-          } catch (error) {
-            console.error(`⚠️ Error removing browser view ${viewId} from window:`, error);
-          }
-        }
-
-        // Destroy the webContents to free native resources
-        try {
-          if (!browserView.webContents.isDestroyed()) {
-            browserView.webContents.destroy();
-          }
-        } catch (error) {
-          console.error(`⚠️ Error destroying webContents for browser view ${viewId}:`, error);
-        }
-
-        // Remove from our tracking
-        browserViews.delete(viewId);
-        console.log(`🌐 Browser view destroyed: ${viewId}`);
-      }
-    } catch (error) {
-      console.error('❌ Failed to destroy browser view:', error);
-      throw error;
-    }
-  });
-
-  // Set browser view bounds
-  ipcMain.handle(
-    'browser-view:set-bounds',
-    async (
-      event: any,
-      viewId: string,
-      bounds: { x: number; y: number; width: number; height: number }
-    ) => {
-      try {
-        const browserView = browserViews.get(viewId);
-        if (browserView) {
-          browserView.setBounds(bounds);
-        }
-      } catch (error) {
-        console.error('❌ Failed to set browser view bounds:', error);
-        throw error;
-      }
-    }
-  );
-
-  // Load URL in browser view
-  ipcMain.handle('browser-view:load-url', async (event: any, viewId: string, url: string) => {
-    try {
-      const browserView = browserViews.get(viewId);
-      if (browserView) {
-        await browserView.webContents.loadURL(url);
-      }
-    } catch (error) {
-      console.error('❌ Failed to load URL in browser view:', error);
-      throw error;
-    }
-  });
-
-  // Start text selection mode
-  ipcMain.handle('browser-view:start-selection', async (event: any, viewId: string) => {
-    try {
-      const browserView = browserViews.get(viewId);
-      if (browserView) {
-        // Inject JavaScript to listen for text selection
-        const injectionScript = `
-          (function() {
-            // Remove any existing listeners
-            if (window.__selectionListener) {
-              document.removeEventListener('mouseup', window.__selectionListener);
-              document.removeEventListener('keyup', window.__selectionListener);
-            }
-
-            // Create new selection listener
-            window.__selectionListener = function() {
-              const selection = window.getSelection();
-              if (selection && selection.toString().trim()) {
-                const selectedText = selection.toString().trim();
-                console.log('TEXT_SELECTED:', selectedText);
-              }
-            };
-
-            // Add event listeners
-            document.addEventListener('mouseup', window.__selectionListener);
-            document.addEventListener('keyup', window.__selectionListener);
-            console.log('Text selection mode activated');
-          })();
-        `;
-
-        await browserView.webContents.executeJavaScript(injectionScript);
-
-        // Listen for console messages from the injected script
-        const messageHandler = (
-          event: any,
-          level: number,
-          message: string,
-          line: number,
-          sourceId: string
-        ) => {
-          if (message.startsWith('TEXT_SELECTED:')) {
-            const selectedText = message.substring('TEXT_SELECTED:'.length).trim();
-            // Forward the selected text to the renderer process
-            if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
-              try {
-                mainWindow.webContents.send('browser-view:text-selected', {
-                  viewId,
-                  text: selectedText,
-                });
-              } catch (sendError) {
-                console.warn(
-                  '⚠️ [BrowserView] Failed to send text selection to renderer:',
-                  sendError
-                );
-              }
-            }
-          }
-        };
-
-        // Clean up any existing listeners and add new one
-        browserView.webContents.removeAllListeners('console-message');
-        browserView.webContents.on('console-message', messageHandler);
-
-        return { success: true };
-      }
-      return { success: false, error: 'Browser view not found' };
-    } catch (error) {
-      console.error('❌ Failed to start selection mode:', error);
-      throw error;
-    }
-  });
-
-  // Stop text selection mode
-  ipcMain.handle('browser-view:stop-selection', async (event: any, viewId: string) => {
-    try {
-      const browserView = browserViews.get(viewId);
-      if (browserView) {
-        // Remove the selection listeners
-        const cleanupScript = `
-          (function() {
-            if (window.__selectionListener) {
-              document.removeEventListener('mouseup', window.__selectionListener);
-              document.removeEventListener('keyup', window.__selectionListener);
-              window.__selectionListener = null;
-              console.log('Text selection mode deactivated');
-            }
-          })();
-        `;
-
-        await browserView.webContents.executeJavaScript(cleanupScript);
-        browserView.webContents.removeAllListeners('console-message');
-
-        return { success: true };
-      }
-      return { success: false, error: 'Browser view not found' };
-    } catch (error) {
-      console.error('❌ Failed to stop selection mode:', error);
-      throw error;
-    }
-  });
-
-  // Destroy all browser views
-  ipcMain.handle('browser-view:destroy-all', async () => {
-    try {
-      console.log('🧹 Destroying all browser views...');
-      for (const [viewId, browserView] of browserViews.entries()) {
-        try {
-          // Remove from window first
-          if (mainWindow) {
-            try {
-              mainWindow.removeBrowserView(browserView);
-            } catch (error) {
-              console.error(`⚠️ Error removing browser view ${viewId} from window:`, error);
-            }
-          }
-
-          // Destroy the webContents to free native resources
-          try {
-            if (!browserView.webContents.isDestroyed()) {
-              browserView.webContents.destroy();
-            }
-          } catch (error) {
-            console.error(`⚠️ Error destroying webContents for browser view ${viewId}:`, error);
-          }
-
-          console.log(`🌐 Browser view destroyed: ${viewId}`);
-        } catch (error) {
-          console.error(`❌ Failed to destroy browser view ${viewId}:`, error);
-        }
-      }
-      browserViews.clear();
-      console.log('✅ All browser views destroyed');
-      return { success: true };
-    } catch (error) {
-      console.error('❌ Failed to destroy all browser views:', error);
-      throw error;
-    }
-  });
-
-  console.log('✅ BrowserView IPC handlers setup complete');
 }

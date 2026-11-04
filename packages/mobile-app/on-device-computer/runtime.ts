@@ -1,22 +1,28 @@
+import { resolveCustomerDefaultEmployeeName } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import {
   createRuntimeApiClient, RUNTIME_API_ROUTE_DEFS,
   type ConfigureOnDeviceComputerInput, type ExecuteOnDeviceComputerToolInput,
   type OnDeviceComputerState, type OnDeviceComputerDesktopState, type ControlOnDeviceComputerWindowInput, type OnDeviceComputerToolResult, type RuntimeApiTransport,
 } from '@aglit-ai/types/generated/runtime-api-types';
 import { MobileWorkspace, type WorkspaceSnapshot, type ComputerWorkspace } from './workspace';
-import { MiniComputerMcp } from './mcp';
+import { executeApprovedMobileTool } from './toolTrust';
+import { requestMobileToolApproval } from './toolApproval';
+import { isUserFilePath, userFiles } from './userFiles';
 import { MobileTerminal, tokenizeCommand } from './terminal';
 import { LinuxComputer, LinuxTerminal } from './linuxComputer';
 import { validateNativeInput } from './schemaValidation';
 import { bindNativeCodexAccount, MobileCodexAdapter, type AgentEvent, type MobileCodexSession } from './provider';
 import type { LoginChallenge } from './provider';
-import { withMobileComputerExecution, type MobileComputerExecution } from './backgroundExecution';
+import { withMobileComputerExecution, bindMobileBrowserExecution, canContinueMobileBrowserWork, type MobileComputerExecution } from './backgroundExecution';
 
 export type BrowserAction = Extract<ExecuteOnDeviceComputerToolInput, { action: `browser_${string}` }>;
 export type ComputerPersistence = {
   deviceId: string;
+  employeeId: string;
+  openBrowserProfile(accountKey: string): Promise<import('./browserState').BrowserPersistence>;
+  employeeName?: string;
   providerNamespace?: string;
   platform: OnDeviceComputerState['platform'];
   loadWorkspace(): Promise<unknown>;
@@ -30,14 +36,22 @@ export type ComputerPersistence = {
 export type ComputerEvent = AgentEvent | { role: 'system'; text: string };
 
 export class OnDeviceComputer {
+  private browserProfiles = new Map<string, Promise<import('./browserState').BrowserPersistence>>();
+  openBrowserProfile(accountKey: string) {
+    let profile = this.browserProfiles.get(accountKey);
+    if (!profile) {
+      profile = this.storage.openBrowserProfile(accountKey).catch(error => { this.browserProfiles.delete(accountKey); throw error; });
+      this.browserProfiles.set(accountKey, profile);
+    }
+    return profile;
+  }
   readonly client;
   terminal: MobileTerminal | LinuxTerminal;
   private linux: LinuxComputer | null = null;
   get browserHome() { return this.linux?.origin; }
   waitForLinux() { return this.linux?.previewReady() ?? Promise.resolve(); }
   get browserLinuxHandle() { return this.linux?.handle; }
-  cachedFile(path: string) { return this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
-  private readonly mcp: MiniComputerMcp;
+  cachedFile(path: string) { return isUserFilePath(path) ? userFiles.cached(this.state().device_id, path) : this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
   workspace: ComputerWorkspace;
   private configuration: ConfigureOnDeviceComputerInput | null;
   private providerConnected = false;
@@ -59,8 +73,7 @@ export class OnDeviceComputer {
     this.configuration = configuration; this.selectedProvider = configuration?.provider ?? 'codex';
     this.workspace = new MobileWorkspace(saved, snapshot => storage.saveWorkspace(snapshot), () => this.workspaceListeners.forEach(listener => listener()));
     this.terminal = new MobileTerminal(this.workspace as MobileWorkspace, async url => (await this.browserAction({ action: 'browser_navigate', url })).text);
-    this.mcp = new MiniComputerMcp((input, signal) => this.performTool(input, signal), `Mobile computer ${storage.deviceId}`);
-    this.adapter = new MobileCodexAdapter((input, signal, execution) => this.executeTool(input, signal, execution), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider }));
+    this.adapter = new MobileCodexAdapter((input, signal, execution, _id, riskScore) => this.executeTool(input, signal, execution, undefined, riskScore), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider }));
     // The closure is the native capability. No HTTP server, IDs, or web-page messages grant access.
     const transport: RuntimeApiTransport = async request => {
       const schema = RUNTIME_API_ROUTE_DEFS[request.operationId]?.requestBodySchema;
@@ -104,7 +117,7 @@ export class OnDeviceComputer {
 
   state(): OnDeviceComputerState {
     return { device_id: this.storage.deviceId, name: this.configuration?.name ?? 'This phone',
-      assistant_name: this.configuration?.assistant_name ?? 'Lucas', system_prompt: this.configuration?.system_prompt ?? '', model: this.configuration?.model ?? '',
+      assistant_name: this.configuration?.assistant_name ?? this.storage.employeeName ?? resolveCustomerDefaultEmployeeName('mobile'), system_prompt: this.configuration?.system_prompt ?? '', model: this.configuration?.model ?? '',
       configured: Boolean(this.configuration), provider: this.selectedProvider, provider_connected: this.providerConnected,
       execution_target: 'on-device-computer', platform: this.storage.platform };
   }
@@ -154,16 +167,68 @@ export class OnDeviceComputer {
     bindNativeCodexAccount(this.storage.providerNamespace, provider);
   }
   async providerStatus() { this.providerConnected = await this.adapter.connected(); return this.providerConnected; }
+  async updateCodexMemory(input: { name: string; text: string; expectedText: string }) {
+    if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current operation before editing memories');
+    this.providerBusy = true;
+    try { await this.adapter.updateMemory(input); }
+    finally { this.providerBusy = false; }
+  }
+  codexMemories() { return this.adapter.memories(); }
   providerModels() { return this.adapter.models(); }
+  providerAccounts() { return this.adapter.accounts(); }
+  async selectProviderAccount(id: string) {
+    if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
+    this.providerBusy = true;
+    try { await this.adapter.selectAccount(id); this.providerConnected = await this.adapter.connected(); }
+    finally { this.providerBusy = false; }
+  }
+  agentSettings() {
+    return { enableAutopilotByDefault: this.configuration?.enable_autopilot_by_default === true,
+      riskInstructions: this.configuration?.risk_instructions ?? '', skillNotes: this.configuration?.skill_notes ?? '' };
+  }
+  async updateApprovalSettings(settings: { enableAutopilotByDefault: boolean; riskInstructions: string }) {
+    await this.updateSavedSettings({ enable_autopilot_by_default: settings.enableAutopilotByDefault, risk_instructions: settings.riskInstructions });
+  }
+  async updateSkillNotes(text: string) { await this.updateSavedSettings({ skill_notes: text }); }
+  private async updateSavedSettings(updates: Partial<ConfigureOnDeviceComputerInput>) {
+    if (!this.configuration) throw new Error('Finish computer setup first');
+    if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing agent settings');
+    const next = { ...this.configuration, ...updates };
+    validateNativeInput(RUNTIME_API_ROUTE_DEFS.configureOnDeviceComputer.requestBodySchema!, next);
+    await this.storage.saveConfiguration(next); this.configuration = next;
+  }
+  private effectiveSystemPrompt() {
+    return [this.configuration?.system_prompt, this.configuration?.skill_notes,
+      this.configuration?.risk_instructions ? 'Approval guidance:\n' + this.configuration.risk_instructions : ''].filter(Boolean).join('\n\n');
+  }
+  async updateSystemPrompt(systemPrompt: string) {
+    if (!this.configuration) throw new Error('Finish computer setup first');
+    if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing the system prompt');
+    const next = { ...this.configuration, system_prompt: systemPrompt };
+    await this.storage.saveConfiguration(next); this.configuration = next;
+  }
+  async updateName(name: string) {
+    if (!this.configuration) throw new Error('Finish computer setup first');
+    if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing the agent name');
+    const next = { ...this.configuration, assistant_name: name };
+    await this.storage.saveConfiguration(next); this.configuration = next;
+  }
+  async updateModelSelection(provider: string, model: string) {
+    if (!this.configuration || provider !== this.configuredProvider) throw new Error('Connect the selected provider in computer setup first');
+    const models = await this.providerModels();
+    if (!models.some(candidate => candidate.id === model)) throw new Error('Choose an available account model');
+    await this.configure({ ...this.configuration, model });
+  }
+
   get supportsChatGPT() { return this.adapter.available; }
   clearConversation() { if (this.activeTurn) throw new Error('Stop the current turn first'); this.adapter.clear(); this.events = []; }
 
-  async connectChatGPT(model: string, signal: AbortSignal, onChallenge: (challenge: LoginChallenge | null) => void) {
+  async connectChatGPT(model: string, signal: AbortSignal, onChallenge: (challenge: LoginChallenge | null) => void, forceLogin = false) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
     if ((!model.trim() && this.selectedProvider === 'codex') || model.length > 128) throw new Error('Choose a model');
     this.providerBusy = true;
     try {
-      await this.adapter.authorize(model.trim(), signal, onChallenge);
+      await this.adapter.authorize(model.trim(), signal, onChallenge, forceLogin);
       if (signal.aborted) throw new Error('Connection cancelled');
       this.providerConnected = true; this.adapter.clear();
     } finally { this.providerBusy = false; }
@@ -175,42 +240,71 @@ export class OnDeviceComputer {
 
   private async configure(input: ConfigureOnDeviceComputerInput) {
     if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing configuration');
-    const normalized = { provider: input.provider ?? this.selectedProvider, name: input.name.trim(), assistant_name: input.assistant_name.trim(), model: input.model.trim(), ...(input.system_prompt !== undefined ? { system_prompt: input.system_prompt } : {}) };
+    validateNativeInput(RUNTIME_API_ROUTE_DEFS.configureOnDeviceComputer.requestBodySchema!, input);
+    const normalized = { ...this.configuration, ...input, provider: input.provider ?? this.selectedProvider, name: input.name.trim(), assistant_name: input.assistant_name.trim(), model: input.model.trim(), ...(input.system_prompt !== undefined ? { system_prompt: input.system_prompt } : {}) };
     if (!normalized.name || !normalized.assistant_name || !normalized.model) throw new Error('Complete the computer name, assistant name and model');
     if (normalized.provider !== this.selectedProvider || !this.providerConnected) throw new Error('Connect and verify the selected provider first');
     await this.storage.saveConfiguration(normalized); this.configuration = normalized; this.adapter.clear();
     return this.state();
   }
 
-  async executeTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal, execution?: MobileComputerExecution): Promise<OnDeviceComputerToolResult> {
+  async executeTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal, execution?: MobileComputerExecution, present?: (input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>, riskScore?: number): Promise<OnDeviceComputerToolResult> {
     validateNativeInput(RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!, input);
+    const execute = (toolSignal: AbortSignal) => executeApprovedMobileTool(
+      input, toolSignal,
+      (approved, approvalSignal) => requestMobileToolApproval(approved, approvalSignal, `Mobile computer ${this.storage.deviceId}`, present),
+      (approved, approvedSignal) => this.performTool(approved, approvedSignal, execution), riskScore, this.configuration?.enable_autopilot_by_default === true
+    );
     // Model tools reuse their turn's native lease. The codex exec command also
     // delegates lifetime protection to its provider turn rather than nesting it.
     if (input.action !== 'terminal_execute' || execution || /^codex(?:\s|$)/.test(input.command.trim())) {
-      const result = await this.mcp.call(input, signal);
+      const result = await execute(signal ?? new AbortController().signal);
       if (input.action === 'terminal_execute') execution?.progress();
       return result;
     }
     return withMobileComputerExecution('Terminal command', signal, async terminalExecution => {
-      const result = await this.mcp.call(input, terminalExecution.signal);
+      const result = await execute(terminalExecution.signal);
       terminalExecution.progress();
       return result;
     });
   }
 
-  private async performTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal): Promise<OnDeviceComputerToolResult> {
+  private async performTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal, execution?: MobileComputerExecution): Promise<OnDeviceComputerToolResult> {
     validateNativeInput(RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!, input);
     if (signal?.aborted) throw new Error('Stopped');
     switch (input.action) {
+      case 'files_pick':
+      case 'photos_pick': {
+        const entries = await userFiles.pick(this.state().device_id, input.action === 'photos_pick');
+        if (signal?.aborted) throw new Error('Stopped');
+        return { text: entries.map(entry => entry.path).join('\n'), entries };
+      }
+      case 'photos_save': {
+        const receipt = await userFiles.savePhoto(this.state().device_id, input.path);
+        return { text: 'Saved to Photos', path: input.path, asset_identifier: receipt.assetIdentifier };
+      }
+      case 'system_open_link': await userFiles.openLink(input.url); return { text: `Opened ${input.url}` };
       case 'files_list': {
-        const entries = await this.workspace.list(input.path);
+        if (isUserFilePath(input.path) && input.path !== '/user-files') throw new Error('Selected documents are files. List /user-files to see selected items.');
+        const entries = isUserFilePath(input.path) ? await userFiles.list(this.state().device_id) : await this.workspace.list(input.path);
+        if (input.path === '/' && Platform.OS === 'ios') entries.push({ kind: 'directory', name: 'Selected files', path: '/user-files' });
         return { text: entries.map(entry => `${entry.kind === 'directory' ? 'directory' : 'file'} ${entry.path}`).join('\n'), entries };
       }
-      case 'files_read': return { text: await this.workspace.read(input.path), path: input.path };
-      case 'files_write': await this.workspace.write(input.path, input.content, input.expected_content); return { text: `Saved ${input.path}`, path: input.path };
-      case 'files_edit': await this.workspace.edit(input.path, input.old_text, input.new_text); return { text: `Edited ${input.path}`, path: input.path };
-      case 'files_mkdir': await this.workspace.mkdir(input.path); return { text: `Created ${input.path}` };
-      case 'files_delete': await this.workspace.remove(input.path); return { text: `Deleted ${input.path}` };
+      case 'files_read': return { text: isUserFilePath(input.path) ? await userFiles.read(this.state().device_id, input.path) : await this.workspace.read(input.path), path: input.path };
+      case 'files_write':
+        if (isUserFilePath(input.path)) await userFiles.write(this.state().device_id, input.path, input.content, input.expected_content);
+        else await this.workspace.write(input.path, input.content, input.expected_content);
+        return { text: `Saved ${input.path}`, path: input.path };
+      case 'files_edit':
+        if (isUserFilePath(input.path)) await userFiles.edit(this.state().device_id, input.path, input.old_text, input.new_text);
+        else await this.workspace.edit(input.path, input.old_text, input.new_text);
+        return { text: `Edited ${input.path}`, path: input.path };
+      case 'files_mkdir':
+        if (isUserFilePath(input.path)) throw new Error('Choose existing documents through Files. Folder creation is available in the workspace.');
+        await this.workspace.mkdir(input.path); return { text: `Created ${input.path}` };
+      case 'files_delete':
+        if (isUserFilePath(input.path)) throw new Error('Delete original documents or photos in the Files or Photos app.');
+        await this.workspace.remove(input.path); return { text: `Deleted ${input.path}` };
       case 'window_control': this.controlWindow({ app: input.app, operation: input.operation }); return { text: `${input.app}: ${input.operation}` };
       case 'terminal_execute': {
         if (this.activeTerminal) throw new Error('A terminal command is already running');
@@ -234,27 +328,28 @@ export class OnDeviceComputer {
         } catch (error) { this.appendTerminal(`${(error as Error).message}\n`); throw error; }
         finally { signal?.removeEventListener('abort', cancel); if (this.activeTerminal === controller) this.activeTerminal = null; this.publishDesktop(); }
       }
-      default: return this.browserAction(input, signal);
+      default: return this.browserAction(input, signal, execution);
     }
   }
 
-  private async browserAction(input: BrowserAction, signal?: AbortSignal) {
+  private async browserAction(input: BrowserAction, signal?: AbortSignal, execution?: MobileComputerExecution) {
     const foregroundRequired = () => new Error('Return to Aglit to continue browser work. Browser interaction and approvals require the app to be active.');
-    if (AppState.currentState !== 'active') throw foregroundRequired();
+    if (AppState.currentState !== 'active' && !execution?.canContinueInBackground?.()) throw foregroundRequired();
     if (signal?.aborted) throw signal.reason ?? new Error('Stopped');
     if (!this.browser) throw new Error('Open this computer in the app to use its browser');
     const controller = new AbortController();
+    bindMobileBrowserExecution(controller.signal, execution);
     let rejectStopped: (error: Error) => void = () => {};
     const stopped = new Promise<never>((_, reject) => { rejectStopped = reject; });
     const cancel = (error: Error) => { controller.abort(error); rejectStopped(error); };
     const forwardAbort = () => cancel(signal?.reason instanceof Error ? signal.reason : new Error('Stopped'));
     signal?.addEventListener('abort', forwardAbort, { once: true });
     const lifecycle = AppState.addEventListener('change', state => {
-      if (state !== 'active') cancel(foregroundRequired());
+      if (state !== 'active' && !canContinueMobileBrowserWork(controller.signal)) cancel(foregroundRequired());
     });
     try {
       if (signal?.aborted) forwardAbort();
-      if (AppState.currentState !== 'active') cancel(foregroundRequired());
+      if (AppState.currentState !== 'active' && !canContinueMobileBrowserWork(controller.signal)) cancel(foregroundRequired());
       // Native cancellation dismisses pending Vitre work. Race its promise so
       // a hidden approval cannot leave the model waiting for an absent user.
       return await Promise.race([this.browser(input, controller.signal), stopped]);
@@ -262,8 +357,8 @@ export class OnDeviceComputer {
   }
 
   createSessionRunner(session: MobileCodexSession) {
-    const adapter = new MobileCodexAdapter((input, signal, execution) => this.executeTool(input, signal, execution), () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider }));
-    return { run: async (message: string, signal: AbortSignal) => {
+    const adapter = new MobileCodexAdapter((input, signal, execution, id, riskScore) => this.executeTool(input, signal, execution, id && session.approveTool ? (approved, approvalSignal) => session.approveTool!(id, approved, approvalSignal) : undefined, riskScore), () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider }));
+    const invoke = async (signal: AbortSignal, action: (signal: AbortSignal) => Promise<string>) => {
       if (!this.configuration) throw new Error('Finish computer setup first');
       if (this.selectedProvider !== this.configuredProvider) throw new Error('Finish or cancel provider setup first');
       if (this.activeTurn || this.providerBusy) throw new Error('Another phone inference is already running');
@@ -271,9 +366,19 @@ export class OnDeviceComputer {
       const controller = new AbortController(); this.activeTurn = controller;
       const stop = () => controller.abort();
       signal.addEventListener('abort', stop, { once: true });
-      try { return await adapter.run(message, this.configuration.model, this.configuration.assistant_name, controller.signal, this.configuration.system_prompt); }
+      try { return await action(controller.signal); }
       finally { signal.removeEventListener('abort', stop); if (this.activeTurn === controller) this.activeTurn = null; }
-    } };
+    };
+    return {
+      run: (message: string, signal: AbortSignal, clientMessageId?: string) => {
+        session.clientMessageId = clientMessageId;
+        return invoke(signal, owned => adapter.run(message, this.configuration!.model, this.configuration!.assistant_name, owned, this.effectiveSystemPrompt()));
+      },
+      followUp: (message: string, clientMessageId: string) => adapter.followUp(message, clientMessageId),
+      prepareVoice: (signal: AbortSignal) => invoke(signal, owned => adapter.prepareVoiceThread(this.configuration!.model, this.configuration!.assistant_name, owned, this.effectiveSystemPrompt())),
+      observeVoiceTurn: (turnId: string, signal: AbortSignal) => invoke(signal, owned => adapter.observeVoiceTurn(turnId, owned)),
+      releaseVoice: () => adapter.releaseVoice(),
+    };
   }
 
   async run(message: string, signal?: AbortSignal): Promise<string> {
@@ -286,7 +391,7 @@ export class OnDeviceComputer {
     const cancel = () => controller.abort();
     signal?.addEventListener('abort', cancel, { once: true });
     if (signal?.aborted) cancel();
-    try { return await this.adapter.run(message, this.configuration.model, this.configuration.assistant_name, controller.signal, this.configuration.system_prompt); }
+    try { return await this.adapter.run(message, this.configuration.model, this.configuration.assistant_name, controller.signal, this.effectiveSystemPrompt()); }
     finally { signal?.removeEventListener('abort', cancel); this.activeTurn = null; }
   }
 }

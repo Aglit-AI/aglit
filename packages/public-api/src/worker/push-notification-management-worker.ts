@@ -11,16 +11,25 @@ import type {
 import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
+import type { EnrolledTeamEnv } from './enrolled-team';
 
 import {
   NOTIFICATION_AUDIT_FALLBACK_PREFIX,
   type NotificationEventEnv,
   notificationEventStub,
+  notificationEventStream,
 } from './notification-event-state';
 import {
   disabledNotificationPreference,
   resolveVerifiedNotificationSource,
 } from './notification-preference-policy';
+
+type PushNotificationManagementBindings = EnrolledTeamEnv & NotificationEventEnv & {
+  PUSH_DEVICES: KVNamespace;
+  APNS_KEY?: string;
+  APNS_KEY_ID?: string;
+  APNS_TEAM_ID?: string;
+};
 
 export type PushNotificationManagementWorkerDependencies = {
   requireAuth: MiddlewareHandler;
@@ -497,7 +506,7 @@ const listActivePushDevices = async (
 export const createPushNotificationManagementWorker = (
   deps: PushNotificationManagementWorkerDependencies
 ) => {
-  const app = new Hono();
+  const app = new Hono<{ Bindings: PushNotificationManagementBindings }>();
 
   app.post('/me/push/diagnostic', async c => {
     try {
@@ -816,9 +825,7 @@ export const createPushNotificationManagementWorker = (
     if (!stub) return c.json({ error: 'Notification stream unavailable' }, 503);
     const target = new URL('https://notification-events.internal/events');
     if (after) target.searchParams.set('after', after);
-    return stub.fetch(target.toString(), {
-      method: 'GET',
-    }) as unknown as Promise<Response>;
+    return notificationEventStream(stub, target, c.req.raw.signal);
   });
 
   app.get('/me/push/notifications/latest', deps.requireAuth, async c => {
@@ -1008,7 +1015,7 @@ export const createPushNotificationManagementWorker = (
           body.payload,
           ...(body.perDevicePayloads ?? []).map(entry => entry.payload),
         ]) {
-          if (payload) resolveVerifiedNotificationSource(verifiedDeviceId, payload.data?.agentId);
+          if (payload) await resolveVerifiedNotificationSource(c.env, verifiedDeviceId, payload.data?.agentId);
         }
       } catch {
         return c.json(
@@ -1265,8 +1272,8 @@ export const createPushNotificationManagementWorker = (
         }
         const preferences = await getPreferences(recipientUserId);
         const preferenceCategory = resolvePushPreferenceCategory(payloadForDevice);
-        const source = resolveVerifiedNotificationSource(
-          verifiedDeviceId,
+        const source = await resolveVerifiedNotificationSource(
+          c.env, verifiedDeviceId,
           payloadForDevice.data?.agentId
         );
         const disabled =

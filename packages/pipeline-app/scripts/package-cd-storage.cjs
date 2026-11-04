@@ -48,10 +48,11 @@ function terminalCapacityObserver() {
   };
 }
 
-function configuration(directory, stateDirectory) {
+function configuration(directory, stateDirectory, runnerConfig) {
   // Reuse an existing original-host binding when present; standalone physical
   // builders still enforce their native filesystem reserve without a controller.
-  const file = process.env.AGLIT_PIPELINE_RUNNER_CONFIG || path.join(os.homedir(), '.aglit-ai/pipeline/config.json');
+  if(runnerConfig!==undefined&&(typeof runnerConfig!=='string'||!path.isAbsolute(runnerConfig)))throw Error('Original absolute native capacity configuration required');
+  const file = runnerConfig || process.env.AGLIT_PIPELINE_RUNNER_CONFIG || path.join(os.homedir(), '.aglit-ai/pipeline/config.json');
   let original = {}, found = false;
   try {
     if (!path.isAbsolute(file)) throw Error('Absolute existing capacity configuration required');
@@ -179,8 +180,10 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
     if (child?.pid && closed && process.platform !== 'win32' && groupAlive()) error.nativeClosureUnconfirmed = true;
     // A reserve refusal before spawn owns no package process. The watcher
     // still closes in finally; an unconfirmed watcher overrides this outcome.
+    const sourceRefused = !child && !ready && error.code === 'PACKAGE_SOURCE_READ_REFUSED' && error.nativeClosureUnconfirmed !== true;
     const beforeSpawn = !child && !ready && error.capacityReason === 'low-space' && error.nativeClosureUnconfirmed !== true;
-    error.packageCommandClosed = (closed || beforeSpawn) && error.nativeClosureUnconfirmed !== true;
+    error.packageCommandClosed = (closed || beforeSpawn || sourceRefused) && error.nativeClosureUnconfirmed !== true;
+    if(sourceRefused)throw Object.assign(error,{packageCommandStarted:false,packageCommandPreSpawn:true});
     if (!child && !ready) throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false, packageCommandPreSpawn: beforeSpawn });
     throw error;
   } finally {

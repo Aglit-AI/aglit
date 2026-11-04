@@ -9,7 +9,7 @@ import { createPhoneController } from '../../../../scripts/mobile-employee/phone
 import { FileStorageManager } from './file-storage-manager';
 import { managedRuntimeCatalog } from './managed-runtime-data';
 import { PathManager } from '../../utils/path-manager';
-import { getLocalSessionDeviceId } from '../chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { customerPhoneScope } from '../devices/customer-phone-scope';
 import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { resolveAssignedDeviceConnection } from '../devices/registered-device-service';

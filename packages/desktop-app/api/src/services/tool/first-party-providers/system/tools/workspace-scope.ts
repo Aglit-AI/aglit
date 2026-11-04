@@ -2,13 +2,11 @@ import { promises as fs } from 'fs';
 import path from 'path';
 
 import type { AgentConfig, Task } from '@aglit-ai/types';
-import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 
 import type { FileStorageManager } from '../../../../core/file-storage-manager';
-import { managedRuntimeCatalog } from '../../../../core/managed-runtime-data';
-import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
-  getManagedWorkspaceDeviceAssignments,
+  getWorkspaceDeviceAssignments,
   listPackageReferences,
   type PackageReferenceRecord,
 } from '../../../../workspace/workspace-service';
@@ -69,21 +67,10 @@ export const resolveWorkspaceScope = async (
   void args;
   void context;
   const deviceId = getLocalSessionDeviceId();
-  const managedLaptop = normalizeRegisteredDeviceCatalog(managedRuntimeCatalog).devices.some(
-    device => device.descriptor.deviceId === deviceId && device.descriptor.kind === 'laptop'
-  );
-  if (managedLaptop) {
-    // Load after service initialization: the owner resolver also reads chat/task services.
-    const { resolveKeyBoundEmployeeScope } = await import('../../../../devices/employee-device-scope');
-    const scope = await resolveKeyBoundEmployeeScope(storageManager.getCapacityReadView(), deviceId);
-    if (!scope || scope.deviceId !== deviceId || getLocalSessionDeviceId() !== deviceId)
-      throw new Error('Assigned employee workspace is unavailable. Complete team setup before using tools.');
-    return { workspaceId: scope.workspaceId, defaultWorkspaceId: scope.workspaceId, workspaceIdSource: 'device' };
-  }
   const references = await listPackageReferences(storageManager);
   const matches: string[] = [];
   for (const reference of references.filter(reference => reference.enabled !== false)) {
-    const assignments = await getManagedWorkspaceDeviceAssignments(storageManager, reference.id);
+    const assignments = await getWorkspaceDeviceAssignments(storageManager, reference.id);
     if (assignments.some(assignment => assignment.primaryLaptopDeviceId === deviceId))
       matches.push(reference.id);
   }

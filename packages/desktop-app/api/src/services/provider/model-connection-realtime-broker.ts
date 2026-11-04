@@ -1,0 +1,186 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Duplex } from 'node:stream';
+import WebSocket, { WebSocketServer, type RawData } from 'ws';
+import type { NativeVoiceAccount } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
+
+const callIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
+const backend = 'https://chatgpt.com/backend-api/codex';
+const allowedQuery = (url: URL) => new Set(url.searchParams.keys()).size === [...url.searchParams].length &&
+  [...url.searchParams].every(([key, value]) =>
+    key === 'intent' && value === 'quicksilver' || key === 'architecture' && value === 'avas');
+const headers = (req: IncomingMessage) => Object.fromEntries(Object.entries(req.headers).filter(([key, value]) =>
+  typeof value === 'string' && ['originator', 'user-agent', 'openai-beta', 'openai-alpha', 'x-session-id', 'session_id',
+    'conversation_id', 'x-client-request-id', 'x-oai-attestation', 'x-oai-attestation-scope'].includes(key)
+).map(([key, value]) => [key, value as string]));
+
+/** Opaque native media/control transport. Codex owns transcripts, handoffs and tools. */
+export function createModelConnectionRealtimeBroker(deps: {
+  signal: AbortSignal;
+  authenticate(req: IncomingMessage): boolean;
+  account(req: IncomingMessage): Promise<NativeVoiceAccount>;
+}) {
+  type Call = { account: NativeVoiceAccount; timer: ReturnType<typeof setTimeout>;
+    native?: WebSocket; upstream?: WebSocket; checking?: boolean };
+  const calls = new Map<string, Call>();
+  const sockets = new WebSocketServer({ noServer: true, clientTracking: false,
+    maxPayload: 1024 * 1024, perMessageDeflate: false });
+  let closed = false;
+  let starting = 0;
+  let revocation: ReturnType<typeof setInterval> | undefined;
+  const closeCall = (id: string) => {
+    const call = calls.get(id); if (!call) return;
+    calls.delete(id); clearTimeout(call.timer);
+    call.native?.terminate(); call.upstream?.terminate();
+  };
+  const close = () => { if (closed) return; closed = true; if (revocation) clearInterval(revocation);
+    for (const id of calls.keys()) closeCall(id); sockets.close(); };
+  deps.signal.addEventListener('abort', close, { once: true });
+  const live = async (account: NativeVoiceAccount) => {
+    if (closed || deps.signal.aborted) throw Error('Native voice broker closed');
+    await account.assertCurrent();
+    if (closed || deps.signal.aborted) throw Error('Native voice broker closed');
+  };
+  revocation = setInterval(() => {
+    for (const [id, call] of calls) if (!call.checking) {
+      call.checking = true;
+      void live(call.account).catch(() => closeCall(id)).finally(() => { call.checking = false; });
+    }
+  }, 1000);
+  revocation.unref();
+  return {
+    async handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+      let url: URL;
+      try { url = new URL(req.url ?? '/', 'http://127.0.0.1'); }
+      catch { res.writeHead(400); res.end(); return true; }
+      if (url.pathname !== '/backend-api/codex/realtime/calls') return false;
+      const abort = new AbortController();
+      let reserved = false, response: Response | undefined;
+      const stop = () => abort.abort();
+      res.once('close', stop); deps.signal.addEventListener('abort', stop, { once: true });
+      const deadline = setTimeout(() => { stop(); req.destroy(); }, 20000);
+      try {
+        if (closed || !deps.authenticate(req)) { res.writeHead(401); res.end(); return true; }
+        if (req.method !== 'POST' || !allowedQuery(url) || calls.size + starting >= 8 ||
+            !/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw Error('Invalid native call');
+        starting++; reserved = true;
+        const chunks: Buffer[] = []; let length = 0;
+        for await (const chunk of req) { length += chunk.length;
+          if (length > 1024 * 1024 || abort.signal.aborted) throw Error('Invalid native call'); chunks.push(chunk); }
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (!body || Array.isArray(body) || Object.keys(body).sort().join(',') !== 'sdp,session' ||
+            typeof body.sdp !== 'string' || body.sdp.length > 65536 || !body.sdp.startsWith('v=0') ||
+            !/^m=audio /m.test(body.sdp) || !body.session || typeof body.session !== 'object' || Array.isArray(body.session))
+          throw Error('Invalid native call');
+        const account = await deps.account(req); await live(account);
+        const accountHeaders = await account.headers();
+        response = await fetch(backend + '/realtime/calls' + url.search, {
+          method: 'POST', redirect: 'error', signal: abort.signal,
+          headers: { ...headers(req), ...accountHeaders, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        await live(account);
+        if (!response.ok) {
+          const reader = response.body?.getReader();
+          let details = '';
+          try { if (reader) for (;;) { const value = await reader.read(); if (value.done) break;
+            details += Buffer.from(value.value).toString('utf8'); if (details.length > 8192) { details = ''; break; }
+          } } finally { await reader?.cancel().catch(() => {}); reader?.releaseLock(); }
+          let reason = '';
+          try {
+            const error = JSON.parse(details)?.error;
+            const codes = ['invalid_request_error', 'missing_required_parameter', 'unsupported_parameter',
+              'invalid_value', 'invalid_model', 'model_not_found', 'invalid_api_key', 'insufficient_quota'];
+            const fields = ['model', 'sdp', 'session', 'session.type', 'session.model', 'session.voice',
+              'session.audio', 'session.output_modalities', 'session.instructions'];
+            reason = [error?.type, error?.code].filter(value => codes.includes(value)).join(',');
+            if (fields.includes(error?.param)) reason += ':' + error.param;
+            const message = error?.message;
+            if (typeof message === 'string') {
+              const parameters = [...message.matchAll(/['"]((?:session|audio|model|sdp|voice)(?:\.[a-z_]+)*)['"]/g)]
+                .map(value => value[1]).slice(0, 8);
+              const issue = ['unknown', 'unsupported', 'missing', 'required', 'invalid']
+                .filter(value => message.toLowerCase().includes(value));
+              if (parameters.length) reason += '; ' + issue.join(',') + ':' + parameters.join(',');
+            }
+          } catch { /* Raw upstream payloads never cross the native boundary. */ }
+          res.writeHead(response.status, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Selected native voice account rejected the connection (HTTP ' +
+            response.status + (reason ? '; ' + reason : '') + ')' })); return true;
+        }
+        const location = response.headers.get('location');
+        const id = location ? new URL(location, backend).pathname.split('/').filter(Boolean).pop() : undefined;
+        if (!id || !callIdPattern.test(id) || calls.has(id)) { await response.body?.cancel(); throw Error('Invalid native call'); }
+        const reader = response.body?.getReader(); if (!reader) throw Error('Missing voice answer');
+        const answer: Uint8Array[] = []; let size = 0;
+        try { for (;;) { const value = await reader.read(); if (value.done) break;
+          size += value.value.length; if (size > 65536) throw Error('Invalid native answer'); answer.push(value.value); }
+        } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+        await live(account);
+        const sdp = Buffer.concat(answer).toString('utf8'); if (!sdp.startsWith('v=0')) throw Error('Invalid native answer');
+        calls.set(id, { account, timer: setTimeout(() => closeCall(id), 20000) });
+        res.writeHead(response.status, { 'content-type': 'application/sdp', location: '/v1/realtime/calls/' + id });
+        res.end(sdp);
+      } catch {
+        if (!res.headersSent) { res.writeHead(503, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Original native voice account unavailable' })); }
+        else res.destroy();
+      } finally { if (reserved) starting--; clearTimeout(deadline); stop();
+        await response?.body?.cancel().catch(() => {});
+        res.off('close', stop); deps.signal.removeEventListener('abort', stop); }
+      return true;
+    },
+    upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
+      socket.on('error', () => {});
+      void (async () => {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+        const match = /^\/v1\/live\/([A-Za-z0-9_-]{1,128})$/.exec(url.pathname);
+        const legacy = url.pathname === '/v1/realtime' && url.searchParams.getAll('call_id').length === 1
+          ? url.searchParams.get('call_id') : null;
+        const query = new URL(url); query.searchParams.delete('call_id');
+        const id = match?.[1] ?? legacy;
+        if (closed || !deps.authenticate(req) || !id || !callIdPattern.test(id) ||
+            !allowedQuery(query) || match && url.searchParams.has('call_id')) throw Error('Native voice denied');
+        const call = calls.get(id);
+        if (!call || call.native || call.upstream) throw Error('Original native call required');
+        socket.once('close', () => closeCall(id));
+        const current = await deps.account(req);
+        if (current.namespace !== call.account.namespace) throw Error('Native voice account changed');
+        await live(call.account);
+        if (calls.get(id) !== call || call.native || call.upstream || socket.destroyed)
+          throw Error('Original native call changed');
+        const upstreamUrl = match ? 'wss://api.openai.com/v1/live/' + encodeURIComponent(id) + url.search
+          : 'wss://api.openai.com/v1/realtime' + url.search;
+        const upstream = call.upstream = new WebSocket(upstreamUrl, {
+          headers: { ...headers(req), ...await call.account.headers() },
+          handshakeTimeout: 10000, maxPayload: 1024 * 1024, perMessageDeflate: false,
+        });
+        const pending: Array<{ data: RawData; binary: boolean }> = []; let queued = 0;
+        upstream.on('message', (data, binary) => {
+          if (!call.native) { queued += data instanceof ArrayBuffer ? data.byteLength : Array.isArray(data)
+            ? data.reduce((n, value) => n + value.length, 0) : data.length;
+            if (queued > 1024 * 1024) closeCall(id); else pending.push({ data, binary });
+          } else if (call.native.readyState === WebSocket.OPEN && call.native.bufferedAmount < 4 * 1024 * 1024)
+            call.native.send(data, { binary });
+          else closeCall(id);
+        });
+        upstream.once('error', () => { socket.destroy(); closeCall(id); });
+        upstream.once('close', () => { socket.destroy(); closeCall(id); });
+        upstream.once('open', () => {
+          void live(call.account).then(() => {
+            if (calls.get(id) !== call || socket.destroyed) { closeCall(id); return; }
+            sockets.handleUpgrade(req, socket, head, native => {
+              call.native = native; clearTimeout(call.timer);
+              for (const value of pending.splice(0)) native.send(value.data, { binary: value.binary });
+              native.on('message', (data, binary) => {
+                if (upstream.readyState === WebSocket.OPEN && upstream.bufferedAmount < 4 * 1024 * 1024)
+                  upstream.send(data, { binary }); else closeCall(id);
+              });
+              native.once('error', () => closeCall(id)); native.once('close', () => closeCall(id));
+            });
+          }).catch(() => { socket.destroy(); closeCall(id); });
+        });
+      })().catch(() => socket.destroy());
+    },
+    close() { deps.signal.removeEventListener('abort', close); close(); },
+  };
+}

@@ -41,15 +41,10 @@ const stagingDir = path.resolve(__dirname, '..', `${targetDirName}.__staging__`)
 const backupDir = path.resolve(__dirname, '..', `${targetDirName}.__backup__`);
 const generatedWorkspacesPath = path.resolve(
   __dirname,
-  '../../pipeline-app/data/generated-enterprise-workspaces.json'
-);
-const enterpriseWorkspaceAssetsRoot = path.resolve(
-  __dirname,
-  '../../pipeline-app/workspaces/enterprise/dist/defaults/workspaces'
+  '../../pipeline-app/data/team-device-roster.json'
 );
 const publicApiCompanyAssetsRoot = path.resolve(__dirname, '../company-assets');
 const standaloneWorkspaceRoots = {
-  'aglit-workspace': path.resolve(__dirname, '../../pipeline-app/workspaces/aglit/dist/defaults'),
 };
 
 const removeDirectoryWithRetry = targetPath => {
@@ -231,7 +226,7 @@ function isBundleStale(bundleIndexPath) {
   }
   const bundleMtime = getFileMtime(bundleIndexPath);
   const trackedInputs = [
-    path.resolve(__dirname, '../../desktop-app/src'),
+    path.resolve(__dirname, '../../runtime-ui/src'),
     path.resolve(__dirname, '../../desktop-app/public'),
     path.resolve(__dirname, '../../desktop-app/index.html'),
     path.resolve(__dirname, '../../desktop-app/vite.config.ts'),
@@ -648,18 +643,7 @@ for (const workspaceEntry of generatedWorkspaces.workspaces || []) {
     );
     continue;
   }
-  const copiedFromKey = workspaceKey
-    ? copyWorkspaceCompanyAssets(
-        workspaceEntry,
-        path.join(enterpriseWorkspaceAssetsRoot, workspaceKey, 'assets')
-      )
-    : false;
-  if (workspaceSlug && !copiedFromKey) {
-    copyWorkspaceCompanyAssets(
-      workspaceEntry,
-      path.resolve(__dirname, '../../pipeline-app/workspaces/enterprise/dist/defaults/assets', workspaceSlug)
-    );
-  }
+
 }
 
 if (existsSync(publicApiCompanyAssetsRoot)) {

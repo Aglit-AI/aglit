@@ -867,7 +867,7 @@ if ($DevelopmentToolchainOnly) {
       if ($verifyCandidateApi) {
         Push-Location $candidateRepo
         try {
-          $verifyArgs = @((Join-Path $candidateRepo 'node_modules\tsx\dist\cli.mjs'), (Join-Path $candidateRepo 'scripts\deploy\verify-employee-candidate.ts'), '--device-id', $candidateDeviceId, '--register-workspace')
+          $verifyArgs = @((Join-Path $candidateRepo 'node_modules\tsx\dist\cli.mjs'), (Join-Path $candidateRepo 'scripts\deploy\verify-employee-candidate.ts'), '--device-id', $candidateDeviceId)
           if ($candidatePublicApiUrl) { $verifyArgs += @('--model-gateway-url', $candidatePublicApiUrl) }
           $verifyErrorPreference = $ErrorActionPreference
           try {

@@ -4,7 +4,7 @@ export const buildPendingUserMessageNotice = (message: string, skippedTool = fal
   [
     skippedTool
       ? '[SYSTEM HINT] A user barge-in was already waiting, so the requested tool was not executed.'
-      : '[SYSTEM HINT] A user barge-in arrived while the tool was running. After the speak action completes, subsequent reasoning starts in a new thought card.',
+      : '[SYSTEM HINT] A user barge-in arrived while the tool was running. Acknowledge it with native assistant commentary and follow the latest direction.',
     '',
     '[INSTRUCTIONS] ' + USER_WORK_GUIDANCE,
     '',

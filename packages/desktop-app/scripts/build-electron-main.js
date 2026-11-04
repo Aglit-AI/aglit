@@ -9,6 +9,7 @@ const { desktopManagedDataPlugin, assertNoPrivateManagedData, assertWindowsRelea
 const { execSync, execFileSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 const { rootSkillRuntimeResources, rootSkillRuntimePlugin } = require('./utils/root-skill-runtime-resources.cjs');
+const { stageSqliteStorageWorker } = require('./utils/stage-sqlite-storage-worker.cjs');
 
 const packageDir = path.resolve(__dirname, '..');
 const electronDir = path.join(packageDir, 'electron');
@@ -47,7 +48,6 @@ const entryPoints = {
   preload: path.join(electronDir, 'preload.ts'),
   'customer-setup-preload': path.join(electronDir, 'customer-setup-preload.ts'),
   'customer-host-session-preload': path.join(electronDir, 'customer-host-session-preload.ts'),
-  'preload-session-overlay': path.join(electronDir, 'preload-session-overlay.ts'),
   'preload-screen-overlay': path.join(electronDir, 'preload-screen-overlay.ts'),
   'persistent-desktop-publisher-preload': path.join(
     electronDir,
@@ -65,18 +65,24 @@ if (controlPlaneOnly) {
 
 const publisherRendererEntry = path.join(electronDir, 'persistent-desktop-publisher-renderer.ts');
 const publisherHtmlEntry = path.join(electronDir, 'persistent-desktop-publisher.html');
-const sqliteStorageWorkerEntry = path.join(
-  packageDir,
-  'api',
-  'src',
-  'services',
-  'core',
-  'sqlite-storage-worker.cjs'
-);
-
 const isProd = process.env.NODE_ENV === 'production';
-const sourceStartupBanner = !isProd && process.env.AGLIT_LOCAL_GUEST === '1'
-  ? `(${installCustomerDevelopmentStartupDiagnostics.toString()})();`
+const sourceStartupBanner = !isProd
+  ? `// Source generations live outside the checkout; resolve their existing task
+     // dependencies before bundled imports evaluate, including native externals.
+     if (process.type === 'browser' && process.env.AGLIT_DEV_SOURCE_ROOT) {
+       const sourcePath = require('path');
+       const sourceFs = require('fs');
+       const sourceRoot = process.env.AGLIT_DEV_SOURCE_ROOT;
+       if (!sourcePath.isAbsolute(sourceRoot) || sourceFs.realpathSync(sourceRoot) !== sourceRoot)
+         throw new Error('Canonical development source root required');
+       const dependencies = sourcePath.join(sourceRoot, 'node_modules');
+       // Parent-directory installs otherwise win before NODE_PATH (for example
+       // an unrelated ~/node_modules/ws), changing behavior across build hosts.
+       module.paths = [dependencies, ...module.paths.filter(entry => entry !== dependencies)];
+       process.env.NODE_PATH = [dependencies, process.env.NODE_PATH].filter(Boolean).join(sourcePath.delimiter);
+       require('module').Module._initPaths();
+     }
+     ${process.env.AGLIT_LOCAL_GUEST === '1' ? `(${installCustomerDevelopmentStartupDiagnostics.toString()})();` : ''}`
   : '';
 const runtimeReleaseKey = (process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY || '').trim();
 const runtimeReleaseFeed = ''; // GitHub runtime pulls are retired.
@@ -101,7 +107,6 @@ const externalModules = [
   'semver',
   'detect-libc',
   'onnxruntime-node',
-  '@xenova/transformers',
   '@aglit-ai/sdk',
   'pdf-parse',
   '@hurdlegroup/robotjs',
@@ -111,6 +116,7 @@ function stageMainRuntimeResources(outputDir) {
   assertWindowsReleaseInputCoverage(packageDir, [
     ...rootSkillRuntimeResources.map(relative => path.resolve(packageDir, '../root-workspace', relative)),
     path.resolve(packageDir, '../../scripts/deploy/original-launch-context.py'),
+    path.resolve(packageDir, '../../scripts/deploy/pipeline-host-capacity-sdk.cjs'),
     ...['create-task-worktree.py', 'task-worktree-profile.json'].map(name => path.resolve(packageDir, '../../scripts/dev', name)),
   ]);
   // root-workspace is inlined by esbuild, so its __dirname becomes the directory
@@ -126,6 +132,7 @@ function stageMainRuntimeResources(outputDir) {
   const contextTarget=path.join(outputDir,'pipeline-resources','original-launch-context.py');
   fs.mkdirSync(path.dirname(contextTarget),{recursive:true});
   fs.copyFileSync(path.resolve(packageDir,'../../scripts/deploy/original-launch-context.py'),contextTarget);
+  fs.copyFileSync(path.resolve(packageDir,'../../scripts/deploy/pipeline-host-capacity-sdk.cjs'),path.join(outputDir,'pipeline-resources','pipeline-host-capacity-sdk.cjs'));
   // The canonical Python helper applies source-only sparse rules before any
   // checkout. A packaged runtime cannot assume a source checkout around main.js.
   for (const filename of ['create-task-worktree.py', 'task-worktree-profile.json']) {
@@ -162,14 +169,16 @@ function readDevelopmentSourceManifest() {
 
 function stagePipelineControllerManifest(outputDir) {
   const {createManifest}=require(path.resolve(packageDir,'../pipeline-app/src/pipeline-controller-manifest.cjs'));
-  const developmentGuest=process.env.NODE_ENV==='development'&&process.env.AGLIT_LOCAL_GUEST==='1';
-  const sourceCommit=developmentGuest
+  const developmentSource=process.env.NODE_ENV==='development'&&
+    (process.env.AGLIT_LOCAL_GUEST==='1'||Boolean(process.env.AGLIT_DEV_SOURCE_MANIFEST));
+  const sourceCommit=developmentSource
     ? readDevelopmentSourceManifest().baseCommit
     : execFileSync('git',['rev-parse','HEAD'],{cwd:packageDir,encoding:'utf8',timeout:5000}).trim();
   const manifest=createManifest({root:outputDir,sourceCommit,entry:'pipeline-controller-worker.js',files:[
     'pipeline-controller-worker.js','device-pipeline-command.js',
     'pipeline-resources/create-task-worktree.py','pipeline-resources/task-worktree-profile.json',
     'pipeline-resources/original-launch-context.py',
+    'pipeline-resources/pipeline-host-capacity-sdk.cjs',
   ]});
   fs.writeFileSync(path.join(outputDir,'pipeline-controller-manifest.json'),JSON.stringify(manifest),{mode:0o600});
 }
@@ -186,6 +195,35 @@ async function build() {
 
     if (!fs.existsSync(outDir)) {
       fs.mkdirSync(outDir, { recursive: true });
+    }
+
+    if (!controlPlaneOnly) {
+      // Package exports resolve compiled Node modules, not their TypeScript source.
+      // Build that boundary even when the optional Electron typecheck is skipped.
+      execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p',
+        path.resolve(packageDir, '../runtime-api/tsconfig.node.json')], {
+        cwd: path.resolve(packageDir, '../..'), stdio: 'inherit',
+      });
+      const runtimeModule = require.resolve('@aglit-ai/runtime-api/node/approvals/paused-tool-service');
+      delete require.cache[runtimeModule];
+      const { PausedToolService } = require(runtimeModule);
+      const nativeRequest = { threadId: 'build-thread', turnId: 'build-turn', itemId: 'build-item',
+        isBlocking: false, autoResolutionMs: null,
+        questions: [{ id: 'choice', header: 'Choice', question: 'Choose' }] };
+      let registered;
+      PausedToolService.prototype.registerUserInputRequest.call({
+        registerPendingApproval: entry => { registered = entry; },
+        notifyEmailRelayPendingApproval: async () => {},
+      }, { userInputRequest: nativeRequest });
+      const schema = require('@aglit-ai/types/generated/runtime-api-types').RUNTIME_API_COMPONENT_SCHEMAS;
+      if (registered?.userInputRequest !== nativeRequest ||
+          !schema.NativeUserInputRequest?.properties?.questions ||
+          !schema.NativeUserInputAnswers?.additionalProperties)
+        throw new Error('Compiled native question contract required before bundling');
+      console.log('[build-electron-main] Shared runtime contract verified', JSON.stringify({
+        module: runtimeModule,
+        sha256: require('crypto').createHash('sha256').update(fs.readFileSync(runtimeModule)).digest('hex'),
+      }));
     }
 
     // Type-check first to catch TypeScript errors before bundling
@@ -238,6 +276,18 @@ async function build() {
         rootSkillRuntimePlugin(packageDir),
         desktopManagedDataPlugin(packageDir),
         {
+          name: 'authoritative-types-source',
+          setup(build) {
+            build.onResolve({ filter: /^@aglit-ai\/types$/ }, () => ({
+              path: path.resolve(packageDir, '../types/src/index.ts'),
+            }));
+            build.onResolve({ filter: /^@aglit-ai\/runtime-api\/node\/approvals\// }, args => ({
+              path: path.resolve(packageDir, '../runtime-api/src/node',
+                args.path.slice('@aglit-ai/runtime-api/node/'.length) + '.ts'),
+            }));
+          },
+        },
+        {
           name: 'separate-runtime-controller',
           setup(build) {
             build.onResolve(
@@ -267,6 +317,10 @@ async function build() {
       logLevel: 'info',
       external: externalModules,
     });
+    const mutableRuntimeImports = Object.values(mainBuild.metafile.outputs).flatMap(output =>
+      output.imports.filter(value => value.external && value.path.startsWith('@aglit-ai/runtime-api')));
+    if (mutableRuntimeImports.length)
+      throw new Error('Shared runtime modules must be bundled into the selected generation');
     assertNoPrivateManagedData(mainBuild.metafile);
     if (controlPlaneOnly) {
       // The supervisor pair is bundled together. Publish only their own files;
@@ -378,25 +432,8 @@ async function build() {
       'core',
       'sqlite-storage-worker.cjs'
     );
-    fs.mkdirSync(path.dirname(sqliteStorageWorkerOut), { recursive: true });
-    for (const filename of [
-      'sqlite-storage-worker.cjs',
-      'sqlite-storage-request-scope.cjs',
-      'sqlite-storage-revisions.cjs',
-      'sqlite-task-list-index.cjs',
-      'sqlite-task-discovery-index.cjs',
-      'sqlite-task-capacity-reader.cjs',
-      'sqlite-email-routing-index.cjs',
-      'sqlite-storage-diagnostics.cjs',
-    ]) {
-      const source = path.join(path.dirname(sqliteStorageWorkerEntry), filename);
-      const destination = path.join(path.dirname(sqliteStorageWorkerOut), filename);
-      if (process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1') {
-        fs.writeFileSync(destination, esbuild.transformSync(fs.readFileSync(source, 'utf8'), {
-          loader: 'js', target: 'node20', minify: true, keepNames: true, sourcemap: false,
-        }).code);
-      } else fs.copyFileSync(source, destination);
-    }
+    stageSqliteStorageWorker({ packageDir, outputDirectory: path.dirname(sqliteStorageWorkerOut),
+      release: process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1' });
 
     console.log(`[build-electron-main] Wrote bundled Electron files to ${outDir}`);
   } catch (error) {

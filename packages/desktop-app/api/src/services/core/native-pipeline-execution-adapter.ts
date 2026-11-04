@@ -3,14 +3,15 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { container } from 'tsyringe';
 import { employeeTeamPublicKeys } from '@aglit-ai/types/employee-task-delegation';
-import { parsePipelineNativeAdmission, type PipelineNativeAdmission, type PipelineNativeReceipt } from '@aglit-ai/types/pipeline-native-execution';
+import { parsePipelineNativeAdmission, parsePipelineNativeCliAcceptanceRead, type PipelineNativeAdmission, type PipelineNativeReceipt } from '@aglit-ai/types/pipeline-native-execution';
 import { readManagedDeviceIdentity, signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import { FileStorageManager } from './file-storage-manager';
 import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
-import { getLocalSessionDeviceId } from '../chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { resolveOwnerPipelineEndpoints, ownerPipelineAgentId } from './native-pipeline-owner-scope';
 
 type Context = {
   pipelineId: string; runId: string; sourceCommit: string; configRevision: string;
@@ -18,18 +19,18 @@ type Context = {
 };
 export type NativePipelineBinding = {
   authorizationId: string; sourceDeviceId: string; sourcePipelineId: string;
-  targetDeviceId: string; workspaceId: string; sourceKeyFingerprint: string; actorEmail: string;
+  targetDeviceId: string; workspaceId?: string; scopeKind?: 'workspace' | 'owner-account'; ownerId?: string; targetKeyFingerprint?: string; nodeKey?: string; sourceKeyFingerprint: string; actorEmail: string;
 };
 type Platform = 'darwin' | 'win32' | 'linux';
 type Reference = PipelineNativeAdmission & { receiptId: string; platform: Platform; binding: NativePipelineBinding };
 export function createNativePipelineExecutionAdapter(options: {
   // Only installed, target-owner-authorized bindings belong here. A platform
   // name, viewer device ID or request actor cannot create a binding.
-  resolveBinding?(input: { pipelineId: string; platform: Platform }): Promise<NativePipelineBinding | null>;
+  resolveBinding?(input: { pipelineId: string; platform: Platform; nodeKey: string }): Promise<NativePipelineBinding | null>;
 } = {}) {
-  const resolveBinding = options.resolveBinding ?? (async ({ pipelineId, platform }: { pipelineId: string; platform: Platform }) => {
+  const resolveBinding = options.resolveBinding ?? (async ({ pipelineId, platform, nodeKey }: { pipelineId: string; platform: Platform; nodeKey: string }) => {
     const { getDevicePipelineRuntime } = await import("./device-pipeline-runtime");
-    return getDevicePipelineRuntime().getNativeBinding(pipelineId, platform);
+    return getDevicePipelineRuntime().getNativeBinding(pipelineId, platform, nodeKey);
   });
   const storage = () => container.resolve<FileStorageManager>('StorageManager');
   async function selectedEmployee(node: Context['node']) {
@@ -44,8 +45,23 @@ export function createNativePipelineExecutionAdapter(options: {
     return {...matches[0],workspaceId:owner.workspaceId};
   }
 
-  async function request(binding: NativePipelineBinding, operation: 'admissions' | 'receipts' | 'logs', body: unknown): Promise<Record<string, unknown>> {
+  async function request(binding: NativePipelineBinding, operation: 'admissions' | 'receipts' | 'logs' | 'cli-acceptance', body: unknown): Promise<Record<string, unknown>> {
     const store = storage(), sourceDeviceId = getLocalSessionDeviceId();
+    if (binding.scopeKind === 'owner-account') {
+      const owner = await resolveOwnerPipelineEndpoints(store, [sourceDeviceId, binding.targetDeviceId]);
+      const identity = readManagedDeviceIdentity(store.userDataPath, sourceDeviceId);
+      if (binding.sourceDeviceId !== sourceDeviceId || binding.ownerId !== owner.ownerId || binding.actorEmail !== owner.email ||
+          createHash('sha256').update(createPublicKey(owner.keys.get(binding.targetDeviceId)!).export({ type: 'spki', format: 'der' })).digest('hex') !== binding.targetKeyFingerprint ||
+          identity.keyFingerprint !== binding.sourceKeyFingerprint ||
+          createHash('sha256').update(createPublicKey(owner.keys.get(sourceDeviceId)!).export({ type: 'spki', format: 'der' })).digest('hex') !== identity.keyFingerprint)
+        throw Error('Native pipeline personal source registration changed');
+      return signedManagedDeviceRequest({ baseUrl: 'https://console.aglit.ai', method: 'POST',
+        path: '/remote-access/api/pipelines/native/' + operation, body: body as Record<string, unknown>,
+        deviceId: sourceDeviceId, privateKey: identity.privateKey, targetDeviceId: binding.targetDeviceId,
+        targetPublicKey: owner.keys.get(binding.targetDeviceId)!, targetAgentId: ownerPipelineAgentId(binding.targetDeviceId),
+        timeoutMs: operation === 'admissions' ? 15000 : 8000 });
+    }
+    if (!binding.workspaceId || binding.ownerId !== undefined) throw Error('Native pipeline workspace binding denied');
     const scope = await resolveWorkspaceScope(store, {});
     if (scope.workspaceId !== binding.workspaceId || binding.sourceDeviceId !== sourceDeviceId ||
         (await resolveLocalAttentionOwner(store, sourceDeviceId))?.trim().toLowerCase() !== binding.actorEmail)
@@ -76,18 +92,38 @@ export function createNativePipelineExecutionAdapter(options: {
     return value as unknown as PipelineNativeReceipt;
   }
   return {
-    async requiresRemote(input:{pipelineId:string;node:Context['node']}) {
+    async readOriginCliAcceptance(input:{authorization:import('@aglit-ai/pipeline-app/device-service').NativePipelineAuthorization;selector:unknown}) {
+      const grant=input.authorization,selector=parsePipelineNativeCliAcceptanceRead(input.selector);
+      const identity=readManagedDeviceIdentity(storage().userDataPath,getLocalSessionDeviceId());
+      if(grant.revokedAt||grant.targetDeviceId!==getLocalSessionDeviceId()||selector.authorizationId!==grant.id||selector.pipelineId!==grant.sourcePipelineId)
+        throw Error('Original native acceptance grant changed');
+      return request({authorizationId:grant.id,sourcePipelineId:grant.sourcePipelineId,sourceDeviceId:grant.targetDeviceId,
+        targetDeviceId:grant.sourceDeviceId,sourceKeyFingerprint:identity.keyFingerprint,actorEmail:grant.actorEmail,
+        ...(grant.scopeKind==='owner-account'?{scopeKind:'owner-account' as const,ownerId:grant.ownerId,targetKeyFingerprint:grant.sourceKeyFingerprint}:{workspaceId:grant.workspaceId})},'cli-acceptance',selector);
+    },
+    async requiresRemote(input:{pipelineId:string;node:Context['node'];destinationOnly?:boolean}) {
       const employee=await selectedEmployee(input.node);
-      if(!employee)throw Error('Explicit registered pipeline employee required');
-      return employee.primaryLaptopDeviceId!==getLocalSessionDeviceId();
+      // Incoming frozen plans belong to the source's Pipeline catalog. Their
+      // employee constraint is checked locally without looking up that foreign ID.
+      if (input.destinationOnly) {
+        if (!employee) throw Error('Explicit registered pipeline employee required');
+        return employee.primaryLaptopDeviceId !== getLocalSessionDeviceId();
+      }
+      const binding = input.node.platform && ['darwin','win32','linux'].includes(input.node.platform)
+        ? await resolveBinding({ pipelineId: input.pipelineId, platform: input.node.platform as Platform, nodeKey: input.node.key }) : null;
+      if (binding && (binding.sourcePipelineId !== input.pipelineId || binding.nodeKey !== undefined && binding.nodeKey !== input.node.key))
+        throw Error('Native pipeline node binding differs');
+      if (employee && binding && (binding.workspaceId !== employee.workspaceId || binding.targetDeviceId !== employee.primaryLaptopDeviceId))
+        throw Error('Installed native authorization does not match the selected employee original laptop');
+      return Boolean(binding) || Boolean(employee && employee.primaryLaptopDeviceId!==getLocalSessionDeviceId());
     },
     async start(input: Context): Promise<Reference> {
       let submitted = false;
       try {
       if ((!input.node.command && !input.node.agent) || !input.node.platform || !['win32', 'darwin', 'linux'].includes(input.node.platform)) throw Error('Native pipeline package command and platform required.');
       const platform = input.node.platform as Platform;
-      const binding = await resolveBinding({ pipelineId: input.pipelineId, platform });
-      if (!binding || binding.sourcePipelineId !== input.pipelineId)
+      const binding = await resolveBinding({ pipelineId: input.pipelineId, platform, nodeKey: input.node.key });
+      if (!binding || binding.sourcePipelineId !== input.pipelineId || binding.nodeKey !== undefined && binding.nodeKey !== input.node.key)
         throw Error('No native device authorization is installed for this pipeline. The destination owner must authorize this repository pipeline before it can run there.');
       const employee=await selectedEmployee(input.node);
       if(employee&&(binding.workspaceId!==employee.workspaceId||binding.targetDeviceId!==employee.primaryLaptopDeviceId))
@@ -127,7 +163,7 @@ export function createNativePipelineExecutionAdapter(options: {
       if (!reference?.binding || reference.binding.authorizationId !== reference.authorizationId)
         throw Error('Native pipeline observation reference unavailable.');
       parsePipelineNativeAdmission(Object.fromEntries(['authorizationId', 'pipelineId', 'runId', 'nodeKey', 'sourceCommit', 'configRevision', 'kind', 'command', 'scriptSha256', 'instructionSha256', 'sourceAttemptId'].filter(key => Object.hasOwn(reference, key)).map(key => [key, (reference as unknown as Record<string, unknown>)[key]])));
-      const current = await resolveBinding({ pipelineId: reference.pipelineId, platform: reference.platform });
+      const current = await resolveBinding({ pipelineId: reference.pipelineId, platform: reference.platform, nodeKey: reference.nodeKey });
       if (!current || Object.keys(reference.binding).some(key => current[key as keyof NativePipelineBinding] !== reference.binding[key as keyof NativePipelineBinding]))
         throw Error('Native pipeline authorization changed; inspect the original native occurrence.');
       const selector = { authorizationId: reference.authorizationId, receiptId: reference.receiptId };

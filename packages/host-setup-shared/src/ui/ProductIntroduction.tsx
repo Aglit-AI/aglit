@@ -18,11 +18,12 @@ export function ProductIntroduction({ variant = 'app', actions, preview, details
       <div className="aglit-intro-copy">
         {variant === 'marketing' ? <div className="aglit-intro-kicker">AGLIT / MINI COMPUTERS FOR AGENTS</div> : null}
         <h1 className="aglit-intro-title">
-          {productCopy.headline}
+          {productCopy.headline.split(' ').slice(0, 2).join(' ')}{' '}
+          <span>{productCopy.headline.split(' ').slice(2).join(' ')}</span>
         </h1>
         <p className="aglit-intro-description">{productIntro.description}</p>
         <div className="aglit-intro-actions">{actions}</div>
-        {variant !== 'marketing' ? <div className="aglit-intro-personal"><p>{releasePolicy.paidAccessEnabled ? productIntro.personalPlanNotice : productIntro.freeReleaseNotice}</p><p>{productIntro.enterpriseLabel} <a href={`mailto:${productIntro.enterpriseEmail}`}>{productIntro.enterpriseEmail}</a>.</p></div> : null}
+        {variant !== 'marketing' ? <div className="aglit-intro-personal"><p>{releasePolicy.paidAccessEnabled ? productIntro.personalPlanNotice : productIntro.freeReleaseNotice}</p><p>{productIntro.supportLabel} <a href={`mailto:${productIntro.supportEmail}`}>{productIntro.supportEmail}</a>.</p></div> : null}
       </div>
       <div className="aglit-intro-visual">
         {preview ?? <figure className="aglit-intro-preview">

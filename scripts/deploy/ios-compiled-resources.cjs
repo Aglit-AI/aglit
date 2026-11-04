@@ -29,7 +29,11 @@ function readCompiledResources(root,source,manifest=process.env.AGLIT_IOS_COMPIL
  return {manifest,manifestSha256:hash(bytes),producerSource:cache.producerSource,archiveSha256:cache.archiveSha256};
 }
 function applyCompiledResources(root,source,receipt,env){
- if(JSON.stringify(readCompiledResources(root,source,receipt.manifest))!==JSON.stringify(receipt))throw Error('Compiled resource receipt changed');
+ const admitted=receipt.kind==='aglit-ios-development-compiled-resources-v1'
+  ? require('./ios-development-compiled-resources.cjs').readDevelopmentCompiledResources(receipt.sourceRoot,source,receipt.developmentRoot,receipt.manifest)
+  : readCompiledResources(root,source,receipt.manifest);
+ if(receipt.kind==='aglit-ios-development-compiled-resources-v1'&&root!==admitted.generatedRoot)throw Error('Original generated Dev source required');
+ if(JSON.stringify(admitted)!==JSON.stringify(receipt))throw Error('Compiled resource receipt changed');
  const directory=path.dirname(receipt.manifest),cache=JSON.parse(regular(receipt.manifest));
  const ruby=`require 'xcodeproj'; require 'json'; p=Xcodeproj::Project.open(ARGV[0]); t=p.targets.find{|x|x.name=='AglitAI'}; raise 'Missing app target' unless t; phase=t.resources_build_phase; removed=phase.files.select{|f|['Images.xcassets','SplashScreen.storyboard'].include?(File.basename(f.file_ref.path))}; raise 'Unexpected resource phase' unless removed.size==2; removed.each{|f|phase.remove_build_file(f)}; ['Assets.car','AppIcon60x60@2x.png','AppIcon76x76@2x~ipad.png','SplashScreen.storyboardc'].each{|name|f=p.main_group.new_file(File.join(ARGV[1],name)); f.source_tree='<absolute>'; f.path=File.join(ARGV[1],name); f.explicit_file_type=name.end_with?('.storyboardc') ? 'wrapper.storyboardc' : 'file'; phase.add_file_reference(f)}; p.save`;
  const pod=execFileSync('which',['pod'],{env,encoding:'utf8'}).trim();

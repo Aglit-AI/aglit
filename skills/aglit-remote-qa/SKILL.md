@@ -7,9 +7,13 @@ description: Validate Aglit web and actual mobile app journeys, including stream
 
 Use this skill for user-facing E2E validation. Prefer the existing logged-in Chrome/browser-extension session for web checks and CUA against the actual mobile/device screen for mobile checks; terminal logs alone are not a pass.
 
+For Pipeline installer/native-app regression workflows, follow [canary acceptance](references/pipeline-canary-acceptance.md). Miki and Joe remain installer canaries; physical mobile tests remain separate. A completed agent task is not an acceptance pass.
+
 ## Verification scope
 
 For a requested full Web and Mobile QA sweep, use the [journey checklist](references/journey-checklist.md) and represent every row in the existing task's acceptance record. For a focused fix, run only affected journeys and label the rest Not verified; this skill does not make a full E2E sweep a default coding gate. A native-app pass, mobile-browser pass, and desktop-browser pass are separate results. A simulator cannot establish physical-device acceptance.
+
+For shared-runtime, tool, or approval migrations, also use the [runtime and tool benchmark](references/journey-checklist.md#shared-runtime-and-tool-benchmark). Exercise actual chats and tool actions on Desktop, physical iPhone, remote web, and mobile remote access. An installed extension, open Chrome window, healthy bridge, accepted request, or pending approval is not successful tool execution. Preserve the existing UI; do not redesign it to make the benchmark pass.
 
 Record Pass, Fail, Blocked, or Not verified per journey, with account, employee/device, native build/OS, hosted revision, timestamp, and original inspected evidence. Queue receipts, health responses, source checks, and start/stop indicators do not prove a user-visible journey. Recheck affected acceptance after source adoption; do not silently carry a previous build's pass forward.
 
@@ -190,3 +194,28 @@ Include one timed-out encryption handshake followed by a successful fresh read, 
 
 The native lock driver reported a lock-state timeout on this iOS build; do not
 count an acknowledged power-button command as verified screen-lock acceptance.
+
+For native Recent Chats acceptance, require `historySource: codex` and native thread
+IDs from the actual remote list/detail route. A passing loopback handler or Aglit
+transcript-cache response does not prove the web console uses native history;
+check for remote-router overrides. Exercise All employees with Anyone selected,
+a native chat absent from Aglit's transcript cache, and cold reads long enough to
+measure the client deadline. Forks must not inherit another thread's outbox,
+approvals, tool audits or live events.
+
+Native catalogue proof must include an exact known Codex desktop/CLI chat from
+the original OS user's own Codex home, not only provider threads created inside
+Aglit chat folders. A native marker and passing Aglit-home fixtures do not prove
+that the device's Codex app history is included.
+
+For employee-name consolidation, rename the admitted employee profile and verify
+profile, Recent Chats, device registration and selector use that exact name,
+including after restart. Session snapshots, generated personal aliases and
+environment labels must not override it. A CLI “logged in” flag is not a model
+pass: exercise a real first turn and same-native-thread follow-up with a saved
+MCP tool result. Record a model-owner sign-in gate before inference as blocked.
+
+Exercise the actual global Recent Chats request without an `agentId` query. Each
+authenticated device endpoint must resolve its installed primary employee from
+backend configuration; a successful explicitly filtered SDK request does not
+prove the browser's default all-employee path works.

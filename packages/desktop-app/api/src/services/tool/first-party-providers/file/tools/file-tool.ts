@@ -5,7 +5,6 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import type { FileToolInterface } from '../file-provider';
 
 // Import existing tool implementations to delegate to
-import { ImageToTextTool } from './file-image-to-text-tool';
 import { FileDeleteTool } from './file-delete';
 import { FileOpenTool } from './file-open-tool';
 import { FilePatchTool } from './file-patch-tool';
@@ -22,7 +21,6 @@ type CanonicalFileAction =
   | 'write'
   | 'update'
   | 'delete'
-  | 'image_to_text'
   | 'search_paths'
   | 'search_content'
   | 'open'
@@ -86,7 +84,6 @@ const ACTION_ARGUMENTS: Record<CanonicalFileAction, ReadonlySet<string>> = {
     'expected_current_line_count',
   ]),
   delete: new Set(['action', 'file_path']),
-  image_to_text: new Set(['action', 'file_path']),
   search_paths: new Set([
     'action',
     'file_pattern',
@@ -139,7 +136,6 @@ export class FileTool implements FileToolInterface {
   private writeTool = new FileWriteTool();
   private updateTool = new FileUpdateTool();
   private deleteTool = new FileDeleteTool();
-  private imageToTextTool = new ImageToTextTool();
   private searchTool = new FileSearchTool();
   private openTool = new FileOpenTool();
   private patchTool = new FilePatchTool();
@@ -219,8 +215,6 @@ export class FileTool implements FileToolInterface {
         case 'delete':
           return await this.deleteTool.execute(terminalService, normalizedArgs, context);
 
-        case 'image_to_text':
-          return await this.imageToTextTool.execute(terminalService, normalizedArgs, context);
         case 'search_paths':
         case 'search_content':
           return await this.searchTool.execute(terminalService, normalizedArgs, context);
@@ -287,8 +281,6 @@ export class FileTool implements FileToolInterface {
         return getPreview(this.updateTool);
       case 'delete':
         return getPreview(this.deleteTool);
-      case 'image_to_text':
-        return getPreview(this.imageToTextTool);
       case 'search_paths':
       case 'search_content':
         return getPreview(this.searchTool);
@@ -325,7 +317,6 @@ export class FileTool implements FileToolInterface {
       'write',
       'update',
       'delete',
-      'image_to_text',
       'search_paths',
       'search_content',
       'open',

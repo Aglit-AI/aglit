@@ -166,7 +166,6 @@ const UI_ONLY_META_KEYS = [
   'proof',
   'finalMessage',
   'followUpSuggestions',
-  'suggestedPhrasesUpdated',
   'x_aglit_ai_autopilot',
   'thumbnailPath',
   'sessionRelativeScreenshotPath',

@@ -4,7 +4,7 @@ import { matchRoute } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import type { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
 import { assertCanonicalChatScope } from './canonical-chat-scope';

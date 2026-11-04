@@ -17,7 +17,7 @@ import {
   buildActiveSessionStateMap,
   type ConversationExecutionStatus,
 } from '../../../../chat/recent-conversation-summary';
-import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
+import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-runtime';
 import { stripPastedTags } from '../../../../../utils/text-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
@@ -601,9 +601,6 @@ const normalizeConversation = (conversation: SessionConversation) => {
     ...(conversation.metadata ? { metadata: conversation.metadata } : {}),
     ...(conversation.liveStreamSnapshots
       ? { liveStreamSnapshots: conversation.liveStreamSnapshots }
-      : {}),
-    ...(conversation.followUpSuggestions
-      ? { followUpSuggestions: conversation.followUpSuggestions }
       : {}),
     ...(conversation.bugs ? { bugs: conversation.bugs } : {}),
   };

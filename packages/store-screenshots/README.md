@@ -77,3 +77,22 @@ switching, file editing, terminal results, the task board, new-reply notificatio
 and a wide conversation beside the desktop stream. Phone and tablet packs also
 include task and notification scenes using their own responsive layouts. Website previews are edited shared
 UI artwork; they do not establish native acceptance or independent market research.
+
+## Polished gallery
+
+The catalog selects the reviewed polished exports in images/polished/. An optional
+storeFile selects final store artwork while file/web preserve website source and
+WebP checksum bindings. Preparation validates both PNGs and returns the actual
+ordered store export path. Existing source images remain intact.
+
+Headlines use one line of Georgia Bold; descriptions use one line of Segoe UI
+Regular. Exact master sizes, copy rules, and reproducible outside-Git authoring
+commands live in the aglit-store-screenshots skill's polished-galleries reference.
+The budget example says Turn requests into results and illustrates dashboards,
+spreadsheets, and useful files. The Windows gallery identifies cross-platform
+workspace and remote Mac content. Neither framing nor size variants prove native
+compatibility. Duo concepts are excluded from the store catalog.
+
+The source/export provenance map is artwork/polished-scenes.json. Alternate-size
+exports and the downloadable review pack remain outside Git. Store publication
+follows the registered screenshot Pipeline; a merge is not delivery evidence.

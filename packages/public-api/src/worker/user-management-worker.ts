@@ -1,3 +1,11 @@
+import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
+import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode } from './email-login-shared';
+import { enrolledComputerIdentity } from './computer-identity';
+import { getTeamManagementActor } from './team-management-access';
+import { isDeviceHeartbeat } from './device-telemetry';
+import { accountLoginAllowed } from './account-login-access';
+import { createPublicKey, createHash } from 'node:crypto';
+import { accountTeams, type TeamDefinition } from './team-access-catalog';
 import { extractBearerCredential } from './bearer-credential';
 /**
  * Public API - Cloudflare Worker for User Management Service
@@ -14,11 +22,8 @@ import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import { mergeDeviceTelemetry } from './device-telemetry';
 import { loadCurrentDeviceTelemetries, writeCurrentDeviceTelemetry } from './device-telemetry-store';
-import { authorizedManagedDeviceIds } from './remote-access/managed-device-viewer-access';
+import { authorizedDevicesInTeam } from './remote-access/team-device-access';
 import {
-  isFixedReviewLoginCode,
-  isFixedReviewLoginEmail,
-  isInviteQaLoginEmail,
   NO_DEVICE_REVIEW_LOGIN_EMAIL,
 } from './review-login-accounts';
 
@@ -26,7 +31,6 @@ import {
   type APNsEnvironment,
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
-  EnterpriseSeatRecord,
   PushNotificationPayload,
   RegisteredPushDevice,
   UpdateUserRequest,
@@ -35,7 +39,6 @@ import {
   getAllowedLocalDesktopOrigins,
   getAllowedLocalMicrosoftOAuthRedirectUris,
   getAllowedLocalPublicApiOrigins,
-  buildAglitEmailLoginCodeContent,
 } from '@aglit-ai/types';
 import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
@@ -66,21 +69,8 @@ import {
   type MemberRole,
   type ScopeMembershipRecord,
 } from '../services/company-scope-access-service';
-import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
-import generatedEnterpriseWorkspaces from '../../../pipeline-app/data/generated-enterprise-workspaces.json';
 import { getEmployeeDesktopLabel, remoteDeviceRegistrationSignature } from '@aglit-ai/types/device-registration';
-import {
-  employeeTeamForDevice,
-  vmRecoveryForDevice,
-  employeeProfileForWorkspace,
-  isRetiredEmployeeDevice,
-} from './employee-team-presentation';
-import managedDeviceRegistryRaw from '../../../pipeline-app/data/managed-device-registry.json';
-import {
-  getManagedDeviceAgentName,
-  normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries,
-} from './managed-device-registry-types';
-import { buildManagedDeviceAgentEmailBoxes } from './managed-device-email-boxes';
+
 import {
   isModelProxyAuthRoute,
   resolveModelProxyAuthenticatedIdentity,
@@ -95,11 +85,7 @@ import {
   createPushNotificationManagementWorker,
   type PushNotificationManagementWorkerDependencies,
 } from './push-notification-management-worker';
-import {
-  getGmailSendFromEmail,
-  hasGmailSendCredentials,
-  sendGmailRawMessage,
-} from './gmail-send-service';
+
 import {
   type AgentEmailBox,
   type DeviceRegistration,
@@ -163,9 +149,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_SESSIONS: KVNamespace;
   SUBDOMAIN_REGISTRY: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
-  MODEL_COMPANY_ALLOWLIST?: KVNamespace;
   PUSH_DEVICES: KVNamespace;
-  ENTERPRISE_SEATS?: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_LOGIN_CLIENT_ID?: string;
   GOOGLE_LOGIN_CLIENT_SECRET?: string;
@@ -527,6 +511,8 @@ const syncDemoSubdomainRegistration = async (
 };
 
 type ScopedRemoteDeviceListRow = {
+  publicKey?: string;
+  publicKeyFingerprint?: string;
   deviceId: string;
   deviceName: string;
   agentEmailBoxes?: AgentEmailBox[];
@@ -721,97 +707,9 @@ const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
 const SCOPED_REMOTE_DEVICE_BY_DEVICE_INDEX_PREFIX = 'workspace-device:index:device:';
 const SCOPED_REMOTE_DEVICE_SCOPE_INDEX_PREFIX = 'workspace-device:index:scope:';
 const GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY = 'workspace-device:index:global:devices';
-const MANAGED_DEVICE_REGISTRY = normalizeManagedDeviceRegistryEntries(managedDeviceRegistryRaw);
-const MANAGED_DEVICE_IDS = new Set(
-  MANAGED_DEVICE_REGISTRY.map(device => device.deviceId?.trim().toLowerCase()).filter(Boolean)
-);
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
-const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 
-type GeneratedEnterpriseWorkspaceMetadata = {
-  workspaceId?: string;
-  slug?: string;
-  displayName?: string;
-  taskIdPrefix?: string;
-  companyId?: string;
-  companyName?: string;
-  companyLogoUrl?: string;
-  primaryAssistantAgentId?: string;
-  primaryAssistantName?: string;
-  primaryAssistantShortDescription?: string;
-  primaryAssistantExamplePhrases?: string[];
-  remoteAccessAllowedEmailPatterns?: string[];
-  runtimeConfig?: Record<string, unknown>;
-};
 
-const toNonEmptyMetadataString = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
-
-const GENERATED_WORKSPACE_METADATA_BY_ID_OR_SLUG = (() => {
-  const lookup = new Map<string, GeneratedEnterpriseWorkspaceMetadata>();
-  const workspaces = Array.isArray(
-    (generatedEnterpriseWorkspaces as { workspaces?: unknown }).workspaces
-  )
-    ? ((generatedEnterpriseWorkspaces as { workspaces: unknown[] }).workspaces as Array<
-        Record<string, unknown>
-      >)
-    : [];
-  for (const workspace of workspaces) {
-    const workspaceId = toNonEmptyMetadataString(workspace.workspaceId);
-    const slug = toNonEmptyMetadataString(workspace.slug);
-    const metadata: GeneratedEnterpriseWorkspaceMetadata = {
-      ...(workspaceId ? { workspaceId } : {}),
-      ...(slug ? { slug } : {}),
-      ...(toNonEmptyMetadataString(workspace.displayName)
-        ? { displayName: toNonEmptyMetadataString(workspace.displayName) }
-        : {}),
-      ...(toNonEmptyMetadataString(workspace.taskIdPrefix)
-        ? { taskIdPrefix: toNonEmptyMetadataString(workspace.taskIdPrefix) }
-        : {}),
-      ...(toNonEmptyMetadataString(workspace.companyId)
-        ? { companyId: toNonEmptyMetadataString(workspace.companyId) }
-        : {}),
-      ...(toNonEmptyMetadataString(workspace.companyName)
-        ? { companyName: toNonEmptyMetadataString(workspace.companyName) }
-        : {}),
-      ...(toNonEmptyMetadataString(workspace.companyLogoUrl)
-        ? { companyLogoUrl: toNonEmptyMetadataString(workspace.companyLogoUrl) }
-        : {}),
-      ...(toNonEmptyMetadataString(workspace.primaryAssistantAgentId)
-        ? { primaryAssistantAgentId: toNonEmptyMetadataString(workspace.primaryAssistantAgentId) }
-        : {}),
-      ...(toNonEmptyMetadataString(workspace.primaryAssistantName)
-        ? { primaryAssistantName: toNonEmptyMetadataString(workspace.primaryAssistantName) }
-        : {}),
-      ...(toNonEmptyMetadataString(workspace.primaryAssistantShortDescription)
-        ? {
-            primaryAssistantShortDescription: toNonEmptyMetadataString(
-              workspace.primaryAssistantShortDescription
-            ),
-          }
-        : {}),
-      ...(Array.isArray(workspace.primaryAssistantExamplePhrases)
-        ? {
-            primaryAssistantExamplePhrases: workspace.primaryAssistantExamplePhrases.filter(
-              (phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0
-            ),
-          }
-        : {}),
-      ...(workspace.runtimeConfig &&
-      typeof workspace.runtimeConfig === 'object' &&
-      !Array.isArray(workspace.runtimeConfig)
-        ? { runtimeConfig: workspace.runtimeConfig as Record<string, unknown> }
-        : {}),
-    };
-    if (workspaceId) {
-      lookup.set(workspaceId, metadata);
-    }
-    if (slug) {
-      lookup.set(slug, metadata);
-    }
-  }
-  return lookup;
-})();
 
 const globalRemoteDeviceKey = (deviceId: string): string =>
   `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(normalizeRemoteDeviceId(deviceId))}`;
@@ -834,6 +732,8 @@ const upsertGlobalRemoteDevice = async (
     DeviceRegistration,
     | 'deviceId'
     | 'deviceName'
+    | 'publicKey'
+    | 'publicKeyFingerprint'
     | 'agentEmailBoxes'
     | 'appVersion'
     | 'platform'
@@ -859,6 +759,7 @@ const upsertGlobalRemoteDevice = async (
   }
 
   const row: ScopedRemoteDeviceListRow = {
+    publicKey: device.publicKey, publicKeyFingerprint: device.publicKeyFingerprint,
     deviceId: normalizedDeviceId,
     deviceName: normalizedDeviceName,
     ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
@@ -943,18 +844,13 @@ const isRemoteDeviceHealthy = (
         lastSeen?: string;
         lastUpdated?: string;
         registeredAt?: string;
-        managedByRegistry?: boolean;
       }
     | null
     | undefined,
   now = Date.now()
 ): boolean => {
   const timestamp = getDeviceSortTimestamp(device ?? {});
-  const maxAgeMs =
-    device?.managedByRegistry === true
-      ? MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS
-      : REMOTE_DEVICE_HEALTHY_MAX_AGE_MS;
-  return timestamp > 0 && now - timestamp <= maxAgeMs;
+  return timestamp > 0 && now - timestamp <= REMOTE_DEVICE_HEALTHY_MAX_AGE_MS;
 };
 
 // Apple mobile bundle ID - must match app.json and Info.plist
@@ -984,15 +880,6 @@ type RegisteredCompanyDomain = {
   lastSeenAt: string;
   lastSeenByUserId?: string;
   lastSeenEmail?: string;
-};
-
-type ModelDemoAccountAllowlistRecord = {
-  email: string;
-  company?: {
-    id?: string;
-    name?: string;
-  };
-  tier?: 'demo' | 'business';
 };
 
 type CompanyMembershipScopeRecord = ScopeMembershipRecord & {
@@ -1679,28 +1566,6 @@ const normalizeCompanyName = (value: string | null | undefined): string | null =
 const getCompanyDirectoryKey = (companyDomain: string): string =>
   `${AGLIT_COMPANY_DIRECTORY_PREFIX}${companyDomain}`;
 
-const resolveModelDemoAccountCompany = async (
-  env: Env,
-  email: string
-): Promise<{ companyId: string; companyName: string } | null> => {
-  const normalizedEmail = normalizeEmailAddress(email);
-  if (!normalizedEmail || !env.MODEL_COMPANY_ALLOWLIST) {
-    return null;
-  }
-  const record = await env.MODEL_COMPANY_ALLOWLIST.get<ModelDemoAccountAllowlistRecord>(
-    `demo-account:${normalizedEmail}`,
-    { type: 'json' }
-  );
-  const companyId = normalizeCompanyDomain(record?.company?.id);
-  if (!companyId) {
-    return null;
-  }
-  return {
-    companyId,
-    companyName: normalizeCompanyName(record?.company?.name) || companyId,
-  };
-};
-
 const resolveRegisteredCompany = async (
   env: Env,
   companyDomain: string
@@ -1709,11 +1574,6 @@ const resolveRegisteredCompany = async (
   if (!normalizedDomain) {
     return null;
   }
-  const builtin = BUILTIN_COMPANY_ALLOWLIST.get(normalizedDomain);
-  if (builtin) {
-    return builtin;
-  }
-
   const raw = await env.USER_REGISTRY.get(getCompanyDirectoryKey(normalizedDomain));
   if (!raw) {
     return null;
@@ -1735,9 +1595,6 @@ const isCompanyDomainRegistered = async (env: Env, companyDomain: string): Promi
   const normalizedDomain = normalizeCompanyDomain(companyDomain);
   if (!normalizedDomain) {
     return false;
-  }
-  if (BUILTIN_COMPANY_ALLOWLIST.has(normalizedDomain)) {
-    return true;
   }
   const existingRaw = await env.USER_REGISTRY.get(getCompanyDirectoryKey(normalizedDomain));
   return typeof existingRaw === 'string' && existingRaw.trim().length > 0;
@@ -1841,63 +1698,6 @@ const scopedRemoteDeviceScopePrefix = (
   scopeType: 'company' | 'organization' | 'team',
   scopeId: string
 ): string => `workspace-device:scope:${scopeType}:${scopeId}:`;
-
-const parseIndexedScopedDeviceRows = (value: unknown): ScopedRemoteDeviceListRow[] | null => {
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-  const devices = (value as { devices?: unknown }).devices;
-  if (!Array.isArray(devices)) {
-    return null;
-  }
-  return devices
-    .map(device => normalizeScopedRemoteDeviceListRow(device))
-    .filter((device): device is ScopedRemoteDeviceListRow => Boolean(device));
-};
-
-const loadIndexedScopedDevicesByDeviceId = async (
-  env: Env,
-  deviceId: string
-): Promise<ScopedRemoteDeviceListRow[] | null> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-  const raw = await env.SCOPED_REMOTE_DEVICES.get(scopedRemoteDeviceByDeviceIndexKey(deviceId));
-  if (!raw) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(raw) as ScopedRemoteDeviceByDeviceIndexRecord;
-    return Array.isArray(parsed.scopedDevices)
-      ? parsed.scopedDevices
-          .map(device => normalizeScopedRemoteDeviceListRow(device))
-          .filter((device): device is ScopedRemoteDeviceListRow => Boolean(device))
-      : [];
-  } catch {
-    return null;
-  }
-};
-
-const loadIndexedScopeDevices = async (
-  env: Env,
-  scopeType: 'company' | 'organization' | 'team',
-  scopeId: string
-): Promise<ScopedRemoteDeviceListRow[] | null> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-  const raw = await env.SCOPED_REMOTE_DEVICES.get(
-    scopedRemoteDeviceScopeIndexKey(scopeType, scopeId)
-  );
-  if (!raw) {
-    return null;
-  }
-  try {
-    return parseIndexedScopedDeviceRows(JSON.parse(raw));
-  } catch {
-    return null;
-  }
-};
 
 const loadGlobalRemoteDeviceByDeviceId = async (
   env: Env,
@@ -2135,365 +1935,28 @@ const deleteGlobalRemoteDeviceIndexes = async (env: Env, deviceId: string): Prom
   }
 };
 
-const buildScopedRemoteDeviceScopePrefixes = (
-  memberships: CompanyMembershipScopeRecord[]
-): string[] => {
-  const prefixes = new Set<string>();
-
-  for (const membership of memberships) {
-    const normalizedCompanyId = normalizeCompanyDomain(membership.companyId || '');
-    if (normalizedCompanyId) {
-      prefixes.add(scopedRemoteDeviceScopePrefix('company', normalizedCompanyId));
-    }
-
-    if (membership.scopeType === 'company' && membership.scopeId?.trim()) {
-      prefixes.add(scopedRemoteDeviceScopePrefix('company', membership.scopeId.trim()));
-    }
-
-    const organizationId =
-      typeof membership.organizationId === 'string' ? membership.organizationId.trim() : '';
-    if (organizationId) {
-      prefixes.add(scopedRemoteDeviceScopePrefix('organization', organizationId));
-    }
-
-    if (membership.scopeType === 'organization' && membership.scopeId?.trim()) {
-      prefixes.add(scopedRemoteDeviceScopePrefix('organization', membership.scopeId.trim()));
-    }
-
-    const teamId = typeof membership.teamId === 'string' ? membership.teamId.trim() : '';
-    if (teamId) {
-      prefixes.add(scopedRemoteDeviceScopePrefix('team', teamId));
-    }
-
-    if (membership.scopeType === 'team' && membership.scopeId?.trim()) {
-      prefixes.add(scopedRemoteDeviceScopePrefix('team', membership.scopeId.trim()));
-    }
+/** Directory entries select candidates; fresh membership and persisted registration grant access. */
+const getAccountTeamDeviceCatalog = async (
+  env: Env, user: AuthenticatedContextUser | undefined
+): Promise<{ devices: Array<ScopedRemoteDeviceListRow & { shared: boolean }>; teams: TeamDefinition[] }> => {
+  if (!user?.id || !user.email) return { devices: [], teams: [] };
+  const teams: TeamDefinition[] = [];
+  const allowed = new Set<string>();
+  for (const team of await accountTeams(env, { userId: user.id, email: user.email })) {
+    const ids = await authorizedDevicesInTeam(env, team, team.deviceIds, user.email);
+    if (ids.size || team.ownerUserId === user.id) teams.push(team);
+    for (const id of ids) allowed.add(id);
   }
-
-  return Array.from(prefixes.values());
+  const ids = [...allowed];
+  const devices: Array<ScopedRemoteDeviceListRow & { shared: boolean }> = [];
+  for (let offset = 0; offset < ids.length; offset += 20) {
+    const batch = await Promise.all(ids.slice(offset, offset + 20).map(id => loadGlobalRemoteDeviceByDeviceId(env, id)));
+    for (const row of batch) if (row && row.enabled !== false) devices.push({ ...row, shared: true });
+  }
+  return { devices, teams };
 };
 
-const listScopedSharedDevicesForMemberships = async (
-  env: Env,
-  memberships: CompanyMembershipScopeRecord[]
-): Promise<ScopedRemoteDeviceListRow[]> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return [];
-  }
 
-  const prefixes = buildScopedRemoteDeviceScopePrefixes(memberships);
-  const seenDevices = new Set<string>();
-  const rows: ScopedRemoteDeviceListRow[] = [];
-
-  for (const prefix of prefixes) {
-    const scopeMatch = /^workspace-device:scope:(company|organization|team):([^:]+):$/.exec(prefix);
-    if (scopeMatch) {
-      const indexedRows = await loadIndexedScopeDevices(
-        env,
-        scopeMatch[1] as 'company' | 'organization' | 'team',
-        scopeMatch[2]
-      );
-      if (indexedRows) {
-        for (const row of indexedRows) {
-          if (row.enabled === false) {
-            continue;
-          }
-          const dedupeKey = `${row.scopeType ?? ''}:${row.scopeId ?? ''}:${row.deviceId}`;
-          if (seenDevices.has(dedupeKey)) {
-            continue;
-          }
-          seenDevices.add(dedupeKey);
-          rows.push(row);
-        }
-        continue;
-      }
-    }
-  }
-
-  return rows.sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left));
-};
-
-const listManagedRegistryDevicesForUser = async (
-  env: import('./team-access-state').TeamAccessEnv,
-  authenticatedUser: AuthenticatedContextUser | undefined
-): Promise<
-  Array<{
-    deviceId: string;
-    deviceName: string;
-    platform?: RegisteredDevicePlatform;
-    specs?: RegisteredDeviceSpecs;
-    enabled: boolean;
-    shared: boolean;
-    registrationType: 'personal' | 'shared' | 'managed';
-    scopeType?: 'company' | 'organization' | 'team';
-    scopeId?: string;
-    companyId?: string;
-    organizationId?: string;
-    teamId?: string;
-    tags?: string[];
-    registeredAt?: string;
-    lastUpdated?: string;
-    lastSeen?: string;
-    isHealthy?: boolean;
-    managedWorkspaces?: Array<Record<string, unknown>>;
-  }>
-> => {
-  const normalizedUserId = authenticatedUser?.id?.trim() || '';
-  const normalizedEmail = authenticatedUser?.email?.trim().toLowerCase() || '';
-  if (!normalizedUserId && !normalizedEmail) {
-    return [];
-  }
-
-  const allowedIds = await authorizedManagedDeviceIds(
-    env, MANAGED_DEVICE_REGISTRY.flatMap(device => device.deviceId ? [device.deviceId] : []), normalizedEmail
-  );
-  return MANAGED_DEVICE_REGISTRY.flatMap(device => {
-    const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
-    if (!deviceId) {
-      return [];
-    }
-    const registryTags = Array.isArray((device as { tags?: unknown }).tags)
-      ? ((device as { tags?: unknown[] }).tags ?? [])
-          .filter((tag): tag is string => typeof tag === 'string')
-          .map(tag => tag.trim().toLowerCase())
-      : [];
-    if (!allowedIds.has(deviceId)) {
-      return [];
-    }
-
-    const ownerUserId = device.remoteAccess?.ownerUserId?.trim() || '';
-    const ownerEmail = device.remoteAccess?.ownerEmail?.trim().toLowerCase() || '';
-    const registeredByUserId = device.remoteAccess?.registeredByUserId?.trim() || '';
-    const registeredByEmail = device.remoteAccess?.registeredByEmail?.trim().toLowerCase() || '';
-    const matchesUser =
-      (normalizedUserId &&
-        (ownerUserId === normalizedUserId || registeredByUserId === normalizedUserId)) ||
-      (normalizedEmail &&
-        (ownerEmail === normalizedEmail || registeredByEmail === normalizedEmail));
-    const agentEmailBoxes = buildManagedDeviceAgentEmailBoxes(device);
-
-    return [
-      {
-        deviceId,
-        deviceName: device.deviceName,
-        ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
-        ...(device.platform ? { platform: device.platform } : {}),
-        ...(device.remoteAccess?.scopeType ? { scopeType: device.remoteAccess.scopeType } : {}),
-        ...(device.remoteAccess?.scopeId ? { scopeId: device.remoteAccess.scopeId } : {}),
-        ...(device.remoteAccess?.companyId ? { companyId: device.remoteAccess.companyId } : {}),
-        ...(device.remoteAccess?.organizationId
-          ? { organizationId: device.remoteAccess.organizationId }
-          : {}),
-        ...(device.remoteAccess?.teamId ? { teamId: device.remoteAccess.teamId } : {}),
-        ...(normalizeRegisteredDeviceSpecs(device.specs)
-          ? { specs: normalizeRegisteredDeviceSpecs(device.specs) }
-          : {}),
-        tags: [
-          'device:managed',
-          ...(device.remoteAccess?.scopeType ? [`scope:${device.remoteAccess.scopeType}`] : []),
-          ...(device.remoteAccess?.scopeId ? [`scope-id:${device.remoteAccess.scopeId}`] : []),
-          ...registryTags,
-        ],
-        enabled: true,
-        shared: !matchesUser,
-        registrationType: 'managed',
-        ...(Array.isArray(device.workspaces) && device.workspaces.length > 0
-          ? {
-              managedWorkspaces: device.workspaces.map(workspace => {
-                const workspaceRecord = workspace as Record<string, unknown>;
-                const generatedWorkspace =
-                  (typeof workspaceRecord.workspaceId === 'string'
-                    ? GENERATED_WORKSPACE_METADATA_BY_ID_OR_SLUG.get(workspaceRecord.workspaceId)
-                    : undefined) ??
-                  (typeof workspaceRecord.slug === 'string'
-                    ? GENERATED_WORKSPACE_METADATA_BY_ID_OR_SLUG.get(workspaceRecord.slug)
-                    : undefined);
-                const mergedWorkspaceRecord = {
-                  ...(generatedWorkspace ?? {}),
-                  ...workspaceRecord,
-                };
-                return {
-                  ...(typeof mergedWorkspaceRecord.slug === 'string'
-                    ? { slug: mergedWorkspaceRecord.slug }
-                    : {}),
-                  ...(typeof mergedWorkspaceRecord.workspaceId === 'string'
-                    ? { workspaceId: mergedWorkspaceRecord.workspaceId }
-                    : {}),
-                  ...(typeof mergedWorkspaceRecord.taskIdPrefix === 'string'
-                    ? { taskIdPrefix: mergedWorkspaceRecord.taskIdPrefix }
-                    : {}),
-                  ...(typeof mergedWorkspaceRecord.companyId === 'string'
-                    ? { companyId: mergedWorkspaceRecord.companyId }
-                    : {}),
-                  ...(typeof mergedWorkspaceRecord.companyName === 'string'
-                    ? { companyName: mergedWorkspaceRecord.companyName }
-                    : {}),
-                  ...(typeof mergedWorkspaceRecord.companyLogoUrl === 'string'
-                    ? { companyLogoUrl: mergedWorkspaceRecord.companyLogoUrl }
-                    : {}),
-                  ...(mergedWorkspaceRecord.runtimeConfig &&
-                  typeof mergedWorkspaceRecord.runtimeConfig === 'object' &&
-                  !Array.isArray(mergedWorkspaceRecord.runtimeConfig)
-                    ? { runtimeConfig: mergedWorkspaceRecord.runtimeConfig }
-                    : {}),
-                  ...(typeof mergedWorkspaceRecord.primaryAssistantAgentId === 'string'
-                    ? { primaryAssistantAgentId: mergedWorkspaceRecord.primaryAssistantAgentId }
-                    : {}),
-                  primaryAssistantName: getManagedDeviceAgentName(device),
-                  ...(typeof mergedWorkspaceRecord.primaryAssistantShortDescription === 'string'
-                    ? {
-                        primaryAssistantShortDescription:
-                          mergedWorkspaceRecord.primaryAssistantShortDescription,
-                      }
-                    : {}),
-                  ...(Array.isArray(mergedWorkspaceRecord.primaryAssistantExamplePhrases)
-                    ? {
-                        primaryAssistantExamplePhrases:
-                          mergedWorkspaceRecord.primaryAssistantExamplePhrases,
-                      }
-                    : {}),
-                  ...employeeProfileForWorkspace(
-                    deviceId,
-                    String(mergedWorkspaceRecord.workspaceId ?? '')
-                  ),
-                  ...(Array.isArray(mergedWorkspaceRecord.remoteAccessAllowedEmailPatterns)
-                    ? {
-                        remoteAccessAllowedEmailPatterns:
-                          mergedWorkspaceRecord.remoteAccessAllowedEmailPatterns,
-                      }
-                    : {}),
-                };
-              }),
-            }
-          : {}),
-      },
-    ];
-  });
-};
-
-const HIDDEN_HOST_TRANSPORT_DEVICE_IDS = new Set(
-  MANAGED_DEVICE_REGISTRY.flatMap(device => {
-    const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
-    const tags = Array.isArray((device as { tags?: unknown }).tags)
-      ? ((device as { tags?: unknown[] }).tags ?? [])
-          .filter((tag): tag is string => typeof tag === 'string')
-          .map(tag => tag.trim().toLowerCase())
-      : [];
-    return deviceId &&
-      (device as { runtimeTarget?: unknown }).runtimeTarget === 'host' &&
-      tags.includes('lucas-host')
-      ? [deviceId]
-      : [];
-  })
-);
-
-const isHiddenHostTransportDeviceId = (deviceId: string | null | undefined): boolean =>
-  typeof deviceId === 'string' && HIDDEN_HOST_TRANSPORT_DEVICE_IDS.has(deviceId.trim());
-
-const loadScopedSharedDeviceForUser = async (
-  env: Env,
-  userId: string,
-  deviceId: string
-): Promise<ScopedRemoteDeviceListRow | null> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-
-  const normalizedDeviceId = deviceId.trim();
-  if (!normalizedDeviceId) {
-    return null;
-  }
-
-  const memberships = await listCompanyMembershipsForUser(env, userId);
-  const scopePrefixes = buildScopedRemoteDeviceScopePrefixes(memberships);
-  for (const prefix of scopePrefixes) {
-    const raw = await env.SCOPED_REMOTE_DEVICES.get(`${prefix}device:${normalizedDeviceId}`);
-    if (!raw) {
-      continue;
-    }
-    try {
-      const parsed = normalizeScopedRemoteDeviceListRow(
-        JSON.parse(raw),
-        `${prefix}device:${normalizedDeviceId}`
-      );
-      if (parsed && parsed.enabled !== false) {
-        return parsed;
-      }
-    } catch {
-      continue;
-    }
-  }
-
-  return null;
-};
-
-const loadCompanyScopedSharedDeviceForEmailDomain = async (
-  env: Env,
-  email: string | null | undefined,
-  deviceId: string
-): Promise<ScopedRemoteDeviceListRow | null> => {
-  const normalizedDeviceId = deviceId.trim();
-  const companyId = normalizeCompanyDomain(getEmailDomain(email));
-  if (!normalizedDeviceId || !companyId) {
-    return null;
-  }
-
-  const registeredCompany = await resolveRegisteredCompany(env, companyId);
-  const scopeId = normalizeCompanyDomain(registeredCompany?.companyId) || companyId;
-  if (!scopeId) {
-    return null;
-  }
-
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-
-  const key = `${scopedRemoteDeviceScopePrefix('company', scopeId)}device:${normalizedDeviceId}`;
-  const raw = await env.SCOPED_REMOTE_DEVICES.get(key);
-  if (!raw) {
-    return null;
-  }
-
-  try {
-    const parsed = normalizeScopedRemoteDeviceListRow(JSON.parse(raw), key);
-    if (parsed && parsed.enabled !== false) {
-      return parsed;
-    }
-  } catch {
-    return null;
-  }
-
-  return null;
-};
-
-const loadScopedSharedDeviceByDeviceId = async (
-  env: Env,
-  deviceId: string
-): Promise<ScopedRemoteDeviceListRow | null> => {
-  const normalizedDeviceId = deviceId.trim();
-  if (!normalizedDeviceId) {
-    return null;
-  }
-
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-
-  const indexedRows = await loadIndexedScopedDevicesByDeviceId(env, normalizedDeviceId);
-  if (indexedRows) {
-    return (
-      indexedRows
-        .filter(row => row.enabled !== false)
-        .sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left))[0] ??
-      null
-    );
-  }
-  return null;
-};
-
-void loadScopedSharedDeviceForUser;
-void loadCompanyScopedSharedDeviceForEmailDomain;
-void loadScopedSharedDeviceByDeviceId;
 
 const scopedRemoteDeviceKey = (
   scopeType: 'company' | 'organization' | 'team',
@@ -3277,7 +2740,6 @@ export const USER_WORKER_PUBLIC_ROUTES = [
 ];
 
 const ALLOWED_OAUTH_REDIRECT_ORIGINS = new Set([
-  'https://console.aglit.ai',
   'http://localhost:49117',
   'http://127.0.0.1:49117',
   'http://localhost:49118',
@@ -3301,10 +2763,10 @@ const ALLOWED_CUSTOM_OAUTH_REDIRECT_URIS = new Set([
 const normalizeCustomOauthRedirectUri = (parsed: URL): string =>
   `${parsed.protocol}//${parsed.host}${parsed.pathname}`.replace(/\/+$/, '');
 
-const isAllowedOauthRedirectUri = (redirectUri: string): boolean => {
+const isAllowedOauthRedirectUri = (redirectUri: string, env: Env): boolean => {
   try {
     const parsed = new URL(redirectUri);
-    const matchesAllowedOrigin = Array.from(ALLOWED_OAUTH_REDIRECT_ORIGINS).some(
+    const matchesAllowedOrigin = [`https://console.${env.DOMAIN_NAME || 'aglit.ai'}`, ...ALLOWED_OAUTH_REDIRECT_ORIGINS].some(
       allowedOrigin => new URL(allowedOrigin).origin === parsed.origin
     );
     if (matchesAllowedOrigin) {
@@ -3492,40 +2954,6 @@ const resolveMicrosoftLoginOauthCredentials = (
 
 const buildSyntheticXEmail = (xId: string): string => `x_${xId}@users.x.aglit.local`;
 
-const EMAIL_LOGIN_FROM = 'no-reply@aglit.ai';
-const EMAIL_LOGIN_SUBJECT = 'Your Aglit AI sign in code';
-const EMAIL_LOGIN_CODE_TTL_SECONDS = 5 * 60;
-const EMAIL_LOGIN_CHALLENGE_MAX_ATTEMPTS = 3;
-const EMAIL_LOGIN_REQUEST_WINDOW_SECONDS = 5 * 60;
-const EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_WINDOW = 5;
-const EMAIL_LOGIN_MAX_REQUESTS_PER_IP_WINDOW = 20;
-const EMAIL_LOGIN_VERIFY_WINDOW_SECONDS = 5 * 60;
-const EMAIL_LOGIN_MAX_VERIFY_ATTEMPTS_PER_IP_WINDOW = 30;
-const EMAIL_LOGIN_CHALLENGE_PREFIX = 'email-login:challenge:';
-const EMAIL_LOGIN_RATE_PREFIX = 'email-login:rate:';
-const EMAIL_LOGIN_ADDRESS_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const EMAIL_LOGIN_CODE_RE = /^\d{6}$/;
-
-type EmailLoginChallengeRecord = {
-  email: string;
-  code?: string;
-  codeHash?: string;
-  createdAt: number;
-  expiresAt: number;
-  attempts: number;
-};
-
-const normalizeEmailAddress = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const normalized = value.trim().toLowerCase();
-  if (!normalized || !EMAIL_LOGIN_ADDRESS_RE.test(normalized)) {
-    return null;
-  }
-  return normalized;
-};
-
 const resolveClientIp = (req: WorkerContext['req']): string => {
   const cfIp = req.header('cf-connecting-ip')?.trim();
   if (cfIp) {
@@ -3542,153 +2970,6 @@ const resolveClientIp = (req: WorkerContext['req']): string => {
     }
   }
   return 'unknown';
-};
-
-const challengeKeyForEmail = (email: string): string => `${EMAIL_LOGIN_CHALLENGE_PREFIX}${email}`;
-
-const rateLimitKey = (
-  scope: 'request_ip' | 'request_email' | 'verify_ip',
-  identifier: string,
-  windowSeconds: number
-): string => {
-  const bucket = Math.floor(Date.now() / (windowSeconds * 1000));
-  return `${EMAIL_LOGIN_RATE_PREFIX}${scope}:${identifier}:${bucket}`;
-};
-
-const incrementRateLimit = async (
-  kv: KVNamespace,
-  key: string,
-  ttlSeconds: number
-): Promise<number> => {
-  const currentRaw = await kv.get(key, 'text');
-  const current = Number.parseInt(currentRaw || '0', 10);
-  const next = Number.isFinite(current) && current >= 0 ? current + 1 : 1;
-  await kv.put(key, String(next), { expirationTtl: Math.max(1, ttlSeconds * 2) });
-  return next;
-};
-
-const generateEmailLoginCode = (): string => {
-  const random = crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000;
-  return String(random).padStart(6, '0');
-};
-
-const hashEmailLoginCode = async (secret: string, email: string, code: string): Promise<string> => {
-  const encoder = new TextEncoder();
-  const payload = encoder.encode(`${secret}:${email}:${code}`);
-  const digest = await crypto.subtle.digest('SHA-256', payload);
-  const bytes = new Uint8Array(digest);
-  return Array.from(bytes)
-    .map(byte => byte.toString(16).padStart(2, '0'))
-    .join('');
-};
-
-const timingSafeEqualHex = (left: string, right: string): boolean => {
-  if (left.length !== right.length) {
-    return false;
-  }
-  let mismatch = 0;
-  for (let index = 0; index < left.length; index += 1) {
-    mismatch |= left.charCodeAt(index) ^ right.charCodeAt(index);
-  }
-  return mismatch === 0;
-};
-
-const sanitizeHeaderValue = (value: string): string =>
-  value.replace(/\r/g, ' ').replace(/\n/g, ' ').trim();
-
-const buildMimeMessage = (payload: {
-  from: string;
-  to: string;
-  subject: string;
-  text: string;
-  html: string;
-}): string => {
-  const boundary = `aglit_alt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-  const headers = [
-    `From: ${sanitizeHeaderValue(payload.from)}`,
-    `To: ${sanitizeHeaderValue(payload.to)}`,
-    `Subject: ${sanitizeHeaderValue(payload.subject)}`,
-    'MIME-Version: 1.0',
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
-    '',
-  ];
-
-  const parts = [
-    `--${boundary}`,
-    'Content-Type: text/plain; charset="UTF-8"',
-    'Content-Transfer-Encoding: 7bit',
-    '',
-    payload.text,
-    `--${boundary}`,
-    'Content-Type: text/html; charset="UTF-8"',
-    'Content-Transfer-Encoding: 7bit',
-    '',
-    payload.html,
-    `--${boundary}--`,
-    '',
-  ];
-
-  return [...headers, ...parts].join('\r\n');
-};
-
-const sendEmailLoginCode = async (
-  env: Env,
-  to: string,
-  code: string,
-  options: { refreshTokenOverride?: string | null } = {}
-): Promise<{ delivery: 'gmail-service-account' | 'development-log' }> => {
-  if (
-    (env.ENVIRONMENT || '').trim().toLowerCase() !== 'production' &&
-    !hasGmailSendCredentials(env)
-  ) {
-    console.info(`[email-login] development verification code for ${to} is ${code}`);
-    return { delivery: 'development-log' };
-  }
-  const content = buildAglitEmailLoginCodeContent(code, {
-    expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
-  });
-  const raw = buildMimeMessage({
-    from: getGmailSendFromEmail(env, EMAIL_LOGIN_FROM),
-    to,
-    subject: EMAIL_LOGIN_SUBJECT,
-    text: content.text,
-    html: content.html,
-  });
-
-  return sendGmailRawMessage(env, raw, options);
-};
-
-const shouldDelegateEmailLoginAuth = (_env: Env): boolean => false;
-
-const resolveCanonicalPublicApiBaseUrl = (env: Env): string => {
-  const domainName = (env.DOMAIN_NAME || 'aglit.ai').trim().replace(/^https?:\/\//, '');
-  const rootDomain = domainName.endsWith('.aglit.ai')
-    ? 'aglit.ai'
-    : domainName.replace(/^app\./, '');
-  return `https://console.${rootDomain}`;
-};
-
-const proxyCanonicalEmailLoginAuth = async (
-  c: WorkerContext,
-  path: '/auth/email/request-code' | '/auth/email/verify-code',
-  payload: Record<string, unknown>
-): Promise<Response> => {
-  const response = await fetch(`${resolveCanonicalPublicApiBaseUrl(c.env)}${path}`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
-  const responseHeaders = new Headers();
-  const contentType = response.headers.get('content-type');
-  if (contentType) {
-    responseHeaders.set('content-type', contentType);
-  }
-  return new Response(await response.text(), {
-    status: response.status,
-    headers: responseHeaders,
-  });
 };
 
 const deriveEmailLoginNames = (email: string): { firstName: string; lastName: string } => {
@@ -3820,7 +3101,7 @@ app.post('/oauth/meta/exchange', async c => {
       );
     }
 
-    if (!isAllowedOauthRedirectUri(redirectUri)) {
+    if (!isAllowedOauthRedirectUri(redirectUri, c.env)) {
       return c.json(
         {
           error: 'Unauthorized',
@@ -3973,7 +3254,7 @@ app.get('/oauth/x/request-token', async c => {
       );
     }
 
-    if (!isAllowedOauthRedirectUri(callbackUrl)) {
+    if (!isAllowedOauthRedirectUri(callbackUrl, c.env)) {
       return c.json(
         {
           error: 'Unauthorized',
@@ -4041,99 +3322,12 @@ app.post('/auth/email/request-code', async c => {
       );
     }
 
-    if (shouldDelegateEmailLoginAuth(c.env)) {
-      return proxyCanonicalEmailLoginAuth(c, '/auth/email/request-code', {
-        email: normalizedEmail,
-      });
-    }
-
-    const clientIp = resolveClientIp(c.req);
-    const requestIpCount = await incrementRateLimit(
-      c.env.USER_SESSIONS,
-      rateLimitKey('request_ip', clientIp, EMAIL_LOGIN_REQUEST_WINDOW_SECONDS),
-      EMAIL_LOGIN_REQUEST_WINDOW_SECONDS
-    );
-    if (requestIpCount > EMAIL_LOGIN_MAX_REQUESTS_PER_IP_WINDOW) {
-      return c.json(
-        {
-          error: 'Too Many Requests',
-          message: 'Too many code requests. Please wait before trying again.',
-          retryAfterSeconds: EMAIL_LOGIN_REQUEST_WINDOW_SECONDS,
-        },
-        429
-      );
-    }
-
-    const requestEmailCount = await incrementRateLimit(
-      c.env.USER_SESSIONS,
-      rateLimitKey('request_email', normalizedEmail, EMAIL_LOGIN_REQUEST_WINDOW_SECONDS),
-      EMAIL_LOGIN_REQUEST_WINDOW_SECONDS
-    );
-    if (requestEmailCount > EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_WINDOW) {
-      return c.json(
-        {
-          error: 'Too Many Requests',
-          message: 'Too many code requests for this email. Please wait before trying again.',
-          retryAfterSeconds: EMAIL_LOGIN_REQUEST_WINDOW_SECONDS,
-        },
-        429
-      );
-    }
-
-    if (isFixedReviewLoginEmail(c.env, normalizedEmail)) {
-      return c.json({
-        success: true,
-        codeSent: true,
-        expiresInSeconds: 24 * 60 * 60,
-        delivery: 'app-review-fixed-code',
-      });
-    }
-
-    const code = generateEmailLoginCode();
-    const now = Date.now();
-    const expiresAt = now + EMAIL_LOGIN_CODE_TTL_SECONDS * 1000;
-    const signingSecret = c.env.AGLIT_EMAIL_LOGIN_SIGNING_KEY?.trim();
-    const challenge: EmailLoginChallengeRecord = {
-      email: normalizedEmail,
-      code,
-      ...(signingSecret
-        ? {
-            codeHash: await hashEmailLoginCode(signingSecret, normalizedEmail, code),
-          }
-        : {}),
-      createdAt: now,
-      expiresAt,
-      attempts: 0,
-    };
-
-    await c.env.USER_SESSIONS.put(
-      challengeKeyForEmail(normalizedEmail),
-      JSON.stringify(challenge),
-      {
-        expirationTtl: EMAIL_LOGIN_CODE_TTL_SECONDS + 60,
-      }
-    );
 
     try {
-      const deliveryResult = await sendEmailLoginCode(c.env, normalizedEmail, code);
-
-      return c.json({
-        success: true,
-        codeSent: true,
-        expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
-        delivery: deliveryResult.delivery,
-      });
+      return c.json(await requestEmailLoginChallengeCode(c.env, normalizedEmail, resolveClientIp(c.req)));
     } catch (error) {
-      console.error('Email login code delivery error:', error);
-      await c.env.USER_SESSIONS.delete(challengeKeyForEmail(normalizedEmail));
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message: 'Email verification is temporarily unavailable. Please try again later.',
-          reason: 'email_login_delivery_unavailable',
-        },
-        503
-      );
+      if (error instanceof EmailLoginError) return c.json(error.body, error.status as 400 | 401 | 429);
+      return c.json({ error: 'Service Unavailable', message: 'Email verification is temporarily unavailable. Please try again later.', reason: 'email_login_delivery_unavailable' }, 503);
     }
   } catch (error) {
     console.error('Email login code request error:', error);
@@ -4147,7 +3341,7 @@ app.post('/auth/email/request-code', async c => {
   }
 });
 
-// POST /auth/email/demo-eligibility - Check whether an email domain is eligible for demo access
+// Legacy preflight: every valid email can request a sign-in code.
 app.post('/auth/email/demo-eligibility', async c => {
   try {
     const requestBody = (await c.req.json().catch(() => ({}))) as { email?: string };
@@ -4162,47 +3356,7 @@ app.post('/auth/email/demo-eligibility', async c => {
       );
     }
 
-    // This preflight permits login only; team/device authorization still requires membership.
-    if (isInviteQaLoginEmail(c.env, normalizedEmail)) {
-      return c.json({ success: true, eligible: true, companyDomain: null });
-    }
-
-    const demoAccountCompany = await resolveModelDemoAccountCompany(c.env, normalizedEmail);
-    if (demoAccountCompany) {
-      return c.json({
-        success: true,
-        eligible: true,
-        companyDomain: demoAccountCompany.companyId,
-        companyId: demoAccountCompany.companyId,
-        companyName: demoAccountCompany.companyName,
-      });
-    }
-
-    const companyDomain = normalizeCompanyDomain(getEmailDomain(normalizedEmail));
-    if (!companyDomain) {
-      return c.json({
-        success: true,
-        eligible: false,
-        companyDomain: null,
-      });
-    }
-
-    const registeredCompany = await resolveRegisteredCompany(c.env, companyDomain);
-    if (!registeredCompany) {
-      return c.json({
-        success: true,
-        eligible: false,
-        companyDomain,
-      });
-    }
-
-    return c.json({
-      success: true,
-      eligible: true,
-      companyDomain,
-      companyId: registeredCompany.companyId,
-      companyName: registeredCompany.companyName,
-    });
+    return c.json({ success: true, eligible: true, companyDomain: null });
   } catch (error) {
     console.error('Email demo eligibility check error:', error);
     return c.json(
@@ -4232,7 +3386,7 @@ app.post('/auth/email/verify-code', async c => {
       );
     }
 
-    if (!EMAIL_LOGIN_CODE_RE.test(normalizedCode)) {
+    if (!isValidEmailLoginCode(normalizedCode)) {
       return c.json(
         {
           error: 'Bad Request',
@@ -4242,108 +3396,20 @@ app.post('/auth/email/verify-code', async c => {
       );
     }
 
-    if (shouldDelegateEmailLoginAuth(c.env)) {
-      return proxyCanonicalEmailLoginAuth(c, '/auth/email/verify-code', {
-        email: normalizedEmail,
-        code: normalizedCode,
-      });
-    }
 
-    const clientIp = resolveClientIp(c.req);
-    const verifyIpCount = await incrementRateLimit(
-      c.env.USER_SESSIONS,
-      rateLimitKey('verify_ip', clientIp, EMAIL_LOGIN_VERIFY_WINDOW_SECONDS),
-      EMAIL_LOGIN_VERIFY_WINDOW_SECONDS
-    );
-    if (verifyIpCount > EMAIL_LOGIN_MAX_VERIFY_ATTEMPTS_PER_IP_WINDOW) {
-      return c.json(
-        {
-          error: 'Too Many Requests',
-          message: 'Too many verification attempts. Please wait before trying again.',
-          retryAfterSeconds: EMAIL_LOGIN_VERIFY_WINDOW_SECONDS,
-        },
-        429
-      );
-    }
-
-    const appReviewCodeMatches = isFixedReviewLoginCode(c.env, normalizedEmail, normalizedCode);
-
-    if (!appReviewCodeMatches) {
-      const challengeKey = challengeKeyForEmail(normalizedEmail);
-      const challengeRaw = await c.env.USER_SESSIONS.get(challengeKey, 'text');
-      if (!challengeRaw) {
-        return c.json(
-          {
-            error: 'Unauthorized',
-            message: 'Invalid or expired verification code.',
-          },
-          401
-        );
-      }
-
-      let challenge: EmailLoginChallengeRecord;
-      try {
-        challenge = JSON.parse(challengeRaw) as EmailLoginChallengeRecord;
-      } catch {
-        await c.env.USER_SESSIONS.delete(challengeKey);
-        return c.json(
-          {
-            error: 'Unauthorized',
-            message: 'Invalid or expired verification code.',
-          },
-          401
-        );
-      }
-
-      const now = Date.now();
-      if (challenge.expiresAt <= now) {
-        await c.env.USER_SESSIONS.delete(challengeKey);
-        return c.json(
-          {
-            error: 'Unauthorized',
-            message: 'Invalid or expired verification code.',
-          },
-          401
-        );
-      }
-
-      const storedCode = typeof challenge.code === 'string' ? challenge.code.trim() : '';
-      const signingSecret = c.env.AGLIT_EMAIL_LOGIN_SIGNING_KEY?.trim();
-      const matches =
-        storedCode.length > 0
-          ? timingSafeEqualHex(storedCode, normalizedCode)
-          : signingSecret && challenge.codeHash
-            ? timingSafeEqualHex(
-                await hashEmailLoginCode(signingSecret!, normalizedEmail, normalizedCode),
-                challenge.codeHash!
-              )
-            : false;
-      if (!matches) {
-        challenge.attempts = Number.isFinite(challenge.attempts) ? challenge.attempts + 1 : 1;
-        if (challenge.attempts >= EMAIL_LOGIN_CHALLENGE_MAX_ATTEMPTS) {
-          await c.env.USER_SESSIONS.delete(challengeKey);
-        } else {
-          const remainingTtlSeconds = Math.max(1, Math.floor((challenge.expiresAt - now) / 1000));
-          await c.env.USER_SESSIONS.put(challengeKey, JSON.stringify(challenge), {
-            expirationTtl: remainingTtlSeconds,
-          });
-        }
-        return c.json(
-          {
-            error: 'Unauthorized',
-            message: 'Invalid or expired verification code.',
-          },
-          401
-        );
-      }
-
-      await c.env.USER_SESSIONS.delete(challengeKey);
+    try {
+      await verifyEmailLoginChallengeCode(c.env, normalizedEmail, normalizedCode, resolveClientIp(c.req));
+    } catch (error) {
+      if (error instanceof EmailLoginError) return c.json(error.body, error.status as 400 | 401 | 429);
+      throw error;
     }
 
     const userService = c.get('userService');
     const authService = c.get('authService');
     let user = await userService.getUserByEmail(normalizedEmail);
     if (!user) {
+      if (!await accountLoginAllowed(c.env, normalizedEmail))
+        return c.json({ error: 'Invitation required', message: 'Your email was verified. You need an invitation to create an Aglit account.' }, 403);
       const names = deriveEmailLoginNames(normalizedEmail);
       const createResult = await userService.createUser(
         {
@@ -4416,7 +3482,6 @@ app.post('/create-with-oauth', async c => {
 
     const authService = c.get('authService');
     const userService = c.get('userService');
-    let enterpriseSeatWarning: string | undefined;
 
     // Resolve user info based on provider
     let userEmail: string;
@@ -4505,7 +3570,7 @@ app.post('/create-with-oauth', async c => {
           const appleRedirectUri =
             tokenExchangeClientId === getAppleMobileBundleId(c.env)
               ? undefined
-              : requestBody.redirectUri || 'https://console.aglit.ai/auth/apple/callback';
+              : requestBody.redirectUri || `https://console.${c.env.DOMAIN_NAME || 'aglit.ai'}/auth/apple/callback`;
 
           const tokenResult = await authService.exchangeAppleAuthorizationCode(
             authorizationCode,
@@ -4547,7 +3612,7 @@ app.post('/create-with-oauth', async c => {
       const normalizedGoogleApiAccessToken = googleApiAccessToken?.trim() || null;
       const normalizedGoogleLoginIdentityToken = googleLoginIdentityToken?.trim() || null;
 
-      if (normalizedRedirectUri && !isAllowedOauthRedirectUri(normalizedRedirectUri)) {
+      if (normalizedRedirectUri && !isAllowedOauthRedirectUri(normalizedRedirectUri, c.env)) {
         console.warn(
           '⚠️ [Hono] Ignoring OAuth callback with unexpected redirect:',
           normalizedRedirectUri
@@ -4721,7 +3786,7 @@ app.post('/create-with-oauth', async c => {
         );
       }
 
-      if (!isAllowedOauthRedirectUri(normalizedRedirectUri)) {
+      if (!isAllowedOauthRedirectUri(normalizedRedirectUri, c.env)) {
         return c.json(
           {
             error: 'Unauthorized',
@@ -4818,7 +3883,7 @@ app.post('/create-with-oauth', async c => {
         );
       }
 
-      if (!isAllowedOauthRedirectUri(normalizedRedirectUri)) {
+      if (!isAllowedOauthRedirectUri(normalizedRedirectUri, c.env)) {
         return c.json(
           {
             error: 'Unauthorized',
@@ -4974,7 +4039,7 @@ app.post('/create-with-oauth', async c => {
           );
         }
 
-        if (!isAllowedOauthRedirectUri(normalizedRedirectUri)) {
+        if (!isAllowedOauthRedirectUri(normalizedRedirectUri, c.env)) {
           return c.json(
             {
               error: 'Unauthorized',
@@ -5064,6 +4129,8 @@ app.post('/create-with-oauth', async c => {
       );
     }
     userEmail = normalizedUserEmail;
+    if (!await accountLoginAllowed(c.env, userEmail))
+      return c.json({ error: 'Invitation required', message: 'Ask a team administrator for an invitation.' }, 403);
 
     // Check if user already exists
     let user = await userService.getUserByEmail(userEmail);
@@ -5404,59 +4471,6 @@ app.post('/create-with-oauth', async c => {
         ? Math.max(60, expiresInSeconds)
         : undefined;
 
-    if (!userAlreadyExists && user.email && c.env.ENTERPRISE_SEATS) {
-      const domain = user.email.split('@')[1]?.toLowerCase() ?? null;
-
-      if (domain) {
-        const seatKey = `enterprise_seats:${domain}`;
-        try {
-          let record: EnterpriseSeatRecord | null = null;
-          const existing = await c.env.ENTERPRISE_SEATS.get(seatKey);
-          if (existing) {
-            try {
-              record = JSON.parse(existing) as EnterpriseSeatRecord;
-            } catch (parseError) {
-              console.warn(
-                `[EnterpriseSeats] Failed to parse existing record for domain ${domain}:`,
-                parseError
-              );
-            }
-          }
-
-          const nowIso = new Date().toISOString();
-          if (!record) {
-            record = {
-              domain,
-              totalSeats: 0,
-              usedSeats: 0,
-              updatedAt: nowIso,
-            };
-          }
-
-          record.usedSeats = Math.max(0, (record.usedSeats ?? 0) + 1);
-          record.updatedAt = nowIso;
-          record.lastSeatChangeAt = nowIso;
-
-          const totalSeats = typeof record.totalSeats === 'number' ? record.totalSeats : 0;
-          const remainingSeats = totalSeats - record.usedSeats;
-
-          if (totalSeats <= 0 || remainingSeats < 0) {
-            enterpriseSeatWarning =
-              'Your organization has reached its allocated Enterprise seats. Our team will contact you to extend your seat capacity.';
-            console.error(
-              `[EnterpriseSeats] Seat allocation exceeded for domain ${domain}. totalSeats=${totalSeats}, usedSeats=${record.usedSeats}`
-            );
-          }
-
-          await c.env.ENTERPRISE_SEATS.put(seatKey, JSON.stringify(record));
-        } catch (seatError) {
-          console.error(
-            `[EnterpriseSeats] Failed to update enterprise seat allocation for domain ${domain}:`,
-            seatError
-          );
-        }
-      }
-    }
 
     const shouldPersistUserUpdate =
       userUpdatePayload.firstName !== undefined ||
@@ -5598,7 +4612,6 @@ app.post('/create-with-oauth', async c => {
       accessTokenExpiresAt: effectiveAccessTokenExpiresAt,
       scopes,
       csrfToken: session.csrfToken,
-      seatWarning: enterpriseSeatWarning,
     };
 
     return c.json(response, 201);
@@ -6031,42 +5044,8 @@ app.get('/me/demo-eligibility', requireAuth, async c => {
     );
   }
 
-  const demoAccountCompany = await resolveModelDemoAccountCompany(c.env, authenticatedUser.email);
-  if (demoAccountCompany) {
-    return c.json({
-      success: true,
-      eligible: true,
-      companyDomain: demoAccountCompany.companyId,
-      companyId: demoAccountCompany.companyId,
-      companyName: demoAccountCompany.companyName,
-    });
-  }
-
-  const companyDomain = normalizeCompanyDomain(getEmailDomain(authenticatedUser.email));
-  if (!companyDomain) {
-    return c.json({
-      success: true,
-      eligible: false,
-      companyDomain: null,
-    });
-  }
-
-  const registeredCompany = await resolveRegisteredCompany(c.env, companyDomain);
-  if (!registeredCompany) {
-    return c.json({
-      success: true,
-      eligible: false,
-      companyDomain,
-    });
-  }
-
-  return c.json({
-    success: true,
-    eligible: true,
-    companyDomain,
-    companyId: registeredCompany.companyId,
-    companyName: registeredCompany.companyName,
-  });
+  // Compatibility for older clients. Eligibility does not grant access to any computer.
+  return c.json({ success: true, eligible: true, companyDomain: null });
 });
 
 // PUT /me - Update current user's data
@@ -6601,11 +5580,34 @@ app.post('/me/devices', requireAuth, async c => {
       );
     }
 
+    if (!getTeamManagementActor(c)) return c.json({ error: 'Verified owner account required' }, 403);
+    if (!c.env.SCOPED_REMOTE_DEVICES) return c.json({ error: 'Device identity enrollment unavailable' }, 503);
     const body = (await c.req.json()) as Record<string, unknown>;
+    if (!body || Array.isArray(body) || Object.keys(body).some(key =>
+      !['deviceId', 'deviceName', 'publicKey', 'appVersion', 'platform', 'specs', 'agentEmailBoxes', 'enabled'].includes(key)))
+      return c.json({ error: 'Invalid or unknown computer registration inputs' }, 400);
+    if ((body.enabled !== undefined && typeof body.enabled !== 'boolean') ||
+        (body.appVersion !== undefined && (typeof body.appVersion !== 'string' || body.appVersion.length > 128)) ||
+        (body.platform !== undefined && !['mac', 'win', 'linux'].includes(String(body.platform))) ||
+        (body.specs !== undefined && !isDeviceHeartbeat({ platform: body.platform ?? 'mac', specs: body.specs })) ||
+        (body.agentEmailBoxes !== undefined && (!Array.isArray(body.agentEmailBoxes) || body.agentEmailBoxes.length > 50 || body.agentEmailBoxes.some(value =>
+          !value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key =>
+            !['agentId', 'actualEmail', 'emailAlias'].includes(key) || typeof value[key] !== 'string' || value[key].length > 256)))))
+      return c.json({ error: 'Invalid computer registration metadata' }, 400);
+    let publicKey: string | undefined, publicKeyFingerprint: string | undefined;
+    if (body.publicKey !== undefined) {
+      if (typeof body.publicKey !== 'string' || body.publicKey.length > 8192) return c.json({ error: 'Invalid public key' }, 400);
+      try {
+        const key = createPublicKey(body.publicKey);
+        if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) throw Error('RSA key required');
+        publicKey = key.export({ type: 'spki', format: 'pem' }).toString();
+        publicKeyFingerprint = createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex');
+      } catch { return c.json({ error: 'Invalid public key' }, 400); }
+    }
     const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim().toLowerCase() : '';
     const deviceName = typeof body.deviceName === 'string' ? body.deviceName.trim() : '';
 
-    if (!deviceId || !deviceName) {
+    if (!deviceId || !deviceName || deviceId.length > 128 || deviceName.length > 120) {
       return c.json(
         {
           error: 'Bad Request',
@@ -6664,15 +5666,15 @@ app.post('/me/devices', requireAuth, async c => {
     const normalizedSpecs =
       normalizeRegisteredDeviceSpecs(body.specs) ||
       normalizeRegisteredDeviceSpecs(existingDevice?.specs);
-    const managedRegistryDevice = (
-      await listManagedRegistryDevicesForUser(c.env, authenticatedUser)
-    ).find(device => device.deviceId === deviceId);
-    const managedWorkspaces = Array.isArray(managedRegistryDevice?.managedWorkspaces)
-      ? managedRegistryDevice.managedWorkspaces
-      : existingDevice?.managedWorkspaces;
+    const managedWorkspaces = existingDevice?.managedWorkspaces;
 
+    const enrolled = await enrolledComputerIdentity(c.env, deviceId);
+    const pinned = await c.env.SUBDOMAIN_REGISTRY?.get<{ publicKeyFingerprint?: string }>(`device-tunnel-binding:${deviceId}`, 'json');
+    if (publicKeyFingerprint && [existingDevice?.publicKeyFingerprint, pinned?.publicKeyFingerprint, enrolled?.publicKeyFingerprint].some(pin => pin && pin !== publicKeyFingerprint))
+      return c.json({ error: 'Computer key differs; existing identity preserved' }, 409);
     const newDevice: DeviceRegistration = {
       ...(existingDevice ?? {}),
+      ...(publicKey ? { publicKey, publicKeyFingerprint } : {}),
       deviceId,
       deviceName,
       ...(normalizedAgentEmailBoxes ? { agentEmailBoxes: normalizedAgentEmailBoxes } : {}),
@@ -6690,7 +5692,8 @@ app.post('/me/devices', requireAuth, async c => {
 
     // Old clients and process restarts may repeat registration. Preserve live
     // presence without rewriting the owner list, device row or either index.
-    if (existingDevice?.enabled === true && newDevice.enabled && normalizedPlatform && normalizedSpecs &&
+    if (enrolled?.publicKeyFingerprint === newDevice.publicKeyFingerprint && enrolled?.ownerUserId === authenticatedUser.id &&
+        existingDevice?.publicKeyFingerprint === newDevice.publicKeyFingerprint && existingDevice?.enabled === true && newDevice.enabled && normalizedPlatform && normalizedSpecs &&
         remoteDeviceRegistrationSignature(existingDevice) === remoteDeviceRegistrationSignature(newDevice) &&
         await writeCurrentDeviceTelemetry(c.env, { deviceId, platform: normalizedPlatform,
           specs: normalizedSpecs, lastSeen: now })) {
@@ -6713,6 +5716,7 @@ app.post('/me/devices', requireAuth, async c => {
         deviceId,
         error: error instanceof Error ? error.message : String(error),
       });
+      return c.json({ error: 'Device identity enrollment unavailable. Retry registration.' }, 503);
     }
 
     try {
@@ -6772,20 +5776,6 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
           message: 'deviceId is required',
         },
         400
-      );
-    }
-
-    const isManagedRegistryDevice = MANAGED_DEVICE_REGISTRY.some(device => {
-      const managedDeviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
-      return managedDeviceId === deviceId;
-    });
-    if (isManagedRegistryDevice) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Managed demo devices cannot be deleted',
-        },
-        403
       );
     }
 
@@ -6880,266 +5870,89 @@ app.get('/me/devices', requireAuth, async c => {
         });
       }
     }
-    const personalDevices = personalRecord ? getEnabledDevices(personalRecord) : [];
-    const scopedDevices = await listScopedSharedDevicesForMemberships(
-      c.env,
-      acting.memberships
-    ).catch(error => {
-      console.warn(
-        '[UserManagement] Scoped device KV unavailable; continuing without shared rows',
-        {
-          actorUserId: acting.actor.id,
-          error: error instanceof Error ? error.message : String(error),
-        }
-      );
-      return [];
+    const personalDevices: DeviceRegistration[] = [];
+    const ownedCandidates = personalRecord ? getEnabledDevices(personalRecord) : [];
+    for (let offset = 0; offset < ownedCandidates.length; offset += 20) {
+      const batch = ownedCandidates.slice(offset, offset + 20);
+      const identities = await Promise.all(batch.map(device => enrolledComputerIdentity(c.env, device.deviceId)));
+      batch.forEach((device, index) => { if (identities[index]?.ownerUserId === acting.subject.id) personalDevices.push(device); });
+    }
+    const { devices: teamDevices, teams } = await getAccountTeamDeviceCatalog(c.env, acting.subject);
+    const telemetry = await loadCurrentDeviceTelemetries(c.env, [...personalDevices, ...teamDevices].map(device => device.deviceId)).catch(error => {
+      console.warn('[UserManagement] Device telemetry unavailable', { error: error instanceof Error ? error.message : String(error) });
+      return new Map();
     });
-    const managedDevices = await listManagedRegistryDevicesForUser(c.env, acting.subject);
-    const [telemetry, liveDevices] = await Promise.all([
-      loadCurrentDeviceTelemetries(c.env, [...personalDevices, ...scopedDevices, ...managedDevices].map(device => device.deviceId)).catch(error => {
-        console.warn('[UserManagement] Device telemetry unavailable', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        return new Map();
-      }),
-      Promise.all(managedDevices.map(device =>
-        loadGlobalRemoteDeviceByDeviceId(c.env, device.deviceId).catch(error => {
-          console.warn('[UserManagement] Live managed-device KV lookup unavailable', {
-            deviceId: device.deviceId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-          return null;
-        })
-      )),
-    ]);
-    const managedLiveRowsList = managedDevices.map((device, index) =>
-      [device.deviceId, mergeDeviceTelemetry(device, [liveDevices[index], telemetry.get(device.deviceId)])] as const
-    );
-    const managedLiveRows = new Map(
-      managedLiveRowsList.flatMap(([deviceId, live]) =>
-        live ? ([[deviceId, live] as const] as const) : []
-      )
-    );
     const now = Date.now();
-    infoLog('[RemoteAccess] GET /me/devices sources', {
-      actorUserId: acting.actor.id,
-      subjectUserId: acting.subject.id,
-      subjectEmail: acting.subject.email,
-      personalCount: personalDevices.length,
-      scopedCount: scopedDevices.length,
-      managedCount: managedDevices.length,
-      managedLiveCount: managedLiveRows.size,
-    });
-
-    const visibleDevices = new Map<
-      string,
-      {
-        deviceId: string;
-        deviceName: string;
-        agentEmailBoxes?: AgentEmailBox[];
-        platform?: RegisteredDevicePlatform;
-        specs?: RegisteredDeviceSpecs;
-        enabled: boolean;
-        shared: boolean;
-        registrationType: 'personal' | 'shared' | 'managed';
-        scopeType?: 'company' | 'organization' | 'team';
-        scopeId?: string;
-        companyId?: string;
-        organizationId?: string;
-        teamId?: string;
-        tags?: string[];
-        registeredAt?: string;
-        lastUpdated?: string;
-        lastSeen?: string;
-        lastDesktopFrameUrl?: string;
-        lastDesktopFrameUpdatedAt?: string;
-        isHealthy?: boolean;
-        managedWorkspaces?: unknown[];
-      }
-    >();
-
-    for (const registration of personalDevices) {
+    const registrations = [
+      ...teamDevices.map(device => ({ ...device, shared: true })),
+      ...personalDevices.map(device => ({ ...device, shared: false })),
+    ];
+    const visibleDevices = new Map(registrations.map(registration => {
       const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
-      if (isHiddenHostTransportDeviceId(device.deviceId)) {
-        continue;
-      }
-      visibleDevices.set(device.deviceId, {
-        deviceId: device.deviceId,
-        deviceName: device.deviceName,
-        agentEmailBoxes: device.agentEmailBoxes,
-        platform: device.platform,
-        specs: device.specs,
-        enabled: device.enabled,
-        shared: false,
-        registrationType: 'personal',
-        tags: ['device:personal'],
-        registeredAt: device.registeredAt,
-        lastUpdated: device.lastUpdated,
-        lastSeen: device.lastSeen,
-        lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
+      // Workspace bindings come from account setup, not centrally authored device records.
+      const associated = teams.filter(team => team.deviceIds.includes(device.deviceId));
+      const workspaces = associated.map(team => ({
+        workspaceId: team.workspaceId, slug: team.workspaceId, displayName: team.workspaceName,
+        companyId: team.companyId, teamId: team.teamId,
+        primaryAssistantAgentId: team.deviceAgentIds?.[device.deviceId] ?? (team.managerDeviceId === device.deviceId ? team.managerAgentId : undefined),
+        primaryAssistantName: device.deviceName,
+      }));
+      const workspaceId = extractFirstManagedWorkspaceId(workspaces);
+      return [device.deviceId, {
+        ...device, enabled: device.enabled !== false,
+        registrationType: registration.shared ? 'shared' as const : 'personal' as const,
+        tags: [registration.shared ? 'device:shared' : 'device:personal'],
+        managedWorkspaces: workspaces,
+        lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId, workspaceId),
         lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,
         isHealthy: isRemoteDeviceHealthy(device, now),
-        ...(Array.isArray(device.managedWorkspaces) && device.managedWorkspaces.length > 0
-          ? { managedWorkspaces: device.managedWorkspaces }
-          : {}),
-      });
-    }
-
-    const authorizedManagedDeviceIds = new Set(
-      managedDevices.map(device => device.deviceId.toLowerCase())
-    );
-    for (const registration of scopedDevices) {
-      const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
-      // Company membership can expose shared rows, but cannot override the
-      // managed computer's effective team policy used by remote authentication.
-      const normalizedDeviceId = device.deviceId.trim().toLowerCase();
-      if (
-        MANAGED_DEVICE_IDS.has(normalizedDeviceId) &&
-        !authorizedManagedDeviceIds.has(normalizedDeviceId)
-      ) {
-        continue;
-      }
-      if (isHiddenHostTransportDeviceId(device.deviceId)) {
-        continue;
-      }
-      if (visibleDevices.has(device.deviceId)) {
-        continue;
-      }
-      visibleDevices.set(device.deviceId, {
-        deviceId: device.deviceId,
-        deviceName: device.deviceName,
-        agentEmailBoxes: device.agentEmailBoxes,
-        platform: device.platform,
-        specs: device.specs,
-        enabled: device.enabled !== false,
-        shared: true,
-        registrationType: 'shared',
-        ...(device.scopeType ? { scopeType: device.scopeType } : {}),
-        ...(device.scopeId ? { scopeId: device.scopeId } : {}),
-        ...(device.companyId ? { companyId: device.companyId } : {}),
-        ...(device.organizationId ? { organizationId: device.organizationId } : {}),
-        ...(device.teamId ? { teamId: device.teamId } : {}),
-        tags: [
-          'device:shared',
-          ...(device.scopeType ? [`scope:${device.scopeType}`] : []),
-          ...(device.scopeId ? [`scope-id:${device.scopeId}`] : []),
-        ],
-        registeredAt: device.registeredAt,
-        lastUpdated: device.lastUpdated,
-        lastSeen: device.lastSeen,
-        lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
-        lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,
-        isHealthy: isRemoteDeviceHealthy(device, now),
-      });
-    }
-
-    for (const device of managedDevices) {
-      const existing = visibleDevices.get(device.deviceId);
-      const live = managedLiveRows.get(device.deviceId);
-      const managedWorkspaces = (device as { managedWorkspaces?: unknown[] }).managedWorkspaces;
-      const managedWorkspaceId = extractFirstManagedWorkspaceId(managedWorkspaces);
-      const agentEmailBoxes = (device as { agentEmailBoxes?: AgentEmailBox[] }).agentEmailBoxes;
-      const runtime = mergeDeviceTelemetry(device, [existing, live]);
-      const lastSeen = runtime.lastSeen;
-      const lastUpdated = runtime.lastUpdated;
-      const registeredAt = live?.registeredAt ?? device.registeredAt;
-      const hasHealthTimestamp =
-        getDeviceSortTimestamp({ registeredAt, lastUpdated, lastSeen }) > 0;
-      if (existing) {
-        visibleDevices.set(device.deviceId, {
-          ...existing,
-          deviceName: device.deviceName || existing.deviceName,
-          agentEmailBoxes: agentEmailBoxes ?? existing.agentEmailBoxes,
-          platform: runtime.platform,
-          specs: runtime.specs,
-          registrationType: 'managed',
-          ...(Array.isArray(managedWorkspaces) && managedWorkspaces.length > 0
-            ? { managedWorkspaces }
-            : Array.isArray(existing.managedWorkspaces) && existing.managedWorkspaces.length > 0
-              ? { managedWorkspaces: existing.managedWorkspaces }
-              : {}),
-          tags: Array.from(new Set([...(existing.tags ?? []), ...(device.tags ?? [])])),
-          registeredAt: existing.registeredAt ?? registeredAt,
-          lastUpdated: lastUpdated ?? existing.lastUpdated,
-          lastSeen: lastSeen ?? existing.lastSeen,
-          lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId, managedWorkspaceId),
-          lastDesktopFrameUpdatedAt:
-            lastSeen ?? lastUpdated ?? existing.lastSeen ?? existing.lastUpdated,
-          isHealthy: hasHealthTimestamp
-            ? isRemoteDeviceHealthy(
-                {
-                  registeredAt,
-                  lastUpdated,
-                  lastSeen,
-                  managedByRegistry: true,
-                },
-                now
-              ) || existing.isHealthy
-            : existing.isHealthy,
-        });
-        continue;
-      }
-      visibleDevices.set(device.deviceId, {
-        ...device,
-        platform: runtime.platform,
-        specs: runtime.specs,
-        registeredAt,
-        lastUpdated,
-        lastSeen,
-        lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId, managedWorkspaceId),
-        lastDesktopFrameUpdatedAt: lastSeen ?? lastUpdated ?? registeredAt,
-        ...(hasHealthTimestamp
-          ? {
-              isHealthy: isRemoteDeviceHealthy(
-                {
-                  registeredAt,
-                  lastUpdated,
-                  lastSeen,
-                  managedByRegistry: true,
-                },
-                now
-              ),
-            }
-          : {}),
-      });
-    }
-
+      }] as const;
+    }));
     const devices = Array.from(visibleDevices.values())
-      .filter(device => !isRetiredEmployeeDevice(device.deviceId))
       .sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left));
 
+    const teamNames = new Map<string, Set<string>>();
+    for (const team of teams) {
+      if (!team.teamId?.trim()) throw new Error('Team ID is required');
+      const name = team.teamName?.trim() || PERSONAL_TEAM_NAME;
+      const ids = teamNames.get(name.toLowerCase()) ?? new Set<string>();
+      ids.add(team.teamId); teamNames.set(name.toLowerCase(), ids);
+    }
+    const duplicateTeams = teams.filter(team =>
+      (teamNames.get((team.teamName?.trim() || PERSONAL_TEAM_NAME).toLowerCase())?.size ?? 0) > 1);
+    const ownerEmails = new Map<string, string>();
+    const users = c.get('userService') as UserInformationService;
+    for (let offset = 0; offset < duplicateTeams.length; offset += 8) {
+      await Promise.all(duplicateTeams.slice(offset, offset + 8).map(async team => {
+        if (!team.ownerUserId) throw new Error('Team owner is required');
+        const { user: owner } = await users.getUser(team.ownerUserId);
+        if (!owner?.email) throw new Error('Team owner email unavailable');
+        ownerEmails.set(team.teamId, owner.email);
+      }));
+    }
+    const teamFor = (deviceId: string) => {
+      const matches = teams.filter(team => team.deviceIds.includes(deviceId));
+      if (!matches.length) return undefined;
+      const team = matches[0];
+      return { id: team.teamId, name: team.teamName?.trim() || PERSONAL_TEAM_NAME,
+        ...(ownerEmails.has(team.teamId) ? { ownerEmail: ownerEmails.get(team.teamId)! } : {}),
+        role: team.managerDeviceId === deviceId ? 'Manager' as const : 'IC' as const };
+    };
     return c.json({
       success: true,
       devices: devices.map(d => ({
         deviceId: d.deviceId,
-        employeeTeam: employeeTeamForDevice(d.deviceId),
-        vmRecovery: vmRecoveryForDevice(d.deviceId),
-        attachedDevices: MANAGED_DEVICE_REGISTRY.find(
-          device => device.deviceId === d.deviceId
-        )?.registeredDevices?.map(device => ({
-          deviceId: device.deviceId,
-          displayName: device.displayName,
-          platform: device.platform,
-        })),
+        employeeTeam: teamFor(d.deviceId),
         deviceName: d.deviceName,
-        desktopLabel: employeeTeamForDevice(d.deviceId)
+        desktopLabel: teamFor(d.deviceId)
           ? getEmployeeDesktopLabel(d.deviceName, d.platform)
           : d.deviceName,
-        isDemoComputer: (() => {
-          const entry = MANAGED_DEVICE_REGISTRY.find(device => device.deviceId === d.deviceId);
-          return entry?.sourceAccess === 'demo-only' || entry?.tags?.includes('demo') === true;
-        })(),
         agentEmailBoxes: d.agentEmailBoxes,
         platform: d.platform,
         specs: d.specs,
         enabled: d.enabled,
         shared: d.shared,
         registrationType: d.registrationType,
-        scopeType: d.scopeType,
-        scopeId: d.scopeId,
-        companyId: d.companyId,
-        organizationId: d.organizationId,
-        teamId: d.teamId,
         tags: d.tags,
         registeredAt: d.registeredAt,
         lastUpdated: d.lastUpdated,
@@ -7368,10 +6181,10 @@ export const authorizeChatStarScope = async (
   const user = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
   if (!user?.id) return false;
   const acting = await resolveCurrentDeviceActingContext(c, user);
-  const managed = (await listManagedRegistryDevicesForUser(c.env, acting.subject)).find(
+  const shared = (await getAccountTeamDeviceCatalog(c.env, acting.subject)).devices.find(
     device => device.deviceId === choice.deviceId
   );
-  if (managed) return true;
+  if (shared) return true;
   const personalRaw = await c.env.USER_TUNNELS.get(acting.subject.id, 'text');
   if (personalRaw) {
     let personal: UserTunnelRecord | null = null;
@@ -7383,8 +6196,7 @@ export const authorizeChatStarScope = async (
     const device = personal
       ? getEnabledDevices(personal).find(entry => entry.deviceId === choice.deviceId)
       : undefined;
-    if (device) return true;
+    if (device && (await enrolledComputerIdentity(c.env, device.deviceId))?.ownerUserId === acting.subject.id) return true;
   }
-  const scoped = await listScopedSharedDevicesForMemberships(c.env, acting.memberships);
-  return scoped.some(device => device.deviceId === choice.deviceId);
+  return false;
 };

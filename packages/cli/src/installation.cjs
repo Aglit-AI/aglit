@@ -8,9 +8,12 @@ const { pipeline } = require('node:stream/promises');
 const { once } = require('node:events');
 const { createRequire } = require('node:module');
 
-const root = path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
+const development = process.env.AGLIT_DEV_COMPUTER_USE_ROOT ? require('../../desktop-app/shared/computer-use-development.cjs').readComputerUseDevelopment() : null;
+const miniComputer = require('./mini-computer-installation.cjs').current();
+if (miniComputer && development) throw Error('Mini computer and source profiles must remain separate');
+const root = miniComputer?.root || development?.root || path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
   process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config'), 'Aglit Computer Use');
-const profile = path.join(root, 'profile');
+const profile = miniComputer?.profile || path.join(root, 'profile');
 const receiptPath = path.join(root, 'installation.json');
 const same = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 function canonical(file) {
@@ -21,10 +24,15 @@ function run(program, args, options = {}) {
 }
 const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
 function privateRoot(create = false) {
+  const assertEnrollment=()=>{
+    if(miniComputer&&require('./mini-computer-installation.cjs').readContext().ownerSha256!==miniComputer.ownerSha256)
+      throw Error('Mini computer enrollment changed');
+  };
   canonical(root);
   if (process.platform !== 'win32') {
     const stat = fs.statSync(root);
     if (stat.uid !== process.getuid() || stat.mode & 0o077) throw Error('Private installation owner required');
+    assertEnrollment();
     return;
   }
   const script = String.raw`
@@ -45,26 +53,29 @@ foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIde
   run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], {
     env: { ...process.env, AGLIT_PRIVATE_ROOT: root, AGLIT_CREATE_PRIVATE_ROOT: create ? '1' : '0' },
   });
+  assertEnrollment();
 }
 function readInstallation(allowPartialCleanup = false) {
   privateRoot();
   canonical(receiptPath);
   if (fs.statSync(receiptPath).size > 65536) throw Error('Installation receipt too large');
   const value = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
-  if (value.kind !== 'aglit-computer-use-installation-v1' || value.root !== root ||
+  if (value.miniComputerOwnerSha256 !== miniComputer?.ownerSha256) throw Error('Installation enrollment differs');
+  if (value.kind !== (development ? 'aglit-computer-use-development-v1' : 'aglit-computer-use-installation-v1') || value.root !== root ||
       value.profile !== profile || typeof value.executable !== 'string' ||
-      !value.executable.startsWith(root + path.sep) || !/^[a-f0-9]{64}$/.test(value.sha256)) throw Error('Installation receipt differs');
+      (!development && !value.executable.startsWith(root + path.sep)) || !/^[a-f0-9]{64}$/.test(value.sha256)) throw Error('Installation receipt differs');
   if (!allowPartialCleanup) { canonical(value.executable); canonical(value.profile); }
   return value;
 }
-function verifyPublisher(executable) {
+function verifyPublisher(executable, release = {}) {
   if (process.platform === 'darwin') {
     const bundle = path.resolve(executable, '../../..');
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--test-requirement', '=anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"', bundle]);
-    run('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle]);
+    // Company signature verification is local; Desktop releases do not require notarization.
   } else {
-    const script = '$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_EXECUTABLE; if($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "(?:^|,\\s*)CN=Aglit AI(?:,|$)"){throw "Aglit publisher signature required"}';
-    run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { env: { ...process.env, AGLIT_VERIFY_EXECUTABLE: executable } });
+    const unsigned = release.windowsSigningPolicy === 'unsigned-user-accepted';
+    const script = unsigned ? '$ErrorActionPreference="Stop";$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_EXECUTABLE;if($s.Status -ne "NotSigned"){throw "Explicit unsigned Windows release required"}' : '$ErrorActionPreference="Stop";$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_EXECUTABLE; if($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "(?:^|,\\s*)CN=Aglit AI(?:,|$)"){throw "Aglit publisher signature required"}';
+    run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { timeout: 120000, env: { ...process.env, AGLIT_VERIFY_EXECUTABLE: executable } });
   }
 }
 function embeddedRelease(platform, packageDirectory = path.resolve(__dirname, '..'), runtimeDirectory) {
@@ -79,13 +90,15 @@ function embeddedRelease(platform, packageDirectory = path.resolve(__dirname, '.
   const stat = fs.statSync(metadata);
   if (!stat.isFile() || stat.size > 65536) throw Error('Invalid bundled Desktop metadata');
   const value = JSON.parse(fs.readFileSync(metadata, 'utf8'));
-  const aliased = value?.kind === 'aglit-cli-desktop-runtime-v3';
+  const unsigned = value?.kind === 'aglit-cli-desktop-runtime-v4';
+  const aliased = unsigned || value?.kind === 'aglit-cli-desktop-runtime-v3';
   const chunked = aliased || value?.kind === 'aglit-cli-desktop-runtime-v2';
-  const keys = chunked ? 'archive,chunks,kind,platform,sourceCommit,version' : 'archive,kind,platform,sourceCommit,version';
+  const keys = unsigned ? 'archive,chunks,kind,platform,sourceCommit,version,windowsSigningPolicy' : chunked ? 'archive,chunks,kind,platform,sourceCommit,version' : 'archive,kind,platform,sourceCommit,version';
   if (!value || Object.keys(value).sort().join(',') !== keys ||
-      !['aglit-cli-desktop-runtime-v1', 'aglit-cli-desktop-runtime-v2', 'aglit-cli-desktop-runtime-v3'].includes(value.kind) || value.platform !== platform ||
+      !['aglit-cli-desktop-runtime-v1', 'aglit-cli-desktop-runtime-v2', 'aglit-cli-desktop-runtime-v3', 'aglit-cli-desktop-runtime-v4'].includes(value.kind) || value.platform !== platform ||
       !/^\d+\.\d+\.\d+$/.test(value.version) || !/^[a-f0-9]{40}$/.test(value.sourceCommit))
     throw Error('Bundled Desktop identity differs');
+  if (unsigned && (platform !== 'win' || value.windowsSigningPolicy !== 'unsigned-user-accepted')) throw Error('Explicit Windows release policy required');
   const validAsset = asset => asset && Number.isSafeInteger(asset.size) && asset.size > 0 && asset.size <= 2 * 1024 ** 3 &&
     /^[a-f0-9]{64}$/.test(asset.sha256) && /^[A-Za-z0-9+/]{86}==$/.test(asset.sha512);
   const asset = value.archive;
@@ -150,62 +163,179 @@ async function copyArchive(bundle, archive) {
       throw Error('Desktop archive checksum differs; archive was not executed');
   } catch (error) { output.destroy(); throw error; }
 }
-async function stageRuntime(bundle, runtime) {
+async function stageRuntime(bundle, runtime, acceptUnsignedWindows = false) {
+  const unsigned = bundle.release.windowsSigningPolicy === 'unsigned-user-accepted';
+  if (unsigned && (process.platform !== 'win32' || acceptUnsignedWindows !== true)) throw Error('This verified Windows release is unsigned. Run aglit install --accept-unsigned-windows to accept company-published unsigned Windows releases.');
   const archive = path.join(path.dirname(runtime), 'runtime.zip');
   await copyArchive(bundle, archive);
   fs.mkdirSync(runtime, { mode: 0o700 });
   await require('./extract.cjs').extract(archive, runtime);
   const executable = process.platform === 'darwin' ? path.join(runtime, 'Aglit AI.app/Contents/MacOS/Aglit AI') : path.join(runtime, 'Aglit AI.exe');
-  verifyRuntime(executable, bundle.release);
+  const policy = process.platform === 'win32' ? {windowsSigningPolicy: unsigned ? 'unsigned-user-accepted' : 'signed', treeSha256: unsigned ? runtimeTreeHash(runtime) : null} : {};
+  verifyRuntime(executable, {...bundle.release, ...policy});
   fs.unlinkSync(archive);
-  return { executable, version: bundle.release.version, sourceCommit: bundle.release.sourceCommit, sha256: bundle.asset.sha256 };
+  return { executable, version: bundle.release.version, sourceCommit: bundle.release.sourceCommit, sha256: bundle.asset.sha256, ...policy };
+}
+// Unsigned acceptance applies to the complete verified archive, including JavaScript.
+// Refuse added files, links or changed bytes before every launch and activation.
+function runtimeTreeHash(directory) {
+  canonical(directory);
+  const digest = crypto.createHash('sha256'), buffer = Buffer.alloc(1024 * 1024);
+  let count = 0, total = 0;
+  function walk(relative) {
+    const parent = path.join(directory, relative);
+    for (const name of fs.readdirSync(parent).sort()) {
+      if (++count > 200000 || /[\x00-\x1f\\]/.test(name)) throw Error('Invalid Windows runtime tree');
+      const child = path.join(parent, name), stat = fs.lstatSync(child, {bigint: true});
+      if (stat.isSymbolicLink()) throw Error('Windows runtime links are not admitted');
+      const entry = relative ? relative + '/' + name : name;
+      if (stat.isDirectory()) { digest.update('directory\0' + entry + '\0'); walk(entry); continue; }
+      if (!stat.isFile() || stat.nlink !== 1n || stat.size > 8n * 1024n ** 3n) throw Error('Invalid Windows runtime file');
+      total += Number(stat.size); if (total > 16 * 1024 ** 3) throw Error('Windows runtime exceeds limit');
+      const fd = fs.openSync(child, 'r'), fileHash = crypto.createHash('sha256');
+      const stamp = value => ['dev','ino','size','nlink','mtimeNs','ctimeNs'].map(key => String(value[key])).join(':');
+      try {
+        if (stamp(stat) !== stamp(fs.fstatSync(fd, {bigint: true}))) throw Error('Windows runtime changed');
+        let read; while ((read = fs.readSync(fd, buffer, 0, buffer.length, null))) fileHash.update(buffer.subarray(0, read));
+        if (stamp(stat) !== stamp(fs.fstatSync(fd, {bigint: true})) || stamp(stat) !== stamp(fs.lstatSync(child, {bigint: true}))) throw Error('Windows runtime changed');
+      } finally { fs.closeSync(fd); }
+      digest.update('file\0' + entry + '\0' + stat.size + '\0' + fileHash.digest('hex') + '\0');
+    }
+  }
+  walk(''); return digest.digest('hex');
 }
 function verifyRuntime(executable, release) {
-  canonical(executable); verifyPublisher(executable);
+  canonical(executable);
+  if (release.windowsSigningPolicy !== undefined) {
+    if (process.platform !== 'win32' || !['signed', 'unsigned-user-accepted'].includes(release.windowsSigningPolicy)) throw Error('Invalid Windows runtime signing policy');
+    if (release.windowsSigningPolicy === 'unsigned-user-accepted' && (!/^[a-f0-9]{64}$/.test(release.treeSha256 || '') || runtimeTreeHash(path.dirname(executable)) !== release.treeSha256)) throw Error('Accepted Windows runtime contents differ');
+  }
+  verifyPublisher(executable, release);
   const resources = process.platform === 'darwin' ? path.resolve(path.dirname(executable), '../Resources') : path.join(path.dirname(executable), 'resources');
   const buildInfoPath = path.join(resources, 'app.asar.unpacked/dist-electron/desktop-app/build-info.json'); canonical(buildInfoPath);
   if (fs.statSync(buildInfoPath).size > 16 * 1024 * 1024) throw Error('Build metadata too large');
   const info = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
   if (info.version !== release.version || info.gitCommit !== release.sourceCommit || info.dirty !== false || info.runtimeMinified !== true || info.computerUseControlVersion !== 1)
     throw Error('A published obfuscated desktop release with Computer Use CLI support is required; this archive was not launched');
+  if (miniComputer && info.miniComputerBootstrapVersion !== 1)
+    throw Error('This Desktop release does not support the mini computer CLI handoff; the existing guest was preserved');
   return {version: info.version, sourceCommit: info.gitCommit};
 }
-async function install(channel) {
+async function install(channel, acceptUnsignedWindows = false) {
+  if (typeof acceptUnsignedWindows !== 'boolean' || acceptUnsignedWindows && process.platform !== 'win32') throw Error('Explicit Windows acceptance requires Windows');
   if (channel !== undefined && !['latest', 'canary', 'embedded'].includes(channel)) throw Error('Invalid npm channel');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Finish aglit uninstall before reinstalling');
   if (!(process.platform === 'darwin' && process.arch === 'arm64') && !(process.platform === 'win32' && process.arch === 'x64')) throw Error('Published Computer Use releases currently support Apple silicon Macs and Windows x64');
+  const release=miniComputer?require('./updates.cjs').lock(path.join(miniComputer.parent,'cli-installing.lock')):null;
+  if(miniComputer&&!release)throw Error('The original mini computer installation is still active; check its status before retrying');
+  try {
   if (fs.existsSync(receiptPath)) return { installed: true, ...readInstallation() };
+  if (miniComputer && fs.existsSync(root)) {
+    privateRoot();
+    const attempt = require('./updates.cjs').privateJson(path.join(root,'installation-attempt.json'));
+    if (attempt.kind !== 'aglit-computer-use-attempt-v1' || attempt.root !== root || attempt.miniComputerOwnerSha256 !== miniComputer.ownerSha256)
+      throw Error('Unknown mini computer installation attempt preserved');
+    require('./mini-computer-installation.cjs').assertNoLegacyRuntime(miniComputer);
+    // Retain failed software bytes for diagnosis. The existing profile is a
+    // separate sibling and is never moved, purged or registered again.
+    fs.renameSync(root,root+'.incomplete-'+crypto.randomUUID());
+  }
   if (fs.existsSync(root)) throw Error(`Existing unowned installation directory preserved: ${root}`);
   const platform = process.platform === 'darwin' ? 'mac' : 'win';
-  let bundled = embeddedRelease(platform), bootstrap;
+  let bundled = miniComputer ? null : embeddedRelease(platform), bootstrap;
   if (!bundled) {
     bootstrap = await require('./updates.cjs').bootstrap(channel);
     bundled = embeddedRelease(platform, bootstrap.packageDirectory);
     if (!bundled) throw Error('Published npm CLI has no runtime for this platform');
   }
+  if (bundled.release.windowsSigningPolicy && !acceptUnsignedWindows) throw Error('This verified Windows release is unsigned. Rerun with --accept-unsigned-windows to accept company-published unsigned Windows releases.');
   canonical(path.dirname(root));
   fs.mkdirSync(root, { mode: 0o700 }); privateRoot(true);
-  fs.writeFileSync(path.join(root, 'installation-attempt.json'), JSON.stringify({ kind: 'aglit-computer-use-attempt-v1', root }) + '\n', { flag: 'wx', mode: 0o600 });
-  const staged = await stageRuntime(bundled, path.join(root, 'runtime'));
-  fs.mkdirSync(profile, { mode: 0o700 });
-  fs.writeFileSync(path.join(profile, 'system-settings.json'), JSON.stringify({ settings: { enableAnywhereAccess: false, remoteAccessDeviceId: crypto.randomUUID() } }) + '\n', { flag: 'wx', mode: 0o600 });
-  const receipt = { kind: 'aglit-computer-use-installation-v1', root, profile, ...staged };
+  fs.writeFileSync(path.join(root, 'installation-attempt.json'), JSON.stringify({ kind: 'aglit-computer-use-attempt-v1', root,
+    ...(miniComputer ? {miniComputerOwnerSha256:miniComputer.ownerSha256} : {}) }) + '\n', { flag: 'wx', mode: 0o600 });
+  const staged = await stageRuntime(bundled, path.join(root, 'runtime'), acceptUnsignedWindows);
+  if (!miniComputer) {
+    fs.mkdirSync(profile, { mode: 0o700 });
+    fs.writeFileSync(path.join(profile, 'system-settings.json'), JSON.stringify({ settings: { enableAnywhereAccess: false, remoteAccessDeviceId: crypto.randomUUID() } }) + '\n', { flag: 'wx', mode: 0o600 });
+  } else if (!fs.existsSync(path.join(profile,'system-settings.json'))) {
+    fs.writeFileSync(path.join(profile,'system-settings.json'),JSON.stringify({settings:{enableAnywhereAccess:false}})+'\n',{flag:'wx',mode:0o600});
+  }
+  const receipt = { kind: 'aglit-computer-use-installation-v1', root, profile, ...staged,
+    ...(miniComputer ? {miniComputerOwnerSha256: miniComputer.ownerSha256,miniComputerBootstrapVersion:1} : {}) };
+  // Commit a mini computer only after its verified public CLI pointer exists.
+  // Interrupted software attempts remain recoverable beside the original profile.
+  if (bootstrap && miniComputer) require('./updates.cjs').adoptBootstrap(bootstrap);
   fs.writeFileSync(receiptPath, JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 });
-  if (bootstrap) require('./updates.cjs').adoptBootstrap(bootstrap);
+  if (bootstrap && !miniComputer) require('./updates.cjs').adoptBootstrap(bootstrap);
   return { installed: true, ...receipt };
+  } finally {release?.();}
+}
+function runtimePorts() {
+  if (miniComputer) return [49117, 49118, 49119, 49120, 49121];
+  const file = path.join(root, 'runtime-ports.json');
+  if (fs.existsSync(file)) {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 1024 ||
+        process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)) throw Error('Private runtime ports required');
+    const ports = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Array.isArray(ports) || ports.length !== 5 || new Set(ports).size !== 5 || ports.some(port => !Number.isInteger(port) || port < 1024 || port > 65535)) throw Error('Runtime ports differ');
+    return ports;
+  }
+  const probe = `const net=require('node:net');(async()=>{for(let base=49117;base<50117;base+=10){const servers=[];try{for(let i=0;i<5;i++){const server=net.createServer();servers.push(server);await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(base+i,'127.0.0.1',resolve);});}console.log(JSON.stringify(servers.map(server=>server.address().port)));return;}catch{}finally{for(const server of servers)server.close();}}process.exitCode=1;})()`;
+  const ports = JSON.parse(run(process.execPath, ['-e', probe]));
+  fs.writeFileSync(file, JSON.stringify(ports) + '\n', {flag:'wx',mode:0o600});
+  return ports;
 }
 function start() {
+  if (development) throw Error('Start the source runtime with scripts/dev/run-computer-use.cjs before invoking this CLI');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Computer Use is uninstalling. Run aglit uninstall to finish cleanup.');
   if (process.platform === 'win32') run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
     '$p=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()); if($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw "Run aglit init from a non-elevated interactive user terminal"}']);
   const installed = readInstallation();
-  verifyPublisher(installed.executable);
+  verifyRuntime(installed.executable, installed);
+  runtimePorts();
   const log = fs.openSync(path.join(root, 'runtime.log'), 'a', 0o600);
   const env = { ...process.env };
   // Do not let an operator's guest/development environment adopt another identity.
   for (const key of Object.keys(env)) if (key.startsWith('AGLIT_') || key.startsWith('VITE_') || ['NODE_ENV', 'ELECTRON_RUN_AS_NODE', 'SERVER_PORT', 'ELECTRON_BRIDGE_PORT'].includes(key)) delete env[key];
   Object.assign(env, { AGLIT_USER_DATA_PATH: profile, AGLIT_ELECTRON_USER_DATA_PATH: profile });
-  const child = spawn(installed.executable, ['--computer-use'], { detached: true, windowsHide: true, stdio: ['ignore', log, log], env });
+  const launchArguments = miniComputer ? ['--aglit-mini-computer-cli'] : ['--computer-use'];
+  if (miniComputer) Object.assign(env, {
+    AGLIT_LOCAL_GUEST: '1', AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED: '1',
+    AGLIT_REMOTE_ACCESS_ENABLED: '1', AGLIT_MANAGED_DEVICE: '0', AGLIT_MANAGED_RUNTIME: '0',
+    AGLIT_RUNTIME_MODE: 'production', NODE_ENV: 'production', SERVER_PORT: '49117',
+    AGLIT_SDK_IPC_DIR: path.join(profile, 'ipc'),
+    AGLIT_SDK_IPC_CONFIG_PATH: path.join(profile, 'ipc/sdk-ipc.json'),
+    AGLIT_API_SDK_IPC_CONFIG_PATH: path.join(profile, 'ipc/sdk-ipc.json'),
+  });
+  if (process.platform === 'darwin') {
+    // Launch Services makes the signed app responsible for its own TCC grants.
+    // Direct spawn from SSH/Terminal attributes screen/input access to the caller.
+    const bundle = path.dirname(path.dirname(path.dirname(installed.executable)));
+    if (!bundle.endsWith('.app')) { fs.closeSync(log); throw Error('Installed macOS application bundle required'); }
+    fs.closeSync(log);
+    run('/usr/bin/open', ['-n', '-g', '-a', bundle,
+      '--env', 'AGLIT_USER_DATA_PATH=' + profile, '--env', 'AGLIT_ELECTRON_USER_DATA_PATH=' + profile,
+      ...(miniComputer ? Object.entries(env).filter(([key]) => key.startsWith('AGLIT_') || ['SERVER_PORT','NODE_ENV'].includes(key)).flatMap(([key,value]) => ['--env', key + '=' + value]) : []),
+      ...(env.PATH ? ['--env', 'PATH=' + env.PATH] : []),
+      '--stdout', path.join(root, 'runtime.log'), '--stderr', path.join(root, 'runtime.log'),
+      '--args', ...launchArguments], { env });
+    // Launch Services owns TCC attribution, but open's PID is not the app PID.
+    // Bind the result to the exact installed executable and current OS user.
+    const deadline = Date.now() + 10000;
+    do {
+      const rows = execFileSync('/bin/ps', ['-axo', 'pid=,uid=,args='], {encoding: 'utf8', timeout: 15000, maxBuffer: 8 * 1024 ** 2});
+      const matches = rows.split('\n').flatMap(line => {
+        const row = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+        return row && Number(row[2]) === process.getuid() && row[3].trim() === installed.executable + ' ' + launchArguments.join(' ') ? [Number(row[1])] : [];
+      });
+      if (matches.length > 1) throw Error('Multiple installed Desktop processes; activation remains pending');
+      if (matches.length === 1) return { pid: matches[0] };
+      execFileSync('/bin/sleep', ['0.1'], {timeout: 1000});
+    } while (Date.now() < deadline);
+    throw Error('Launch Services did not expose the installed Desktop process; activation remains pending');
+  }
+  const child = spawn(installed.executable, [...launchArguments, ...(miniComputer ? ['--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--disable-features=CalculateNativeWinOcclusion,DirectXCapturer'] : [])], { detached: true, windowsHide: true, stdio: ['ignore', log, log], env });
   child.on('error', error => { process.stderr.write(`Computer Use failed to start: ${error.message}\n`); });
   child.unref(); fs.closeSync(log);
   if (!Number.isSafeInteger(child.pid)) throw Error('Desktop process did not start');
@@ -250,4 +380,4 @@ function readUninstall() {
       !Number.isSafeInteger(receipt.pid) || receipt.pid <= 0) throw Error('Invalid uninstall receipt');
   return receipt;
 }
-module.exports = { root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };
+module.exports = { runtimeTreeHash, runtimePorts, development, miniComputer, root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };

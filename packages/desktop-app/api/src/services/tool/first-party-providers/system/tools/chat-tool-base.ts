@@ -5,7 +5,6 @@ import { AgentConfig, WELL_KNOWN_APP_IDS, type LiveStream, type Provider } from 
 
 import { container } from 'tsyringe';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
-import { SessionManager } from '../../../../core/session-manager';
 import {
   ProviderIdentifier,
   ChatOrchestratorService,
@@ -13,7 +12,7 @@ import {
 import {
   appendSessionTimelineEntry,
   readRecentSessionTimelineEntries,
-} from '../../../../chat/session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { PathManager } from '../../../../../utils/path-manager';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import {
@@ -95,7 +94,6 @@ export const resolveChatAttachmentInputPath = (inputPath: string): string => {
 export abstract class ChatInvocationTool extends BaseTool {
   constructor(
     protected readonly agentService: AgentManagementService,
-    protected readonly sessionManager: SessionManager,
     protected readonly sessionOrchestrator: ChatOrchestratorService
   ) {
     super();

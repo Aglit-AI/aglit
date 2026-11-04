@@ -1,3 +1,4 @@
+import { CODEX_CLIENT_VERSION, parseCodexAccountModels } from '@aglit-ai/runtime-api/provider/codex-model-catalog';
 import { accountModelDefault } from '@aglit-ai/host-setup-shared/contracts/account-model-default';
 
 export class CodexAccountCatalogError extends Error {
@@ -19,7 +20,7 @@ export async function readCodexAccountModels(credential: Buffer, signal: AbortSi
       (typeof tokens.account_id !== 'string' || /[\r\n]/.test(tokens.account_id)))) throw new Error('ChatGPT account required');
   // Match the repository's bundled @openai/codex version.
   const lifetime = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
-  const response = await fetch('https://chatgpt.com/backend-api/codex/models?client_version=0.159.2', {
+  const response = await fetch(`https://chatgpt.com/backend-api/codex/models?client_version=${CODEX_CLIENT_VERSION}`, {
     redirect: 'error', signal: lifetime,
     headers: { authorization: 'Bearer ' + tokens.access_token,
       ...(tokens.account_id ? { 'ChatGPT-Account-ID': tokens.account_id } : {}) },
@@ -38,16 +39,7 @@ export async function readCodexAccountModels(credential: Buffer, signal: AbortSi
     }
     data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } finally { await reader.cancel().catch(() => undefined); }
-  if (!Array.isArray(data?.models) || data.models.length > 512) throw new Error('Invalid account model catalog');
-  const seen = new Set<string>();
-  const models = data.models.filter((model: any) => model.visibility === 'list' && model.supported_in_api !== false)
-    .map((model: any) => {
-      if (typeof model.slug !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(model.slug) || seen.has(model.slug))
-        throw new Error('Invalid account model catalog');
-      seen.add(model.slug);
-      return { id: model.slug, name: typeof model.display_name === 'string' && model.display_name.length <= 200 ? model.display_name : model.slug,
-        priority: typeof model.priority === 'number' && Number.isFinite(model.priority) ? model.priority : Number.MAX_SAFE_INTEGER };
-    }).sort((a: { priority: number }, b: { priority: number }) => a.priority - b.priority);
+  const models = parseCodexAccountModels(data, 'backend');
   let unpaid = false;
   try {
     const claims = JSON.parse(Buffer.from(tokens.id_token.split('.')[1], 'base64url').toString('utf8'));

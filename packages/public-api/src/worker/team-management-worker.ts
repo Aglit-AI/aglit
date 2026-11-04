@@ -1,25 +1,24 @@
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import registry from '../../../pipeline-app/data/managed-device-registry.json';
-import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
-import { TEAM_ACCESS_CATALOG, type TeamDefinition } from './team-access-catalog';
-import { requestTeamPolicy, TeamPolicyError, isIndividualEmail, type TeamAccessEnv, type TeamDirectoryInspection } from './team-access-state';
+import { accountTeams, teamDefinition, type TeamDefinition } from './team-access-catalog';
+import { requestTeamPolicy, TeamPolicyError, isIndividualEmail, type TeamAccessEnv, type TeamPolicyView } from './team-access-state';
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
 import { authorizeTeamManagementActor, getTeamManagementActor } from './team-management-access';
-import { teamManagementShell } from './team-management-shell';
-import { renderStandaloneSignIn } from './standalone-site-login';
 import type { GmailSendEnv } from './gmail-send-service';
+import { setupAccountTeam } from './account-team-setup';
+import type { KVNamespace } from '@cloudflare/workers-types';
+import { enrolledComputerIdentity } from './computer-identity';
+import { createPublicKey } from 'node:crypto';
 
-const devices = normalizeManagedDeviceRegistry(registry);
 type AccessTeam = components['schemas']['TeamManagementTeam'];
 async function inspect(env: TeamAccessEnv, team: TeamDefinition, email: string): Promise<AccessTeam> {
-  // Authorize current accepted admin membership or read-only monitoring before projecting metadata.
-  const policy = await requestTeamPolicy<TeamDirectoryInspection>(env, team, { action: 'inspect_access', email });
+  // The canonical view filters member details and derives current administration.
+  const policy = await requestTeamPolicy<TeamPolicyView>(env, team, { action: 'view', email });
   return {
     companyId: team.companyId, canManage: policy.canManage,
     teamId: team.teamId, teamName: team.teamName, workspaceId: team.workspaceId, workspaceName: team.workspaceName, revision: policy.accessRevision ?? 0,
     agents: team.deviceIds.map(deviceId => ({ deviceId,
-      name: devices.find(device => device.deviceId === deviceId)?.deviceName ?? deviceId })),
+      name: team.deviceNames?.[deviceId] ?? deviceId })),
     members: policy.members.map(member => ({ scope: 'team', email: member.email, role: member.role, status: member.status,
       ...(member.invitedBy ? { invitedBy: member.invitedBy } : {}),
       ...(member.acceptedAt ? { acceptedAt: member.acceptedAt } : {}),
@@ -28,29 +27,68 @@ async function inspect(env: TeamAccessEnv, team: TeamDefinition, email: string):
   };
 }
 
-/** Consolidated human auth; monitoring permits reads only, writes require accepted team-admin membership. */
-export const teamManagementApp = new Hono<{ Bindings: TeamNotificationMembershipEnv & GmailSendEnv & { ENVIRONMENT?: string } }>();
-teamManagementApp.use('/api/team/access', async (c, next) => {
+/** Consolidated human authentication; current team administrators manage invitations. */
+export const teamManagementApp = new Hono<{ Bindings: TeamNotificationMembershipEnv & GmailSendEnv & { ENVIRONMENT?: string; USER_TUNNELS?: KVNamespace } }>();
+teamManagementApp.use('/api/team/*', async (c, next) => {
   const denied = authorizeTeamManagementActor(c); if (denied) return denied;
   c.header('Cache-Control', 'private, no-store');
   return next();
 });
 teamManagementApp.onError((error, c) => c.json({ error: error instanceof TeamPolicyError ? error.message : 'Team access storage unavailable' },
   error instanceof TeamPolicyError ? error.status : 503));
+teamManagementApp.post('/api/team/setup', async c => {
+  const auth = (c as import('hono').Context).get('authContext') as { source?: string } | undefined;
+  if (auth?.source === 'session' && c.req.header('Origin') !== new URL(c.req.url).origin)
+    return c.json({ error: 'Same-origin team setup required' }, 403);
+  const text = await c.req.text();
+  if (text.length > 16384) return c.json({ error: 'Team setup too large' }, 400);
+  let body: unknown;
+  try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid team setup' }, 400); }
+  const actor = getTeamManagementActor(c)!;
+  const team = await setupAccountTeam(c.env, actor, body);
+  return c.json(await inspect(c.env, team, actor.email));
+});
 teamManagementApp.get('/api/team/access', async c => {
   const actor = getTeamManagementActor(c)!;
-  if (TEAM_ACCESS_CATALOG.length > 100) return c.json({ error: 'Team catalog exceeds access-page limit' }, 503);
+  const catalog = await accountTeams(c.env, actor);
+  if (catalog.length > 100) return c.json({ error: 'Team catalog exceeds access-page limit' }, 503);
   const teams: AccessTeam[] = []; let partial = false;
   // Three bounded team reads at a time, independently authorized; no permission cache.
-  for (let start = 0; start < TEAM_ACCESS_CATALOG.length; start += 3) {
-    const batch = TEAM_ACCESS_CATALOG.slice(start, start + 3);
+  for (let start = 0; start < catalog.length; start += 3) {
+    const batch = catalog.slice(start, start + 3);
     const results = await Promise.allSettled(batch.map(team => inspect(c.env, team, actor.email)));
     results.forEach(result => {
       if (result.status === 'fulfilled') teams.push(result.value);
-      else if (actor.canMonitorAllTeams || !(result.reason instanceof TeamPolicyError && result.reason.status === 403)) partial = true;
+      else if (!(result.reason instanceof TeamPolicyError && result.reason.status === 403)) partial = true;
     });
   }
-  return c.json({ teams, partial, coverage: 'managed_teams' as const, canMonitorAllTeams: actor.canMonitorAllTeams });
+  return c.json({ teams, partial, coverage: 'account_teams' as const });
+});
+teamManagementApp.post('/api/team/enrollment', async c => {
+  if (c.req.header('Origin') !== new URL(c.req.url).origin) return c.json({ error: 'Same-origin enrollment required' }, 403);
+  const text = await c.req.text();
+  if (text.length > 512) return c.json({ error: 'Invalid enrollment selector' }, 400);
+  const body = JSON.parse(text) as { teamId?: unknown };
+  if (!body || Object.keys(body).join(',') !== 'teamId' || typeof body.teamId !== 'string' ||
+    !/^[A-Za-z0-9._:-]{1,128}$/.test(body.teamId)) return c.json({ error: 'Invalid enrollment selector' }, 400);
+  const actor = getTeamManagementActor(c)!;
+  const team = await teamDefinition(c.env, body.teamId);
+  if (!team || !team.deviceIds.length || team.deviceIds.length > 50) return c.json({ error: 'Team unavailable' }, 403);
+  const access = await requestTeamPolicy<{ authorized: boolean }>(c.env, team,
+    { action: 'authorize', email: actor.email, deviceId: team.deviceIds[0] });
+  if (!access.authorized) return c.json({ error: 'Accepted team membership required' }, 403);
+  const computers: { deviceId: string; publicKey: string }[] = [];
+  for (let offset = 0; offset < team.deviceIds.length; offset += 4) {
+    const identities = await Promise.all(team.deviceIds.slice(offset, offset + 4)
+      .map(deviceId => enrolledComputerIdentity(c.env, deviceId, { requireEnabled: true })));
+    for (const identity of identities) {
+      if (!identity || identity.ownerUserId !== team.ownerUserId) return c.json({ error: 'Computer identity unavailable' }, 503);
+      computers.push({ deviceId: identity.deviceId, publicKey: createPublicKey(identity.publicKey)
+        .export({ type: 'spki', format: 'der' }).toString('base64') });
+    }
+  }
+  return c.json({ proposal: { teamId: team.teamId, requestId: crypto.randomUUID(), computers },
+    computerNames: team.deviceNames ?? {} });
 });
 teamManagementApp.post('/api/team/access', async c => {
   if (c.req.header('Origin') !== new URL(c.req.url).origin) return c.json({ error: 'Same-origin access update required' }, 403);
@@ -66,9 +104,8 @@ teamManagementApp.post('/api/team/access', async c => {
       !Number.isSafeInteger(body.expectedRevision) || Number(body.expectedRevision) < 0 ||
       typeof body.email !== 'string' || !isIndividualEmail(body.email.trim().toLowerCase()))
     return c.json({ error: 'Invalid or unknown inputs' }, 400);
-  const matches = TEAM_ACCESS_CATALOG.filter(team => team.teamId === body.teamId);
-  if (matches.length !== 1) return c.json({ error: 'Team scope unavailable or ambiguous' }, 403);
-  const team = matches[0];
+  const team = await teamDefinition(c.env, body.teamId);
+  if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
   const actor = getTeamManagementActor(c)!.email;
   // Read permission never authorizes writes; the durable policy rechecks admin membership.
   await requestTeamPolicy(c.env, team, { action: body.action as 'invite' | 'resend_invitation' | 'retry_invitation' | 'revoke',
@@ -91,17 +128,4 @@ teamManagementApp.post('/api/team/access', async c => {
     await syncTeamNotificationMembership(c.env, team, (body.email as string).trim().toLowerCase());
   }
   return c.json({ ...await inspect(c.env, team, actor), ...(invitationWarning ? { invitationWarning } : {}) });
-});
-
-function renderTeamManagement(c: import('hono').Context) {
-  const nonce = crypto.randomUUID();
-  c.header('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
-  c.header('Cache-Control', 'private, no-store');
-  return c.html(teamManagementShell(nonce));
-}
-teamManagementApp.get('/team', renderTeamManagement);
-teamManagementApp.get('/team/login', c => renderStandaloneSignIn(c,'Teams','/'));
-teamManagementApp.use('*', async (c, next) => {
-  if (new URL(c.req.url).hostname === 'teams.aglit.ai' && c.req.method === 'GET' && ['/', '/access'].includes(c.req.path)) return renderTeamManagement(c);
-  return next();
 });

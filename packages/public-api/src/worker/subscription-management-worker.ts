@@ -1,5 +1,6 @@
 import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
-/** Native stores own billing. All routes inherit the parent consolidated human authentication. */
+/** Native stores and Stripe own billing. All routes inherit the parent consolidated human authentication. */
+import { stripeWebCheckout, stripeWebPortal, stripeWebWebhook } from './stripe-web-billing';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { windowsSubscriptionSession, verifyMicrosoftSubscription } from './microsoft-subscription-service';
@@ -9,12 +10,16 @@ import { billingState, mobileSubscriptionStatus, verifyStoreSubscription, verify
 const app = new Hono<{ Bindings: MobileBillingEnv; Variables: { authContext?: unknown } }>();
 app.use('*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
-  if (c.req.path.endsWith('/webhook')) return c.json({ error: 'stripe_retired' }, 410);
+  if (c.req.path === '/api/subscriptions/webhook' && c.req.method === 'POST') return next();
   if (!getTeamManagementActor(c)) return c.json({ error: 'Use your own signed-in account' }, 401);
   return next();
 });
-app.onError((error, c) => c.json({ error: error instanceof StorePurchaseError ? 'purchase_not_owned' : 'subscription_verification_unavailable',
-  message: error instanceof StorePurchaseError ? error.message : 'Unable to verify subscription. Please try again.' }, error instanceof StorePurchaseError ? 403 : 503));
+app.onError((error, c) => {
+  console.error('[Billing] Verification or checkout unavailable');
+  const ownershipError = error instanceof StorePurchaseError;
+  return c.json({ error: ownershipError ? 'purchase_not_owned' : 'subscription_verification_unavailable',
+    message: ownershipError ? error.message : 'Unable to verify subscription. Please try again.' }, ownershipError ? 403 : 503);
+});
 app.on('GET', ['/access', '/mobile'], async c => {
   const actor = getTeamManagementActor(c)!;
   const auth = c.get('authContext') as { subject: { id: string } };
@@ -38,7 +43,7 @@ app.get('/windows/session', async c => {
   if (Object.keys(query).some(key => key !== 'plan') || query.plan && query.plan.length !== 1) return c.json({ error: 'invalid_plan' }, 400);
   const plan = query.plan?.[0] ?? 'monthly';
   if (plan !== 'monthly' && plan !== 'yearly') return c.json({ error: 'invalid_plan' }, 400);
-  if (!releasePolicy.paidAccessEnabled) return c.json({ error: 'paid_access_disabled' }, 409);
+  if (!releasePolicy.purchasesEnabled) return c.json({ error: 'purchases_disabled' }, 409);
   const auth = c.get('authContext') as { subject: { id: string } };
   return c.json(await windowsSubscriptionSession(c.env, auth.subject.id, plan));
 });
@@ -79,15 +84,30 @@ app.get('/status', async c => {
   const actor = getTeamManagementActor(c)!;
   const auth = c.get('authContext') as { subject: { id: string } };
   const status = await mobileSubscriptionStatus(c.env, { id: auth.subject.id, email: actor.email });
-  return c.json({ subscription: { userID: auth.subject.id, subscriptionID: '', plan: releasePolicy.paidAccessEnabled && status.entitled ? 'Pro' : 'Free',
+  return c.json({ subscription: { userID: auth.subject.id, subscriptionID: '', plan: status.hasSubscription ? 'Pro' : 'Free',
     planExpirationDate: status.expiresAt, isActive: status.entitled, status: status.entitled ? 'active' : 'expired', isExpired: !status.entitled,
     isAutomaticRenewalDisabled: false, ...status } });
 });
 const retired = (c: any) => c.json({ error: 'stripe_retired', message: 'Subscribe and manage billing in the Aglit iOS or Android app through the App Store or Google Play.' }, 410);
-app.post('/checkout', retired);
+for (const [route, action] of [['/checkout', stripeWebCheckout], ['/portal', stripeWebPortal]] as const) {
+  app.post(route, bodyLimit({ maxSize: 128 }), async c => {
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return c.json({ error: 'invalid_billing_request' }, 400);
+    const auth = c.get('authContext') as { subject: { id: string } };
+    if (route === '/checkout') {
+      const actor = getTeamManagementActor(c)!;
+      const status = await mobileSubscriptionStatus(c.env, { id: auth.subject.id, email: actor.email });
+      if (status.hasSubscription && status.store !== 'stripe') return c.json({ error: 'already_subscribed' }, 409);
+    }
+    return c.json(await action(c.env, auth.subject.id));
+  });
+}
 app.post('/upgrade', retired);
 app.post('/cancel', retired);
 app.get('/receipts', retired);
 app.get('/webhook', retired);
-app.post('/webhook', retired);
+app.post('/webhook', bodyLimit({ maxSize: 262144 }), async c => {
+  const valid = await stripeWebWebhook(c.env, await c.req.text(), c.req.header('stripe-signature') ?? '');
+  return valid ? c.json({ received: true }) : c.json({ error: 'invalid_webhook' }, 400);
+});
 export default app;

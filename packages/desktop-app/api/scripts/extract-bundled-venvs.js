@@ -20,10 +20,9 @@ const { fileURLToPath, pathToFileURL } = require('url');
 const { spawn, spawnSync } = require('child_process');
 
 const MAX_REDIRECTS = 5;
-const EXTRACT_VISION_VENV_ON_STARTUP = process.env.AGLIT_EXTRACT_VISION_VENV_ON_STARTUP === '1';
 const DEFAULT_RUNTIME_ASSET_TAG = 'models';
-const DISABLED_STARTUP_VENV_NAMES = new Set(['home-assistant']);
-const DISABLED_STARTUP_VENV_ARCHIVES = new Set(['stt.tar.gz', 'home-assistant.tar.gz']);
+const DISABLED_STARTUP_VENV_NAMES = new Set(['home-assistant', 'vision']);
+const DISABLED_STARTUP_VENV_ARCHIVES = new Set(['stt.tar.gz', 'home-assistant.tar.gz', 'vision.tar.gz']);
 let cachedAppPackageMetadata = null;
 
 /**
@@ -1126,12 +1125,6 @@ async function main() {
       DISABLED_STARTUP_VENV_ARCHIVES.has(assetName)
     ) {
       log(`Skipping disabled startup venv bundle: ${bundleName || archiveName || assetName}`);
-      extractionPromises.push(Promise.resolve({ extracted: false, skipped: true, failed: false }));
-      continue;
-    }
-
-    if (bundle?.name === 'vision' && !EXTRACT_VISION_VENV_ON_STARTUP) {
-      log('Skipping optional vision venv extraction on startup');
       extractionPromises.push(Promise.resolve({ extracted: false, skipped: true, failed: false }));
       continue;
     }

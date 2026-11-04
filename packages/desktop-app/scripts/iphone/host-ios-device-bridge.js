@@ -11,6 +11,7 @@
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
+const net = require('node:net');
 const { proxyHttpRequest, proxyUpgrade, trackConnections } = require('./iphone-bridge-reliability');
 const os = require('node:os');
 const path = require('node:path');
@@ -146,7 +147,7 @@ const appiumIphoneBackend = new AppiumIphoneBackend({
     // Mount once when starting/recovering WDA, never before each warm input.
     await mountDeveloperImage(udid);
     return await runWdaAction(udid, {
-      action: 'source',
+      action: 'windowSize',
       bundleId: bundleId || undefined,
       timeoutMs: WDA_TIMEOUT_MS,
     });
@@ -1568,27 +1569,40 @@ function pythonBin() {
   return fs.existsSync(candidate) ? candidate : '/usr/bin/python3';
 }
 
+async function getWdaRsdArguments(udid) {
+  const entries = (await readPymobiledeviceTunnelMap())?.[udid];
+  const usb = Array.isArray(entries)
+    ? entries.filter(entry => entry.interface === `usbmux-${udid}-USB` || entry.interface === `usbmux-${udid}`)
+    : [];
+  if (usb.length !== 1 || net.isIP(usb[0]['tunnel-address']) !== 6 ||
+      !Number.isInteger(usb[0]['tunnel-port']) || usb[0]['tunnel-port'] < 1 || usb[0]['tunnel-port'] > 65535) {
+    return null;
+  }
+  return ['--rsd', usb[0]['tunnel-address'], String(usb[0]['tunnel-port'])];
+}
+
 async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => '') {
   let passcodeAttempt = null;
   let lastStatus = null;
-  const isRunnerReadyFromLogs = () => {
+  const runnerLogShowsStartup = () => {
     const logText = String(getRunnerLogText() || '').slice(-16000);
     return /testRunnerReadyWithCapabilities|didBeginExecutingTestPlan|testCaseDidStart|Start Test|Set Up|getting screen bounds/i.test(
       logText
     );
   };
   while (Date.now() - startedAt < WDA_RUNNER_TIMEOUT_MS) {
-    const rawStatus = await runPymobiledevice3(['developer', 'wda', 'status', '--tunnel', udid], {
+    const rsdArguments = await getWdaRsdArguments(udid);
+    const rawStatus = rsdArguments ? await runPymobiledevice3(['developer', 'wda', 'status', ...rsdArguments], {
       // A healthy physical USB status probe takes ~3.4s on this host. The old
       // 3s deadline killed every successful probe and left this loop running for
       // the full 15-minute runner budget.
       timeoutMs: Math.min(6000, WDA_TIMEOUT_MS),
-    });
+    }) : { code: 1, stdout: '', stderr: 'Exact USB developer tunnel is unavailable' };
     const status = resultPayload(rawStatus);
     try {
       const parsed = JSON.parse(rawStatus.stdout);
       const value = parsed.value || parsed;
-      if (value.ready === true || /ready to accept commands/i.test(String(value.message || ''))) {
+      if (status.ok && value.ready === true) {
         return {
           ok: true,
           status: { ...status, ok: true, parsed },
@@ -1599,16 +1613,6 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
       // Keep the structured result below.
     }
     lastStatus = status;
-    if (status.ok) {
-      return { ok: true, status, passcodeAttempt };
-    }
-    if (Date.now() - startedAt > 5000 && isRunnerReadyFromLogs()) {
-      return {
-        ok: true,
-        status: { ...status, ok: true, readyFromRunnerLog: true },
-        passcodeAttempt,
-      };
-    }
     if (!passcodeAttempt && Date.now() - startedAt > 2500 && passcode) {
       passcodeAttempt = await enterPasscodeWithHidKeyboard(udid, passcode);
     }
@@ -1618,7 +1622,7 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
     ok: false,
     error: 'WebDriverAgent did not become reachable before timeout',
     lastStatus,
-    runnerLogReady: isRunnerReadyFromLogs(),
+    runnerLogShowsStartup: runnerLogShowsStartup(),
     passcodeAttempt,
   };
 }
@@ -1665,7 +1669,9 @@ function scheduleWdaRunnerIdleStop(udid, state) {
   state.idleTimer.unref?.();
 }
 
-function startWdaRunner(udid, passcode) {
+async function startWdaRunner(udid, passcode) {
+  const rsdArguments = await getWdaRsdArguments(udid);
+  if (!rsdArguments) throw Error('Exact USB developer tunnel is unavailable for WebDriverAgent');
   const outputLog = path.join(
     os.tmpdir(),
     `aglit-wda-${Date.now()}-${Math.random().toString(36).slice(2)}.log`
@@ -1677,8 +1683,9 @@ function startWdaRunner(udid, passcode) {
       'dvt',
       'xcuitest',
       WDA_XCTRUNNER_BUNDLE_ID,
-      '--tunnel',
-      udid,
+      ...rsdArguments,
+      '--env',
+      'USE_PORT=8100',
       '--output-log',
       outputLog,
       // xcuitest --timeout limits the entire runner lifetime, not startup.
@@ -1740,7 +1747,7 @@ async function withWdaRunner(udid, fn, passcode) {
   );
   if (!reused) {
     if (state) await stopWdaRunner(udid, state);
-    state = startWdaRunner(udid, passcode);
+    state = await startWdaRunner(udid, passcode);
   }
   state.inUse += 1;
   state.lastUsedAt = Date.now();
@@ -1860,7 +1867,7 @@ async function toWdaPointCoordinates(
 
 async function runWdaPythonAction(udid, payload, passcode) {
   const script = `
-import asyncio, json, os, sys, unicodedata
+import asyncio, base64, json, os, sys, unicodedata
 from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.services.wda import WdaServiceClient
 from pymobiledevice3.tunneld.api import TUNNELD_DEFAULT_ADDRESS, get_tunneld_devices
@@ -2758,13 +2765,18 @@ async def main():
                     ]
                 },
             )
+        elif action == "windowSize":
+            window = await client._request_json("GET", f"/session/{session_id}/window/size")
+            print(json.dumps({"ok": True, "sessionId": session_id, "windowSize": window.get("value", window)}))
+            return True
         elif action == "screenshot":
             output_path = payload.get("outputPath")
-            if not output_path:
-                raise ValueError("screenshot requires outputPath")
             data = await client.get_screenshot(session_id=session_id)
-            with open(output_path, "wb") as f:
-                f.write(data)
+            if output_path:
+                with open(output_path, "wb") as f:
+                    f.write(data)
+            print(json.dumps({"ok": True, "sessionId": session_id, "pngBase64": base64.b64encode(data).decode("ascii")}))
+            return True
         elif action == "source":
             source = await client._request_json("GET", f"/session/{session_id}/source")
             print(json.dumps({"ok": True, "sessionId": session_id, "source": source.get("value", source)}))

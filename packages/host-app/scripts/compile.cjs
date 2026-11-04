@@ -11,16 +11,18 @@ const windows=process.platform==='win32'?require('../../../scripts/deploy/custom
 const admitCanonicalQueues=process.platform==='darwin'?require('../../../scripts/vm/mac/customer-factory-qualification/build-supervision.cjs').admitCanonicalQueues:null;
 function own(name){const file=require.resolve(name+'/package.json',{paths:[controller]});const real=fs.realpathSync(file),relative=path.relative(repo,real).split(path.sep).join('/');
  if(!relative||relative.startsWith('..')||path.isAbsolute(relative)||!relative.includes('node_modules/'))throw Error('Own task dependency installation required');
- const p=JSON.parse(fs.readFileSync(real));const lock=fs.readFileSync(path.join(repo,'pnpm-lock.yaml'),'utf8'),section=lock.split('  packages/host-app:\n')[1]?.split(/\n  [^ ]/)[0];
+ const p=JSON.parse(fs.readFileSync(real));const lock=fs.readFileSync(path.join(repo,'pnpm-lock.yaml'),'utf8'),importer=name==='unique-names-generator'?'packages/host-setup-shared':'packages/host-app',section=lock.split('  '+importer+':\n')[1]?.split(/\n  [^ ]/)[0];
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
+ // Pure schema projection shared with OAuth; this leaf has no runtime imports.
+ if(relative==='packages/runtime-api/provider/response-tools.cjs')return true;
  if(relative==='packages/host-app/windows-store-identity.json')return true;
  if(relative==='packages/host-setup-shared/src/billing/release-policy.json')return true;
  // Fixed same-volume clone primitive used by the admitted development shell migration.
  if(relative==='scripts/deploy/clone-controller-app.py')return true;
  // Native account clients are shared with the guest; other proxy-service source stays outside the Host.
- if(['oauth-proxy-library.ts','grok-browser-oauth.ts','codex-account-models.ts'].some(name=>relative==='packages/model-proxy-service/src/'+name))return true;
+ if(['oauth-proxy-library.ts','grok-browser-oauth.ts','codex-account-models.ts','muse-device-authorization.ts'].some(name=>relative==='packages/model-proxy-service/src/'+name))return true;
  if(['scripts/vm/windows/provision-windows-virtual-disk.ps1','scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1','scripts/vm/windows/complete-new-windows-guest-boot.ps1'].includes(relative))return true;
  if(['scripts/deploy/windows-native-chrome-extension-settings.ps1','scripts/deploy/windows-native-pipe.cjs','scripts/deploy/windows-guest-power-settings.ps1','scripts/deploy/managed-macos-tcc.py','scripts/deploy/managed-macos-customer-vendor-policy.py','scripts/deploy/install-managed-chrome-file-url-policy.sh','scripts/deploy/initialize-windows-native-chrome-profile.ps1'].includes(relative))return true;
  // Pure ordered manifest digest shared with the Desktop producer; never its runtime.
@@ -36,15 +38,15 @@ function sourceAllowed(relative){
  if(relative.startsWith('packages/host-app/electron/'))return /^(customer-|local-mac-guest|local-account-key-store)/.test(path.basename(relative))&&!/(?:inference|gemini-worker|host-session|model-transport|guest-claude\.ts|mac-guest-models|windows-guest-models)/.test(relative);
  return false;
 }
-const physicalInputs=new Set(["packages/host-setup-shared/src/contracts/customer-host-pipeline-command.cjs","packages/pipeline-app/scripts/package-cd-command-log.cjs","packages/pipeline-app/scripts/package-cd-dispatcher.cjs","packages/pipeline-app/scripts/package-cd-storage.cjs","packages/pipeline-app/scripts/package-cd-windows-runner.cjs","packages/pipeline-app/scripts/package-pipeline-definition.cjs","packages/pipeline-app/src/device-pipeline-command-entry.cjs","packages/pipeline-app/src/device-pipeline-command.cjs","packages/pipeline-app/src/device-pipeline-execution-context.cjs","packages/pipeline-app/src/device-pipeline-repository.cjs","packages/pipeline-app/src/device-pipeline-result.cjs","packages/pipeline-app/src/original-windows-handoff-install-entry.cjs","packages/pipeline-app/src/original-windows-handoff-receipt.cjs","packages/pipeline-app/src/original-windows-launch-context.cjs","packages/pipeline-app/src/original-windows-launch-readiness.cjs","packages/pipeline-app/src/original-windows-pipeline-custody.cjs","packages/pipeline-app/src/original-windows-pipeline-snapshot.cjs","packages/pipeline-app/src/package-cd-report.cjs","packages/pipeline-app/src/physical-pipeline-command-executor.cjs","packages/pipeline-app/src/physical-pipeline-executor.cjs","packages/pipeline-app/src/physical-pipeline-host-worker-entry.cjs","packages/pipeline-app/src/physical-pipeline-host-worker.cjs","packages/pipeline-app/src/pipeline-build-source.cjs","packages/pipeline-app/src/pipeline-build-source.schema.json","packages/pipeline-app/src/pipeline-config.cjs","scripts/deploy/customer-controller-windows-custody.cjs","scripts/deploy/customer-controller-windows-custody.schema.json","scripts/deploy/customer-windows-guest-baseline.schema.json","scripts/deploy/heavy-deploy-lease-disk-admission.cjs","scripts/deploy/native-package-manager.cjs","scripts/deploy/package-cd-windows-native-input-contract.cjs","scripts/deploy/package-cd-windows-native-input.schema.json","scripts/deploy/package-receipt-files.cjs","scripts/deploy/pipeline-build-cache.cjs","scripts/deploy/pipeline-disk-budget.cjs","scripts/deploy/pipeline-local-windows-guest.cjs","scripts/deploy/pipeline-original-host-capacity.cjs","scripts/deploy/pipeline-session-environment.cjs","scripts/deploy/pipeline-windows-private.cjs","scripts/deploy/pipeline-windows-runtime-publisher.cjs","scripts/deploy/pipeline-windows-runtime-publisher.schema.json","scripts/dev/create-task-worktree.py","scripts/dev/task-worktree-profile.json"]);
+const physicalInputs=new Set(["packages/host-setup-shared/src/contracts/customer-host-pipeline-command.cjs","packages/pipeline-app/scripts/package-cd-command-log.cjs","packages/pipeline-app/scripts/package-cd-dispatcher.cjs","packages/pipeline-app/scripts/package-cd-storage.cjs","packages/pipeline-app/scripts/package-cd-windows-runner.cjs","packages/pipeline-app/scripts/package-pipeline-definition.cjs","packages/pipeline-app/src/device-pipeline-command-entry.cjs","packages/pipeline-app/src/device-pipeline-command.cjs","packages/pipeline-app/src/device-pipeline-execution-context.cjs","packages/pipeline-app/src/device-pipeline-local-context.schema.json","packages/pipeline-app/src/device-pipeline-local-execution.cjs","packages/pipeline-app/src/device-pipeline-local-execution.schema.json","packages/pipeline-app/src/device-pipeline-repository.cjs","packages/pipeline-app/src/device-pipeline-result.cjs","packages/pipeline-app/src/original-windows-handoff-install-entry.cjs","packages/pipeline-app/src/original-windows-handoff-receipt.cjs","packages/pipeline-app/src/original-windows-launch-context.cjs","packages/pipeline-app/src/original-windows-launch-readiness.cjs","packages/pipeline-app/src/original-windows-pipeline-custody.cjs","packages/pipeline-app/src/original-windows-pipeline-snapshot.cjs","packages/pipeline-app/src/package-cd-report.cjs","packages/pipeline-app/src/physical-pipeline-command-executor.cjs","packages/pipeline-app/src/physical-pipeline-executor.cjs","packages/pipeline-app/src/physical-pipeline-host-worker-entry.cjs","packages/pipeline-app/src/physical-pipeline-host-worker.cjs","packages/pipeline-app/src/pipeline-build-source.cjs","packages/pipeline-app/src/pipeline-build-source.schema.json","packages/pipeline-app/src/pipeline-config.cjs","scripts/deploy/customer-controller-windows-custody.cjs","scripts/deploy/customer-controller-windows-custody.schema.json","scripts/deploy/customer-windows-guest-baseline.schema.json","scripts/deploy/heavy-deploy-lease-disk-admission.cjs","scripts/deploy/native-package-manager.cjs","scripts/deploy/package-cd-windows-native-input-contract.cjs","scripts/deploy/package-cd-windows-native-input.schema.json","scripts/deploy/package-receipt-files.cjs","scripts/deploy/pipeline-build-cache.cjs","scripts/deploy/pipeline-disk-budget.cjs","scripts/deploy/pipeline-host-capacity-sdk.cjs","scripts/deploy/pipeline-storage-paths.cjs","scripts/deploy/pipeline-local-windows-guest.cjs","scripts/deploy/pipeline-original-host-capacity.cjs","scripts/deploy/pipeline-session-environment.cjs","scripts/deploy/pipeline-windows-private.cjs","scripts/deploy/pipeline-windows-runtime-publisher.cjs","scripts/deploy/pipeline-windows-runtime-publisher.schema.json","scripts/dev/create-task-worktree.py","scripts/dev/task-worktree-profile.json"]);
 function physicalSourceAllowed(relative){return physicalInputs.has(relative)||relative.includes('node_modules/')&&sourceAllowed(relative);}
 function browserSourceAllowed(relative){
  if(relative==='packages/host-setup-shared/src/billing/release-policy.json')return true;
  if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
  if(['CustomerSetupFields.tsx','CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerSetupStateHeader.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts','ProductIntroduction.tsx','product-intro-copy.json','product-intro-assets.ts','subscription-copy.json'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
- if(['customer-local-setup-contract.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-guest-app-install-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
- // Only React's browser renderer closure; no Node, Electron or provider runtime.
- return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler)\//.test(relative);
+ if(['customer-local-setup-contract.ts','customer-employee-name.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-guest-app-install-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
+ // React's browser renderer and the pure name generator; no Node, Electron or provider runtime.
+ return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler|unique-names-generator)\//.test(relative);
 }
 function managedViewerPolicyInputs(source){
  const policy='packages/host-app/src/managed-viewer-route-policy.ts';
@@ -107,7 +109,7 @@ async function build(output){
  const policyInputs=managedViewerPolicyInputs(source);
  compileStage='dependencies';
  const esbuild=own('esbuild');own('yaml');
- const alias={'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
+ const alias={'@aglit-ai/runtime-api/provider/response-tools':path.join(repo,'packages/runtime-api/provider/response-tools.cjs'),'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
  // Resolve these public workspace contracts from their authored source. The
  // frozen Host compiler does not depend on a previously generated shared dist.
  Object.assign(alias,{
@@ -116,7 +118,7 @@ async function build(output){
   '@aglit-ai/host-setup-shared/contracts/customer-mac-store-engine':path.join(repo,'packages/host-setup-shared/src/contracts/customer-mac-store-engine.ts'),
   '@aglit-ai/host-setup-shared/oauth-proxy-release':path.join(repo,'packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs'),
  });
- for(const name of ['protobufjs','ws']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
+ for(const name of ['protobufjs','ws','unique-names-generator']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
  const results=[], snapshots=new Map(), snapshotLoads=new Map();
  const compilerCustody=windows?windows.createWindowsCompilerSnapshotSession():null;let created=false,totalInput=0;
  const readSnapshot=async(file,allowed)=>{
@@ -136,7 +138,7 @@ async function build(output){
  const inputStamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.uid,st.nlink].join(':');
  try{
  let profileAclNative;
- const profileAclSources=['packages/host-app/native/windows-profile-acl.cpp','packages/host-app/scripts/build-windows-profile-acl.cjs'];
+ const profileAclSources=['packages/host-app/native/windows-profile-acl.cpp','packages/host-app/scripts/build-windows-profile-acl.cjs',...require('./run-windows-native-compiler.cjs').sourceNames];
  if(windows){
   compileStage='native-profile-acl';
   for(const relative of profileAclSources)await readSnapshot(path.join(repo,relative),name=>profileAclSources.includes(name));
@@ -159,7 +161,7 @@ async function build(output){
  compileStage='browser-bundle';
   for(const name of ['react','react-dom']){own(name);}
   const browserAlias={'@aglit-ai/types':alias['@aglit-ai/types']};
-  for(const name of ['react','react-dom'])browserAlias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));
+  for(const name of ['react','react-dom','unique-names-generator'])browserAlias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));
   results.push(await esbuild.build({entryPoints:{setup:path.join(controller,'src/setup-renderer.tsx')},
    outdir:path.join(output,'app/renderer'),alias:browserAlias,bundle:true,write:false,metafile:true,platform:'browser',target:'es2022',format:'iife',jsx:'automatic',define:{__AGLIT_SOURCE_HOST_UI__:'false','process.env.NODE_ENV':'"production"'},minify:true,sourcemap:false,logLevel:'silent',plugins:[snapshotPlugin(browserSourceAllowed)]}));
  compileStage='compiled-inputs';

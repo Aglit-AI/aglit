@@ -1,12 +1,14 @@
+import { checkTeamEmailAccess } from '../auth/team-email-access';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { InvitationRuntimeInput } from './invitation-conversation-runtime';
-import { teamDefinition } from '../../../../../public-api/src/worker/team-access-catalog';
+import { managedInvitationTeam as teamDefinition } from './managed-invitation-team';
 import { buildTeamWelcomeEmail } from '../../../../../public-api/src/worker/team-welcome-email';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import type { components } from '../../../../../types/src/generated/invitation-runtime-api';
 
 export type InvitationDeliveryResult = components['schemas']['InvitationDeliveryResult'];
 type SenderDependencies = {
+  accepted: (email: string) => Promise<boolean>;
   tokens: () => Promise<Array<{ email: string; accessToken: string }>>;
   fetch: typeof fetch;
 };
@@ -32,6 +34,7 @@ export async function sendInvitationEmail(
     return { delivery: 'failed', error: 'Canonical invitation welcome required.' };
   const deps = dependencies ?? {
     fetch,
+    accepted: email => checkTeamEmailAccess(storage, email),
     tokens: async () => {
       const result = await UserOAuthRouter.getGoogleAccessTokensForScopes(storage, [
         'https://www.googleapis.com/auth/gmail.send',
@@ -40,6 +43,13 @@ export async function sendInvitationEmail(
       return result.ok ? result.tokens : [];
     },
   };
+  // Mailbox delivery is supplementary: possession of an invite must never authorize device work.
+  try {
+    if (!(await deps.accepted(input.recipientEmail)))
+      return { delivery: 'failed', error: 'Accept the public team invitation before employee email is enabled.' };
+  } catch {
+    return { delivery: 'failed', error: 'Could not verify accepted team membership. No email was sent.' };
+  }
   let token: string;
   try {
     const selected = (await deps.tokens()).find(

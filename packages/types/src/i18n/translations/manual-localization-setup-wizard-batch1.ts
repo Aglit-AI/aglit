@@ -131,10 +131,6 @@ const enSetupWizardBatch1 = {
             description:
               'Read-only mode allows file viewing without prompts and may expose sensitive local files to the LLM/provider.',
           },
-          agentLearning: {
-            title: 'Agent Learning',
-            description: 'Let completed sessions generate learning proposals.',
-          },
           options: {
             on: 'On',
             off: 'Off',
@@ -313,10 +309,6 @@ export const manualLocalizationSetupWizardBatch1 = {
               title: '工具审批',
               description: '只读模式允许无提示查看文件，并可能将本地敏感文件暴露给 LLM/提供商。',
             },
-            agentLearning: {
-              title: '智能体学习',
-              description: '让已完成会话生成学习提案。',
-            },
             options: {
               on: '开启',
               off: '关闭',
@@ -488,10 +480,6 @@ export const manualLocalizationSetupWizardBatch1 = {
               title: 'ツール承認',
               description:
                 '読み取り専用モードでは確認なしでファイル閲覧が可能になり、機密ファイルが LLM/プロバイダに露出する可能性があります。',
-            },
-            agentLearning: {
-              title: 'エージェント学習',
-              description: '完了したセッションから学習提案を生成します。',
             },
             options: {
               on: 'オン',
@@ -669,10 +657,6 @@ export const manualLocalizationSetupWizardBatch1 = {
               description:
                 '읽기 전용 모드는 확인 없이 파일을 볼 수 있으며 민감한 로컬 파일이 LLM/제공자에 노출될 수 있습니다.',
             },
-            agentLearning: {
-              title: '에이전트 학습',
-              description: '완료된 세션에서 학습 제안을 생성합니다.',
-            },
             options: {
               on: '켜기',
               off: '끄기',
@@ -848,10 +832,6 @@ export const manualLocalizationSetupWizardBatch1 = {
               title: 'टूल अनुमोदन',
               description:
                 'Read-only मोड बिना प्रॉम्प्ट फ़ाइल देखने देता है और संवेदनशील स्थानीय फ़ाइलें LLM/प्रदाता तक जा सकती हैं।',
-            },
-            agentLearning: {
-              title: 'एजेंट लर्निंग',
-              description: 'पूर्ण सत्रों से लर्निंग प्रस्ताव उत्पन्न करें।',
             },
             options: {
               on: 'चालू',
@@ -1030,10 +1010,6 @@ export const manualLocalizationSetupWizardBatch1 = {
               title: 'Aprobación de herramientas',
               description:
                 'El modo de solo lectura permite ver archivos sin confirmación y podría exponer archivos locales sensibles al LLM/proveedor.',
-            },
-            agentLearning: {
-              title: 'Aprendizaje del agente',
-              description: 'Permite generar propuestas de aprendizaje desde sesiones completadas.',
             },
             options: {
               on: 'Activado',
@@ -1216,10 +1192,6 @@ export const manualLocalizationSetupWizardBatch1 = {
               title: 'Approbation des outils',
               description:
                 'Le mode lecture seule permet d’ouvrir des fichiers sans invite et peut exposer des fichiers sensibles au LLM/fournisseur.',
-            },
-            agentLearning: {
-              title: 'Apprentissage de l’agent',
-              description: 'Permettre la génération de propositions d’apprentissage.',
             },
             options: {
               on: 'Activé',
@@ -1405,10 +1377,6 @@ export const manualLocalizationSetupWizardBatch1 = {
               description:
                 'Im Nur-Lesen-Modus können Dateien ohne Rückfrage angesehen werden; sensible lokale Dateien könnten an LLM/Provider gelangen.',
             },
-            agentLearning: {
-              title: 'Agent-Lernen',
-              description: 'Abgeschlossene Sitzungen dürfen Lernvorschläge erzeugen.',
-            },
             options: {
               on: 'Ein',
               off: 'Aus',
@@ -1590,11 +1558,6 @@ export const manualLocalizationSetupWizardBatch1 = {
               title: 'Approvazione strumenti',
               description:
                 'La modalità sola lettura consente la visualizzazione file senza prompt e può esporre file locali sensibili al LLM/provider.',
-            },
-            agentLearning: {
-              title: 'Apprendimento agente',
-              description:
-                'Consenti la generazione di proposte di apprendimento da sessioni completate.',
             },
             options: {
               on: 'On',
@@ -1779,10 +1742,6 @@ export const manualLocalizationSetupWizardBatch1 = {
               description:
                 'O modo somente leitura permite visualizar arquivos sem prompt e pode expor arquivos locais sensíveis ao LLM/provedor.',
             },
-            agentLearning: {
-              title: 'Aprendizado do agente',
-              description: 'Permitir que sessões concluídas gerem propostas de aprendizado.',
-            },
             options: {
               on: 'Ligado',
               off: 'Desligado',
@@ -1963,10 +1922,6 @@ export const manualLocalizationSetupWizardBatch1 = {
               title: 'Подтверждение инструментов',
               description:
                 'Режим только чтения позволяет смотреть файлы без запроса и может раскрыть локальные чувствительные файлы LLM/провайдеру.',
-            },
-            agentLearning: {
-              title: 'Обучение агента',
-              description: 'Разрешить завершенным сессиям формировать предложения по обучению.',
             },
             options: {
               on: 'Вкл',
@@ -2149,10 +2104,6 @@ export const manualLocalizationSetupWizardBatch1 = {
               description:
                 'Tryb tylko do odczytu pozwala przeglądać pliki bez promptów i może ujawnić wrażliwe pliki lokalne do LLM/dostawcy.',
             },
-            agentLearning: {
-              title: 'Uczenie agenta',
-              description: 'Pozwól zakończonym sesjom generować propozycje uczenia.',
-            },
             options: {
               on: 'Wł.',
               off: 'Wył.',
@@ -2332,10 +2283,6 @@ export const manualLocalizationSetupWizardBatch1 = {
               description:
                 'Alleen-lezenmodus laat bestandsinzage zonder prompts toe en kan gevoelige lokale bestanden blootstellen aan LLM/provider.',
             },
-            agentLearning: {
-              title: 'Agent learning',
-              description: 'Laat afgeronde sessies leervoorstellen genereren.',
-            },
             options: {
               on: 'Aan',
               off: 'Uit',
@@ -2509,10 +2456,6 @@ export const manualLocalizationSetupWizardBatch1 = {
             toolApproval: {
               title: '工具審批',
               description: '唯讀模式可免提示查看檔案，亦可能令本地敏感檔案暴露畀 LLM/供應商。',
-            },
-            agentLearning: {
-              title: 'Agent 學習',
-              description: '允許已完成會話產生學習提案。',
             },
             options: {
               on: '開',

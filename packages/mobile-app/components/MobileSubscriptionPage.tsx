@@ -1,5 +1,6 @@
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { useState } from 'react';
+import { useMobileLegalDocuments } from './MobileLegalDocuments';
 import { ActivityIndicator, Linking, Platform, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import subscriptionCopy from '../../host-setup-shared/src/ui/subscription-copy.json';
 import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json';
@@ -23,8 +24,10 @@ type Props = {
 
 /** One presentation for iOS and Android; billing and account access stay in the gate. */
 export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, busy, requiresSignIn, canRestore, error, productTitle, price, freePeriod, onClose, onSubscribe, onRestore, onSwitchAccounts }: Props) {
+  const openLegalDocument = useMobileLegalDocuments();
   const [linkError, setLinkError] = useState('');
   const open = async (url: string) => {
+    if (openLegalDocument(url)) { setLinkError(''); return; }
     try { await Linking.openURL(url); setLinkError(''); }
     catch { setLinkError('Unable to open this page. Please try again.'); }
   };
@@ -37,11 +40,10 @@ export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, b
     </View>
     <View style={s.section}>
       <Text style={s.description}>{subscriptionCopy.description}</Text>
-      <Text style={s.details}>{subscriptionCopy.requiredAccess}</Text>
-      <Text style={s.details}>{productIntro.personalPlanNotice}</Text>
+      {subscriptionCopy.benefits.map(benefit => <Text key={benefit} style={s.details}>• {benefit}</Text>)}
     </View>
     <View style={s.section}>
-      {accessStatus?.entitled ? <>
+      {accessStatus?.hasSubscription ? <>
         <Text style={s.details}>{accessStatus.hasSubscription ? 'Pro Anywhere Access is active.' : accessStatus.trialActive ? 'Your Anywhere Access account trial is active.' : 'Anywhere Access is active.'}</Text>
         {accessStatus.trialActive && accessStatus.trialExpiresAt ? <Text style={s.details}>Account trial ends {new Date(accessStatus.trialExpiresAt).toLocaleDateString()}.</Text> : null}
       </> : <>{price ? <>
@@ -68,7 +70,7 @@ export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, b
       </View>
     </View>
     <Text style={s.details}>{subscriptionCopy.aiCredits}</Text>
-    <Text style={s.details}>{productIntro.enterpriseLabel} <Text accessibilityRole="link" style={s.legalLink} onPress={() => void open(`mailto:${productIntro.enterpriseEmail}`)}>{productIntro.enterpriseEmail}</Text>.</Text>
+    <Text style={s.details}>{productIntro.supportLabel} <Text accessibilityRole="link" style={s.legalLink} onPress={() => void open(`mailto:${productIntro.supportEmail}`)}>{productIntro.supportEmail}</Text>.</Text>
     <Text style={s.details}>{subscriptionCopy.accountTrial} The account trial and any eligible store trial are separate.</Text>
     <TouchableOpacity accessibilityRole="link" style={s.action} onPress={() => void open(Platform.OS === 'ios' ? 'https://apps.apple.com/account/subscriptions' : 'https://play.google.com/store/account/subscriptions')}><Text style={s.actionText}>Manage or cancel subscription</Text></TouchableOpacity>
     {Platform.OS === 'ios' ? <Text accessibilityRole="link" style={[s.legal, s.legalLink]} onPress={() => void open('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')}>Apple EULA</Text> : null}

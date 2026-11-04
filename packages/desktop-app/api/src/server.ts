@@ -1,3 +1,4 @@
+import { createLocalModelConnectionsRouter } from './routers/local-model-connections-router';
 import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
 /**
  * server.ts
@@ -30,7 +31,6 @@ import { RouteRegistry } from './utils/route-registry';
 // Router imports
 import { createAgentRouter } from './routers/agent-router';
 import { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
-import { createToolProvidersRouter } from './routers/tool-providers-router';
 import { createUserOAuthRouter, UserOAuthRouter } from './routers/user-oauth-router';
 import { createSubscriptionRouter } from './routers/subscription-router';
 import { createUserSettingsRouter } from './routers/user-settings-router';
@@ -43,7 +43,6 @@ import { createSetupRouter } from './routers/setup-router';
 import { createDesktopSessionRouter } from './routers/desktop-session-router';
 import { createChatsRouter } from './routers/chats-router';
 import { createSessionsRouter } from './routers/sessions-router';
-import { createBugReportRouter } from './routers/bug-report-router';
 import { createSessionAssetsRouter } from './routers/session-assets-router';
 import { createSessionLiveStreamRouter } from './routers/session-live-stream-router';
 import { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
@@ -62,12 +61,9 @@ import { voiceWebSocketService } from './services/voice/voice-websocket-service'
 import { startDevLogJanitor } from './services/dev/dev-log-janitor';
 import { getDesktopBuildInfoSummary } from './build-info';
 import { container } from 'tsyringe';
-import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
-import { StreamStateRepository } from './services/live-stream/stream-state-repository';
-import { BugReportService } from './services/bug/bug-report-service';
+import { LiveStreamEventStore } from './runtime/desktop-streams';
+import { StreamStateRepository } from './runtime/desktop-streams';
 import { getTelemetryProxyService } from './services/core/telemetry-proxy-service';
-import { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
-import { startActionToolsBundleAutoUpdateJob } from './services/tool/action-tools-bundle-auto-update-service';
 import {
   startLocalSdkServer,
   stopLocalSdkServer,
@@ -122,7 +118,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   // Resolve additional services from container
   const liveStreamEventStore = container.resolve<LiveStreamEventStore>(LiveStreamEventStore);
   const liveStreamStateService = container.resolve<StreamStateRepository>('StreamStateRepository');
-  const bugReportService = container.resolve(BugReportService);
 
   const buildAgentRouter = () =>
     createAgentRouter({ agentManagementService }, { prefix: 'agents' });
@@ -133,8 +128,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
       { oauthManager, toolsProviderService, toolMetricsService },
       { prefix: 'user' }
     );
-  const buildToolProvidersRouter = () =>
-    createToolProvidersRouter({ toolsProviderService }, { prefix: 'tool-providers' });
   const buildOauthRouter = () => createUserOAuthRouter({ storageManager });
   const buildSubscriptionRouter = () => createSubscriptionRouter({ storageManager });
   const buildUserSettingsRouter = () =>
@@ -172,7 +165,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
       chromeExtensionService: services.chromeExtensionService,
     });
   const buildChatsRouter = () => createChatsRouter();
-  const buildBugReportRouter = () => createBugReportRouter({ bugReportService, storageManager });
   const buildSessionAssetsRouter = (prefix = 'session-assets') =>
     createSessionAssetsRouter(
       {
@@ -202,6 +194,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildWorkspaceRouter = () => createWorkspaceRouter(undefined, { prefix: 'workspaces' });
 
   return [
+    { path: '/models', name: 'Local Model Settings', build: () => createLocalModelConnectionsRouter(storageManager) },
     { path: '/sessions', name: 'Sessions', aliases: ['/api/sessions'], build: buildSessionsRouter },
     { path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },
     { path: '/user/settings', name: 'User Settings', build: buildUserSettingsRouter },
@@ -218,7 +211,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     { path: '/desktop-sessions', name: 'Desktop Session', build: buildDesktopSessionRouter },
     { path: '/chats', name: 'Chats', build: buildChatsRouter },
     { path: '/api/chats', name: 'Chats (API compatibility)', build: buildChatsRouter },
-    { path: '/bug-reports', name: 'Bug Reports', build: buildBugReportRouter },
     { path: '/assets', name: 'Private Assets', build: () => buildSessionAssetsRouter('assets') },
     { path: '/session-assets', name: 'Session Assets', build: buildSessionAssetsRouter },
     {
@@ -226,7 +218,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
       name: 'Session Live Streams',
       build: buildSessionLiveStreamRouter,
     },
-    { path: '/tool-providers', name: 'Tool Providers', build: buildToolProvidersRouter },
     { path: '/terminal/sessions', name: 'Terminal Sessions', build: buildTerminalSessionsRouter },
     { path: '/performance', name: 'Performance Metrics', build: buildPerformanceMetricsRouter },
     { path: '/skills', name: 'Skills', aliases: ['/api/skills'], build: buildSkillsRouter },
@@ -535,7 +526,7 @@ export async function createApp(
     // IMPORTANT: Keep in sync with index.html meta CSP and main.ts CSP
     const csp = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' blob:",
+      "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' blob:",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https://*.aglit.ai https://www.google.com",
       "media-src 'self' data: blob:",
@@ -715,12 +706,6 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
   const stopPackageReferencesAutoRefresh = startPackageReferencesAutoRefreshJob(
     services.storageManager
   );
-  const localToolsProviderService = container.resolve(LocalToolsProviderService);
-  const stopActionToolsAutoUpdate = startActionToolsBundleAutoUpdateJob({
-    storageManager: services.storageManager,
-    localToolsProviderService,
-    toolsProviderService: services.toolsProviderService,
-  });
   let localSdkServer: LocalSdkServerHandle['server'] | null = null;
   try {
     const sdkHandle = startLocalSdkServer();
@@ -739,18 +724,8 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
 
     // Load warmup modules in parallel, then kick off their async warmup functions.
     Promise.allSettled([
-      import('./services/provider/adapters/claude-adapter'),
       import('./services/core/window/window-management-service'),
-    ]).then(([claudeResult, windowResult]) => {
-      // Claude adapter cache warmup
-      if (claudeResult.status === 'fulfilled') {
-        claudeResult.value.initializeClaudeAdapterCache?.().catch((err: any) => {
-          console.warn('[API Server] Claude adapter cache warmup failed:', err.message);
-        });
-      } else {
-        console.warn('[API Server] Failed to import Claude adapter:', claudeResult.reason);
-      }
-
+    ]).then(([windowResult]) => {
       // Window enumeration warmup
       if (windowResult.status === 'fulfilled') {
         const prewarmWindowEnumerationOnStartup =
@@ -776,7 +751,6 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     console.log('[API Server] Shutting down...');
 
     stopPackageReferencesAutoRefresh();
-    stopActionToolsAutoUpdate();
     stopLocalSdkServer(localSdkServer);
     await closeDevicePipelineRuntime();
     await shutdownNativeIoBackend();

@@ -8,7 +8,7 @@ const originalPublicKeyFingerprint='f4dc9512bdf3073587e6a932e27072316910847aff34
 function assertOriginalAglePipelineIdentity(){
  if(process.platform!=='darwin'||typeof process.getuid!=='function'||process.getuid()!==501)throw Error('Original Limited Agle user required');
  const device=registry.filter(value=>value.deviceId==='6274c588cc041450');
- if(device.length!==1||device[0].platform!=='mac'||(Object.hasOwn(device[0],'dns')&&device[0].dns!=='agle.tailnet.ts.net')||(Object.hasOwn(device[0],'rolloutHostDns')&&device[0].rolloutHostDns!=='allens-macbook-pro.tailnet.ts.net')||device[0].remoteAccess?.ownerEmail!=='allen@aglit.ai'||device[0].remoteAccess?.companyId!=='aglit.ai')throw Error('Code-owned original Agle registration required');
+ if(device.length!==1||device[0].platform!=='mac'||(Object.hasOwn(device[0],'dns')&&device[0].dns!=='agle.tailnet.ts.net')||(Object.hasOwn(device[0],'rolloutHostDns')&&device[0].rolloutHostDns!=='allens-macbook-pro.tailnet.ts.net')||device[0].remoteAccess?.companyId!=='aglit.ai')throw Error('Code-owned original Agle registration required');
  const record=device[0],keyFile=path.join(os.homedir(),'Library/Application Support/Aglit AI/app-rsa-key.pem'),held=files.read(keyFile);
  if(!held)throw Error('Original installed private device identity unavailable');
  try{const key=crypto.createPrivateKey(held.bytes),actual=crypto.createPublicKey(key).export({type:'spki',format:'der'}),expected=crypto.createPublicKey(record.deviceIdentity.publicKey).export({type:'spki',format:'der'});

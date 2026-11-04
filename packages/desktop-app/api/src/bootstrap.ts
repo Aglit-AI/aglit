@@ -1,4 +1,3 @@
-import {startInactiveCodexRecoveryLoop,stopInactiveCodexRecoveryLoop} from './services/chat/chat-orchestrator-service';
 /**
  * bootstrap.ts
  *
@@ -20,15 +19,11 @@ import { OAuthManager } from './services/tool/auth/oauth-manager';
 import { FacebookOAuthProvider } from './services/tool/auth/facebook-oauth-provider';
 import { LinkedInOAuthProvider } from './services/tool/auth/linkedin-oauth-provider';
 import { MicrosoftOAuthProvider } from './services/tool/auth/microsoft-oauth-provider';
-import { OAuthCredentialService } from './services/remote/oauth-credential-service';
-import { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
-import { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 
 import { FileStorageManager } from './services/core/file-storage-manager';
 import path from 'node:path';
 import { readCustomerGuestLocalOwner } from './services/user/customer-guest-local-owner';
 import { initializeWindowsSystemPromptRuntime } from './services/core/system-prompt/windows-system-prompt-runtime';
-import { SessionManager } from './services/core/session-manager';
 import { BrowserProfileService } from './services/profile/browser-profile-service';
 import { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
 import { SystemSettingsService } from './services/system-settings-service';
@@ -42,43 +37,30 @@ import { ChatHistoryService } from './services/chat/chat-history-service';
 import { ConversationSearchService } from './services/chat/conversation-search-service';
 
 import { AgentManagementService } from './services/agent/agent-management-service';
-import { EvaluationStorageService } from './services/agent/evaluation-storage-service';
-import { PdfConversionService } from './services/asset/pdf-conversion-service';
-import { isManagedAgentId } from './services/workspace/workspace-service';
 
-import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
-import { StreamStateRepository } from './services/live-stream/stream-state-repository';
+import { LiveStreamEventStore } from './runtime/desktop-streams';
+import { StreamStateRepository } from './runtime/desktop-streams';
 import { LiveStreamControllerService } from './services/live-stream/live-stream-controller-service';
 
-import { PausedToolService } from './services/agent/paused-tool-service';
+import { PausedToolService } from './runtime/desktop-approvals';
 import { TaskEmailApprovalNotifier } from './services/agent/tool-approval-notifier';
 import { ToolsProviderService } from './services/tool/tools-provider-service';
 import { ToolMetricsService } from './services/tool/tool-metrics-service';
-import { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
 import { AgentSyncService } from './services/default/agent-sync-service';
 
 import { ProviderProcessManagerService } from './services/provider/provider-process-manager-service';
 
 import { RemoteAccessService } from './services/remote/remote-access-service';
 import { RemoteSessionService } from './services/remote/remote-session-service';
-import { RSAKeyManagerService } from './services/remote/rsa-key-manager-service';
 
 import { UserInformationService } from './services/user/user-information-service';
 import { PushNotificationService } from './services/remote/push-notification-service';
 import { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 
-import { DefaultConfigurationService } from './services/default-configuration-service';
-import { BugReportService } from './services/bug/bug-report-service';
 import { TaskService } from './services/task/task-service';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
 import { TaskSlackSocketModeService } from './services/task/task-slack-socket-mode-service';
 import { WorkspaceStartStreamHeartbeatService } from './services/workspace/workspace-start-stream-heartbeat-service';
-import { SemanticMatchingService } from './services/tool/semantic-matching-service';
-import {
-  prewarmRandomPhotoRailAssets,
-  prewarmRandomPhotoSampler,
-} from './services/tool/first-party-providers/app/shared/random-photo-sampler';
-
 export interface BootstrapOptions {
   /**
    * URL for the Electron bridge server (for calling Electron-only APIs)
@@ -99,7 +81,6 @@ export interface BootstrapOptions {
 
 export interface BootstrapResult {
   storageManager: FileStorageManager;
-  sessionManager: SessionManager;
   agentManagementService: AgentManagementService;
   toolsProviderService: ToolsProviderService;
   systemSettingsService: SystemSettingsService;
@@ -137,7 +118,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   const startTime = Date.now();
 
   // Initialize default configurations
-  DefaultConfigurationService.initializeDefaults();
 
   // Create and register StorageManager first (required by all other services)
   const storageManager = new FileStorageManager();
@@ -157,9 +137,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     }).catch(() => console.warn('[Bootstrap] Windows system-prompt runtime: unavailable'));
   }
 
-  // Initialize SessionManager
-  const sessionManager = container.resolve<SessionManager>(SessionManager);
-  container.registerInstance('SessionManager', sessionManager);
 
   // Initialize live stream services before container/session backends. Several backends depend on
   // DesktopService, which resolves the live-stream controller during construction.
@@ -294,19 +271,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('PausedToolService', toolApprovalService);
   container.registerInstance(PausedToolService, toolApprovalService);
 
-  // Initialize dynamic client registry
-  const dynamicClientRegistry = container.resolve<DynamicClientRegistry>(DynamicClientRegistry);
-  container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
-
-  // Initialize OAuth provider
-  const oauthProvider = new ApiKeyOAuthProvider(
-    apiKeyService,
-    dynamicClientRegistry,
-    storageManager
-  );
-  await oauthProvider.initialize();
-  container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
-
   // Initialize remote access services
   const remoteAccessService = container.resolve<RemoteAccessService>(RemoteAccessService);
   container.registerInstance('RemoteAccessService', remoteAccessService);
@@ -321,25 +285,20 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
   container.registerInstance(DesktopAppSecurityService, desktopAppSecurityService);
 
-  const localToolsProviderService =
-    container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
-  container.registerInstance('LocalToolsProviderService', localToolsProviderService);
-  container.registerInstance(LocalToolsProviderService, localToolsProviderService);
-
   // Initialize agent management service
   const agentManagementService = new AgentManagementService(
     null as any,
-    localToolsProviderService,
     storageManager,
     toolApprovalService,
     liveStreamControllerService,
     remoteAccessService,
-    sessionManager,
+
     systemSettingsService
   );
   await agentManagementService.initializeAsync();
   container.registerInstance('AgentManagementService', agentManagementService);
   container.registerInstance(AgentManagementService, agentManagementService);
+  remoteAccessService.startAfterEmployeeInitialization();
   console.log('[Bootstrap] Agent management service initialized');
 
   // AgentSyncService is needed by SystemToolsProvider
@@ -353,79 +312,9 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('ToolsProviderService', toolsProviderService);
   agentManagementService.setToolsProviderService(toolsProviderService);
 
-  // Register AgentLearningService before agent validation or tool-cache construction.
-  // System agent registration validates tool ids, which can resolve SystemToolsProvider.
-  const { AgentLearningService } = await import('./services/agent/agent-learning-service');
-  const agentLearningService =
-    container.resolve<InstanceType<typeof AgentLearningService>>(AgentLearningService);
-  container.registerInstance('AgentLearningService', agentLearningService);
-  agentLearningService.start();
-  if (agentManagementService?.setAgentLearningService) {
-    agentManagementService.setAgentLearningService(agentLearningService);
-  }
 
-  // Register system agents (voice intent classifier, vision analysis)
-  const { getSystemAgents } = await import('./services/agent/system-agents');
-  const systemAgents = getSystemAgents();
-  for (const agent of systemAgents) {
-    const existing = await agentManagementService.getAgent(agent.id);
-    if (existing) {
-      if (await isManagedAgentId(storageManager, agent.id)) {
-        console.log(`[Bootstrap] Skipping managed system agent update: ${agent.id}`);
-      } else {
-        await agentManagementService.updateAgent(agent.id, agent);
-      }
-    } else {
-      await agentManagementService.createAgent(agent);
-    }
-  }
-  console.log(`[Bootstrap] Registered ${systemAgents.length} system agent(s)`);
 
-  if (!options.skipWarmup) {
-    const prewarmPhotosOnStartup =
-      String(process.env.AGLIT_PREWARM_PHOTOS_ON_STARTUP ?? '').trim() === '1';
-    if (prewarmPhotosOnStartup) {
-      setTimeout(() => {
-        void prewarmRandomPhotoSampler({
-          discoveryMaxDirectories: 240,
-          discoveryMaxCandidates: 120,
-        })
-          .then(() => {
-            console.log('[Bootstrap] Photo sampler cache prewarmed');
-          })
-          .catch(error => {
-            console.warn('[Bootstrap] Photo sampler prewarm failed:', error);
-          });
 
-        void prewarmRandomPhotoRailAssets({
-          count: 8,
-          discoveryMaxDirectories: 240,
-          discoveryMaxCandidates: 120,
-        })
-          .then(() => {
-            console.log('[Bootstrap] Photo rail assets prewarmed');
-          })
-          .catch(error => {
-            console.warn('[Bootstrap] Photo rail asset prewarm failed:', error);
-          });
-      }, 1500);
-    } else {
-      console.log(
-        '[Bootstrap] Skipping startup photo prewarm; p1_photos will initialize lazily on first use'
-      );
-    }
-  }
-
-  // Initialize evaluation and PDF services
-  const evaluationStorageService = new EvaluationStorageService(storageManager);
-  container.registerInstance('EvaluationStorageService', evaluationStorageService);
-
-  const pdfConversionService = new PdfConversionService();
-  container.registerInstance('PdfConversionService', pdfConversionService);
-
-  // Initialize RSA key manager
-  const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
-  container.registerInstance('RSAKeyManagerService', rsaKeyManager);
 
   // Configure remote access worker mode
   try {
@@ -442,8 +331,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   }
 
   // Initialize OAuth credential service
-  const oauthCredentialService = container.resolve<OAuthCredentialService>(OAuthCredentialService);
-  container.registerInstance('OAuthCredentialService', oauthCredentialService);
 
   const toolMetricsService = container.resolve<ToolMetricsService>(ToolMetricsService);
   container.registerInstance('ToolMetricsService', toolMetricsService);
@@ -455,37 +342,12 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('ProviderInvocationService', providerProcessManager);
   container.registerInstance(ProviderProcessManagerService, providerProcessManager);
 
-  // Pre-initialize semantic matching service (8+ seconds on first use)
-  // This moves the heavy model loading to startup rather than first request
-  if (!options.skipWarmup) {
-    console.log('[Bootstrap] Pre-initializing semantic matching service...');
-    const semanticService = container.resolve<SemanticMatchingService>(SemanticMatchingService);
-    try {
-      await semanticService.initialize();
-      console.log('[Bootstrap] Semantic matching service initialized');
-    } catch (err) {
-      console.warn('[Bootstrap] Semantic service initialization failed:', err);
-    }
-  }
-
   // Refresh tool cache (can be slow)
   if (!options.skipWarmup) {
     console.log('[Bootstrap] Refreshing tools provider cache...');
     await toolsProviderService.refreshToolCache();
     console.log('[Bootstrap] Tools provider cache primed');
 
-    // Warm up tool catalog cache for root agent (most common)
-    try {
-      const { ChatContextBuilder } = await import('./services/chat/chat-context-builder');
-      const chatContextBuilder = container.resolve(ChatContextBuilder);
-      const rootAgent = await agentManagementService.getAgent('root-agent');
-      if (rootAgent) {
-        await chatContextBuilder.buildToolCatalogSection(rootAgent);
-        console.log('[Bootstrap] Tool catalog cache warmed for root-agent');
-      }
-    } catch (warmupError) {
-      console.warn('[Bootstrap] Tool catalog warmup failed:', warmupError);
-    }
   }
 
   // Initialize user information service
@@ -543,17 +405,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     workspaceStartStreamHeartbeatService.start();
   }
 
-  // STT/TTS are disabled by default while voice is not in active use.
-  if (!options.skipWarmup && process.env.AGLIT_ENABLE_VOICE_STARTUP === '1') {
-    try {
-      const { sttCorrectionsService } = await import('./services/voice/stt-corrections-service');
-      await sttCorrectionsService.initializeDefaults();
-      console.log('[Bootstrap] STT corrections initialized');
-    } catch (error) {
-      console.warn('[Bootstrap] Failed to initialize STT corrections:', error);
-    }
-  }
-
   // Browser control uses the preinstalled Codex extension; do not reinstall the retired Aglit host.
 
   const elapsed = Date.now() - startTime;
@@ -562,7 +413,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   isInitialized = true;
   bootstrapResult = {
     storageManager,
-    sessionManager,
+
     agentManagementService,
     toolsProviderService,
     systemSettingsService,
@@ -583,7 +434,10 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     taskSlackSocketModeService,
   };
 
-  startInactiveCodexRecoveryLoop();
+  const { reconcilePendingFollowUps } = await import('./services/chat/follow-up-dispatch-runtime');
+  void reconcilePendingFollowUps().catch(error => {
+    console.warn('[Bootstrap] Failed to reconcile accepted follow-ups:', error);
+  });
   options.onReady?.();
 
   return bootstrapResult;
@@ -609,7 +463,6 @@ export function isBootstrapped(): boolean {
  * This allows re-initialization when modules are hot-reloaded.
  */
 export function resetBootstrap(): void {
-  stopInactiveCodexRecoveryLoop();
   isInitialized = false;
   bootstrapResult = null;
 }

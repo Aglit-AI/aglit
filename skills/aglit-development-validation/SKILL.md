@@ -11,19 +11,35 @@ For missing development settings or a fresh checkout, read [development configur
 
 Keep reusable executable helpers under the appropriate `scripts/` directory and authored reference material under `docs/`. Keep temporary task files and generated output in the owning session or outside-Git task workspace. Store acceptance evidence and handoff context in the canonical task/chat; do not create loose proof, evidence, handoff, `.agle*`, or agent-named artifacts in the repository root.
 
-On the managed VM, the repository is /Users/admin/Projects/aglit-ai (SSH: agle.tailnet.ts.net). Resolve current device registration when targeting other devices; this host is a source checkout, not a universal rollout target.
+Before selecting a checkout or SSH target, follow [development environment identity](../../docs/agent-guidance/development-environment.md). Agle currently runs locally as `allen` on `Agle-2.local`, with Git source at `/Users/allen/Projects/monorepo`; the older `/Users/admin` managed-guest path is historical. Verify the current shell and device registration rather than SSHing to the old guest by default.
 
 Normal production delivery after an authorized merge to master is handled by the registered [package Pipelines](../../docs/agent-guidance/package-pipelines.md#production-delivery-after-merge). Existing automatic progression does not need a separate manual deployment. Verify the live run's source and actual release outcome when reporting status; a merge or simulator build does not establish TestFlight or production availability. Preserve configured gates and holds.
+
+Pipeline source validation must cover the complete command chain. An explicitly
+included package path does not recursively admit that package's dependencies.
+Public API builds the standalone Pipelines browser and the full remote renderer;
+include the canonical runtime-ui package, then exercise the actual reusable source
+and renderer build boundary. Schema generators must prepare their frozen workspace
+tools and root lockfile patches before running; never accept a home-directory
+module fallback as the intended dependency.
+
+For iOS native libraries, resolve an existing Xcode installation per command and
+bind SDKROOT to its iphoneos device SDK. A working xcodebuild version or selected
+DEVELOPER_DIR alone does not override an inherited desktop SDKROOT. Verify a real
+arm64 iOS15.1 object/archive with the device archive inspector; preserve failed
+native cohorts and their process evidence. No simulator component is required.
 
 Manually starting builds, packaging, signing or deployments requires Allen’s explicit request in the current conversation. He generally uses his MacBook Air for those operations; that location hint does not authorize agents to start them. See the explicit-request section in the guidance.
 
 ## Load only the relevant boundary
 
-- [Local SDK execution](references/local-sdk.md): desktop tool execution, seeding and smoke checks.
+- [Local SDK execution](references/local-sdk.md): desktop tool execution, seeding, smoke checks, and missing Dev tray/unanswered WebRTC host startup diagnosis.
 - [Installer and native admission](references/installer-admission.md): desktop packaging, signed helper custody, sparse build inputs and platform qualification. Search this reference for the affected component before reading its relevant section.
 - [Workspace conventions](../aglit-workspace-conventions/SKILL.md): source ownership, sparse checkout and dependencies.
 
-Follow AGENTS.md's current no-test/no-formatting policy even when older references mention tests or lint. Use targeted syntax/compilation checks and bounded real product checks. Establish local behavior before treating packaging, signing or Pipeline success as proof. Use an isolated real VM engine/profile for Host VM setup/control; preserve existing identities and running work. Report exactly which behavior was exercised and any acceptance gap.
+Follow AGENTS.md's current no-test/no-formatting policy even when older references mention tests or lint. Use targeted syntax/compilation checks and bounded real product checks. Establish local behavior before treating packaging, signing or Pipeline success as proof. For settings changes, verify persisted readback after a real UI save, including the root assistant. Saved per-agent configuration takes precedence over workspace defaults; do not reintroduce preset overrides or strip the root assistant’s provider/model updates. A successful mutation response alone does not establish persistence. Use an isolated real VM engine/profile for Host VM setup/control; preserve existing identities and running work. Report exactly which behavior was exercised and any acceptance gap.
+
+Settings reads should load with their section, and a memory failure must not become a banner on Models or Name. For nested provider setup, pass a dialog layer above the enclosing Agent Settings layer; reading an overlay context does not publish a parent Dialog’s own layer. Exercise the visible Switch account click and inspect provider settings plus a surfaced sign-in failure. Native memory readers need actual device acceptance in addition to fixture checks; an older native client must report unavailable rather than pretend its memories are empty.
 
 After pnpm lockfile changes, check native autolinking against `Podfile.lock`. Dependency deduplication can move an unchanged Expo pod from app-local to root `node_modules`; compare its actual autolinker path and podspec checksum before aligning both locked source paths. Keep CocoaPods deployment mode enabled and verify the native build through the original Pipeline.
 
@@ -56,3 +72,33 @@ editor/icon and require every executable byte to match. Generated schema proofs
 need the same exact authored context on both platforms, with original non-email
 scans retained. Check changed code/icon/ASAR and unknown email, wrong context,
 plain and UTF-16 credential rejection before normal publication.
+
+For CLI updater edits, exercise the real Git-source npm pack and complete privacy scan. Its public company-publisher predicate is admitted by an exact reviewed updater hash; update that narrow hash after reviewing the changed module, and verify a modified updater still fails at that gate. Syntax checks do not exercise this boundary.
+
+Qualify Windows CLI bootstrap creation and its mandatory cached reconstruction on the original native runner. Deep npm vendor reads need canonical local-drive admission followed by extended filesystem paths; npm's own package-import resolver additionally needs a short private reconstruction directory within the same Pipeline artifact root. Preserve exact official archive SRI, vendor membership, the complete CLI privacy scan and deterministic archive comparison; retain failed attempts and leave OS path policy unchanged. Native control clients serialized from a minified Host must require their builtins inside the function; exercise that actual serialized function before treating compilation as proof.
+
+CLI is the canonical Desktop installation and update path. Publish qualified
+same-source Desktop runtimes before the CLI and pin them in its public manifest.
+Do not publish a CLI whose required Desktop runtime is unavailable. Run real npm
+pack/privacy, company-publisher and registry readback checks. Exercise aglit update
+and verify native runtime adoption and required control actions, preserving device
+identity, profiles, active work, signing, integrity and custody. Legacy standalone
+Desktop installers and managed source deployment are retired installation routes.
+Host/Store product policies remain separately scoped.
+
+The npm-delivered Desktop policy requires the company Developer ID signature,
+source/integrity/privacy inspection and native custody, without app or DMG
+notarization submissions, staple validation or CLI Gatekeeper assessment. Keep
+Host and Store policies separate. Retained older Apple submissions are not a
+gate for a new signing-only Desktop release. Never publish a failed old build.
+The original publication runner needs its existing identity-denylist policy in
+the OS deployer store; use its GUI deployer context to provision/verify that
+private configuration without printing values. Read exact frozen source blobs
+from Git objects with path/mode/size/hash checks; keep the live reviewed-head
+check against GitHub.
+
+When handing Pipelines from a source poller to the installed runtime, verify the next actual dependency preparation and completed-receipt progression. Launch Services must receive the selected native package-manager PATH explicitly, and the owned login entry must preserve it. A ready controller alone did not prove these paths; an older installed controller also failed to save a completed receipt before preparing its next stage. Preserve original native commands and use the supported release/recovery path.
+
+Public API publication custody uses a hashed native hardware identity and OS account. DHCP can change the network hostname mid-deployment. Keep legacy intents immutable; a mismatched legacy hostname needs explicit trusted original-occurrence evidence during protected reconciliation, including its positive native closure and actual provider readback.
+
+Qualify signed JavaScript updates against the actual compiled native closure. Desktop 17471's retained generation supervisor transitively bundles Pipeline recovery, repair and agent admission; those source paths are not independently updateable. Its sealed native entry also bundles the application loader/control. Preserve the final byte comparison and use a native release until those boundaries are actually separated; a source-path classifier alone did not prove compatibility.

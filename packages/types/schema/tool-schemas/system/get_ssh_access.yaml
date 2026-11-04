@@ -1,0 +1,20 @@
+$defs:
+  P1SystemGetSshAccessInput:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action:
+        type: string
+        const: get_ssh_access
+        description: Read private SSH connection conventions and authorized personal device candidates. Does not enable SSH, open a shell, or grant access. Mobile returns conventions when no account inventory capability is available.
+  P1SystemGetSshAccessOutput:
+    type: object
+    required: [action, success, public_ssh_ingress, inventory_status, devices]
+    properties:
+      action: {type: string, const: get_ssh_access}
+      success: {type: boolean}
+      public_ssh_ingress: {type: boolean, const: false}
+      inventory_status: {type: string, enum: [account_personal_candidates, unavailable_in_this_runtime]}
+      devices: {type: array, items: {type: object}}
+    additionalProperties: true

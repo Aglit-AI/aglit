@@ -28,11 +28,9 @@ export {
 export { createAgentRouter } from './routers/agent-router';
 // Note: browser-profile-router, terminal-profile-router, desktop-app-profile-router removed
 // Functionality migrated to first-party tools (see tool-schemas/system.yaml)
-export { createBugReportRouter } from './routers/bug-report-router';
 export { createDesktopSessionRouter } from './routers/desktop-session-router';
 export { createChatsRouter } from './routers/chats-router';
-export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './routers/remote-access-mcp-http-router';
-export { killProviderInvocation } from './services/provider/provider-process-manager-service';
+export { killProviderInvocation } from './services/chat/chat-orchestrator-service';
 // MCP SDK OAuth integration completed - files removed
 export { createRemoteAccessServer, startRemoteAccessServer } from './remote-access-server';
 export { createRemoteChatServer, startRemoteChatServer } from './remote-chat-server';
@@ -40,7 +38,6 @@ export { createRemoteWebhookServer, startRemoteWebhookServer } from './remote-we
 export { createRemoteAccessManagementRouter } from './routers/remote-access-management-router';
 export {
   createRemoteAccessMcpRouter,
-  getMCPRouterManager,
 } from './routers/remote-access-mcp-router';
 export { createRemoteAccessRouter } from './routers/remote-access-router';
 export { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
@@ -55,38 +52,26 @@ export { createSkillsRouter } from './routers/skills-router';
 export { createSubscriptionRouter } from './routers/subscription-router';
 export { createSystemRouter } from './routers/system-router';
 export { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
-export { createToolProvidersRouter } from './routers/tool-providers-router';
 export { createUserOAuthRouter } from './routers/user-oauth-router';
 export { createUserSettingsRouter } from './routers/user-settings-router';
 export { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
 
 // Export core services
 export { AgentManagementService } from './services/agent/agent-management-service';
-export { ChatGPTDesktopAgentManager as ChatGPTDesktopManager } from './services/agent/chatgpt-desktop-agent-manager';
-export { ClaudeDesktopAgentManager as ClaudeDesktopManager } from './services/agent/claude-desktop-agent-manager';
-export { EvaluationStorageService } from './services/agent/evaluation-storage-service';
-export { PdfConversionService } from './services/asset/pdf-conversion-service';
-export { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
-export { BugReportService } from './services/bug/bug-report-service';
-export { BugReportStorageService } from './services/bug/bug-report-storage-service';
-export { HomeAssistantService } from './services/core/home-assistant-service';
 export { WindowRecordingService } from './services/core/window';
 export { DesktopService } from './services/core/desktop-automation-service';
 export { DesktopAppSecurityService } from './services/core/desktop/desktop-app-security-service';
 export { PerformanceMetricsService } from './services/core/performance-metrics-service';
-export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal/terminal-automation-service';
 export { LiveStreamControllerService } from './services/live-stream/live-stream-controller-service';
-export { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
-export { StreamStateRepository } from './services/live-stream/stream-state-repository';
+export { LiveStreamEventStore } from './runtime/desktop-streams';
+export { StreamStateRepository } from './runtime/desktop-streams';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
-export { OAuthCredentialService } from './services/remote/oauth-credential-service';
 export {
   ChatOrchestratorService,
-  recoverStaleCodexProviderInvocations,
 } from './services/chat/chat-orchestrator-service';
 export { ChatHistoryService } from './services/chat/chat-history-service';
 export { ConversationSearchService } from './services/chat/conversation-search-service';
@@ -96,7 +81,6 @@ export { TaskSchedulerService } from './services/task/task-scheduler-service';
 export { TaskService } from './services/task/task-service';
 export { WorkspaceStartStreamHeartbeatService } from './services/workspace/workspace-start-stream-heartbeat-service';
 export { OAuthManager } from './services/tool/auth/oauth-manager';
-export { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
 export { ToolsProviderService } from './services/tool/tools-provider-service';
 export { ToolMetricsService } from './services/tool/tool-metrics-service';
 export { UserInformationService } from './services/user/user-information-service';
@@ -107,25 +91,15 @@ export {
   type GlobalSkillKind,
 } from './services/skills/global-skills-service';
 // RSA services
-export { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
 export { PushNotificationService } from './services/remote/push-notification-service';
 export { RemoteAccessService } from './services/remote/remote-access-service';
 export { RemoteSessionService } from './services/remote/remote-session-service';
-export {
-  RSAKeyManagerService,
-  type LoadPrivateKeyResult,
-  type RSAKeypair,
-  type SecureStoreResult,
-  type SignatureResult,
-  type VerificationResult,
-} from './services/remote/rsa-key-manager-service';
 
 // Export storage services
 export {
   FileStorageManager,
   FileStorageManager as StorageManager,
 } from './services/core/file-storage-manager';
-export { StorageFactory } from './services/core/storage-factory';
 // Storage interfaces now exported from @aglit-ai/types package
 
 // Export tools and utilities

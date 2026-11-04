@@ -1,8 +1,10 @@
 
-# Bundled Python venvs - archives are generated build artifacts, but manifests are tracked.
+# Bundled Python venvs - archives are generated build artifacts.
 resources/python-venvs/**/*
 !resources/python-venvs/**/
 !resources/python-venvs/**/manifest.json
+# Windows packaging generates its manifest inside the frozen source tree.
+/resources/python-venvs/win32/manifest.json
 resources/python-venvs/**/*.hash
 /python-venvs/
 python-standalone-packaged

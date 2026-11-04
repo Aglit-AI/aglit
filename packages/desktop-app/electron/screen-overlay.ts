@@ -370,87 +370,6 @@ const ensureWindows = async (): Promise<void> => {
   await syncWindowsToDisplays();
 };
 
-const broadcastDrawBorder = async (bounds: BorderBounds): Promise<void> => {
-  await ensureWindows();
-  const duration = Math.max(500, bounds.duration ?? 3000);
-  state.borderVisibleUntil = Math.max(state.borderVisibleUntil, Date.now() + duration + 250);
-  showAllWindows();
-  for (const { window } of state.windows.values()) {
-    if (!window.isDestroyed()) {
-      window.webContents.send('screen-overlay:draw-border', bounds);
-    }
-  }
-  scheduleBorderIdleHide();
-};
-
-const broadcastClearBorders = (): void => {
-  state.borderVisibleUntil = 0;
-  for (const { window } of state.windows.values()) {
-    if (!window.isDestroyed()) {
-      window.webContents.send('screen-overlay:clear-borders');
-    }
-  }
-  scheduleBorderIdleHide();
-};
-
-const broadcastCursorMove = async (position: CursorPosition): Promise<void> => {
-  await ensureWindows();
-  const durationMs = Math.max(150, position.durationMs ?? 260);
-  state.borderVisibleUntil = Math.max(state.borderVisibleUntil, Date.now() + durationMs + 400);
-  showAllWindows();
-  for (const { displayId, window } of state.windows.values()) {
-    if (!window.isDestroyed()) {
-      const display = screen.getAllDisplays().find(candidate => candidate.id === displayId);
-      if (!display) {
-        continue;
-      }
-      const localPosition = {
-        ...position,
-        x: position.x - display.bounds.x,
-        y: position.y - display.bounds.y,
-      };
-      window.webContents.send('screen-overlay:cursor-move', localPosition);
-    }
-  }
-  scheduleBorderIdleHide();
-};
-
-const broadcastCursorClick = async (position: CursorPosition): Promise<void> => {
-  await ensureWindows();
-  state.borderVisibleUntil = Math.max(state.borderVisibleUntil, Date.now() + 1200);
-  showAllWindows();
-  for (const { displayId, window } of state.windows.values()) {
-    if (!window.isDestroyed()) {
-      const display = screen.getAllDisplays().find(candidate => candidate.id === displayId);
-      if (!display) {
-        continue;
-      }
-      const localPosition = {
-        ...position,
-        x: position.x - display.bounds.x,
-        y: position.y - display.bounds.y,
-      };
-      window.webContents.send('screen-overlay:cursor-click', localPosition);
-    }
-  }
-  scheduleBorderIdleHide();
-};
-
-export function isScreenOverlayVisible(): boolean {
-  if (state.currentState) {
-    return true;
-  }
-  if (Date.now() < state.borderVisibleUntil) {
-    return true;
-  }
-  for (const { window } of state.windows.values()) {
-    if (!window.isDestroyed() && window.isVisible()) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export function setupScreenOverlayHandlers(): void {
   if (state.handlersRegistered) {
     return;
@@ -489,26 +408,6 @@ export function setupScreenOverlayHandlers(): void {
   });
 
   ipcMain.handle('screen-overlay:get-state', () => state.currentState);
-
-  ipcMain.handle('avatar-mode:draw-border', async (_event, bounds: BorderBounds) => {
-    await broadcastDrawBorder(bounds);
-    return { success: true };
-  });
-
-  ipcMain.handle('avatar-mode:clear-borders', async () => {
-    broadcastClearBorders();
-    return { success: true };
-  });
-
-  ipcMain.handle('avatar-mode:cursor-move', async (_event, position: CursorPosition) => {
-    await broadcastCursorMove(position);
-    return { success: true };
-  });
-
-  ipcMain.handle('avatar-mode:cursor-click', async (_event, position: CursorPosition) => {
-    await broadcastCursorClick(position);
-    return { success: true };
-  });
 
   if (state.displayListenersRegistered) {
     return;

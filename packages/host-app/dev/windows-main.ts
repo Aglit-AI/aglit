@@ -29,6 +29,7 @@ import { mountCustomerWindowsFirstPartySetup } from '../electron/customer-window
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../electron/customer-host-sdk';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN, CUSTOMER_HOST_CONSOLE_SETUP } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { isCustomerConsoleSignInNavigation } from '../electron/customer-console-navigation';
+import {showWindowsInstallerConsole} from './windows-installer-console';
 import { windowsDevelopmentOperation, runWindowsDevelopmentOperation, resumeWindowsDevelopmentComputer } from './windows-operation';
 
 // This entry is never admitted into a production controller bundle.
@@ -40,6 +41,9 @@ async function start() {
   const sharedCapability=(process as unknown as Record<symbol,{kind:string;reportReady():void}|undefined>)[Symbol.for('aglit.native-windows-shared-development-v1')];
   if(sharedDesktop&&sharedCapability?.kind!=='aglit-native-windows-shared-development-v1')throw Error('Native registered shared development context required');
   const operation = windowsDevelopmentOperation(process.argv);
+  // Explicit fresh setup exercises the CLI, including a resumed empty profile.
+  // Ordinary source computers keep their renderer/API iteration adapter.
+  const freshCliSetup=backgroundDevelopment&&(process.argv.includes('--cli-setup')||process.argv.includes('--new-mini-computer')||operation!==undefined);
   const accountsOnly=process.argv.includes('--accounts-only');
   if(accountsOnly&&operation)throw Error('Account settings development cannot start mini computer setup');
   console.log('Host development: admitting private profile');
@@ -138,7 +142,7 @@ async function start() {
   const origin = `http://127.0.0.1:${address.port}`, entry = origin + '/setup/local-employee';
   const registeredIcon=path.join(path.dirname(process.execPath),'..','assets','Square44x44Logo.targetsize-256_altform-unplated.png');
   const icon=fs.existsSync(registeredIcon)?registeredIcon:path.resolve(__dirname,'../../../assets/icons/windows-icon-256x256.png');
-  const window = new BrowserWindow({ title: 'Aglit Mini Computer Development', ...customerHostWindowOptions(process.platform), icon, show: true,
+  const window = new BrowserWindow({ title: 'Aglit Mini Computer Development', ...customerHostWindowOptions(process.platform), titleBarStyle:'default',titleBarOverlay:false,frame:true,autoHideMenuBar:false, icon, show: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});
   if(!accountsOnly&&!sharedDesktop)await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
@@ -156,7 +160,7 @@ async function start() {
   const developmentArgs=[path.join(__dirname,'main.cjs'),'--resources',resources,...(backgroundDevelopment?['--background','--duration-ms','3600000']:[]),...(process.argv.includes('--show-host')?['--show-host']:[]),...(process.argv.includes('--remote-debugging-port=0')?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[])];
   const sourceCancellation=new AbortController();
   let sourceReceiver:ReturnType<typeof startWindowsDesktopSourceReceiver>;
-  const developmentSource=sharedDesktop&&getWindowsDevelopmentSourceCapability()?{
+  const developmentSource=!freshCliSetup&&sharedDesktop&&getWindowsDevelopmentSourceCapability()?{
     loader:windowsDevelopmentEntry,
     envelope:async():Promise<WindowsSourceEnvelope>=>{
       const base=path.join(path.dirname(hostDevelopmentRoot()),'windows-store-development','desktop-shell');
@@ -177,7 +181,7 @@ async function start() {
       await sourceReceiver.waitForReady(owner,signal);
     }
   }:undefined;
-  const setup = mountCustomerWindowsFirstPartySetup({...(developmentSource?{developmentSource}:{}),backgroundVm:backgroundDevelopment,developmentArgs,developmentRenewalCheck:exerciseViewerRenewal,developmentApplication:developmentWindowsApplication(assertOwner), window: () => window, origin,
+  const setup = mountCustomerWindowsFirstPartySetup({...(developmentSource?{developmentSource}:{}),backgroundVm:backgroundDevelopment,developmentArgs,developmentRenewalCheck:exerciseViewerRenewal,...(freshCliSetup?{}:{developmentApplication:developmentWindowsApplication(assertOwner)}), window: () => window, origin,
     ...(backgroundDevelopment && process.argv.some(value=>value.startsWith('--allow-test-account-copy=')) ? {
       developmentImportConsent:async(providers:readonly string[],vmId:string)=>{
         assertOwner();
@@ -207,9 +211,13 @@ async function start() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Mini computers', submenu: customerMiniComputerMenu({ ...selected, current: selected.id, assertOwner,
       developmentArgs }) },
-    { label: 'Mini computer', submenu: [{ label: 'Setup and settings', click: () => { void window.loadURL(entry); } }, { role: 'quit' }] },
+    { label: 'Mini computer', submenu: [{ label: 'Setup and settings', click: () => { void window.loadURL(entry); } },
+      {label:'Open Windows setup',click:()=>{void (async()=>{assertOwner();await setup.openDevelopmentWindowsSetup();})().catch(()=>{if(sourceCancellation.signal.aborted||window.isDestroyed())return;console.warn('Source Windows setup unavailable');});}},
+      {label:'View Windows setup (read only)',click:()=>{void (async()=>{assertOwner();const context=await setup.developmentInstallerConsole();await showWindowsInstallerConsole(window,context);})().catch(error=>{if(sourceCancellation.signal.aborted||window.isDestroyed()||error?.code==='AGLIT_INSTALLER_VIEW_CANCELLED')return;console.warn('Source Windows setup view unavailable');dialog.showErrorBox('Windows setup view unavailable','Keep this source mini computer running before opening its setup view.');});}},
+      { role: 'quit' }] },
     { role: 'editMenu' }, { role: 'windowMenu' },
   ]));
+  window.setAutoHideMenuBar(false);window.setMenuBarVisibility(true);console.log('Source development menu visible '+window.isMenuBarVisible());
   app.on('second-instance', () => { window.show(); window.focus(); });
   let quitting = false, closing = false;
   app.on('before-quit', event => {

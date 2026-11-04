@@ -1,7 +1,6 @@
 import { container } from 'tsyringe';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { AgentLearningService } from '../services/agent/agent-learning-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import { readAuthenticatedInitRemoteAuth } from './session-init-auth';
@@ -23,7 +22,6 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
   const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
   const systemSettingsService = container.resolve(SystemSettingsService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
-  const agentLearningService = container.resolve(AgentLearningService);
   let desktopService: DesktopService | undefined;
   try {
     desktopService = container.resolve(DesktopService);
@@ -79,7 +77,6 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
           storageManager,
 
           pendingUserMessageService,
-          agentLearningService,
         }
       );
 

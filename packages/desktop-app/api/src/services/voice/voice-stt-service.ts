@@ -23,24 +23,6 @@ import {
 } from './cartesia-speech-service';
 import { filterGibberish, GibberishFilterResult } from './gibberish-filter';
 import { checkCompleteness } from './voice-utterance-completeness';
-import {
-  enhanceAudio,
-  isNoiseSuppressionEnabled,
-  prewarmNoiseSuppression,
-  isNoiseSuppressionAvailable,
-  stopNoiseSuppression,
-} from '../noise-suppression-bridge';
-export {
-  VAD_SEGMENT_CONFIG,
-  VADSpeechSegmenterService,
-  FixedWindowSpeechSegmenterService,
-  type VADSpeechSegmenterConfig,
-  type FixedWindowSegmenterConfig,
-  type SpeechSegment,
-  type SpeechSegmenter,
-  type SpeechSegmenterState,
-} from './segmenters';
-
 // ─── Logging ──────────────────────────────────────────────────────────────────
 
 const VOICE_DEBUG_ENABLED = false;
@@ -479,21 +461,7 @@ class VoiceSTTService {
       return { text: '', error: 'audio_too_quiet' };
     }
 
-    // Apply noise suppression if enabled (DeepFilterNet)
-    let processedAudio = audioBuffer;
-    if (isNoiseSuppressionEnabled()) {
-      try {
-        const { audio: enhancedAudio, timeMs } = await enhanceAudio(audioBuffer);
-        processedAudio = enhancedAudio;
-        sttLog(`🔇 [STT] Noise suppression applied in ${timeMs.toFixed(0)}ms`);
-      } catch (error) {
-        sttLog(`⚠️ [STT] Noise suppression failed, using original audio: ${error}`);
-        // Continue with original audio
-      }
-    }
-
-    // Trim silence
-    const trimmedAudio = trimSilence(processedAudio);
+    const trimmedAudio = trimSilence(audioBuffer);
 
     // Get settings to determine routing
     const settings = await this.getSTTSettings();
@@ -655,11 +623,6 @@ class VoiceSTTService {
     try {
       await prewarmCartesiaSpeech();
       sttLog('✅ [STT] Cartesia prewarmed');
-
-      if (isNoiseSuppressionEnabled()) {
-        await prewarmNoiseSuppression();
-        sttLog('✅ [STT] Noise suppression prewarmed');
-      }
     } catch (error) {
       sttLog(`⚠️ [STT] Prewarm error: ${error}`);
     }
@@ -671,16 +634,3 @@ export const voiceSTTService = new VoiceSTTService();
 
 export type { GibberishFilterResult };
 export { filterGibberish };
-
-export async function prewarmWhisper(): Promise<void> {
-  await prewarmCartesiaSpeech();
-}
-
-// Re-export noise suppression functions
-export {
-  enhanceAudio,
-  isNoiseSuppressionEnabled,
-  prewarmNoiseSuppression,
-  isNoiseSuppressionAvailable,
-  stopNoiseSuppression,
-} from '../noise-suppression-bridge';

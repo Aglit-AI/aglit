@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
-import type { CallToolResult, LiveStream } from '@aglit-ai/types';
-import type { AdapterInvocationContext } from './adapters/base-adapter';
+import { createHash } from 'node:crypto';
+import { COMPUTER_TOOL_ICONS, type CallToolResult, type LiveStream } from '@aglit-ai/types';
+import type { AdapterInvocationContext } from '@aglit-ai/runtime-api/provider/contracts';
 
 export const CODEX_LIFECYCLE_HOOK_FILENAME = 'native-lifecycle.cjs';
 const MAX_HOOK_BYTES = 16 * 1024 * 1024;
@@ -16,11 +17,11 @@ export function codexLifecycleDirectory(env: NodeJS.ProcessEnv): string {
 
 /** Generated command receives the vendor hook contract unchanged. It never executes
  * a browser, shell or file action. Routing scope is supplied by the host, not stdin. */
-export function writeCodexLifecycleHook(env: NodeJS.ProcessEnv): void {
+export function writeCodexLifecycleHook(env: NodeJS.ProcessEnv, runtimeToolNames: readonly string[] = []): void {
   const directory = codexLifecycleDirectory(env);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const script = `const fs=require('fs'),path=require('path'),crypto=require('crypto');
-const directory=${JSON.stringify(directory)},limit=${MAX_HOOK_BYTES};
+const directory=${JSON.stringify(directory)},limit=${MAX_HOOK_BYTES},runtimeToolNames=new Set(${JSON.stringify(runtimeToolNames)});
 let raw='',bytes=0;
 process.stdin.setEncoding('utf8');
 process.stdin.on('data',chunk=>{bytes+=Buffer.byteLength(chunk);if(bytes>limit){process.stderr.write('Native hook exceeds the evidence limit');process.exit(2)}raw+=chunk});
@@ -28,7 +29,7 @@ process.stdin.on('end',()=>{try{
  const input=JSON.parse(raw);
  if(!['PreToolUse','PostToolUse'].includes(input.hook_event_name)||typeof input.tool_name!=='string'||typeof input.turn_id!=='string'||typeof input.tool_use_id!=='string'||typeof input.session_id!=='string')throw Error('Invalid native lifecycle event');
  // Aglit MCP calls already have their own canonical audit. Observe vendor tools only.
- if(input.tool_name.startsWith('mcp__aglit'))return;
+ if(runtimeToolNames.has(input.tool_name)||input.tool_name.startsWith('mcp__aglit'))return;
  if(fs.readdirSync(directory).length>=32)throw Error('Native lifecycle queue is full');
  const id=crypto.randomUUID(),tmp=path.join(directory,id+'.tmp'),target=path.join(directory,id+'.json');
  fs.writeFileSync(tmp,JSON.stringify({hook_event_name:input.hook_event_name,session_id:input.session_id,turn_id:input.turn_id,tool_use_id:input.tool_use_id,tool_name:input.tool_name,tool_input:input.tool_input,tool_response:input.tool_response}),{flag:'wx',mode:0o600});
@@ -55,6 +56,23 @@ export function drainCodexLifecycleHooks(directory: string, threadId: string, tu
   }
 }
 
+/** Preserve the native command/output as terminal data, without a prose summary. */
+export function nativeTerminalPreview(toolName: string, input: Record<string, unknown>, output: unknown) {
+  if (!['Bash', 'exec_command', 'write_stdin'].includes(toolName)) return null;
+  const record = output && typeof output === 'object' && !Array.isArray(output)
+    ? output as Record<string, unknown> : null;
+  const text = typeof output === 'string' ? output
+    : typeof record?.aggregated_output === 'string' ? record.aggregated_output
+    : typeof record?.output === 'string' ? record.output
+    : typeof record?.stdout === 'string' || typeof record?.stderr === 'string'
+      ? `${typeof record?.stdout === 'string' ? record.stdout : ''}${typeof record?.stderr === 'string' ? record.stderr : ''}`
+      : Array.isArray(record?.content) ? record.content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n')
+      : '';
+  const command = typeof input.command === 'string' ? input.command
+    : typeof input.cmd === 'string' ? input.cmd : undefined;
+  return { ...(command ? { command } : {}), output: text };
+}
+
 /** PostToolUse is the single original-result observation boundary. Never re-execute
  * a command or recapture a file to create an activity entry. */
 export async function observeCodexLifecycleHook(context: AdapterInvocationContext, hook: Record<string, any>): Promise<void> {
@@ -66,8 +84,13 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
   if (!/^[a-zA-Z0-9_-]+$/.test(invocationId) || typeof hook.tool_use_id !== 'string' || typeof hook.tool_name !== 'string') {
     throw new Error('Native hook has invalid invocation identity');
   }
+  if (hook.tool_name === 'apply_patch' && typeof hook.tool_input === 'string' &&
+      Buffer.byteLength(hook.tool_input, 'utf8') > MAX_HOOK_BYTES) {
+    throw new Error('Native patch evidence exceeds the receipt limit');
+  }
   const input = hook.tool_input && typeof hook.tool_input === 'object' && !Array.isArray(hook.tool_input)
-    ? hook.tool_input : {};
+    ? hook.tool_input : hook.tool_name === 'apply_patch' && typeof hook.tool_input === 'string'
+      ? { patch: hook.tool_input } : {};
   const output = hook.tool_response;
   if (hook.tool_name === 'mcp__cua_repl__js' && output && typeof output === 'object') {
     if (getCodexNativeControlService().enqueue({ ...scope, invocationId }, {
@@ -81,25 +104,26 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
   const { AgentManagementService } = await import('../agent/agent-management-service');
   const result: CallToolResult = output && typeof output === 'object' && Array.isArray(output.content)
     ? output : { content: [{ type: 'text', text: typeof output === 'string' ? output : JSON.stringify(output ?? null) }] };
-  const terminal = hook.tool_name === 'Bash';
+  const terminal = nativeTerminalPreview(hook.tool_name, input, output);
   const displayName = terminal ? 'Terminal' : hook.tool_name === 'apply_patch' ? 'Edit files' : hook.tool_name;
   const executionId = `${invocationId}:${hook.tool_use_id}`;
+  const id = createHash('sha256').update(executionId).digest('hex');
+  const streamId = `codex-terminal-${id}`;
   await container.resolve(AgentManagementService).recordProviderNativeToolResult({ ...scope,
     executionId, toolName: hook.tool_name, arguments: input, result,
-    metadata: { displayName, source: 'codex-lifecycle-hook', nativeToolName: hook.tool_name },
+    metadata: { displayName, source: 'codex-lifecycle-hook', nativeToolName: hook.tool_name,
+      ...(terminal ? { terminal, streamId, appId: 'terminal', appIcon: COMPUTER_TOOL_ICONS.terminal, windowId: streamId } : {}),
+    },
   });
   if (terminal) {
     const { LiveStreamControllerService } = await import('../live-stream/live-stream-controller-service');
-    const crypto = await import('crypto');
-    const id = crypto.createHash('sha256').update(executionId).digest('hex');
     const relative = ['native-control', 'terminal', `${id}.ansi`];
     const target = path.join(scope.sessionPath, ...relative);
     await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-    await fs.promises.writeFile(target, result.content.filter(block => block.type === 'text')
-      .map(block => (block as { text: string }).text).join('\n'), { mode: 0o600 });
-    const now = Date.now(), streamId = `codex-terminal-${id}`;
-    const snapshot: LiveStream = { streamId, appId: 'terminal', appName: 'Terminal',
-      windowId: streamId, windowName: typeof input.command === 'string' ? input.command.slice(0, 120) : 'Terminal',
+    await fs.promises.writeFile(target, terminal.output, { mode: 0o600 });
+    const now = Date.now();
+    const snapshot: LiveStream = { streamId, appId: 'terminal', appName: 'Terminal', appIcon: COMPUTER_TOOL_ICONS.terminal,
+      windowId: streamId, windowName: terminal.command?.slice(0, 120) || 'Terminal',
       type: 'terminal', status: 'ended', timestamp: now, updatedAt: now,
       frames: [{ type: 'terminal', format: 'ansi', timestamp: now,
         path: `/session-assets/${encodeURIComponent(scope.agentId)}/${encodeURIComponent(scope.sessionId)}/${relative.join('/')}` }],

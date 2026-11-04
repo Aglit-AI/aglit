@@ -10,24 +10,31 @@ import json
 import re
 
 SOURCE_PATHS = (
-    'packages/desktop-app/src/components/CompanyEmailLoginDialog.tsx',
-    'packages/desktop-app/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
-    'packages/desktop-app/src/components/settings/SettingsDialog.tsx',
+    'packages/runtime-ui/src/components/CompanyEmailLoginDialog.tsx',
+    'packages/runtime-ui/src/components/settings/SettingsDialog.tsx',
     'packages/shared-ui/src/components/UnmanagedEmployeeSetup.tsx',
-    'packages/desktop-app/src/components/aglit/RemoteEmployeeSelector.model.ts',
-    'packages/desktop-app/src/components/settings/TeamAccessSettings.tsx',
+    'packages/runtime-ui/src/components/aglit/RemoteEmployeeSelector.model.ts',
+    'packages/runtime-ui/src/components/settings/TeamAccessSettings.tsx',
 )
 OPTIONAL_SOURCE_PATHS = (
     'packages/host-setup-shared/src/ui/product-intro-copy.json',
     'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
     'packages/host-setup-shared/src/ui/subscription-copy.json',
     'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx',
+    'packages/runtime-ui/src/components/settings/SharedSubscriptionSettings.tsx',
+    'packages/runtime-ui/src/management/pipelines/remote-browser.mts',
+    'packages/runtime-ui/src/management/teams/browser.ts',
+    'packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
 )
 _IDENTIFIER = rb'[A-Za-z_$][A-Za-z0-9_$]{0,63}'
 _INTRO_KEYS = ('titleLead', 'titleEnd', 'description', 'platformTitle',
                'platformDescription', 'personalPlanNotice', 'enterpriseLabel', 'enterpriseEmail')
 _INTRO_FREE_RELEASE_KEYS = ('description', 'platformTitle', 'platformDescription',
                            'personalPlanNotice', 'freeReleaseNotice', 'enterpriseLabel', 'enterpriseEmail')
+_INTRO_SUPPORT_KEYS = ('description', 'platformTitle', 'platformDescription',
+                       'personalPlanNotice', 'freeReleaseNotice', 'supportLabel', 'supportEmail')
+_INTRO_SUPPORT_CONTACT = b'"supportEmail": "support@aglit.ai"'
+_INTRO_SUPPORT_LINK = b'<a href={`mailto:${productIntro.supportEmail}`}>{productIntro.supportEmail}</a>'
 _INTRO_CONTACT = b'"enterpriseEmail": "support@aglit.ai"'
 _INTRO_IMPORT = b"import productIntro from './product-intro-copy.json';"
 _INTRO_LINK = b'<a href={`mailto:${productIntro.enterpriseEmail}`}>{productIntro.enterpriseEmail}</a>'
@@ -55,23 +62,29 @@ _HOISTED_INTRO_CONTACT = re.compile(
     rb',){0,15}' + _IDENTIFIER + rb':' + _IDENTIFIER + rb')\}')
 # Patterns are fixed reviewed compiler forms, never constructed from artifacts.
 _RULES = (
+    ('pipeline-repository-example', OPTIONAL_SOURCE_PATHS[5],
+     b"repository.placeholder = 'git@github.com:organization/repository.git';",
+     rb'(?<![A-Za-z0-9_$])' + _IDENTIFIER + rb'\.placeholder=(?P<quote>[`\"\'])(?P<public1>git@github\.com):organization/repository\.git(?P=quote)'),
+    ('teams-management-invite-example', OPTIONAL_SOURCE_PATHS[6],
+     b"email.placeholder = 'person@example.com';",
+     rb'(?<![A-Za-z0-9_$])' + _IDENTIFIER + rb'\.placeholder=(?P<quote>[`\"\'])(?P<public1>person@example\.com)(?P=quote)'),
     ('company-login-example-pair', SOURCE_PATHS[0],
      b"return isRemoteScopedLink ? 'allen@aglit.ai' : 'name@example.com';",
      rb'\?`(?P<public1>name@company\.com)`:`(?P<public2>name@example\.com)`'),
-    ('chat-invite-example', SOURCE_PATHS[1], b'placeholder="allen@aglit.ai"',
+    ('chat-invite-example', OPTIONAL_SOURCE_PATHS[7], b'placeholder="allen@aglit.ai"',
      rb'(?<![A-Za-z0-9_$])placeholder:(?P<quote>[`\"\'])(?P<public1>name@company\.com)(?P=quote)'),
-    ('team-access-invite-example', SOURCE_PATHS[5], b'placeholder="name@example.com"',
+    ('team-access-invite-example', SOURCE_PATHS[4], b'placeholder="name@example.com"',
      rb'(?<![A-Za-z0-9_$])placeholder:(?P<quote>[`\"\'])(?P<public1>name@example\.com)(?P=quote)'),
-    ('bug-reporter-example', SOURCE_PATHS[2], b"reporterEmail: user?.email || 'you@example.com',",
+    ('bug-reporter-example', SOURCE_PATHS[1], b"reporterEmail: user?.email || 'you@example.com',",
      rb'(?<![A-Za-z0-9_$])reporterEmail:' + _IDENTIFIER + rb'\?\.email\|\|(?P<quote>[`\"\'])(?P<public1>you@example\.com)(?P=quote)'),
-    ('spoof-input-example', SOURCE_PATHS[2], b'placeholder="allen@aglit.ai"',
+    ('spoof-input-example', SOURCE_PATHS[1], b'placeholder="allen@aglit.ai"',
      rb'(?<![A-Za-z0-9_$])placeholder:(?P<quote>[`\"\'])(?P<public1>user@company\.com)(?P=quote)'),
-    ('operator-domain-hint', SOURCE_PATHS[2], b'<code>@aglit.ai</code>',
+    ('operator-domain-hint', SOURCE_PATHS[1], b'<code>@aglit.ai</code>',
      rb'(?<![A-Za-z0-9_$])children:(?P<quote>[`\"\'])(?P<public1>@aglit\.ai)(?P=quote)'),
-    ('employee-invite-example-pair', SOURCE_PATHS[3],
+    ('employee-invite-example-pair', SOURCE_PATHS[2],
      b'placeholder="person@example.com, teammate@example.com"',
      rb'(?<![A-Za-z0-9_$])placeholder:(?P<quote>[`\"\'])(?P<public1>person@example\.com), (?P<public2>teammate@example\.com)(?P=quote)'),
-    ('employee-alias-template', SOURCE_PATHS[4],
+    ('employee-alias-template', SOURCE_PATHS[3],
      b'return emailAlias === `${normalizedPreferredLocalPart}@aglit.ai`;',
      rb'===`\$\{' + _IDENTIFIER + rb'\}(?P<public1>@aglit\.ai)`'),
 )
@@ -93,15 +106,16 @@ class Provenance:
         if (type(source) is not str or not re.fullmatch('[a-f0-9]{40}', source)
                 or type(blobs) is not dict
                 or not set(SOURCE_PATHS) <= set(blobs) <= set(SOURCE_PATHS + OPTIONAL_SOURCE_PATHS)
-                or any(len(set(blobs) & set(pair)) not in (0, 2)
-                       for pair in (OPTIONAL_SOURCE_PATHS[:2], OPTIONAL_SOURCE_PATHS[2:]))
+                or len(set(blobs) & set(OPTIONAL_SOURCE_PATHS[:2])) not in (0, 2)
+                or (OPTIONAL_SOURCE_PATHS[2] in blobs) != (sum(name in blobs for name in OPTIONAL_SOURCE_PATHS[3:5]) == 1)
+                or sum(name in blobs for name in OPTIONAL_SOURCE_PATHS[3:5]) > 1
                 or any(type(value) is not bytes or not 0 < len(value) <= 2 * 1024**2
                        for value in blobs.values())):
             raise ValueError('Exact bounded renderer source blobs required')
         self._source = source
         self._hashes = {name: _sha(value) for name, value in blobs.items()}
         self._rules = [(role, name, snippet, re.compile(pattern))
-                       for role, name, snippet, pattern in _RULES if snippet in blobs[name]]
+                       for role, name, snippet, pattern in _RULES if snippet in blobs.get(name, b'')]
         self._intro_contact = False
         self._intro_keys = None
         if all(name in blobs for name in OPTIONAL_SOURCE_PATHS[:2]):
@@ -113,26 +127,33 @@ class Provenance:
                     result[key] = value
                 return result
             copy = json.loads(blobs[OPTIONAL_SOURCE_PATHS[0]], object_pairs_hook=unique)
-            self._intro_contact = (type(copy) is dict and tuple(copy) in (_INTRO_KEYS, _INTRO_FREE_RELEASE_KEYS)
-                and copy.get('enterpriseEmail') == 'support@aglit.ai'
-                and blobs[OPTIONAL_SOURCE_PATHS[0]].count(_INTRO_CONTACT) == 1
+            support = type(copy) is dict and tuple(copy) == _INTRO_SUPPORT_KEYS
+            field = 'supportEmail' if support else 'enterpriseEmail'
+            contact = _INTRO_SUPPORT_CONTACT if support else _INTRO_CONTACT
+            link = _INTRO_SUPPORT_LINK if support else _INTRO_LINK
+            self._intro_contact = (type(copy) is dict and tuple(copy) in (_INTRO_KEYS, _INTRO_FREE_RELEASE_KEYS, _INTRO_SUPPORT_KEYS)
+                and copy.get(field) == 'support@aglit.ai'
+                and blobs[OPTIONAL_SOURCE_PATHS[0]].count(contact) == 1
                 and _INTRO_IMPORT in blobs[OPTIONAL_SOURCE_PATHS[1]]
-                and _INTRO_LINK in blobs[OPTIONAL_SOURCE_PATHS[1]])
+                and link in blobs[OPTIONAL_SOURCE_PATHS[1]])
             if self._intro_contact:
                 self._intro_keys = tuple(copy)
+                self._intro_field = field.encode('ascii')
+                self._intro_expression = contact
                 self._rules.append(('product-intro-public-contact', OPTIONAL_SOURCE_PATHS[0],
-                    _INTRO_CONTACT, re.compile(rb'(?<![A-Za-z0-9_$])enterpriseEmail:'
+                    contact, re.compile(rb'(?<![A-Za-z0-9_$])' + self._intro_field + rb':'
                     rb'(?P<quote>[`\"\'])(?P<public1>support@aglit\.ai)(?P=quote)')))
+        self._subscription_consumer = next((name for name in OPTIONAL_SOURCE_PATHS[3:5] if name in blobs), None)
         self._subscription_keys = ({
             _SUBSCRIPTION_COPY_SHA256: _SUBSCRIPTION_KEYS,
             _SUBSCRIPTION_REMOTE_LOGIN_COPY_SHA256:
                 _SUBSCRIPTION_KEYS + ('remoteLoginDescription', 'remoteLoginRequirement'),
         }.get(_sha(blobs[OPTIONAL_SOURCE_PATHS[2]]))
-            if all(name in blobs for name in OPTIONAL_SOURCE_PATHS[2:]) else None)
+            if self._subscription_consumer else None)
         self._subscription_contact = (self._subscription_keys is not None
-            and _SUBSCRIPTION_IMPORT in blobs[OPTIONAL_SOURCE_PATHS[3]]
-            and b'{subscriptionCopy.title}' in blobs[OPTIONAL_SOURCE_PATHS[3]]
-            and b'{subscriptionCopy.description}' in blobs[OPTIONAL_SOURCE_PATHS[3]])
+            and _SUBSCRIPTION_IMPORT in blobs[self._subscription_consumer]
+            and b'{subscriptionCopy.title}' in blobs[self._subscription_consumer]
+            and b'{subscriptionCopy.description}' in blobs[self._subscription_consumer])
 
     def applies(self, member, platform):
         return (bool(self._rules) or self._subscription_contact) and _renderer(member, platform)
@@ -168,7 +189,7 @@ class Provenance:
                 if tuple(key.decode('ascii') for key, _ in fields) != self._intro_keys:
                     continue
                 binding = match['binding']
-                if fields[-1] != (b'enterpriseEmail', binding) or sum(value == binding for _, value in fields) != 1:
+                if fields[-1] != (self._intro_field, binding) or sum(value == binding for _, value in fields) != 1:
                     continue
                 begin, finish = match.span('public')
                 if not start <= begin < finish <= end:
@@ -176,7 +197,7 @@ class Provenance:
                 name = OPTIONAL_SOURCE_PATHS[0]
                 return {'role': 'product-intro-hoisted-public-contact', 'sourceCommit': self._source,
                         'sourcePath': name, 'sourceBlobSha256': self._hashes[name],
-                        'sourceExpressionSha256': _sha(_INTRO_CONTACT),
+                        'sourceExpressionSha256': _sha(self._intro_expression),
                         'contextSha256': _sha(match.group()), 'matchSha256': _sha(body[start:end]),
                         'start': start, 'end': end, 'maskStart': begin, 'maskEnd': finish}
         if self._subscription_contact:
@@ -206,8 +227,8 @@ class Provenance:
                 name = OPTIONAL_SOURCE_PATHS[2]
                 return {'role': 'subscription-hoisted-public-contact', 'sourceCommit': self._source,
                         'sourcePath': name, 'sourceBlobSha256': self._hashes[name],
-                        'consumerPath': OPTIONAL_SOURCE_PATHS[3],
-                        'consumerBlobSha256': self._hashes[OPTIONAL_SOURCE_PATHS[3]],
+                        'consumerPath': self._subscription_consumer,
+                        'consumerBlobSha256': self._hashes[self._subscription_consumer],
                         'sourceExpressionSha256': _sha(match['expression']),
                         'contextSha256': _sha(match.group()), 'matchSha256': _sha(body[start:end]),
                         'start': start, 'end': end, 'maskStart': begin, 'maskEnd': finish}

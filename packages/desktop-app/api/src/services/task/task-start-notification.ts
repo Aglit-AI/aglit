@@ -1,4 +1,4 @@
-import type { DurableTaskRuntimeStore } from './durable-task-runtime-store';
+import type { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import type { TaskProgressCheckpoint } from './task-progress-update-contract';
 
 /** Start speech is handled here even when delivery fails or another caller owns it. */

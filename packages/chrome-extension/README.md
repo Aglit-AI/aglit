@@ -1,6 +1,6 @@
 # Aglit scripts and FIDO2 extension
 
-This minimal extension restores the existing Aglit identity with website userscripts, FIDO2 desktop-stream forwarding, and exact native-tab focus. It does not restore debugger automation, downloads, credential autofill, or an HTTP bridge.
+The default extension combines Aglit website userscripts and FIDO2 desktop-stream forwarding with the bundled ChatGPT browser-control implementation (upstream 1.26.1020.11845). One Aglit extension identity runs both background components. Upstream assets and hashes are recorded in `upstream-receipt.json`; their redistribution license remains unverified. Browser control continues through the existing native host and runtime authorization. There is no additional Aglit HTTP bridge.
 
 Open **Manage website scripts** in the popup to add, edit, enable, or delete JavaScript. Choose HTTP/HTTPS match patterns and grant access on save. Scripts run in Chrome's isolated USER_SCRIPT world, without extension messaging or native-host access. Changes apply on the next page load. This basic manager does not implement Tampermonkey GM_* functions, metadata import, or @require. Chrome 138+ requires **Allow User Scripts** in extension details; Chrome 136–137 requires Developer mode. Stored scripts use local Chrome storage and do not leave the profile.
 
@@ -24,17 +24,11 @@ the development installation, exact ID and version before reload. A missing
 initial installation remains explicit; file preparation alone does not prove
 seamless first-time setup.
 
-Enable **Allow access to file URLs** in Chrome extension details for both the
-installed Codex/ChatGPT extension and Aglit. Aglit declares `file:///*` as an
+Enable **Allow access to file URLs** in Chrome extension details for the combined Aglit extension. Aglit declares `file:///*` as an
 optional host permission so Chrome exposes its file-access control. Website
 scripts continue to require their existing HTTP/HTTPS site grants.
 
-Managed setup grants file URL navigation to both extensions, including Codex's
-stable and development IDs. Chrome's navigation policy does not set its separate
-profile file-access switch. The native installer opens Codex details when an
-installed copy lacks that switch; Aglit's private update page stays open with a
-setup link until its live `isAllowedFileSchemeAccess()` check succeeds. These
-paths preserve Chrome's protected preferences and existing managed identity.
+Managed setup grants file URL navigation to the combined Aglit identity and preserves compatibility grants for existing Codex copies. Chrome navigation policy does not set its separate profile file-access switch. Aglit’s private update page checks live file access and shows a setup link until enabled.
 
 
 # Native tab focus
@@ -58,7 +52,7 @@ remain in the viewer's authenticator.
 
 The passkey bridge does not inject authentication code into websites. Website
 scripts are separately managed through the options page and scoped optional site
-permissions. The extension has no debugger automation or HTTP listener.
+permissions. The passkey bridge does not use debugger automation. Browser control uses the separately scoped native browser runtime; the extension adds no HTTP listener.
 
 ```mermaid
 sequenceDiagram
@@ -205,3 +199,51 @@ surface before rollout.
 References: [Chrome proxy API](https://developer.chrome.com/docs/extensions/reference/api/webAuthenticationProxy),
 [native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging),
 [Chromium policy](https://chromeenterprise.google/policies/#WebAuthenticationRemoteDesktopAllowedOrigins).
+
+## Combined browser setup
+
+Desktop prepares the combined resources using the existing per-device key and registers that exact identity with the existing OpenAI native messaging host. Other registered origins are preserved. Missing native runtime provisioning remains explicit. Readiness inspects the installed Aglit identity and preserves disabled settings. Host/bootstrap no longer requests a separate OpenAI Store extension; existing installations and policy entries are preserved.
+
+Fresh guest bootstrap requests the existing public Aglit Store identity (`bbobmchijgohbkajmidhccpdgmdfinno`), while existing unpacked/per-device identities are preserved. Store readiness requires the combined version and matching bundled browser code. Preparing files, requesting policy installation, or launching Chrome does not prove that first-time installation completed. Browser control was exercised in isolated Chrome 156 with the combined prototype; fresh Host setup, Windows behavior, and passkey regression acceptance remain outstanding.
+
+## Chrome extension Pipeline
+
+The package owns `.aglit/pipelines.yaml`, using Agle's existing macOS runner.
+`submission:prepare` generates the ZIP, desktop icon, five Mac screenshots, and
+an exact candidate receipt under `AGLIT_PIPELINE_CACHE_DIRECTORY/outputs`.
+Without a Pipeline invocation it uses `~/.aglit-ai/pipelines/chrome-extension`.
+ZIP contents and timestamps are deterministic; content and image hashes allow
+reconciliation without duplicate uploads. Admitted runs reject dirty inputs or
+a checkout that differs from `AGLIT_PIPELINE_SOURCE_COMMIT`. Local development
+receipts are explicitly labelled `working-tree`.
+
+The review workflow uses the existing Aglit Labs publishing key, reconciles the
+already-submitted version 1.2.70, and submits new candidates with staged
+publication. It never cancels an active review or creates credentials. An occupied
+version with changed content requires a manifest version bump. Missing employee
+connectivity, vault unlock, or required reviewer agreement remains explicit.
+
+The publication stage is disabled by default. It requires the human to enable
+that stage for the exact approved version, matching source/delivery evidence,
+and completed Desktop/Host/native acceptance. A pipeline definition is not proof
+that its employee has adopted it or that an extension has been published. Normal
+repository discovery adopts this definition after its source is committed and
+merged into the registered branch.
+
+## October 31 functional acceptance
+
+Local follow-up 1.2.71 restores the Chrome 136 minimum required by Aglit and
+Desktop derives the standalone extension version from its prepared identity.
+In an isolated Chrome 156 profile, the actual combined worker passed browser
+DOM/control, native FIDO2 attach/detach and platform availability. A live native
+observation reported version 1.2.71 and file access enabled.
+
+This is partial acceptance: userScriptsAvailable was false until Chrome's
+user-controlled permission is enabled. The extension manager UI was not
+automated because browser security policy blocks extension pages. A localhost
+HTTP credential request cannot satisfy the Desktop bridge's HTTPS origin
+validation; no successful credential round trip is claimed. Actual HTTPS
+passkey create/get, script-manager execution, Windows and fresh Host setup
+remain release gates. The human requested resubmission: 1.2.70 was withdrawn and 1.2.71 is now
+PENDING_REVIEW with STAGED_PUBLISH. Publication remains held until these
+acceptance gates pass.

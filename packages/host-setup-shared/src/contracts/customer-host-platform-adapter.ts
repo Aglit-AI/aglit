@@ -157,18 +157,3 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
   progress('ready');
   return { computerId, state: 'ready', setup };
 }
-
-/** New employee always allocates a distinct computer before the same setup flow. */
-export async function createCustomerHostComputer(adapter: CustomerHostPlatformAdapter, signal: AbortSignal,
-  progress?: (phase: CustomerHostSetupProgress) => void): Promise<CustomerHostSetupResult> {
-  signal.throwIfAborted();
-  if (adapter.version !== CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION || !['development', 'canary', 'production'].includes(adapter.environment))
-    throw Error('Supported native Host adapter required');
-  const previous = new Set((await adapter.listComputers()).map(computer => computer.id));
-  signal.throwIfAborted();
-  const computer = await adapter.createComputer(signal);
-  signal.throwIfAborted();
-  if (computer.platform !== adapter.platform || computer.environment !== adapter.environment || previous.has(computer.id))
-    throw Error('A separate new computer is required');
-  return finishCustomerHostComputerSetup(adapter, computer.id, signal, progress);
-}

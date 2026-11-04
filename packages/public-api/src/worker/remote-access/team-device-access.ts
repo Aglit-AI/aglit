@@ -1,0 +1,79 @@
+import { enrolledComputerIdentity, type ComputerIdentityEnv } from '../computer-identity';
+import { teamsForDevice, teamsForEmail, type TeamDefinition } from '../team-access-catalog';
+import { requestTeamPolicy, type TeamAccessEnv } from '../team-access-state';
+
+type Env = TeamAccessEnv & ComputerIdentityEnv;
+/** Both current membership and the computer's current account owner must match. */
+export async function authorizedDevicesInTeam(env: Env, team: TeamDefinition, deviceIds: string[], email: string): Promise<Set<string>> {
+  const allowed = new Set<string>();
+  const ids = deviceIds.filter(id => team.deviceIds.includes(id));
+  for (let offset = 0; offset < ids.length; offset += 50) {
+    const batch = ids.slice(offset, offset + 50);
+    const result = await requestTeamPolicy<{ authorizedDeviceIds: string[] }>(env, team, {
+      action: 'authorize_devices', email, deviceIds: batch,
+    });
+    if (!Array.isArray(result.authorizedDeviceIds) || result.authorizedDeviceIds.some(id => !batch.includes(id)))
+      throw new Error('Invalid team authorization response');
+    for (let start = 0; start < result.authorizedDeviceIds.length; start += 20) {
+      const identities = await Promise.all(result.authorizedDeviceIds.slice(start, start + 20).map(id => enrolledComputerIdentity(env, id)));
+      for (const identity of identities) if (identity && identity.ownerUserId === team.ownerUserId) allowed.add(identity.deviceId);
+    }
+  }
+  return allowed;
+}
+
+/** A workspace selector never grants access through membership in a different team. */
+export async function isDeviceViewerAuthorizedByTeam(env: Env, deviceId: string, email: string | null | undefined, workspaceId?: string | null): Promise<boolean> {
+  if (!email) return false;
+  for (const team of await teamsForDevice(env, deviceId)) {
+    if (workspaceId && team.workspaceId !== workspaceId) continue;
+    if ((await authorizedDevicesInTeam(env, team, [deviceId], email)).has(deviceId)) return true;
+  }
+  return false;
+}
+
+export async function authorizedTeamDeviceIds(env: Env, deviceIds: string[], email: string, workspaceId?: string | null): Promise<Set<string>> {
+  const allowed = new Set<string>();
+  if (!email.trim()) return allowed;
+  for (const team of await teamsForEmail(env, email)) {
+    if (workspaceId && team.workspaceId !== workspaceId) continue;
+    for (const id of await authorizedDevicesInTeam(env, team, deviceIds, email)) allowed.add(id);
+  }
+  return allowed;
+}
+
+/** Reuse authoritative reads only inside one remote request; never across requests. */
+export function createRequestTeamAccess(env: Env, email: string) {
+  let teams: Promise<TeamDefinition[]> | undefined;
+  const readTeams = () => teams ??= teamsForEmail(env, email);
+  const decisions = new Map<string, Promise<Set<string>>>();
+  const authorize = (team: TeamDefinition, ids: string[]) => {
+    const missing = ids.filter(id => team.deviceIds.includes(id) && !decisions.has(JSON.stringify([team.teamId, id])));
+    if (missing.length) {
+      const pending = authorizedDevicesInTeam(env, team, missing, email);
+      for (const id of missing) decisions.set(JSON.stringify([team.teamId, id]), pending);
+    }
+    return Promise.all(ids.map(async id => decisions.has(JSON.stringify([team.teamId, id])) &&
+      (await decisions.get(JSON.stringify([team.teamId, id]))!).has(id)));
+  };
+  return {
+    teams: readTeams,
+    async devices(ids: string[], workspaceId?: string | null): Promise<Set<string>> {
+      const allowed = new Set<string>();
+      if (!email.trim()) return allowed;
+      for (const team of await readTeams()) {
+        if (workspaceId && team.workspaceId !== workspaceId) continue;
+        const results = await authorize(team, ids);
+        ids.forEach((id, index) => { if (results[index]) allowed.add(id); });
+      }
+      return allowed;
+    },
+    async workspaces(deviceId: string): Promise<Set<string>> {
+      const scopes = new Set<string>();
+      for (const team of await readTeams()) {
+        if ((await authorize(team, [deviceId]))[0]) scopes.add(team.workspaceId);
+      }
+      return scopes;
+    },
+  };
+}

@@ -8,7 +8,6 @@ const crypto = require('node:crypto');
 const { execFileSync, spawnSync, spawn } = require('node:child_process');
 const custody = require('./package-receipt-custody.cjs');
 const retention = require('./package-native-output.cjs');
-const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const {admittedMobileVersion,mobileVersion}=require('../../../scripts/deploy/mobile-release-version.cjs');
 const {allocateMobileVersion}=require('../../../scripts/deploy/mobile-version-allocation.cjs');
 const {ensurePackageDependencies}=require('../../../scripts/deploy/package-build-dependencies.cjs');
@@ -118,9 +117,7 @@ async function main() {
     // Metro consumes shared source exports, including generated runtime contracts.
     // Allocation preflight above can fail without preparing any dependencies.
     ensurePackageDependencies(pkg);
-    const pnpm = nativePackageManager('pnpm');
-    const prepared = spawnSync(pnpm.executable, [...pnpm.args, '--filter', '@aglit-ai/types', 'run', 'generate:interfaces'], { cwd: root, stdio: 'inherit', env: process.env });
-    if (prepared.error || prepared.status !== 0) throw Error(`Mobile shared interface generation failed (${prepared.status ?? 'start failure'})`);
+    require('../../../scripts/mobile/prepare-build-source.cjs').prepareBuildSource(root);
     if(!releaseBuild){
       for(const platform of targets){
         unchangedSource();

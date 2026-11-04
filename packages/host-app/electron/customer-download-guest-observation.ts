@@ -1,5 +1,7 @@
 import {spawn} from 'node:child_process';
 import {guestProgram,guestPrelude,guestEnd} from './customer-guest-configuration';
+import {readCustomerCliGuestBuildInfo} from './customer-cli-guest-build-info';
+import {control} from '../../cli/src/control.cjs';
 
 /** Closed private native observation, never a renderer readiness assertion. */
 export const CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA={type:'object',additionalProperties:false,
@@ -11,7 +13,7 @@ export const CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA={type:'object',additionalPro
 /** Fixed read-only program. The native transport supplies the original owner;
  * there is no renderer-selected path, command, token or readiness assertion.
  * Only digests and bounded binding fields leave the guest. */
-export const CUSTOMER_DOWNLOAD_GUEST_OBSERVATION=String.raw`
+export const CUSTOMER_DOWNLOAD_GUEST_OBSERVATION='const readCliBuildInfo='+readCustomerCliGuestBuildInfo.toString()+';const nativeCliControl='+control.toString()+';\n'+String.raw`
 const crypto=require('crypto'),guestReadStartedAt=Date.now();
 const digest=x=>crypto.createHash('sha256').update(x).digest('hex');
 const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
@@ -35,8 +37,12 @@ const rootStat=fs.lstatSync(root);need(rootStat.isDirectory()&&!rootStat.isSymbo
 const owner=json('native-local-owner.json');
 need(canonical(owner)===canonical(process.platform==='darwin'?{...data.owner,guestUid:process.getuid()}:data.owner));
 if(process.platform==='darwin')need(owner.guestUid===process.getuid()&&/^VirtualMac[0-9,]+$/.test(require('child_process').execFileSync('/usr/sbin/sysctl',['-n','hw.model'],{encoding:'utf8',timeout:5000,maxBuffer:256}).trim()));
-const infoFile=process.platform==='win32'?path.join(path.dirname(root),'application/resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json'):path.join(path.dirname(root),'Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json');
-const infoFd=fs.openSync(infoFile,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const st=fs.fstatSync(infoFd);need(st.isFile()&&st.nlink===1&&st.size<65536&&fs.realpathSync(infoFile)===infoFile);const info=JSON.parse(fs.readFileSync(infoFd,'utf8'));need(info.gitCommit===data.baseline.sourceCommit&&info.fingerprint===data.baseline.fingerprint&&info.dirty===false&&stamp(st)===stamp(fs.fstatSync(infoFd))&&stamp(st)===stamp(fs.lstatSync(infoFile)))}finally{fs.closeSync(infoFd)};
+const cliBuild=await readCliBuildInfo(root,nativeCliControl);let buildIdentity;
+if(cliBuild)buildIdentity={sourceCommit:cliBuild.sourceCommit,fingerprint:cliBuild.fingerprint};
+else{
+ const infoFile=process.platform==='win32'?path.join(path.dirname(root),'application/resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json'):path.join(path.dirname(root),'Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json');
+ const infoFd=fs.openSync(infoFile,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const st=fs.fstatSync(infoFd);need(st.isFile()&&st.nlink===1&&st.size<65536&&fs.realpathSync(infoFile)===infoFile);const info=JSON.parse(fs.readFileSync(infoFd,'utf8'));need(info.gitCommit===data.baseline?.sourceCommit&&info.fingerprint===data.baseline?.fingerprint&&info.dirty===false&&stamp(st)===stamp(fs.fstatSync(infoFd))&&stamp(st)===stamp(fs.lstatSync(infoFile)));buildIdentity={sourceCommit:info.gitCommit,fingerprint:info.fingerprint}}finally{fs.closeSync(infoFd)};
+}
 const selection=json(process.platform==='win32'?'windows-model-selection.json':'mac-model-selection.json');
 for(const key of ['installationId','vmId','enrollmentRevision'])need(selection[key]===owner[key]);
 need(selection.provider===data.provider&&selection.model===data.model&&typeof selection.accountId==='string'&&/^[a-f0-9-]{36}$/.test(selection.accountId));
@@ -110,7 +116,7 @@ for(const message of candidateReplies){
  // frozen source as this native observer, whose package entry/payload is held
  // by the actual maintenance scope. The guest build-info source/fingerprint
  // above is separately bound to its admitted baseline, never caller evidence.
- if(selection.provider==='codex'&&m.provider==='codex'&&m.source===undefined&&m.chatDelivery!=='progress'&&m.fromProviderFinalAnswer===true&&typeof data.producerSourceCommit==='string'&&/^[a-f0-9]{40}$/.test(data.producerSourceCommit)&&data.producerSourceCommit===data.baseline.sourceCommit){
+ if(selection.provider==='codex'&&m.provider==='codex'&&m.source===undefined&&m.chatDelivery!=='progress'&&m.fromProviderFinalAnswer===true&&typeof data.producerSourceCommit==='string'&&/^[a-f0-9]{40}$/.test(data.producerSourceCommit)&&data.producerSourceCommit===buildIdentity.sourceCommit){
   const prefix=sessionId+':'+agentId+':codex:';
   need(m.messageId===message.id&&message.id.startsWith(prefix));
   const parts=message.id.slice(prefix.length).split(':');
@@ -192,7 +198,7 @@ const freshNativeTools=()=>{
 };
 const nativeToolChecks=freshNativeTools();
 const taskId=chat.taskId||chat.sessionContext?.taskId||null;need(taskId===null||typeof taskId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(taskId));
-const result={configurationSha256,guestIdentitySha256:digest(canonical({...owner,enrollmentRevision:null})),providerIdentitySha256:digest(canonical({provider:account.provider,accountId:account.accountId,installationId:account.installationId,vmId:account.vmId,hostBinding:owner.hostBinding})),ownerSha256:digest(canonical(owner)),selectionSha256:digest(canonical(selection)),accountSha256:digest(canonical(account)),
+const result={buildIdentity,configurationSha256,guestIdentitySha256:digest(canonical({...owner,enrollmentRevision:null})),providerIdentitySha256:digest(canonical({provider:account.provider,accountId:account.accountId,installationId:account.installationId,vmId:account.vmId,hostBinding:owner.hostBinding})),ownerSha256:digest(canonical(owner)),selectionSha256:digest(canonical(selection)),accountSha256:digest(canonical(account)),
  runtime:{sessionId,agentId,conversationSha256:digest(canonical(chat)),toolLedgerSha256:digest(canonical(tools)),modelReplySha256:digest(canonical(replies)),taskId,sessionState:'completed',nativeProofSha256:digest(canonical(proof)),nativeImageSha256,validatedAt:proof.validatedAt,provider:selection.provider,model:selection.model,...(nativeToolChecks?{nativeToolChecks}:{})}};
 if(data.viewer){
  const view=data.viewer;need(['chatSessionId','sessionId','streamId'].every(k=>typeof view[k]==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(view[k])));
@@ -203,6 +209,7 @@ if(data.viewer){
 need(canonical(chat)===canonical((await sdk('/chats/'+encodeURIComponent(sessionId)+'?includeMessages=true&includeToolExecutions=true&includeFullToolData=true')).conversation));
 need(canonical(proof)===canonical(await sdk('/customer-guest/session-authority',{action:'status'}))&&canonical(job)===canonical(await sdk('/customer-guest/session-job-state',{sessionId})));
 need(canonical(owner)===canonical(json('native-local-owner.json'))&&canonical(selection)===canonical(json(process.platform==='win32'?'windows-model-selection.json':'mac-model-selection.json')));
+if(cliBuild)need(canonical(await readCliBuildInfo(root,nativeCliControl))===canonical(cliBuild));
 need(dispatchSha256===digest(canonical({snapshot:json('agents/'+agentId+'/sessions/'+sessionId+'/agent.json',2097152),sessionConfig:json(sessionConfigPath,2097152)})));
 for(const [relative,expected] of replyArtifacts){const b=bytes(relative,2097152);try{need(digest(b)===expected)}finally{b.fill(0)}}
 if(idleBefore){const after=await readIdle();need(after.generationId===idleBefore.generationId&&Date.parse(after.timestamp)>=Date.parse(idleBefore.timestamp));if(pendingDrain(after))return;}

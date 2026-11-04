@@ -51,6 +51,11 @@ _native_spec = importlib.util.spec_from_file_location('native_elicitation_contra
 native_elicitation = importlib.util.module_from_spec(_native_spec)
 _native_spec.loader.exec_module(native_elicitation)
 
+_cua_spec = importlib.util.spec_from_file_location('release_codex_computer_use', pathlib.Path(__file__).with_name('public_codex_computer_use_provenance.py'))
+public_cua = importlib.util.module_from_spec(_cua_spec)
+_cua_spec.loader.exec_module(public_cua)
+CODEX_COMPUTER_USE_PIN = None
+
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 16 * 1024**3
 MAX_ENTRIES = 150000
@@ -65,7 +70,7 @@ RULES = (
     ('private-identity', rb'(?!)'),
 )
 RULES = tuple((name, re.compile(pattern, re.I)) for name, pattern in RULES)
-FORBIDDEN = re.compile(r'(^|/)(?:\.env(?:\.[^/]*)?|\.git|credentials\.json|app-rsa-key\.pem|id_rsa|id_ed25519|managed-device-data\.json|managed-device-registry\.json|generated-enterprise-workspaces\.json|registered-device-catalog\.json|managed-vm-images\.json|.*\.(?:sqlite|sqlite3|db|p12|pfx|key))($|/)|(^|/)(?:enterprise-workspaces|company-assets)(/|$)|/workspaces/enterprise(/|$)', re.I)
+FORBIDDEN = re.compile(r'(^|/)(?:\.env(?:\.[^/]*)?|\.git|credentials\.json|app-rsa-key\.pem|id_rsa|id_ed25519|managed-device-data\.json|managed-device-registry\.json|(?:generated-enterprise-workspaces|team-device-roster|hosted-sites)\.json|registered-device-catalog\.json|managed-vm-images\.json|.*\.(?:sqlite|sqlite3|db|p12|pfx|key))($|/)|(^|/)(?:enterprise-workspaces|company-assets)(/|$)|/workspaces/enterprise(/|$)', re.I)
 PRIVATE_STATE_NAMES = {
     '.codex', '.ssh', '.aglit-ai', '.aws', '.azure', '.gnupg',
     '.npmrc', '.netrc', '.pypirc', 'codex-home', 'codex-proxy-home',
@@ -115,7 +120,6 @@ OWNED_SOURCE_PATHS = (
     'packages/desktop-app/api/src/routers/workspaces-router.ts',
     'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts',
     'packages/desktop-app/api/src/services/core/auto-updater-service.ts',
-    'packages/desktop-app/api/src/services/provider/model-proxy-token.ts',
     'packages/desktop-app/api/src/services/task/task-email-relay-service.ts',
     'packages/types/src/i18n/translations/en.ts',
     'packages/types/src/social-links.ts',
@@ -123,6 +127,7 @@ OWNED_SOURCE_PATHS = (
     'packages/pipeline-app/src/pipeline-controller-manifest.cjs',
     'packages/pipeline-app/src/pipeline-controller-source.cjs',
     'packages/host-app/electron/customer-mac-vendor-consumer.ts',
+    'scripts/deploy/npm-runtime-readiness.cjs',
     'packages/types/schema/runtime-api.openapi.yaml',
 ) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
@@ -263,7 +268,9 @@ def read_source_input(raw, source):
     try:
         value = json.loads(raw, object_pairs_hook=unique)
         expected = set(owned_source_paths())
-        optional = set(public_renderer.OPTIONAL_SOURCE_PATHS)
+        optional = set(public_renderer.OPTIONAL_SOURCE_PATHS) | {'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js'}
+        if TARGET_PLATFORM == 'mac':
+            optional.add(public_cua.SOURCE_PATH)
         if TARGET_PLATFORM in ('mac', 'win'):
             optional.update(oauth_proxy().SOURCE_PATHS)
         need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned', 'privacy'} and
@@ -299,6 +306,8 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     ICON_SOURCE_BLOB = None
     WINDOWS_ICON_SOURCE_BLOB = None
     TRAY_SOURCE_BLOB = None
+    global CODEX_COMPUTER_USE_PIN
+    CODEX_COMPUTER_USE_PIN = None
     PUBLIC_BYTE_PREFIXES.clear()
     PUBLIC_BYTE_RANGES.clear()
     need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
@@ -311,7 +320,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
         owned_blobs = {name: release_source_blob(source, name, 2 * 1024**2)
                        for name in owned_source_paths()}
         repo = pathlib.Path(__file__).resolve().parents[2]
-        for name in public_renderer.OPTIONAL_SOURCE_PATHS:
+        for name in ('packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', *public_renderer.OPTIONAL_SOURCE_PATHS, *((public_cua.SOURCE_PATH,) if TARGET_PLATFORM == 'mac' else ())):
             found = subprocess.run(['git', '--no-replace-objects', '-C', str(repo),
                 'ls-tree', '-z', source, '--', name], stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
@@ -327,6 +336,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                 need(found.returncode == 0, 'source-blob-proof')
                 if found.stdout:
                     owned_blobs[name] = release_source_blob(source, name, 65536)
+    CODEX_COMPUTER_USE_PIN = owned_blobs.get(public_cua.SOURCE_PATH) if owned_blobs is not None else None
     need(type(lock_bytes) is bytes and 0 < len(lock_bytes) <= 4 * 1024**2, 'source-lock-proof')
     try:
         npm_provenance = public_npm.Provenance(lock_bytes,
@@ -360,7 +370,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                 pathlib.Path(__file__).with_name('public_technical_literal_provenance.py'))
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            technical_provenance = module.Provenance(source, {name: owned_blobs[name] for name in module.SOURCE_PATHS})
+            technical_provenance = module.Provenance(source, {name: owned_blobs[name] for name in module.SOURCE_PATHS + module.OPTIONAL_SOURCE_PATHS if name in owned_blobs})
         except Exception:
             raise Rejected('source-technical-literal-proof') from None
     if owned_blobs is not None and all(name in owned_blobs for name in public_renderer.SOURCE_PATHS):
@@ -1094,6 +1104,13 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
 
 def _inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
+    helper = (asar_context or {}).get('codex_computer_use', {}).get(name)
+    if helper is not None:
+        need(length == helper[0], 'public-codex-computer-use-proof-unavailable')
+        digest = scan_stream(stream, length, length)
+        need(digest == helper[1], 'public-codex-computer-use-proof-unavailable')
+        PUBLIC_BYTE_PREFIXES[(name, length, digest)] = length
+        return digest
     tray_digest, tray_fallback = inspect_tray_entry(name, stream, length)
     if tray_digest is not None:
         return tray_digest
@@ -1341,6 +1358,11 @@ def inspect_zip(stream, depth=0):
         seen = set()
         with zipfile.ZipFile(stream) as archive:
             entries = archive.infolist()
+            if TARGET_PLATFORM == 'mac':
+                try:
+                    context['codex_computer_use'] = public_cua.zip_files(archive, CODEX_COMPUTER_USE_PIN)
+                except Exception:
+                    raise Rejected('public-codex-computer-use-proof-unavailable') from None
             need(0 < len(entries) <= MAX_ENTRIES, 'zip-inventory')
             for entry in entries:
                 name = member_name(entry.filename, seen)
@@ -1381,6 +1403,11 @@ def inspect_zip(stream, depth=0):
 def directory_inventory(root, prefix=''):
     inventory = {}
     context = inspection_context()
+    if TARGET_PLATFORM == 'mac':
+        try:
+            context['codex_computer_use'] = public_cua.directory_files(root, prefix, CODEX_COMPUTER_USE_PIN)
+        except Exception:
+            raise Rejected('public-codex-computer-use-proof-unavailable') from None
     try:
         seen = set()
         def unreadable(_error):

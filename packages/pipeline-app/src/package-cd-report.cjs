@@ -219,7 +219,7 @@ function parsePipelineRun(value) {
   return value;
 }
 function parsePipelineStepAttempt(value) {
-  requirePipeline(closed(value,['id','runId','stepId','attempt','status','exitCode','signal','startedAt','completedAt','logRef','task'])&&['id','runId','stepId','attempt','status','exitCode','signal','startedAt','completedAt','logRef'].every(key=>Object.hasOwn(value,key))&&
+  requirePipeline(closed(value,['id','runId','stepId','attempt','status','exitCode','signal','startedAt','completedAt','logRef','task','executionKind','artifactImport'])&&['id','runId','stepId','attempt','status','exitCode','signal','startedAt','completedAt','logRef'].every(key=>Object.hasOwn(value,key))&&
     recoveryId.test(value.id||'')&&recoveryId.test(value.runId||'')&&name.test(value.stepId||'')&&Number.isSafeInteger(value.attempt)&&value.attempt>=1&&
     attemptStatuses.includes(value.status)&&(value.exitCode===null||Number.isInteger(value.exitCode)&&value.exitCode>=-2147483648&&value.exitCode<=4294967295)&&
     (value.signal===null||typeof value.signal==='string'&&/^SIG[A-Z0-9]{1,24}$/.test(value.signal))&&pipelineOptionalInstant(value.startedAt)&&pipelineOptionalInstant(value.completedAt)&&
@@ -232,6 +232,13 @@ function parsePipelineStepAttempt(value) {
     (!['queued','running','unknown'].includes(value.status)||value.exitCode===null&&value.signal===null)&&
     (value.status!=='running'||value.startedAt!==null&&value.completedAt===null)&&
     (value.status!=='queued'||value.startedAt===null&&value.completedAt===null),'Unverified pipeline command result');
+  requirePipeline(value.executionKind===undefined||['command','artifact-import'].includes(value.executionKind),'Invalid pipeline execution kind');
+  if(value.artifactImport!==undefined){
+    requirePipeline(value.executionKind==='artifact-import'&&value.status==='succeeded'&&value.task===undefined,'Unverified imported artifact outcome');
+    const imported=value.artifactImport;
+    requirePipeline(exact(imported,['kind','builderHost','sourceCommit','builderRunId','builderAttemptId','manifestSha256',...(Object.hasOwn(imported,'builder')?['builder']:[])])&&(!Object.hasOwn(imported,'builder')||['brian','mike'].includes(imported.builder))&&imported.kind==='artifact-import'&&
+      typeof imported.builderHost==='string'&&imported.builderHost.length<=253&&commit.test(imported.sourceCommit||'')&&recoveryId.test(imported.builderRunId||'')&&recoveryId.test(imported.builderAttemptId||'')&&/^[a-f0-9]{64}$/.test(imported.manifestSha256||''),'Invalid imported artifact provenance');
+  }
   if(value.task!==undefined)requirePipeline(exact(value.task,['taskId','runId','sessionId','status'])&&
     ['taskId','runId','sessionId'].every(key=>typeof value.task[key]==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value.task[key]))&&
     ['queued','running','succeeded','failed','cancelled','unknown'].includes(value.task.status)&&value.exitCode===null&&value.signal===null&&
@@ -272,6 +279,8 @@ function parsePipelineExecution(value) {
     const definition=value.steps.find(step=>step.id===attempt.stepId);
     requirePipeline(definition && (definition.agent===undefined ? attempt.task===undefined :
       attempt.exitCode===null&&attempt.signal===null&&(!['succeeded','blocked','cancelled'].includes(attempt.status)||attempt.task!==undefined)),'Attempt execution kind differs from its frozen definition');
+    requirePipeline(attempt.executionKind!=='artifact-import'||attempt.stepId==='build'&&definition?.agent===undefined,'Artifact imports fulfill only a command build step');
+    requirePipeline(attempt.artifactImport===undefined||attempt.artifactImport.sourceCommit===run.sourceCommit,'Imported artifact source differs from its run');
     requirePipeline(attempt.runId===run.id&&steps.has(attempt.stepId)&&!ids.has(attempt.id)&&!numbers.has(number)&&
       (attempt.startedAt===null||Date.parse(attempt.startedAt)>=Date.parse(run.createdAt)),'Pipeline attempt differs from its run');
     ids.add(attempt.id);numbers.add(number);

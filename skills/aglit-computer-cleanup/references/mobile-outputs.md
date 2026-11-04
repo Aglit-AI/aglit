@@ -99,3 +99,5 @@ job, remove only its identified deletable runtime with the supported Apple runti
 remover, and measure settled free bytes. Preserve device SDKs, physical-phone
 state, other jobs and release artifacts; never remove arbitrary Xcode directories.
 The runtime download command is not a device-SDK repair.
+
+For an explicitly authorized Buddies-build purge on Brian, remove exact inactive `.app` bundles rather than their `.runtime` parents: those parents also retain the existing mobile signing keychain and unlock helper. Preserve the running app, source, user containers and release receipts. Check per-bundle process, LaunchAgent and native open-file references immediately before removal. APFS app copies share blocks: 19 retired bundles recovered about 17.7 GB of actual free space, much less than summed `du` allocation.

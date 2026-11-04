@@ -3,13 +3,14 @@
 Computer Use makes a signed-in desktop remotely controllable from the user's Aglit
 account. Aglit Mini Computer remains the separate VM host application.
 
-After the CLI and a compatible signed desktop release have been published:
+License agreement: [Aglit AI Terms of Service](https://aglit.ai/terms/).
+
+After the CLI and a compatible verified Desktop release have been published:
 
 ```sh
 pnpm add -g @aglit-ai/cli
 aglit
-aglit start --headed
-aglit start --headless
+aglit ui
 aglit status
 aglit disable
 aglit enable
@@ -17,11 +18,11 @@ aglit uninstall
 ```
 
 Run `aglit` in an interactive terminal to open the guided setup. `aglit init`
-also runs this flow and installs the signed runtime if it is missing. Setup asks
-for a computer name and whether to keep the app in the background or open its
-Desktop window. **Headless is the default**, including login startup. Headed
-mode is an explicit choice; it shows the same app and profile. `aglit start
---headless` hides its window without disabling its connection.
+also runs this flow and installs the verified runtime if it is missing. Setup asks
+for a computer name and AI provider, then enables Anywhere Access. It runs in
+the background during setup, then opens the Desktop window when setup succeeds.
+`aglit ui` opens the window using the same app and profile.
+Close the window to leave Aglit running in the background; quit explicitly from its tray/menu icon. `aglit --help` (or `aglit -h`) lists commands.
 
 Setup opens Aglit's Google login in the browser,
 detects existing Codex/Claude logins, and uses a configured authenticated provider
@@ -31,22 +32,26 @@ accounts remain owned by the user; uninstall does not delete their original logi
 
 ```sh
 aglit init --name "Office Mac" --provider codex
-aglit providers
-aglit teams
+aglit models accounts
+aglit rename --name "Office Mac"
+aglit console
+aglit teams init --name "My team"
+aglit teams --open
 aglit pipelines
 aglit pipelines --open
-aglit init --name "Office Mac" --provider auto --team TEAM_ID
-aglit invite USER_EMAIL --team TEAM_ID
+aglit teams invite USER_EMAIL --team TEAM_ID
 ```
 
-The terminal shows the current account's team memberships and authorized
-pipeline devices. `aglit pipelines --open` opens the existing encrypted pipeline
-viewer for pipeline contents and controls. A device listed in the catalog is not
-proof that its pipelines are connected. Team selection remains invitation
-context; it does not share the newly registered computer.
+Setup registers a Personal computer with your signed-in account. It asks for its
+name and AI provider, requests the required OS permissions, enables Anywhere
+Access, then offers the Aglit AI Chrome extension. Team selection and
+pipeline discovery are separate from setup.
+Use `aglit teams init --name "My team"` to associate this computer with a team on your account. The CLI derives its installed workspace; no server-side workspace record or private-key provisioning is required. Manage invitations in Console → User Settings → Teams.
+Use `aglit teams list` to inspect memberships and `aglit pipelines list` to inspect the
+encrypted pipeline viewer. A listed device does not prove its pipelines are connected.
 
 For unattended setup, use `aglit init --json --name "Office Mac" --provider codex
---account YOUR_EMAIL --headless`. `--account` checks the actual signed-in
+--account YOUR_EMAIL`. `--account` checks the actual signed-in
 account before configuration or remote access is enabled; it never selects or
 impersonates an account. JSON mode and redirected input skip interactive prompts.
 Provide an explicit `--provider` when detection
@@ -61,12 +66,23 @@ waiting up to 110 seconds for each grant before continuing. If macOS previously
 denied access, enable the application in the opened System Settings pane. An
 unapproved permission stops setup with remote access disabled; rerun `aglit init`
 to resume. macOS may require an application restart after a screen-capture grant.
+Successful registration prints the direct employee link at
+`https://console.aglit.ai/employees/<device-id>` and includes it as `employeeUrl`
+in JSON output.
 
-`--team` selects the existing backend team/invitation scope. It does not grant team
+`aglit invite EMAIL --team TEAM_ID` uses the existing backend invitation scope. It does not grant team
 members access to a separately registered personal computer. The backend requires
 current accepted membership/admin authority for its operations; a pending
 invitation is not access. Shared computer enrollment needs an authoritative team
 device binding, which this CLI does not create from a caller-supplied team ID.
+
+`aglit teams enroll --team TEAM_ID` requests approval on reachable trusted team
+computers. Enter one Anywhere Access code from any of them. Submit one entry with `--codes-file PRIVATE_JSON_FILE`
+(`{"computer-id":"123456"}`); the file must be private to your OS account.
+One approval is broadcast through the encrypted team channel. Offline computers
+accept the signed enrollment when they reconnect; they do not need separate codes.
+This reuses existing decentralized team trust and does not create trust from a
+server-provided device list.
 
 `status` distinguishes the local enabled setting from a connected tunnel. It also
 reports permissions and the selected provider. Neither status means video/input,
@@ -87,7 +103,7 @@ The installer supports the existing Apple silicon macOS and Windows x64 release
 formats. It verifies the platform pointer against the immutable version receipt,
 asset size and SHA-256/SHA-512, contained archive paths/links, OS publisher admission,
 the exact source commit, obfuscation marker and native CLI protocol version before
-launch. Unsigned Windows artifacts and older desktop releases are rejected.
+launch. Unsigned Windows releases require explicit acceptance; older Desktop releases are rejected.
 Computer Use starts with Anywhere Access disabled and a new per-install device
 identity. It never adopts a managed guest's key or changes its registration.
 
@@ -96,14 +112,23 @@ be inspected without installation using `node packages/cli/bin/aglit.cjs --help`
 
 ## Updates
 
-One CLI installation includes the correct signed Desktop runtime for this
+The CLI is the supported Desktop install and update path: use `aglit install`
+and `aglit update`. Standalone Desktop installers and legacy managed source
+deployment are retired. A CLI release pins qualified Desktop runtimes built from
+the same source; publication waits until those runtimes are available. Updates
+verify and adopt the paired runtime while preserving the account and device.
+macOS runtimes require the Aglit Developer ID signature. Host/Store products have
+separate policies.
+
+One CLI installation includes the correct verified Desktop runtime for this
 computer. The runtime assets are bundled internally through npm; no separate
 runtime package installation is needed.
 Downloads verify the npm package integrities, every runtime part, the complete
 Desktop archive and the native publisher before launch. GitHub delta downloads
 are not used by this installation.
 
-Automatic update checks run while Desktop is active. They preserve the computer's
+Automatic update checks run at startup and every 15 minutes while Desktop is active.
+Busy runtimes defer adoption and retry after one minute. Checks preserve the computer's
 account, device identity and profile, and wait for an idle runtime before a native
 restart. Use `aglit update --check` to inspect available updates, `aglit update`
 to apply one, and `aglit updates off` or `aglit updates on` to change automatic
@@ -121,3 +146,55 @@ A separate Computer Use port range requires registering
 Google currently rejects this proposed callback with `redirect_uri_mismatch`.
 No port change has shipped; provider registration and native acceptance remain
 required before qualifying coexistence.
+
+Anywhere Access defaults to no two-factor security code; an explicit on preference is preserved. When enabled, incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
+
+After computer-use permissions, setup enables Anywhere Access before offering
+the Aglit AI Chrome extension. Browser setup failures do not undo computer
+registration. Run `aglit browser setup` to retry, or `aglit browser status --json`
+to inspect it separately. Interactive browser setup waits for installation;
+unattended setup returns the current browser status without waiting for a person.
+It never changes a disabled extension setting or browser policy. Installation
+detection is separate from browser-control connectivity.
+
+This CLI supports Apple silicon Macs and Windows x64. Installation and updates require the qualified Desktop runtime paired with the CLI release.
+
+Run `aglit init` again to edit setup with the saved account, computer name, and AI provider preselected. Choose a different account in the account step to switch; cloud access is revoked before the previous account signs out.
+
+Manage repositories with `aglit pipelines init --repo GIT_URL --branch master`, inspect local definitions with `aglit pipelines list`, and list accessible computers with `aglit pipelines devices`. Teams use `aglit teams list`, `aglit teams init`, and `aglit teams invite`. These commands do not open browser pages.
+
+Use `aglit models setup` to choose a connection and enable model proxying for the root assistant. `aglit models choose` changes only the saved connection preference; `aglit models proxying on|off` changes the global proxy setting. `aglit models accounts` lists connected local accounts.
+
+Connect an existing private Codex home explicitly with `aglit models import codex --home /absolute/path/to/codex-home --name Brian`. Importing another account preserves connected accounts and pools. The selected home remains the credential and refresh owner; passive discovery never scans homes or starts login. Create or update a pool with `aglit models pool POOL_ID --name NAME --connections local:ACCOUNT_A,local:ACCOUNT_B`. Native account setup and repository operations require a compatible updated runtime.
+
+### Windows unsigned release acceptance
+
+Windows x64 releases may use the explicit `unsigned-user-accepted` policy. Install
+with `aglit install --accept-unsigned-windows`, then run `aglit init`. The CLI still
+checks the company npm publisher, immutable package integrity, every archive part,
+the full archive hash, native signing status and exact build identity. It records
+the accepted archive's complete file-tree digest and checks it before launch and
+update activation. Modified or added files and links are rejected. Automatic
+updates retain this explicit installation policy; signed installations cannot
+automatically downgrade to unsigned code. Store signing of Host does not admit
+a downloaded Desktop runtime.
+
+## Private SSH (source implementation; native release required)
+
+Setup includes **Allow SSH between your devices**, off by default. Enable it on
+both Macs with `aglit ssh on`. On the target, `aglit ssh status --json` reports
+its device ID and identity fingerprint. Obtain those locally or through a trusted
+channel, then connect with `aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256`.
+`aglit ssh off` closes SSH access. Unattended setup accepts `--allow-ssh on|off`.
+
+Standard OpenSSH runs over the existing authenticated private Cloudflare WebSocket
+route. No public SSH hostname, public tunnel ingress, LAN SSH listener or router
+forwarding is added. The Worker requires private transport and current personal
+ownership; the destination verifies a one-use signed viewer session and opt-in.
+Host verification stays strict and forwarding is disabled. System Remote Login
+and existing SSH keys/configuration are untouched. Existing Anywhere Access
+security-code preferences still apply.
+
+This source version qualifies macOS only; Windows SSH is not enabled. A compatible
+native/CLI release and a real two-device private-path acceptance run are still
+required. See [architecture and validation](../../docs/development/private-ssh-tunnel.md).

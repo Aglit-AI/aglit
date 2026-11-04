@@ -1,0 +1,255 @@
+import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPublicApiClient } from '@aglit-ai/public-api-client';
+import type { components } from '@aglit-ai/types/generated/public-api-types';
+import type { P1ChatConversationSummary, P1ChatConversation } from '@aglit-ai/types';
+import { getRemotePublicApiAuthHeaders } from '../config/api';
+import { getRuntimeAPI } from '../api/runtime-api';
+import { useAuth } from './useAuth';
+import { isRemoteBrowserContext } from '../config/app-execution-context';
+import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
+
+type Choice = components['schemas']['PublicApiChatStarChoice'];
+type Ref = Omit<Choice, 'starred'>;
+export const chatStarIdentity = (ref: Ref): string =>
+  JSON.stringify([ref.deviceId, ref.agentId, ref.sessionId]);
+export const resolveChatStarRef = (
+  summary: P1ChatConversationSummary,
+  fallback: { deviceId?: string | null }
+): Ref | null => {
+  const context = summary.sessionContext as Record<string, unknown> | undefined;
+  const deviceId = typeof context?.deviceId === 'string' ? context.deviceId : fallback.deviceId;
+  return deviceId && summary.agentId && summary.id
+    ? { deviceId, agentId: summary.agentId, sessionId: summary.id }
+    : null;
+};
+export const isChatStarred = (
+  summary: P1ChatConversationSummary,
+  ref: Ref | null,
+  choices: Choice[]
+): boolean => {
+  if (!ref) return false;
+  const choice = choices.find(item => chatStarIdentity(item) === chatStarIdentity(ref));
+  if (choice) return choice.starred;
+  return (summary.sessionContext as Record<string, unknown> | undefined)?.defaultStarred === true;
+};
+
+const client = createPublicApiClient({
+  baseUrl: typeof window === 'undefined' ? '' : window.location.origin,
+  credentials: 'include',
+  resolveHeaders: () => getRemotePublicApiAuthHeaders(),
+});
+const nativeStarsKey = (deviceId: string) => `aglit.native.chat-stars:${deviceId}`;
+function readNativeStarChoices(deviceId: string): Choice[] {
+  const value: unknown = JSON.parse(localStorage.getItem(nativeStarsKey(deviceId)) ?? '[]');
+  if (!Array.isArray(value) || value.length > 1000 || value.some(choice =>
+    !choice || typeof choice !== 'object' || Array.isArray(choice) ||
+    Object.keys(choice).some(key => !['deviceId', 'agentId', 'sessionId', 'starred'].includes(key)) ||
+    choice.deviceId !== deviceId || typeof choice.agentId !== 'string' || !choice.agentId ||
+    choice.agentId.length > 256 || typeof choice.sessionId !== 'string' || !choice.sessionId ||
+    choice.sessionId.length > 256 || typeof choice.starred !== 'boolean'
+  )) throw new Error('Invalid local star preferences');
+  return value as Choice[];
+}
+const STARS_CHANGED = 'aglit-chat-stars-changed';
+const ACKNOWLEDGED_CHOICE_GRACE_MS = 10_000;
+
+export function useChatStars(
+  enabled: boolean,
+  summaries: P1ChatConversationSummary[],
+  scope: { deviceId?: string | null },
+  hydrateMissing = true
+) {
+  const { user } = useAuth();
+  const remoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
+  const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
+  // Hosted web/mobile deliberately has no desktop useAuth user. This key only
+  // isolates client state; the preference API authenticates the actual user.
+  // Require the authenticated bootstrap email, never a generic display label.
+  const remoteEmail = remoteAccountLabel?.trim().toLowerCase() || '';
+  const nativeDeviceId = isMobileNativeRuntimeView() ? mobileNativeRuntimeDeviceId() : null;
+  const localDeviceId = nativeDeviceId && (!scope.deviceId || scope.deviceId === nativeDeviceId)
+    ? nativeDeviceId : null;
+  const accountKey = localDeviceId ? `native:${localDeviceId}` : isRemoteBrowserContext()
+    ? remoteAuthenticated && remoteEmail.includes('@')
+      ? `remote:${remoteEmail}`
+      : ''
+    : user?.id || '';
+  const [state, setState] = useState<{ accountKey: string; choices: Choice[]; ready: boolean }>({
+    accountKey: '',
+    choices: [],
+    ready: false,
+  });
+  const [hydrated, setHydrated] = useState<P1ChatConversationSummary[]>([]);
+  const [pending, setPending] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const generation = useRef(0);
+  const acknowledged = useRef(new Map<string, { choice: Choice; at: number }>());
+  const accountRef = useRef(accountKey);
+  accountRef.current = accountKey;
+  const refresh = useCallback(async () => {
+    if (!enabled || !accountKey) return;
+    const epoch = ++generation.current;
+    try {
+      const response = localDeviceId
+        ? { choices: readNativeStarChoices(localDeviceId) }
+        : await client.invoke('/users/me/chat-stars', {});
+      if (!('choices' in response)) throw new Error('Invalid star list response');
+      if (epoch !== generation.current || accountRef.current !== accountKey) return;
+      const next = new Map(response.choices.map(choice => [chatStarIdentity(choice), choice]));
+      for (const [key, confirmed] of acknowledged.current) {
+        if (
+          next.get(key)?.starred === confirmed.choice.starred ||
+          Date.now() - confirmed.at > ACKNOWLEDGED_CHOICE_GRACE_MS
+        ) {
+          acknowledged.current.delete(key);
+        } else {
+          next.set(key, confirmed.choice);
+        }
+      }
+      setState({ accountKey, choices: [...next.values()], ready: true });
+      setError(null);
+    } catch {
+      if (epoch === generation.current && accountRef.current === accountKey)
+        setError('Could not load starred chats. Try again.');
+    }
+  }, [enabled, accountKey, localDeviceId]);
+  useEffect(() => {
+    setState({ accountKey, choices: [], ready: false });
+    setHydrated([]);
+    setPending([]);
+    setError(null);
+    acknowledged.current.clear();
+    void refresh();
+    const resume = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    const changed = (event: Event) => {
+      const detail = (event as CustomEvent<{ accountKey: string; choice: Choice }>).detail;
+      if (!detail || detail.accountKey !== accountKey) return;
+      ++generation.current;
+      acknowledged.current.set(chatStarIdentity(detail.choice), {
+        choice: detail.choice,
+        at: Date.now(),
+      });
+      setState(current => ({
+        ...current,
+        choices: [
+          ...current.choices.filter(
+            choice => chatStarIdentity(choice) !== chatStarIdentity(detail.choice)
+          ),
+          detail.choice,
+        ],
+      }));
+    };
+    window.addEventListener('focus', resume);
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener(STARS_CHANGED, changed);
+    return () => {
+      ++generation.current;
+      window.removeEventListener('focus', resume);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener(STARS_CHANGED, changed);
+    };
+  }, [accountKey, refresh]);
+  const choices = state.accountKey === accountKey ? state.choices : [];
+  const ready = enabled && Boolean(accountKey) && state.accountKey === accountKey && state.ready;
+  const deviceId = scope.deviceId;
+  const summaryIds = useMemo(
+    () =>
+      new Set(
+        summaries.flatMap(summary => {
+          const ref = resolveChatStarRef(summary, { deviceId });
+          return ref ? [chatStarIdentity(ref)] : [];
+        })
+      ),
+    [summaries, deviceId]
+  );
+  useEffect(() => {
+    if (!ready || !hydrateMissing) return;
+    let cancelled = false;
+    // The preference list is authorized per user; read each chat in its saved scope.
+    const missing = choices.filter(
+      choice => choice.starred && !summaryIds.has(chatStarIdentity(choice))
+    );
+    void (async () => {
+      const loaded: P1ChatConversationSummary[] = [];
+      for (const choice of missing) {
+        if (cancelled) break;
+        try {
+          const response = await getRuntimeAPI().getChat(
+            choice.sessionId,
+            choice.agentId,
+            { includeMessages: false, includeToolExecutions: false },
+            choice.deviceId
+          );
+          const chat = (response.conversation ?? response.chat) as
+            | (P1ChatConversation & Partial<P1ChatConversationSummary>)
+            | undefined;
+          if (!chat) continue;
+          loaded.push({
+            ...chat,
+            id: choice.sessionId,
+            agentId: choice.agentId,
+            messageCount: chat.messageCount ?? chat.messages?.length ?? 0,
+            toolExecutionCount: chat.toolExecutionCount ?? chat.toolExecutions?.length ?? 0,
+            hasErrors: chat.hasErrors ?? false,
+            sessionContext: {
+              ...chat.sessionContext,
+              deviceId: choice.deviceId,
+            },
+          } as P1ChatConversationSummary);
+        } catch {
+          /* Revoked, deleted and offline chats never gain access through a star. */
+        }
+      }
+      if (!cancelled && accountRef.current === accountKey) setHydrated(loaded);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [choices, summaryIds, ready, accountKey, deviceId, hydrateMissing]);
+  const setStarred = useCallback(
+    async (ref: Ref, starred: boolean) => {
+      if (!ready) return;
+      const key = chatStarIdentity(ref);
+      if (pending.includes(key)) return;
+      ++generation.current;
+      setPending(items => [...items, key]);
+      setError(null);
+      try {
+        let response: Choice;
+        if (localDeviceId) {
+          if (ref.deviceId !== localDeviceId) throw new Error('Foreign local star scope');
+          response = { ...ref, starred };
+          const next = [...readNativeStarChoices(localDeviceId).filter(choice => chatStarIdentity(choice) !== key), response];
+          localStorage.setItem(nativeStarsKey(localDeviceId), JSON.stringify(next));
+        } else {
+          const result = await client.invoke('/users/me/chat-stars', { ...ref, starred });
+          if (!('starred' in result)) throw new Error('Invalid star choice response');
+          response = result;
+        }
+        if (accountRef.current !== accountKey) return;
+        setState(current => ({
+          accountKey,
+          ready: true,
+          choices: [
+            ...current.choices.filter(choice => chatStarIdentity(choice) !== key),
+            response,
+          ],
+        }));
+        // Share the acknowledged choice with mounted menus without a stale read.
+        window.dispatchEvent(
+          new CustomEvent(STARS_CHANGED, { detail: { accountKey, choice: response } })
+        );
+      } catch {
+        if (accountRef.current === accountKey) setError('Could not save your star. Try again.');
+      } finally {
+        if (accountRef.current === accountKey)
+          setPending(items => items.filter(item => item !== key));
+      }
+    },
+    [ready, pending, accountKey, localDeviceId]
+  );
+  return { choices, hydrated: ready ? hydrated : [], ready, pending, error, refresh, setStarred };
+}

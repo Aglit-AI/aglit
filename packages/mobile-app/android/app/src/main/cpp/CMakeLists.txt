@@ -19,7 +19,12 @@ target_compile_features(aglit_mobile_codex_jni PRIVATE cxx_std_17)
 # The C++17 codecvt conversion handles JNI UTF-16 without modified-UTF8 loss.
 # libc++ marks it deprecated, but it remains supported in this pinned standard.
 target_compile_options(aglit_mobile_codex_jni PRIVATE "-Wno-error=deprecated-declarations")
-target_link_options(aglit_mobile_codex_jni PRIVATE "-Wl,-z,max-page-size=16384")
+# Keep static engine internals private so unused sections can be discarded.
+# JNI entry points are defined by this shared target and remain exported.
+target_link_options(aglit_mobile_codex_jni PRIVATE
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,--exclude-libs,ALL"
+    "-Wl,--gc-sections")
 target_link_libraries(aglit_mobile_codex_jni aglit_mobile_codex android log dl z m)
 set(PROXY_ARCHIVE "${AGLIT_CODEX_ROOT}/proxy/${ANDROID_ABI}/libaglit_mobile_proxy.so")
 if(NOT EXISTS "${PROXY_ARCHIVE}")

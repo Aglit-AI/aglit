@@ -1,13 +1,21 @@
-import { delay, inject, singleton } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './core/file-storage-manager';
+import { assertLocalSessionDeviceId, setLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
-  sanitizeAglitRouteTargets,
   Provider,
   ProviderModelSettings,
   RegisteredEndpoint,
   TTSProvider,
   STTProvider,
 } from '@aglit-ai/types';
+
+/** The persisted installation registration, never a request's selected device. */
+function registeredSessionDeviceId(settings: { remoteAccessDeviceId?: string }): string | null {
+  const installed = settings.remoteAccessDeviceId?.trim();
+  if (!installed) return null;
+  assertLocalSessionDeviceId(installed);
+  return installed;
+}
 
 export interface WorkerExecutionPolicy {
   workerMode?: boolean;
@@ -34,7 +42,6 @@ export interface SystemSettings {
    * Optional user-facing label for this computer in Anywhere Access flows.
    * Defaults to the local computer hostname when unset.
    */
-  remoteAccessDeviceName?: string;
   /**
    * Stable per-install device identifier used for Anywhere Access registration.
    * Generated once and persisted to avoid per-session/per-agent drift.
@@ -57,10 +64,6 @@ export interface SystemSettings {
    * Default: false
    */
   demoModeEnabled?: boolean;
-  smartHomeSettings?: {
-    baseUrl?: string;
-    accessToken?: string;
-  };
   /**
    * Tool approval mode default for sessions.
    * - all: approvals required for all tools
@@ -69,16 +72,6 @@ export interface SystemSettings {
    * - none: auto-approve all tools (agent mode)
    */
   toolApprovalMode?: 'all' | 'read_only' | 'intelligent' | 'none';
-  /**
-   * @deprecated Proactive Autopilot is retired. Retained for settings compatibility; always false.
-   */
-  proactiveAgentModeEnabled?: boolean;
-  /**
-   * When enabled, the agent proactively learns from UI interactions (screen
-   * captures, activity analysis) to propose shortcuts and automations.
-   * Default: false
-   */
-  proactiveUILearningEnabled?: boolean;
   /**
    * When enabled, wake words can summon agents into a new voice window.
    * Default: false
@@ -99,11 +92,6 @@ export interface SystemSettings {
    * Default: false
    */
   interactiveLearningDiarizationEnabled?: boolean;
-  /**
-   * When enabled, agent learning service can generate proposals from completed sessions.
-   * Default: false
-   */
-  agentLearningEnabled?: boolean;
   /**
    * When enabled, hidden/ephemeral chats appear in session history.
    * Default: false
@@ -134,10 +122,16 @@ export interface SystemSettings {
   installedAt?: string;
   updatedAt?: string;
   mockSessionId?: string;
-  agentLearningToolFixResponse?: string;
-  agentLearningSessionResponse?: string;
   [key: string]: any;
 }
+
+const RETIRED_LEARNING_SETTINGS = [
+  'agentLearningEnabled', 'proactiveAgentModeEnabled', 'proactiveUILearningEnabled',
+  'agentLearningToolFixResponse', 'agentLearningSessionResponse',
+] as const;
+
+export const hasRetiredLearningSettings = (settings: object): boolean =>
+  RETIRED_LEARNING_SETTINGS.some(key => Object.prototype.hasOwnProperty.call(settings, key));
 
 /**
  * Service for managing system-level settings (user-agnostic)
@@ -216,9 +210,13 @@ export class SystemSettingsService {
       this.settingsRead = this.storageManager
         .get<SystemSettings>(SystemSettingsService.SETTINGS_DATABASE, 'settings')
         .then(settings => {
-          const resolved = { ...(settings || {}), proactiveAgentModeEnabled: false };
+          const resolved = { ...(settings || {}) };
+          delete (resolved as Record<string, unknown>).remoteAccessDeviceName;
+          for (const key of RETIRED_LEARNING_SETTINGS) delete resolved[key];
           // A read started before a write must not replace the committed cache.
           if (readGeneration !== this.committedSettingsGeneration && this.cachedSettings) return this.cachedSettings;
+          const installedDeviceId = registeredSessionDeviceId(resolved);
+          if (installedDeviceId) setLocalSessionDeviceId(installedDeviceId);
           if (this.cachedSettings && JSON.stringify([
             this.cachedSettings.runInVirtualMachine, this.cachedSettings.vmExecutionConfig,
             this.cachedSettings.remoteAccessDeviceId,
@@ -271,6 +269,10 @@ export class SystemSettingsService {
   async updateSettings(updates: Partial<SystemSettings>): Promise<SystemSettings> {
     if (Object.prototype.hasOwnProperty.call(updates, 'runInVirtualMachine')) throw new Error('VM preference is retired; use native VM setup');
     if (Object.prototype.hasOwnProperty.call(updates, 'selectedVmId')) throw new Error('Legacy VM selection is retired');
+    if (Object.prototype.hasOwnProperty.call(updates, 'remoteAccessDeviceName')) throw new Error('Use the employee profile name');
+    if (hasRetiredLearningSettings(updates)) {
+      throw new Error('Agent learning and proactive recording settings are retired');
+    }
     // Fence before the first await; no receipt may be issued across a pending write.
     this.localChatWrites++;
     this.invalidateLocalChatRouting();
@@ -326,7 +328,9 @@ export class SystemSettingsService {
       updatedAt: new Date().toISOString(),
     };
 
+    const installedDeviceId = registeredSessionDeviceId(newSettings);
     await this.storageManager.put(SystemSettingsService.SETTINGS_DATABASE, 'settings', newSettings);
+    if (installedDeviceId) setLocalSessionDeviceId(installedDeviceId);
     this.committedSettingsGeneration++;
     this.cachedSettings = newSettings;
     this.cacheExpiresAt = Date.now() + SystemSettingsService.SETTINGS_CACHE_TTL_MS;
@@ -352,9 +356,10 @@ export class SystemSettingsService {
    * Determine whether anywhere access requires two-factor verification
    */
   async isAnywhereAccessTwoFactorRequired(): Promise<boolean> {
-    // OAuth admission, destination identity proof and signed encrypted requests
-    // replace the destination-local code. Legacy flags cannot re-enable codes.
-    return false;
+    const configured = await this.getSetting<boolean>('requireAnywhereAccessTwoFactor');
+    if (typeof configured === 'boolean') return configured;
+    // Default to code approval for enrollment; preserve an explicit user choice.
+    return true;
   }
 
   /**
@@ -411,22 +416,6 @@ export class SystemSettingsService {
   }
 
   /**
-   * @deprecated Proactive Autopilot is retired, including existing saved opt-ins.
-   */
-  async isProactiveAgentModeEnabled(): Promise<boolean> {
-    return false;
-  }
-
-  /**
-   * Check if proactive UI learning is enabled (screen analysis, activity learning).
-   * Default: false
-   */
-  async isProactiveUILearningEnabled(): Promise<boolean> {
-    const setting = await this.getSetting<boolean>('proactiveUILearningEnabled');
-    return setting === true;
-  }
-
-  /**
    * Check if wake word summon is enabled (wake word opens a new voice window).
    * Default: false
    */
@@ -450,15 +439,6 @@ export class SystemSettingsService {
    */
   async isInteractiveLearningDiarizationEnabled(): Promise<boolean> {
     const setting = await this.getSetting<boolean>('interactiveLearningDiarizationEnabled');
-    return setting === true;
-  }
-
-  /**
-   * Check if agent learning service is enabled.
-   * Default: false
-   */
-  async isAgentLearningEnabled(): Promise<boolean> {
-    const setting = await this.getSetting<boolean>('agentLearningEnabled');
     return setting === true;
   }
 
@@ -515,6 +495,10 @@ export class SystemSettingsService {
     if (updates.providerSettings && typeof updates.providerSettings === 'object') {
       const ps: ProviderModelSettings = {};
 
+      if ('useModelProxy' in updates.providerSettings) {
+        if (typeof updates.providerSettings.useModelProxy !== 'boolean') throw Error('Invalid model proxy selection');
+        ps.useModelProxy = updates.providerSettings.useModelProxy;
+      }
       // Chat provider settings
       if ('chatProvider' in updates.providerSettings) {
         const val = updates.providerSettings.chatProvider;
@@ -523,18 +507,6 @@ export class SystemSettingsService {
       if ('chatModel' in updates.providerSettings) {
         const val = updates.providerSettings.chatModel;
         ps.chatModel = typeof val === 'string' ? val : undefined;
-      }
-      if ('aglitRoutedProvider' in updates.providerSettings) {
-        const val = updates.providerSettings.aglitRoutedProvider;
-        ps.aglitRoutedProvider = typeof val === 'string' ? (val as Provider) : undefined;
-      }
-      if ('aglitRoutedModel' in updates.providerSettings) {
-        const val = updates.providerSettings.aglitRoutedModel;
-        ps.aglitRoutedModel = typeof val === 'string' ? val : undefined;
-      }
-      if ('aglitRouteTargets' in updates.providerSettings) {
-        const val = updates.providerSettings.aglitRouteTargets;
-        ps.aglitRouteTargets = Array.isArray(val) ? sanitizeAglitRouteTargets(val) : undefined;
       }
       if ('chatEndpointId' in updates.providerSettings) {
         const val = updates.providerSettings.chatEndpointId;
@@ -632,12 +604,6 @@ export class SystemSettingsService {
       result.remoteAccessDeviceId = typeof val === 'string' && val.trim() ? val.trim() : undefined;
     }
 
-    if ('remoteAccessDeviceName' in updates) {
-      const val = updates.remoteAccessDeviceName;
-      result.remoteAccessDeviceName =
-        typeof val === 'string' && val.trim() ? val.trim() : undefined;
-    }
-
     if ('interactiveLearningEnabled' in updates) {
       const val = updates.interactiveLearningEnabled;
       result.interactiveLearningEnabled = typeof val === 'boolean' ? val : undefined;
@@ -648,11 +614,6 @@ export class SystemSettingsService {
       result.interactiveLearningDiarizationEnabled = typeof val === 'boolean' ? val : undefined;
     }
 
-    if ('agentLearningEnabled' in updates) {
-      const val = updates.agentLearningEnabled;
-      result.agentLearningEnabled = typeof val === 'boolean' ? val : undefined;
-    }
-
     if ('wakeWordSummonEnabled' in updates) {
       const val = updates.wakeWordSummonEnabled;
       result.wakeWordSummonEnabled = typeof val === 'boolean' ? val : undefined;
@@ -661,11 +622,6 @@ export class SystemSettingsService {
     if ('wakeWordSummonMode' in updates) {
       const val = updates.wakeWordSummonMode;
       result.wakeWordSummonMode = val === 'voice' || val === 'text' ? val : undefined;
-    }
-
-    if ('proactiveUILearningEnabled' in updates) {
-      const val = updates.proactiveUILearningEnabled;
-      result.proactiveUILearningEnabled = typeof val === 'boolean' ? val : undefined;
     }
 
     if ('biometricToolApprovalEnabled' in updates) {
@@ -707,17 +663,6 @@ export class SystemSettingsService {
       }
     }
 
-    if ('remoteAccessDeviceName' in result) {
-      if (
-        typeof result.remoteAccessDeviceName === 'string' &&
-        result.remoteAccessDeviceName.trim()
-      ) {
-        result.remoteAccessDeviceName = result.remoteAccessDeviceName.trim();
-      } else {
-        result.remoteAccessDeviceName = undefined;
-      }
-    }
-
     if ('isDemoComputer' in result) {
       if (typeof result.isDemoComputer === 'boolean') {
         result.isDemoComputer = result.isDemoComputer === true;
@@ -744,17 +689,6 @@ export class SystemSettingsService {
         // Valid value, keep it
       } else {
         result.toolApprovalMode = undefined;
-      }
-    }
-
-    // Legacy clients and stored opt-ins cannot reactivate the retired feature.
-    result.proactiveAgentModeEnabled = false;
-
-    if ('proactiveUILearningEnabled' in result) {
-      if (typeof result.proactiveUILearningEnabled === 'boolean') {
-        result.proactiveUILearningEnabled = result.proactiveUILearningEnabled === true;
-      } else {
-        result.proactiveUILearningEnabled = undefined;
       }
     }
 

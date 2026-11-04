@@ -20,7 +20,7 @@ import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-devic
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
@@ -1136,7 +1136,30 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const userQueryAgentId = sanitizeAgentIdCandidate(rawQueryAgentId);
         const userBodyAgentId = explicitBodyAgentId;
         const userParamAgentId = sanitizeAgentIdCandidate(req.params?.agentId);
-        if (userBodyAgentId) {
+        // A registered device has one employee. Its installed identity selects
+        // configuration; a caller-supplied agent ID is never another selector.
+        // Authentication, signed-channel and device access checks still run below.
+        let installedEmployeeId: string | null = null;
+        if (requestedDeviceId === getLocalSessionDeviceId() &&
+            !isRemoteAuthBootstrapRoute && !allowRemoteWithoutAgent) {
+          const registeredEmployee = await resolveKeyBoundEmployeeScope(
+            container.resolve(FileStorageManager), requestedDeviceId
+          );
+          const managedDevice = normalizeRegisteredDeviceCatalog(registeredDeviceCatalogSource).devices.some(
+            device => device.descriptor.deviceId === requestedDeviceId
+          );
+          if (managedDevice && !registeredEmployee) {
+            return res.status(403).json({error:'The device employee configuration is unavailable.'});
+          }
+          installedEmployeeId = registeredEmployee?.agentId ?? 'root-agent';
+        }
+        const claimedAgentId = userBodyAgentId ?? userQueryAgentId ?? userParamAgentId ?? explicitPathAgentId;
+        if (installedEmployeeId) {
+          if (claimedAgentId && claimedAgentId !== installedEmployeeId) {
+            return res.status(403).json({error:'The selected device has one employee.'});
+          }
+          agentId = installedEmployeeId;
+        } else if (userBodyAgentId) {
           agentId = userBodyAgentId;
           if (
             req.body &&
@@ -1364,9 +1387,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         ((req as any)?.cookies?.['aglit_remote_session'] as string | undefined)?.trim();
       const signatureInfo = getSignatureInfo(req);
 
-      // Step 3: Runtime flag validation (CRITICAL SECURITY CHECK)
-      let isAuthorized = false;
-
       if (requiredType === 'mcp') {
         if (!agent) {
           return res.status(404).json({
@@ -1375,8 +1395,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             code: 'AGENT_NOT_FOUND',
           });
         }
-        isAuthorized = agent.remoteMcpEnabled === true;
-        if (!isAuthorized) {
+        if (agent.remoteMcpEnabled !== true) {
           console.warn(
             `🚫 [RemoteAccessSec] [${requestId}] Remote MCP not enabled for agent: ${agentId}`
           );
@@ -1384,32 +1403,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             error: 'Forbidden',
             message: 'Remote MCP access is not enabled for this agent',
             code: 'REMOTE_MCP_DISABLED',
-          });
-        }
-      } else if (requiredType === 'remote') {
-        const remoteUserEmail = extractRemoteUserEmail(req);
-        const remoteUserToken = extractRemoteUserToken(req, mode, isRemoteAccessApiScope);
-        const hasRemoteAuthArtifacts = Boolean(
-          remoteUserEmail ||
-          remoteUserToken ||
-          remoteSessionToken ||
-          (signatureInfo.nonce && signatureInfo.signature && signatureInfo.source === 'header') ||
-          (signatureInfo.nonce &&
-            signatureInfo.signature &&
-            signatureInfo.timestamp &&
-            signatureInfo.source === 'query')
-        );
-
-        isAuthorized = hasRemoteAuthArtifacts || allowRemoteBootstrapWithoutAuth;
-
-        if (!isAuthorized) {
-          console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Remote auth missing (hasArtifacts=${hasRemoteAuthArtifacts}, bootstrap=${allowRemoteBootstrapWithoutAuth}, requiredType=${requiredType})`
-          );
-          return res.status(403).json({
-            error: 'Forbidden',
-            message: 'Remote authentication is not enabled for this route',
-            code: 'REMOTE_CHAT_DISABLED',
           });
         }
       }
@@ -2003,6 +1996,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       // is an implementation detail under this consolidated entry point.
       const nextWithRegisteredDeviceScope: NextFunction = async error => {
         if (error) return next(error);
+        const isActiveSessionStream = normalizedSecurityPath.replace(/\/$/, '') === '/chats/active';
         if (
           mode === 'remote' &&
           req.remoteUser?.email &&
@@ -2031,10 +2025,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
         if (
           mode === 'remote' &&
-          normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' &&
-          (!requestedDeviceId || !requestedWorkspaceId)
+          isActiveSessionStream &&
+          !requestedDeviceId
         ) {
-          res.status(403).json({ error: 'Authorized device/workspace scope is required.' });
+          res.status(403).json({ error: 'Authorized device scope is required.' });
           return;
         }
         // Registered-device authorization must see the authenticated plaintext,
@@ -2107,11 +2101,13 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const viewedUpdateMatch = normalizedSecurityPath.match(
           /^\/chats\/([^/]+)\/viewed-update\/?$/
         );
+        const isAgentSettingsOwnerRequest = (req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings|name|system-prompt|skills(?:\/[^/]+)?|codex-memories)\/?$/.test(normalizedSecurityPath)) ||
+          (req.method === 'GET' && /^\/agents\/[^/]+\/model-catalog\/?$/.test(normalizedSecurityPath));
         let localOwnerEmail: string | undefined;
         try {
           if (
             mode === 'remote' &&
-            (viewedUpdateMatch || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath) || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath))
+            (viewedUpdateMatch || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath) || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsOwnerRequest)
           ) {
             localOwnerEmail = await resolveLocalAttentionOwner(
               attentionStorage,
@@ -2121,7 +2117,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         } catch {
           /* Missing owner identity is deny-by-default for legacy chats. */
         }
-        if (/^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) && !customerGuestConsoleReceipt(req)) {
+        if ((/^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsOwnerRequest) && !customerGuestConsoleReceipt(req)) {
           const actorEmail = req.remoteUser?.email?.trim().toLowerCase();
           const originalDeviceId = getLocalSessionDeviceId();
           const employee = await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId);
@@ -2155,9 +2151,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           const safeIdentifier = /^[a-zA-Z0-9_.:-]+$/;
           if (
             !requestedDeviceId ||
-            !requestedWorkspaceId ||
             !agentId ||
-            ![requestedDeviceId, requestedWorkspaceId, agentId, sessionId].every(id =>
+            ![requestedDeviceId, agentId, sessionId].every(id =>
               safeIdentifier.test(id)
             )
           ) {
@@ -2206,7 +2201,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (
             mode === 'remote' &&
             requestedDeviceId &&
-            requestedWorkspaceId &&
+            getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
             !isRemoteAccessAuthPath(req.path || req.originalUrl || '')
           ) {
             req.authorizedSessionEventScope = {

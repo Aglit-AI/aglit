@@ -102,13 +102,42 @@ Before publish:
   - `.zip.blockmap`
 - Verify Gemini CLI patch/runtime emulation path works.
 - On macOS arm64, Kokoro must use bundled Swift/MLX helper (no Python/ONNX fallback).
-- Validate bundled Whisper python env with `PYTHONHOME` set.
+- Local Faster-Whisper installation is retired. Speech uses Cartesia or an explicitly configured custom endpoint; do not require a bundled Whisper Python environment.
 - Keep OAuth canary strict login checks enabled.
 
 - Managed rollout archives one committed source revision (default checkout HEAD, or `AGLIT_DEPLOY_SOURCE_REVISION`). Deploy scripts, adapters, and support helpers must come from that revision together; launcher HEAD is separate provenance and must not override release tooling. Use a current release checkout to obtain the corrected deployment command. Dirty checkout files are excluded from the release archive.
+
+## Public API CLI recovery
+
+For an authorized Public API CLI fallback, verify the publisher's partial-operation
+recovery path before its first provider write. The November 1 private-tunnel
+cutover uploaded the gateway but timed out on verification; its CLI invocation
+had no original Package CD attempt journal required by canonical reconciliation.
+Preserve that pending receipt. Never switch build directories or replay uploads
+to evade it. Reviewed CLI recovery now uses `reconcile-cli-production.cjs` in the
+original frozen source, with native process/cwd quiescence under the publication
+lease, original Git descriptors and exact provider/content/secret checks. Inspect
+before apply; reconciliation never publishes. The November 1 local check rejected
+a live source process and reconciled a copied real receipt without production
+writes; the original production operation then reconciled successfully. Successful
+signed private health is separate from four-Worker publication completion and
+authenticated chat/mobile acceptance.
 
 ## Physical host pressure for managed VMs
 
 Guest metrics do not report pressure on the physical host. When a VM is slow, compare physical RAM, VM allocations and actual swap-in/out rates on its registered host. On macOS, `vmmap -summary <VM-process-PID>` includes the VM physical footprint that ordinary `ps` RSS can understate. Preserve active work and viewers while diagnosing.
 
 Measure the real development workload before reducing RAM. Full local dev, Chrome and large builds may require more than a small guest allocation; a blanket cap can move the bottleneck into the guest. Prefer moving heavy work to a host with sufficient headroom and stopping verified blocking unused resources through the shared employee recovery skill. Resize only in controlled maintenance after checkpointing, pausing affected work and verifying exact provider and deploy quiescence. Preserve the same VM identity, disks and profiles, then verify serving generation, tools, streams and original task progress.
+
+- Apple identity migrations must include hidden package `.aglit/pipelines.yaml`
+  metadata and workflow destinations, not just bundle IDs and uploader constants.
+  Compile the changed definitions with the real Pipeline parser. A shared iOS/Mac
+  App Store record requires platform filters on build and review discovery. Keep
+  old IDs only for explicit historical purchase verification; never retire the
+  shared record or treat an off-sale app as removed from the Apps view.
+
+- Mac Store compilation runs directly on the original physical Mike when requested; a missing product VM disk is a native acceptance issue, not a build-host requirement. Keep product VM acceptance distinct from compilation/upload. The signed bootstrap producer supports the original physical Apple Silicon account and root-owned Apple Xcode or Command Line Tools, with unchanged queue/source/signature custody. Use its closed v2 input for the existing dedicated Developer ID keychain through the GUI-session runner.
+- Verify Apple’s installed upload client before diagnosing Store credentials. Mike’s selected Command Line Tools omitted `altool`; the installed, Apple-signature-verified standalone client worked directly. Preserve native child/watchdog closure and duplicate-upload journals. Its package upload requires `--type macos` and the exact `--bundle-id`; a transport-only correction does not relabel or rebuild an already verified application payload.
+- For an internal TestFlight group with automatic distribution (`hasAccessToAllBuilds`), wait for the exact processed build’s internal state and group membership after export compliance. An explicit group-add request can return422; do not recreate the group or expand its audience. Read back the existing automatic membership instead.
+
+- Bundle-ID migrations must inspect escaped regular expressions as well as literal IDs. Mac TestFlight build 14 had the new signed bundle but retained the old ID in `isCustomerHostPackage`, rejecting startup before profile creation. Exercise that actual admission function against the installed plist and package marker, including wrong-identity and inherited-managed-environment rejection, then require a TestFlight cold launch. Apple validation and signing do not prove startup.

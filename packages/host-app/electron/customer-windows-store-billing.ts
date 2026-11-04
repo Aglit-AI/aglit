@@ -20,7 +20,7 @@ export function mountCustomerWindowsStoreBilling(options: { window: () => Browse
       throw new Error('Use the signed-in Aglit app to manage subscriptions');
     await options.assertOwner();
   };
-  const links = { apple: 'https://apps.apple.com/account/subscriptions', google: 'https://play.google.com/store/account/subscriptions', microsoft: 'https://account.microsoft.com/services', eula: 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/', terms: 'https://aglit.ai/terms/', privacy: 'https://aglit.ai/privacy/' } as const;
+  const links = { apple: 'https://apps.apple.com/account/subscriptions', google: 'https://play.google.com/store/account/subscriptions', microsoft: 'https://account.microsoft.com/services', eula: 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/', microsoftTerms: 'https://www.microsoft.com/store/b/terms-of-sale', terms: 'https://aglit.ai/terms/', privacy: 'https://aglit.ai/privacy/' } as const;
   ipcMain.handle('customer-subscription-link-v1', async (event, input: unknown) => {
     if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).join(',') !== 'link') throw new Error('Invalid subscription link');
     const link = (input as { link?: unknown }).link;
@@ -32,7 +32,7 @@ export function mountCustomerWindowsStoreBilling(options: { window: () => Browse
     const request = parseWindowsStoreBillingRequest(value);
     await allowed(event);
     if (customerWindowsStoreMode() !== 'store') throw new Error('Install Aglit from Microsoft Store to purchase or restore a Windows subscription');
-    if (!releasePolicy.paidAccessEnabled && (request.action === 'catalog' || request.action === 'purchase')) throw new Error('This release is free. New purchases are disabled.');
+    if (!releasePolicy.purchasesEnabled && (request.action === 'catalog' || request.action === 'purchase')) throw new Error('New subscription purchases are currently disabled.');
     if (pending) throw new Error('A Store request is already in progress');
     pending = true;
     try {

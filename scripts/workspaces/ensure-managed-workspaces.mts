@@ -23,17 +23,6 @@ type ReferenceSummary = {
   remoteAccessAllowedEmailPatterns?: string[];
 };
 
-type WorkspaceMetadataEntry = {
-  slug?: string;
-  displayName?: string;
-  scopeType?: string;
-  scopeId?: string;
-  companyId?: string;
-  companyName?: string;
-  companyLogoUrl?: string;
-  remoteAccessAllowedEmailPatterns?: string[];
-};
-
 type WorkspaceTarget = {
   slug: string;
   displayName: string;
@@ -43,7 +32,7 @@ type WorkspaceTarget = {
   workspaceId?: string;
   remoteAccessAllowedEmailPatterns: string[];
   packagePath: string;
-  packageKind: 'enterprise' | 'standalone';
+  packageKind: 'standalone';
   aliases: string[];
 };
 
@@ -111,42 +100,6 @@ const mergeAllowedEmailPatterns = (...values: unknown[]): string[] =>
 
 const readJson = <T,>(filePath: string): T => JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
 
-const loadEnterpriseTargets = (): WorkspaceTarget[] => {
-  const workspaceDefaultsRoot = path.join(
-    repoRoot,
-    'packages/pipeline-app/workspaces/enterprise/dist/defaults/workspaces'
-  );
-  const metadataPath = path.join(path.dirname(workspaceDefaultsRoot), 'metadata.json');
-  const parsed = readJson<{ workspacePackages?: WorkspaceMetadataEntry[] }>(metadataPath);
-  const workspacePackages = Array.isArray(parsed.workspacePackages) ? parsed.workspacePackages : [];
-
-  return workspacePackages
-    .filter(entry => entry.scopeType === 'company')
-    .map(entry => {
-      const slug = toNonEmptyString(entry.slug);
-      const companyId = toNonEmptyString(entry.companyId) ?? toNonEmptyString(entry.scopeId);
-      const companyName = toNonEmptyString(entry.companyName) ?? companyId;
-      const displayName = toNonEmptyString(entry.displayName) ?? companyName;
-      if (!slug || !companyId || !companyName) {
-        return null;
-      }
-      return {
-        slug,
-        displayName,
-        companyId,
-        companyName,
-        companyLogoUrl: toNonEmptyString(entry.companyLogoUrl) ?? undefined,
-        remoteAccessAllowedEmailPatterns: normalizeAllowedEmailPatterns(
-          entry.remoteAccessAllowedEmailPatterns
-        ),
-        packagePath: path.join(workspaceDefaultsRoot, `${slug}-workspace`),
-        packageKind: 'enterprise',
-        aliases: [slug, slug.replace(/-aglit$/, ''), companyId, companyName.toLowerCase()],
-      } satisfies WorkspaceTarget;
-    })
-    .filter((entry): entry is WorkspaceTarget => Boolean(entry));
-};
-
 const loadStandaloneTarget = (
   packageDirName: string,
   fallbackSlug: string,
@@ -182,8 +135,7 @@ const loadStandaloneTarget = (
 };
 
 const loadWorkspaceCatalog = (): WorkspaceTarget[] => [
-  loadStandaloneTarget('pipeline/workspaces/aglit', 'aglit-workspace', ['aglit', 'aglit-workspace']),
-  ...loadEnterpriseTargets(),
+  loadStandaloneTarget('pipeline/workspaces/defaults', 'default', ['default']),
 ];
 
 const loadManagedDeviceRegistry = (): ManagedRegistryHostEntry[] => {
@@ -479,21 +431,6 @@ async function run(): Promise<void> {
     path: '/system/package-resources/references',
   });
   const references = Array.isArray(referencesResponse.references) ? referencesResponse.references : [];
-
-  const umbrellaReference = references.find(reference => {
-    const normalizedSourcePath = typeof reference.sourcePath === 'string' ? reference.sourcePath : '';
-    return (
-      reference.slug === 'enterprise-workspaces' ||
-      path.resolve(normalizedSourcePath || '') === path.resolve(repoRoot, 'packages/pipeline-app/workspaces/enterprise')
-    );
-  });
-
-  if (umbrellaReference?.id) {
-    await requester({
-      method: 'DELETE',
-      path: `/system/package-resources/references/${encodeURIComponent(umbrellaReference.id)}`,
-    });
-  }
 
   const imported: Array<{ slug: string; packagePath: string }> = [];
   for (const target of targets) {

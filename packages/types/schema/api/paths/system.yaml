@@ -1,29 +1,3 @@
-  /system/model-endpoints:
-    get:
-      operationId: getManagedModelEndpoints
-      summary: Discover preconfigured model endpoints using this device's existing signer
-      tags: [System]
-      security:
-        - oauthBearer: []
-      responses:
-        '200':
-          description: Verified managed endpoints; empty on unmanaged devices
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ManagedModelEndpointsResponse'
-        '400':
-          description: Unknown input
-        '401':
-          description: Authentication required
-        '403':
-          description: Device access denied
-        '503':
-          description: Managed model endpoint unavailable
-
-  # --------------------------------------------------------------------------
-  # SYSTEM - Health & Status
-  # --------------------------------------------------------------------------
   /__aglit/deploy/status:
     get:
       operationId: getRuntimeDeploymentStatus
@@ -454,8 +428,6 @@
                         type: boolean
                       remoteAccessDeviceId:
                         type: string
-                      remoteAccessDeviceName:
-                        type: string
                       isDemoComputer:
                         type: boolean
                       requireTwoFactor:
@@ -463,10 +435,6 @@
                       toolApprovalMode:
                         type: string
                         enum: [all, read_only, intelligent, none]
-                      proactiveAgentModeEnabled:
-                        type: boolean
-                      proactiveUILearningEnabled:
-                        type: boolean
                       wakeWordSummonEnabled:
                         type: boolean
                       wakeWordSummonMode:
@@ -476,9 +444,6 @@
                         type: boolean
                       interactiveLearningDiarizationEnabled:
                         type: boolean
-                      agentLearningEnabled:
-                        type: boolean
-  
     put:
       operationId: updateSystemSettings
       summary: Update system settings
@@ -493,10 +458,6 @@
                 toolApprovalMode:
                   type: string
                   enum: [all, read_only, intelligent, none]
-                proactiveAgentModeEnabled:
-                  type: boolean
-                proactiveUILearningEnabled:
-                  type: boolean
                 wakeWordSummonEnabled:
                   type: boolean
                 wakeWordSummonMode:
@@ -505,8 +466,6 @@
                 interactiveLearningEnabled:
                   type: boolean
                 interactiveLearningDiarizationEnabled:
-                  type: boolean
-                agentLearningEnabled:
                   type: boolean
                 providerSettings:
                   type: object
@@ -527,10 +486,6 @@
                       toolApprovalMode:
                         type: string
                         enum: [all, read_only, intelligent, none]
-                      proactiveAgentModeEnabled:
-                        type: boolean
-                      proactiveUILearningEnabled:
-                        type: boolean
                       wakeWordSummonEnabled:
                         type: boolean
                       wakeWordSummonMode:
@@ -578,8 +533,8 @@
   /system/settings/anywhere-access:
     put:
       operationId: updateAnywhereAccess
-      summary: Update Anywhere Access from desktop agent settings
-      description: Requires the owned local desktop main frame and its active signed-in account. Remote and tool callers cannot change this setting.
+      summary: Update Anywhere Access from local user settings
+      description: Requires the original desktop or Host main frame, its active signed-in account, and fresh OS authentication bound to this change. Remote and tool callers cannot change this setting.
       x-aglit-desktop-settings-only: true
       x-aglit-local-sdk-alternative: true
       security:
@@ -594,6 +549,9 @@
               properties:
                 enableAnywhereAccess:
                   type: boolean
+                requireTwoFactor:
+                  type: boolean
+                  description: Require a security code for new remote sessions. Defaults to on when unset.
               required: [enableAnywhereAccess]
               additionalProperties: false
       responses:
@@ -710,8 +668,6 @@
                         type: boolean
                       remoteAccessDeviceId:
                         type: string
-                      remoteAccessDeviceName:
-                        type: string
                       developerModeEnabled:
                         type: boolean
                       isDemoComputer:
@@ -723,10 +679,6 @@
                       toolApprovalMode:
                         type: string
                         enum: [all, read_only, intelligent, none]
-                      proactiveAgentModeEnabled:
-                        type: boolean
-                      proactiveUILearningEnabled:
-                        type: boolean
                       wakeWordSummonEnabled:
                         type: boolean
                       wakeWordSummonMode:
@@ -735,8 +687,6 @@
                       interactiveLearningEnabled:
                         type: boolean
                       interactiveLearningDiarizationEnabled:
-                        type: boolean
-                      agentLearningEnabled:
                         type: boolean
                       showHiddenChats:
                         type: boolean
@@ -788,8 +738,6 @@
                         type: boolean
                       remoteAccessDeviceId:
                         type: string
-                      remoteAccessDeviceName:
-                        type: string
                       developerModeEnabled:
                         type: boolean
                       isDemoComputer:
@@ -799,10 +747,6 @@
                       toolApprovalMode:
                         type: string
                         enum: [all, read_only, intelligent, none]
-                      proactiveAgentModeEnabled:
-                        type: boolean
-                      proactiveUILearningEnabled:
-                        type: boolean
                       wakeWordSummonEnabled:
                         type: boolean
                       wakeWordSummonMode:
@@ -811,8 +755,6 @@
                       interactiveLearningEnabled:
                         type: boolean
                       interactiveLearningDiarizationEnabled:
-                        type: boolean
-                      agentLearningEnabled:
                         type: boolean
                       showHiddenChats:
                         type: boolean
@@ -990,22 +932,25 @@
   /system/enable-remote-mcp:
     post:
       operationId: enableRemoteMcp
-      summary: Enable remote MCP access
+      summary: Remote MCP access is retired
+      deprecated: true
       tags: [System]
       responses:
-        '200':
-          description: Enable result
+        '410':
+          description: Remote MCP access has been retired
           content:
             application/json:
               schema:
                 type: object
-                required: [success, timestamp]
+                required: [success, error, timestamp]
                 properties:
                   success:
                     type: boolean
+                  error:
+                    type: string
                   timestamp:
                     type: string
-  
+
   /system/disable-remote-mcp:
     post:
       operationId: disableRemoteMcp
@@ -2311,3 +2256,48 @@
                       customThemeCss:
                         type: string
                         nullable: true
+
+  /system/voice/tts/preview:
+    post:
+      operationId: previewVoiceSpeech
+      summary: Synthesize speech using the configured Cartesia voice service
+      tags: [System]
+      security:
+        - oauthBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                voice:
+                  type: string
+      responses:
+        '200':
+          description: Synthesized audio
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, audio, mimeType]
+                properties:
+                  success:
+                    type: boolean
+                  audio:
+                    type: string
+                  mimeType:
+                    type: string
+        '400':
+          description: Invalid speech request
+        '401':
+          description: Authentication required
+        '403':
+          description: Device access denied
+        '500':
+          description: Speech synthesis unavailable

@@ -58,7 +58,7 @@ import { randomUUID } from 'crypto';
 import {
   stripNamespaceMarkers,
   substituteVariables,
-} from '../tool/first-party-providers/system/tools/avatar-tool';
+} from './speech-text-variables';
 import { container } from 'tsyringe';
 import { checkCompleteness } from './voice-utterance-completeness';
 import {
@@ -66,10 +66,9 @@ import {
 } from '../agent/system/root-agent';
 import { emitEventToSession } from '../chat/chat-orchestrator-service';
 import { AgentManagementService } from '../agent/agent-management-service';
-import { AgentLearningService } from '../agent/agent-learning-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ChatHistoryService, updateSessionPrewarmState } from '../chat/chat-history-service';
-import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
+import { readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { initializeAgentSession } from '../chat/session-init-service';
 import { PathManager } from '../../utils/path-manager';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -632,7 +631,6 @@ class VoiceWebSocketService {
     }
 
     return (
-      this.normalizeRequestScopedAccessToken(req.headers['x-aglit-model-proxy-token']) ||
       this.normalizeRequestScopedAccessToken(req.headers['x-aglit-user-token']) ||
       this.normalizeRequestScopedAccessToken(req.headers.authorization) ||
       this.normalizeRequestScopedAccessToken(req.headers['x-aglit-authorization']) ||
@@ -1222,7 +1220,6 @@ class VoiceWebSocketService {
             const systemSettingsService = container.resolve(SystemSettingsService);
             const storageManager = container.resolve<FileStorageManager>('StorageManager');
             const pendingUserMessageService = container.resolve(PendingUserMessageService);
-            const agentLearningService = container.resolve(AgentLearningService);
             const initResult = await initializeAgentSession(
               { agentId: msg.agentId, userInitiated: true },
               {
@@ -1231,7 +1228,6 @@ class VoiceWebSocketService {
                 storageManager,
 
                 pendingUserMessageService,
-                agentLearningService,
               }
             );
             const createdSessionId =
@@ -2803,22 +2799,7 @@ class VoiceWebSocketService {
         }
       }
 
-      // Apply STT corrections for common mishearings
-      const { sttCorrectionsService } = await import('./stt-corrections-service');
-      const correctionResult = await sttCorrectionsService.applyCorrections(
-        normalizedTranscription,
-        agentId || 'root-agent'
-      );
-      if (correctionResult.corrected) {
-        voiceLog(
-          `🔧 [VoiceWS] Applied STT corrections: "${normalizedTranscription}" -> "${correctionResult.text}"`,
-          correctionResult.corrections
-        );
-      }
-
-      // The main LLM handles transcription interpretation with full context.
-      // We use the unified voice intent handler for approvals, interrupts, and other commands.
-      const effectiveTranscription = correctionResult.text;
+      const effectiveTranscription = normalizedTranscription;
 
       // Reset interrupt marker now that we are processing this utterance.
       session.isFromInterrupt = false;
@@ -2827,7 +2808,7 @@ class VoiceWebSocketService {
       // This keeps text and voice behavior identical.
       let hasPendingApprovals = false;
       if (chatSessionId) {
-        const { PausedToolService: PTS } = require('../agent/paused-tool-service');
+        const { PausedToolService: PTS } = require('../../runtime/desktop-approvals');
         const pausedToolService = container.resolve(PTS) as any;
         const pendingApprovals =
           pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
@@ -5338,24 +5319,18 @@ class VoiceWebSocketService {
     matchedWord?: string;
     matchIndex: number;
   }> {
-    const wakeWordAgentId = session.config.agentId || 'root-agent';
-    const wakeWordResult =
-      await voiceWakeWordService.processTranscriptionForWakeWordWithCorrections(
-        rawText,
-        session.wakeWords,
-        session.awaitingWakeWord,
-        wakeWordAgentId
-      );
-    const correctedText = wakeWordResult.correctedText ?? rawText;
+    const wakeWordResult = await voiceWakeWordService.processTranscriptionForWakeWord(
+      rawText, session.wakeWords, session.awaitingWakeWord
+    );
     const normalizedWakeWord = voiceWakeWordService.normalizeWakeWordTranscription(
-      correctedText,
+      rawText,
       session.wakeWords
     );
     const text = normalizedWakeWord.text;
 
     voiceConsoleLog(
       `👂 [WakeWord] ${source} check session=${session.config.sessionId || 'unknown'} ` +
-        `raw="${rawText.slice(0, 80)}" corrected="${correctedText.slice(0, 80)}" ` +
+        `raw="${rawText.slice(0, 80)}" ` +
         `action=${wakeWordResult.action} matched=${wakeWordResult.matchedWord || 'none'} ` +
         `awaiting=${session.awaitingWakeWord}`
     );
@@ -6043,7 +6018,7 @@ class VoiceWebSocketService {
     };
 
     try {
-      const { PausedToolService: PTS } = require('../agent/paused-tool-service');
+      const { PausedToolService: PTS } = require('../../runtime/desktop-approvals');
       const pausedToolService = container.resolve(PTS) as any;
       const allPending: Array<{
         id?: string;
@@ -6294,7 +6269,7 @@ class VoiceWebSocketService {
     // regular follow-up text and never resolve the active approval.
     if (chatSessionId && normalizedText.length > 0) {
       try {
-        const { PausedToolService: PTS } = require('../agent/paused-tool-service');
+        const { PausedToolService: PTS } = require('../../runtime/desktop-approvals');
         const pausedToolService = container.resolve(PTS) as any;
         const pendingApprovals =
           pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
@@ -6607,7 +6582,7 @@ class VoiceWebSocketService {
 
           // Check for pending approvals before invoking.
           // Resolve with the same shared text/voice rule: explicit approve -> approve, otherwise reject.
-          const { PausedToolService: PTS } = require('../agent/paused-tool-service');
+          const { PausedToolService: PTS } = require('../../runtime/desktop-approvals');
           const pausedToolService = container.resolve(PTS) as any;
           const pendingApprovals =
             pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];

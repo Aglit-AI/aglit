@@ -140,7 +140,7 @@ const buildType = (schema, schemas, allSpecs = {}) => {
         .map(([key, value]) => {
           const desc = value.description ? `  /** ${value.description.split('\n')[0]} */\n` : '';
           const suffix = optional(key, schema) ? '?' : '';
-          return `${desc}  ${key}${suffix}: ${buildType(value, schemas, allSpecs)};`;
+          return `${desc}  ${JSON.stringify(key)}${suffix}: ${buildType(value, schemas, allSpecs)};`;
         })
         .join('\n');
 
@@ -196,13 +196,16 @@ const buildInterface = (name, schema, schemas, allSpecs = {}) => {
     lines.push(' */');
   }
   lines.push(`export interface ${name} {`);
+  if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
+    lines.push(`  [key: string]: ${buildType(schema.additionalProperties, schemas, allSpecs)};`);
+  }
   const props = schema.properties || {};
   Object.entries(props).forEach(([key, value]) => {
     if (value.description) {
       lines.push(`  /** ${value.description.split('\n')[0]} */`);
     }
     lines.push(
-      `  ${key}${optional(key, schema) ? '?' : ''}: ${buildType(value, schemas, allSpecs)};`
+      `  ${JSON.stringify(key)}${optional(key, schema) ? '?' : ''}: ${buildType(value, schemas, allSpecs)};`
     );
   });
   lines.push('}');
@@ -220,6 +223,7 @@ const buildEnumType = (name, schema) => {
  */
 const extractOperations = (paths, allSpecs, context) => {
   const operations = [];
+  const defaultSecurity = allSpecs[context]?.security || [];
 
   for (const [pathPattern, methods] of Object.entries(paths)) {
     // Handle $ref to base paths
@@ -244,7 +248,7 @@ const extractOperations = (paths, allSpecs, context) => {
             localSdkAlternative: resolvedOperation['x-aglit-local-sdk-alternative'] === true,
             nativeMainOnly: resolvedOperation['x-aglit-native-main-only'] === true,
             desktopSettingsOnly: resolvedOperation['x-aglit-desktop-settings-only'] === true,
-            security: (resolvedOperation.security || methods.security || []).flatMap(requirement =>
+            security: (resolvedOperation.security || methods.security || defaultSecurity).flatMap(requirement =>
               Object.keys(requirement || {})
             ),
             rejectUnknownQuery: resolvedOperation['x-aglit-reject-unknown-query'] === true,
@@ -276,7 +280,7 @@ const extractOperations = (paths, allSpecs, context) => {
         localSdkAlternative: op['x-aglit-local-sdk-alternative'] === true,
         nativeMainOnly: op['x-aglit-native-main-only'] === true,
         desktopSettingsOnly: op['x-aglit-desktop-settings-only'] === true,
-        security: (op.security || methods.security || []).flatMap(requirement =>
+        security: (op.security || methods.security || defaultSecurity).flatMap(requirement =>
           Object.keys(requirement || {})
         ),
         rejectUnknownQuery: op['x-aglit-reject-unknown-query'] === true,
@@ -336,7 +340,7 @@ const buildOperationTypes = (operations, schemas, allSpecs) => {
           if (seenInputPropNames.has(key)) continue;
           seenInputPropNames.add(key);
           const required = (bodySchema.required || []).includes(key) ? '' : '?';
-          inputProps.push(`  ${key}${required}: ${buildType(value, schemas, allSpecs)};`);
+          inputProps.push(`  ${JSON.stringify(key)}${required}: ${buildType(value, schemas, allSpecs)};`);
         }
       }
     }

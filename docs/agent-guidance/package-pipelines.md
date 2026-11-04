@@ -6,37 +6,37 @@ Self-update defaults to true for every version-one config: omitting `selfUpdate`
 
 ## Production delivery after merge
 
+The registered scheduler follows repository changes and package specs without
+waiting for legacy queue, gate or history adoption. Only the automatically
+created `Waiting for verified adoption of original queues, gates and history`
+hold is retired; explicit holds, current gates and admitted execution ownership
+remain intact. Historical import is an optional reader and never a delivery gate.
+Earlier migration checkpoints below describe the predecessor implementation.
+
+The installed runtime reads optional private local build configuration from
+`~/.aglit-ai/pipelines/execution.json`, validated against
+`packages/pipeline-app/src/device-pipeline-local-execution.schema.json`.
+It binds one repository to its standalone Node, operator files, native state and
+package/branch/platform input descriptors. The detached command revalidates the
+frozen configuration hash and exact environment. No running legacy controller,
+original launch receipt or source-owned private parent is required. Existing
+native descriptor and artifact qualification still belongs to each package.
+
+Build leases are per invocation. Separate packages can build concurrently;
+compiler worker limits such as `buildMaxProcs: 1` apply within each build.
+Destructive maintenance retains its separate mutex. A missing ownership receipt
+is recoverable only for an empty unborn source with all five original Git setup
+commands positively closed; authored files, refs, indexes and uncertain commands
+remain protected. Repository workspace manifests are validated before source
+mutation, including Persona `apps/*/package.json` layouts.
+
 Registered package Pipelines own normal production delivery after reviewed changes merge to master. The configured runner observes relevant changes, builds the selected source and advances through enabled release stages. Agents should verify that existing automation instead of starting a separate manual release. Preserve user pauses, progression gates and original execution ownership.
 
 The [Mobile definition](../../packages/mobile-app/.aglit/pipelines.yaml) runs iOS Build → TestFlight → App Store, and Android Build → Internal testing → Google Play. Production publication follows store approval. A successful merge, local native build or TestFlight upload does not establish production availability.
 
-For release questions, inspect the authenticated [Pipelines dashboard](https://pipelines.aglit.ai/) and the package's source-bound live run, stage outcomes and store/publication evidence. Report queued, running, blocked, uploaded and published states separately. A later source can include the merged change; verify ancestry. If the live reader is unavailable, say the release state is unverified rather than assuming it is idle because this chat did not start a build. Historical checkpoints below do not replace a current observation.
+For release questions, open Account → Pipelines in the authenticated [Console](https://console.aglit.ai/) and inspect the package's source-bound live run, stage outcomes and store/publication evidence. The consolidated settings view shares Console's origin, session and device keys. Verify that production actually serves this view; a working local Console or the older standalone dashboard does not prove production adoption. Report queued, running, blocked, uploaded and published states separately. A later source can include the merged change; verify ancestry. If the live reader is unavailable, say the release state is unverified rather than assuming it is idle because this chat did not start a build. Historical checkpoints below do not replace a current observation.
 
 Manual deployment, retries, progression changes and release-hold overrides retain their explicit-request requirements. This delivery policy does not register a new pipeline, enable a disabled stage or certify an installed runner's health.
-
-### Low-capacity maintenance
-
-The registered Darwin launcher admits its original source and closed ownership
-before giving a low-space startup one nonallocating maintenance opportunity. It
-then rechecks the unchanged capacity floor before starting its watcher. Existing
-runner, package lanes, native custody and collector eligibility still apply;
-unknown inventory or unresolved owners remain protected. A successful hourly
-maintenance record does not suppress another visit below the native pnpm prune's
-12 GB home-volume pressure threshold, while the 60-second retry throttle remains.
-Ordinary healthy visits remain hourly. Stronger configured admission floors and
-original physical-host checks remain enforced; a maintenance visit does not
-guarantee recovery to those floors. Actual recovered bytes and installed native
-execution must be verified separately.
-
-The Darwin idle guardian proves the existing heavy-owner boundary first, then separately walks up to the canonical PackageCD caller above it for prune only. Both native PID/birth/argv chains remain live owner checks throughout the operation. A bounded missing, foreign or changed caller still defers cleanup; a maintenance visit or source merge does not prove pruning or recovered space.
-
-The current idle guardian derives every configured and current build-source root from the original read-only journal. It retains each native directory identity and checks all roots, the CAS and metadata cache with its own frozen native auditor before and after pruning, alongside the continuous package-manager writer census. Retained sources need no helper upgrades: changing an old source would invalidate its frozen build provenance. Missing or changed roots, changed journal selection and any native use still defer pruning; this grants no source or graph retirement authority.
-
-### A new Host cycle after a closed failure
-
-An original Host checkout can already have advanced for installed-controller maintenance while its target still retains an older, genuinely closed command failure. The ordinary Darwin Host successor archives that exact failure unchanged and binds the current clean checkout's native directory identities and held Git HEAD/index controls to its real, unadmitted package worker. This is a new source cycle; the receipt does not claim how the old failed source advanced or authorize retrying it. Original predecessor closure, recovery ownership, build gates, capacity and the normal exact fetch/fast-forward remain required. Unknown closure or changed source controls preserve the failure.
-
-A Darwin `host-mac-store` target can also begin a **new native build cycle at the same source** when the only full release-signature change is its native-input selector. Both original and replacement selectors pass canonical native-input admission; their vendor resources and all release descriptor fields must match except a strictly higher Apple build number. The new Store work and controller output must be entirely absent. The original failed state is archived byte-for-byte with a typed native-input-cycle receipt, a positively closed per-target native predecessor, and the actual unadmitted package worker. Recovery, build gate and capacity checks still apply. The exact original provisioning bytes are retained for continuity; normal packaging separately qualifies the current company/distribution signature and profile. Other signature changes, partial replacement outputs and unknown native closure remain held; this never retries or overwrites the old output.
 
 ### Committed activation recovery
 
@@ -48,6 +48,14 @@ installed successor only after the receipt, SQL closure and actual child exit.
 Never replace this state using the uncommitted-activation recovery path. After
 restoring a selected worker, automatic adoption must still reconcile the current
 installed candidate; restoring an old worker alone does not finish adoption.
+
+An interrupted parent can also leave a newer prepared intent over an earlier
+committed activation of the same worker. When the exact prepared catalog digest
+and generation still match, reopen the catalog's saved binding for the normal
+drain/owner handoff. This path preserves nonempty repositories, queues and gates;
+it never activates the stranded intent or uses the empty-catalog replacement.
+Verify the worker-issued handoff receipt and actual child exit before successor
+admission. A live prior parent or worker remains protected.
 
 For the original Agle's empty-catalog case, the source-owned
 `packages/pipeline-app/scripts/reconcile-agle-controller.cjs` supports
@@ -64,6 +72,65 @@ Controller readiness and deployment automation are separate checks. On October
 catalog had no repositories and the original deployment LaunchAgent was
 explicitly disabled. Preserve that disabled state until restoration is
 authorized; a cleared controller error does not prove a build or deployment.
+
+## Assigned release runners
+
+Allen assigned these roles on November 2, 2026. Configure new work through the
+released Aglit CLI; preserve each computer's existing profile, employee identity,
+original physical host and active command receipts. Allen cancelled Agle’s local
+builds on November 2; keep local build admission disabled while provisioning the
+assigned runners. Preserve the interrupted builds and receipts. These assignments do
+not claim that credentials, disk capacity or authenticated runner bindings have
+already been provisioned.
+
+| Surface | Assigned computer | Execution policy |
+| --- | --- | --- |
+| Windows Store Host | Iris | Isolated native Windows build profile; preserve the employee runtime |
+| Mac App Store Host | Mike | Native macOS build profile and unattended Store signing |
+| iOS / TestFlight / App Store | Brian | Existing device SDK; no simulators |
+| Android / Google Play | Mike | Separate bounded Android lane; preserve existing desktop/Mac Store ownership and use Mike's own compiler caches |
+| Android emulator QA | Brian | Explicitly authorized task-owned emulator; stop after verification |
+| Installer acceptance | Miki | Canary only; no source builds or development Host installs |
+
+Run independent computers concurrently. Bound compiler workers on each computer
+so native builds leave memory and CPU available for the interactive desktop.
+Brian may run iOS builds and explicitly requested Android emulator QA when measured
+memory and disk capacity allow it. Mike may run his separate Android lane alongside
+other releases only while actual compiler, memory and disk capacity permit it;
+otherwise wait without interrupting the existing owner. Reuse his
+pnpm store and platform-specific Cargo, Gradle, CocoaPods and compiler caches;
+never share mutable compiler outputs between computers. Keep one pipeline/run
+view and one publication owner for each exact source, version and store target.
+A runner must finish with positive native closure before its work is reassigned.
+Mike needs disk headroom before admission. CLI installation on Miki must preserve
+its submitted TestFlight Host and original canary identity. Joe remains the
+reserved Windows installer canary; this assignment does not change it.
+
+## Installed-app regression gates
+
+Desktop's canary publication checks are followed by agent workflows on original
+Agle that exercise the installed candidate on Miki (submitted TestFlight Host)
+and Joe (released Windows installer). Host Mac upload runs Miki acceptance before
+App Review; Windows retains its signed Joe acceptance and publication hold.
+Mobile's TestFlight and Play internal releases run on an existing registered
+physical phone before production submission. No build/source services run on
+canaries and no simulators are permitted. These checks use the [canary acceptance
+runbook](../../skills/aglit-remote-qa/references/pipeline-canary-acceptance.md).
+
+Agent workflows may declare `acceptance: {target: miki}` (`joe`, `ios`, `android`
+are the other targets). The frozen controller requires a complete source-bound
+`aglit-canary-acceptance-v1` report after actual provider closure. A task that
+finishes successfully while reporting a failed/blocked check, missing evidence,
+or a different installed version fails that workflow and stops its dependent
+promotion. Existing workflows without acceptance retain their current behavior.
+Access/channel waits are distinguished from regressions in the saved case report;
+neither is a passing test. Do not automatically retry a failed test on unchanged
+source or replace the original workflow task.
+
+The config/parser and installed controller must be released together before
+claiming these gates are active. A merged definition or passing local fixture is
+not proof of live task admission, device access or a passed installed-app journey.
+Record the actual Pipeline run, canary build and evidence after activation.
 
 ## Pipeline definition
 
@@ -269,100 +336,33 @@ At 07:45 UTC the Android production UI still showed v1.2.13644 (93) Active in 17
 
 The configured Agle LAN SSH route became unresponsive during source checks. The same VM remained Running on its original physical host; accessing its current Tailscale address with the existing SSH host-key alias restored access and the original private-key-derived device fingerprint was verified again. No VM, service, identity, queue, gate or production setting was changed. Interrupted source commands were inspected before continuation, and unconfirmed checks were rerun only after their source state was known.
 
-## Original Mac host custody
+### Automatic blocked-command repair
 
-The managed Mac Host can answer an original guest's private custody challenge
-through its existing administratively enrolled SSH transport. The guest signs
-the nonce and boot-session request with its existing device key. Native Host
-validates that proof against its root-owned enrollment, collects the same bounded
-process/cwd inventory as the original fence, and signs only the closed custody
-namespace with the existing host-to-guest SSH key. The guest verifies its pinned
-public key, original physical UUID and immutable root-enrollment digest, nonce,
-boot session and five-second freshness before accepting an
-inventory. Command lines, paths and credentials stay on the host; only a count
-and digest cross this boundary. Any active or unconfirmed owner still holds
-adoption. Missing native support retains the prior authenticated SSH path;
-invalid or stale native evidence never authorizes fallback.
+Package configurations default to original-device repair and owner notifications:
 
-```mermaid
-sequenceDiagram
-  participant Guest as Original guest custody fence
-  participant Host as Root-enrolled native Host
-  Guest->>Guest: Persist nonce and boot-session challenge
-  Host->>Guest: Read challenge over enrolled SSH
-  Guest-->>Host: Device-key signature
-  Host->>Host: Verify enrollment and collect native inventory
-  Host->>Guest: Signed bounded observation over same SSH
-  Guest->>Guest: Verify host key, freshness and zero owners
+```yaml
+repair:
+  enabled: true
+  notify: true
 ```
 
-The Host owns and joins its observer children during normal cleanup, and resumes
-the observer after a vetoed quit. This requires an actual signed Host update;
-syntax, signature diagnostics and a running guest do not establish that the
-native observer is mounted or that original queue adoption has completed.
+The existing controller admits one durable repair task per blocked command/run on
+its original execution device. It reports task creation, verified repair, source
+changes requiring a new run, unresolved blockers, and a failed repair retry through
+the authenticated owner's task notifications. Delivery failures remain recorded in
+the repair state; notification preferences still apply. Set `enabled: false` to
+stop new repair admission, or `notify: false` to silence these notifications.
 
-If the native installer stops at its historical inactive-payload cap, rerun its
-same exact installer/manifest/enrollment inputs with `--inspect-history` instead
-of `--launch` and `--history-plan` pointing to a private closed plan. The plan
-pins only the named stages, inode identities, entry/ack hashes and current native
-owner digest; it grants no retirement authority. This read-only path returns the closed
-`host-installer-history.schema.json` record and exits 75. Retain that output in
-the original task's private Pipeline maintenance directory. It binds each exact
-stage inode, signed payload entry, old quiescent acknowledgement and the current
-native Host process/socket/enrollment without copying the socket capability.
+Repair preserves failed native receipts and frozen source. A source-bound structured
+outcome, positive native closure, positive repair-provider closure, and verified
+local evidence are required before one fresh ordinary command attempt. Unknown
+closure permits read-only diagnosis. Uncertain task admission is retained without
+replay. Normal capacity waits, operator pauses and Store review/processing do not
+create repair loops. Missing original-device agent capability stays blocked; the
+controller does not substitute another computer. Physical-host delegated commands
+require an agent on that physical host; they cannot use a guest repair agent.
 
-An old Host's quiescent acknowledgement does not prove that its installer and
-all descendants finished. This inspection deliberately records
-`historicalDescendantClosureVerified: false`, preserves every payload and keeps
-the installer cap. Neither elapsed time, an absent PID, a newer running Host nor
-an empty current path-reference search supplies missing historical terminal
-ownership. A stage without that original lifecycle evidence remains held;
-moving it out of the Applications directory is not reconciliation.
-
-## Retained native pnpm namespace recovery
-
-A successful pnpm child is separate from its custody wrapper's final reference
-check. If a Desktop or Model dependency attempt retains the original store and
-metadata locks after its wrapper closes, inspect the exact retained attempt:
-
-```sh
-python3 scripts/deploy/recover-native-pnpm-owner.py <attempt-id>
-```
-
-The recovery accepts the original joined Desktop or Model install shape, or an
-interrupted pre-prune visit with three package-manager discovery commands and an
-optional fourth exact Node `writerRoots` query. Every recorded command must have
-joined successfully. A fifth command, prune result or unknown member protects
-the interrupted prune. Its frozen controller inventory must still match every
-original writer root; held native identities and complete process/open/mapped
-closure protect those roots through each namespace rename. It checks the private
-unchanged records, original
-protocol hashes, kernel process absence, a complete package-manager census and native
-store/cache references. Live, reused or uncertain processes and other command
-shapes remain held. Use `--apply` only after inspection succeeds. It records the
-intent and renames the exact closed owner directories (including the bound outer
-retention owner for prune), retaining all owners
-and every original receipt. Repeating that exact recovery settles its own prior
-claim; it does not delete cache contents, accept the old install, create a native
-closure receipt, report a successful prune, or authorize source retirement.
-Capacity recovery still requires a new ordinary guarded prune. Resume through
-normal Pipeline
-admission afterward; a wrapper failure never becomes a successful release.
-
-Native pnpm idle maintenance first retries qualified namespace recovery. A closed
-Desktop or Model install, or an interrupted idle prune with exactly its three
-joined discovery commands, can release its original namespace locks only after the
-recorded caller, guardian and children are absent and a fresh native reference
-census passes. For interrupted prune, the exact outer retention store owner is
-also retained by exclusive rename. Original records and payloads stay intact;
-recovery neither accepts an install nor authorizes source retirement. Unknown
-commands, incomplete child joins and live owners remain protected.
-
-A retained native owner may predate the installed controller. Recovery loads
-only its exact committed native protocol after verifying the request-recorded
-SHA-256; never update the retained source or accept a newer interpretation.
-
-Install attempts that closed exactly version/store/config discovery without
-starting installation use the same recovery path for the existing frozen Public,
-Web, Desktop and Model producer grammars. Any additional or incomplete command
-record stays protected unless its separate install recovery is explicitly supported.
+This behavior requires the updated installed Desktop/controller runtime. Merging
+configuration alone does not activate it on older runners or prove notification
+delivery. Installer canaries remain reserved for released-app acceptance, never
+source builds or repair development.

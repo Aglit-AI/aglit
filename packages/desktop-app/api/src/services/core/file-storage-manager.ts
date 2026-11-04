@@ -7,7 +7,7 @@ import * as path from 'path';
 import { singleton } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
 import { SqliteStorageBackend } from './sqlite-storage-backend';
-import type { RecoveryApprovalStore } from '../agent/native-mcp-recovery-gate';
+import type { RecoveryApprovalStore } from '@aglit-ai/runtime-api/node/approvals/native-mcp-recovery-gate';
 
 const RENAME_RETRY_LIMIT = 6;
 const RENAME_RETRY_DELAY_MS = 40;
@@ -708,6 +708,10 @@ export class FileStorageManager implements StorageInterface {
   }
 
   /** Run an atomic durable-task transaction in the shared SQLite worker. */
+  async modelConnections<T>(action: string, payload: Record<string, unknown>): Promise<T> {
+    return this.getSqliteBackend().modelConnections<T>(action, payload);
+  }
+
   async taskRuntime<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
     // Runtime leases and canonical records share one database and therefore one writer queue.
     // A second worker competes for the same WAL writer lock and can starve lease renewals.

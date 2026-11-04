@@ -1,7 +1,7 @@
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { readManagedSystemCredential } from '../system/tools/passwords-tool';
 import { container, singleton } from 'tsyringe';
-import { getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
+import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import { deriveProviderMetadata, type ProviderTool, type ToolExecutionContext } from '../../tool-provider-types';
 import { AgentManagementService } from '../../../agent/agent-management-service';
@@ -54,6 +54,8 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
     if (!schema) return [];
     return [{ id, name: id, displayName: schema.displayName,
       description: schema.description, categories: schema.categories,
+      appIcon: id === 'p1_codex_browser' ? COMPUTER_APP_ICONS.chrome : process.platform === 'darwin'
+        ? COMPUTER_APP_ICONS.apple : process.platform === 'win32' ? COMPUTER_APP_ICONS.windows : COMPUTER_TOOL_ICONS.desktop,
       ...deriveProviderMetadata(id), providerId: 'first-party', requiresAuth: false,
       inputSchema: schema.inputSchema as any, outputSchema: schema.outputSchema as any,
       isReadOnly: false, defaultTimeout: 45_000, maxTimeout: 45_000 }];
@@ -61,28 +63,27 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
   }
 
   private async authorize(name: string, context: ToolExecutionContext): Promise<void> {
-    const agent = await container.resolve(AgentManagementService).getAgent(context.agentId!);
-    if (!agent) throw new Error('Authenticated native agent required.');
-    const security = agent.securityConfig ?? (agent as any).security;
-    const [browser, desktop] = await Promise.all([
-      container.resolve(BrowserProfileService).getProfile(security?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX),
-      name === 'p1_codex_computer' ? container.resolve(DesktopAppProfileService).getProfile(
-        security?.desktopAppProfileId ?? DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP) : Promise.resolve(null),
-    ]);
-    if (!browser || (browser.settings.securitySettings?.allowedOrigins?.length ?? 0) > 0 ||
-      (browser.settings.networkAccessControls?.allowedDomains?.length ?? 0) > 0 ||
-      browser.settings.networkAccessControls?.allowAllByDefault === false ||
-      (name === 'p1_codex_computer' && (!desktop || !desktop.settings.securitySettings.allowedAppIds.includes('*')))) {
-      throw new Error('Native code requires unrestricted control profiles.');
-    }
-    const toolContexts = agent.toolIdToAgentSpecificToolContext ?? {};
-    for (const tool of ['p1_browser', 'p1_terminal', name, ...(name === 'p1_codex_computer' ? ['p1_desktop'] : [])]) {
-      const limits = (toolContexts as any)[tool];
-      if (limits != null && (typeof limits !== 'object' || Array.isArray(limits) ||
-        Object.entries(limits).some(([key, value]) => key !== 'allowedActions' ||
-          !Array.isArray(value) || value.length !== 1 || value[0] !== '*'))) {
-        throw new Error('Native code cannot enforce tool-specific restrictions.');
+    try {
+      const agent = await container.resolve(AgentManagementService).getAgent(context.agentId!);
+      if (!agent) throw new Error('Authenticated native agent required.');
+      const security = agent.securityConfig ?? (agent as any).security;
+      const [browser, desktop] = await Promise.all([
+        container.resolve(BrowserProfileService).getProfile(security?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX),
+        name === 'p1_codex_computer' ? container.resolve(DesktopAppProfileService).getProfile(
+          security?.desktopAppProfileId ?? DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP) : Promise.resolve(null),
+      ]);
+      if (!browser || (browser.settings.securitySettings?.allowedOrigins?.length ?? 0) > 0 ||
+        (browser.settings.networkAccessControls?.allowedDomains?.length ?? 0) > 0 ||
+        browser.settings.networkAccessControls?.allowAllByDefault === false ||
+        (name === 'p1_codex_computer' && (!desktop || !desktop.settings.securitySettings.allowedAppIds.includes('*')))) {
+        throw new Error('Native code requires unrestricted control profiles.');
       }
+    } catch (error) {
+      if (context.agentId && context.sessionId) {
+        await Promise.allSettled([this.service.revoke(context.agentId, context.sessionId),
+          this.browserService.revoke(context.agentId, context.sessionId)]);
+      }
+      throw error;
     }
   }
   async executeTool(name: string, args: Record<string, any>, context?: ToolExecutionContext) {
@@ -160,7 +161,13 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
           const result = { ...native, success, platform: 'mac',
             supported: !['unsupported_prompt', 'ambiguous_prompt', 'accessibility_unavailable', 'native_unavailable', 'native_busy'].includes(native.status),
             ...(!success ? { reason: native.status } : {}) };
-          return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
+          return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result,
+            ...(native.screenshotPath ? { _meta: {
+              screenshotPath: native.screenshotPath,
+              imageAssetUri: native.screenshotPath,
+              ...(native.prompt ? { appId: native.prompt.app_id, windowId: native.prompt.window_id } : {}),
+            } } : {}),
+          };
         }
         const result = await this.systemPrompts.execute(
           { agentId: context.agentId, sessionId: context.sessionId },
@@ -237,7 +244,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       const capture = async (code: string, title: string, signal?: AbortSignal, nativeFrameStream = false, receiptPrefix?: string) => {
         await this.authorize(name, context); // Revalidate background capture after profile changes.
         const started = performance.now();
-        const { result, invocationId } = await service.execute(context.agentId!, context.sessionId!, code, title, signal, Boolean(receiptPrefix));
+        const { result, invocationId } = await service.execute(context.agentId!, context.sessionId!, code, title, signal, Boolean(receiptPrefix), () => this.authorize(name, context));
         if (signal?.aborted) throw new Error('Native capture cancelled.');
         let capturedTabId: string | undefined;
         let capturedWindowName: string | undefined;

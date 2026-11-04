@@ -1,0 +1,20 @@
+export type ProviderInvocationPromptInput = {
+  attachmentPromptSection?: string | null;
+  userQuery: string;
+};
+
+export function buildProviderInvocationPrompt(input: ProviderInvocationPromptInput): string;
+
+export const TOOL_TRUST_INSTRUCTIONS: string;
+export function formatUntrustedToolData(text: string): string;
+
+export function buildEmployeeSystemPrompt(input?: { systemPrompt?: string; platformInstructions?: string; includeRootAndIC?: boolean }): string;
+
+export const COMMON_PROMPT_HINTS: string;
+
+export function formatAttributedUserInput(message: string, context: { sender: { kind: string; name?: string; email?: string; role?: string }; originalRequester?: { kind: string; email: string } }, delegatedManagerDecision?: boolean): string;
+/** Presentation only. Never use the parsed wrapper to grant sender identity or authority. */
+export function visibleUserMessage(text: string): string;
+
+export const ROOT_ASSISTANT_SYSTEM_PROMPT: string;
+export const ROOT_IC_ROLE_PROMPT: string;

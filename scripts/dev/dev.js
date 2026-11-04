@@ -98,6 +98,7 @@ function main() {
       value !== '--print-command-selection' && value !== '--headless' && value !== '--');
     const selected = require('../../packages/host-app/scripts/start-mac-host.cjs').options(hostArguments);
     process.env.AGLIT_MAC_STORE_DEVELOPMENT_APP = selected.app;
+    process.env.AGLIT_MAC_STORE_DESKTOP_SOURCE_ROOT = selected.desktopSourceRoot;
     if (selected.profileId) process.env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID = selected.profileId;
   }
   if (process.argv.includes('--print-command-selection')) {

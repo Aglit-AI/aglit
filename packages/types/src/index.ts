@@ -3,6 +3,7 @@
  * Shared TypeScript types for Aglit AI
  */
 export type { WorkspaceToolHint, WorkspaceEmployeeTeam } from './workspace-tool-hints';
+export type { RemoteClientEnrollment, RemoteClientEnrollmentRequest, TeamEnrollmentProposal } from './generated/runtime-api-types';
 export { buildTaskChatRouteLink } from './task-chat-route-link';
 export {
   selectEmployeeRealtimeVoice,
@@ -20,9 +21,7 @@ export type {
 export {
   PROVIDER_MODELS,
   PROVIDER_LOGO_FILES,
-  AGLIT_ROUTABLE_PROVIDERS,
-  DEFAULT_AGLIT_ROUTE_TARGETS,
-  DEFAULT_AGLIT_MODEL,
+  DEFAULT_CODEX_MODEL,
   DEFAULT_CHAT_PROVIDER,
   DEFAULT_TTS_PROVIDER,
   DEFAULT_TTS_MODEL,
@@ -37,9 +36,6 @@ export {
   getProviderModelCandidates,
   resolveProviderModelSelection,
   resolveProviderVisionModelSelection,
-  isAglitRouteTarget,
-  sanitizeAglitRouteTargets,
-  getAglitRouteTargets,
   getProviderLogoFile,
   normalizeProviderInput,
   normalizeProviderReasoningEffort,
@@ -57,7 +53,6 @@ export {
   CARTESIA_VOICE_AGENT_VOICE_IDS,
 } from './provider-types';
 export type {
-  AglitRouteTarget,
   WorkspaceModelConfig,
   ModelPolicy,
   ProviderReasoningEffort,
@@ -466,5 +461,5 @@ export * from './team-invitation-links';
 
 export { RETIRED_WEBSITE_TOOL_IDS, isRetiredWebsiteTool } from './retired-website-tools';
 
-export { RETIRED_CUSTOM_TOOL_IDS, isRetiredCustomTool } from './retired-custom-tools';
+export { RETIRED_CUSTOM_TOOL_IDS, isRetiredCustomTool, retiredCustomToolMessage } from './retired-custom-tools';
 export * from './private-sites';

@@ -33,8 +33,8 @@ import { DesktopService } from '../core/desktop-automation-service';
 import { WindowManagementService } from '../core/window';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
-import { LiveStreamEventStore } from './live-stream-event-store';
-import { StreamStateRepository } from './stream-state-repository';
+import { LiveStreamEventStore } from '../../runtime/desktop-streams';
+import { StreamStateRepository } from '../../runtime/desktop-streams';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 import { buildDefaultToolReason } from '../tool/tool-reason';
@@ -2284,9 +2284,6 @@ export class LiveStreamControllerService implements LiveStreamController {
     const normalizedAppId = hints.appId?.toLowerCase() ?? null;
     if (normalizedAppId === WELL_KNOWN_APP_IDS.TERMINAL || hints.streamType === 'terminal') {
       return 'p1_terminal_view_application';
-    }
-    if (normalizedAppId === 'com.apple.photos' || normalizedAppId === 'microsoft.windows.photos') {
-      return 'p1_photos';
     }
     // Any bundle ID (including browsers like com.google.Chrome) is controlled through desktop.
     if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {

@@ -5763,3 +5763,27 @@ h6 {
     padding-block: 12px;
   }
 }
+
+/* Marketing hero actions follow the three distinct setup paths. */
+.home-page .aglit-intro-actions { display: block; }
+.home-hero-actions { width: 100%; }
+.home-hero-action-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 16px 0; }
+.home-hero-action-row + .home-hero-action-row { border-top: 1px solid #e5e5e5; }
+.home-hero-action-row > span { font-size: clamp(15px, 1.5vw, 20px); line-height: 1.4; letter-spacing: -.035em; }
+.home-hero-download { display: flex; flex-direction: column; align-items: center; gap: 6px; flex-shrink: 0; }
+.home-page .home-hero-action-button { display: inline-flex; align-items: center; justify-content: center; min-width: 196px; min-height: 48px; padding: 10px 22px; border: 1px solid #111; background: white; color: #090909; font: inherit; font-size: 16px; font-weight: 750; text-decoration: none; cursor: pointer; }
+.home-page .home-hero-download-button { background: #090909; color: white; }
+.home-page .home-hero-action-button:hover { background: #eeeeec; }
+.home-page .home-hero-download-button:hover { background: #242424; }
+.home-hero-store-links { display: flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; }
+.home-page .home-hero-store-links a, .home-hero-store-links > span { color: #737373; }
+.home-hero-command { display: flex; align-items: center; gap: 12px; min-width: 0; border: 1px solid #e0e1e4; border-radius: 5px; padding: 12px; background: #f5f5f6; }
+.home-hero-command code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: nowrap; user-select: text; }
+.home-hero-command button { display: flex; flex-shrink: 0; padding: 4px; border: 0; background: transparent; color: #111; cursor: pointer; }
+.home-hero-actions button:focus-visible { outline: 2px solid #111; outline-offset: 4px; }
+@media (max-width: 600px) {
+  .home-hero-action-row { flex-wrap: wrap; gap: 12px; padding: 18px 0; }
+  .home-hero-action-row > span { flex-basis: 100%; font-size: 18px; }
+  .home-hero-download { align-items: flex-start; }
+  .home-hero-command { max-width: 100%; }
+}

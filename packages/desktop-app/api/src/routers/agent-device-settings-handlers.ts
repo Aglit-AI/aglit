@@ -9,7 +9,7 @@ import { SystemSettingsService } from '../services/system-settings-service';
 import { FileStorageManager as StorageManager } from '../services/core/file-storage-manager';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
-import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 
 type DeviceSettingsScope = NonNullable<RemoteAccessRequest['authorizedDeviceSettingsScope']>;
 const nativeScopes = new WeakMap<object, DeviceSettingsScope>();

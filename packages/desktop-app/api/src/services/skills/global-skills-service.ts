@@ -12,7 +12,6 @@ import { SEED_SKILL_PRESETS } from './seed-skill-presets';
 import {
   getCodeManagedRootSkills,
   isCodeManagedRootSkillId,
-  withRootWorkspaceSkills,
 } from '@aglit-ai/root-workspace';
 
 export type GlobalSkillKind = 'website' | 'app' | 'general';
@@ -745,18 +744,12 @@ const serializeWrite = async <T>(writer: () => Promise<T>): Promise<T> => {
   return resultPromise;
 };
 
-/** Root procedures are code-owned knowledge, independent of workspace assignments. */
-function inheritCodeManagedRootSkills(
-  skills: GlobalSkillRecord[],
-  agentId?: string
-): GlobalSkillRecord[] {
-  const custom = withRootWorkspaceSkills(skills).filter(
-    (skill): skill is GlobalSkillRecord => !isCodeManagedRootSkillId(skill.id)
-  );
-  const roots = getCodeManagedRootSkills(agentId).map(skill =>
-    enrichSkillDisplay({ ...skill, actions: skill.actions ?? [] })
-  );
-  return [...custom, ...roots].sort((a, b) => a.name.localeCompare(b.name));
+/** Built-in procedures are initial defaults; saved edits take precedence. */
+function inheritCodeManagedRootSkills(skills: GlobalSkillRecord[], agentId?: string): GlobalSkillRecord[] {
+  const merged = new Map(getCodeManagedRootSkills(agentId).map(skill => [skill.id,
+    enrichSkillDisplay({ ...skill, actions: skill.actions ?? [], readOnly: false })]));
+  for (const skill of skills) merged.set(skill.id, { ...skill, readOnly: false });
+  return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function listGlobalSkills(): Promise<GlobalSkillRecord[]> {
@@ -769,7 +762,7 @@ export async function listGlobalSkills(): Promise<GlobalSkillRecord[]> {
   const snapshot = await getManagedResourcesSnapshot(getStorageManager());
   snapshot.skills.forEach(entry => {
     const managedSkill = enrichSkillDisplay(entry.skill as unknown as GlobalSkillRecord);
-    mergedById.set(managedSkill.id, managedSkill);
+    if (!mergedById.has(managedSkill.id)) mergedById.set(managedSkill.id, managedSkill);
   });
 
   return inheritCodeManagedRootSkills(Array.from(mergedById.values()));
@@ -780,18 +773,19 @@ export async function getGlobalSkill(skillId: string): Promise<GlobalSkillRecord
   if (!normalizedId) {
     return null;
   }
+  const store = await readStore();
+  const saved = store.skills.find(entry => entry.id === normalizedId);
+  if (saved) return enrichSkillDisplay({ ...saved, readOnly: false });
   const root = getCodeManagedRootSkills().find(skill => skill.id === normalizedId);
   if (root) {
-    return enrichSkillDisplay({ ...root, actions: root.actions ?? [] });
+    return enrichSkillDisplay({ ...root, actions: root.actions ?? [], readOnly: false });
   }
   const snapshot = await getManagedResourcesSnapshot(getStorageManager());
   const managed = snapshot.skills.find(entry => entry.id === normalizedId);
   if (managed) {
-    return enrichSkillDisplay(managed.skill as unknown as GlobalSkillRecord);
+    return enrichSkillDisplay({ ...managed.skill as unknown as GlobalSkillRecord, readOnly: false });
   }
-  const store = await readStore();
-  const skill = store.skills.find(entry => entry.id === normalizedId) ?? null;
-  return skill ? enrichSkillDisplay(skill) : null;
+  return null;
 }
 
 export async function createGlobalSkill(input: CreateGlobalSkillInput): Promise<GlobalSkillRecord> {
@@ -844,23 +838,13 @@ export async function updateGlobalSkill(
   if (!normalizedId) {
     return null;
   }
-  if (isCodeManagedRootSkillId(normalizedId)) {
-    throw new Error(`Skill "${normalizedId}" is code-managed and cannot be edited locally.`);
-  }
-  if (await isManagedSkillId(getStorageManager(), normalizedId)) {
-    throw new Error(
-      `Skill "${normalizedId}" is managed by an Aglit pointer reference and is read-only.`
-    );
-  }
+  const inherited = await getGlobalSkill(normalizedId);
 
   return serializeWrite(async () => {
     const store = await readStore();
     const index = store.skills.findIndex(skill => skill.id === normalizedId);
-    if (index === -1) {
-      return null;
-    }
-
-    const existing = store.skills[index];
+    const existing = index >= 0 ? store.skills[index] : inherited;
+    if (!existing) return null;
     const nextName =
       updates.name !== undefined
         ? clamp(normalizeString(updates.name), MAX_SKILL_NAME_LENGTH)
@@ -893,6 +877,7 @@ export async function updateGlobalSkill(
 
     const updated: GlobalSkillRecord = {
       ...existing,
+      readOnly: false,
       name: nextName,
       description: nextDescription,
       kind: nextKind,
@@ -905,7 +890,8 @@ export async function updateGlobalSkill(
       updatedAt: new Date().toISOString(),
     };
 
-    store.skills[index] = updated;
+    if (index >= 0) store.skills[index] = updated;
+    else store.skills.push(updated);
     store.skills.sort((a, b) => a.name.localeCompare(b.name));
     await writeStore(store);
     return enrichSkillDisplay(updated);
@@ -948,7 +934,7 @@ export async function listGlobalSkillsForAgent(agentId: string): Promise<GlobalS
   }
   const skills = await listGlobalSkills();
   return inheritCodeManagedRootSkills(
-    skills.filter(skill => skill.agentIds.includes(normalizedAgentId)),
+    skills.filter(skill => isCodeManagedRootSkillId(skill.id) || skill.agentIds.includes(normalizedAgentId)),
     normalizedAgentId
   );
 }
@@ -994,7 +980,7 @@ export async function addGlobalSkillsToAgent(
     }
 
     return inheritCodeManagedRootSkills(
-      store.skills.filter(skill => skill.agentIds.includes(normalizedAgentId)).map(enrichSkillDisplay),
+      store.skills.filter(skill => isCodeManagedRootSkillId(skill.id) || skill.agentIds.includes(normalizedAgentId)).map(enrichSkillDisplay),
       normalizedAgentId
     );
   });
@@ -1036,7 +1022,7 @@ export async function replaceGlobalSkillsForAgent(
 
     await writeStore(store);
     return inheritCodeManagedRootSkills(
-      store.skills.filter(skill => skill.agentIds.includes(normalizedAgentId)).map(enrichSkillDisplay),
+      store.skills.filter(skill => isCodeManagedRootSkillId(skill.id) || skill.agentIds.includes(normalizedAgentId)).map(enrichSkillDisplay),
       normalizedAgentId
     );
   });

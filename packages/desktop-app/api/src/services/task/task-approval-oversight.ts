@@ -1,6 +1,6 @@
 import type { Task } from '@aglit-ai/types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
-import type { PendingApprovalEntry, ApprovalDecisionActor } from '../agent/paused-tool-service';
+import type { PendingApprovalEntry, ApprovalDecisionActor } from '../../runtime/desktop-approvals';
 
 export const TASK_APPROVAL_ACTIONS = new Set([
   'list_pending_approvals',

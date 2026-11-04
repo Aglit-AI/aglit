@@ -22,7 +22,8 @@ export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLog
  try{await fs.promises.writeFile(helper,bytes,{flag:'wx'});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
  const stat=await fs.promises.lstat(helper);
  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||!(await fs.promises.readFile(helper)).equals(bytes))throw Error('Original native Codex dependency worker required');
- const packaged=app.isPackaged?await openCustomerWindowsCodexResource(options.signal):undefined;
+ const sourceResource=!app.isPackaged&&process.env.NODE_ENV==='development'&&(openCustomerWindowsCodexResource as typeof openCustomerWindowsCodexResource&{readonly sourceDevelopment?:true}).sourceDevelopment===true;
+ const packaged=app.isPackaged||sourceResource?await openCustomerWindowsCodexResource(options.signal):undefined;
  let command:string;
  try{
  await packaged?.assertCurrent();
@@ -54,7 +55,7 @@ export async function loginCustomerWindowsCodex(options:{profile:string;assertOw
  await ensureCustomerWindowsPrivateDirectory(home);await ensureCustomerWindowsPrivateDirectory(codex);
  const controller=new AbortController();const abort=()=>controller.abort();options.signal.addEventListener('abort',abort,{once:true});
  if(options.signal.aborted)abort();
- const timeout=setTimeout(abort,240000);
+ const timeout=setTimeout(abort,10*60*1000);
  const env:NodeJS.ProcessEnv={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,COMSPEC:path.win32.join(process.env.SystemRoot!,'System32','cmd.exe'),
   USERPROFILE:home,HOME:home,CODEX_HOME:codex,APPDATA:home,LOCALAPPDATA:home,TEMP:directory,TMP:directory,
   PATH:path.win32.join(process.env.SystemRoot!,'System32')};

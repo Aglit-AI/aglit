@@ -1,4 +1,5 @@
 import { authenticateNativePipelineChannel } from './native-pipeline-channel-auth';
+import { authenticateTeamEnrollmentBroadcast } from './team-enrollment-broadcast-auth';
 import type { NextFunction, Request, Response } from 'express';
 import { authenticateEmployeeTaskDelegation } from './employee-task-delegation-auth';
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
@@ -19,6 +20,7 @@ export async function authenticateManagedDeviceChannel(
   res: Response
 ): Promise<boolean> {
   if (getAuthenticatedRemoteChannel(req)?.kind === 'managed-device') return true;
+  if (await authenticateTeamEnrollmentBroadcast(req, res)) return true;
   if (!(await authenticateNativePipelineChannel(req, res)) && !(await authenticateEmployeeTaskDelegation(req, res))) return false;
   if (!closed(res) && !getAuthenticatedRemoteChannel(req))
     res.status(401).json({ error: 'Authenticated encrypted endpoint channel required' });

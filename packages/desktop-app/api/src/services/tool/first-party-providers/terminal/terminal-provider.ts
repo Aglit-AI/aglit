@@ -55,13 +55,6 @@ export class TerminalProvider {
   }
 
   /**
-   * Check if a terminal ID refers to an OSA (external) terminal session
-   */
-  private isOsaTerminal(windowId: string | undefined): boolean {
-    return this.terminalService.isOsaTerminal(windowId);
-  }
-
-  /**
    * Register terminal tools dynamically from tool classes
    */
   private registerTools(toolClasses: any[]) {
@@ -163,16 +156,7 @@ export class TerminalProvider {
       // Validate arguments using tool's validation method
       tool.validateArgs?.(toolArgs);
 
-      // Detect if this is an OSA terminal operation
       const windowId = toolArgs.windowId || context?.windowId;
-      const isOsaSession = this.isOsaTerminal(windowId);
-
-      // Add OSA terminal provider to context for tools that need it
-      const osaProvider = this.terminalService.getOsaTerminalProvider();
-      if (osaProvider) {
-        (context as any).osaTerminalProvider = osaProvider;
-        (context as any).isOsaTerminal = isOsaSession;
-      }
 
       // Check if should run in background
       if (executionOptions.run_in_background) {
@@ -268,9 +252,6 @@ export class TerminalProvider {
   /**
    * Get background execution manager for monitoring tools
    */
-  getBackgroundManager(): BackgroundExecutionManager {
-    return this.backgroundManager;
-  }
 
   // ToolProvider interface implementation
   getTools(): ProviderTool[] {

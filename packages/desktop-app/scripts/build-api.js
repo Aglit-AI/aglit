@@ -46,7 +46,7 @@ function shouldPrunePackagedApiFile(entryPath) {
     normalizedPath.includes('/__tests__/') ||
     normalizedPath.includes('/src/testing/') ||
     /\.(d\.ts|d\.ts\.map|js\.map)$/.test(normalizedPath) ||
-    /\.(test|spec)\.(js|d\.ts|js\.map|d\.ts\.map)$/.test(normalizedPath) ||
+    /\.(test|spec|fixture)\.(?:[cm]?js|d\.ts|[cm]?js\.map|d\.ts\.map)$/.test(normalizedPath) ||
     /\.e2e(\.test)?\.(js|d\.ts|js\.map|d\.ts\.map)$/.test(normalizedPath)
   );
 }
@@ -151,14 +151,10 @@ try {
   }
   fs.mkdirSync(path.dirname(scopeOutput), { recursive: true });
   fs.copyFileSync(scopeSource, scopeOutput);
-  // Keep the exact CommonJS runtime filename used by app and operator refresh.
-  const refreshResource = 'services/tool/action-tools-content-refresh.cjs';
-  const refreshOutput = path.join(transpileOutDir, 'src', refreshResource);
-  fs.mkdirSync(path.dirname(refreshOutput), { recursive: true });
-  fs.copyFileSync(path.join(srcDir, refreshResource), refreshOutput);
 } catch (error) {
   console.error('[build-api] ❌ swc transpilation failed');
-  process.exit(1);
+  // Throw through finally so a failed build cannot leave an untracked compiler config.
+  throw error;
 } finally {
   // Clean up temp config
   if (fs.existsSync(swcConfigPath)) {
@@ -227,7 +223,7 @@ if (buildApiDirectToDistElectron) {
 // copying TypeScript source would leave packaged Node unable to load them.
 try {
   const sharedWorkerEntries = [
-    'team-access-catalog',
+    'managed-device-registry-types',
     'team-invitation-scope-shared',
     'team-welcome-email',
     'third-party-api/device-signature-auth',

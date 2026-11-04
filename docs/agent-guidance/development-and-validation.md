@@ -1,5 +1,7 @@
 # Aglit guidance
 
+Before choosing a local checkout or SSH destination, verify [development environment identity](development-environment.md). Agle’s current local account is `allen`; the previous `/Users/admin` guest setup is historical.
+
 This guide now lives in the [aglit-development-validation skill](../../skills/aglit-development-validation/SKILL.md). Its [maintained reference](../../skills/aglit-development-validation/references/guidance.md) preserves the detailed guidance.
 
 ## Fast Desktop iteration
@@ -7,8 +9,9 @@ This guide now lives in the [aglit-development-validation skill](../../skills/ag
 Keep the existing signed sandbox Host, original VM, signed native helpers,
 development account and profile for ordinary Desktop JavaScript changes. Reuse
 the running development owner; do not start a second API against its profile or
-ports. Host rebuilds, native signing and notarization belong to native changes
-and release validation, not the renderer/API edit loop.
+ports. Host rebuilds and native signing belong to native changes and release
+validation, not the renderer/API edit loop. npm-delivered Desktop releases retain
+company signing without Apple notarization; Host and Store policies are separate.
 
 ### Per-edit loop
 
@@ -137,6 +140,37 @@ actual Codex response and a working computer action and stream. Record source
 revision, native ABI, guest identity, reload duration and readiness failure in
 one development status view. Native packaging and TestFlight acceptance follow
 that product proof instead of serving as the per-edit loop.
+
+Tool discovery does not preload a local embedding model or compute tool-sample
+embeddings. Semantic memory search initializes its model only when requested.
+The retired Aglit Chrome native-host copier and extension-ensure watcher are
+removed; Codex owns the current browser bridge.
+
+The legacy p1_model registry/testing tools, standalone Ollama bridges, agent-store
+preview and voice-input emulation are retired. Keep current model connections,
+managed model endpoints and proxy routing, plus shared agent archive import.
+
+External ChatGPT Desktop configuration and dynamic suggested phrases are retired.
+Default source and Electron startup do not warm Cartesia or import the retired
+streaming-STT bridge; speech initializes when requested. Explicit opt-in voice
+startup warmup remains supported.
+
+Public remote MCP serving and external OAuth client registration are retired.
+The Codex provider still requires its session-scoped local MCP bridge for app tools.
+Myra, Photos tools, Bambu and external frame emission are retired; Myra task
+definitions are removed during catalogue loading while historical runs remain.
+
+Keyword-based skill/tool recommendation injection and the unused prompt tool catalogue
+are retired. Keep saved/global skill storage and the asynchronous native Codex skill
+exporters; Codex discovers their SKILL.md packages directly.
+
+Embedded Electron BrowserView automation and its text-selection IPC are retired;
+use the existing Codex browser integration. Legacy local Screen Vision/OCR and
+experimental speech segmenters are retired. Startup extraction always skips vision
+archives, including when the old vision opt-in environment flag is set.
+Use the existing image-view path for image inputs. Voice/email approval replies
+use deterministic keyword rules; ambiguous replies cannot grant approval and do
+not invoke a hidden classifier chat.
 
 ### Standalone source SDK authorization
 

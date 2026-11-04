@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {review}=require('./mac-store-review.cjs');
-const candidate={appId:'6826745396',bundleId:'ai.aglit.desktop.store',version:'5.0.101',build:'11',sourceCommit:'a'.repeat(40),sha256:'b'.repeat(64),file:'/owned/Aglit.pkg'};
+const {review,verifyPublication}=require('./mac-store-review.cjs');
+const candidate={appId:'6754395814',bundleId:'ai.aglit.mobile',version:'5.0.101',build:'11',sourceCommit:'a'.repeat(40),sha256:'b'.repeat(64),file:'/owned/Aglit.pkg'};
 function fixture({unresolved=false,deny=false,unknownCreate=false}={}){
  const version={type:'appStoreVersions',id:'version-1',attributes:{platform:'MAC_OS',versionString:candidate.version,releaseType:'MANUAL',appStoreState:'PREPARE_FOR_SUBMISSION'},relationships:{build:{data:null}}};
  let submission=unresolved?{type:'reviewSubmissions',id:'review-old',attributes:{state:'UNRESOLVED_ISSUES'}}:null;
@@ -11,6 +11,7 @@ function fixture({unresolved=false,deny=false,unknownCreate=false}={}){
   const url=new URL(route,'https://api.appstoreconnect.apple.com/v1/'),p=url.pathname,body=init?JSON.parse(init.body):null;
   if(init){
    writes.push({p,body});
+   if(p==='/v1/appStoreVersions/version-1'){Object.assign(version.attributes,body.data.attributes);return {data:version};}
    if(p.endsWith('/relationships/build')){version.relationships.build.data=body.data;return {};}
    if(p==='/v1/reviewSubmissions'){submission={type:'reviewSubmissions',id:'review-new',attributes:{state:'READY_FOR_REVIEW'}};if(unknownCreate)throw Error('transport lost');return {data:submission};}
    if(p==='/v1/reviewSubmissionItems'){items.push({relationships:{appStoreVersion:{data:{id:version.id}}}});return {data:{id:'item-1'}};}
@@ -46,4 +47,22 @@ test('review lease denial prevents even the build attachment',async()=>{
 test('an uncertain create is preserved and is never replayed',async()=>{
  const f=fixture({unknownCreate:true});await assert.rejects(review(f),/operation unconfirmed/);
  const count=f.writes.length;await assert.rejects(review(f),/incomplete Host review submission preserved/);assert.equal(f.writes.length,count);
+});
+
+test('CD sets and reads back after-approval mode; pending review is not published',async()=>{
+ const f=fixture();f.automaticPublication=true;f.authorize=async()=>({authorized:true,submitForReview:true,automaticPublication:true});
+ const submitted=await review(f);assert.equal(submitted.releaseType,'AFTER_APPROVAL');
+ assert(f.writes.some(v=>v.body.data.attributes?.releaseType==='AFTER_APPROVAL'));
+ const waiting=await verifyPublication(f);assert.equal(waiting.published,false);assert.equal(waiting.state,'WAITING_FOR_REVIEW');
+ const count=f.writes.length;await review(f);assert.equal(f.writes.length,count);
+ const request=async(route,init)=>{const v=await f.request(route,init);if(route.includes('/appStoreVersions?'))v.data[0].attributes.appStoreState='READY_FOR_DISTRIBUTION';return v;};
+ assert.equal((await verifyPublication({...f,request})).published,true);
+});
+test('CD rejects denied automatic release and preserves existing manual hold',async()=>{
+ const f=fixture();await assert.rejects(review({...f,automaticPublication:true}),/Automatic Host publication authority/);assert.equal(f.writes.length,0);
+ await review(f);await assert.rejects(review({...f,automaticPublication:true}),/publication hold preserved/);
+ await assert.rejects(verifyPublication(f),/publication hold preserved/);
+});
+test('publication verification rejects a substituted build',async()=>{
+ const f=fixture();await assert.rejects(verifyPublication({...f,buildId:'other-build'}),/Exact processed Host/);
 });

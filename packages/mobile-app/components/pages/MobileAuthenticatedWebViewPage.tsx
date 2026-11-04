@@ -12,12 +12,12 @@ import {
   View,
 } from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
+import { useMobileLegalDocuments } from '../MobileLegalDocuments';
 
 import { buildMobileWebViewDocumentBridge } from '../../utils/mobileWebViewDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../../utils/mobileWebSurface';
 import { createMobileWebViewLivenessRecovery } from '../../utils/mobileWebViewLivenessRecovery';
 import {
-  buildMobileWebViewInstanceKey,
   isMobileWebViewDocumentHttpError,
 } from '../../utils/mobileWebViewRuntimeRecovery';
 
@@ -49,7 +49,6 @@ type MobileAuthenticatedWebViewPageProps = {
   reloadKey: number;
   loadingError?: string | null;
   noEmployees?: boolean;
-  onCreateMobileEmployee?: () => void;
   onOpenMobileEmployee?: () => void;
   onRetry: () => void;
   onReturnToSignIn: () => void;
@@ -71,7 +70,6 @@ export function MobileAuthenticatedWebViewPage({
   reloadKey,
   loadingError,
   noEmployees = false,
-  onCreateMobileEmployee,
   onOpenMobileEmployee,
   onRetry,
   onReturnToSignIn,
@@ -83,6 +81,12 @@ export function MobileAuthenticatedWebViewPage({
   onError,
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
+  // A roster/loading transition may hide the shell without discarding its document.
+  // The enclosing account scope owns revocation and remounting on account changes.
+  const retainedSource = useRef(source);
+  if (source && 'uri' in source && isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) retainedSource.current = source;
+  const documentSource = source ?? retainedSource.current;
+  const openLegalDocument = useMobileLegalDocuments();
   const openSubscriptionPlans = useMobileSubscriptionPlans();
   const documentUrlRef = useRef<string | undefined>(
     source && 'uri' in source ? source.uri : undefined
@@ -107,14 +111,14 @@ export function MobileAuthenticatedWebViewPage({
     webViewRef.current?.injectJavaScript(documentBridgeScript);
   }, [documentBridgeScript, webViewRef]);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
+  const [processGeneration, setProcessGeneration] = useState(0);
   // Shell presentation is independent of selected-employee authentication.
   // An offline employee must not hide the shared employee selector.
   const [shellVisible, setShellVisible] = useState(false);
   const [webViewFailed, setWebViewFailed] = useState(false);
-  const retryDocumentOnForeground = useRef(false);
   const documentRetryBlocked = useRef(false);
-  const recoveryInputs = useRef({ onRetry, ready, source, loadingError, noEmployees });
-  recoveryInputs.current = { onRetry, ready, source, loadingError, noEmployees };
+  const recoveryInputs = useRef({ onRetry, ready, source });
+  recoveryInputs.current = { onRetry, ready, source };
   const recoveryRef = useRef<ReturnType<typeof createMobileWebViewLivenessRecovery> | null>(null);
   useEffect(() => {
     const recovery = createMobileWebViewLivenessRecovery({
@@ -123,13 +127,14 @@ export function MobileAuthenticatedWebViewPage({
         webViewRef.current.injectJavaScript(script);
       },
       recover: () => {
-        retryDocumentOnForeground.current = false;
         setWebViewFailed(false);
         setLoadTimedOut(false);
+        // Resume the current route; only Android needs a new native instance
+        // after renderer death. Ordinary retries keep the existing WebView.
         recoveryInputs.current.onRetry();
+        if (Platform.OS === 'android') setProcessGeneration(value => value + 1);
       },
       exhausted: () => {
-        retryDocumentOnForeground.current = true;
         setWebViewFailed(true);
       },
     });
@@ -138,13 +143,7 @@ export function MobileAuthenticatedWebViewPage({
     const subscription = AppState.addEventListener('change', nextState => {
       if (nextState === 'active' && previousState !== 'active') {
         const current = recoveryInputs.current;
-        recovery.foreground(
-          current.ready && Boolean(current.source),
-          retryDocumentOnForeground.current &&
-            Boolean(current.source) &&
-            !current.loadingError &&
-            !current.noEmployees
-        );
+        recovery.foreground(current.ready && Boolean(current.source));
       } else if (nextState !== 'active') {
         recovery.cancelProbe();
       }
@@ -161,7 +160,6 @@ export function MobileAuthenticatedWebViewPage({
     recoveryRef.current?.documentChanged();
     documentBridgeInjectionPendingRef.current = true;
     documentRetryBlocked.current = false;
-    retryDocumentOnForeground.current = false;
     setWebViewFailed(false);
   }, [reloadKey, source]);
   useEffect(() => {
@@ -169,20 +167,18 @@ export function MobileAuthenticatedWebViewPage({
   }, [reloadKey, source]);
   useEffect(() => {
     setLoadTimedOut(false);
-    if (ready || noEmployees) {
+    if (ready || noEmployees || shellVisible) {
       if (ready) {
-        retryDocumentOnForeground.current = false;
         setWebViewFailed(false);
       }
       return;
     }
     const timer = setTimeout(() => {
       if (documentRetryBlocked.current) return;
-      retryDocumentOnForeground.current = true;
       setLoadTimedOut(true);
     }, 60_000);
     return () => clearTimeout(timer);
-  }, [ready, reloadKey, source, noEmployees]);
+  }, [ready, reloadKey, source, noEmployees, shellVisible]);
   const failureMessage =
     (noEmployees ? null : loadingError) ||
     (webViewFailed || loadTimedOut
@@ -213,15 +209,11 @@ export function MobileAuthenticatedWebViewPage({
           { fontSize: 15, lineHeight: 22, textAlign: 'center' },
         ]}
       >
-        {onOpenMobileEmployee ? 'Open your employee, or create another computer.' : onCreateMobileEmployee ? 'Create an employee on your phone, or connect a desktop computer.' : "You don't have any employees registered to your account. Visit aglit.ai to set one up."}
+        {onOpenMobileEmployee ? 'Open your employee, or connect a desktop computer.' : "You don't have any employees registered to your account. Visit aglit.ai to set one up."}
       </Text>
       {onOpenMobileEmployee && <Pressable accessibilityRole="button" onPress={onOpenMobileEmployee}
         style={{ alignItems: 'center', backgroundColor: '#111827', borderRadius: 10, paddingHorizontal: 24, paddingVertical: 14, width: '100%' }}>
         <Text style={{ color: '#fff', fontWeight: '600' }}>Open employee</Text>
-      </Pressable>}
-      {onCreateMobileEmployee && <Pressable accessibilityRole="button" onPress={onCreateMobileEmployee}
-        style={{ alignItems: 'center', backgroundColor: '#111827', borderRadius: 10, paddingHorizontal: 24, paddingVertical: 14, width: '100%' }}>
-        <Text style={{ color: '#fff', fontWeight: '600' }}>New employee</Text>
       </Pressable>}
       <Pressable
         accessibilityRole="link"
@@ -256,9 +248,6 @@ export function MobileAuthenticatedWebViewPage({
       {onOpenMobileEmployee ? <Pressable accessibilityRole="button" onPress={onOpenMobileEmployee} style={{ padding: 16 }}>
         <Text style={{ color: '#0369a1', fontWeight: '600' }}>Open mobile employee</Text>
       </Pressable> : null}
-      {onCreateMobileEmployee ? <Pressable accessibilityRole="button" onPress={onCreateMobileEmployee} style={{ padding: 16 }}>
-        <Text style={{ color: '#0369a1' }}>New mobile employee</Text>
-      </Pressable> : null}
       {openSubscriptionPlans ? <Pressable accessibilityRole="button" onPress={openSubscriptionPlans} style={{ padding: 16 }}>
         <Text style={{ color: '#0369a1' }}>Pro · Anywhere Access</Text>
       </Pressable> : null}
@@ -277,19 +266,28 @@ export function MobileAuthenticatedWebViewPage({
       try {
         const message = JSON.parse(event.nativeEvent.data) as {
           type?: string;
+          url?: unknown;
           token?: unknown;
           hasEmployeeSelector?: unknown;
+          hasAuthChallenge?: unknown;
         };
+        if (message.type === 'mobileOpenExternalUrl' && Object.keys(message).length === 2 && typeof message.url === 'string' && message.url.length <= 8192) {
+          if (!openLegalDocument(message.url)) {
+            const url = message.url.startsWith('mailto:') ? message.url : externalMobileWebUrl(message.url);
+            if (url) void Linking.openURL(url).catch(() => {});
+          }
+          return;
+        }
         if (message.type === 'aglit:open-subscription-plans' && Object.keys(message).length === 1) {
           openSubscriptionPlans?.();
           return;
         }
-        if (message.type === 'webViewDocumentState' && message.hasEmployeeSelector === true) {
+        if (message.type === 'webViewDocumentState' &&
+            (message.hasEmployeeSelector === true || message.hasAuthChallenge === true)) {
           // Only reveal the shell; the shared handler still gates chat/voice readiness.
           setShellVisible(true);
           setWebViewFailed(false);
           setLoadTimedOut(false);
-          retryDocumentOnForeground.current = false;
           recoveryRef.current?.documentAlive();
         }
         if (message.type === 'mobileWebViewLiveness') {
@@ -405,7 +403,7 @@ export function MobileAuthenticatedWebViewPage({
     webViewRef.current?.injectJavaScript(safeAreaScript);
   }, [safeAreaScript, webViewRef]);
 
-  if (!source || !('uri' in source) || !isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) {
+  if (!documentSource || !('uri' in documentSource) || !isTrustedMobileWebUrl(documentSource.uri, TRUSTED_MOBILE_WEB_ORIGIN)) {
     return <View style={styles.mobileWebShellLoading}>{recoveryContent}</View>;
   }
 
@@ -416,10 +414,12 @@ export function MobileAuthenticatedWebViewPage({
       enabled={Platform.OS === 'android' && nativeKeyboardVisible}
     >
       <WebView
-        key={buildMobileWebViewInstanceKey({ reloadKey, inspectable: __DEV__ })}
+        key={processGeneration}
         ref={webViewRef}
-        source={source}
-        pointerEvents="auto"
+        source={documentSource}
+        pointerEvents={noEmployees ? 'none' : 'auto'}
+        accessibilityElementsHidden={noEmployees}
+        importantForAccessibility={noEmployees ? 'no-hide-descendants' : 'auto'}
         style={styles.mobileWebShellWebView}
         containerStyle={styles.mobileWebShellWebView}
         injectedJavaScriptBeforeContentLoaded={`${documentBridgeScript}\n${safeAreaScript}`}
@@ -444,13 +444,14 @@ export function MobileAuthenticatedWebViewPage({
         keyboardDisplayRequiresUserAction={false}
         hideKeyboardAccessoryView
         scalesPageToFit={false}
-        originWhitelist={[TRUSTED_MOBILE_WEB_ORIGIN]}
+        originWhitelist={['*']}
         allowUniversalAccessFromFileURLs={false}
         allowFileAccess={false}
         allowFileAccessFromFileURLs={false}
         mixedContentMode="never"
         setSupportMultipleWindows
         onShouldStartLoadWithRequest={request => {
+          if (request.isTopFrame !== false && request.navigationType === 'click' && openLegalDocument(request.url)) return false;
           const decision = mobileWebNavigationDecision(request, TRUSTED_MOBILE_WEB_ORIGIN);
           if (decision === 'external') {
             const url = externalMobileWebUrl(request.url);
@@ -460,6 +461,7 @@ export function MobileAuthenticatedWebViewPage({
         }}
         onOpenWindow={event => {
           if (!isTrustedMobileWebUrl(documentUrlRef.current, TRUSTED_MOBILE_WEB_ORIGIN)) return;
+          if (openLegalDocument(event.nativeEvent.targetUrl)) return;
           const url = externalMobileWebUrl(event.nativeEvent.targetUrl);
           if (url) void Linking.openURL(url).catch(() => {});
         }}
@@ -509,7 +511,6 @@ export function MobileAuthenticatedWebViewPage({
           // WebKit cancellation follows redirects/navigation and is not document failure.
           if (Platform.OS === 'ios' && event.nativeEvent.code === -999) return;
           recoveryRef.current?.cancelProbe();
-          retryDocumentOnForeground.current = !documentRetryBlocked.current;
           setWebViewFailed(true);
           onError?.(event);
         }}
@@ -519,15 +520,14 @@ export function MobileAuthenticatedWebViewPage({
           }
           const status = event.nativeEvent.statusCode;
           recoveryRef.current?.cancelProbe();
-          retryDocumentOnForeground.current = status >= 500 || [408, 425, 429].includes(status);
-          documentRetryBlocked.current = !retryDocumentOnForeground.current;
+          documentRetryBlocked.current = !(status >= 500 || [408, 425, 429].includes(status));
           setWebViewFailed(true);
           onHttpError?.(event);
         }}
       />
       {/* The loaded document owns loading presentation. Native controls are only
           a fallback when the document fails or never presents its shared shell. */}
-      {failureMessage && (!shellVisible || webViewFailed) ? (
+      {(noEmployees || failureMessage) && (!shellVisible || webViewFailed || noEmployees) ? (
         <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
           {recoveryContent}
         </View>

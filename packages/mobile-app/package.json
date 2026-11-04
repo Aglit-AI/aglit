@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/mobile-app",
-  "version": "1.4.0",
+  "version": "1.4.16331",
   "private": true,
   "main": "./index.js",
   "aglitPipeline": { "retryScripts": ["build:ios", "build:android", "deploy:verify-production"], "retryScriptsByBuild": { "build:android": ["deploy:production"] } },
@@ -50,6 +50,7 @@
   },
   "dependencies": {
     "@aglit-ai/public-api-client": "workspace:*",
+    "@aglit-ai/runtime-api": "workspace:*",
     "@aglit-ai/types": "workspace:*",
     "@babel/runtime": "^7.29.7",
     "@expo/vector-icons": "^15.0.3",

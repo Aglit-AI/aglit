@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { findNodeHandle, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, Text, View } from 'react-native';
+import { findNodeHandle, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import type { OnDeviceComputerState } from '@aglit-ai/types/generated/runtime-api-types';
 import { OnDeviceComputer } from './runtime';
 import { getLocalComputer, type WindowSurface } from './localHost';
@@ -35,8 +35,9 @@ export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMi
   const [state, setState] = useState<OnDeviceComputerState>(computer.state());
   const [setup, setSetup] = useState(!state.configured && !onSetup);
   const [desktop, setDesktop] = useState(computer.desktopState());
-  const [browserGeneration, setBrowserGeneration] = useState(0);
+  const [terminalOpened, setTerminalOpened] = useState(false);
   const tab = desktop.active_app === 'desktop' ? null : desktop.active_app;
+  useEffect(() => { if (tab === 'terminal') setTerminalOpened(true); }, [tab]);
   const windowView = useRef<View>(null);
   const [windowSize, setWindowSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
@@ -65,11 +66,8 @@ export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMi
   const running = useRef(false);
   useEffect(() => {
     mounted.current = true;
-    let previous = computer.desktopState();
     const unsubscribeDesktop = computer.subscribeDesktop(() => {
       const next = computer.desktopState();
-      if (next.windows.find(window => window.app === 'browser')?.state === 'closed' && previous.windows.find(window => window.app === 'browser')?.state !== 'closed') setBrowserGeneration(value => value + 1);
-      previous = next;
       if (mounted.current) setDesktop(next);
     });
     const unsubscribeTerminal = computer.subscribeTerminal(() => { if (mounted.current) setTerminalOutput(computer.terminalHistory()); });
@@ -105,21 +103,22 @@ export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMi
     },
   });
 
-  if (setup) return <ComputerSetup computer={computer} onDone={() => { setState(computer.state()); setSetup(false); onConfigured?.(); }} onClose={() => { if (state.configured) setSetup(false); else onClose(); }} />;
-
-  return <KeyboardAvoidingView enabled={active} style={desktopStyles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+  return <View style={s.flex}>
+    <View collapsable={false} style={[s.flex, setup && { opacity: 0 }]} pointerEvents={setup ? 'none' : 'auto'} accessibilityElementsHidden={setup} importantForAccessibility={setup ? 'no-hide-descendants' : 'auto'}>
+    <KeyboardAvoidingView enabled={active && !setup} style={desktopStyles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <DesktopWallpaper />
     {!tab && <DesktopHome open={openApp} closeFullScreen={active ? onMinimize ?? onClose : undefined} />}
     <View ref={windowView} collapsable={false} onLayout={event => {
       const { width, height } = event.nativeEvent.layout;
       setWindowSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
-    }} style={tab ? [desktopStyles.window, !maximized && desktopStyles.restoredWindow] : s.hidden} pointerEvents={tab ? 'auto' : 'none'}>
+    }} style={[desktopStyles.window, !maximized && desktopStyles.restoredWindow, !tab && { ...StyleSheet.absoluteFillObject, opacity: 0 }]} pointerEvents={tab ? 'auto' : 'none'} accessibilityElementsHidden={!tab} importantForAccessibility={tab ? 'auto' : 'no-hide-descendants'}>
       <WindowBar title={tab ? tab[0].toUpperCase() + tab.slice(1) : ''}
         closeFullScreen={active ? onMinimize ?? onClose : undefined}
         close={() => { if (tab) controlWindow(tab, 'close'); }} minimize={() => { if (tab) controlWindow(tab, 'minimize'); }} maximize={() => { if (tab) controlWindow(tab, maximized ? 'restore' : 'maximize'); }}
         />
-    <View style={[s.flex, tab !== 'files' && s.hidden]} pointerEvents={tab === 'files' ? 'auto' : 'none'}><ComputerFiles computer={computer} active={!setup && tab === 'files'} /></View>
-    {tab === 'terminal' && <View ref={terminalInputRef} collapsable={false} style={s.terminal} onTouchStart={terminalRegistration.onFocus}>
+    <View style={s.flex}>
+    <View collapsable={false} style={[s.flex, tab !== 'files' && { ...StyleSheet.absoluteFillObject, opacity: 0 }]} pointerEvents={tab === 'files' ? 'auto' : 'none'} accessibilityElementsHidden={tab !== 'files'} importantForAccessibility={tab === 'files' ? 'auto' : 'no-hide-descendants'}><ComputerFiles computer={computer} active={!setup && tab === 'files'} /></View>
+    {(terminalOpened || tab === 'terminal') && <View ref={terminalInputRef} collapsable={false} pointerEvents={tab === 'terminal' ? 'auto' : 'none'} accessibilityElementsHidden={tab !== 'terminal'} importantForAccessibility={tab === 'terminal' ? 'auto' : 'no-hide-descendants'} style={[s.terminal, tab !== 'terminal' && { ...StyleSheet.absoluteFillObject, opacity: 0 }]} onTouchStart={terminalRegistration.onFocus}>
       <TerminalDisplay ref={terminalRenderer} text={terminalOutput + (busy ? '' : `\n${desktop.terminal_cwd} $ ${terminalInput}`)} onData={data => {
         if (data === '\x03') { computer.stop(); updateTerminalInput(''); }
         else if (!running.current) {
@@ -131,8 +130,12 @@ export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMi
     </View>}
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     {/* App windows retain their workspace and browser state when minimized. */}
-    <ComputerBrowser key={browserGeneration} computer={computer} active={tab === 'browser'} onActivate={activateBrowser} />
+    <ComputerBrowser computer={computer} active={tab === 'browser'} onActivate={activateBrowser} />
+    </View>
     </View>
     <DesktopDock active={tab} running={runningApps} select={app => controlWindow(app, tab === app ? 'minimize' : 'open')} />
-  </KeyboardAvoidingView>;
+  </KeyboardAvoidingView>
+    </View>
+    {setup && <View style={StyleSheet.absoluteFill}><ComputerSetup computer={computer} onDone={() => { setState(computer.state()); setSetup(false); onConfigured?.(); }} onClose={() => { if (state.configured) setSetup(false); else onClose(); }} /></View>}
+  </View>;
 }

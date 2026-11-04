@@ -7,7 +7,15 @@ const {createHash,randomUUID}=require('node:crypto');
 const schema=require('./pipeline-build-source.schema.json');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const abi=()=>`${process.platform}-${process.arch}-node${process.versions.modules}`;
-const buildSourceDirectory=cache=>path.join(cache,'builds',abi(),'reusable-v1','source');
+const buildSourceDirectory=(cache,admittedSource)=>{
+ if(admittedSource===undefined)return path.join(cache,'builds',abi(),'reusable-v1','source');
+ // A controller upgrade may use another Node ABI. Existing runs retain the
+ // admitted suffix; a reference never selects another cache root.
+ if(typeof admittedSource!=='string'||!path.isAbsolute(admittedSource)||path.normalize(admittedSource)!==admittedSource)throw Error('Original reusable Pipeline runtime path required');
+ const suffix=admittedSource.split(path.sep).slice(-4);
+ if(!/^builds\/[a-z0-9]+-[a-z0-9_]+-node[1-9][0-9]*\/reusable-v1\/source$/.test(suffix.join('/')))throw Error('Original reusable Pipeline runtime path required');
+ return path.join(cache,...suffix);
+};
 function record(value){
  if(!value||Object.keys(value).sort().join(',')!==schema.required.slice().sort().join(',')||
   value.kind!==schema.properties.kind.const||value.version!==1||!path.isAbsolute(value.directory)||
@@ -16,7 +24,7 @@ function record(value){
   typeof value.owner!=='string'||!value.owner||value.owner.length>256||!Number.isFinite(Date.parse(value.completedAt)))throw Error('Original reusable Pipeline source receipt required');
  return value;
 }
-async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths,owner,run,mkdir,assertReusable}){
+async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths,owner,run,mkdir,assertReusable,assertInitializationClosed}){
  if(!path.isAbsolute(repository)||!path.isAbsolute(directory)||!/^[a-f0-9]{40}$/.test(sourceCommit)||
   typeof owner!=='string'||!owner||owner.length>256||!Array.isArray(sourcePaths)||!sourcePaths.length||sourcePaths.length>4096||
   sourcePaths.some(p=>typeof p!=='string'||!p||p.includes('\\')||/[\r\n\0*?!\[\]]/.test(p)||path.posix.isAbsolute(p)||p.split('/').some(s=>s==='..'||s==='.git'||s==='node_modules'))||
@@ -27,16 +35,72 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
  if(!path.isAbsolute(commonDirectory)||/[\r\n]/.test(commonDirectory))throw Error('Original repository object path required');
  const origin=await git(['remote','get-url','origin']);
  repository=fs.realpathSync(repository);
+ // Validate the frozen repository profile before creating or changing source.
+ // Persona repositories use apps/* manifests alongside packages/* manifests.
+ let manifests=[];
+ if(await git(['ls-tree','--name-only',sourceCommit,'--','scripts/dev/task-worktree-profile.json'])){
+  const profile=JSON.parse(await git(['show',sourceCommit+':scripts/dev/task-worktree-profile.json']));
+  if(profile.version!==1||!Array.isArray(profile.workspaceManifests)||profile.workspaceManifests.length>64||
+   profile.workspaceManifests.some(p=>typeof p!=='string'||!/^(?:[a-zA-Z0-9_-]+\/)*(?:\*\/)?package\.json$/.test(p))||
+   new Set(profile.workspaceManifests).size!==profile.workspaceManifests.length)throw Error('Reviewed Pipeline workspace manifest profile required');
+  manifests=profile.workspaceManifests.map(p=>'/'+p);
+ }
  await mkdir(parent);
- const exists=fs.existsSync(directory);let previous;
- if(exists){
+ const exists=fs.existsSync(directory);let previous;const integrated=[];
+ if(exists&&!fs.existsSync(receiptPath)){
+  // Older controllers could reject the repository profile after these five
+  // joined setup operations. Resume only their empty, unborn repository, using
+  // the original command receipts; no checkout or build outcome is inferred.
+  if(typeof assertInitializationClosed!=='function')throw Error('Existing Pipeline source has unknown custody; preserved');
+  await assertInitializationClosed([
+   {args:['init','--',directory],cwd:repository},
+   ...[['remote','add','origin',origin],['config','remote.origin.promisor','true'],['config','remote.origin.partialclonefilter','blob:none'],['config','core.hooksPath',process.platform==='win32'?'NUL':'/dev/null']].map(args=>({args,cwd:directory})),
+  ]);
+  const s=fs.lstatSync(directory),g=fs.lstatSync(path.join(directory,'.git'));
+  if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(directory)!==directory||!g.isDirectory()||g.isSymbolicLink()||
+   JSON.stringify(fs.readdirSync(directory))!==JSON.stringify(['.git'])||
+   fs.existsSync(path.join(directory,'.git/index'))||fs.existsSync(path.join(directory,'.git/logs'))||
+   !/^refs\/heads\/[A-Za-z0-9._/-]+$/.test(await git(['symbolic-ref','HEAD'],directory))||
+   (await git(['for-each-ref','--format=%(refname)'],directory))||
+   fs.readFileSync(path.join(directory,'.git/objects/info/alternates'),'utf8')!==path.join(commonDirectory,'objects')+'\n'||
+   await git(['remote','get-url','origin'],directory)!==origin||
+   await git(['config','--get','remote.origin.promisor'],directory)!=='true'||
+   await git(['config','--get','remote.origin.partialclonefilter'],directory)!=='blob:none'||
+   await git(['config','--get','core.hooksPath'],directory)!==(process.platform==='win32'?'NUL':'/dev/null'))throw Error('Original empty Pipeline initialization changed; preserved');
+  await assertReusable(null);
+ }else if(exists){
   const s=fs.lstatSync(directory),g=fs.lstatSync(path.join(directory,'.git')),r=fs.lstatSync(receiptPath);
   if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(directory)!==directory||!g.isDirectory()||g.isSymbolicLink()||!r.isFile()||r.isSymbolicLink()||r.nlink!==1||r.size>65536)throw Error('Existing Pipeline source has unknown custody; preserved');
   previous=record(JSON.parse(fs.readFileSync(receiptPath,'utf8')));
   if(previous.directory!==directory||previous.repository!==repository||previous.commonDirectory!==commonDirectory)throw Error('Reusable Pipeline source repository changed');
   const head=await git(['rev-parse','HEAD'],directory);
-  if(head!==previous.sourceCommit||await git(['status','--porcelain','--untracked-files=normal'],directory))throw Error('Reusable Pipeline source has authored edits; preserved');
-  if(head===sourceCommit&&previous.inputsSha256===inputsSha256)return {reused:true,layout:'reusable-v1',sourceCommit,inputsSha256};
+  if(head!==previous.sourceCommit)throw Error('Reusable Pipeline source has authored edits; preserved');
+  if(await git(['status','--porcelain','--untracked-files=no'],directory)){
+   await git(['diff','--cached','--quiet'],directory);
+   const names=(await git(['diff','--name-only','-z','HEAD'],directory)).split('\0').filter(Boolean);
+   if(names.length>4096)throw Error('Reusable Pipeline source edit bound exceeded; preserved');
+   for(const name of names){
+    const file=path.join(directory,name),stat=fs.lstatSync(file,{bigint:true});
+    if(!file.startsWith(directory+path.sep)||fs.realpathSync(file)!==file||!stat.isFile()||stat.nlink!==1n||typeof process.getuid==='function'&&stat.uid!==BigInt(process.getuid()))throw Error('Reusable Pipeline source has authored edits; preserved');
+    const mode=stat.mode&0o111n?'100755':'100644',entries=(await git(['--literal-pathspecs','ls-tree','-z',sourceCommit,'--',name])).split('\0').filter(Boolean);
+    const blob=await git(['hash-object','--',name],directory);
+    if(entries.length!==1||entries[0]!==mode+' blob '+blob+'\t'+name)throw Error('Reusable Pipeline source has authored edits; preserved');
+    integrated.push({name,blob,stamp:[stat.dev,stat.ino,stat.mode,stat.uid,stat.nlink,stat.size,stat.mtimeNs,stat.ctimeNs].map(String).join(':')});
+   }
+  }
+  if(!integrated.length&&head===sourceCommit&&previous.inputsSha256===inputsSha256)return {reused:true,layout:'reusable-v1',sourceCommit,inputsSha256};
+  // Sparse checkout can overwrite an untracked collision rather than reject it.
+  // Preserve unrelated compiler output, but preflight every file/ancestor that
+  // the new tree could replace before changing sparse patterns or HEAD.
+  const untracked=(await git(['ls-files','--others','--exclude-standard','-z'],directory)).split('\0').filter(Boolean);
+  if(untracked.length>4096)throw Error('Reusable Pipeline untracked file bound exceeded; preserved');
+  const names=new Set(untracked),prefixes=[...new Set(untracked.flatMap(name=>name.split('/').map((_,i,a)=>a.slice(0,i+1).join('/'))))];
+  const candidates=new Set(prefixes);
+  for(let at=0;at<prefixes.length;at+=128){
+   const entries=(await git(['--literal-pathspecs','ls-tree','-z',sourceCommit,'--',...prefixes.slice(at,at+128)])).split('\0').filter(Boolean);
+   for(const entry of entries){const tab=entry.indexOf('\t'),name=entry.slice(tab+1);if(tab<0||candidates.has(name)&&(names.has(name)||!entry.startsWith('040000 ')))throw Error('Reusable Pipeline source collides with an untracked file; preserved');}
+  }
+
   await assertReusable(previous);
  }else{
   if(fs.existsSync(receiptPath))throw Error('Reusable source receipt exists without its original directory');
@@ -52,17 +116,20 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
   await git(['config','core.hooksPath',process.platform==='win32'?'NUL':'/dev/null'],directory);
  }
  // Preserve dependencies and compiler outputs. Only Git-owned source changes;
- // collisions with unknown untracked files are refused by normal checkout.
+ // untracked collisions were checked before mutation; other untracked bytes stay.
  await assertReusable(previous||null);
  await git(['rev-parse','--verify',sourceCommit+'^{commit}']);
+ if(integrated.length){
+  // These exact bytes already live in the selected reviewed commit. Preserve
+  // staged/unknown edits; only reconcile matching generated output before Git's
+  // ordinary checkout, retaining its target binding if preparation is interrupted.
+  for(const row of integrated){const stat=fs.lstatSync(path.join(directory,row.name),{bigint:true});if(row.stamp!==[stat.dev,stat.ino,stat.mode,stat.uid,stat.nlink,stat.size,stat.mtimeNs,stat.ctimeNs].map(String).join(':')||await git(['hash-object','--',row.name],directory)!==row.blob)throw Error('Reusable Pipeline source changed during reconciliation; preserved');}
+  fs.writeFileSync(path.join(parent,'integrated-source-'+randomUUID()+'.json'),JSON.stringify({source:previous.sourceCommit,target:sourceCommit,files:integrated.map(({name,blob})=>({name,blob}))})+'\n',{flag:'wx',mode:0o600});
+  await git(['--literal-pathspecs','restore','--source=HEAD','--worktree','--',...integrated.map(row=>row.name)],directory);
+ }
+
  // Keep the frozen Aglit workspace manifest envelope used by dependency
  // installation without allocating copies of other package source trees.
- let manifests=[];
- if(await git(['ls-tree','--name-only',sourceCommit,'--','scripts/dev/task-worktree-profile.json'])){
-  const profile=JSON.parse(await git(['show',sourceCommit+':scripts/dev/task-worktree-profile.json']));
-  if(profile.version!==1||JSON.stringify(profile.workspaceManifests)!==JSON.stringify(['packages/*/package.json','packages/sdk/typescript/package.json']))throw Error('Reviewed Pipeline workspace manifest profile required');
-  manifests=profile.workspaceManifests.map(p=>'/'+p);
- }
  const patterns=['/*','!/*/',...manifests,...selected.map(p=>p==='.'?'/**':'/'+p),
   '!**/node_modules/','!**/dist/','!**/dist-*/','!**/.cache/','!**/.build/',
   '!/proof/','!/.agents/proofs/','!/release-proof/','!**/coverage/','!**/.env','!**/.env.*','!**/.swift-cache/','!**/.nx/','!/test-coverage-reports/','!/agents/tmp/','!/agents/artifacts/','!/QA_OK_*/','!/packages/public-api/remote-access-dev-dist/'];

@@ -16,19 +16,14 @@ export interface UpdateUserSettingsRequest {
   preferredUIMode?: 'text' | 'voice';
   enableAnywhereAccess?: boolean;
   remoteAccessDeviceId?: string;
-  remoteAccessDeviceName?: string;
   developerModeEnabled?: boolean;
   isDemoComputer?: boolean;
   demoModeEnabled?: boolean;
   toolApprovalMode?: ToolApprovalMode;
-  /** @deprecated Proactive Autopilot is retired; legacy responses always return false. */
-  proactiveAgentModeEnabled?: boolean;
-  proactiveUILearningEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
   wakeWordSummonMode?: WakeWordSummonMode;
   interactiveLearningEnabled?: boolean;
   interactiveLearningDiarizationEnabled?: boolean;
-  agentLearningEnabled?: boolean;
   showHiddenChats?: boolean;
   showEnterpriseExtensionSetup?: boolean;
   biometricToolApprovalEnabled?: boolean;

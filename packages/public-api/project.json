@@ -7,7 +7,6 @@
     "@aglit-ai/public-api-client",
     "@aglit-ai/pipeline-app",
     "@aglit-ai/shared-ui",
-    "@aglit-ai/team-app",
     "@aglit-ai/sdk"
   ],
   "targets": {
@@ -18,6 +17,9 @@
         "^production",
         "sharedGlobals",
         "{projectRoot}/package.json",
+        "{workspaceRoot}/packages/runtime-ui/src/management/**/*",
+        "{workspaceRoot}/packages/runtime-ui/tsconfig.management.json",
+        "{workspaceRoot}/packages/runtime-ui/scripts/build-management.cjs",
         "{workspaceRoot}/scripts/sync/**/*",
         "{workspaceRoot}/scripts/workspaces/**/*",
         "{workspaceRoot}/scripts/build/**/*",
@@ -25,13 +27,11 @@
       ],
       "outputs": [
         "{workspaceRoot}/packages/types/dist",
-        "{workspaceRoot}/packages/pipeline-app/workspaces/enterprise/dist",
-        "{workspaceRoot}/packages/pipeline-app/workspaces/aglit/dist",
         "{workspaceRoot}/packages/crypto/dist",
         "{workspaceRoot}/packages/public-api-client/dist",
         "{workspaceRoot}/packages/shared-ui/dist/management",
+        "{workspaceRoot}/packages/runtime-ui/dist/management",
         "{workspaceRoot}/packages/pipeline-app/dist",
-        "{workspaceRoot}/packages/team-app/dist",
         "{workspaceRoot}/packages/sdk/dist"
       ],
       "options": {

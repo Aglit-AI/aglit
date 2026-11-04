@@ -185,12 +185,6 @@ semantics rather than adding another backend cache.
 
 ### Controlled measurement
 
-Run `node scripts/benchmarks/measure-cloudflare-efficiency.cjs <before-revision>`
-with the normal public-api development dependencies installed. An isolated dependency
-package can be selected via `AGLIT_BENCH_DEPENDENCY_PACKAGE`; an optional
-`AGLIT_BENCH_REPORT` saves JSON. The harness runs a local HTTP inventory endpoint
-and the Cloudflare local runtime; it never deploys or calls production.
-
 Against `33b35efd540b`, concurrent bootstrap/names/header/history followed by ten
 history refreshes inside 30 seconds made 12 HTTP inventory requests before and 1
 after (91.7% fewer). Twenty static requests made 20 Worker invocations before and 0

@@ -1,0 +1,19 @@
+'use strict';
+function commandGroups(positionals) {
+  const [group, action, argument] = positionals;
+  if (['start','providers','team','invite'].includes(group)) throw Error('Use aglit ui, aglit models, or aglit teams. Run aglit --help.');
+  if (group === 'teams') {
+    if (action === 'list' && positionals.length === 2) return ['teams'];
+    if (action === 'enroll' && positionals.length === 2) return ['team-enroll'];
+    if (action === 'init' && positionals.length === 2) return ['team'];
+    if (action === 'invite' && argument && positionals.length === 3) return ['invite',argument];
+    throw Error('Use aglit teams list, teams init, teams enroll, or teams invite EMAIL.');
+  }
+  if (group === 'pipelines') {
+    if (positionals.length === 2 && ['list','init','devices'].includes(action)) return [action === 'devices' ? 'pipelines' : 'pipelines-'+action];
+    throw Error('Use aglit pipelines list, pipelines init, or pipelines devices.');
+  }
+  if (group === 'models' && action === 'accounts' && positionals.length === 2) return ['models-accounts'];
+  return positionals;
+}
+module.exports = { commandGroups };

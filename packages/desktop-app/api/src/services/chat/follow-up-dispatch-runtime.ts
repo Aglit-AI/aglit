@@ -5,16 +5,15 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { PendingUserMessageService } from './pending-user-message-service';
 import { FollowUpDispatcher } from './follow-up-dispatcher';
 import { readSessionConfig } from './chat-history-service';
-import { writeSessionConfigFile } from './session-config-utils';
-import { clearCompletedSessionTerminalState } from './session-lifecycle-state-service';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { clearCompletedSessionTerminalState } from '../../runtime/desktop-conversation-lifecycle';
 import {
   hasProviderInvocationOwnerForSession,
   wasSessionUserCancelled,
-  extractLatestCodexSessionIdFromLog,
+  readCodexNativeSessionId,
   invokeSession,
   isCurrentManagedGenerationProcess,
 } from './chat-orchestrator-service';
-import { extractLatestGrokSessionId } from '../provider/adapters/grok-adapter';
 
 export function getFollowUpDispatcher(): FollowUpDispatcher {
   const mailbox = container.resolve(PendingUserMessageService);
@@ -67,10 +66,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         recordUserMessage: false,
         isSubInvocation: false,
         taskRunIdentity: taskRunIdentity ?? undefined,
-        codexResumeSessionId: extractLatestCodexSessionIdFromLog(
-          path.join(intent.sessionPath, 'codex-cli.log')
-        ),
-        grokResumeSessionId: extractLatestGrokSessionId(intent.sessionPath),
+        codexResumeSessionId: readCodexNativeSessionId(intent.sessionPath),
         returnAfterStart: true,
       });
     },

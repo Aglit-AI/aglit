@@ -152,7 +152,8 @@ export function prepareRemoteChannelResponse(
       const callback = args.find((arg) => typeof arg === 'function');
       if (callback) queueMicrotask(callback as () => void);
       return ready;
-    } catch {
+    } catch (error) {
+      console.warn('[RemoteChannel] Response encryption failed', error instanceof Error ? error.name : 'UnknownError');
       res.destroy();
       return false;
     }

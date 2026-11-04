@@ -1,4 +1,3 @@
-import { resolveManagedDeviceDisplayName } from '../agent/enterprise-agent-display-name';
 import { shouldInstallManagerTask } from './manager-task-installation';
 import {
   validateEmployeeManagement,
@@ -269,7 +268,6 @@ function selectManifestExport(
 ): Record<string, unknown> | undefined {
   const preferredCandidates = [
     moduleExports.DEFAULT_WORKSPACE_PACKAGE,
-    moduleExports.AGLIT_AGLIT_PACKAGE,
     moduleExports.default,
   ];
   for (const candidate of preferredCandidates) {
@@ -2177,20 +2175,14 @@ function toManagedAgentResource(
     `agent-${fallbackIndex + 1}`
   );
   const clonedAgent = deepClone(rawAgent);
-  const assignedDeviceId = deviceAssignments.find(
-    entry => entry.agentId === originalId
-  )?.primaryLaptopDeviceId;
-  const employeeName = resolveManagedDeviceDisplayName(assignedDeviceId);
-  if (employeeName) clonedAgent.name = employeeName;
-  clonedAgent.extendedSystemPrompt = withManagerRolePrompt(
-    clonedAgent.extendedSystemPrompt,
+  clonedAgent.systemPrompt = withManagerRolePrompt(
+    clonedAgent.systemPrompt,
     originalId,
     deviceAssignments
   );
   if (workspaceMemories.length > 0) {
     const shared = workspaceMemories.map(memory => `- ${memory.content}`).join('\n');
-    const promptField =
-      typeof clonedAgent.systemPrompt === 'string' ? 'systemPrompt' : 'extendedSystemPrompt';
+    const promptField = 'systemPrompt';
     const current = typeof clonedAgent[promptField] === 'string' ? clonedAgent[promptField] : '';
     clonedAgent[promptField] = [current, `Workspace memories (shared, code-owned):\n${shared}`]
       .filter(Boolean)
@@ -2938,7 +2930,7 @@ export async function isManagedWidgetId(
  * its explicit squad; unscoped reads are reserved for identity and workspace presentation.
  * Signature verification remains in consolidated middleware.
  */
-export async function getManagedWorkspaceDeviceAssignments(
+export async function getWorkspaceDeviceAssignments(
   storageManager: FileStorageManager,
   workspaceId: string,
   teamDeviceId?: string
@@ -2978,6 +2970,24 @@ export async function getManagedWorkspaceDeviceAssignments(
         context.manifest.resources.employeeTeams ?? [],
         teamDeviceId
       );
+}
+
+// Compatibility for existing callers; all devices use the same team enrollment.
+export const getManagedWorkspaceDeviceAssignments = getWorkspaceDeviceAssignments;
+
+export async function getWorkspaceEnrollmentTeam(
+  storage: FileStorageManager, workspaceId: string, deviceId: string
+): Promise<{ teamId: string; assignments: EmployeeDeviceAssignment[] } | null> {
+  const aliases = new Set(getWorkspaceReferenceIdAliases(workspaceId));
+  const reference = (await listPackageReferences(storage)).find(candidate => referenceIdMatches(aliases, candidate.id));
+  if (!reference) return null;
+  const context = await loadPackageContextFromReference(storage, reference);
+  if (!context) return null;
+  const teams = (context.manifest.resources.employeeTeams ?? []).filter(team =>
+    team.managerDeviceId === deviceId || team.icDeviceIds.includes(deviceId));
+  if (teams.length !== 1) return null;
+  return { teamId: teams[0].id,
+    assignments: await getWorkspaceDeviceAssignments(storage, workspaceId, deviceId) };
 }
 
 /** Select guidance only from the resolved code resource and its explicit employee assignment. */

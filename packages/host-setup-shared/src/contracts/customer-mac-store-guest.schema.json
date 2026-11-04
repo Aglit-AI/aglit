@@ -127,189 +127,299 @@
   },
   "$defs": {
     "artifact": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "owner",
-        "basename",
-        "baselineSha256"
-      ],
-      "properties": {
-        "kind": {
-          "const": "customer-mac-store-guest-artifact-v1"
-        },
-        "archiveSlot": {
-          "enum": ["repair"]
-        },
-        "owner": {
+      "anyOf": [
+        {
           "type": "object",
           "additionalProperties": false,
           "required": [
             "kind",
-            "uid",
-            "hostBinding",
-            "installationId",
-            "nativeSessionId"
+            "owner",
+            "basename",
+            "baselineSha256"
           ],
           "properties": {
             "kind": {
-              "const": "customer-local-os-v1"
+              "const": "customer-mac-store-guest-artifact-v1"
             },
-            "uid": {
-              "type": "integer",
-              "minimum": 1
+            "archiveSlot": {
+              "enum": [
+                "repair"
+              ]
             },
-            "hostBinding": {
-              "type": "string",
-              "pattern": "^customer-mac:[a-f0-9]{64}$"
-            },
-            "installationId": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
-            },
-            "nativeSessionId": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
-            }
-          }
-        },
-        "basename": {
-          "type": "string",
-          "pattern": "^guest-baseline-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\\.zip$"
-        },
-        "baselineSha256": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
-        },
-        "nativeBaseline": {
-          "anyOf": [
-            {
+            "owner": {
               "type": "object",
               "additionalProperties": false,
               "required": [
                 "kind",
-                "platform",
-                "arch",
-                "sourceCommit",
-                "version",
-                "url",
-                "bytes",
-                "sha256",
-                "publisherTeamId",
-                "bundleId",
-                "baselineFingerprint"
+                "uid",
+                "hostBinding",
+                "installationId",
+                "nativeSessionId"
               ],
               "properties": {
                 "kind": {
-                  "const": "aglit-customer-native-guest-archive-v2"
+                  "const": "customer-local-os-v1"
                 },
-                "platform": {
-                  "const": "darwin"
-                },
-                "arch": {
-                  "const": "arm64"
-                },
-                "sourceCommit": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{40}$"
-                },
-                "version": {
-                  "type": "string",
-                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-                },
-                "url": {
-                  "type": "string",
-                  "maxLength": 2048,
-                  "pattern": "^https://github\\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\.zip$"
-                },
-                "bytes": {
+                "uid": {
                   "type": "integer",
-                  "minimum": 65536,
-                  "maximum": 4294967296
+                  "minimum": 1
                 },
-                "sha256": {
+                "hostBinding": {
                   "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
+                  "pattern": "^customer-mac:[a-f0-9]{64}$"
                 },
-                "publisherTeamId": {
-                  "const": "8DVJD3J343"
-                },
-                "bundleId": {
-                  "const": "ai.aglit.desktop"
-                },
-                "baselineFingerprint": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                }
-              }
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "kind",
-                "platform",
-                "arch",
-                "sourceCommit",
-                "version",
-                "bytes",
-                "sha256",
-                "publisherTeamId",
-                "bundleId",
-                "baselineFingerprint",
-                "developmentProfileId",
-                "archiveResource"
-              ],
-              "properties": {
-                "kind": {
-                  "const": "aglit-local-development-guest-baseline-v1"
-                },
-                "platform": {
-                  "const": "darwin"
-                },
-                "arch": {
-                  "const": "arm64"
-                },
-                "sourceCommit": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{40}$"
-                },
-                "version": {
-                  "type": "string",
-                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-                },
-                "bytes": {
-                  "type": "integer",
-                  "minimum": 65536,
-                  "maximum": 2147483648
-                },
-                "sha256": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                },
-                "publisherTeamId": {
-                  "const": "8DVJD3J343"
-                },
-                "bundleId": {
-                  "const": "ai.aglit.desktop"
-                },
-                "baselineFingerprint": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                },
-                "developmentProfileId": {
+                "installationId": {
                   "type": "string",
                   "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
                 },
-                "archiveResource": {
-                  "const": "customer-development-guest-runtime.zip"
+                "nativeSessionId": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+                }
+              }
+            },
+            "basename": {
+              "type": "string",
+              "pattern": "^guest-baseline-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\\.zip$"
+            },
+            "baselineSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "nativeBaseline": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "platform",
+                    "arch",
+                    "sourceCommit",
+                    "version",
+                    "url",
+                    "bytes",
+                    "sha256",
+                    "publisherTeamId",
+                    "bundleId",
+                    "baselineFingerprint"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "aglit-customer-native-guest-archive-v2"
+                    },
+                    "platform": {
+                      "const": "darwin"
+                    },
+                    "arch": {
+                      "const": "arm64"
+                    },
+                    "sourceCommit": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{40}$"
+                    },
+                    "version": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                    },
+                    "url": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https://github\\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\.zip$"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 65536,
+                      "maximum": 4294967296
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "publisherTeamId": {
+                      "const": "8DVJD3J343"
+                    },
+                    "bundleId": {
+                      "const": "ai.aglit.desktop"
+                    },
+                    "baselineFingerprint": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "platform",
+                    "arch",
+                    "sourceCommit",
+                    "version",
+                    "bytes",
+                    "sha256",
+                    "publisherTeamId",
+                    "bundleId",
+                    "baselineFingerprint",
+                    "developmentProfileId",
+                    "archiveResource"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "aglit-local-development-guest-baseline-v1"
+                    },
+                    "platform": {
+                      "const": "darwin"
+                    },
+                    "arch": {
+                      "const": "arm64"
+                    },
+                    "sourceCommit": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{40}$"
+                    },
+                    "version": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 65536,
+                      "maximum": 2147483648
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "publisherTeamId": {
+                      "const": "8DVJD3J343"
+                    },
+                    "bundleId": {
+                      "const": "ai.aglit.desktop"
+                    },
+                    "baselineFingerprint": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "developmentProfileId": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+                    },
+                    "archiveResource": {
+                      "const": "customer-development-guest-runtime.zip"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "owner",
+            "basename",
+            "descriptorSha256",
+            "cliBootstrap"
+          ],
+          "properties": {
+            "kind": {
+              "const": "customer-mac-store-cli-artifact-v1"
+            },
+            "owner": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "uid",
+                "hostBinding",
+                "installationId",
+                "nativeSessionId"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "customer-local-os-v1"
+                },
+                "uid": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "hostBinding": {
+                  "type": "string",
+                  "pattern": "^customer-mac:[a-f0-9]{64}$"
+                },
+                "installationId": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+                },
+                "nativeSessionId": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+                }
+              }
+            },
+            "basename": {
+              "const": "customer-cli-bootstrap.zip"
+            },
+            "descriptorSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "cliBootstrap": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "protocol",
+                "cliVersion",
+                "archiveBytes",
+                "archiveSha256",
+                "treeSha256",
+                "fileCount",
+                "expandedBytes"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "aglit-customer-cli-bootstrap-v1"
+                },
+                "protocol": {
+                  "const": 1
+                },
+                "cliVersion": {
+                  "type": "string",
+                  "pattern": "^\\d+\\.\\d+\\.\\d+$"
+                },
+                "archiveBytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 67108864
+                },
+                "archiveSha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "treeSha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "fileCount": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 15000
+                },
+                "expandedBytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 134217728
                 }
               }
             }
-          ]
+          }
         }
-      }
+      ]
     },
     "initialAppRepair": {
       "type": "object",

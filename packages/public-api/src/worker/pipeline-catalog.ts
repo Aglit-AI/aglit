@@ -5,7 +5,6 @@ import { name as publicApiPackage } from '../../package.json';
 import { name as webPackage } from '../../../web-app/package.json';
 import { name as desktopPackage } from '../../../desktop-app/package.json';
 import { name as hostPackage } from '../../../host-app/package.json';
-import { name as teamPackage } from '../../../team-app/package.json';
 import { name as pipelinePackage } from '../../../pipeline-app/package.json';
 import { name as modelProxyPackage } from '../../../model-proxy-service/package.json';
 const packageName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
@@ -20,7 +19,7 @@ export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
     {id:'app-store',name:'App Store',stage:'production',provider:'App Store Connect',integration:'shared-release',note:'Review uses staging’s signed build. Automatic releases publish after Apple approval; manual releases wait for publication.'},
     {id:'google-play',name:'Google Play',stage:'production',provider:'Google Play',integration:'resource-runner',note:'One signed bundle → internal and production tracks in one Play edit; both release gates apply.'},
   ]},
-  {id:'public-api',name:packageName(publicApiPackage),packages:[{packageName:publicApiPackage},{packageName:pipelinePackage},{packageName:teamPackage}],resources:[
+  {id:'public-api',name:packageName(publicApiPackage),packages:[{packageName:publicApiPackage},{packageName:pipelinePackage}],resources:[
     {id:'public-worker',name:'aglit-public-api',stage:'production',provider:'Cloudflare Workers',integration:'resource-runner',note:'Committed revision → production Pipeline and public API → verified deployed asset hashes. The default package deployment publishes directly to production.',url:'https://console.aglit.ai'},
   ]},
   {id:'web',name:packageName(webPackage),packages:[{packageName:webPackage}],resources:[
@@ -40,7 +39,6 @@ const packageSummaries:Record<string,string>={
   'mobile-app':'A lightweight mobile client that keeps the Aglit web experience, sign-in and agent controls in sync.',
   'public-api':'The shared public API Worker for authentication, remote access and external API routes.',
   'pipeline-app':'Managed-device configuration, workspace resources and release operations.',
-  'team-app':'Team administration, invitations and permissions for accepted team admins.',
   'web-app':'The Aglit marketing website and authenticated web application.',
   'desktop-app':'The desktop assistant runtime for AI, browser automation and local tools.',
   'host-app':'The native controller that sets up, displays and maintains the local virtual computer.',
@@ -48,7 +46,7 @@ const packageSummaries:Record<string,string>={
 
 /** Hosted IDs identify package verification stages; retired device workflows remain display metadata. */
 export function pipelineWorkflowDefinitions(name: string) {
-  if ([publicApiPackage, pipelinePackage, teamPackage, webPackage, modelProxyPackage].some(value => packageName(value) === name)) {
+  if ([publicApiPackage, pipelinePackage, webPackage, modelProxyPackage].some(value => packageName(value) === name)) {
     return [{id:'verify-production',name:'Production verification'}];
   }
   const definitions = [{id:'feature',name:'Feature acceptance'},{id:'host',name:'Host to VM control'},
@@ -71,12 +69,16 @@ export function canonicalPipelinePagePath(path:string):string|null {
   return pipelinePageRoutes.find(page=>page.path===normalized||page.aliases.includes(normalized))?.path??null;
 }
 
-/** Public Pipeline pages have one origin; APIs retain their existing auth boundary. */
-export function pipelinePageRedirect(url:URL,method:string):string|null {
-  if(!['GET','HEAD'].includes(method)||!(url.hostname==='aglit.ai'||url.hostname.endsWith('.aglit.ai')))return null;
-  const path=url.pathname.replace(/\/$/,'')||'/';
-  const legacy=path==='/pipeline'||path==='/pipeline/login'?'/':path.startsWith('/pipeline/')?canonicalPipelinePagePath(path.slice('/pipeline'.length)):null;
-  const canonical=legacy??(url.hostname==='pipelines.aglit.ai'?canonicalPipelinePagePath(url.pathname):null);
-  if(canonical===null||url.origin==='https://pipelines.aglit.ai'&&url.pathname===canonical)return null;
-  const target=new URL(canonical,'https://pipelines.aglit.ai');target.search=url.search;return target.href;
+/** Retired document links converge on Console; machine API and signing origins are unchanged. */
+export function pipelinePageRedirect(url: URL, method: string): string | null {
+  if (!['GET', 'HEAD'].includes(method)) return null;
+  const path = url.pathname.replace(/\/$/, '') || '/';
+  const legacy = path === '/pipeline' || path === '/pipeline/login' ? '/'
+    : path.startsWith('/pipeline/') && path !== '/pipeline/remote-client.js'
+      ? canonicalPipelinePagePath(path.slice('/pipeline'.length)) : null;
+  const canonical = legacy ?? (url.hostname === 'pipelines.aglit.ai' ? canonicalPipelinePagePath(path) : null);
+  if (canonical === null) return null;
+  const target = new URL('/?settings=pipelines', url.hostname.endsWith('.aglit.app') ? 'https://console.aglit.app' : 'https://console.aglit.ai');
+  if (canonical !== '/') target.hash = canonical.startsWith('/p/') ? canonical : canonical.slice(1);
+  return target.href;
 }

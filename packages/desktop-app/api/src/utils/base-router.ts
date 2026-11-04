@@ -1,3 +1,7 @@
+import { NativeHistoryAccessError } from '../services/provider/codex-session-history';
+import { bindNativeHistoryIpcRequest, normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
+import type { FileStorageManager } from '../services/core/file-storage-manager';
+import { EventEmitter } from 'node:events';
 import { Request, Response, Router } from 'express';
 import { validateHeaderName, validateHeaderValue } from 'node:http';
 import { canUseCustomerVmHostRoute, isCustomerVmOnlyHost } from '../middleware/customer-vm-host-boundary';
@@ -14,6 +18,8 @@ import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE, RUNTIME_API_ROUTE_DEFS, match
 import { container } from 'tsyringe';
 
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
+import { bindLocalSettingsApproval } from '../services/sdk/local-settings-approval';
+import { anywhereAccessChange } from '../../../../host-setup-shared/src/native/anywhere-access-approval';
 import { csrfMiddleware } from '../middleware/csrf-middleware';
 import { RouteDefinition, RouteRegistry } from './route-registry';
 import { NativeExecutionAdmissionError, SystemSettingsService } from '../services/system-settings-service';
@@ -36,6 +42,16 @@ export interface BaseRouterConfig {
 }
 
 const desktopSettingsRequests = new WeakSet<object>();
+const osApprovedSettingsRequests = new WeakSet<object>();
+const nativeHistoryOperations = new Set([
+  'getChat', 'stopChat', 'providerStreamPublic', 'sessionEventsStream',
+  'queuePendingMessage', 'getPendingMessage', 'getSessionQueue', 'executeAgentTool',
+  'approveToolPublic', 'rejectToolPublic',
+  'answerCodexVoiceOffer', 'stopCodexVoiceCall', 'updateAgentMode', 'updateVoiceMode',
+  'getSessionLiveStreams', 'startDesktopLiveStream', 'stopDesktopLiveStream',
+  'getSessionAsset', 'getAgentSessionAsset', 'readSessionAsset',
+]);
+
 
 export class BaseRouter {
   private router: Router;
@@ -113,6 +129,11 @@ export class BaseRouter {
             if (executionScope === 'employee' && !BaseRouter.isNativeHostControl(method, req.originalUrl || req.path)) await readHttpRouteAdmission(req, res, () =>
               container.resolve<SystemSettingsService>('SystemSettingsService').admitLocalExecution());
             if (req.aborted || res.destroyed || res.writableEnded) return;
+            if (nativeHistoryOperations.has(matchRoute(method, req.originalUrl || req.path)?.operationId ?? '')) {
+              await normalizeNativeHistorySelectors(req, container.resolve<FileStorageManager>('StorageManager'),
+                (req as Request & { agentId?: string }).agentId, matchRoute(method, req.originalUrl || req.path)?.operationId);
+              projectNativeHistoryResponse(req, res);
+            }
             if (!res.headersSent) {
               this.applyCorsHeaders(req, res);
               const remoteEncryptionKey = (req as Request & { encryptionKey?: unknown })
@@ -164,8 +185,8 @@ export class BaseRouter {
           } catch (error) {
             console.error(`Stream ${method} ${path} error:`, error);
             if (!res.headersSent) {
-              res.status(error instanceof NativeExecutionAdmissionError ? 410 : 500).json({
-                error: error instanceof NativeExecutionAdmissionError ? error.code : 'Failed to stream data',
+              res.status(error instanceof NativeHistoryAccessError ? 403 : error instanceof NativeExecutionAdmissionError ? 410 : 500).json({
+                error: error instanceof NativeHistoryAccessError ? 'native_history_scope_denied' : error instanceof NativeExecutionAdmissionError ? error.code : 'Failed to stream data',
               });
             } else {
               res.end();
@@ -181,12 +202,17 @@ export class BaseRouter {
             if (executionScope === 'employee' && !BaseRouter.isNativeHostControl(method, req.originalUrl || req.path)) await readHttpRouteAdmission(req, res, () =>
               container.resolve<SystemSettingsService>('SystemSettingsService').admitLocalExecution());
             if (req.aborted || res.destroyed || res.writableEnded) return;
+            if (nativeHistoryOperations.has(matchRoute(method, req.originalUrl || req.path)?.operationId ?? '')) {
+              await normalizeNativeHistorySelectors(req, container.resolve<FileStorageManager>('StorageManager'),
+                (req as Request & { agentId?: string }).agentId, matchRoute(method, req.originalUrl || req.path)?.operationId);
+              projectNativeHistoryResponse(req, res);
+            }
             await handler(req, res);
           } catch (error) {
             console.error(`${method} ${path} error:`, error);
             if (!res.headersSent) {
-              res.status(error instanceof NativeExecutionAdmissionError ? 410 : 500).json({
-                error: error instanceof NativeExecutionAdmissionError ? error.code : 'Internal server error',
+              res.status(error instanceof NativeHistoryAccessError ? 403 : error instanceof NativeExecutionAdmissionError ? 410 : 500).json({
+                error: error instanceof NativeHistoryAccessError ? 'native_history_scope_denied' : error instanceof NativeExecutionAdmissionError ? error.code : 'Internal server error',
               });
             }
           }
@@ -328,7 +354,17 @@ export class BaseRouter {
             const matched = matchRoute(request.method, BaseRouter.normalizeIpcRequestPath(request.path).split('?')[0]);
             if (matched && RUNTIME_API_ROUTE_DEFS[matched.operationId].desktopSettingsOnly) {
               if (!ownsSettingsFrame?.(event.sender, event.senderFrame))
-                throw new Error('Change Anywhere Access in desktop agent settings.');
+                throw new Error('Change Anywhere Access in local user settings.');
+              if (matched.operationId === 'updateAnywhereAccess') {
+                const snapshot = anywhereAccessChange(request.body);
+                const window = require('electron').BrowserWindow.fromWebContents(event.sender);
+                if (!window) throw Error('Original desktop window required');
+                const { authenticateAnywhereAccessChange } = await import('../../../../host-setup-shared/src/native/anywhere-access-authentication');
+                await authenticateAnywhereAccessChange(window, request.body);
+                if (!ownsSettingsFrame?.(event.sender, event.senderFrame) || anywhereAccessChange(request.body) !== snapshot)
+                  throw Error('Desktop settings changed during OS authentication');
+                osApprovedSettingsRequests.add(request);
+              }
               desktopSettingsRequests.add(request);
             }
             if (request.path.includes('tools/execute')) {
@@ -383,7 +419,7 @@ export class BaseRouter {
       params?: Record<string, string>;
       headers?: Record<string, string>;
     },
-    options?: { isIpc?: boolean; allowError?: boolean }
+    options?: { isIpc?: boolean; allowError?: boolean; signal?: AbortSignal }
   ): Promise<any> {
     if (!canUseCustomerVmHostRoute(request.method, request.path))
       throw Object.assign(new Error('Run employee chats and computer tools inside your VM.'), { status: 403, code: 'customer_host_vm_only' });
@@ -427,7 +463,7 @@ export class BaseRouter {
     const matched = matchRoute(request.method, resolvedPath);
     if (matched && RUNTIME_API_ROUTE_DEFS[matched.operationId].desktopSettingsOnly &&
         (!options?.isIpc || !desktopSettingsRequests.delete(request)))
-      throw new Error('Change Anywhere Access in desktop agent settings.');
+      throw new Error('Change Anywhere Access in local user settings with OS authentication.');
 
     const { route, params } = routeMatch;
     const enrichedRequest = options?.isIpc ? { ...request, isIpc: true } : request;
@@ -442,6 +478,11 @@ export class BaseRouter {
       queryParams
     );
     const mockRes = BaseRouter.createStaticMockResponse(undefined, route.streaming || false);
+    if (options?.isIpc) bindNativeHistoryIpcRequest(mockReq);
+    if (matched?.operationId === 'updateAnywhereAccess') {
+      if (!osApprovedSettingsRequests.delete(request)) throw Error('Fresh local OS authentication required');
+      bindLocalSettingsApproval(mockReq, request.body);
+    }
 
     const operation = options?.isIpc ? matchRoute(request.method, resolvedPath)?.operationId : undefined;
     if (operation === 'getAgentDevices' || operation === 'attachAgentDevice') {
@@ -449,8 +490,32 @@ export class BaseRouter {
       await admitNativeAgentDeviceSettings(mockReq);
     }
 
-    // Execute handler
-    await route.handler(mockReq, mockRes as any);
+    // In-process native calls have the same cancellation lifetime as HTTP requests.
+    // The signal is a host option, never caller-supplied tool metadata.
+    const requestEvents = new EventEmitter();
+    const aborted = () => {
+      (mockReq as any).aborted = true;
+      (mockRes as any).destroyed = true;
+      requestEvents.emit('aborted');
+    };
+    if (options?.signal) {
+      mockReq.once = requestEvents.once.bind(requestEvents) as any;
+      mockReq.removeListener = requestEvents.removeListener.bind(requestEvents) as any;
+      options.signal.addEventListener('abort', aborted, { once: true });
+    }
+    try {
+      if (options?.signal?.aborted) throw new Error('Tool request cancelled');
+      if (nativeHistoryOperations.has(matched?.operationId ?? '')) {
+        await normalizeNativeHistorySelectors(mockReq, container.resolve<FileStorageManager>('StorageManager'),
+          (mockReq as Request & { agentId?: string }).agentId, matched?.operationId);
+        projectNativeHistoryResponse(mockReq, mockRes as any);
+      }
+      await route.handler(mockReq, mockRes as any);
+      if (options?.signal?.aborted) throw new Error('Tool request cancelled');
+    } finally {
+      options?.signal?.removeEventListener('abort', aborted);
+      requestEvents.removeAllListeners();
+    }
 
     if (route.streaming) {
       return { success: true, streaming: true };

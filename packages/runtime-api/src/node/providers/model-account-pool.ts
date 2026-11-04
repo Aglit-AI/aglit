@@ -1,0 +1,151 @@
+import { createHash } from 'node:crypto';
+import { selectAccountIndex, accountRetryAt, accountAffinity } from '../../../provider/account-pool.cjs';
+import type { LiteLLMAccountTransport } from './litellm-account-transport';
+
+export type ModelPoolAccount = Readonly<{
+  ownerId: string;
+  id: string;
+  /** Changes on re-login/credential replacement, never contains the credential. */
+  revision: string;
+  available: boolean;
+  expiresAt?: number;
+  models: readonly string[];
+}>;
+const unavailable = () => new Error('Model account pool unavailable');
+export type ModelAccountPoolPolicyState = {
+  failures: Map<string, { revision: string; retryAt: number }>;
+  sticky: Map<string, string>;
+  responses: Map<string, string>;
+  cursor: number;
+};
+export const createModelAccountPoolPolicyState = (): ModelAccountPoolPolicyState => ({ failures: new Map(), sticky: new Map(), responses: new Map(), cursor: 0 });
+
+/** A pool is an explicit native-owned set of accounts for one owner. It never
+ * falls back to another model, owner, pool or ambient credential. */
+export function createModelAccountPool(deps: {
+  ownerId: string;
+  poolId: string;
+  signal: AbortSignal;
+  assertOwner(): Promise<unknown>;
+  readAccounts(): Promise<readonly ModelPoolAccount[]>;
+  transport(account: ModelPoolAccount): LiteLLMAccountTransport;
+  now?(): number;
+  policyState?: ModelAccountPoolPolicyState;
+}) {
+  const policy = deps.policyState ?? createModelAccountPoolPolicyState();
+  const { failures, sticky, responses } = policy;
+  let closed = false;
+  const now = deps.now ?? Date.now;
+  const live = async () => { deps.signal.throwIfAborted(); if (closed) throw unavailable(); await deps.assertOwner(); deps.signal.throwIfAborted(); if (closed) throw unavailable(); };
+  const read = async () => {
+    await live(); const accounts = await deps.readAccounts(); await live();
+    if (accounts.length > 128 || new Set(accounts.map(value => value.id)).size !== accounts.length ||
+        accounts.some(value => value.ownerId !== deps.ownerId || !value.id || !value.revision || value.models.length > 512 ||
+          value.expiresAt !== undefined && !Number.isFinite(value.expiresAt))) throw unavailable();
+    const ids = new Set(accounts.map(value => value.id));
+    for (const id of failures.keys()) if (!ids.has(id)) failures.delete(id);
+    for (const [key, id] of sticky) if (!ids.has(id)) sticky.delete(key);
+    for (const [key, id] of responses) if (!ids.has(id)) responses.delete(key);
+    return accounts;
+  };
+  return {
+    close() { closed = true; sticky.clear(); failures.clear(); responses.clear(); },
+    async models() {
+      return [...new Set((await read()).filter(value => value.available && (value.expiresAt ?? Infinity) > now()).flatMap(value => [...value.models]))];
+    },
+    async dispatch(body: Buffer, signal: AbortSignal, affinityKey?: string) {
+      if (!Buffer.isBuffer(body) || !body.length || body.length > 4 * 1048576) throw unavailable();
+      body = Buffer.from(body);
+      const request = JSON.parse(body.toString('utf8'));
+      affinityKey ??= accountAffinity(request) ?? undefined;
+      if (typeof request?.model !== 'string' || !request.model || affinityKey !== undefined && (!affinityKey || affinityKey.length > 512)) throw unavailable();
+      const attempted = new Set<string>();
+      const affinity = affinityKey ? createHash('sha256').update(deps.poolId + '\n' + affinityKey).digest('hex') : undefined;
+      // Stateful Responses continuations cannot migrate between accounts. Full
+      // input/tool-result histories can be retried before the stream is exposed.
+      const priorAccount = typeof request.previous_response_id === 'string' ? responses.get(request.previous_response_id) : undefined;
+      const affinityAccount = affinity ? sticky.get(affinity) : undefined;
+      if (priorAccount && affinityAccount && priorAccount !== affinityAccount) throw unavailable();
+      const initial = await read();
+      const pinned = priorAccount ?? affinityAccount ?? (request.previous_response_id && initial.length === 1 ? initial[0].id : undefined);
+      if (request.previous_response_id && !pinned) throw unavailable();
+      const hash = affinity ? Number.parseInt(affinity.slice(0, 8), 16) : policy.cursor++ >>> 0;
+      for (let attempt = 0; attempt < 128; attempt++) {
+        signal.throwIfAborted();
+        const accounts = await read();
+        const index = selectAccountIndex({ count: accounts.length, hash,
+          sticky: pinned ? accounts.findIndex(value => value.id === pinned) : undefined,
+          available: index => {
+            const account = accounts[index], failure = failures.get(account.id);
+            return account.available && account.models.includes(request.model) && (account.expiresAt ?? Infinity) > now() &&
+              !attempted.has(account.id) && (!request.previous_response_id || account.id === pinned) &&
+              (!failure || failure.revision !== account.revision || failure.retryAt <= now());
+          } });
+        if (index < 0) throw unavailable();
+        const account = accounts[index]; attempted.add(account.id);
+        const transport = deps.transport(account);
+        let result: Awaited<ReturnType<LiteLLMAccountTransport['dispatch']>>;
+        try { result = await transport.dispatch(body, signal); }
+        catch (error) { transport.close(); throw error; } // Unknown failures/owner revocation never authorize a retry.
+        try {
+          const current = (await read()).find(value => value.id === account.id);
+          if (!current?.available || current.revision !== account.revision || !current.models.includes(request.model) ||
+              (current.expiresAt ?? Infinity) <= now() || signal.aborted) throw unavailable();
+          const status = result.response.status;
+          if ([401, 403, 429, 500, 502, 503, 504].includes(status) && !request.previous_response_id) {
+            failures.set(account.id, { revision: account.revision,
+              retryAt: status === 401 || status === 403 ? Infinity : accountRetryAt(result.response.headers.get('retry-after'), now(), 60000, status === 429) });
+            await result.release(); transport.close(); continue;
+          }
+          if (result.response.ok && affinity) {
+            if (sticky.size >= 4096 && !sticky.has(affinity)) sticky.delete(sticky.keys().next().value!);
+            sticky.set(affinity, account.id);
+          }
+          // No retry is possible after returning a response body to the harness.
+          let released = false;
+          const release = async () => { if (released) return; released = true; try { await result.release(); } finally { transport.close(); } };
+          if (!result.response.ok || !result.response.body) return { response: result.response, release };
+          // Remember the actual account for Responses continuations, including
+          // clients without an explicit native session affinity key. Inspect a
+          // bounded copy while preserving the original stream and backpressure.
+          const reader = result.response.body.getReader(), decoder = new TextDecoder();
+          let pending = '', tracking = true;
+          const streaming = result.response.headers.get('content-type')?.includes('text/event-stream');
+          const remember = (value: any) => {
+            const id = value?.response?.id ?? (value?.object === 'response' ? value.id : undefined);
+            if (typeof id !== 'string' || !id || id.length > 4096) return;
+            if (responses.size >= 4096 && !responses.has(id)) responses.delete(responses.keys().next().value!);
+            responses.set(id, account.id);
+            tracking = false;
+          };
+          const inspect = (text: string, final = false) => {
+            if (!tracking) return;
+            pending = (pending + text).replace(/\r\n/g, '\n');
+            if (pending.length > 4 * 1048576) { pending = ''; tracking = false; return; }
+            if (streaming) {
+              let end: number;
+              while ((end = pending.indexOf('\n\n')) >= 0) {
+                const event = pending.slice(0, end); pending = pending.slice(end + 2);
+                for (const line of event.split('\n')) if (line.startsWith('data: ') && line !== 'data: [DONE]') {
+                  try { remember(JSON.parse(line.slice(6))); } catch { /* Provider errors remain visible to the harness. */ }
+                }
+              }
+            } else if (final) { try { remember(JSON.parse(pending)); } catch {} pending = ''; }
+          };
+          const response = new Response(new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              try {
+                const next = await reader.read();
+                inspect(next.done ? decoder.decode() : decoder.decode(next.value, { stream: true }), next.done);
+                if (next.done) { controller.close(); await release(); } else controller.enqueue(next.value);
+              } catch (error) { controller.error(error); await reader.cancel().catch(() => undefined); await release(); }
+            },
+            async cancel() { try { await reader.cancel(); } finally { await release(); } },
+          }), { status: result.response.status, headers: result.response.headers });
+          return { response, release };
+        } catch (error) { await result.release(); transport.close(); throw error; }
+      }
+      throw unavailable();
+    },
+  };
+}

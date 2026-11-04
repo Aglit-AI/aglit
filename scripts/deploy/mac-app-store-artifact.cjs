@@ -1,13 +1,16 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
-const team='JXF6MR68Q8',bundle='ai.aglit.desktop.store';
+const team='JXF6MR68Q8',bundle='ai.aglit.mobile';
 function command(program,args,options={}){try{return execFileSync(program,args,{stdio:['pipe','pipe','pipe'],timeout:120000,maxBuffer:2097152,...options});}catch{throw Error('Mac App Store native artifact validation failed');}}
 function admitInstallerIdentity(sha1){
  if(typeof sha1!=='string'||! /^[A-F0-9]{40}$/.test(sha1))throw Error('Exact approved MAS installer identity required');
- const name='3rd Party Mac Developer Installer',valid=command('/usr/bin/security',['find-identity','-v']).toString('utf8');
+ const keychain=process.env.CSC_KEYCHAIN;
+ if(keychain!==undefined){if(typeof keychain!=='string'||!path.isAbsolute(keychain)||path.resolve(keychain)!==keychain)throw Error('Canonical Store signing keychain required');const stat=fs.lstatSync(keychain);if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||(stat.mode&0o077))throw Error('Private Store signing keychain required');}
+ const scope=keychain?[keychain]:[];
+ const name='3rd Party Mac Developer Installer',valid=command('/usr/bin/security',['find-identity','-v',...scope]).toString('utf8');
  const candidates=[...new Set(valid.split('\n').filter(line=>line.includes('"'+name+': ')&&line.endsWith('('+team+')"')).map(line=>/([A-F0-9]{40}) "/.exec(line)?.[1]))];
  if(candidates.length!==1||candidates[0]!==sha1)throw Error('One exact valid current-team MAS installer key required');
- const pem=command('/usr/bin/security',['find-certificate','-a','-c',name,'-p']).toString('utf8');
+ const pem=command('/usr/bin/security',['find-certificate','-a','-c',name,'-p',...scope]).toString('utf8');
  const certificates=[...new Map((pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)||[]).map(text=>new crypto.X509Certificate(text)).filter(cert=>cert.fingerprint.replaceAll(':','')===sha1).map(cert=>[cert.fingerprint256,cert])).values()];
  if(certificates.length!==1)throw Error('Exact MAS installer certificate required');
  const cert=certificates[0],subject=Object.fromEntries(cert.subject.split('\n').map(line=>{const at=line.indexOf('=');return[line.slice(0,at),line.slice(at+1)];}));

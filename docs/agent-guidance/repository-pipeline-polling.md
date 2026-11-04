@@ -1,0 +1,38 @@
+# Repository Pipeline polling
+
+Pipeline definitions come from committed `.aglit/pipelines.yaml` files in the
+registered repository. The shared device Pipeline service fetches the configured
+branch and discovers, compiles and records every package definition from that
+immutable commit. No per-package source-directory list is required.
+
+To run repository Pipelines from an existing checkout:
+
+```sh
+node packages/pipeline-app/scripts/poll-repository-pipelines.cjs \
+  --repository /absolute/path/to/monorepo --branch master --once
+```
+
+Omit `--once` to keep polling and advancing package runs. The service checks Git every 30 seconds, using
+the existing account's Git credential helper, SSH agent and known-host policy.
+Fetch updates origin refs without switching branches or changing working files.
+The command uses the device Pipeline catalog under `~/.aglit-ai/pipelines/device`;
+its exclusive owner lease refuses a second controller for that catalog.
+
+The command uses the shared service to admit affected package builds and advance
+their authored command graph through existing gates. It preserves operator holds
+and unresolved command ownership. Only the temporary discovery restriction from
+the initial local setup is removed automatically. Local execution configuration,
+when present, uses the same private Node/environment binding as the device runtime.
+Employee-selected and other-platform nodes still require their registered runtime;
+the local runner never substitutes another machine. A discovered definition does
+not prove a successful build or deployment.
+
+On October 31, the real monorepo fetch discovered CLI, Desktop, Host, Mobile,
+Model proxy, Public API, SDK, Store screenshots and Web with zero configuration
+errors. The local `ai.aglit.pipeline.repository-poll` LaunchAgent runs this
+polling/execution command as the existing user.
+
+The `cd:once`, `cd:watch`, `cd:plan`, `cd:status` and `cd:install` legacy commands,
+their Mac/Windows installers, and the old controller/reservation launcher were
+removed. The old Desktop-only LaunchAgent was removed as well. Shared native
+build/history helpers and unresolved execution records remain preserved.

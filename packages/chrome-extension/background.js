@@ -1,4 +1,7 @@
 'use strict';
+importScripts('codex-background.js');
+(() => {
+'use strict';
 importScripts('user-scripts.js');
 
 const NATIVE_HOST = 'com.aglit.desktop_webauthn';
@@ -254,3 +257,5 @@ chrome.alarms.onAlarm.addListener(alarm => {
 });
 void chrome.alarms.create('fido-bridge', { periodInMinutes: 0.5 });
 enqueue(async () => { await detach(false); connect(); });
+
+})();

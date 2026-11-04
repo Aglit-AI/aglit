@@ -24,6 +24,7 @@ import https from 'node:https';
 import { delimiter as pathDelimiter, dirname, join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import { homedir } from 'node:os';
+import { selectAccountIndex, accountRetryAt, accountAffinity } from '@aglit-ai/runtime-api/provider/account-pool';
 import type { OAuthProxyProvider, startOAuthProxyLibrary } from './oauth-proxy-library.js';
 import {
   buildNativeBrowserDispatch, isNativeBrowserNamespace, NATIVE_BROWSER_IDENTITY_PATH,
@@ -951,15 +952,7 @@ const resolveCodexHomeAffinityKey = (
   body: Buffer,
   metadata: { sessionId: string | null }
 ): string | null => {
-  const parsed = safeJsonParse(body);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return metadata.sessionId ? `session:${metadata.sessionId}` : null;
-  }
-  const promptCacheKey = stringField((parsed as Record<string, unknown>).prompt_cache_key);
-  if (promptCacheKey) {
-    return `prompt:${promptCacheKey}`;
-  }
-  return metadata.sessionId ? `session:${metadata.sessionId}` : null;
+  return accountAffinity(safeJsonParse(body), metadata.sessionId);
 };
 
 const startsWithJsonItems = (items: string[], prefix: string[]): boolean => {
@@ -2328,15 +2321,8 @@ const selectCodexHomeIndexForRequest = (
   }
   const digest = createHash('sha256').update(`${poolId}\n${affinityKey}`).digest();
   const hash = digest.readUInt32BE(0);
-  const preferredIndex = hash % homes.length;
-  if (isAvailable(preferredIndex)) return preferredIndex;
-
-  // Keep healthy session assignments stable while distributing unavailable-home
-  // traffic across healthy accounts instead of always overloading the next home.
-  const availableIndexes = homes.map((_, index) => index).filter(isAvailable);
-  return availableIndexes.length > 0
-    ? availableIndexes[hash % availableIndexes.length]
-    : preferredIndex;
+  const selected = selectAccountIndex({ count: homes.length, hash, available: isAvailable });
+  return selected < 0 ? hash % homes.length : selected;
 };
 
 const advanceCodexHomeIndex = (
@@ -2393,18 +2379,6 @@ const resolveCodexHomeFailureCooldownMs = (config: ServiceConfig): number => {
     : CODEX_HOME_FAILURE_COOLDOWN_MS;
 };
 
-const parseRetryAfterHeaderMs = (retryAfter: string | null, now: number): number | null => {
-  if (!retryAfter) {
-    return null;
-  }
-  const seconds = Number.parseInt(retryAfter, 10);
-  if (Number.isFinite(seconds) && seconds >= 0) {
-    return now + seconds * 1000;
-  }
-  const parsedDate = Date.parse(retryAfter);
-  return Number.isFinite(parsedDate) && parsedDate > now ? parsedDate : null;
-};
-
 const markCodexHomeFailure = (
   config: ServiceConfig,
   state: RuntimeState,
@@ -2414,12 +2388,7 @@ const markCodexHomeFailure = (
   retryAfterHeader: string | null = null
 ): CodexHomeFailure => {
   const now = Date.now();
-  const cooldownUntilMs = now + resolveCodexHomeFailureCooldownMs(config);
-  const parsedRetryAfterMs = parseRetryAfterHeaderMs(retryAfterHeader, now);
-  const retryAfterMs =
-    kind === 'quota_exhausted'
-      ? Math.max(parsedRetryAfterMs ?? 0, cooldownUntilMs)
-      : (parsedRetryAfterMs ?? cooldownUntilMs);
+  const retryAfterMs = accountRetryAt(retryAfterHeader, now, resolveCodexHomeFailureCooldownMs(config), kind === 'quota_exhausted');
   const failure: CodexHomeFailure = {
     kind,
     retryAfterMs,

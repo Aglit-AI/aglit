@@ -47,7 +47,7 @@ export async function admitCustomerMacStoreRuntime(resources:string,sourceCommit
   const options={encoding:'utf8' as const,timeout:30000,maxBuffer:8192,env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}};
   try {
     await execute('/usr/bin/codesign',['--verify','--deep','--strict',bundle],options);
-    await execute('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple generic and identifier "ai.aglit.desktop.store.vm-engine" and entitlement["com.apple.security.app-sandbox"] exists and entitlement["com.apple.security.inherit"] exists and entitlement["com.apple.security.virtualization"] exists',helper],options);
+    await execute('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple generic and identifier "ai.aglit.mobile.vm-engine" and entitlement["com.apple.security.app-sandbox"] exists and entitlement["com.apple.security.inherit"] exists and entitlement["com.apple.security.virtualization"] exists',helper],options);
     const result=await execute(helper,['--context'],options);
     if(result.stderr.length||result.stdout.length>8192)throw denied();
     const value=parseMacStoreEngineEvent(parseFactoryJson(result.stdout.trim()));
@@ -215,6 +215,7 @@ export class CustomerMacStoreVm {
   private readonly child:ChildProcessWithoutNullStreams;
   private readonly nonce=randomBytes(32).toString('hex');
   private phase='starting';
+  private startupFailureClosed=false;
   private readonly identity:Readonly<MacStoreVmIdentity>;
   private readonly admission:Readonly<AdmittedMacStoreRuntime>;
   private readonly directory:string;
@@ -231,17 +232,22 @@ export class CustomerMacStoreVm {
     activeVmIds.add(identity.vmId);
     const child=spawn(admission.helper,['--run'],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},stdio:['pipe','pipe','pipe']});
     this.child=child;this.pid=child.pid??0;
-    let resolveReady!:()=>void,rejectReady!:(error:Error)=>void,closed=false,invalid=false,eventCount=0,buffer=Buffer.alloc(0),stderrBytes=0;
+    let resolveReady!:()=>void,rejectReady!:(error:Error)=>void,closed=false,invalid=false,eventCount=0,buffer=Buffer.alloc(0),stderrBytes=0,everRunning=false,nativeFailure:Error|undefined,nativeCode:string|undefined;
     this.ready=new Promise<void>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject});
     // The handle remains available if readiness expires while the original
     // native child is saving or alive. No unjoined detached VM process.
     const timer=setTimeout(()=>rejectReady(denied()),30000);
     this.closed=new Promise<void>((resolve,reject)=>{
-      child.once('error',()=>{clearTimeout(timer);rejectReady(denied());reject(denied())});
+      child.once('error',()=>{invalid=true;clearTimeout(timer);rejectReady(denied());reject(denied())});
       child.once('close',(code,signal)=>{
-        closed=true;clearTimeout(timer);buffer.fill(0);
-        if(!invalid&&code===0&&signal===null&&stderrBytes===0&&['suspended','stopped'].includes(this.phase)){activeVmIds.delete(this.identity.vmId);resolve()}
-        else {rejectReady(denied());reject(denied())}
+        closed=true;clearTimeout(timer);const complete=buffer.length===0;buffer.fill(0);
+        const clean=!invalid&&complete&&signal===null&&stderrBytes===0;
+        // The admitted native catch refuses with exit 1. Its start/restore
+        // callback clears vm before reporting START_FAILED and exiting 0.
+        const startupExit=this.phase==='refused'&&code===1||this.phase==='failed'&&nativeCode==='MAS_VM_START_FAILED'&&code===0;
+        this.startupFailureClosed=clean&&!everRunning&&!!nativeFailure&&startupExit;
+        if(clean&&code===0&&['suspended','stopped'].includes(this.phase)||this.startupFailureClosed){activeVmIds.delete(this.identity.vmId);resolve()}
+        else {const error=clean&&nativeFailure?nativeFailure:denied();rejectReady(error);reject(error)}
       });
     });
     // Rejections are observable through the retained promises but never become
@@ -259,8 +265,13 @@ export class CustomerMacStoreVm {
           const failure=value.phase==='failed'||value.phase==='refused';
           if(value.pid!==this.pid||['context-ready','image-ready','image-recovered','oauth-library-ready'].includes(value.phase))throw denied();
           this.phase=value.phase;
-          if(value.phase==='running'){clearTimeout(timer);resolveReady()}
-          if(failure)rejectReady(denied());
+          if(value.phase==='running'){everRunning=true;clearTimeout(timer);resolveReady()}
+          if(failure){
+            nativeCode=value.code;
+            nativeFailure=Object.assign(Error('Mini computer native engine '+value.phase+' ('+value.code+')'),{code:value.code});
+            console.error(JSON.stringify({kind:'aglit-mac-store-vm-native-failure-v1',pid:this.pid,vmId:this.identity.vmId,phase:value.phase,code:value.code}));
+            rejectReady(nativeFailure);
+          }
         }
       } catch {invalid=true;rejectReady(denied())}
     });
@@ -322,10 +333,13 @@ export class CustomerMacStoreVm {
     }finally{clearTimeout(timer)}
   }
   async suspend():Promise<void> {
+    if(this.closedBeforeRunning){await this.closed;return}
     this.control('suspend');let timer:ReturnType<typeof setTimeout>|undefined;
     try {await Promise.race([this.closed,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(denied()),120000)})])}
     finally {clearTimeout(timer)}
   }
+  /** Positive child closure after a refused startup is not a guest shutdown. */
+  get closedBeforeRunning():boolean {return this.startupFailureClosed}
   private control(action:'suspend'):void {
     if(this.child.exitCode!==null||this.child.signalCode!==null||this.child.stdin.destroyed)throw denied();
     this.child.stdin.write(JSON.stringify({kind:'aglit-mac-store-engine-control-v1',nonce:this.nonce,action})+'\n');

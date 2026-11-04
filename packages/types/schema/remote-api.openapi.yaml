@@ -146,6 +146,14 @@ components:
           type: string
         description: Canonical remote device identifier for machine-scoped remote access routes.
   schemas:
+    TeamEnrollmentProposal:
+      $ref: runtime-api.openapi.yaml#/components/schemas/TeamEnrollmentProposal
+    TeamEncryptedEnvelope:
+      $ref: runtime-api.openapi.yaml#/components/schemas/TeamEncryptedEnvelope
+    RemoteClientEnrollment:
+      $ref: runtime-api.openapi.yaml#/components/schemas/RemoteClientEnrollment
+    RemoteClientEnrollmentRequest:
+      $ref: runtime-api.openapi.yaml#/components/schemas/RemoteClientEnrollmentRequest
     ChatMessageAcceptanceReceipt: {"type":"object","additionalProperties":false,"required":["requestId","agentId","sessionId","action","completionMode"],"properties":{"requestId":{"type":"string","format":"uuid"},"agentId":{"type":"string","minLength":1,"maxLength":128},"sessionId":{"type":"string","format":"uuid"},"action":{"enum":["queue_message","send_message"]},"completionMode":{"enum":["queued","finalized"]},"provider":{"type":"string","maxLength":100},"finalMessage":{"type":"string","maxLength":65536},"finalMessageSource":{"type":"string","maxLength":100},"awaitFinalMessage":{"type":"boolean"},"awaitFinalMessageTimedOut":{"type":"boolean"},"awaitFinalMessageBlockedByUnresolvedTodos":{"type":"boolean"},"aideController":{"type":"boolean"},"taskId":{"type":"string","format":"uuid"},"runId":{"type":"string","format":"uuid"},"status":{"enum":["pending","admitted","accepted"]}}}
     EmployeeFileTransferReceipt:
       $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeFileTransferReceipt
@@ -518,6 +526,9 @@ components:
         - success
         - sessions
 paths:
+  /system/user-settings:
+    get:
+      $ref: 'runtime-api.openapi.yaml#/paths/~1system~1user-settings/get'
   /agents/{agentId}/devices:
     $ref: 'runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1devices'
   /pipelines/{pipelineId}/commands/{commandId}/gate: {"post":{"operationId":"setDevicePipelineGate","tags":["Pipelines"],"description":"Requires the authenticated encrypted device-owner channel. Compare-and-set inputs reject stale controls before changing admission.","parameters":[{"in":"path","name":"pipelineId","required":true,"schema":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[a-zA-Z0-9._:-]{1,200}$"}},{"in":"path","name":"commandId","required":true,"schema":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^[a-zA-Z0-9._:-]{1,200}(?:/[a-zA-Z0-9._:-]{1,200})*$"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["enabled","expectedRevision"],"properties":{"enabled":{"type":"boolean"},"expectedRevision":{"type":"integer","minimum":0}}}}}},"responses":{"200":{"description":"Saved pipeline control","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipeline"}}}},"400":{"description":"Invalid inputs"},"403":{"description":"Pipeline management denied"},"409":{"description":"Pipeline or attempt changed; refresh before retrying"}}}}
@@ -525,11 +536,13 @@ paths:
   /pipelines/native/bindings: {"post":{"operationId":"setPipelineNativeBinding","tags":["Pipelines"],"description":"Canonical source owner records routing only through the authenticated encrypted owner channel. This record never authorizes destination execution. Target owner authorization is independently required and revalidated.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeBindingRequest"}}}},"responses":{"200":{"description":"Installed source routing binding","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeBinding"}}}},"403":{"description":"Source owner management denied"}}}}
   /pipelines/native/authorizations/revoke: {"post":{"operationId":"revokePipelineNativeAuthorization","tags":["Pipelines"],"description":"Canonical destination owner durably revokes an immutable native pipeline grant through the authenticated encrypted owner channel. Queued admissions must revalidate the current grant before opening. Already accepted native work retains custody until actual closure.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeAuthorizationRevokeRequest"}}}},"responses":{"200":{"description":"Revoked destination authorization","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeAuthorization"}}}},"403":{"description":"Destination owner management denied"}}}}
   /pipelines/native/authorizations: {"post":{"operationId":"createPipelineNativeAuthorization","tags":["Pipelines"],"description":"Creates an immutable native execution authorization. Requires the separately authenticated encrypted human device-owner channel. Source actor, workspace, destination and source key fingerprint are minted by the server; device viewing or roster membership alone never grants execution.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeAuthorizationRequest"}}}},"responses":{"200":{"description":"Encrypted native pipeline result","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeAuthorization"}}}},"403":{"description":"Pipeline native authorization denied"},"409":{"description":"Original native custody is still active or immutable admission changed"}}}}
-  /pipelines/native/admissions: {"post":{"operationId":"admitPipelineNativeNode","tags":["Pipelines"],"description":"Task-independent signed and sealed native pipeline operation. Requires installed team endpoint keys AND an immutable destination-owner authorization matching source/pipeline/repository scope. The relay cannot decrypt this payload. Source/config/script and native custody are independently checked at the destination; no default grant, task fabrication or report-token authorization.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeAdmission"}}}},"responses":{"200":{"description":"Encrypted native pipeline result","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeReceipt"}}}},"403":{"description":"Pipeline native authorization denied"},"409":{"description":"Original native custody is still active or immutable admission changed"}}}}
-  /pipelines/native/receipts: {"post":{"operationId":"readPipelineNativeReceipt","tags":["Pipelines"],"description":"Task-independent signed and sealed native pipeline operation. Requires installed team endpoint keys AND an immutable destination-owner authorization matching source/pipeline/repository scope. The relay cannot decrypt this payload. Source/config/script and native custody are independently checked at the destination; no default grant, task fabrication or report-token authorization.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeReceiptRead"}}}},"responses":{"200":{"description":"Encrypted native pipeline result","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeReceipt"}}}},"403":{"description":"Pipeline native authorization denied"},"409":{"description":"Original native custody is still active or immutable admission changed"}}}}
-  /pipelines/native/logs: {"post":{"operationId":"readPipelineNativeLog","tags":["Pipelines"],"description":"Task-independent signed and sealed native pipeline operation. Requires installed team endpoint keys AND an immutable destination-owner authorization matching source/pipeline/repository scope. The relay cannot decrypt this payload. Source/config/script and native custody are independently checked at the destination; no default grant, task fabrication or report-token authorization.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeReceiptRead"}}}},"responses":{"200":{"description":"Encrypted native pipeline result","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeLog"}}}},"403":{"description":"Pipeline native authorization denied"},"409":{"description":"Original native custody is still active or immutable admission changed"}}}}
+  /pipelines/native/cli-acceptance: {"post":{"operationId":"readPipelineNativeCliAcceptance","tags":["Pipelines"],"description":"Read-only signed and sealed origin acceptance projection. Current enrolled caller and immutable original native promotion binding must match the live origin run, source, configuration, attempt and destination receipt. The origin resolves candidate and positively closed actual-device acceptance from its own private records. Caller metadata or report JSON cannot grant acceptance. No publication, retry or new execution occurs.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeCliAcceptanceRead"}}}},"responses":{"200":{"description":"Fresh origin acceptance or pending original admission reference","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeCliAcceptanceProjection"}}}},"403":{"description":"Current peer, grant, promotion or acceptance custody denied"}}}}
+  /pipelines/native/admissions: {"post":{"operationId":"admitPipelineNativeNode","tags":["Pipelines"],"description":"Task-independent signed and sealed native pipeline operation. Requires current enrolled endpoint keys within an authorized workspace or personal owner account AND an immutable destination-owner authorization matching source/pipeline/repository scope. The relay cannot decrypt this payload. Source/config/script and native custody are independently checked at the destination; no default grant, task fabrication or report-token authorization.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeAdmission"}}}},"responses":{"200":{"description":"Encrypted native pipeline result","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeReceipt"}}}},"403":{"description":"Pipeline native authorization denied"},"409":{"description":"Original native custody is still active or immutable admission changed"}}}}
+  /pipelines/native/receipts: {"post":{"operationId":"readPipelineNativeReceipt","tags":["Pipelines"],"description":"Task-independent signed and sealed native pipeline operation. Requires current enrolled endpoint keys within an authorized workspace or personal owner account AND an immutable destination-owner authorization matching source/pipeline/repository scope. The relay cannot decrypt this payload. Source/config/script and native custody are independently checked at the destination; no default grant, task fabrication or report-token authorization.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeReceiptRead"}}}},"responses":{"200":{"description":"Encrypted native pipeline result","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeReceipt"}}}},"403":{"description":"Pipeline native authorization denied"},"409":{"description":"Original native custody is still active or immutable admission changed"}}}}
+  /pipelines/native/logs: {"post":{"operationId":"readPipelineNativeLog","tags":["Pipelines"],"description":"Task-independent signed and sealed native pipeline operation. Requires current enrolled endpoint keys within an authorized workspace or personal owner account AND an immutable destination-owner authorization matching source/pipeline/repository scope. The relay cannot decrypt this payload. Source/config/script and native custody are independently checked at the destination; no default grant, task fabrication or report-token authorization.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeReceiptRead"}}}},"responses":{"200":{"description":"Encrypted native pipeline result","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeLog"}}}},"403":{"description":"Pipeline native authorization denied"},"409":{"description":"Original native custody is still active or immutable admission changed"}}}}
   /pipelines: {"get":{"operationId":"listDevicePipelines","tags":["Pipelines"],"summary":"listDevicePipelines","description":"Requires the consolidated authenticated device channel. Replies remain encrypted to the viewer. Mutations additionally require canonical device-owner pipeline management permission. Without deviceId, the Worker returns freshly authorized device destinations only; the client aggregates encrypted device reads and reports offline devices explicitly.","parameters":[{"in":"query","name":"deviceId","required":false,"schema":{"type":"string"}}],"responses":{"200":{"description":"Authorized device pipeline data","content":{"application/json":{"schema":{"oneOf":[{"$ref":"runtime-api.openapi.yaml#/components/schemas/RemotePipelineDeviceCatalog"},{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipelineCatalog"}]}}}},"403":{"description":"Device access or pipeline management denied"}}}}
   /pipelines/repositories: {"get":{"operationId":"listPipelineRepositories","tags":["Pipelines"],"summary":"listPipelineRepositories","description":"Requires the consolidated authenticated device channel. Replies remain encrypted to the viewer. Mutations additionally require canonical device-owner pipeline management permission.","parameters":[],"responses":{"200":{"description":"Authorized device pipeline data","content":{"application/json":{"schema":{"type":"object","properties":{"repositories":{"type":"array","items":{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipelineRepository"}}}}}}},"403":{"description":"Device access or pipeline management denied"}}},"post":{"operationId":"registerPipelineRepository","tags":["Pipelines"],"summary":"registerPipelineRepository","description":"Requires the consolidated authenticated device channel. Replies remain encrypted to the viewer. Mutations additionally require canonical device-owner pipeline management permission.","parameters":[],"responses":{"403":{"description":"Device access or pipeline management denied"},"201":{"description":"Authorized device pipeline data","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipelineRepository"}}}}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipelineRegistrationRequest"}}}}}}
+  /pipelines/repositories/{repositoryId}/admission-hold/release: {"post":{"operationId":"releasePipelineRepositoryAdmissionHold","tags":["Pipelines"],"description":"Requires authenticated canonical device-owner management permission. Releases only the held repository revision and reason reviewed by the owner.","parameters":[{"in":"path","name":"repositoryId","required":true,"schema":{"type":"string","pattern":"^repository-[a-f0-9]{32}$"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipelineAdmissionHoldReleaseRequest"}}}},"responses":{"200":{"description":"Repository hold released","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipelineRepository"}}}},"400":{"description":"Invalid input"},"403":{"description":"Owner management denied"},"409":{"description":"Repository hold changed"}}}}
   /pipelines/{pipelineId}: {"get":{"operationId":"getDevicePipeline","tags":["Pipelines"],"summary":"getDevicePipeline","description":"Requires the consolidated authenticated device channel. Replies remain encrypted to the viewer. Mutations additionally require canonical device-owner pipeline management permission.","parameters":[{"in":"path","name":"pipelineId","required":true,"schema":{"type":"string","pattern":"^[a-zA-Z0-9._:-]{1,200}$"}}],"responses":{"200":{"description":"Authorized device pipeline data","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipeline"}}}},"403":{"description":"Device access or pipeline management denied"}}}}
   /pipelines/{pipelineId}/runs: {"get":{"operationId":"listDevicePipelineRuns","tags":["Pipelines"],"summary":"listDevicePipelineRuns","description":"Requires the consolidated authenticated device channel. Replies remain encrypted to the viewer. Mutations additionally require canonical device-owner pipeline management permission.","parameters":[{"in":"path","name":"pipelineId","required":true,"schema":{"type":"string","pattern":"^[a-zA-Z0-9._:-]{1,200}$"}},{"in":"query","name":"before","required":false,"schema":{"type":"string"}}],"responses":{"200":{"description":"Authorized device pipeline data","content":{"application/json":{"schema":{"type":"object","properties":{"runs":{"type":"array","items":{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipelineRun"}},"hasMore":{"type":"boolean"},"nextCursor":{"type":"string"}},"required":["runs","hasMore"]}}}},"403":{"description":"Device access or pipeline management denied"}}},"post":{"operationId":"requestDevicePipelineRun","tags":["Pipelines"],"summary":"requestDevicePipelineRun","description":"Requires the consolidated authenticated device channel. Replies remain encrypted to the viewer. Mutations additionally require canonical device-owner pipeline management permission.","parameters":[{"in":"path","name":"pipelineId","required":true,"schema":{"type":"string","pattern":"^[a-zA-Z0-9._:-]{1,200}$"}}],"responses":{"403":{"description":"Device access or pipeline management denied"},"202":{"description":"Authorized device pipeline data","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipeline"}}}}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["requestId","sourceCommit","expectedRunId"],"properties":{"requestId":{"type":"string","format":"uuid"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"expectedRunId":{"anyOf":[{"type":"string"},{"type":"null"}]}}}}}}}}
   /pipelines/{pipelineId}/runs/{runId}: {"get":{"operationId":"getDevicePipelineRun","tags":["Pipelines"],"summary":"getDevicePipelineRun","description":"Requires the consolidated authenticated device channel. Replies remain encrypted to the viewer. Mutations additionally require canonical device-owner pipeline management permission.","parameters":[{"in":"path","name":"pipelineId","required":true,"schema":{"type":"string","pattern":"^[a-zA-Z0-9._:-]{1,200}$"}},{"in":"path","name":"runId","required":true,"schema":{"type":"string","pattern":"^[a-zA-Z0-9._:-]{1,200}$"}}],"responses":{"200":{"description":"Authorized device pipeline data","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipelineRun"}}}},"403":{"description":"Device access or pipeline management denied"}}}}
@@ -785,8 +798,6 @@ paths:
                     type: string
                 required:
                   - error
-  /chats/proactive-example-phrases:
-    $ref: runtime-api.openapi.yaml#/paths/~1chats~1proactive-example-phrases
   /chats/{sessionId}:
     get:
       operationId: getChat
@@ -931,8 +942,6 @@ paths:
                     type: boolean
   /chats/{sessionId}/viewed-update:
     $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1viewed-update
-  /chats/{sessionId}/proactive-example-phrases:
-    $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1proactive-example-phrases
   /chats/{sessionId}/stop:
     post:
       operationId: stopChat
@@ -957,6 +966,10 @@ paths:
                 properties:
                   success:
                     type: boolean
+  /chats/{sessionId}/voice/offer:
+    $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1voice~1offer
+  /chats/{sessionId}/voice/stop:
+    $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1voice~1stop
   /chats/{sessionId}/voice-mode:
     post:
       operationId: updateVoiceMode
@@ -1335,6 +1348,8 @@ paths:
                   type: string
                 manualActionId:
                   type: string
+                userInputAnswers:
+                  $ref: './runtime-api.openapi.yaml#/components/schemas/NativeUserInputAnswers'
       responses:
         '200':
           description: Approval result
@@ -1440,6 +1455,14 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
+        - name: eventCursor
+          in: query
+          required: false
+          description: Last delivered event cursor for bounded reconnect replay; never grants access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
       responses:
         '200':
           description: SSE stream
@@ -1693,6 +1716,48 @@ paths:
                       type: object
                   isError:
                     type: boolean
+  /teams/{teamId}/membership:
+    get:
+      operationId: readCurrentTeamPeerMembership
+      summary: Read current membership for removal-only reconciliation
+      description: Requires a signed current team computer. Device IDs may remove locally approved peer keys but never introduce or replace trusted keys. Offline computers retain their last approved roster and reconcile on reconnect without polling.
+      security: [{employeeDeviceSignature: []}]
+      parameters:
+        - {in: path, name: teamId, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      responses:
+        '200':
+          description: Current bounded peer IDs; not a key enrollment grant
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [deviceIds]
+                properties:
+                  deviceIds: {type: array, maxItems: 50, items: {type: string, minLength: 1, maxLength: 128}}
+        '403': {description: Computer is no longer in this team}
+  /teams/{teamId}/enrollment-broadcast:
+    post:
+      operationId: broadcastTeamClientEnrollment
+      summary: Receive a signed E2E client enrollment from an enrolled peer in this team
+      description: Reuses the employee device transport. The current local team roster, source signature, destination key, team-bound certificate and durable nonce must all verify. This caches a grant only; a client must still prove possession before obtaining a session.
+      security: [{employeeDeviceSignature: []}]
+      parameters:
+        - {in: path, name: teamId, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TeamEncryptedEnvelope'}
+      responses:
+        '200':
+          description: E2E encrypted acknowledgement from the destination
+          content:
+            application/json:
+              schema: {type: object, required: [accepted], properties: {accepted: {type: boolean}}}
+        '403': {description: Invalid source, team or destination}
+        '409': {description: Replayed request}
+
   /auth:
     get:
       operationId: checkAuth
@@ -1700,6 +1765,20 @@ paths:
       tags:
         - Auth
       parameters:
+        - name: resetChallenge
+          in: query
+          required: false
+          description: Explicitly cancel the prior code and issue a replacement; ordinary identity pairing requests reuse the pending code.
+          schema:
+            type: string
+            enum: ['1']
+        - name: pairDevice
+          in: query
+          required: false
+          description: Request identity pairing even when a legacy session exists or recurring 2FA is disabled. Never grants access or resets the challenge.
+          schema:
+            type: string
+            enum: ['1']
         - $ref: '#/components/parameters/RemoteUserEmailHeader'
         - $ref: '#/components/parameters/RemoteUserEmailQuery'
         - $ref: '#/components/parameters/RemoteSessionQuery'
@@ -1752,10 +1831,48 @@ paths:
             schema:
               type: object
               properties:
+                deviceId:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  description: Explicit target; must match the independently authorized query/device scope.
+                deviceLabel:
+                  type: string
+                  maxLength: 256
                 challengeId:
                   type: string
                 code:
                   type: string
+                teamEnrollment:
+                  $ref: '#/components/schemas/TeamEnrollmentProposal'
+                teamApprovals:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    $ref: '#/components/schemas/RemoteClientEnrollment'
+                enrollment:
+                  $ref: '#/components/schemas/RemoteClientEnrollmentRequest'
+                pairing:
+                  type: object
+                  additionalProperties: false
+                  required: [version, stage, message]
+                  properties:
+                    version:
+                      type: integer
+                      enum: [1]
+                    stage:
+                      type: string
+                      enum: [start, finish]
+                    message:
+                      type: string
+                      minLength: 1
+                      maxLength: 2048
+                    exchangeId:
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                  description: OPAQUE exchange using the locally displayed code; never send the code with this field.
                 apiKey:
                   type: string
                 cryptoEnabled:
@@ -1790,6 +1907,37 @@ paths:
                 properties:
                   authenticated:
                     type: boolean
+                  pairing:
+                    type: object
+                    additionalProperties: false
+                    required: [version, exchangeId, message]
+                    properties:
+                      version:
+                        type: integer
+                        enum: [1]
+                      exchangeId:
+                        type: string
+                        maxLength: 128
+                      message:
+                        type: string
+                        maxLength: 2048
+                  clientEnrollment:
+                    $ref: '#/components/schemas/RemoteClientEnrollment'
+                  devicePairingProof:
+                    type: object
+                    additionalProperties: false
+                    required: [version, exchangeId, confirmation]
+                    properties:
+                      version:
+                        type: integer
+                        enum: [1]
+                      exchangeId:
+                        type: string
+                        maxLength: 128
+                      confirmation:
+                        type: string
+                        pattern: '^[a-f0-9]{64}$'
+
                   sessionId:
                     type: string
                   sessionToken:
@@ -1857,50 +2005,6 @@ paths:
           description: Missing required parameters
         '500':
           description: Server error
-  /desktop-app-profiles:
-    get:
-      operationId: listDesktopAppProfiles
-      summary: List desktop app profiles
-      tags:
-        - Management
-      responses:
-        '200':
-          description: List of profiles
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  profiles:
-                    type: array
-                    items:
-                      type: object
-  /desktop-app-profiles/{profileId}:
-    get:
-      operationId: getDesktopAppProfile
-      summary: Get a desktop app profile
-      tags:
-        - Management
-      parameters:
-        - name: profileId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Profile details
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  profile:
-                    type: object
   /chats/{sessionId}/title:
     put:
       operationId: updateChatTitle
@@ -1939,7 +2043,7 @@ paths:
     get:
       operationId: activeChatsStream
       summary: SSE stream for active session updates
-      description: Requires consolidated remote authentication and an authorized device/workspace scope. Initial snapshots and live/replayed session events are filtered against current session ownership or explicit shared recipients; workspace membership alone does not authorize private session metadata. Missing resolved scope is rejected before streaming. Internal notification audiences and action credentials are not returned to browser clients.
+      description: Requires consolidated remote authentication and an authorized device scope. Initial snapshots and live/replayed session events are filtered against current session ownership or explicit shared recipients; device routing identifiers alone do not authorize private session metadata. Missing resolved device scope is rejected before streaming. Internal notification audiences and action credentials are not returned to browser clients.
       tags:
         - Streaming
       parameters:
@@ -2206,8 +2310,6 @@ paths:
                 required:
                   - success
                   - agents
-  /system/model-endpoints:
-    $ref: './runtime-api.openapi.yaml#/paths/~1system~1model-endpoints'
   /agents/{agentId}/model-catalog:
     $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1model-catalog'
   /agents/{agentId}:
@@ -2450,3 +2552,40 @@ paths:
               schema:
                 type: string
                 format: binary
+
+  /models/connections: {"get":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections/get"},"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections/post"}}
+  /models/connections/preference: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1preference/put"}}
+  /models/connections/publication: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1publication/put"}}
+  /models/connections/{connection_id}: {"delete":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1{connection_id}/delete"}}
+  /models/catalog: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1catalog/post"}}
+  /models/credentials: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1credentials/post"}}
+
+  /agents/{agentId}/memories:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories'
+
+  /agents/{agentId}/skills:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1skills'
+
+  /agents/{agentId}/memories/overall:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories~1overall'
+
+  /agents/{agentId}/memories/apps/{appId}/{memoryId}:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories~1apps~1{appId}~1{memoryId}'
+
+  /agents/{agentId}/memories/websites/{memoryId}:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories~1websites~1{memoryId}'
+
+  /agents/{agentId}/approval-settings:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1approval-settings'
+
+  /models/responses: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1responses/post"}}
+
+  /models/connections/proxying: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1proxying/put"}}
+
+  /models/connections/pools: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1pools/put"}}
+  /ssh/open: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1ssh~1open/post"}}
+  /ssh/close: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1ssh~1close/post"}}
+  /ssh/stream: {"get":{"$ref":"runtime-api.openapi.yaml#/paths/~1ssh~1stream/get"}}
+
+  /ssh/access:
+    $ref: "./runtime-api.openapi.yaml#/paths/~1ssh~1access"

@@ -59,3 +59,24 @@ The ordinary completed-release verifier rejects a reconciled partial operation.
 A later new-source publication must match the reconciliation's exact four
 provider states before creating a new operation and uploading its own bundles.
 That new publication still needs all four uploads and normal verification.
+
+## Authorized CLI publications
+
+A CLI fallback has no Package CD attempt journal. From its original frozen build
+checkout, the explicit CLI recovery command uses current native process/cwd
+quiescence under the publication lease, without inventing a historical job/PID:
+
+```
+node packages/public-api/infra/scripts/reconcile-cli-production.cjs inspect OPERATION_ID INTENT_SHA256 OPERATOR_SOURCE_SHA
+```
+
+The operator source must be clean and integrated. Preserve the original pending
+selector, capsule and bundles while updating recovery code in that same checkout.
+The command authenticates retained source descriptors against the original Git
+revision, verifies every uploaded bundle/version and unchanged secret bindings,
+and verifies every unstarted Worker remains unchanged. Other users of the source
+or a busy publication lease refuse recovery. It cannot run as a Pipeline job.
+After inspecting the outcome, use `apply` with the same arguments to retain an
+immutable `reconciled-partial` receipt. No uploads, ingress, credentials or runtime
+identities change. The subsequent ordinary new-source publication still uploads
+and verifies all four Workers. Never claim reconciliation alone is a release.

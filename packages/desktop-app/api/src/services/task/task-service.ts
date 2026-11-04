@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { isDeviceMaintenanceTask } from './default-device-tasks';
 import { persistTaskLifecycleEvent } from '../chat/task-lifecycle-presentation';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -28,8 +29,8 @@ import { getAgentSessionPath, resolveSessionPath } from '../chat/session-path-re
 import {
   ensureSessionTimeline,
   readRecentSessionTimelineEntriesAsync,
-} from '../chat/session-timeline-log';
-import { writeSessionConfigFile } from '../chat/session-config-utils';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { adoptEmployeeTaskSessionTicket } from '../devices/employee-task-session-ticket';
 import {
   getManagedResourcesSnapshot,
@@ -59,7 +60,7 @@ import { planTaskProjectAssignment } from './task-project-assignment';
 import {
   DurableTaskRuntimeStore,
   type DurableTaskExecutionEvidence,
-} from './durable-task-runtime-store';
+} from '../../runtime/desktop-task-runtime';
 import { projectTaskExecution } from './task-execution-projection';
 import { completedTodoTaskUpdate } from './task-todo-completion';
 import { createTaskProjectResolver } from './task-project-reference';
@@ -3170,6 +3171,13 @@ export class TaskService {
       localTaskReads.push(
         ...(await Promise.all(
           localTaskEntries.slice(start, start + 16).map(async ([key, task]) => {
+            // Retire the removed built-in schedule while retaining its chat and run history.
+            // Match the code-owned identity, never a user task's display name.
+            if (isDeviceMaintenanceTask(task) ||
+                getTaskDefinitionAgentId(task) === 'myra-personalization') {
+              await this.storageManager.delete(TASK_DATABASE, key);
+              return { task: null, expiredTaskId: null as string | null };
+            }
             const admission = migrateAndValidatePersistedTaskDefinition(task);
             if (!admission.accepted) {
               appendTaskServiceDebugLog('task_definition.rejected', {
@@ -3288,7 +3296,9 @@ export class TaskService {
         reconciledLocalTasks.push({ ...task, status: 'paused', trigger: [], nextRunAt: undefined });
       }
     }
-    const managedTasks = scopedManagedEntries.map(entry => entry.task);
+    const managedTasks = scopedManagedEntries
+      .filter(entry => getTaskDefinitionAgentId(entry.task) !== 'myra-personalization')
+      .map(entry => entry.task);
     appendTaskServiceDebugLog('list_tasks.phase.start', {
       phase: 'prune_legacy_imported_task_copies',
       localTaskCount: dedupedSystemTasks.length,

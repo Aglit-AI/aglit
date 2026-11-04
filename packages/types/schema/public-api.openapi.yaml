@@ -32,6 +32,8 @@ x-aglit-public-api-client:
     - /remote-access/api/pipelines
     - /_sites/context
     - /api/team/access
+    - /api/team/setup
+    - /api/team/enrollment
     - /api/downloads/customer/mac
     - /api/downloads/customer/mac/versions/{version}/assets/{assetName}
     - /api/downloads/customer/mac/factories/{archiveName}
@@ -509,24 +511,80 @@ paths:
           description: Stale state or conflict
         "503":
           description: Pipeline dependency unavailable
-  /team:
-    get:
-      operationId: team_management_page
+  /api/team/setup:
+    post:
+      operationId: setup_account_team
+      summary: Set up an account-owned team from registered computers
+      description: Requires the consolidated verified human account, without impersonation. The CLI uses this route after registering the user's computer. Every supplied computer must belong to the authenticated account. The CLI derives the workspace and assistant binding from the local app; no hosted workspace record is required. Existing teams additionally require fresh accepted team-admin membership. Unknown inputs are rejected before writes. The request ID makes creation idempotent; identifiers and claimed roles never grant access. Team invitations remain explicit and accounts remain invite-only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountTeamSetup' }
       responses:
-        '200': { description: Authenticated team-management page }
-        '302': { description: Sign-in required }
-        '403': { description: Human authentication required }
-  /team/login:
-    get:
-      operationId: team_management_login
-      security: []
+        '200':
+          description: Persisted team registration, managed in Console user settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamManagementTeam' }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Verified human account required }
+        '403': { description: Account ownership and team administrator membership required }
+        '409': { description: Registration or request identity conflict }
+        '503': { description: Team storage unavailable }
+  /api/team/enrollment:
+    post:
+      operationId: prepare_team_device_enrollment
+      summary: Read a bounded candidate roster for local code approval
+      description: Requires authenticated accepted team membership. Returned identifiers and public keys do not grant peer trust. One trusted computer approves the client through Anywhere Access code pairing, then broadcasts signed enrollment using its existing decentralized team keys.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [teamId]
+              properties:
+                teamId: {type: string, minLength: 1, maxLength: 128}
       responses:
-        '302': { description: Fixed return to the canonical Aglit sign-in page }
+        '200':
+          description: Candidate proposal; not a trust grant
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [proposal, computerNames]
+                properties:
+                  proposal:
+                    type: object
+                    additionalProperties: false
+                    required: [teamId, requestId, computers]
+                    properties:
+                      teamId: {type: string}
+                      requestId: {type: string, format: uuid}
+                      computers:
+                        type: array
+                        minItems: 1
+                        maxItems: 50
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required: [deviceId, publicKey]
+                          properties:
+                            deviceId: {type: string}
+                            publicKey: {type: string, maxLength: 16384}
+                  computerNames: {type: object, additionalProperties: {type: string}}
+        '400': {description: Invalid input}
+        '401': {description: Authentication required}
+        '403': {description: Accepted team membership required}
+        '503': {description: Computer identity unavailable}
   /api/team/access:
     get:
       operationId: team_management_snapshot
-      summary: Read administered teams or monitor managed team access
-      description: Requires the consolidated verified human session or OAuth identity, without impersonation. Accepted team admins see their teams. The backend platform directory monitoring permission additionally permits read-only inspection of every centrally registered managed team and its member email addresses. Monitoring reads are audited in the team policy store. Each team reports canManage from fresh accepted admin membership; monitoring grants no invitations, revocations, agent/device access or email-message access. Customer installations outside the managed catalog are not included.
+      summary: Read account-owned teams and their invitation policies
+      description: Requires the consolidated verified human session or OAuth identity, without impersonation. Accepted team members see their registered teams; only current administrators can manage invitations. Each team reports canManage from fresh accepted admin membership; Account identifiers never grant invitations, revocations or device access.
       responses:
         '200':
           description: Fresh access policies; failed team reads are explicit
@@ -800,66 +858,6 @@ paths:
           description: Stale state or conflict
         "503":
           description: Pipeline dependency unavailable
-  /api/users/me/music:
-    post:
-      operationId: music_action
-      summary: Submit and inspect owner-scoped music jobs
-      security:
-        - managedDeviceSignature: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/MusicRequest'
-      responses:
-        '200':
-          description: Music operation result
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MusicResult'
-        '400':
-          description: Invalid or unknown input
-        '401':
-          description: Authentication required
-        '403':
-          description: Scope denied
-        '409':
-          description: Idempotency conflict, cancelled job or stale lease
-        '503':
-          description: Storage or compute unavailable
-  /api/users/me/music/worker:
-    post:
-      operationId: music_worker_action
-      summary: Private leased compute protocol; requires dedicated worker signature
-      security:
-        - managedDeviceSignature: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/MusicWorkerRequest'
-      responses:
-        '200':
-          description: Music operation result
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MusicResult'
-        '400':
-          description: Invalid or unknown input
-        '401':
-          description: Authentication required
-        '403':
-          description: Scope denied
-        '409':
-          description: Idempotency conflict, cancelled job or stale lease
-        '503':
-          description: Storage or compute unavailable
   /api/device-recovery/restarts:
     post:
       operationId: request_employee_vm_restart
@@ -2314,16 +2312,38 @@ paths:
   /api/subscriptions/checkout:
     post:
       operationId: post_api_subscriptions_checkout
-      summary: POST /api/subscriptions/checkout
-      description: Schema entry for POST /api/subscriptions/checkout.
-      deprecated: true
+      summary: Open account-bound Stripe Checkout for Pro
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
       responses:
-        '410':
-          description: Stripe retired. Use App Store or Google Play subscriptions.
+        '200':
+          description: Hosted checkout URL
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
+              schema: { type: object, additionalProperties: false, required: [url], properties: { url: { type: string, format: uri } } }
+        '401': { description: Authentication required }
+        '409': { description: Already subscribed }
+        '503': { description: Checkout unavailable }
+  /api/subscriptions/portal:
+    post:
+      operationId: post_api_subscriptions_portal
+      summary: Open the signed-in account's Stripe billing portal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: Hosted billing portal URL
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: false, required: [url], properties: { url: { type: string, format: uri } } }
+        '401': { description: Authentication required }
+        '503': { description: Portal unavailable }
   /api/subscriptions/receipts:
     get:
       operationId: get_api_subscriptions_receipts
@@ -2377,16 +2397,22 @@ paths:
                 $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_api_subscriptions_webhook
-      summary: POST /api/subscriptions/webhook
-      description: Schema entry for POST /api/subscriptions/webhook.
-      deprecated: true
+      summary: Receive signature-verified Stripe subscription events
+      security: []
+      parameters:
+        - in: header
+          name: Stripe-Signature
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
       responses:
-        '410':
-          description: Stripe retired. Use App Store or Google Play subscriptions.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
+        '200': { description: Event handled }
+        '400': { description: Invalid signature or payload }
+        '503': { description: Verification unavailable; retry delivery }
   /api/subdomains/register-device:
     post:
       operationId: post_api_subdomains_register_device
@@ -2405,11 +2431,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiDeviceTunnelTokenResponse'
+  /api/subdomains/device-health:
+    get:
+      operationId: get_api_subdomains_device_health
+      summary: Check this enrolled computer's device transport
+      description: Requires the enrolled computer's signed request. The signing identity selects the only device that may be probed. No caller-supplied destination is accepted.
+      responses:
+        '200':
+          description: The device API is reachable through the configured transport.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success]
+                properties:
+                  success: { type: boolean, enum: [true] }
+        '401':
+          description: An enrolled computer signature is required.
+        '503':
+          description: Device transport unavailable.
   /api/users/auth/email/demo-eligibility:
     post:
       operationId: post_api_users_auth_email_demo_eligibility
       summary: POST /api/users/auth/email/demo-eligibility
-      description: Schema entry for POST /api/users/auth/email/demo-eligibility.
+      description: Legacy metadata-free email-code eligibility check. Any valid email qualifies, independent of enterprise, team or domain. New account creation remains invitation-only after email verification.
       responses:
         '200':
           description: Success
@@ -2519,7 +2565,7 @@ paths:
     get:
       operationId: get_api_users_me_demo_eligibility
       summary: GET /api/users/me/demo-eligibility
-      description: Schema entry for GET /api/users/me/demo-eligibility.
+      description: Legacy account eligibility response. Does not grant access to a computer or model provider.
       responses:
         '200':
           description: Success
@@ -2624,7 +2670,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/PublicApiComputerRegistrationRequest'
       responses:
         '200':
           description: Success
@@ -3649,19 +3695,19 @@ components:
         minLength: 1
   schemas:
     SubscriptionAccessStatus:
-      description: Authenticated account eligibility shared across platforms. The bundled free-release policy may grant access without a purchase; hasSubscription always describes verified store ownership.
+      description: Authenticated account eligibility shared across platforms. The bundled free-release policy may grant access without a purchase; hasSubscription always describes verified subscription ownership.
       type: object
       additionalProperties: false
       required: [userId, hasSubscription, teamExempt, trialStartedAt, trialExpiresAt, trialActive, entitled, store, expiresAt, productId, appleAccountToken, googleAccountId]
       properties:
         userId: { type: string }
-        hasSubscription: { type: boolean, description: Actual active store subscription; free-release access never creates paid ownership. }
+        hasSubscription: { type: boolean, description: Actual active verified subscription; free-release access never creates paid ownership. }
         teamExempt: { type: boolean, const: false, deprecated: true, description: Team membership does not grant subscription access. }
         trialStartedAt: { type: [number, 'null'], description: Effective account trial start in Unix milliseconds; defaults to Aglit account creation. }
         trialExpiresAt: { type: [number, 'null'], description: End of the persisted account trial in Unix milliseconds; existing grants remain unchanged. }
         trialActive: { type: boolean }
         entitled: { type: boolean, description: Access eligibility under the bundled release policy or verified subscription and trial. Authentication and device/workspace authorization are still required. }
-        store: { type: [string, 'null'], enum: [apple, google, microsoft, null] }
+        store: { type: [string, 'null'], enum: [apple, google, microsoft, stripe, null] }
         expiresAt: { type: [number, 'null'], description: End of current access in Unix milliseconds; null for the bundled free release, otherwise the later of an active account trial and active subscription. }
         productId: { type: string }
         appleAccountToken: { type: string, format: uuid }
@@ -3676,8 +3722,8 @@ components:
     PipelineConfigSequence: {"type":"array","minItems":1,"maxItems":32,"items":{"oneOf":[{"$ref":"#/components/schemas/PipelineConfigStage"},{"$ref":"#/components/schemas/PipelineConfigParallel"}]}}
     PipelineConfigParallel: {"type":"object","additionalProperties":false,"required":["parallel"],"properties":{"parallel":{"type":"object","minProperties":2,"maxProperties":16,"propertyNames":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"additionalProperties":{"$ref":"#/components/schemas/PipelineConfigSequence"}}}}
     PipelineConfigStage: {"type":"object","additionalProperties":false,"required":["id","command"],"properties":{"enabledByDefault":{"type":"boolean","default":true,"description":"Initial stage gate only. An explicit operator gate always takes precedence."},"needs":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"description":"Optional terminal stage: reference only earlier stage/workflow IDs in this same branch. It starts disabled and does not block the preceding delivery sequence."},"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"name":{"type":"string","minLength":1,"maxLength":160},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"runner":{"$ref":"#/components/schemas/PipelineConfigRunner"},"url":{"type":"string","format":"uri","pattern":"^https://","maxLength":2048},"text":{"type":"string","minLength":1,"maxLength":2048},"workflows":{"type":"array","maxItems":16,"items":{"$ref":"#/components/schemas/PipelineConfigWorkflow"}},"retry":{"enum":["manual","automatic"],"default":"manual"},"metadata":{"type":"array","maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["label"],"minProperties":2,"properties":{"label":{"type":"string","minLength":1,"maxLength":160},"text":{"type":"string","minLength":1,"maxLength":2048},"url":{"type":"string","format":"uri","pattern":"^https://","maxLength":2048}}}}},"allOf":[{"if":{"required":["needs"]},"then":{"required":["enabledByDefault"],"properties":{"enabledByDefault":{"const":false},"workflows":{"maxItems":0}}}}]}
-    PipelineConfigWorkflow: {"oneOf":[{"type":"object","additionalProperties":false,"required":["id","command"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"name":{"type":"string","minLength":1,"maxLength":160},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"agent":{"allOf":[{"type":"string"},{"type":"number"}]},"retry":{"enum":["manual","automatic"],"default":"manual"},"runner":{"$ref":"#/components/schemas/PipelineConfigRunner"}}},{"type":"object","additionalProperties":false,"required":["id","agent"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"name":{"type":"string","minLength":1,"maxLength":160},"command":{"allOf":[{"type":"string"},{"type":"number"}]},"agent":{"type":"string","minLength":1,"maxLength":16000},"retry":{"enum":["manual","automatic"],"default":"manual"},"runner":{"$ref":"#/components/schemas/PipelineConfigRunner"}}}]}
-    PipelinePackageConfig: {"description":"One pipeline per .aglit/pipelines.yaml. Lists execute in order; named parallel members split and the following list item joins.","type":"object","additionalProperties":false,"required":["version","name","cache","stages"],"properties":{"version":{"const":1},"name":{"type":"string","minLength":1,"maxLength":160},"selfUpdate":{"type":"boolean","default":true,"description":"Automatically queue changes to this pipeline source or configuration. Admitted runs keep their frozen source; the latest pending source replaces older pending observations."},"description":{"type":"string","minLength":1,"maxLength":2000},"cache":{"type":"object","additionalProperties":false,"required":["directory"],"properties":{"directory":{"type":"string","minLength":1,"maxLength":1024}}},"inputs":{"type":"array","maxItems":128,"items":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^[A-Za-z0-9._/*?{}-]+$"}},"watch":{"type":"array","minItems":1,"maxItems":128,"uniqueItems":true,"description":"Optional literal package-relative file or directory paths that alone trigger subsequent automatic runs. Other source/configuration changes update the definition without starting a run. Initial discovery still admits the current source. Native publisher input freshness remains mandatory.","items":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?!\\.{1,2}(?:/|$))(?!.*\\/\\.{1,2}(?:/|$))[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"}},"stages":{"$ref":"#/components/schemas/PipelineConfigSequence"}}}
+    PipelineConfigWorkflow: {"oneOf":[{"type":"object","additionalProperties":false,"required":["id","command"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"name":{"type":"string","minLength":1,"maxLength":160},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"agent":{"allOf":[{"type":"string"},{"type":"number"}]},"retry":{"enum":["manual","automatic"],"default":"manual"},"runner":{"$ref":"#/components/schemas/PipelineConfigRunner"}}},{"type":"object","additionalProperties":false,"required":["id","agent"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"name":{"type":"string","minLength":1,"maxLength":160},"command":{"allOf":[{"type":"string"},{"type":"number"}]},"agent":{"type":"string","minLength":1,"maxLength":16000},"retry":{"enum":["manual","automatic"],"default":"manual"},"runner":{"$ref":"#/components/schemas/PipelineConfigRunner"},"acceptance":{"type":"object","additionalProperties":false,"required":["target"],"properties":{"target":{"enum":["miki","joe","ios","android"]}}}}}]}
+    PipelinePackageConfig: {"description":"One pipeline per .aglit/pipelines.yaml. Lists execute in order; named parallel members split and the following list item joins.","type":"object","additionalProperties":false,"required":["version","name","cache","stages"],"properties":{"version":{"const":1},"name":{"type":"string","minLength":1,"maxLength":160},"selfUpdate":{"type":"boolean","default":true,"description":"Automatically queue changes to this pipeline source or configuration. Admitted runs keep their frozen source; the latest pending source replaces older pending observations."},"description":{"type":"string","minLength":1,"maxLength":2000},"cache":{"type":"object","additionalProperties":false,"required":["directory"],"properties":{"directory":{"type":"string","minLength":1,"maxLength":1024}}},"inputs":{"type":"array","maxItems":128,"items":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^[A-Za-z0-9._/*?{}-]+$"}},"watch":{"type":"array","minItems":1,"maxItems":128,"uniqueItems":true,"description":"Optional literal package-relative file or directory paths that alone trigger subsequent automatic runs. Other source/configuration changes update the definition without starting a run. Initial discovery still admits the current source. Native publisher input freshness remains mandatory.","items":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?!\\.{1,2}(?:/|$))(?!.*\\/\\.{1,2}(?:/|$))[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"}},"stages":{"$ref":"#/components/schemas/PipelineConfigSequence"},"repair":{"type":"object","additionalProperties":false,"default":{"enabled":true,"notify":true},"properties":{"enabled":{"type":"boolean","default":true},"notify":{"type":"boolean","default":true}},"description":"Automatically diagnose and repair blocked execution on its original device, with owner notifications. Never bypasses native custody, operator pauses or approvals."}}}
     PublicCustomerStoreDownload:
       type: object
       additionalProperties: false
@@ -3689,7 +3735,7 @@ components:
           type: string
           format: uri
           enum:
-            - https://apps.apple.com/app/id6826745396
+            - https://apps.apple.com/app/id6754395814
             - https://apps.microsoft.com/detail/9NXF276M579P
         available:
           type: boolean
@@ -3757,11 +3803,11 @@ components:
     PipelineRunStatus: {"type":"string","enum":["queued","running","blocked","succeeded","paused","cancelled","superseded","unknown"]}
     PipelineStepDefinition: {"oneOf":[{"type":"object","additionalProperties":false,"required":["id","script"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"script":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]*$","maxLength":4096},"name":{"type":"string","minLength":1,"maxLength":160},"agent":{"allOf":[{"type":"string"},{"type":"number"}]},"employeeId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},"platform":{"enum":["darwin","win32","linux"]}}},{"type":"object","additionalProperties":false,"required":["id","agent"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"script":{"allOf":[{"type":"string"},{"type":"number"}]},"name":{"type":"string","minLength":1,"maxLength":160},"agent":{"type":"string","minLength":1,"maxLength":16000},"employeeId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},"platform":{"enum":["darwin","win32","linux"]}}}]}
     PipelineTargetMetadata: {"type":"object","additionalProperties":false,"description":"Display-only target details attached to a source or command stage; never proof of publication or an authorization grant.","required":["stageId","label","text"],"properties":{"stageId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"label":{"type":"string","minLength":1,"maxLength":80},"text":{"type":"string","minLength":1,"maxLength":2048},"url":{"type":"string","format":"uri","pattern":"^https://","maxLength":2048}}}
-    RemotePipelineDevice: {"type":"object","additionalProperties":false,"required":["deviceId","name","apiPath"],"properties":{"deviceId":{"type":"string","minLength":1,"maxLength":128},"name":{"type":"string","maxLength":256},"platform":{"type":"string","maxLength":64},"lastSeen":{"type":"string"},"enabled":{"type":"boolean"},"apiPath":{"type":"string","maxLength":512}}}
+    RemotePipelineDevice: {"type":"object","additionalProperties":false,"required":["deviceId","name","apiPath"],"properties":{"deviceId":{"type":"string","minLength":1,"maxLength":128},"name":{"type":"string","maxLength":256},"identityFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"platform":{"type":"string","maxLength":64},"lastSeen":{"type":"string"},"enabled":{"type":"boolean"},"apiPath":{"type":"string","maxLength":512},"identityPublicKey":{"type":"string","minLength":256,"maxLength":16384,"pattern":"^-----BEGIN PUBLIC KEY-----[\\s\\S]+-----END PUBLIC KEY-----\\s*$","description":"Current enrolled SPKI public key. Clients must verify its DER fingerprint against identityFingerprint before encrypted native transport."}}}
     RemotePipelineCatalog: {"type":"object","additionalProperties":false,"required":["authenticatedEmail","transport","devices"],"properties":{"authenticatedEmail":{"type":"string"},"transport":{"const":"device-encrypted"},"devices":{"type":"array","items":{"$ref":"#/components/schemas/RemotePipelineDevice"}}}}
     PipelineDefinition: {"type":"object","additionalProperties":false,"required":["id","name","description","packageName","steps","targetMetadata"],"properties":{"id":{"type":"string","pattern":"^(?:(?:agle|eglit):[a-z0-9][a-z0-9-]{0,63}|device:[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{1,128})$"},"name":{"type":"string","minLength":1,"maxLength":160},"description":{"type":"string","maxLength":2000},"packageName":{"type":"string","minLength":1,"maxLength":128},"steps":{"type":"array","items":{"$ref":"#/components/schemas/PipelineStepDefinition"},"maxItems":17},"targetMetadata":{"type":"array","maxItems":32,"items":{"$ref":"#/components/schemas/PipelineTargetMetadata"}},"stages":{"type":"array","maxItems":17,"items":{"$ref":"#/components/schemas/PipelineStageDefinition"}},"config":{"$ref":"#/components/schemas/PipelineConfigRevision"},"layout":{"$ref":"#/components/schemas/PipelineConfigSequence"}}}
     PipelineRun: {"type":"object","additionalProperties":false,"required":["id","pipelineId","sourceCommit","status","createdAt","startedAt","completedAt"],"properties":{"id":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},"pipelineId":{"type":"string","pattern":"^(?:(?:agle|eglit):[a-z0-9][a-z0-9-]{0,63}|device:[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{1,128})$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"status":{"$ref":"#/components/schemas/PipelineRunStatus"},"createdAt":{"type":"string","format":"date-time","maxLength":32},"startedAt":{"anyOf":[{"type":"string","format":"date-time","maxLength":32},{"type":"null"}]},"completedAt":{"anyOf":[{"type":"string","format":"date-time","maxLength":32},{"type":"null"}]},"historicalOnly":{"type":"boolean"},"nativeRecordedStatus":{"type":"string","maxLength":128},"legacyHistoryComplete":{"type":"boolean"}}}
-    PipelineStepAttempt: {"type":"object","additionalProperties":false,"required":["id","runId","stepId","attempt","status","exitCode","signal","startedAt","completedAt","logRef"],"properties":{"id":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},"runId":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},"stepId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"attempt":{"type":"integer","minimum":1,"maximum":9007199254740991},"status":{"type":"string","enum":["queued","running","blocked","succeeded","cancelled","unknown"]},"exitCode":{"anyOf":[{"type":"integer","minimum":-2147483648,"maximum":4294967295},{"type":"null"}]},"signal":{"anyOf":[{"type":"string","pattern":"^SIG[A-Z0-9]{1,24}$"},{"type":"null"}]},"startedAt":{"anyOf":[{"type":"string","format":"date-time","maxLength":32},{"type":"null"}]},"completedAt":{"anyOf":[{"type":"string","format":"date-time","maxLength":32},{"type":"null"}]},"logRef":{"anyOf":[{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},{"type":"null"}]},"task":{"type":"object","additionalProperties":false,"required":["taskId","runId","status"],"properties":{"taskId":{"type":"string","minLength":1,"maxLength":128},"runId":{"type":"string","minLength":1,"maxLength":128},"sessionId":{"type":"string","minLength":1,"maxLength":128},"status":{"enum":["queued","running","succeeded","failed","cancelled","unknown"]},"nativeStatus":{"type":"string","minLength":1,"maxLength":128},"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"}}},"error":{"type":"string","maxLength":2000},"resultPreview":{"type":"string","maxLength":500},"resultTruncated":{"type":"boolean"},"historicalOnly":{"type":"boolean"},"nativeRecordedStatus":{"type":"string","maxLength":128},"closureConfirmed":{"type":"boolean"}}}
+    PipelineStepAttempt: {"type":"object","additionalProperties":false,"required":["id","runId","stepId","attempt","status","exitCode","signal","startedAt","completedAt","logRef"],"properties":{"id":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},"runId":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},"stepId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"attempt":{"type":"integer","minimum":1,"maximum":9007199254740991},"status":{"type":"string","enum":["queued","running","blocked","succeeded","cancelled","unknown"]},"exitCode":{"anyOf":[{"type":"integer","minimum":-2147483648,"maximum":4294967295},{"type":"null"}]},"signal":{"anyOf":[{"type":"string","pattern":"^SIG[A-Z0-9]{1,24}$"},{"type":"null"}]},"startedAt":{"anyOf":[{"type":"string","format":"date-time","maxLength":32},{"type":"null"}]},"completedAt":{"anyOf":[{"type":"string","format":"date-time","maxLength":32},{"type":"null"}]},"logRef":{"anyOf":[{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},{"type":"null"}]},"task":{"type":"object","additionalProperties":false,"required":["taskId","runId","status"],"properties":{"taskId":{"type":"string","minLength":1,"maxLength":128},"runId":{"type":"string","minLength":1,"maxLength":128},"sessionId":{"type":"string","minLength":1,"maxLength":128},"status":{"enum":["queued","running","succeeded","failed","cancelled","unknown"]},"nativeStatus":{"type":"string","minLength":1,"maxLength":128},"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"}}},"error":{"type":"string","maxLength":2000},"resultPreview":{"type":"string","maxLength":500},"resultTruncated":{"type":"boolean"},"historicalOnly":{"type":"boolean"},"nativeRecordedStatus":{"type":"string","maxLength":128},"closureConfirmed":{"type":"boolean"},"executionKind":{"type":"string","enum":["command","artifact-import"]},"artifactImport":{"type":"object","additionalProperties":false,"required":["kind","builderHost","sourceCommit","builderRunId","builderAttemptId","manifestSha256"],"properties":{"kind":{"const":"artifact-import"},"builderHost":{"type":"string","maxLength":253},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"builderRunId":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},"builderAttemptId":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},"manifestSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"builder":{"type":"string","enum":["brian","mike"]}}}}}
     PipelineExecution: {"type":"object","additionalProperties":false,"required":["run","steps","attempts","attemptsTruncated"],"properties":{"run":{"$ref":"#/components/schemas/PipelineRun"},"steps":{"type":"array","items":{"$ref":"#/components/schemas/PipelineStepDefinition"},"minItems":1,"maxItems":17},"attempts":{"type":"array","items":{"$ref":"#/components/schemas/PipelineStepAttempt"},"maxItems":128},"attemptsTruncated":{"type":"boolean"},"stages":{"type":"array","maxItems":17,"items":{"$ref":"#/components/schemas/PipelineStageDefinition"}},"config":{"$ref":"#/components/schemas/PipelineConfigRevision"}}}
     PipelineRunPacket: {"type":"object","additionalProperties":false,"required":["version","runnerId","targetId","execution","updatedAt"],"properties":{"version":{"const":1},"runnerId":{"type":"string","enum":["agle","eglit"]},"targetId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"execution":{"$ref":"#/components/schemas/PipelineExecution"},"updatedAt":{"type":"string","format":"date-time","maxLength":32}}}
     PipelineRunIndex: {"type":"object","additionalProperties":false,"required":["version","pipelineId","runId","sourceCommit","createdAt","startedAt","updatedAt"],"properties":{"version":{"const":1},"pipelineId":{"type":"string","pattern":"^(agle|eglit):[a-z0-9][a-z0-9-]{0,63}$"},"runId":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"createdAt":{"type":"string","format":"date-time","maxLength":32},"startedAt":{"anyOf":[{"type":"string","format":"date-time","maxLength":32},{"type":"null"}]},"updatedAt":{"type":"string","format":"date-time","maxLength":32}}}
@@ -3881,8 +3927,8 @@ components:
     PipelineListenerContinuation: {"type":"object","additionalProperties":false,"required":["parentJobId","parentUpdatedAt","parentSource","parentBuildPid","parentBuildBirthDigest","parentBuildPlanDigest","continuedAt"],"properties":{"parentJobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"parentUpdatedAt":{"type":"integer","minimum":1},"parentSource":{"type":"string","pattern":"^[a-f0-9]{40}$"},"parentBuildPid":{"type":"integer","minimum":1},"parentBuildBirthDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"parentBuildPlanDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"continuedAt":{"type":"integer","minimum":1},"kind":{"const":"windows-detached-original-v1"},"parentInspection":{"$ref":"#/components/schemas/PipelineListenerHandoffInspection"}},"dependentRequired":{"kind":["parentInspection"],"parentInspection":["kind"]}}
     PipelineListenerUpdate:
       oneOf:
-        - {"type":"object","additionalProperties":false,"required":["state","source","deviceId","physicalHost","revision","requestedAt","updatedAt","oldPid","newPid","reason"],"properties":{"state":{"enum":["waiting-idle","staging-build","handoff-build","build-ready","staging","handoff","verified"]},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"deviceId":{"const":"6274c588cc041450"},"physicalHost":{"const":"allens-macbook-pro.tailnet.ts.net"},"revision":{"type":"integer","minimum":0},"requestedAt":{"type":"integer"},"updatedAt":{"type":"integer"},"oldPid":{"type":["integer","null"],"minimum":1},"newPid":{"type":["integer","null"],"minimum":1},"reason":{"enum":["none","original-command-busy","original-feature-busy","native-outcome-unconfirmed"]},"version":{"const":2},"buildOldPid":{"type":["integer","null"],"minimum":1},"buildNewPid":{"type":["integer","null"],"minimum":1},"buildBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"newBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"}}}
-        - {"type":"object","additionalProperties":false,"required":["state","source","deviceId","physicalHost","revision","requestedAt","updatedAt","oldPid","newPid","reason","version"],"properties":{"state":{"enum":["waiting-idle","staging-build","handoff-build","build-ready","staging","handoff","verified"]},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"deviceId":{"const":"ecc0ab8810cb1ebf"},"physicalHost":{"const":"allens-windows.tailnet.ts.net"},"revision":{"type":"integer","minimum":0},"requestedAt":{"type":"integer"},"updatedAt":{"type":"integer"},"oldPid":{"type":["integer","null"],"minimum":1},"newPid":{"type":["integer","null"],"minimum":1},"reason":{"enum":["none","original-command-busy","original-feature-busy","native-outcome-unconfirmed"]},"version":{"const":3},"buildOldPid":{"type":["integer","null"],"minimum":1},"buildNewPid":{"type":["integer","null"],"minimum":1},"buildBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"newBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"profile":{"$ref":"#/components/schemas/PipelineWindowsDesktopProfile"}}}
+        - {"type":"object","additionalProperties":false,"required":["state","source","deviceId","physicalHost","revision","requestedAt","updatedAt","oldPid","newPid","reason"],"properties":{"state":{"enum":["waiting-idle","staging-build","handoff-build","build-ready","staging","handoff","verified"]},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"physicalHost":{"type":"string","pattern":"^[a-z0-9-]+\\.tailnet\\.ts\\.net$","maxLength":253},"revision":{"type":"integer","minimum":0},"requestedAt":{"type":"integer"},"updatedAt":{"type":"integer"},"oldPid":{"type":["integer","null"],"minimum":1},"newPid":{"type":["integer","null"],"minimum":1},"reason":{"enum":["none","original-command-busy","original-feature-busy","native-outcome-unconfirmed"]},"version":{"const":2},"buildOldPid":{"type":["integer","null"],"minimum":1},"buildNewPid":{"type":["integer","null"],"minimum":1},"buildBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"newBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"}}}
+        - {"type":"object","additionalProperties":false,"required":["state","source","deviceId","physicalHost","revision","requestedAt","updatedAt","oldPid","newPid","reason","version"],"properties":{"state":{"enum":["waiting-idle","staging-build","handoff-build","build-ready","staging","handoff","verified"]},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"physicalHost":{"type":"string","pattern":"^[a-z0-9-]+\\.tailnet\\.ts\\.net$","maxLength":253},"revision":{"type":"integer","minimum":0},"requestedAt":{"type":"integer"},"updatedAt":{"type":"integer"},"oldPid":{"type":["integer","null"],"minimum":1},"newPid":{"type":["integer","null"],"minimum":1},"reason":{"enum":["none","original-command-busy","original-feature-busy","native-outcome-unconfirmed"]},"version":{"const":3},"buildOldPid":{"type":["integer","null"],"minimum":1},"buildNewPid":{"type":["integer","null"],"minimum":1},"buildBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"newBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"profile":{"$ref":"#/components/schemas/PipelineWindowsDesktopProfile"}}}
     PipelineWindowsDesktopProfile:
       description: Immutable native custody pins for the original Windows listener job. No secret paths or key material.
       type: object
@@ -4622,7 +4668,7 @@ components:
       required: [location, deviceId, deviceName, connected, revision, canMove]
       properties:
         location: { type: string, enum: [cloud, moving, device], readOnly: true }
-        deviceId: { type: string, const: 6274c588cc041450, readOnly: true }
+        deviceId: { type: string, pattern: '^[a-f0-9]{16}$', readOnly: true }
         deviceName: { type: string, readOnly: true }
         connected: { type: boolean, readOnly: true }
         revision: { type: integer, minimum: 0, readOnly: true }
@@ -4748,7 +4794,7 @@ components:
           properties:
             type: { type: string, const: challenge }
             version: { type: integer, const: 1 }
-            deviceId: { type: string, const: 6274c588cc041450 }
+            deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
             nonce: { type: string, format: uuid }
         - type: object
           additionalProperties: false
@@ -6449,9 +6495,6 @@ components:
               integration: { type: string, enum: [desktop-runner, resource-runner, shared-release, local, pending] }
               note: { type: string }
               url: { type: string }
-    MusicRequest: {"oneOf":[{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"capabilities"}},"required":["action"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"import_audio"},"audio_base64":{"type":"string","minLength":1,"maxLength":41943040}},"required":["action","audio_base64"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"separate"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_lyrics"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"replace_lyrics"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"original_text":{"type":"string","minLength":1,"maxLength":500},"replacement_text":{"type":"string","minLength":1,"maxLength":500},"start_seconds":{"type":"number","minimum":0,"maximum":300},"end_seconds":{"type":"number","exclusiveMinimum":0,"maximum":300},"seed":{"type":"integer","minimum":0,"maximum":2147483647}},"required":["action","asset_id","idempotency_key","original_text","replacement_text","start_seconds","end_seconds"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_job"},"job_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"cancel_job"},"job_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_asset"},"asset_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"import_score"},"format":{"type":"string","enum":["pdf","png","musicxml","midi"]},"data_base64":{"type":"string","minLength":1,"maxLength":41943040}},"required":["action","format","data_base64"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_notes"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"tempo":{"type":"number","minimum":30,"maximum":240}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_score"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"render_score"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"generate_song"},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"prompt":{"type":"string","minLength":1,"maxLength":4000,"description":"Musical style: genre, instruments, vocal character, language and tempo."},"lyrics":{"type":"string","minLength":1,"maxLength":4000,"description":"Words to sing, with section tags such as [Verse] and [Chorus]."},"abc":{"type":"string","minLength":1,"maxLength":20000,"description":"Optional YuE2 melody ABC with Vocal and Ins voices."},"seed":{"type":"integer","minimum":0,"maximum":2147483647},"max_tokens":{"type":"integer","minimum":128,"maximum":2048,"description":"Semantic token budget; defaults to 1024. Inspect truncated flags."}},"required":["action","idempotency_key","prompt","lyrics"]}],"discriminator":{"propertyName":"action"}}
-    MusicResult: {"type":"object","description":"Job status, private output asset references and model diagnostics. YuE2 generates WAV audio; AuK edits bounded lyrics. Listening and score review required.","additionalProperties":true}
-    MusicWorkerRequest: {"oneOf":[{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"claim"}},"required":["action"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"heartbeat"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id","lease_token"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"complete"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"result":{"type":"object","additionalProperties":true}},"required":["action","job_id","lease_token","result"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"fail"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"error":{"type":"string","maxLength":2000}},"required":["action","job_id","lease_token","error"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_asset"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"asset_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id","lease_token","asset_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"put_asset"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"audio_base64":{"type":"string","maxLength":41943040}},"required":["action","job_id","lease_token","audio_base64"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"put_asset"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"format":{"type":"string","enum":["musicxml","midi","svg","pdf","png"]},"data_base64":{"type":"string","minLength":1,"maxLength":41943040}},"required":["action","job_id","lease_token","format","data_base64"]}],"discriminator":{"propertyName":"action"}}
     PublicApiVmRestart:
       type: object
       additionalProperties: false
@@ -6462,14 +6505,31 @@ components:
         status: { type: string, enum: [queued, restart_started, failed, expired] }
         expires_at: { type: string, format: date-time }
         poll_interval_seconds: { type: integer, const: 60 }
+    AccountTeamSetup:
+      type: object
+      additionalProperties: false
+      required: [requestId, teamName, workspaceId, managerDeviceId, managerAgentId, deviceIds]
+      properties:
+        requestId: { type: string, format: uuid }
+        teamId: { type: string, minLength: 1, maxLength: 128, description: Existing team to update; omission creates a new account-owned team. }
+        companyId: { type: string, minLength: 1, maxLength: 128, description: Existing policy scope when importing an existing team. The backend independently verifies accepted administration and device ownership; this identifier grants no access. }
+        teamName: { type: string, minLength: 1, maxLength: 120, description: Unique for this owner after trimming and case folding. Different owners may use the same name; presentation disambiguates them by owner email. }
+        workspaceId: { type: string, minLength: 1, maxLength: 128 }
+        managerAgentId: { type: string, minLength: 1, maxLength: 128 }
+        managerDeviceId: { type: string, minLength: 1, maxLength: 128 }
+        deviceIds:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 128 }
     TeamManagementSnapshot:
       type: object
       additionalProperties: false
-      required: [teams, partial, coverage, canMonitorAllTeams]
+      required: [teams, partial, coverage]
       properties:
-        canMonitorAllTeams: { type: boolean, description: Backend-derived directory monitoring permission for the authenticated human. Grants read access only within the managed catalog. }
-        coverage: { type: string, const: managed_teams }
-        teams: { type: array, maxItems: 100, description: Teams administered by the authenticated human or all centrally registered teams when the human has platform directory monitoring permission., items: { $ref: '#/components/schemas/TeamManagementTeam' } }
+        coverage: { type: string, const: account_teams }
+        teams: { type: array, maxItems: 100, description: Teams owned by or shared with the authenticated account., items: { $ref: '#/components/schemas/TeamManagementTeam' } }
         partial: { type: boolean }
     TeamManagementTeam:
       type: object
@@ -6477,7 +6537,7 @@ components:
       required: [companyId, teamId, teamName, workspaceId, workspaceName, revision, canManage, agents, members]
       properties:
         companyId: { type: string }
-        canManage: { type: boolean, description: Fresh accepted team_admin membership. Read-only monitoring never grants this capability. }
+        canManage: { type: boolean, description: Fresh accepted team_admin membership. }
         teamId: { type: string }
         teamName: { type: string }
         workspaceId: { type: string }
@@ -7158,6 +7218,23 @@ components:
           type: string
         connectorToken:
           type: string
+        transport:
+          type: string
+          enum: [private, public]
+          description: Private transport requires a QUIC connector and authenticated gateway health checks; the hostname is only a logical routing label.
+    PublicApiComputerRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [deviceId, deviceName]
+      properties:
+        deviceId: { type: string, minLength: 1, maxLength: 128 }
+        deviceName: { type: string, minLength: 1, maxLength: 120 }
+        publicKey: { type: string, maxLength: 8192, description: This computer's public signing key. The private key remains on the computer. Existing key pins cannot be overwritten. }
+        appVersion: { type: string, maxLength: 128 }
+        platform: { type: string, enum: [mac, win, linux] }
+        specs: { $ref: '#/components/schemas/PublicApiDeviceSpecs' }
+        agentEmailBoxes: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/PublicApiAgentEmailBox' } }
+        enabled: { type: boolean }
     PublicApiDeviceTunnelRegistrationRequest:
       type: object
       required:
@@ -7200,6 +7277,10 @@ components:
               type: string
             appVersion:
               type: string
+            private_transport_version:
+              type: integer
+              enum: [1]
+              description: Supports private Workers VPC, QUIC and signed gateway health checks.
         mcpServerInfo:
           type: object
           additionalProperties: true
@@ -7280,8 +7361,9 @@ components:
           required: [id, name, role]
           description: Code-owned team presentation. Does not grant workspace or device access.
           properties:
-            id: { type: string }
+            id: { type: string, minLength: 1 }
             name: { type: string }
+            ownerEmail: { type: string, format: email, description: Verified team owner email for duplicate-name disambiguation. }
             role: { type: string, enum: [Manager, IC] }
         deviceId:
           type: string
@@ -7304,7 +7386,6 @@ components:
           enum:
             - personal
             - shared
-            - managed
         scopeType:
           type: string
           enum:
@@ -7511,6 +7592,7 @@ components:
             - email_code
     PublicApiDemoRequest:
       type: object
+      additionalProperties: false
       required:
         - email
       properties:
@@ -7521,19 +7603,6 @@ components:
           type: string
           enum:
             - whitelist
-            - hire_employee
-        maxAnnualCommitUsd:
-          type: integer
-          minimum: 1
-        computerCount:
-          type: integer
-          minimum: 1
-        workflowDescription:
-          type: string
-          maxLength: 4000
-        workflowFrequency:
-          type: string
-          maxLength: 1000
     PublicApiDemoRequestResponse:
       type: object
       required:
@@ -7556,7 +7625,6 @@ components:
           type: string
           enum:
             - whitelist
-            - hire_employee
     PublicApiRefreshTokenRequest:
       type: object
       required:

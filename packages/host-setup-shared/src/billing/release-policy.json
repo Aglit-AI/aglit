@@ -1,3 +1,5 @@
 {
-  "paidAccessEnabled": false
+  "paidAccessEnabled": false,
+  "purchasesEnabled": false,
+  "webCheckoutEnabled": true
 }

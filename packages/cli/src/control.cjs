@@ -1,11 +1,11 @@
 'use strict';
-const fs = require('node:fs');
-const net = require('node:net');
-const crypto = require('node:crypto');
 
 // One authenticated request per connection, with no automatic mutation replay.
 // This is the existing native SDK handshake, not a new localhost HTTP API.
 function control(configPath, action, fields = {}) {
+  // Host serializes this fixed client for its verified guest Node transport.
+  // Keep builtins inside the function so bundling cannot leave free aliases.
+  const fs = require('node:fs'),net = require('node:net'),crypto = require('node:crypto');
   const stat = fs.lstatSync(configPath);
   if (!stat.isFile() || stat.isSymbolicLink() || fs.realpathSync(configPath) !== configPath || stat.nlink !== 1 || stat.size > 65536 ||
       process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)) throw Error('Private native control configuration required');
@@ -22,7 +22,7 @@ function control(configPath, action, fields = {}) {
     const id = crypto.randomUUID();
     const socket = net.createConnection(config.endpoint);
     let buffer = '', authenticated = false, settled = false;
-    const timeout = setTimeout(() => finish(Error('Native command timed out; its outcome may be uncertain. Check aglit status before retrying.')), action === 'permissions' ? 5 * 60000 : 30000);
+    const timeout = setTimeout(() => finish(Error('Native command timed out; its outcome may be uncertain. Check aglit status before retrying.')), ['permissions','enroll-team'].includes(action) ? 5 * 60000 : ['enable','models-test','models-login'].includes(action) ? 120000 : 30000);
     const finish = (error, result) => {
       if (settled) return;
       settled = true; clearTimeout(timeout); socket.destroy();

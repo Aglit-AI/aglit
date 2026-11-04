@@ -66,13 +66,7 @@ const trackedNativeArtifactFiles = [
   path.join('bin', 'screen-capture-helper.app', 'Contents', 'MacOS', 'screen-capture-helper'),
 ];
 
-const trackedUiRootFiles = [
-  'index.html',
-  'dialog-overlay.html',
-  'screen-overlay.html',
-  'session-overlay.html',
-  'stream-dock.html',
-];
+const { REQUIRED_HTML_ENTRIES: trackedUiRootFiles } = require('./validate-dist-assets.js');
 
 const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
 
@@ -292,6 +286,7 @@ if (process.env.AGLIT_PACKAGE_RELEASE_VERSION) {
 }
 const info = {
   computerUseControlVersion: 1,
+  miniComputerBootstrapVersion: 1,
   version,
   buildId,
   fingerprint,

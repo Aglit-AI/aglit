@@ -40,7 +40,7 @@ export function mountCustomerMacStoreBilling(options: { window: () => BrowserWin
     const request = parseMacStoreBillingRequest(value);
     await allowed(event);
     if (process.platform !== 'darwin' || process.mas !== true) throw new Error('Install Aglit from the Mac App Store to manage this subscription');
-    if (!releasePolicy.paidAccessEnabled && (request.action === 'catalog' || request.action === 'purchase')) throw new Error('This release is free. New purchases are disabled.');
+    if (!releasePolicy.purchasesEnabled && (request.action === 'catalog' || request.action === 'purchase')) throw new Error('New subscription purchases are currently disabled.');
     if (pending) throw new Error('An App Store request is already in progress');
     pending = true;
     try {

@@ -3,11 +3,19 @@
 // Shared by Pipeline eligibility and final runtime packaging. Compiled baseline
 // comparison remains mandatory: this classifier is an early conservative guard.
 const APPLICATION_ROOTS = [
-  'packages/desktop-app/src/', 'packages/desktop-app/api/src/',
+  'packages/runtime-ui/', 'packages/desktop-app/src/', 'packages/desktop-app/api/src/',
   'packages/desktop-app/electron/', 'packages/types/schema/', 'packages/types/src/',
   'packages/sdk/src/', 'packages/crypto/src/', 'packages/public-api-client/src/',
   'packages/shared-ui/src/', 'packages/root-workspace/src/', 'packages/default-workspace/src/',
 ];
+// Measured in the 17471 compiled native supervisor/entry closure. These are
+// application-looking leaves, but changing them changes retained native bytes.
+const RETAINED_ENTRY_INPUTS = new Set([
+  'packages/pipeline-app/src/pipeline-controller-activation-recovery.cjs',
+  'packages/pipeline-app/src/pipeline-automatic-repair.cjs',
+  'packages/desktop-app/api/src/services/core/device-pipeline-agent-adapter.ts',
+  'packages/desktop-app/electron/computer-use-application.cjs',
+]);
 // Separate applications are not desktop runtime dependencies. Their lockfile or
 // shared-package changes are still classified below; final controller/publisher
 // byte comparison remains mandatory for every runtime archive.
@@ -36,6 +44,7 @@ const NATIVE_CONTRACT = /(?:^|\/)(?:deployment-control|customer-local-setup-cont
 function changedSourceNeedsNativeRelease(name) {
   if (typeof name !== 'string' || !name || name.startsWith('/') || name.includes('\\') ||
       name.split('/').some(part => !part || part === '.' || part === '..')) return true;
+  if (RETAINED_ENTRY_INPUTS.has(name)) return true;
   // Source/build/packaging configuration can change the shipped native closure.
   if (name === 'package.json' || name === 'pnpm-lock.yaml' || name === 'pnpm-workspace.yaml' ||
       name.startsWith('patches/') || name.startsWith('scripts/install/') ||

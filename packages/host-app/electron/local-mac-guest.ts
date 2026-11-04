@@ -1,4 +1,5 @@
 import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
+import { ANYWHERE_ACCESS_APPROVAL_HEADER, forwardAnywhereAccessApproval } from '../../host-setup-shared/src/native/anywhere-access-approval';
 import { CUSTOMER_HOST_SOURCE_UI_PREFIX } from '../../host-setup-shared/src/contracts/customer-host-console';
 import {isNativeCustomerFactoryActivation} from './customer-mac-guest-authority';
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
@@ -558,6 +559,16 @@ export class LocalMacGuestController {
         ? {accept:request.headers.accept ?? '*/*',host:'127.0.0.1:5174'}
         : customerViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers);
       delete headers['x-aglit-local-guest-token'];
+      const osApproval = request.headers[ANYWHERE_ACCESS_APPROVAL_HEADER];
+      delete headers[ANYWHERE_ACCESS_APPROVAL_HEADER];
+      if (osApproval !== undefined) {
+        try {
+          if (request.method !== 'PUT' || !/^\/(?:api\/)?system\/settings\/anywhere-access$/.test(new URL(request.url!, 'http://local.invalid').pathname) ||
+            typeof headers['x-aglit-sdk-authorization'] !== 'string') throw Error('Local settings approval scope denied');
+          headers[ANYWHERE_ACCESS_APPROVAL_HEADER] = forwardAnywhereAccessApproval(token,
+            headers['x-aglit-sdk-authorization'], osApproval);
+        } catch { response.writeHead(403).end(); return; }
+      }
       const upstream = http.request(
         { socketPath:sourceUi ? sourceUiSocket : socketPath, path:sourceUi ? request.url!.slice(CUSTOMER_HOST_SOURCE_UI_PREFIX.length) : request.url, method: request.method, headers },
         guestResponse => {

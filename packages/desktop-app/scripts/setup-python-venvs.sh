@@ -10,7 +10,7 @@
 #
 # Examples:
 #   ./scripts/setup-python-venvs.sh           # Setup all venvs
-#   ./scripts/setup-python-venvs.sh home-assistant
+#   ./scripts/setup-python-venvs.sh litellm
 #
 
 set -e
@@ -104,14 +104,11 @@ create_venv() {
   "$pip_path" install --quiet --upgrade pip
 }
 
-setup_home_assistant() {
-  local venv_path="$VENVS_DIR/home-assistant"
-  create_venv "home-assistant"
-
-  echo "  home-assistant: Installing packages (this takes a while)..."
-  "$venv_path/bin/pip" install --quiet \
-    homeassistant
-  echo "  home-assistant: Done"
+setup_litellm() {
+  create_venv "litellm"
+  local python_path="$VENVS_DIR/litellm/bin/python"
+  if [[ "$PLATFORM" == "win32" ]]; then python_path="$VENVS_DIR/litellm/Scripts/python.exe"; fi
+  "$python_path" -m pip install --quiet --require-hashes -r "$SCRIPT_DIR/../../runtime-api/python/requirements.txt"
 }
 
 # Main
@@ -124,12 +121,12 @@ mkdir -p "$VENVS_DIR"
 if [[ -n "$1" ]]; then
   # Setup specific venv
   case "$1" in
-    home-assistant) setup_home_assistant ;;
+    litellm) setup_litellm ;;
     *) echo "Unknown venv: $1"; exit 1 ;;
   esac
 else
   # Setup all venvs
-  setup_home_assistant
+  setup_litellm
 fi
 
 echo ""

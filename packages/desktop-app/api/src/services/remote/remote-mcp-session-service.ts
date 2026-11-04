@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 
-import { SessionManager } from '../core/session-manager';
+import { getAgentSessionPath } from '../chat/session-path-resolver';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import {
@@ -11,12 +11,12 @@ import {
   unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
 import { ChatHistoryService } from '../chat/chat-history-service';
-import { writeSessionConfigFile } from '../chat/session-config-utils';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
   hasSessionTimelineEntries,
-} from '../chat/session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 interface SessionBootstrapOptions {
   agentId: string;
@@ -32,7 +32,6 @@ export class RemoteMcpSessionService {
   private static readonly PROVIDER_ID = 'remote-mcp';
 
   constructor(
-    @inject(SessionManager) private readonly sessionManager: SessionManager,
     @inject('StorageManager') private readonly storageManager: FileStorageManager,
     @inject(ChatHistoryService) private readonly sessionsService: ChatHistoryService,
     @inject(LiveStreamControllerService)
@@ -134,13 +133,7 @@ export class RemoteMcpSessionService {
 
   async ensureSessionInitialized(options: SessionBootstrapOptions): Promise<string> {
     await this.sessionsService.ensureSessionExists(options.agentId, options.sessionId);
-    const sessionPath = await this.sessionManager.initializeSession({
-      agentId: options.agentId,
-      sessionId: options.sessionId,
-      agentName: options.agentName,
-      agentDescription: options.agentDescription,
-      tools: options.toolIds,
-    });
+    const sessionPath = getAgentSessionPath(this.storageManager, options.agentId, options.sessionId, { ensureDirectory: true });
 
     await this.ensureSessionTimeline(sessionPath);
     await this.ensureSessionConfig(sessionPath, { agentVersion: options.agentVersion });

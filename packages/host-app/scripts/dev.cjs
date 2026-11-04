@@ -12,6 +12,7 @@ if (process.platform === 'darwin') {
 const {randomUUID,createHash}=require('node:crypto');
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),output=path.join(root,'.dev');
+let developmentCompiler;
 let ownerStopRequested=false;const ownerStop=message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-development-stop-v1')ownerStopRequested=true;};process.on('message',ownerStop);
 if(process.platform!=='win32')throw Error('Windows development required');
 let resources=path.join(output,'resources'),fresh=true,paused=false,accountsOnly=false,profileId,existingVmCpus;
@@ -20,6 +21,7 @@ const sharedAt=args.indexOf('--shared-desktop-development'),sharedDesktop=shared
 const sourceArgs=args.filter(value=>value.startsWith('--aglit-host-source'));
 if(sourceArgs.length){if(!sharedDesktop||sourceArgs.length!==2||sourceArgs.filter(value=>/^--aglit-host-source=[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value)).length!==1||sourceArgs.filter(value=>/^--aglit-host-source-transport=([1-9][0-9]{0,4}):[A-Za-z0-9+/=]+$/.test(value)&&Number(value.split('=')[1].split(':')[0])<=65535).length!==1)throw Error('Closed native Desktop source transport required');for(const value of sourceArgs)args.splice(args.indexOf(value),1);}
 
+const cliSetupAt=args.indexOf('--cli-setup'),cliSetup=cliSetupAt>=0;if(cliSetup)args.splice(cliSetupAt,1);
 const openVmmAt=args.indexOf('--openvmm-dev'),openVmm=openVmmAt>=0;if(openVmm)args.splice(openVmmAt,1);if(openVmm&&process.platform!=='win32')throw Error('OpenVMM requires Windows source development');
 const compileAt=args.indexOf('--compile-only');let compileOnly=compileAt>=0;
 if(compileOnly)args.splice(compileAt,1);
@@ -77,6 +79,7 @@ if(resume&&(newComputer||setupArgument||accountsOnly))throw Error('Resume requir
 if(newComputer&&miniComputer)throw Error('Choose a new computer or an existing profile');
 if(process.platform==='win32'&&!fresh)throw Error('Windows development never adopts a managed employee');
 if(background&&!fresh)throw Error('Background development never opens a managed employee');
+if(cliSetup&&(!sharedDesktop||!background))throw Error('CLI setup requires bounded native shared development');
 
 if(profileId&&(!fresh||miniComputer||newComputer||process.platform!=='darwin'))throw Error('Separate source development profile required');
 if(profileId)console.info(JSON.stringify({kind:'aglit-development-profile-v1',profileId}));
@@ -85,8 +88,9 @@ const tooling=path.join(output,'tooling/node_modules');
 const resolve=name=>require.resolve(name,{paths:[root,tooling]});
 (async()=>{
  require('./prepare-development-contract.cjs')();
- const esbuild=require(resolve('esbuild'));
- const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:sharedDesktop?'true':'false'};
+ const esbuild=developmentCompiler=require(resolve('esbuild'));
+ const sourceNative=require('./prepare-windows-store-source-native.cjs').prepareWindowsStoreSourceNative(root);
+ const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:sharedDesktop?'true':'false',__AGLIT_WINDOWS_SOURCE_NATIVE_ROOT__:JSON.stringify(sourceNative.root),__AGLIT_WINDOWS_SOURCE_STORE_PACKAGE__:JSON.stringify(JSON.stringify(sourceNative.provenance.package))};
  const alias={'@aglit-ai/types':path.resolve(root,'../types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.resolve(root,'../host-setup-shared/src/contracts/oauth-proxy-release.cjs')};
  for(const name of ['account-model-default','customer-oauth-account','customer-mac-store-engine'])alias['@aglit-ai/host-setup-shared/contracts/'+name]=path.resolve(root,'../host-setup-shared/src/contracts/'+name+'.ts');
  if(process.platform==='win32'){
@@ -104,7 +108,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
   fs.mkdirSync(resources,{recursive:true});
   for(const name of ['customer-windows-unattended.xml','customer-windows-postinstall.cmd'])fs.copyFileSync(path.join(root,'electron',name),path.join(resources,name));
  }
- const nativeCompiler={entryPoints:[path.join(root,'dev/windows-main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){if(openVmm)build.onResolve({filter:/customer-windows-custody$/},()=>({path:path.join(root,'dev/openvmm-custody.ts')}));build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})};
+ const nativeCompiler={entryPoints:[path.join(root,'dev/windows-main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){build.onResolve({filter:/customer-windows-codex-resource$/},()=>({path:path.join(root,'dev/windows-codex-resource.ts')}));build.onResolve({filter:/customer-windows-openvmm-assets$/},args=>args.importer===path.join(root,'dev/windows-openvmm-assets.ts')?undefined:{path:path.join(root,'dev/windows-openvmm-assets.ts')});if(openVmm)build.onResolve({filter:/customer-windows-custody$/},()=>({path:path.join(root,'dev/openvmm-custody.ts')}));build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})};
  await esbuild.build(nativeCompiler);
  if(process.platform==='win32'){
   await esbuild.build({...nativeCompiler,entryPoints:[path.join(root,'dev/windows-storage-migration.ts')],outfile:path.join(output,'windows-storage-migration.cjs')});
@@ -128,7 +132,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
  if(process.platform==='win32')for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
  // The source-only NAT guest receives authenticated direct ICE candidates.
- const nativeArgs=[path.join(output,'main.cjs'),...(openVmm?['--disable-features=WebRtcHideLocalIpsWithMdns']:[]),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(sharedDesktop?['--shared-desktop-development',...sourceArgs]:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(resume?['--resume-mini-computer']:[]),...(inspectEngineControl?['--inspect-openvmm-control']:[]),...(inspectNativeTabs?['--inspect-native-tabs']:[]),...(inspectProduct?['--inspect-product']:[]),...(inspectReply?['--inspect-chat-reply']:[]),...(inspectToolReply?['--inspect-tool-reply']:[]),...(inspectDesktopUi?['--inspect-desktop-ui']:[]),...(refreshApplication?['--refresh-development-application']:[]),...(inspectStability?['--inspect-connection-stability']:[]),...(inspectReconnect?['--inspect-reconnect']:[]),...((showHost||process.platform==='win32')?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])]
+ const nativeArgs=[path.join(output,'main.cjs'),...(openVmm?['--disable-features=WebRtcHideLocalIpsWithMdns']:[]),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(sharedDesktop?['--shared-desktop-development',...sourceArgs]:[]),...(cliSetup?['--cli-setup']:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(resume?['--resume-mini-computer']:[]),...(inspectEngineControl?['--inspect-openvmm-control']:[]),...(inspectNativeTabs?['--inspect-native-tabs']:[]),...(inspectProduct?['--inspect-product']:[]),...(inspectReply?['--inspect-chat-reply']:[]),...(inspectToolReply?['--inspect-tool-reply']:[]),...(inspectDesktopUi?['--inspect-desktop-ui']:[]),...(refreshApplication?['--refresh-development-application']:[]),...(inspectStability?['--inspect-connection-stability']:[]),...(inspectReconnect?['--inspect-reconnect']:[]),...((showHost||process.platform==='win32')?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])]
  if(process.platform==='win32'&&!openVmm){try{await require('./windows-store-development.cjs').launchWindowsStoreDevelopment(electron,root,nativeArgs,{shouldStop:()=>ownerStopRequested});}finally{process.removeListener('message',ownerStop);esbuild.stop();}return;}
  const child=spawn(electron,nativeArgs,{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
  const stopFile=path.join(output,'openvmm-stop.json');
@@ -136,6 +140,6 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  if(stopTimer)child.once('exit',()=>clearInterval(stopTimer));
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{if(process.platform==='win32'){if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});}else child.kill(signal);});
  child.once('exit',code=>{esbuild.stop();process.exitCode=code??1;});
-})().catch(error=>{console.error(error.message);process.exitCode=1;});
+})().catch(async error=>{process.removeListener('message',ownerStop);await developmentCompiler?.stop();if(process.connected)process.disconnect();console.error(error.message);process.exitCode=1;});
 
 }

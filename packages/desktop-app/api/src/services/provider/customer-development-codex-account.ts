@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createExpiringCredentialCache } from '@aglit-ai/runtime-api/provider/expiring-credentials';
 import { readCustomerGuestLocalOwner } from '../user/customer-guest-local-owner';
 import { parseCustomerMacModelSelection } from '../../../../electron/customer-mac-model-selection-contract';
 import { customerDevelopmentCodexAuthPath, parseCustomerDevelopmentCodexAuthRequest, parseCustomerDevelopmentCodexAuthTokens, type CustomerDevelopmentCodexAuthTokens } from '../../../../electron/customer-guest-service-contract';
+
+const accessTokens = createExpiringCredentialCache<CustomerDevelopmentCodexAuthTokens>();
 
 /** Explicit source-development account routing, never a failed-proxy fallback. */
 export function usesCustomerDevelopmentCodexAccount(): boolean {
@@ -43,6 +46,7 @@ export function removeDevelopmentCodexProxyEnvironment(env: Record<string, strin
 export async function readCustomerDevelopmentCodexAuthTokens(
   sessionId: string, refresh?: { expectedAccountId: string }
 ): Promise<CustomerDevelopmentCodexAuthTokens> {
+  let cacheKey: string | undefined;
   try {
     if (!usesCustomerDevelopmentCodexAccount() || !/^[A-Za-z0-9._-]{1,128}$/.test(sessionId))
       throw Error('Original development guest required');
@@ -98,6 +102,7 @@ export async function readCustomerDevelopmentCodexAuthTokens(
     const selectionFile = path.join(profile, 'mac-model-selection.json');
     const selection = parseCustomerMacModelSelection(read(selectionFile), owner);
     if (selection.provider !== 'codex') throw Error('Original selected Codex account required');
+    cacheKey = JSON.stringify([owner, connection.connectionId, selection, sessionId]);
     const assertCurrent = async (signal: AbortSignal) => {
       if (!usesCustomerDevelopmentCodexAccount() || JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner) ||
           JSON.stringify(read(connectionFile)) !== JSON.stringify(connection) ||
@@ -120,19 +125,31 @@ export async function readCustomerDevelopmentCodexAuthTokens(
           JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner))
         throw Error('Original guest session changed');
     };
-    const body = parseCustomerDevelopmentCodexAuthRequest(refresh
-      ? { refresh: true, expectedAccountId: refresh.expectedAccountId }
-      : { refresh: false, expectedAccountId: null });
     const signal = AbortSignal.timeout(8000);
     await assertCurrent(signal);
-    const response = await fetch(connection.baseUrl + customerDevelopmentCodexAuthPath, {
-      method: 'POST', redirect: 'error', signal,
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + connection.token, 'x-aglit-session-id': sessionId },
-      body: JSON.stringify(body),
-    });
-    const tokens = parseCustomerDevelopmentCodexAuthTokens(await json(response, 70000));
+    const tokens = await accessTokens.read(cacheKey, async previous => {
+      const body = parseCustomerDevelopmentCodexAuthRequest(refresh
+        ? { refresh: true, expectedAccountId: refresh.expectedAccountId }
+        : { refresh: false, expectedAccountId: null });
+      const response = await fetch(connection.baseUrl + customerDevelopmentCodexAuthPath, {
+        method: 'POST', redirect: 'error', signal,
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + connection.token, 'x-aglit-session-id': sessionId },
+        body: JSON.stringify(body),
+      });
+      const value = parseCustomerDevelopmentCodexAuthTokens(await json(response, 70000));
+      const expected = refresh?.expectedAccountId ?? previous?.chatgptAccountId;
+      if (expected && value.chatgptAccountId !== expected) throw Error('Original development account changed');
+      await assertCurrent(signal);
+      let expiresAt: number | null = null;
+      // JWT claims only determine cache lifetime. The existing native broker
+      // and original owner/session admission remain the authentication source.
+      try { const claims = JSON.parse(Buffer.from(value.accessToken.split('.')[1], 'base64url').toString('utf8'));
+        if (typeof claims.exp === 'number' && Number.isFinite(claims.exp)) expiresAt = claims.exp * 1000;
+      } catch { /* Unknown expiry is usable but never cached indefinitely. */ }
+      return { value, expiresAt };
+    }, { force: Boolean(refresh) });
     if (refresh && tokens.chatgptAccountId !== refresh.expectedAccountId) throw Error('Original development account changed');
     await assertCurrent(signal);
     return tokens;
-  } catch { throw Error('Original native development Codex account unavailable'); }
+  } catch { if (cacheKey) accessTokens.invalidate(cacheKey); else accessTokens.clear(); throw Error('Original native development Codex account unavailable'); }
 }

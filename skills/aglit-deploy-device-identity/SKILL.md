@@ -5,7 +5,7 @@ description: Deploy authorized Aglit releases or repair managed-device identity,
 
 Use this skill for work in the aglit-ai repository. Read [the task guidance](references/guidance.md) when this topic applies. Repository paths in that reference resolve from the aglit-ai repository root, not the skill directory. Keep universal shared-workspace rules in AGENTS.md in force.
 
-On the managed VM, the repository is /Users/admin/Projects/aglit-ai (SSH: agle.tailnet.ts.net). Resolve current device registration when targeting other devices; this host is a source checkout, not a universal rollout target.
+Before selecting a checkout or SSH target, follow [development environment identity](../../docs/agent-guidance/development-environment.md). Agle currently runs locally as `allen` on `Agle-2.local`, with Git source at `/Users/allen/Projects/monorepo`; the older `/Users/admin` managed-guest path is historical. Verify the current shell and device registration rather than SSHing to the old guest by default.
 
 For read-only native store diagnostics, inherit the canonical runner's allowlisted `PATH` and executable configuration in memory; verify CLI resolution before classifying authentication or provider failure.
 A bare SSH shell without `gcloud` produced false Google `Unknown` while both stores were published.
@@ -14,6 +14,14 @@ Never print environment or token values, or broaden the configured account or OA
 For SSH transport failures, rejected guest credentials, blocked generation admission, or post-deploy cleanup, read [SSH deployment and generation cleanup](references/ssh-deployment-and-cleanup.md). Continue through existing authorized access paths before asking the user to repair access.
 
 ## Release handoff
+
+Aglit (Dev) internal iOS/TestFlight builds are an explicit exception: use the
+existing Dev runner directly on Brian, without requiring the Pipeline UI or
+registration. Build periodically for native validation and TestFlight renewal;
+keep all build work off Agle. Retain native admission, signing, physical-phone
+validation and tester-availability checks from the
+[Dev client guide](../../docs/development/private-tailscale-dev-client.md).
+Production release control remains subject to the Pipeline rules below.
 
 Use [the pipeline UI](https://pipelines.aglit.ai/) for new manual builds, deployments, promotions, workflow runs and rollbacks. Complete routine sign-in using existing authorized browser sessions or credentials configured for the target service; human sign-in is not a prerequisite. Ask only when credentials are unavailable, MFA, CAPTCHA or an external approval requires the user, or a new permission is outside the authorized task. Never expose credentials, extract session tokens or copy another device's identity. Preserve disabled switches and QA/time gates. If a pipeline adapter is not connected, access is unavailable, or recovery requires CLI, report the limitation and obtain explicit scoped fallback authorization. Finish validation of an already running release before changing its control path. The runner's existing CLI adapters remain implementation details, not an alternative approval path.
 

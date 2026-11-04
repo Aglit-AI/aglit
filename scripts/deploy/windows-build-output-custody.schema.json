@@ -20,6 +20,9 @@
     "nativeDescendantClosureVerified": {"const": false}
   },
   "$defs": {
+    "jobDrainObservation": {"type":"object","additionalProperties":false,"required":["kind","active","assigned","members","queryError"],"properties":{
+      "kind":{"const":"aglit-native-job-drain-observation-v1"},"active":{"type":"integer","minimum":0,"maximum":4294967295},"assigned":{"type":"integer","minimum":0,"maximum":4294967295},"members":{"type":"array","maxItems":8191,"items":{"type":"object","additionalProperties":false,"required":["pid","name"],"properties":{"pid":{"type":"integer","minimum":0,"maximum":4294967295},"name":{"type":"string","pattern":"^[A-Za-z0-9_. -]{1,128}$"}}}},"queryError":{"type":"integer","minimum":0,"maximum":4294967295}
+    }},
     "jobChild": {"type":"object","additionalProperties":false,"required":["kind","version","operationId","originSha256","childPid","childBirth","assignedBeforeResume"],"properties":{
       "kind":{"const":"aglit-original-windows-build-job-child-v1"},"version":{"const":1},"operationId":{"type":"string","pattern":"^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},"originSha256":{"$ref":"#/$defs/hash"},"childPid":{"type":"integer","minimum":2,"maximum":4294967295},"childBirth":{"type":"string","pattern":"^[0-9]+$"},"assignedBeforeResume":{"const":true}
     }},

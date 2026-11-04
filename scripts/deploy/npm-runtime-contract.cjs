@@ -14,6 +14,7 @@ const runtimeVersion = (version, platform) => { need(/^\d+\.\d+\.\d+$/.test(vers
 const runtimeTag = (platform, channel) => { need(['canary', 'stable'].includes(channel), 'NPM_RUNTIME_CHANNEL'); return 'runtime-' + platformKey(platform) + '-' + (channel === 'stable' ? 'latest' : 'canary'); };
 function descriptor(value) {
   need(release.fields(value, descriptorRule), 'NPM_RUNTIME_DESCRIPTOR');
+  need(value.kind === 'aglit-cli-desktop-runtime-v4' ? value.platform === 'win' && value.windowsSigningPolicy === 'unsigned-user-accepted' : !Object.hasOwn(value, 'windowsSigningPolicy'), 'NPM_RUNTIME_SIGNING_POLICY');
   const base = runtimeVersion(value.version, value.platform), name = '@aglit-ai/desktop-runtime-' + platformKey(value.platform);
   need(value.chunks.reduce((sum, item) => sum + item.size, 0) === value.archive.size, 'NPM_RUNTIME_ARCHIVE_LENGTH');
   for (const [index, item] of value.chunks.entries()) need(item.version === base + '.part-' + String(index).padStart(2, '0') && item.installName === name + '-part-' + String(index).padStart(2, '0'), 'NPM_RUNTIME_PART_SEQUENCE');
@@ -22,7 +23,7 @@ function descriptor(value) {
 function qualification(value) {
   need(release.fields(value, qualificationRule), 'NPM_RUNTIME_QUALIFICATION');
   const receipt = release.parseReceipt(value.inspection);
-  need(receipt.package === 'desktop-app' && receipt.platform === value.platform && receipt.sourceCommit === value.sourceCommit && value.runtimeVersion === runtimeVersion(receipt.version, receipt.platform) && !receipt.windowsSigningPolicy, 'NPM_RUNTIME_NATIVE_INSPECTION');
+  need(receipt.package === 'desktop-app' && receipt.platform === value.platform && receipt.sourceCommit === value.sourceCommit && value.runtimeVersion === runtimeVersion(receipt.version, receipt.platform) && (!receipt.windowsSigningPolicy || receipt.platform === 'win' && receipt.windowsSigningPolicy === 'unsigned-user-accepted'), 'NPM_RUNTIME_NATIVE_INSPECTION');
   const zip = receipt.assets.find(item => item.name.endsWith('.zip'));
   need(zip && value.archive.name === 'desktop.zip' && ['size', 'sha256', 'sha512'].every(key => value.archive[key] === zip[key]), 'NPM_RUNTIME_INSPECTED_ARCHIVE');
   need(value.packages.at(-1).version === value.runtimeVersion && new Set(value.packages.map(item => item.version)).size === value.packages.length, 'NPM_RUNTIME_QUALIFIED_PACKAGES');

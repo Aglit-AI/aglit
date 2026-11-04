@@ -1,8 +1,9 @@
 const path = require('path');
 const fs = require('fs');
-const { execFileSync } = require('child_process');
-// Build offline renderer assets before Metro resolves the terminal and editor.
-execFileSync(process.execPath, [path.resolve(__dirname, '../../scripts/mobile/build-local-ui-assets.cjs')], { stdio: 'inherit' });
+// Metro serves existing assets; asset builds belong to the assigned build runner.
+if (!fs.existsSync(path.join(__dirname, 'on-device-computer/generated/local-ui-documents.ts'))) {
+  throw new Error('Prepare native-ui:assets on the mobile build runner before starting Metro.');
+}
 const { resolveMobileReact } = require('./scripts/mobile-react-resolution');
 const { getDefaultConfig } = require('expo/metro-config');
 
@@ -34,6 +35,7 @@ const generatedTypesRoots = [path.join(typesPackageRoot, 'src/generated')]
   .map(modulePath => fs.realpathSync(modulePath));
 const publicApiClientPackageRoot = path.resolve(monorepoRoot, 'packages/public-api-client');
 const hostSetupSharedPackageRoot = path.resolve(monorepoRoot, 'packages/host-setup-shared');
+const runtimeApiPackageRoot = path.resolve(monorepoRoot, 'packages/runtime-api');
 const cryptoPackageRoot = path.resolve(monorepoRoot, 'packages/crypto');
 const mobilePackageJson = require('./package.json');
 const mobileReact = resolveMobileReact({
@@ -116,6 +118,7 @@ const explicitWorkspaceModuleMap = new Map([
   ],
   ['@aglit-ai/crypto/request-signing', path.resolve(cryptoPackageRoot, 'src/request-signing.ts')],
   ['@aglit-ai/crypto/device-identity', path.resolve(cryptoPackageRoot, 'src/device-identity.ts')],
+  ['@aglit-ai/crypto/remote-device-pairing', path.resolve(cryptoPackageRoot, 'src/remote-device-pairing.ts')],
   ['@aglit-ai/crypto/request-proof', path.resolve(cryptoPackageRoot, 'src/request-proof.ts')],
   ['@aglit-ai/crypto/remote-channel-binding', path.resolve(cryptoPackageRoot, 'src/remote-channel-binding.ts')],
   ['@aglit-ai/types', path.resolve(typesPackageRoot, 'src/index.ts')],
@@ -179,6 +182,7 @@ config.watchFolders = Array.from(
     ...generatedTypesRoots,
     publicApiClientPackageRoot,
     hostSetupSharedPackageRoot,
+    runtimeApiPackageRoot,
     cryptoPackageRoot,
     // The native FIDO bridge shares its request validator with the web viewer.
     path.resolve(monorepoRoot, 'packages/desktop-app/shared'),

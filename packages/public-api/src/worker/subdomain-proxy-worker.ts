@@ -19,8 +19,8 @@ import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { shouldLogInfo } from '../core/info-logging';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
-import managedDevices from '../../../pipeline-app/data/managed-device-registry.json';
-import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
+import { usesPrivateDeviceTransport } from './remote-access/private-device-transport';
+import { enrolledComputerIdentity } from './computer-identity';
 import { deviceHostedSiteHost } from '@aglit-ai/types';
 import { PRIVATE_SITES } from './sites-catalog';
 
@@ -760,6 +760,9 @@ app.all('*', async c => {
 
   const deterministicDeviceApiId = resolveDeterministicDeviceApiId(subdomainHash);
   if (deterministicDeviceApiId) {
+    if (usesPrivateDeviceTransport(c.env as Env)) {
+      return c.json({ error: 'Not Found' }, 404, { 'Cache-Control': 'no-store' });
+    }
     if (c.req.method === 'OPTIONS') {
       return new Response(null, {
         status: 204,
@@ -790,9 +793,7 @@ app.all('*', async c => {
       }
       let candidateOrigin: string | null = null;
       if (candidate) {
-        const managedDevice = normalizeManagedDeviceRegistry(managedDevices).find(
-          device => device.deviceId === deterministicDeviceApiId
-        );
+        const identity = await enrolledComputerIdentity(c.env, deterministicDeviceApiId);
         const normalizeKey = (value: string | undefined) => value?.replace(/\s/g, '') || '';
         const registeredKey = normalizeKey(candidate.publicKey);
         try {
@@ -800,12 +801,10 @@ app.all('*', async c => {
           if (
             candidate.subdomainHash !== subdomainHash ||
             candidate.status !== 'active' ||
-            candidate.managedByRegistry !== true ||
             candidate.routeKind !== 'tunnel' ||
             candidate.mcpServerInfo?.tunnelStatus !== 'active' ||
-            managedDevice?.remoteAccess?.enabled === false ||
             !registeredKey ||
-            registeredKey !== normalizeKey(managedDevice?.deviceIdentity?.publicKey) ||
+            registeredKey !== normalizeKey(identity?.publicKey) ||
             transport.protocol !== 'http:' ||
             transport.hostname !== '127.0.0.1' ||
             transport.username ||

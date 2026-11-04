@@ -1,14 +1,14 @@
+import { listNativeEmployeeConversations, hydrateNativeConversation, NativeHistoryAccessError } from '../services/provider/codex-session-history';
+import { assertNativeHistoryRequestAccess, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
+import { subscribeSessionEvents, sessionEventReplayState } from '../services/chat/chat-orchestrator-service';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
-import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
+import { isSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
+import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
 import { resolveInitSessionAgentId } from '../services/chat/session-init-agent-resolver';
-import {
-  BACKGROUND_MESSAGE_AUTHOR_HEADER,
-  retainBackgroundMessageAuthor,
-  releaseBackgroundMessageAuthor,
-} from '../utils/background-message-author';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
 import { createApprovalOversightHandlers } from './approval-oversight-handler';
+import { createCodexNativeVoiceHandler } from './codex-native-voice-handler';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 import { createPendingChatMessageHandler } from './pending-chat-message-handler';
 import { streamTaskChanges } from './task-changes-stream';
@@ -29,8 +29,7 @@ import { resolveToolIcon, type SessionActivitySnapshotEvent } from '@aglit-ai/ty
 import { container } from 'tsyringe';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { AgentLearningService } from '../services/agent/agent-learning-service';
-import { PausedToolService } from '../services/agent/paused-tool-service';
+import { PausedToolService } from '../runtime/desktop-approvals';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import {
   ChatOrchestratorService,
@@ -67,7 +66,7 @@ import {
   ensureExplicitChatStopCompleted,
   parseExplicitChatStopSource,
 } from '../services/chat/chat-stop-request-policy';
-import { persistSessionTerminalState } from '../services/chat/session-lifecycle-state-service';
+import { persistSessionTerminalState } from '../runtime/desktop-conversation-lifecycle';
 import { withTaskLifecycleActor } from '../services/chat/task-lifecycle-context';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
@@ -77,8 +76,8 @@ import { DesktopService } from '../services/core/desktop-automation-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
-import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
-import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { LiveStreamEventStore } from '../runtime/desktop-streams';
+import { StreamStateRepository } from '../runtime/desktop-streams';
 import { BrowserProfileService } from '../services/profile/browser-profile-service';
 import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
 import { SystemSettingsService } from '../services/system-settings-service';
@@ -95,7 +94,7 @@ import { getConfiguredTeamId } from '../services/tool/first-party-providers/syst
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { readRecentChatAttention } from '../services/remote/chat-attention-events';
 import { TaskService } from '../services/task/task-service';
-import { DurableTaskRuntimeStore } from '../services/task/durable-task-runtime-store';
+import { DurableTaskRuntimeStore } from '../runtime/desktop-task-runtime';
 import {
   buildActiveSessionStateMap,
   type RecentConversationSummaryPayload,
@@ -205,46 +204,6 @@ const toTrimmedString = (value: unknown): string | null =>
 
 const REMOTE_ACCESS_REQUEST_HEADER = 'x-aglit-remote-access-request';
 
-const copyStringHeader = (
-  req: Request,
-  headers: Record<string, string>,
-  sourceName: string,
-  targetName = sourceName
-) => {
-  const value = req.headers[sourceName.toLowerCase()];
-  const normalized = Array.isArray(value) ? value[0] : value;
-  if (typeof normalized === 'string' && normalized.trim().length > 0) {
-    headers[targetName] = normalized;
-  }
-};
-
-export const buildProviderStreamForwardHeaders = (req: Request): Record<string, string> => {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'text/event-stream',
-  };
-
-  if(isAuthenticatedLocalSdkRequest(req))copyStringHeader(req,headers,'x-aglit-sdk-authorization','x-aglit-sdk-authorization');
-  copyStringHeader(req, headers, 'authorization', 'Authorization');
-  copyStringHeader(req, headers, 'x-aglit-authorization', 'x-aglit-authorization');
-  copyStringHeader(req, headers, 'x-aglit-user-token', 'x-aglit-user-token');
-  copyStringHeader(req, headers, 'x-aglit-model-proxy-token', 'x-aglit-model-proxy-token');
-  copyStringHeader(req, headers, 'x-aglit-user-email', 'x-aglit-user-email');
-  copyStringHeader(req, headers, 'x-aglit-remote-session', 'x-aglit-remote-session');
-  copyStringHeader(req, headers, 'x-aglit-public-chat-session', 'x-aglit-public-chat-session');
-  copyStringHeader(req, headers, 'x-aglit-session-owner', 'x-aglit-session-owner');
-  copyStringHeader(req, headers, 'x-aglit-client-instance', 'x-aglit-client-instance');
-  copyStringHeader(req, headers, 'x-aglit-device-label', 'x-aglit-device-label');
-  copyStringHeader(req, headers, REMOTE_ACCESS_REQUEST_HEADER, REMOTE_ACCESS_REQUEST_HEADER);
-  copyStringHeader(req, headers, 'x-aglit-remote-access-source', 'x-aglit-remote-access-source');
-  if (!headers[REMOTE_ACCESS_REQUEST_HEADER] && req.originalUrl?.includes('/remote-access/')) {
-    headers[REMOTE_ACCESS_REQUEST_HEADER] = '1';
-    headers['x-aglit-remote-access-source'] = 'desktop';
-  }
-
-  return headers;
-};
-
 const decryptRemoteAccessBodyIfNeeded = (req: Request, res: Response): boolean => {
   const remoteReq = req as Request & { encryptionKey?: Buffer };
   if (!remoteReq.encryptionKey) {
@@ -321,10 +280,6 @@ const upload = multer({
   },
 });
 
-const getLocalMainServerUrl = (): string => {
-  const port = process.env.SERVER_PORT || process.env.PORT || '49117';
-  return `http://127.0.0.1:${port}`;
-};
 
 export const resolveTeamChatHistoryUserEmailFilter = (params: {
   authorizedTeamScope?: boolean;
@@ -436,7 +391,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const sessionTodoService = container.resolve(SessionTodoService);
   const systemSettingsService = container.resolve(SystemSettingsService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
-  const agentLearningService = container.resolve(AgentLearningService);
   const taskService = container.resolve(TaskService);
 
   const chatHistoryService = container.resolve(ChatHistoryService);
@@ -887,381 +841,55 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         return;
       }
 
-      // Flush response headers before waiting for a provider invocation. Upstream proxies apply
-      // a shorter header timeout than the activation grace period, so an idle session would
-      // otherwise be aborted before this handler can emit its first connected event.
-      writeRemoteSseComment(remoteReq, res, 'connected');
-
-      // Find the active session
-      const findActiveSession = () =>
-        getActiveProviderInvocations().find(
-          s => s.sessionId === sessionId && (!explicitAgentId || s.agentId === explicitAgentId)
-        ) ?? null;
-
-      let session = findActiveSession();
-      if (!session) {
-        const waitForActivation = async (): Promise<typeof session> => {
-          const WAIT_TIMEOUT_MS = 5000;
-          const POLL_INTERVAL_MS = 200;
-          const deadline = Date.now() + WAIT_TIMEOUT_MS;
-          while (Date.now() < deadline) {
-            const candidate = findActiveSession();
-            if (candidate) {
-              return candidate;
-            }
-            await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
-          }
-          return null;
-        };
-
-        session = await waitForActivation();
+      const cursor = typeof req.query.eventCursor === 'string' ? req.query.eventCursor : undefined;
+      if (cursor && (cursor.length > 128 || !/^[a-zA-Z0-9:._-]+$/.test(cursor))) {
+        writeRemoteSseData(remoteReq, res, { type: 'error', error: 'Invalid event cursor' }); res.end(); return;
       }
-
-      const MAX_CONSECUTIVE_FAILURES = 3;
-      let currentStreamId: string | null = session?.streamId ?? null;
-      let globalEventHandler: GlobalSessionEventSubscriber | null = null;
-      let unsubscribeIdleSnapshots: (() => void) | null = null;
-      let sessionEventSubscribed = false;
-      let keepAliveInterval: ReturnType<typeof setInterval> | null = null;
-
-      const isClientConnectionClosed = (): boolean =>
-        res.writableEnded ||
-        res.destroyed ||
-        Boolean((req as { destroyed?: boolean }).destroyed) ||
-        Boolean((req as { socket?: { destroyed?: boolean } }).socket?.destroyed);
-
-      const sessionEventSubscriber = (event: Record<string, unknown>) => {
-        sseLifecycle.writeEvent(event);
-      };
-
-      const sseLifecycle = createSessionEventsSseLifecycle<Record<string, unknown>>({
-        isConnectionClosed: isClientConnectionClosed,
+      let release = () => {}, releaseSnapshots: (() => void) | undefined;
+      let keepAlive: ReturnType<typeof setInterval> | undefined;
+      const lifecycle = createSessionEventsSseLifecycle<Record<string, unknown>>({
+        isConnectionClosed: () => res.writableEnded || res.destroyed || req.aborted,
         writeEvent: event => writeRemoteSseData(remoteReq, res, event),
         writeComment: () => writeRemoteSseComment(remoteReq, res),
         cleanup: () => {
-          if (keepAliveInterval) {
-            clearInterval(keepAliveInterval);
-            keepAliveInterval = null;
-          }
-          if (unsubscribeIdleSnapshots) {
-            unsubscribeIdleSnapshots();
-            unsubscribeIdleSnapshots = null;
-          }
-          if (currentStreamId) {
-            removeSubscriber(currentStreamId, sessionEventSubscriber);
-          }
-          if (sessionEventSubscribed) {
-            removeSessionEventSubscriber(sessionId, sessionEventSubscriber);
-            sessionEventSubscribed = false;
-          }
-          if (globalEventHandler) {
-            unsubscribeFromGlobalSessionEvents(globalEventHandler);
-            globalEventHandler = null;
-          }
+          const stopEvents = release; release = () => {}; stopEvents();
+          const stopSnapshots = releaseSnapshots; releaseSnapshots = undefined; stopSnapshots?.();
+          if (keepAlive) clearInterval(keepAlive);
+          req.removeListener('close', disconnect); req.removeListener('aborted', disconnect); res.removeListener('close', disconnect);
         },
-        closeResponse: () => {
-          if (res.writableEnded || res.destroyed) return;
-          try {
-            res.end();
-          } catch {
-            res.destroy();
-          }
-        },
-        onWriteFailure: (error, consecutiveWriteFailures, maxFailures) => {
-          console.error(
-            `❌ [SessionEventsStream] Write failed (${consecutiveWriteFailures}/${maxFailures}) for session ${sessionId}:`,
-            error
-          );
-        },
-        onFailureLimit: () => {
-          console.error(
-            `❌ [SessionEventsStream] Too many write failures, disconnecting session ${sessionId}`
-          );
-        },
-        maxConsecutiveFailures: MAX_CONSECUTIVE_FAILURES,
+        closeResponse: () => { if (!res.writableEnded && !res.destroyed) res.end(); },
+        onWriteFailure: (_error, failures) => console.warn('[SessionEventsStream] Write failed', { failures }),
+        onFailureLimit: () => {},
       });
-
-      // Always keep a session-level subscriber registered for the lifetime of the
-      // SSE connection. Provider stream subscriptions are an optimization for active
-      // sessions, but approval/tool completion events may be emitted after a session
-      // has transitioned back to idle. If we only subscribe at the provider-stream
-      // layer, remote/web clients can miss those events during active -> idle handoff.
-      sessionEventSubscribed = addSessionEventSubscriber(sessionId, sessionEventSubscriber);
-
-      function handleDisconnect() {
-        sseLifecycle.disconnect();
-      }
-
-      // If no active invocation, check if the session exists on disk (idle session)
-      if (!session) {
-        const agentIdForSession = resolveAgentIdForSession(
-          sessionId,
-          explicitAgentId,
-          storageManager
-        );
-
-        if (!agentIdForSession) {
-          // Session doesn't exist at all - send stop
-          console.log(`⚠️ [SSE] Session not found, sending stop: ${sessionId}`);
-          writeRemoteSseData(remoteReq, res, {
-            type: 'session_stop',
-            sessionId,
-            reason: 'completed',
-            message: 'Session not found',
-            timestamp: new Date().toISOString(),
-          });
-          res.end();
-          return;
+      const disconnect = () => lifecycle.disconnect();
+      req.once('close', disconnect); req.once('aborted', disconnect); res.once('close', disconnect);
+      writeRemoteSseComment(remoteReq, res, 'connected');
+      lifecycle.writeEvent({ type: 'connected', sessionId,
+        historyResetRequired: sessionEventReplayState(sessionId, cursor, explicitAgentId).resetRequired });
+      release = subscribeSessionEvents(sessionId, event => { lifecycle.writeEvent(event); }, cursor, explicitAgentId).unsubscribe;
+      if (lifecycle.isDisconnected()) { release(); return; }
+      keepAlive = setInterval(() => lifecycle.writeKeepAlive(), 30000);
+      const active = getActiveProviderInvocations().find(item => item.sessionId === sessionId && item.agentId === explicitAgentId);
+      if (active) lifecycle.writeEvent({ type: 'session_activity', sessionId, snapshot: active } satisfies SessionActivitySnapshotEvent);
+      try {
+        for (const stream of remoteCameraService.listStreams().filter(stream => stream.sessionId === sessionId && stream.status === 'pending')) {
+          lifecycle.writeEvent({ type: 'remote_camera_request', sessionId, data: {
+            streamId: stream.streamId, fps: stream.fps, width: stream.width, height: stream.height,
+            label: stream.label, facingMode: stream.facingMode,
+          } });
         }
-
-        // Session exists on disk but is idle (no active invocation)
-        // Keep SSE connection open and listen for when it becomes active
-        console.log(`⏸️ [SSE] Session ${sessionId} is idle, waiting for activity...`);
-
-        // Send connected event for idle session
-        sessionEventSubscriber({
-          type: 'connected',
-          sessionId,
-          status: 'idle',
-          message: 'Session is idle, waiting for activity',
-        });
-
-        // Replay pending remote camera requests for idle sessions too.
-        // This recovers camera prompts when a one-shot request was missed and the
-        // provider invocation is no longer active.
-        try {
-          const pendingRemoteCameraStreams = remoteCameraService
-            .listStreams()
-            .filter(stream => stream.sessionId === sessionId && stream.status === 'pending');
-          for (const stream of pendingRemoteCameraStreams) {
-            console.log(
-              `[SSE] Replaying remote_camera_request for idle session ${sessionId}: ${stream.streamId}`
-            );
-            sessionEventSubscriber({
-              type: 'remote_camera_request',
-              sessionId,
-              data: {
-                streamId: stream.streamId,
-                fps: stream.fps,
-                width: stream.width,
-                height: stream.height,
-                label: stream.label,
-                facingMode: stream.facingMode,
-              },
-            });
-          }
-        } catch (cameraReplayError) {
-          console.warn(
-            `[SessionEventsStream] Failed to replay idle pending remote camera requests for ${sessionId}:`,
-            cameraReplayError
-          );
-        }
-
-        // Subscribe to global events to forward events for this session
-        // and to detect when it becomes active
-        globalEventHandler = (
-          eventSessionId: string,
-          _agentId: string | undefined,
-          event: Record<string, unknown>
-        ) => {
-          if (eventSessionId !== sessionId || isClientConnectionClosed()) return;
-
-          // Forward the event to the client
-          sessionEventSubscriber(event);
-
-          // If this session becomes active, try to subscribe to its stream
-          if (!currentStreamId) {
-            const activeSession = findActiveSession();
-            if (activeSession) {
-              currentStreamId = activeSession.streamId;
-              const subscribed = addSubscriber(currentStreamId, sessionEventSubscriber);
-              if (subscribed) {
-                console.log(
-                  `✅ [SSE] Session ${sessionId} became active, subscribed to stream: ${currentStreamId}`
-                );
-              }
-            }
-          }
-        };
-
-        subscribeToGlobalSessionEvents(globalEventHandler);
-
         if (liveStreamStateService) {
-          const lastSnapshotSignatureByStream = new Map<string, string>();
-          const forwardChangedSnapshots = (snapshots: Record<string, any>) => {
-            if (res.writableEnded) return;
-            try {
-              if (!snapshots || Object.keys(snapshots).length === 0) {
-                return;
-              }
-              let changed = false;
-              for (const snapshot of Object.values(snapshots)) {
-                const frames = Array.isArray(snapshot?.frames) ? snapshot.frames : [];
-                const latestFrame = frames.length > 0 ? frames[frames.length - 1] : null;
-                const signature = `${frames.length}:${latestFrame?.path ?? ''}:${latestFrame?.timestamp ?? ''}`;
-                const prev = lastSnapshotSignatureByStream.get(snapshot.streamId);
-                if (prev !== signature) {
-                  lastSnapshotSignatureByStream.set(snapshot.streamId, signature);
-                  changed = true;
-                }
-              }
-              if (changed) {
-                sessionEventSubscriber({
-                  type: 'live_stream_snapshot',
-                  sessionId,
-                  agentId: agentIdForSession,
-                  snapshots,
-                });
-              }
-            } catch (snapshotError) {
-              console.warn(
-                `[SessionEventsStream] Idle snapshot delivery failed for ${sessionId}:`,
-                snapshotError
-              );
-            }
+          const sendSnapshots = (snapshots: Record<string, any>) => {
+            if (snapshots && Object.keys(snapshots).length) lifecycle.writeEvent({ type: 'live_stream_snapshot', sessionId, agentId: explicitAgentId, snapshots });
           };
-          forwardChangedSnapshots(
-            await liveStreamStateService.loadStateWithFramesAsync(agentIdForSession, sessionId)
-          );
-          unsubscribeIdleSnapshots = liveStreamStateService.subscribe(
-            agentIdForSession,
-            sessionId,
-            forwardChangedSnapshots
-          );
+          // Subscribe before the read so a concurrent committed frame cannot fall into a gap.
+          releaseSnapshots = liveStreamStateService.subscribe(explicitAgentId, sessionId, sendSnapshots);
+          sendSnapshots(await liveStreamStateService.loadStateWithFramesAsync(explicitAgentId, sessionId));
         }
-      } else {
-        // Active session found - subscribe to its stream
-        currentStreamId = session.streamId;
-
-        console.log(`✅ [SSE] Connected: ${sessionId}, streamId: ${currentStreamId}`);
-
-        const subscribed = addSubscriber(currentStreamId, sessionEventSubscriber);
-        if (!subscribed) {
-          verboseLog(`⚠️ [SessionEventsStream] Failed to subscribe to stream: ${currentStreamId}`);
-          writeRemoteSseData(remoteReq, res, {
-            type: 'error',
-            error: 'Failed to subscribe to session events',
-          });
-          res.end();
-          return;
-        }
-
-        console.log(`✅ [SSE] Subscribed: streamId=${currentStreamId}, session=${sessionId}`);
-
-        // Send acknowledgment
-        sessionEventSubscriber({ type: 'connected', sessionId, streamId: currentStreamId });
-        // The visible chat can belong to a different employee than the global active stream.
-        // Restore its lifecycle without waiting for the provider to produce another event.
-        const currentActivity = findActiveSession();
-        if (currentActivity) {
-          sessionEventSubscriber({
-            type: 'session_activity',
-            sessionId,
-            snapshot: currentActivity,
-          } satisfies SessionActivitySnapshotEvent);
-        }
-
-        // Send initial live stream snapshot so UI can hydrate immediately without polling.
-        const resolvedAgentId =
-          (typeof session.agentId === 'string' && session.agentId.trim().length > 0
-            ? session.agentId.trim()
-            : resolveAgentIdForSession(sessionId, undefined, storageManager)) || undefined;
-        if (resolvedAgentId && liveStreamStateService) {
-          try {
-            const snapshots = await liveStreamStateService.loadStateWithFramesAsync(
-              resolvedAgentId,
-              sessionId
-            );
-            if (snapshots && Object.keys(snapshots).length > 0) {
-              const ids = Object.values(snapshots).map(
-                s => `${s.streamId}(${s.frames?.length ?? 0})`
-              );
-              console.log(`🖼️ [SSE] live_stream_snapshot ${sessionId}: ${ids.join(', ')}`);
-              sessionEventSubscriber({
-                type: 'live_stream_snapshot',
-                sessionId,
-                agentId: resolvedAgentId,
-                snapshots,
-              });
-            }
-          } catch (snapshotError) {
-            console.warn(
-              `⚠️ [SessionEventsStream] Failed to load initial live stream snapshot for ${sessionId}:`,
-              snapshotError
-            );
-          }
-        }
-
-        // Replay pending remote camera requests so clients can recover after SSE reconnects.
-        // Without this replay, dropped one-shot events leave streams stuck in "pending".
-        try {
-          const pendingRemoteCameraStreams = remoteCameraService
-            .listStreams()
-            .filter(stream => stream.sessionId === sessionId && stream.status === 'pending');
-          for (const stream of pendingRemoteCameraStreams) {
-            console.log(
-              `[SSE] Replaying remote_camera_request for ${sessionId}: ${stream.streamId}`
-            );
-            sessionEventSubscriber({
-              type: 'remote_camera_request',
-              sessionId,
-              data: {
-                streamId: stream.streamId,
-                fps: stream.fps,
-                width: stream.width,
-                height: stream.height,
-                label: stream.label,
-                facingMode: stream.facingMode,
-              },
-            });
-          }
-        } catch (cameraReplayError) {
-          console.warn(
-            `[SessionEventsStream] Failed to replay pending remote camera requests for ${sessionId}:`,
-            cameraReplayError
-          );
-        }
-        // Also subscribe to global events to catch session_stop events
-        globalEventHandler = (
-          eventSessionId: string,
-          _agentId: string | undefined,
-          event: Record<string, unknown>
-        ) => {
-          if (eventSessionId !== sessionId || isClientConnectionClosed()) return;
-
-          const activeSession = findActiveSession();
-          if (!activeSession) {
-            currentStreamId = null;
-            sessionEventSubscriber(event);
-            return;
-          }
-
-          // Session still active; keep following the active stream id if it rotated.
-          if (currentStreamId !== activeSession.streamId) {
-            if (currentStreamId) {
-              removeSubscriber(currentStreamId, sessionEventSubscriber);
-            }
-            currentStreamId = activeSession.streamId;
-            addSubscriber(currentStreamId, sessionEventSubscriber);
-          }
-
-          // When active, only forward lifecycle events from the global bus.
-          // Stream payloads arrive through the stream subscription above.
-          if (event.type === 'session_stop' || event.type === 'session_finalized') {
-            sessionEventSubscriber(event);
-          }
-        };
-        subscribeToGlobalSessionEvents(globalEventHandler);
+      } catch (error) {
+        console.warn('[SessionEventsStream] Snapshot unavailable:', error instanceof Error ? error.message : 'Unknown error');
       }
-
-      // Keep-alive mechanism to prevent Cloudflare 100-second timeout (30s interval)
-      keepAliveInterval = setInterval(() => {
-        sseLifecycle.writeKeepAlive();
-      }, 30000);
-
-      req.on('close', handleDisconnect);
-      req.on('aborted', handleDisconnect);
-      res.on('close', handleDisconnect);
+      if (lifecycle.isDisconnected()) { const stopSnapshots = releaseSnapshots; releaseSnapshots = undefined; stopSnapshots?.(); }
     }
   );
 
@@ -1349,12 +977,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       );
       if (
         resolvedAgentId &&
-        (activeProvider?.provider === 'codex' || activeProvider?.provider === 'aglit')
+        activeProvider?.provider === 'codex'
       ) {
         const { waitForCodexToolBoundary } =
-          await import('../services/provider/codex-tool-boundary');
+          await import('../services/provider/codex-native-invocation');
         await waitForCodexToolBoundary(
-          storageManager.getFullFilePath(['agents', resolvedAgentId, 'sessions', sessionId]),
+          sessionId,
           2000
         );
       }
@@ -1517,58 +1145,39 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ? req.body.sessionId.trim()
         : null;
 
+    req.params.agentId = normalizedAgentId;
+    if (typeof req.body.query !== 'string' && typeof req.body.message === 'string')
+      req.body.query = req.body.message;
     if (!wantsSse && sessionIdFromBody) {
-      const targetUrl = customerGuestConsoleReceipt(req) ? `${getLocalMainServerUrl()}/chats/stream` : `${getLocalMainServerUrl()}/chats/${encodeURIComponent(normalizedAgentId)}/stream`;
-
-      const authorTicket = retainBackgroundMessageAuthor(
-        { agentId: normalizedAgentId, sessionId: sessionIdFromBody, body: req.body ?? {} },
-        remoteReq.remoteUser?.email ?? (req as any).userEmail
-      );
-      const forwardHeaders = buildProviderStreamForwardHeaders(req);
-      if (authorTicket) forwardHeaders[BACKGROUND_MESSAGE_AUTHOR_HEADER] = authorTicket;
-
-      void (async () => {
-        try {
-          const response = await fetch(targetUrl, {
-            method: 'POST',
-            headers: forwardHeaders,
-            body: JSON.stringify(req.body ?? {}),
-          });
-
-          if (!response.ok) {
-            const errorText = await response.text().catch(() => 'Unknown error');
-            console.error(
-              `❌ [ChatsRouter] Background provider stream upstream error: ${response.status} - ${errorText}`
-            );
-            return;
-          }
-
-          const reader = response.body?.getReader() ?? null;
-          if (!reader) {
-            console.warn('⚠️ [ChatsRouter] Background send stream body unavailable');
-            return;
-          }
-
+      // Authentication and scope were already admitted on this exact request.
+      // Session subscribers receive the live events; this response only acknowledges send.
+      const output = BaseRouter.createStaticMockResponse(null, false);
+      const fail = () => emitEventToSession(sessionIdFromBody, {
+        type: 'session_stop', status: 'error', reason: 'error',
+        sessionId: sessionIdFromBody, agentId: normalizedAgentId,
+        timestamp: new Date().toISOString(),
+      });
+      const write = output.write;
+      output.write = (chunk: string) => {
+        // Normal events already go to subscribers. Early startup errors must too.
+        const data = chunk.trim();
+        if (data.startsWith('data: ')) {
           try {
-            while (true) {
-              const { done } = await reader.read();
-              if (done) {
-                break;
-              }
+            const event = JSON.parse(data.slice(6));
+            if (event.type === 'error') {
+              emitEventToSession(sessionIdFromBody, { ...event, sessionId: sessionIdFromBody, agentId: normalizedAgentId });
+              fail();
             }
-          } catch (error) {
-            console.warn('⚠️ [ChatsRouter] Background send stream drain stopped:', error);
-          }
-        } catch (error) {
-          console.error('❌ [ChatsRouter] Background provider stream proxy error:', error);
-        } finally {
-          releaseBackgroundMessageAuthor(authorTicket);
+          } catch { /* Preserve the provider's original stream writer. */ }
         }
-      })();
-
-      res.json({
-        success: true,
-        sessionId: sessionIdFromBody,
+        return write(chunk);
+      };
+      res.json({ success: true, sessionId: sessionIdFromBody });
+      void executeInvocationHandler(req as any, output).then(() => {
+        if (output.getStatusCode() >= 400) fail();
+      }).catch(error => {
+        console.error('[ChatsRouter] Could not start turn:', error);
+        fail();
       });
       return;
     }
@@ -1636,6 +1245,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const listChatsHandler = async (req: Request, res: Response) => {
+    const cancellation = new AbortController();
+    const abort = () => cancellation.abort();
+    req.once?.('aborted', abort);
+    res.once?.('close', abort);
     try {
       const limitParam = req.query.limit;
       const parsedLimit = typeof limitParam === 'string' ? parseInt(limitParam, 10) : NaN;
@@ -1652,49 +1265,25 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
           ? req.query.agentId.trim()
           : undefined);
-      const includeHidden = req.query.includeHidden === 'true';
-      const remoteAuthUserEmail =
-        typeof req.query.remoteAuthUserEmail === 'string' &&
-        req.query.remoteAuthUserEmail.trim().length > 0
-          ? req.query.remoteAuthUserEmail.trim()
-          : undefined;
       const authenticatedRequest = req as RemoteAccessRequest;
-      const historyUserEmailFilter = resolveTeamChatHistoryUserEmailFilter({
-        authorizedTeamScope: Boolean(authenticatedRequest.registeredDeviceTarget),
-        remoteAuthUserEmail: authenticatedRequest.remoteUser?.email ?? remoteAuthUserEmail,
-      });
+      const nativeAgentId = localScope?.agentId ?? authenticatedRequest.agentId ?? agentId ??
+        (await agentManagementService.getInstalledEmployee()).id;
+      if (!nativeAgentId) throw new NativeHistoryAccessError('The installed employee is unavailable for native history');
+      await assertNativeHistoryRequestAccess(req, storageManager, { agentId: nativeAgentId });
+      const result = await listNativeEmployeeConversations(storageManager, nativeAgentId, { limit, offset, signal: cancellation.signal });
 
-      // Only the middleware's admitted owner may initialize existing default report
-      // chats. A query agent ID or user-only history filter must never grant writes.
-      if (
-        offset === 0 &&
-        authenticatedRequest.registeredDeviceTarget &&
-        authenticatedRequest.agentId &&
-        (!agentId || agentId === authenticatedRequest.agentId)
-      ) {
-        await taskService.provisionReportChatsForDiscovery(
-          authenticatedRequest.agentId,
-          () => chatHistoryService.clearCache()
-        );
-      }
-
-      const result = await chatHistoryService.getRecentConversations({
-        ...(agentId ? { agentId } : {}),
-        limit,
-        offset,
-        sortBy: 'lastActivity',
-        sortOrder: 'desc',
-        includeMessages: false,
-        includeToolExecutions: false,
-        includeHidden,
-        ...(historyUserEmailFilter ? { remoteAuthUserEmail: historyUserEmailFilter } : {}),
-      });
-
+      const employee = await agentManagementService.getAgent(nativeAgentId, { skipProviderHydration: true });
+      if (employee?.name) for (const conversation of result.conversations) conversation.agentName = employee.name;
       const durableRuns = await container.resolve(DurableTaskRuntimeStore).list(500);
       const activeSessionMap = buildActiveSessionStateMap(
         getActiveProviderInvocations(),
         durableRuns
       );
+      for (const conversation of result.conversations) {
+        const sourceId = conversation.sessionContext?.nativeSourceSessionId;
+        if (conversation.sessionContext?.nativeSelected && typeof sourceId === 'string' && activeSessionMap.has(sourceId))
+          activeSessionMap.set(conversation.id, activeSessionMap.get(sourceId)!);
+      }
       const summaries: RecentConversationSummaryPayload[] = serializeRecentConversationSummaries(
         result.conversations,
         activeSessionMap
@@ -1704,26 +1293,35 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       res.json({
         success: true,
         messageAcceptanceVersion: 1,
+        historySource: 'codex',
         summaries:localScope?summaries.filter(entry=>localScope.canReadSession(entry.id,entry.agentId)):summaries,
         totalCount: localScope?summaries.filter(entry=>localScope.canReadSession(entry.id,entry.agentId)).length:result.totalCount,
-        defaultSummaries: serializeRecentConversationSummaries(result.defaultConversations ?? [], activeSessionMap).filter(entry=>!localScope||localScope.canReadSession(entry.id,entry.agentId)),
+        defaultSummaries: serializeRecentConversationSummaries([], activeSessionMap).filter(entry=>!localScope||localScope.canReadSession(entry.id,entry.agentId)),
         lastScanTime: result.lastScanTime?.toISOString(),
-        hasMore: localScope?false:result.hasMore,
+        hasMore: result.hasMore,
       });
     } catch (error: any) {
+      if (req.aborted || res.destroyed || res.writableEnded) return;
       console.error('❌ [ChatsRouter] Failed to list chats:', error);
-      res.status(500).json({
+      res.status(error?.status === 403 ? 403 : 500).json({
         success: false,
         summaries: [],
         totalCount: 0,
         hasMore: false,
         error: error?.message || 'Failed to list chats',
       });
+    } finally {
+      req.removeListener?.('aborted', abort);
+      res.removeListener?.('close', abort);
     }
   };
 
   const getChatHandler = async (req: Request, res: Response) => {
     try {
+      // Nested remote routers match URL params after surface admission. Resolve
+      // the native pointer here too, before looking up its Aglit metadata alias.
+      await normalizeNativeHistorySelectors(req, storageManager, (req as RemoteAccessRequest).agentId, 'getChat');
+      projectNativeHistoryResponse(req, res);
       const sessionId = req.params.sessionId?.trim();
       if (!sessionId) {
         return res.status(400).json({
@@ -1756,14 +1354,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       };
 
       const nativeScope = customerGuestConsoleReceipt(req);
-      const conversation = await chatHistoryService.getConversationById(
+      const selectedNative = nativeHistoryRequestBinding(req, sessionId);
+      let conversation = await chatHistoryService.getConversationById(
         sessionId,
         explicitAgentId,
         {
-          allowOwnedEmptySession: nativeScope?.canReadSession(
+          allowOwnedEmptySession: Boolean(selectedNative) || nativeScope?.canReadSession(
             sessionId, explicitAgentId ?? nativeScope.agentId
           ) === true,
-          includeMessages: parseBooleanQuery('includeMessages', true),
+          includeMessages: selectedNative ? false : parseBooleanQuery('includeMessages', true),
           includeToolExecutions: parseBooleanQuery('includeToolExecutions', true),
           includeFullToolData: parseBooleanQuery('includeFullToolData', false),
           messageLimit: parsePositiveIntQuery('messageLimit') ?? 100,
@@ -1781,10 +1380,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         });
       }
 
+      conversation = await hydrateNativeConversation(storageManager, conversation, selectedNative, {
+        includeMessages: parseBooleanQuery('includeMessages', true),
+        messageLimit: parsePositiveIntQuery('messageLimit') ?? 100,
+        messageOffset: parsePositiveIntQuery('messageOffset'),
+        messageCursor: typeof req.query.messageCursor === 'string' ? req.query.messageCursor : undefined,
+      });
       return sendTimedChatDetailResponse(res, sessionId, startedAtMs, conversation);
     } catch (error: any) {
       console.error('❌ [ChatsRouter] Failed to get chat:', error);
-      return res.status(500).json({
+      return res.status(error?.status === 403 ? 403 : 500).json({
         success: false,
         error: error?.message || 'Failed to get chat',
       });
@@ -1798,7 +1403,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery
     );
     const explicitAgentId = bodyAgentId ?? queryAgentId;
-    const teamConfigurationId = await getConfiguredTeamId(storageManager);
+    const teamConfigurationId = isSourceDevelopmentSdkRuntime() ? undefined : await getConfiguredTeamId(storageManager);
     const normalizedAgentId = await resolveInitSessionAgentId(agentManagementService, storageManager, explicitAgentId, teamConfigurationId ?? null);
     console.log('[ChatsRouter] initSession', {
       explicitAgentId: explicitAgentId ?? null,
@@ -1839,7 +1444,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         storageManager,
 
         pendingUserMessageService,
-        agentLearningService,
 
         taskService,
       }
@@ -1879,52 +1483,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
 
     res.status(result.status).json(result.body);
-  };
-
-  const proactiveExamplePhrasesHandler = async (req: Request, res: Response) => {
-    const sessionIdParam =
-      typeof req.params?.sessionId === 'string' ? req.params.sessionId : undefined;
-    const querySessionId =
-      typeof req.query?.sessionId === 'string' && req.query.sessionId.trim().length > 0
-        ? req.query.sessionId.trim()
-        : undefined;
-    const bodySessionId =
-      typeof req.body?.sessionId === 'string' && req.body.sessionId.trim().length > 0
-        ? req.body.sessionId.trim()
-        : undefined;
-    const sessionId =
-      (typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
-        ? sessionIdParam.trim()
-        : undefined) ??
-      bodySessionId ??
-      querySessionId ??
-      'hidden';
-
-    const queryAgentId = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
-    const bodyAgentId = typeof req.body?.agentId === 'string' ? req.body.agentId : undefined;
-    const explicitAgentId = bodyAgentId ?? queryAgentId;
-    const resolvedAgentId =
-      (sessionId !== 'hidden'
-        ? resolveAgentIdForSession(sessionId, explicitAgentId, storageManager)
-        : null) ??
-      explicitAgentId ??
-      null;
-
-    if (!resolvedAgentId || resolvedAgentId.trim().length === 0) {
-      return res.status(400).json({
-        success: false,
-        error: 'agentId is required (or inferable from sessionId)',
-      });
-    }
-
-    // Keep the existing authenticated contract for older clients during rollout.
-    // Proactive generation is retired; this endpoint performs no background work.
-    return res.status(200).json({
-      success: true,
-      sessionId,
-      agentId: resolvedAgentId.trim(),
-      phrases: [],
-    });
   };
 
   const readOversight = async (scope: NonNullable<RemoteAccessRequest['authorizedApprovalOversight']>) => {
@@ -1998,7 +1556,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       if (!entry || entry.agentId !== scope.agentId || entry.sessionId !== scope.sessionId ||
           entry.pausedType === 'manual' || wasSessionUserCancelled(scope.sessionId)) return false;
       if (action === 'approve') {
-        const result = await agentManagementService.approvePendingTool(scope.agentId, id, undefined, undefined, undefined, decisionGuard);
+        const result = await agentManagementService.approvePendingTool(scope.agentId, id, undefined, undefined, decisionGuard);
         if (result.isError) return false;
       } else {
         await agentManagementService.rejectPendingTool(scope.agentId, id, 'Rejected from approval oversight.', { decisionGuard });
@@ -2014,16 +1572,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/init',
       method: 'POST',
       handler: initSessionHandler,
-    },
-    {
-      path: '/proactive-example-phrases',
-      method: 'POST',
-      handler: proactiveExamplePhrasesHandler,
-    },
-    {
-      path: '/:sessionId/proactive-example-phrases',
-      method: 'POST',
-      handler: proactiveExamplePhrasesHandler,
     },
     {
       path: '/',
@@ -2087,6 +1635,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:sessionId/stop',
       method: 'POST',
       handler: stopSessionHandler,
+    },
+    {
+      path: '/:sessionId/voice/offer',
+      method: 'POST',
+      handler: createCodexNativeVoiceHandler(storageManager, false),
+    },
+    {
+      path: '/:sessionId/voice/stop',
+      method: 'POST',
+      handler: createCodexNativeVoiceHandler(storageManager, true),
     },
     {
       path: '/:sessionId/voice-mode',
@@ -2296,6 +1854,30 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const registeredLaptop = managedDeviceRegistrations.devices.find(
       candidate => candidate.descriptor.deviceId === primaryLaptopDeviceId
     );
+    if (!registeredLaptop) {
+      const installedDeviceId = await systemSettingsService.getSetting<string>('remoteAccessDeviceId');
+      const admittedDevice = (req as RemoteAccessRequest).authorizedSessionEventScope?.deviceId;
+      const originalOperator = isAuthenticatedLocalSdkRequest(req) &&
+        isSourceDevelopmentSdkOperator(req, storageManager.userDataPath);
+      if (installedDeviceId?.trim() !== primaryLaptopDeviceId ||
+          (!originalOperator && admittedDevice !== primaryLaptopDeviceId)) {
+        return res.status(403).json({ error: 'Authenticated original installation required' });
+      }
+      const employee = await agentManagementService.getInstalledEmployee();
+      return res.json({
+        assignment: null,
+        devices: [{
+          deviceId: primaryLaptopDeviceId,
+          displayName: employee.name,
+          kind: 'laptop',
+          platform: process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' :
+            process.platform === 'linux' ? 'linux' : 'other',
+          capabilities: ['screen_view', 'pointer_input', 'text_input', 'terminal', 'files'],
+          availability: 'online',
+        }],
+        participants: [],
+      });
+    }
     const registeredWorkspaceIds = registeredLaptop?.workspaceIds ?? [];
     if (registeredWorkspaceIds.length !== 1) {
       return res.status(403).json({
@@ -2530,7 +2112,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     securityMiddleware: [],
     logPrefix: 'ChatsRouter',
     routePrefix: '',
-  });
+  }, baseRouter);
   console.log('✅ [ChatsRouter] Registered all chat routes');
 
   return baseRouter.getRouter();

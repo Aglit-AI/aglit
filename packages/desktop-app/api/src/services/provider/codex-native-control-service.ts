@@ -3,13 +3,18 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import sharp from 'sharp';
 import { observeCustomerGuestNativeReadiness } from '../user/customer-guest-native-readiness-authority';
-import type { LiveStream } from '@aglit-ai/types';
+import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getDefaultAppName, type LiveStream } from '@aglit-ai/types';
 import {
   CodexBrowserExtensionService, nativeIcon, nativeRecord, nativeString,
   type CodexNativeTarget, type NativeRecord,
 } from '../core/browser/codex-browser-extension-service';
 import { CodexCuaService } from '../core/desktop/codex-cua-service';
 import { resolveCanonicalToolAppIcon } from '../tool/tool-presentation-icon';
+
+/** The same backend-authored icon accompanies the tool result and its stream. */
+const nativeControlPresentationIcon = (browser: boolean): string =>
+  browser ? COMPUTER_APP_ICONS.chrome : process.platform === 'darwin' ? COMPUTER_APP_ICONS.apple
+    : process.platform === 'win32' ? COMPUTER_APP_ICONS.windows : COMPUTER_TOOL_ICONS.desktop;
 
 export interface NativeControlContext {
   agentId: string;
@@ -226,9 +231,8 @@ export class CodexNativeControlService {
         throw error;
       }
     } else throw new Error('Native stream has no exact supported focus target.');
-    const appIcon=nativeIcon(target.appIcon)??nativeIcon(await this.ports.resolveAppIcon?.(target.appId).catch(()=>null));
     return { success: true, streamId, appId: target.appId, windowId: target.windowId,
-      ...(appIcon?{appIcon}:{}), focusSupported:true,
+      appIcon: nativeControlPresentationIcon(target.streamType === 'browser'), focusSupported:true,
       ...(target.tabId ? { tabId: Number(target.tabId) } : {}) };
   }
 
@@ -275,8 +279,7 @@ export class CodexNativeControlService {
     return {
       agentId: context.agentId, sessionId: context.sessionId,
       streamId: target.streamId, appId: target.appId, appName: target.appName,
-      appIcon: nativeIcon(target.streamType === 'browser' ? target.faviconUrl : undefined) ??
-        nativeIcon(target.appIcon),
+      appIcon: nativeControlPresentationIcon(target.streamType === 'browser'),
       ...(context.nativeCaptureTransport ? { captureTransport: 'native-screenshot-frames' as const } : {}),
       windowId: target.windowId, windowName: target.windowName,
       type: target.streamType, tabId: target.tabId, tabName: target.tabId ? target.windowName : undefined,
@@ -362,9 +365,11 @@ export class CodexNativeControlService {
     const title = nativeString(nativeRecord(item.arguments).title) ?? 'Native control action';
     const metadata = {
       provider: 'codex', source: 'codex_native_control', previewKind: 'live_stream',
-      displayName: browser ? 'Browser' : 'Desktop', actionLabel: title, toolReason: title,
+      displayName: target?.appName && target.appName !== target.appId
+        ? target.appName : target?.appId ? getDefaultAppName(target.appId) : browser ? 'Browser' : 'Desktop',
+      actionLabel: title, toolReason: title,
       streamId: target?.streamId, appId: target?.appId, windowId: target?.windowId,
-      appIcon: nativeIcon(target?.appIcon),
+      appIcon: nativeControlPresentationIcon(target ? target.streamType === 'browser' : browser),
       tabId: target?.tabId, url: target?.url, imageAssetUri: proof, screenshotPath: proof,
       nativeDurationMs: meta['codex/nodeReplExecutionDurationMs'],
       projectionDurationMs: Math.round(performance.now() - started),

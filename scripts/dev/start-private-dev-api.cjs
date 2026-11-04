@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+'use strict';
+// Local Worker execution with its own storage and signing keys. This adapter
+// has no deployment path and never loads the operator's production environment.
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const {spawn} = require('node:child_process');
+const {parse} = require('smol-toml');
+
+async function start() {
+  const root = path.resolve(__dirname, '../..');
+  const state = path.join(os.homedir(), '.aglit-ai/development/private-dev-api');
+  fs.mkdirSync(state, {recursive: true, mode: 0o700});
+  if (fs.realpathSync(state) !== state) throw Error('Canonical private development state required');
+  fs.chmodSync(state, 0o700);
+  const envFile = path.join(state, '.dev.vars');
+  if (!fs.existsSync(envFile)) {
+    const pair = crypto.generateKeyPairSync('rsa', {modulusLength: 2048, publicKeyEncoding: {type: 'spki', format: 'der'}, privateKeyEncoding: {type: 'pkcs8', format: 'der'}});
+    const secrets = {SESSION_HMAC_SECRET: crypto.randomBytes(32).toString('base64url'), AGLIT_EMAIL_LOGIN_SIGNING_KEY: crypto.randomBytes(32).toString('base64url'), AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: pair.privateKey.toString('base64'), AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY: pair.publicKey.toString('base64')};
+    fs.writeFileSync(envFile, Object.entries(secrets).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n') + '\n', {flag: 'wx', mode: 0o600});
+  }
+  const stat = fs.lstatSync(envFile);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077) throw Error('Private development signing keys required');
+  const packageRoot = path.join(root, 'packages/public-api');
+  const original = parse(fs.readFileSync(path.join(packageRoot, 'wrangler.toml'), 'utf8'));
+  const config = {
+    name: 'aglit-private-development-api',
+    // Serve only the last compiled worker; editing source must not restart auth.
+    main: path.join(os.homedir(), '.aglit-ai/pipelines/private-dev-api-snapshot/public-api-worker.mjs'),
+    no_bundle: true,
+    find_additional_modules: false,
+    compatibility_date: original.compatibility_date,
+    compatibility_flags: original.compatibility_flags,
+    alias: {'@aglit-ai/types/generated/public-api-types': path.join(root, 'packages/types/src/generated/public-api-types.ts')},
+    assets: {...original.assets, directory: path.join(packageRoot, 'remote-access-dev-dist')},
+    kv_namespaces: original.kv_namespaces.map(({binding}) => ({binding, id: crypto.createHash('md5').update('aglit-private-development:' + binding).digest('hex'), remote: false})),
+    r2_buckets: (original.r2_buckets || []).map(({binding}) => ({binding, bucket_name: 'aglit-private-dev-' + binding.toLowerCase().replaceAll('_', '-'), remote: false})),
+    durable_objects: original.durable_objects,
+    migrations: original.migrations,
+    vars: {
+      ENVIRONMENT: 'development', LOG_LEVEL: 'debug', DOMAIN_NAME: 'aglit.app',
+      AGLIT_APP_ORIGIN: 'https://console.aglit.app',
+      REMOTE_DEMO_DOMAIN_ROOT: 'aglit.app',
+      AGLIT_DEVICE_API_ORIGIN: 'https://{deviceId}-api.aglit.app',
+      AGLIT_DEV_WITH_PUBLIC_API: '1',
+      DEV_APP_HOST: 'console.aglit.app',
+      // The normal Vite watch build serves remote UI; source Desktop retains HMR.
+      DEV_VITE_SERVER_URL: 'http://127.0.0.1:58885/remote-access',
+      DEV_ALLOWED_ORIGINS: 'https://aglit.app,https://console.aglit.app,https://metro.aglit.app',
+      // Local execution uses direct fetch to the configured loopback runtime.
+      AGLIT_DEVICE_TRANSPORT: 'public',
+      AGLIT_PRIVATE_DEVICE_PORTS: {},
+      DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:58818',
+      DEV_REMOTE_ACCESS_DEVICE_ID: process.env.DEV_REMOTE_ACCESS_DEVICE_ID || '',
+      APPLE_BUNDLE_ID: 'ai.aglit.mobile.dev',
+      AGLIT_DATADOG_LOGS_ENABLED: '0',
+      AGLIT_DATADOG_METRICS_ENABLED: '0',
+    },
+    dev: {host: 'console.aglit.app'},
+  };
+  const configFile = path.join(state, 'wrangler.json');
+  fs.writeFileSync(configFile, JSON.stringify(config, null, 2), {mode: 0o600});
+  const cli = path.join(path.dirname(require.resolve('wrangler/package.json', {paths: [packageRoot]})), 'bin/wrangler.js');
+  const originalEnv = fs.readFileSync(envFile, 'utf8');
+  const settings = require('dotenv').parse(originalEnv);
+  const hasSender = settings.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL &&
+    (settings.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON ||
+      settings.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL && settings.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY);
+  let email, workerEnvFile = envFile;
+  if (!hasSender && !(settings.AGLIT_DEV_GMAIL_SEND_URL && settings.AGLIT_DEV_GMAIL_SEND_TOKEN)) {
+    email = await require('./private-dev-email.cjs').startPrivateDevEmail();
+    try {
+      // Preserve the operator's signing keys/settings. Only a per-session local
+      // transport token is added; production credentials remain in Cloudflare.
+      const privateEnvDirectory = path.join(state, 'runtime-email');
+      fs.mkdirSync(privateEnvDirectory, {recursive: true, mode: 0o700});
+      const directoryStat = fs.lstatSync(privateEnvDirectory);
+      if (fs.realpathSync(privateEnvDirectory) !== privateEnvDirectory || directoryStat.uid !== process.getuid() || directoryStat.mode & 0o077) {
+        throw Error('Private runtime email settings required');
+      }
+      if (settings.GOOGLE_GMAIL_SEND_FROM_EMAIL && settings.GOOGLE_GMAIL_SEND_FROM_EMAIL !== email.sender) {
+        throw Error('Local public sender differs from the configured email service');
+      }
+      workerEnvFile = path.join(privateEnvDirectory, '.dev.vars');
+      const extra = {AGLIT_DEV_GMAIL_SEND_URL: email.url, AGLIT_DEV_GMAIL_SEND_TOKEN: email.token,
+        ...(!settings.GOOGLE_GMAIL_SEND_FROM_EMAIL ? {GOOGLE_GMAIL_SEND_FROM_EMAIL: email.sender} : {})};
+      require('./private-dev-email.cjs').writePrivateFile(workerEnvFile, originalEnv + '\n' + Object.entries(extra)
+        .map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n') + '\n');
+      console.log('Real development email ready; lifecycle is owned by the local Public API');
+    } catch (error) {
+      await email.stop(); throw error;
+    }
+  }
+  const worker = spawn(process.execPath, [cli, 'dev', '--local', '--config', configFile,
+    '--ip', '127.0.0.1', '--port', '58887', '--inspector-port', '58886',
+    '--persist-to', path.join(state, 'storage'), '--env-file', workerEnvFile,
+    '--local-upstream', 'console.aglit.app', '--upstream-protocol', 'https', '--log-level', 'log'],
+  {cwd: state, env: {...process.env, WRANGLER_SEND_METRICS: 'false'}, stdio: 'inherit'});
+  let shuttingDown = false;
+  const cleanup = async () => {
+    shuttingDown = true;
+    await email?.stop();
+    if (workerEnvFile !== envFile) fs.rmSync(workerEnvFile, {force: true});
+  };
+  email?.onExit(() => {
+    if (!shuttingDown) {
+      console.error('Real development email disconnected; restarting the local API rather than silently logging codes');
+      worker.kill('SIGTERM');
+    }
+  });
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+    shuttingDown = true; worker.kill(signal);
+  });
+  worker.once('error', error => {console.error(error.message); void cleanup().finally(() => {process.exitCode = 1;});});
+  worker.once('exit', code => {void cleanup().finally(() => process.exit(code ?? 1));});
+  return worker;
+}
+module.exports = {start};
+if (require.main === module) start().catch(error => {console.error(error.message); process.exitCode = 1;});

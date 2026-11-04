@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {startOAuthProxyLibrary,oauthProxyLibraryRelease} from '../../model-proxy-service/src/oauth-proxy-library';
 
-type Library=Pick<Awaited<ReturnType<typeof startOAuthProxyLibrary>>,'models'|'dispatch'|'persistRefresh'|'close'>;
+type Library=Pick<Awaited<ReturnType<typeof startOAuthProxyLibrary>>,'models'|'persistRefresh'|'close'|'readInferenceCredential'>;
 type Dependencies={home:string;binding:string;legacyRoots:readonly string[];executable:string;signal:AbortSignal;
   assertOwner():Promise<unknown>;credential():Buffer;rotateCredential(bytes:Buffer):void};
 type Session={binding:string;references:number;ready:Promise<Library>;closing?:Promise<void>;assertCurrent():Promise<void>;release():Promise<void>};
@@ -90,11 +90,9 @@ export async function acquireCustomerGrokSession(deps:Dependencies):Promise<Cust
   const live=async()=>{if(released)throw unavailable();deps.signal.throwIfAborted();await deps.assertOwner();await original.assertCurrent();if(released)throw unavailable();deps.signal.throwIfAborted()};
   const hold=()=>{let finish!:()=>void;const done=new Promise<void>(resolve=>{finish=resolve});pending.add(done);return()=>{pending.delete(done);finish()}};
   return Object.freeze({assertCurrent:live,
+    async readInferenceCredential(){const done=hold();try{await live();return await library.readInferenceCredential()}finally{done()}},
     async models(){const done=hold();try{await live();return await library.models()}finally{done()}},
     async persistRefresh(){const done=hold();try{await live();await library.persistRefresh()}finally{done()}},
-    async dispatch(body:Buffer,signal?:AbortSignal){const done=hold();try{await live();const result=await library.dispatch(body,signal);let settled=false;
-      return{response:result.response,release:async()=>{if(settled)return;settled=true;try{await result.release()}finally{done()}}}
-    }catch(error){done();throw error}},
     close(){return closing??=(async()=>{released=true;await Promise.all(pending);await original.release()})()},
   });
 }

@@ -42,6 +42,11 @@ function syncDirectory(file) {
 }
 function exclusive(file, bytes) {
   canonical(file);
+  // Elevated SSH tokens otherwise create Administrators-owned receipts.
+  if (process.platform === 'win32') {
+    windows().writePrivateBytes(file, Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes));
+    return;
+  }
   const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0), 0o600);
   const created = fs.fstatSync(fd, { bigint: true });
   try {

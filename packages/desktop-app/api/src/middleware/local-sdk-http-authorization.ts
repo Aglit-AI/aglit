@@ -1,12 +1,17 @@
-import { isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { admitCustomerHostPipelineExchange } from './customer-host-pipeline-admission';
 import { admitCustomerGuestConsole, customerGuestConsoleDenialReason, CustomerGuestToolInputError } from './customer-guest-console-authorization';
 import { admitLocalTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import type { NextFunction, Request, Response } from 'express';
+import { container } from 'tsyringe';
+import * as path from 'node:path';
+import type { FileStorageManager } from '../services/core/file-storage-manager';
+import { ANYWHERE_ACCESS_APPROVAL_HEADER, verifyAnywhereAccessApproval } from '../../../../host-setup-shared/src/native/anywhere-access-approval';
+import { bindLocalSettingsApproval } from '../services/sdk/local-settings-approval';
+import { RemoteRequestReplayGuard } from '../services/remote/remote-request-replay-guard';
 import { REMOTE_ACCESS_API_PREFIX, RUNTIME_API_ROUTE_DEFS, matchRoute } from '@aglit-ai/types';
 
-import { hasValidLocalSdkHttpAuthorization, markAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
+import { hasValidLocalSdkHttpAuthorization, markAuthenticatedLocalSdkRequest, getLocalSdkAuthorizationHeaders, LOCAL_SDK_HTTP_AUTHORIZATION_HEADER } from '../services/sdk/local-sdk-authorization';
 
 /** Consolidated deny-by-default boundary for metadata-bearing local SDK HTTP routes. */
 export const requireLocalSdkHttpAuthorization = (
@@ -51,6 +56,18 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
         const owner = customerGuestConsoleReceipt(req);
         if (!owner) throw new Error('Original desktop owner required');
         await owner.assertCurrent();
+        if (matched.operationId === 'updateAnywhereAccess') {
+          const approval = verifyAnywhereAccessApproval(
+            getLocalSdkAuthorizationHeaders()[LOCAL_SDK_HTTP_AUTHORIZATION_HEADER], req.body,
+            req.headers[ANYWHERE_ACCESS_APPROVAL_HEADER]);
+          const storage = container.resolve<FileStorageManager>('StorageManager');
+          const guard = new RemoteRequestReplayGuard(path.join(storage.userDataPath, 'security', 'settings-approval-nonces'));
+          await guard.cleanup();
+          if (!await guard.claim(owner.deviceId, approval.nonce, approval.timestamp + 60000))
+            throw Error('Local OS approval already consumed');
+          await owner.assertCurrent();
+          bindLocalSettingsApproval(req, req.body, approval.timestamp + 60000);
+        }
         if (!req.aborted && !res.destroyed && !res.writableEnded) next();
       }).catch(() => { if (!res.headersSent) res.status(403).json({ error: 'desktop_agent_settings_required' }); });
     });
@@ -64,17 +81,22 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
     res.status(400).json({ error: 'malformed_query_parameter' });
     return;
   }
-  // Optional native alternatives preserve existing browser access. An operation
-  // that explicitly declares localSdk still requires it on local HTTP; encrypted
-  // remote callers retain their independently authenticated channel instead.
-  const requiredSchemes = definition.security;
-  const explicitlyRequiresLocalSdk = requiredSchemes.includes('localSdkAuthorization') || requiredSchemes.includes('localSdk');
-  if (definition.localSdkAlternative === true &&
-      (context === 'remote' || !isSourceDevelopmentSdkRuntime() && !explicitlyRequiresLocalSdk && !Object.prototype.hasOwnProperty.call(req.headers, 'x-aglit-sdk-authorization'))) {
+  // The remote router authenticates, authorizes and encrypts this request through
+  // its channel boundary. Local SDK credentials are not a second remote identity.
+  if (context === 'remote') {
     next();
     return;
   }
-  if (definition.localSdkAlternative !== true && !requiredSchemes.includes('localSdkAuthorization') && !requiredSchemes.includes('localSdk')) {
+  const requiredSchemes = definition.security;
+  const explicitlyRequiresLocalSdk = requiredSchemes.includes('localSdkAuthorization') || requiredSchemes.includes('localSdk');
+  if (!explicitlyRequiresLocalSdk && !(definition.localSdkAlternative &&
+      Object.prototype.hasOwnProperty.call(req.headers, 'x-aglit-sdk-authorization'))) {
+    // OAuth and signed viewer operations require their remote channel boundary.
+    // Their declaration must not become an unauthenticated local route.
+    if (requiredSchemes.length > 0) {
+      res.status(403).json({ error: 'runtime_authorization_scope_required' });
+      return;
+    }
     next();
     return;
   }

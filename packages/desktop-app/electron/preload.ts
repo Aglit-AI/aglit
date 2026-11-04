@@ -316,9 +316,7 @@ ipcRenderer.on('remote-desktop:webrtc-request', (_event, payload: Record<string,
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
-  // The isolated preload owns the runtime address; plain window assignments
-  // above are not visible to the renderer with context isolation enabled.
-  runtimeApiBaseUrl: apiBaseUrl,
+  remoteSecurity: Object.freeze({ request: (action: 'get' | 'approve' | 'copy' | 'hide' | 'cancel') => ipcRenderer.invoke('remote-security-window', action) }),
   // Platform info for platform-specific UI adjustments (e.g., title bar, drag regions)
   platform: process.platform,
 
@@ -463,17 +461,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('terminal-controls:request', args),
   },
 
-  terminalStreams: {
-    start: (args: { streamId: string; terminalId: string; agentId?: string; sessionId?: string; deviceId?: string; routeKind?: 'terminal' | 'setup' | 'system_setup' }) =>
-      ipcRenderer.invoke('terminal-stream:start', args),
+  runtimeStreams: {
+    start: (args: { streamId: string; terminalId?: string; agentId?: string; sessionId?: string; deviceId?: string; routeKind?: 'terminal' | 'setup' | 'system_setup' | 'task_changes' }) =>
+      ipcRenderer.invoke('runtime-stream:start', args),
     onData: (streamId: string, callback: (payload: unknown) => void) => {
-      const channel = `terminal-stream:data:${streamId}`;
+      const channel = `runtime-stream:data:${streamId}`;
       const listener = (_event: unknown, payload: unknown) => callback(payload);
       ipcRenderer.on(channel, listener);
       return () => ipcRenderer.removeListener(channel, listener);
     },
-    pull: (streamId: string) => ipcRenderer.invoke('terminal-stream:pull', streamId),
-    cancel: (streamId: string) => ipcRenderer.invoke('terminal-stream:cancel', streamId),
+    pull: (streamId: string) => ipcRenderer.invoke('runtime-stream:pull', streamId),
+    cancel: (streamId: string) => ipcRenderer.invoke('runtime-stream:cancel', streamId),
   },
 
   agentSessions: {
@@ -533,40 +531,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
   },
 
-  checkOllamaStatus: () => ipcRenderer.invoke('models:check-ollama'),
-  // Ollama installation and management
-  checkOllamaInstallation: () => ipcRenderer.invoke('ollama:check-installation'),
-  installOllama: () => ipcRenderer.invoke('ollama:install'),
-  downloadOllamaModels: (priorityModels: string[]) =>
-    ipcRenderer.invoke('ollama:download-models', priorityModels),
-  getOllamaStatus: () => ipcRenderer.invoke('ollama:get-status'),
-  getBestOllamaModel: () => ipcRenderer.invoke('ollama:get-best-model'),
-  // BrowserView API methods
-  createBrowserView: (options: {
-    url: string;
-    bounds: { x: number; y: number; width: number; height: number };
-    userProfilePath?: string;
-  }) => ipcRenderer.invoke('browser-view:create', options),
-  destroyBrowserView: (viewId: string) => ipcRenderer.invoke('browser-view:destroy', viewId),
-  setBrowserViewBounds: (
-    viewId: string,
-    bounds: { x: number; y: number; width: number; height: number }
-  ) => ipcRenderer.invoke('browser-view:set-bounds', viewId, bounds),
-  loadURL: (viewId: string, url: string) =>
-    ipcRenderer.invoke('browser-view:load-url', viewId, url),
-  destroyAllBrowserViews: () => ipcRenderer.invoke('browser-view:destroy-all'),
-
-  // Text selection API
-  startTextSelection: (viewId: string) =>
-    ipcRenderer.invoke('browser-view:start-selection', viewId),
-  stopTextSelection: (viewId: string) => ipcRenderer.invoke('browser-view:stop-selection', viewId),
-  onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => {
-    ipcRenderer.on('browser-view:text-selected', (_event, data) => callback(data));
-  },
-  removeTextSelectionListener: () => {
-    ipcRenderer.removeAllListeners('browser-view:text-selected');
-  },
-
   // OAuth and external URL support
   openExternal: (url: string) => ipcRenderer.invoke('openExternal', url),
 
@@ -586,7 +550,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   requestMacOSPermission: (
     permission:
       | 'screen-recording'
-      | 'system-audio'
       | 'accessibility'
       | 'photos'
       | 'camera'
@@ -642,167 +605,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeAllListeners('update-downloaded');
       ipcRenderer.removeAllListeners('update-download-progress');
       ipcRenderer.removeAllListeners('update-error');
-    },
-  },
-
-  // Avatar Overlay Mode API
-  avatarMode: {
-    enable: (
-      agentId: string,
-      sessionId?: string | null,
-      mode?: 'text' | 'voice',
-      initialData?: {
-        agentName?: string;
-        introductionPhrases?: string[];
-        examplePhrases?: string[];
-        sessionContext?: string | null;
-        skipMinimize?: boolean;
-        skipIntroPhrase?: boolean;
-        hideLiveStreams?: boolean;
-        summonMessage?: string;
-        wakeWordDetected?: boolean;
-        agentConfig?: AgentConfig;
-      }
-    ) =>
-      ipcRenderer.invoke('avatar-mode:enable', {
-        agentId,
-        sessionId: sessionId ?? null,
-        mode: mode ?? 'voice',
-        agentName: initialData?.agentName,
-        introductionPhrases: initialData?.introductionPhrases,
-        examplePhrases: initialData?.examplePhrases,
-        sessionContext: initialData?.sessionContext,
-        skipMinimize: initialData?.skipMinimize,
-        skipIntroPhrase: initialData?.skipIntroPhrase,
-        hideLiveStreams: initialData?.hideLiveStreams,
-        summonMessage: initialData?.summonMessage,
-        wakeWordDetected: initialData?.wakeWordDetected,
-        agentConfig: initialData?.agentConfig,
-      }),
-    updateSession: (agentId: string, sessionId: string) =>
-      ipcRenderer.invoke('avatar-mode:update-session', { agentId, sessionId }),
-    sendAgentInfo: (
-      agentId: string,
-      info: {
-        name: string;
-        introductionPhrases?: string[];
-        examplePhrases?: string[];
-        fillerPhrases?: string[];
-        agentConfig?: AgentConfig;
-      }
-    ) => ipcRenderer.invoke('avatar-mode:send-agent-info', { agentId, ...info }),
-    disable: (sessionIdOrKey?: string) => ipcRenderer.invoke('avatar-mode:disable', sessionIdOrKey),
-    getState: () => ipcRenderer.invoke('avatar-mode:get-state'),
-    getAgentState: (agentId: string) =>
-      ipcRenderer.invoke('avatar-mode:get-agent-state', { agentId }),
-    drawBorder: (bounds: {
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      action?: 'view' | 'click' | 'type';
-      toolName?: string;
-      duration?: number;
-    }) => ipcRenderer.invoke('avatar-mode:draw-border', bounds),
-    clearBorders: () => ipcRenderer.invoke('avatar-mode:clear-borders'),
-    cursorMove: (position: { x: number; y: number; durationMs?: number }) =>
-      ipcRenderer.invoke('avatar-mode:cursor-move', position),
-    cursorClick: (position: { x: number; y: number; durationMs?: number }) =>
-      ipcRenderer.invoke('avatar-mode:cursor-click', position),
-    forwardSessionEvent: (
-      sessionIdOrAgentId: string,
-      eventType: string,
-      payload: unknown,
-      isAgentId = false
-    ) =>
-      ipcRenderer.send('avatar-mode:forward-event', {
-        sessionId: isAgentId ? undefined : sessionIdOrAgentId,
-        agentId: isAgentId ? sessionIdOrAgentId : undefined,
-        eventType,
-        payload,
-      }),
-    onStateChange: (
-      callback: (state: {
-        isActive: boolean;
-        agentId: string | null;
-        sessionId: string | null;
-      }) => void
-    ) => {
-      ipcRenderer.on('avatar-mode:state-changed', (_event, state) => callback(state));
-      return () => {
-        ipcRenderer.removeAllListeners('avatar-mode:state-changed');
-      };
-    },
-    onUserMessage: (
-      callback: (data: {
-        sessionId?: string | null;
-        agentId?: string;
-        message: string;
-        summonedViaWakeWord?: boolean;
-      }) => void
-    ) => {
-      ipcRenderer.on('session-overlay:user-message', (_event, data) => {
-        callback(data);
-      });
-      return () => {
-        ipcRenderer.removeAllListeners('session-overlay:user-message');
-      };
-    },
-    onVoiceCommand: (
-      callback: (data: {
-        sessionId?: string | null;
-        agentId?: string;
-        command: 'start' | 'stop';
-        summonedViaWakeWord?: boolean;
-      }) => void
-    ) => {
-      const handler = (_event: any, data: any) => {
-        try {
-          callback(data);
-        } catch (err) {
-          console.error('🎤 [Preload] Callback error:', err);
-        }
-      };
-      ipcRenderer.on('session-overlay:voice-command', handler);
-      return () => {
-        ipcRenderer.removeListener('session-overlay:voice-command', handler);
-      };
-    },
-    onOverlayClosed: (callback: (data: { sessionId: string | null; agentId: string }) => void) => {
-      ipcRenderer.on('session-overlay:closed', (_event, data) => callback(data));
-      return () => {
-        ipcRenderer.removeAllListeners('session-overlay:closed');
-      };
-    },
-    onToolAction: (
-      callback: (data: {
-        sessionId: string | null;
-        agentId: string;
-        action: 'approve' | 'reject';
-        toolExecutionId: string;
-        tool?: unknown;
-        reason?: string;
-        targetSessionId: string;
-      }) => void
-    ) => {
-      ipcRenderer.on('session-overlay:tool-action', (_event, data) => callback(data));
-      return () => {
-        ipcRenderer.removeAllListeners('session-overlay:tool-action');
-      };
-    },
-    onOpenStream: (
-      callback: (data: { sessionId: string | null; agentId: string; streamId: string }) => void
-    ) => {
-      ipcRenderer.on('session-overlay:open-stream', (_event, data) => callback(data));
-      return () => {
-        ipcRenderer.removeAllListeners('session-overlay:open-stream');
-      };
-    },
-    onExpandToMain: (callback: (data: { sessionId: string | null; agentId: string }) => void) => {
-      ipcRenderer.on('session-overlay:expand-to-main', (_event, data) => callback(data));
-      return () => {
-        ipcRenderer.removeAllListeners('session-overlay:expand-to-main');
-      };
     },
   },
 

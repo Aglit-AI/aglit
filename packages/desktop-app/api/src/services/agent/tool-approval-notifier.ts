@@ -2,7 +2,7 @@ import { container } from 'tsyringe';
 import type {
   PendingApprovalEntry,
   PendingApprovalNotifier,
-} from './paused-tool-service';
+} from '../../runtime/desktop-approvals';
 import { TaskEmailRelayService } from '../task/task-email-relay-service';
 
 export class TaskEmailApprovalNotifier implements PendingApprovalNotifier {
@@ -15,6 +15,7 @@ export class TaskEmailApprovalNotifier implements PendingApprovalNotifier {
         agentId: entry.agentId,
         toolName: entry.toolName,
         presentation: entry.presentation,
+        ...(entry.userInputRequest ? { userInputRequest: entry.userInputRequest } : {}),
         ...(entry.approvalRequest ? { approvalRequest: entry.approvalRequest } : {}),
         ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
         ...(entry.previewPayload ? { previewPayload: entry.previewPayload } : {}),

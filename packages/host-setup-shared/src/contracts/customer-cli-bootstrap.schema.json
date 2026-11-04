@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "protocol", "cliVersion", "archiveBytes", "archiveSha256", "treeSha256", "fileCount", "expandedBytes"],
+  "properties": {
+    "kind": {"const": "aglit-customer-cli-bootstrap-v1"},
+    "protocol": {"const": 1},
+    "cliVersion": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
+    "archiveBytes": {"type": "integer", "minimum": 1, "maximum": 67108864},
+    "archiveSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "treeSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "fileCount": {"type": "integer", "minimum": 1, "maximum": 15000},
+    "expandedBytes": {"type": "integer", "minimum": 1, "maximum": 134217728}
+  }
+}

@@ -3,7 +3,7 @@ name: Mobile
 cache:
   directory: ~/.aglit-ai/pipelines/mobile-app
 inputs:
-  - ../../scripts/deploy/apple-native-review-evidence.cjs
+  - ../../skills/aglit-remote-qa
   - ../../scripts/deploy/apple-subscription-review.cjs
   - ../../patches
   - ../../scripts/deploy/build-stage.cjs
@@ -50,6 +50,23 @@ stages:
           metadata:
             - label: TestFlight
               url: https://appstoreconnect.apple.com/apps/6754395814/testflight
+          workflows:
+            - id: canary-journeys
+              name: Installed app regression checks
+              runner:
+                platform: darwin
+              acceptance:
+                target: ios
+              agent: |
+                Read skills/aglit-remote-qa/SKILL.md and its
+                references/pipeline-canary-acceptance.md from this frozen source.
+                Use the existing registered, authorized physical iPhone/iPad and install this exact TestFlight build. Cold launch must not crash; verify foreground/reconnect too.
+                Bind the expected version to this run's successful predecessor
+                release/upload receipt. Exercise the real installed product with
+                original screenshot/tool evidence; preserve accounts, employee
+                identities, hosts and active work. Never build from source on a
+                canary or use a simulator. Follow the runbook's exact final JSON
+                acceptance report; a completed task alone is not a test pass.
         - id: production
           name: App Store
           command: deploy:production
@@ -76,6 +93,23 @@ stages:
           metadata:
             - label: Play Console
               url: https://play.google.com/console
+          workflows:
+            - id: canary-journeys
+              name: Installed app regression checks
+              runner:
+                platform: darwin
+              acceptance:
+                target: android
+              agent: |
+                Read skills/aglit-remote-qa/SKILL.md and its
+                references/pipeline-canary-acceptance.md from this frozen source.
+                Use the existing registered, authorized physical Android phone and this exact Play internal-test build. Verify native cold launch and foreground/reconnect; a browser is not native app acceptance.
+                Bind the expected version to this run's successful predecessor
+                release/upload receipt. Exercise the real installed product with
+                original screenshot/tool evidence; preserve accounts, employee
+                identities, hosts and active work. Never build from source on a
+                canary or use a simulator. Follow the runbook's exact final JSON
+                acceptance report; a completed task alone is not a test pass.
         - id: production
           name: Google Play
           command: deploy:production

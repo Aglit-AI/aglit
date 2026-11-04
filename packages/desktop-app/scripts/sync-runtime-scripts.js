@@ -17,30 +17,6 @@ const filesToCopy = [
   }] : []),
   // API scripts
   {
-    source: path.join(packageDir, 'api', 'scripts', 'audio_preprocessing.py'),
-    target: path.join(runtimeScriptsDir, 'audio_preprocessing.py'),
-  },
-  {
-    source: path.join(packageDir, 'api', 'scripts', 'p1_music_ace_runner.py'),
-    target: path.join(runtimeScriptsDir, 'p1_music_ace_runner.py'),
-  },
-  {
-    source: path.join(packageDir, 'api', 'scripts', 'p1_music_ace_server.py'),
-    target: path.join(runtimeScriptsDir, 'p1_music_ace_server.py'),
-  },
-  {
-    source: path.join(packageDir, 'api', 'scripts', 'p1_music_mlx_runner.py'),
-    target: path.join(runtimeScriptsDir, 'p1_music_mlx_runner.py'),
-  },
-  {
-    source: path.join(packageDir, 'api', 'scripts', 'p1_music_mlx_server.py'),
-    target: path.join(runtimeScriptsDir, 'p1_music_mlx_server.py'),
-  },
-  {
-    source: path.join(packageDir, 'api', 'scripts', 'home_assistant_provision.py'),
-    target: path.join(runtimeScriptsDir, 'home_assistant_provision.py'),
-  },
-  {
     source: path.join(packageDir, 'electron', 'splash.html'),
     target: path.join(distDir, 'desktop-app', 'electron', 'splash.html'),
   },
@@ -63,17 +39,6 @@ const filesToCopy = [
   //   target: path.join(runtimeScriptsDir, 'install-node-runtime.js'),
   // },
   {
-    source: path.join(
-      projectRoot,
-      'packages',
-      'desktop-app',
-      'api',
-      'scripts',
-      'setup-python-deps.js'
-    ),
-    target: path.join(runtimeScriptsDir, 'setup-python-deps.js'),
-  },
-  {
     source: path.join(packageDir, 'api', 'scripts', 'extract-bundled-venvs.js'),
     target: path.join(runtimeScriptsDir, 'extract-bundled-venvs.js'),
   },
@@ -84,13 +49,12 @@ const runtimeHelperFiles = [
 ];
 
 const directoriesToCopy = [
+  {
+    source: path.join(projectRoot, 'packages', 'runtime-api', 'provider', 'history-import'),
+    target: path.join(runtimeScriptsDir, 'history-import'),
+  },
   // FFmpeg is resolved from the canonical app.asar.unpacked/node_modules tree.
   // Keep one binary rather than copying a second provider tree into scripts/vendor.
-  // MLX ACE-Step dev harness + runtime helpers (used by p1_music_mlx_runner.py).
-  {
-    source: path.join(packageDir, 'api', 'scripts', 'p1_music_mlx'),
-    target: path.join(runtimeScriptsDir, 'p1_music_mlx'),
-  },
 ];
 
 function ensureDir(dirPath) {

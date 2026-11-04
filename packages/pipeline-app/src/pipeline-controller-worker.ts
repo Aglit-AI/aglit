@@ -28,7 +28,7 @@ const peer=createControllerPeer({endpoint:process,channel,dispatch:async(method:
   return {...await service.getControllerStateRevision(),occurrence:nativeProcessIdentity()};
  }
  if(method==='abortUnactivated'){
-  if(activated)throw Error('Activated controller cannot use unstarted abort');
+  if(activated||activationInFlight)throw Error('Activated or unresolved controller cannot use unstarted abort');
   await service?.close();closed=true;
   return {neverActivated:true,leaseClosed:true};
  }

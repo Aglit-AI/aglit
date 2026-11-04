@@ -59,7 +59,6 @@ const nodeEnv = process.env.NODE_ENV || '';
 const serialOverride = process.env.AGLIT_SERIAL_PREBUILD;
 const serialByDefault = nodeEnv === 'production' || os.totalmem() <= 16 * 1024 ** 3;
 const serial = serialOverride === '1' || (serialOverride !== '0' && serialByDefault);
-const buildHomeAssistantHelper = process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1';
 
 log(
   `Mode: ${serial ? 'serial' : 'parallel'} (NODE_ENV=${JSON.stringify(nodeEnv)}, AGLIT_SERIAL_PREBUILD=${JSON.stringify(
@@ -88,11 +87,6 @@ if (serial) {
   run('pnpm run build:windows-audio-capture-helper');
   run('pnpm run build:windows-window-enumeration-helper');
   run('pnpm run build:windows-input-helper');
-  if (buildHomeAssistantHelper) {
-    run('pnpm run build:home-assistant-helper');
-  } else {
-    log('Skipping home-assistant-helper build (disabled by default)');
-  }
   run('pnpm run build:sdk-xpc-client');
   run('pnpm run build:sdk-xpc-broker');
   run('pnpm run patch:gradient-string');
@@ -106,7 +100,6 @@ if (serial) {
       '"pnpm run build:windows-audio-capture-helper" ' +
       '"pnpm run build:windows-window-enumeration-helper" ' +
       '"pnpm run build:windows-input-helper" ' +
-      (buildHomeAssistantHelper ? '"pnpm run build:home-assistant-helper" ' : '') +
       '"pnpm run build:sdk-xpc-client" ' +
       '"pnpm run build:sdk-xpc-broker" ' +
       '"pnpm run patch:gradient-string"',
@@ -118,5 +111,9 @@ if (serial) {
   );
   run('pnpm run sync:interfaces');
 }
+
+// Electron and provider adapters consume this package's declared dist/node exports.
+// Build it after Types on clean runners, rather than relying on a developer cache.
+run('pnpm --filter @aglit-ai/runtime-api run build:node');
 
 run('pnpm run smart-rebuild');

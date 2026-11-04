@@ -32,7 +32,13 @@ import {
   UserOAuthSession,
 } from '../core/oauth-storage-schema';
 import { SystemSettingsService, type SystemSettings } from '../system-settings-service';
-import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
+interface RSAKeypairType {
+  publicKey: string;
+  privateKey: string;
+  fingerprint: string;
+  createdAt: string;
+  keySize: number;
+}
 import { computeApiKeyHint, SymmetricSessionCrypto } from './session-crypto';
 
 const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
@@ -85,8 +91,6 @@ import {
   type RegisteredDeviceSpecs,
 } from './registered-device-info';
 export {
-  getDeviceName,
-  resolveDeviceName,
   getDeviceInfo,
   getManagedRemoteAccessDeviceOverrides,
   getDetailedDeviceInfo,
@@ -181,7 +185,6 @@ type RegisteredRemoteAccessDeviceInfo = {
 
 export interface AgentRouterInfo {
   agentId: string;
-  oauthRouter: any; // OAuth router for MCP authentication
   mounted: boolean;
   // Note: MCP router is now managed by the unified remote-access-router
   // and created on-demand with proper security validation
@@ -901,11 +904,7 @@ export class RemoteAccessService extends EventEmitter {
             this.log(
               `⚠️ [RemoteAccess] Ignoring managed remote access device override outside packaged managed runtime: ${rawManagedOverrides.deviceId}`
             );
-            return {
-              ...(rawManagedOverrides.deviceName
-                ? { deviceName: rawManagedOverrides.deviceName }
-                : {}),
-            };
+            return {};
           })()
         : rawManagedOverrides;
     let remoteAccessDeviceId = managedOverrides.deviceId ?? '';
@@ -937,17 +936,8 @@ export class RemoteAccessService extends EventEmitter {
 
   private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
     const deviceId = await this.getRegisteredDeviceId();
-    const systemSettingsService = await this.resolveSystemSettingsService();
-    const storedRemoteAccessDeviceName = systemSettingsService
-      ? await systemSettingsService
-          .getSetting<string>('remoteAccessDeviceName')
-          .catch(() => undefined)
-      : undefined;
-    const remoteAccessDeviceName =
-      getManagedRemoteAccessDeviceOverrides().deviceName ??
-      storedRemoteAccessDeviceName ??
-      undefined;
-    const info = await getDetailedDeviceInfo(remoteAccessDeviceName);
+    const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('AgentManagementService').getInstalledEmployee();
+    const info = await getDetailedDeviceInfo(employee.name);
     return {
       ...info,
       deviceId,
@@ -985,7 +975,7 @@ export class RemoteAccessService extends EventEmitter {
 
     if (!enabled) {
       await this.shutdownAllAgentTunnels();
-      await this.disableUserRemoteAccessForOwner(true);
+      await this.stopUserRemoteAccessRuntime();
       this.agentTunnelProvisioningAllowed = false;
       this.stopAllAgentHeartbeats();
       return;
@@ -1178,7 +1168,7 @@ export class RemoteAccessService extends EventEmitter {
         verboseLog(
           `ℹ️ [RemoteAccess] User remote access is disabled for ${userId} and user does not have anywhere access enabled; skipping tunnel ensure`
         );
-        await this.disableUserRemoteAccessForOwner(true);
+        await this.stopUserRemoteAccessRuntime();
         this.agentTunnelProvisioningAllowed = false;
         return;
       }
@@ -1226,31 +1216,6 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     return null;
-  }
-
-  private async disableUserRemoteAccessForOwner(force: boolean = false): Promise<void> {
-    try {
-      const userId = await this.resolveUserRemoteAccessOwnerId();
-      if (!userId) {
-        this.agentTunnelProvisioningAllowed = false;
-        return;
-      }
-      if (!force) {
-        const currentlyEnabled = await this.getUserRemoteAccessSetting(userId);
-        if (!currentlyEnabled) {
-          this.agentTunnelProvisioningAllowed = false;
-          return;
-        }
-      }
-      await this.disableUserRemoteAccess(userId);
-      this.agentTunnelProvisioningAllowed = false;
-    } catch (error) {
-      this.log(
-        `⚠️ [RemoteAccess] Failed to disable user remote access: ${
-          error instanceof Error ? error.message : error
-        }`
-      );
-    }
   }
 
   private generatePlaceholderSubdomain(agentId: string): string {
@@ -1603,6 +1568,10 @@ export class RemoteAccessService extends EventEmitter {
     );
     this.loadPersistedPublicChatSessionsFromDisk();
     this.initializeTunnelEventHandlers();
+  }
+
+  /** Registration names depend on the initialized employee profile service. */
+  startAfterEmployeeInitialization(): void {
     if (process.env.AGLIT_REMOTE_ACCESS_SKIP_AUTO_INIT !== '1') {
       void this.loadMappingsFromDisk();
       void this.refreshWorkerModeFromSettings()
@@ -3081,92 +3050,6 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Get OAuth router for a specific agent (used by dynamic routing)
-   */
-  private getAgentOAuthRouter(agentId: string): any {
-    const routerInfo = this.agentExpressApps.get(agentId);
-    return routerInfo?.oauthRouter || null;
-  }
-
-  /**
-   * Handle OAuth request for resolved agent (public method for main.ts)
-   * Also handles MCP discovery endpoints at root level
-   */
-  public async handleOAuthRequest(
-    agentId: string,
-    req: any,
-    res: any,
-    next: any
-  ): Promise<boolean> {
-    let oauthRouter = this.getAgentOAuthRouter(agentId);
-    if (!oauthRouter) {
-      try {
-        const baseUrl = await this.getStableSubdomainUrl(req);
-        await this.registerAgentRouting(agentId, baseUrl);
-        oauthRouter = this.getAgentOAuthRouter(agentId);
-      } catch (error) {
-        console.error(
-          `❌ [MCP OAuth] Failed to initialize OAuth router for agent ${agentId}:`,
-          error
-        );
-        return false;
-      }
-    }
-
-    if (!oauthRouter) {
-      console.warn(`⚠️ [MCP OAuth] OAuth router unavailable for agent: ${agentId}`);
-      return false;
-    }
-
-    const path = req.path || '';
-    const isDiscovery = path.startsWith('/.well-known/');
-    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-    const oauthEndpoints = new Set([
-      '/authorize',
-      '/token',
-      '/register',
-      '/revoke',
-      '/oauth',
-      '/oauth/authorize',
-      '/oauth/token',
-      '/oauth/register',
-      '/oauth/revoke',
-    ]);
-    const isOAuth = oauthEndpoints.has(normalizedPath);
-
-    if (!isDiscovery && !isOAuth) {
-      return false;
-    }
-
-    verboseLog(`🔍 [MCP OAuth] Handling ${path} for agent: ${agentId}`);
-
-    // 🔍 DEBUG: Log OAuth request details before passing to MCP SDK router
-    if (req.path === '/token' && req.method === 'POST') {
-      verboseLog('🔍 [OAuth Request Debug] Token exchange request for agent:', agentId);
-      verboseLog('🔍 [OAuth Request Debug] Request details:', {
-        method: req.method,
-        path: req.path,
-        contentType: req.get('content-type'),
-        bodyKeys: req.body ? Object.keys(req.body) : [],
-        bodyGrantType: req.body?.grant_type,
-        bodyCode: req.body?.code ? `${req.body.code.substring(0, 10)}...` : undefined,
-        bodyClientId: req.body?.client_id,
-        bodyRedirectUri: req.body?.redirect_uri,
-        bodyCodeVerifier: req.body?.code_verifier
-          ? `${req.body.code_verifier.substring(0, 10)}... (length: ${req.body.code_verifier.length})`
-          : undefined,
-        bodyCodeChallenge: req.body?.code_challenge
-          ? `${req.body.code_challenge.substring(0, 10)}...`
-          : undefined,
-        bodyChallengeMethod: req.body?.code_challenge_method,
-      });
-    }
-
-    oauthRouter(req, res, next);
-    return true;
-  }
-
-  /**
    * Set access token for authentication
    */
   setAccessToken(accessToken: string): void {
@@ -4169,7 +4052,7 @@ export class RemoteAccessService extends EventEmitter {
       if (hasAnywhereAccess) {
         await this.ensureUserRemoteAccessForOwner();
       } else {
-        await this.disableUserRemoteAccessForOwner();
+        await this.stopUserRemoteAccessRuntime();
       }
 
       // Emit event for UI updates
@@ -4295,97 +4178,10 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Register agent-specific OAuth and MCP configurations for dynamic routing
    */
-  private async registerAgentRouting(agentId: string, subdomainUrl: string): Promise<boolean> {
-    try {
-      verboseLog(
-        `🚀 [Agent Router] Registering dynamic routing for agent: ${agentId} (subdomain: ${subdomainUrl})`
-      );
-
-      // Check if agent already registered
-      if (this.agentExpressApps.has(agentId)) {
-        verboseLog(`⚠️ [Agent Router] Routing already registered for agent: ${agentId}`);
-        return true;
-      }
-
-      const { container } = await import('tsyringe');
-      const { ApiKeyOAuthProvider } = await import('../auth/api-key-oauth-provider');
-      const { mcpAuthRouter } = await import('@modelcontextprotocol/sdk/server/auth/router.js');
-
-      // Ensure required OAuth dependencies are registered before proceeding
-      const apiKeyService = container.resolve('ApiKeyService') as any;
-
-      // 🔑 Ensure OAuthCredentialService is registered before resolving DynamicClientRegistry
-      if (!container.isRegistered('OAuthCredentialService')) {
-        const { OAuthCredentialService } = await import('../remote/oauth-credential-service');
-        container.registerSingleton('OAuthCredentialService', OAuthCredentialService);
-      }
-
-      let dynamicClientRegistry: any;
-      if (container.isRegistered('DynamicClientRegistry')) {
-        dynamicClientRegistry = container.resolve('DynamicClientRegistry');
-      } else {
-        const { DynamicClientRegistry } = await import('./dynamic-client-registry');
-        dynamicClientRegistry = container.resolve(DynamicClientRegistry);
-        container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
-        verboseLog('✅ [Agent Router] Registered DynamicClientRegistry singleton on demand');
-      }
-
-      let oauthProvider: any;
-      if (container.isRegistered('ApiKeyOAuthProvider')) {
-        oauthProvider = container.resolve('ApiKeyOAuthProvider');
-      } else {
-        oauthProvider = new ApiKeyOAuthProvider(
-          apiKeyService,
-          dynamicClientRegistry,
-          this.storageManager
-        );
-        await oauthProvider.initialize();
-        container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
-        verboseLog('✅ [Agent Router] Registered ApiKeyOAuthProvider singleton on demand');
-      }
-      await oauthProvider.initialize();
-
-      // Create OAuth router with agent's specific subdomain URL
-      // The baseUrl should be the subdomain root (OAuth router mounted at root)
-      const authHandler = mcpAuthRouter({
-        provider: oauthProvider,
-        issuerUrl: new URL(subdomainUrl),
-        baseUrl: new URL(subdomainUrl),
-        scopesSupported: ['mcp:read', 'mcp:execute'],
-        resourceName: `${agentId} MCP Server`,
-        authorizationOptions: { rateLimit: false },
-        tokenOptions: { rateLimit: false },
-        revocationOptions: { rateLimit: false },
-        clientRegistrationOptions: { rateLimit: false },
-      });
-
-      // Note: MCP router is now created on-demand by the unified remote-access-router
-      // with proper security validation on every request
-
-      // Store the OAuth router configuration for dynamic routing
-      const routerInfo: AgentRouterInfo = {
-        agentId: agentId,
-        oauthRouter: authHandler, // OAuth router for MCP authentication
-        mounted: true,
-      };
-      this.agentExpressApps.set(agentId, routerInfo);
-
-      verboseLog(`✅ [Agent Router] Dynamic routing registered for agent: ${agentId}`);
-
-      // Update the mapping (no separate port needed)
-      const mapping = await this.getRemoteAccessMapping(agentId);
-      if (mapping) {
-        delete mapping.expressPort; // Remove separate port since we're using main port
-        mapping.updatedAt = new Date().toISOString();
-        await this.saveMapping(mapping);
-        verboseLog(`💾 [Agent Router] Updated mapping for ${agentId} - using dynamic routing`);
-      }
-
-      return true;
-    } catch (error) {
-      console.error(`❌ [Agent Router] Failed to register routing for agent ${agentId}:`, error);
-      throw error;
-    }
+  private async registerAgentRouting(agentId: string, _subdomainUrl: string): Promise<boolean> {
+    // App routing remains available; public MCP/OAuth registration is retired.
+    this.agentExpressApps.set(agentId, { agentId, mounted: true });
+    return true;
   }
 
   /**
@@ -5235,11 +5031,12 @@ export class RemoteAccessService extends EventEmitter {
           this.log(
             'ℹ️ [RemoteAccess] No published agents or anywhere access enabled; skipping user tunnel provisioning'
           );
-          await this.disableUserRemoteAccessForOwner(true);
+          await this.stopUserRemoteAccessRuntime();
         }
       } else {
         verboseLog('📖 [RemoteAccess] No existing remote access mappings found, starting fresh');
-        await this.disableUserRemoteAccessForOwner(true);
+        if (await this.shouldProvisionUserTunnel([])) await this.ensureUserRemoteAccessForOwner();
+        else await this.stopUserRemoteAccessRuntime();
       }
     } catch (error) {
       console.error('⚠️ [RemoteAccess] Failed to check mappings:', error);
@@ -6308,6 +6105,22 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     const isManagedTunnelHostname = this.isManagedTunnelHostname(hostname);
+    if (isManagedTunnelHostname) {
+      // Private device hostnames are routing labels. Probe via the gateway using
+      // this computer's installed identity, never an unauthenticated public URL.
+      const registeredDevice = await this.getRegisteredDeviceInfo();
+      const key = await this.getOrGenerateAppRSAKeypair();
+      const route = GENERATED_PUBLIC_API_ROUTE_SPECS['/subdomains/device-health'].pathTemplate;
+      const target = new URL(route.replace(/^\//, ''), `${this.managementServiceUrl.replace(/\/+$/, '')}/`);
+      try {
+        const result = await signedManagedDeviceRequest({
+          baseUrl: target.origin, path: target.pathname, method: 'GET',
+          deviceId: registeredDevice.deviceId, privateKey: key.privateKey,
+          fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: TUNNEL_HEALTH_CHECK_TIMEOUT_MS,
+        }) as { success?: boolean };
+        return result.success === true;
+      } catch { return false; }
+    }
     const healthPath =
       isManagedTunnelHostname && agentId === USER_REMOTE_ACCESS_AGENT_ID
         ? MANAGED_TUNNEL_ORIGIN_HEALTH_PATH
@@ -6871,6 +6684,9 @@ export class RemoteAccessService extends EventEmitter {
     if (!dependenciesReady) {
       throw new Error('Tunnel provider dependencies are unavailable');
     }
+    // Enroll the public key through the signed-in owner before asking for a connector.
+    // Existing unattended runtimes renew with their already-enrolled device proof.
+    if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId, registeredDevice);
     const deviceTunnel = await this.requestUserRemoteAccessTunnelToken(registeredDevice);
 
     const localPort = this.tunnelConfig.localPort;
@@ -6894,6 +6710,7 @@ export class RemoteAccessService extends EventEmitter {
           deviceId: registeredDevice.deviceId,
           deviceName: registeredDevice.deviceName,
           cloudflareTunnelToken: deviceTunnel.connectorToken,
+          cloudflareTunnelTransport: deviceTunnel.transport ?? 'public',
         },
       };
       const configuredTunnelUrl = provider.getConfiguredTunnelUrl?.(tunnelOptions) ?? null;
@@ -7364,6 +7181,7 @@ export class RemoteAccessService extends EventEmitter {
 
       if (needsNewTunnel) {
         try {
+          if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId);
           this.logUserTunnelDiagnostics('monitor-starting-new-tunnel');
           const info = await this.ensureUserRemoteAccessTunnelInitialized(userId);
           tunnelUrl = info.url;
@@ -7674,6 +7492,9 @@ export class RemoteAccessService extends EventEmitter {
 
       let publicUrl: string | undefined;
       if (enableAnywhereAccess) {
+        // Account enrollment is independent of the optional network connector.
+        if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId);
+        if (!this.remoteInfraConfig.features.tunnelsEnabled) return { success: true, user };
         if (!this.ensureWorkerModeEnabled('update user remote access setting')) {
           this.log('⚠️ Worker mode disabled; skipping tunnel enablement');
           return {
@@ -7768,6 +7589,9 @@ export class RemoteAccessService extends EventEmitter {
       throw new TunnelError('Anywhere access is not enabled for this user', userId);
     }
 
+    // The connector authenticates with this enrollment key. Publish the existing
+    // owner's device before asking for a connector, including first enrollment.
+    if (!managedRuntime) await this.refreshUserRemoteAccessDevice(userId);
     let tunnelInfo: TunnelInfo;
     try {
       tunnelInfo = await this.ensureUserRemoteAccessTunnelInitialized(userId);
@@ -7778,8 +7602,7 @@ export class RemoteAccessService extends EventEmitter {
       throw new TunnelError(`Failed to enable user remote access: ${errorMessage}`, userId);
     }
     const tunnelUrl = tunnelInfo.url;
-    // Register once per identity/metadata; subsequent ensures only refresh presence.
-    await this.refreshUserRemoteAccessDevice(userId);
+    if (managedRuntime) await this.refreshUserRemoteAccessDevice(userId);
 
     this.startUserRemoteAccessHeartbeat();
     this.agentTunnelProvisioningAllowed = true;
@@ -7791,6 +7614,12 @@ export class RemoteAccessService extends EventEmitter {
    * Cloud deletion is acknowledged separately before CLI uninstall destroys keys. */
   public async stopComputerUseRemoteAccess(): Promise<void> {
     if (!process.argv.includes('--computer-use')) throw new Error('Computer Use runtime required');
+    await this.stopUserRemoteAccessRuntime();
+  }
+
+  /** Runtime reconciliation must never revoke the owner's enrolled identity.
+   * Only an explicit disable/uninstall removes the public registration. */
+  private async stopUserRemoteAccessRuntime(): Promise<void> {
     this.stopUserRemoteAccessHeartbeat();
     this.agentTunnelProvisioningAllowed = false;
     await this.cleanupUserRemoteAccessTunnel();
@@ -7870,11 +7699,14 @@ export class RemoteAccessService extends EventEmitter {
       baseUrl: targetUrl.origin,
       body: {
         publicKey: appRSAKeypair.publicKey,
-        fingerprint: appRSAKeypair.fingerprint,
+        fingerprint: crypto.createHash('sha256').update(
+          crypto.createPublicKey(appRSAKeypair.publicKey).export({ type: 'spki', format: 'der' })
+        ).digest('hex'),
         allowedAgents: [],
         signature,
         timestamp,
         deviceTunnel: {
+          private_transport_version: 1,
           deviceId: registeredDevice.deviceId,
           deviceName: registeredDevice.deviceName,
           localPort: this.tunnelConfig.localPort,
@@ -7910,6 +7742,12 @@ export class RemoteAccessService extends EventEmitter {
    * Keep registration metadata separate from presence. Stable registrations are
    * published only on enablement or metadata changes; monitors send telemetry.
    */
+  /** Republish profile metadata without changing enrollment, identity or access. */
+  async refreshEmployeeRegistration(): Promise<void> {
+    if (this.userRemoteAccessUserId)
+      await this.refreshUserRemoteAccessDevice(this.userRemoteAccessUserId);
+  }
+
   private async refreshUserRemoteAccessDevice(
     userId: string,
     registeredDevice?: RegisteredRemoteAccessDeviceInfo
@@ -7919,7 +7757,9 @@ export class RemoteAccessService extends EventEmitter {
     const appVersion =
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
+    const appKey = await this.getOrGenerateAppRSAKeypair();
     const registrationPayload = {
+      publicKey: appKey.publicKey,
       deviceId,
       deviceName,
       ...(appVersion ? { appVersion } : {}),
@@ -7929,7 +7769,7 @@ export class RemoteAccessService extends EventEmitter {
     };
 
     const managedRuntime = this.isManagedRemoteAccessRuntime();
-    const signature = JSON.stringify([userId, remoteDeviceRegistrationSignature(registrationPayload)]);
+    const signature = JSON.stringify([userId, appKey.fingerprint, remoteDeviceRegistrationSignature(registrationPayload)]);
     const needsRegistration = !managedRuntime && this.userRemoteAccessRegistrationSignature !== signature;
     if (needsRegistration) {
       this.log(`📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}`);
@@ -8100,13 +7940,10 @@ export class RemoteAccessService extends EventEmitter {
       );
     }
 
-    try {
-      await this.deregisterUserRemoteAccessFromAPI(userId);
-    } catch (error) {
-      this.log(
-        `⚠️ Failed to deregister broken user remote access for ${userId}: ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
-    }
+    // A failed connector is transport state, not owner revocation. Preserve the
+    // enrolled key so a later authenticated retry can recover this same device.
+    this.userRemoteAccessRegistrationAt = null;
+    this.userRemoteAccessRegistrationSignature = null;
   }
 
   destroy(): void {

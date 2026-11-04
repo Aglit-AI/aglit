@@ -2,6 +2,21 @@
 
 This directory contains **SOURCE FILES** that define input/output schemas for first-party tools.
 
+## Retiring schemas
+
+Retire a fragment only after checking file references, `$ref` targets, exported
+definition names, handwritten consumers and native/release consumers. Both tool
+generators enumerate this directory; enumeration alone does not make an orphaned
+`$defs` fragment an active tool contract.
+
+After removal, regenerate the tool interfaces and tool IDs and compare the entire
+runtime schema map, action schemas, tool IDs and provider list. Exercise any native
+validator that replaced a standalone schema, including rejection of unknown fields.
+Keep historical tool-result renderers when removing retired tool definitions.
+Active OpenAPI roots, shared components, native bridge contracts and schemas read
+by generators remain authoritative source, even when no runtime imports the file
+directly. Generated output is not a replacement for those source contracts.
+
 ## File Organization
 
 Each tool now lives in its own folder:
@@ -14,7 +29,6 @@ Each tool now lives in its own folder:
 | `browser/p1_browser.yaml` | p1_browser | Browser automation tools |
 | `desktop/p1_desktop.yaml` | p1_desktop | Desktop automation tools |
 | `file/p1_file.yaml` | p1_file | File operation tools |
-| `photos/p1_photos.yaml` | p1_photos | Native Photos library actions |
 | `system/p1_system.yaml` | p1_system | Core system actions |
 
 ## Action-Based Tool Convention

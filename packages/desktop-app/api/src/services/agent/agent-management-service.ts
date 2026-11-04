@@ -1,9 +1,15 @@
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
+import { managedRuntimeRegistry } from '../core/managed-runtime-data';
+import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
+import { isSourceDevelopmentSdkRuntime } from '../../../source-development-sdk-operator';
+import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
+import { EmployeeProfileStore, normalizeEmployeeAssets, validateEmployeeProfileConfig } from '@aglit-ai/runtime-api/provider/employee-profiles';
+import { createToolApprovalRequestLifetime } from './tool-approval-request-lifetime';
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { assertCustomerModelSelection } from '../provider/customer-model-catalog';
 import { resolveCanonicalRootAgent } from './canonical-root-agent';
-import { resolveSessionToolSnapshot } from '../chat/managed-session-tools';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
-import { resolveInheritedAgentTools } from './agent-tool-inheritance';
 import { projectTaskAssignmentPresentation } from '../chat/task-assignment-presentation';
 import {
   getAuthenticatedEmployeeTaskDelegation,
@@ -21,27 +27,7 @@ import type {
   ToolId,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import {
-  AgentAsset,
-  AgentConfig,
-  AgentToolContext,
-  AgentVersion,
-  AgentVersionDelta,
-  AgentVersionHistory,
-  ALWAYS_ENABLED_TOOL_IDS,
-  CallToolResult,
-  CARTESIA_VOICE_AGENT_VOICE_IDS,
-  DEFAULT_TTS_MODEL,
-  DEFAULT_TTS_PROVIDER,
-  DEFAULT_TTS_VOICE,
-  getToolSchema,
-  JSONRPCResponse,
-  normalizeProviderInput,
-  createToolPresentation,
-  resolveProviderModelSelection,
-  SessionSecuritySnapshot,
-  VersionChange,
-} from '@aglit-ai/types';
+import { AgentConfig, AgentToolContext, ALWAYS_ENABLED_TOOL_IDS, CallToolResult, CARTESIA_VOICE_AGENT_VOICE_IDS, getToolSchema, isRetiredCustomTool, JSONRPCResponse, normalizeProviderInput, withDefaultAgentExamplePhrases, createToolPresentation, resolveProviderModelSelection } from '@aglit-ai/types';
 import path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import {
@@ -50,36 +36,12 @@ import {
   updateSessionTitle,
 } from '../chat/chat-history-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
-import {
-  getSessionAgentFilePath,
-  persistSessionAgentSnapshot,
-} from '../chat/session-agent-snapshot';
-import { writeSessionConfigFile } from '../chat/session-config-utils';
-import {
-  clearSessionTerminalState,
-  isSessionPersistentlyTerminal,
-} from '../chat/session-lifecycle-state-service';
-import { stampDeferredToolSoftTimeout } from '../tool/deferred-tool-execution-hints';
-import { buildDeferredPendingReceipt } from '../tool/deferred-tool-result-contract';
-import { appendSessionTimelineEntry, ensureSessionTimeline } from '../chat/session-timeline-log';
-import { PendingUserMessageService } from '../chat/pending-user-message-service';
-import {
-  clearUserCancelledFlag,
-  clearFinalizedFlag,
-  emitEventToSession,
-  getActiveProviderInvocations,
-  getSessionAutoApproveTools,
-  getSessionPauseState,
-  setSessionPendingApproval,
-  setSessionTitle,
-  wasSessionClarificationRequested,
-  wasSessionFinalized,
-  wasSessionUserCancelled,
-} from '../chat/chat-orchestrator-service';
-import { BackgroundExecutionManager } from '../core/background-execution-manager';
+import { getSessionAgentFilePath } from '../chat/session-agent-snapshot';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { appendSessionTimelineEntry, readRecentSessionTimelineEntriesAsync } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+import { clearUserCancelledFlag, emitEventToSession, getSessionAutoApproveTools, getSessionPauseState, setSessionPendingApproval, setSessionTitle, wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-routing';
-import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool, type ToolExecutionContext } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { buildGeneratedToolInputError } from '../tool/tool-input-error';
@@ -89,13 +51,10 @@ import {
 } from '../tool/tool-input-schema-validation';
 import { TaskService } from '../task/task-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
-import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
-import type { AgentLearningService } from './agent-learning-service';
-import { PausedToolService, PendingApprovalEntry } from './paused-tool-service';
+import { validateToolInputArgs } from '../../utils/tool-input-validation';
+import { PausedToolService, PendingApprovalEntry } from '../../runtime/desktop-approvals';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
-import { BrowserProfileService } from '../profile/browser-profile-service';
-import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import { PushNotificationService } from '../remote/push-notification-service';
 import {
   resolveNotificationSessionScope,
@@ -106,7 +65,6 @@ import {
   getManagedWorkspaceAgent,
   isManagedAgentId,
 } from '../workspace/workspace-service';
-import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import type {
   PersistedStreamSnapshot,
   RemoteAccessService,
@@ -130,7 +88,7 @@ class DuplicateToolExecutionIdError extends Error {
   }
 }
 import {
-  ApprovalIntentClassifier,
+  classifyApprovalIntent,
   type ApprovalIntentClassification,
 } from '../voice/approval-intent-classifier';
 import { DefaultAgentService } from './default-agent-service';
@@ -142,22 +100,16 @@ import {
   captureApprovalNotificationWithDeadline,
   createApprovalNotificationPreview,
 } from './approval-notification-preview';
-import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
-import { consumerToolApprovalMode, consumerToolRequiresApproval } from './consumer-tool-approval';
-import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
-import { addGlobalSkillsToAgent } from '../skills/global-skills-service';
-import { shouldRequireRuntimeToolApproval } from './approval-runtime-policy';
 import {
-  buildApprovalRejectionFollowUpMessage,
+  consumerToolApprovalMode,
+  consumerToolRequiresApproval,
+  shouldRequireRuntimeToolApproval,
+} from '@aglit-ai/runtime-api/provider/approval-policy';
+import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
+import {
   buildApprovalRejectionFollowUpResult,
 } from './tool-rejection-followup';
-import {
-  applyAlwaysAllowedActionsForTool,
-  normalizeAllowedActions,
-  resolveAllowedActionsFromToolContexts,
-} from '../../utils/tool-action-allowlist';
-import { scopeManagerChatHistory } from '../../utils/manager-chat-history-scope';
 import { ACTION_PRESENTATION_EXTENSION } from '../../utils/tool-schema-os-filter';
 import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import { getAppIconBase64 } from '../core/window/window-management-service';
@@ -209,21 +161,6 @@ const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
 const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo']);
 const DISABLED_AGENT_TOOL_IDS = new Set<ToolId>();
-function resolveCanonicalAgentName(
-  agentId: string | undefined,
-  agentName: string | undefined
-): string | undefined {
-  const enterpriseDisplayName = resolveEnterpriseAgentDisplayName(agentId);
-  if (enterpriseDisplayName) {
-    return enterpriseDisplayName;
-  }
-  if (typeof agentName !== 'string') {
-    return undefined;
-  }
-  const trimmedName = agentName.trim();
-  return trimmedName.length > 0 ? trimmedName : undefined;
-}
-
 const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
   'speak',
   'wait',
@@ -236,15 +173,6 @@ const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
   'list_tools',
   'list_tool_names',
 ]);
-type LocalCodingProvider = 'codex' | 'claude';
-const LOCAL_CODING_PROVIDER_ACTION_LABELS: Record<LocalCodingProvider, string> = {
-  codex: 'Codex',
-  claude: 'Claude',
-};
-const LOCAL_CODING_PROVIDER_APP_ICONS: Record<LocalCodingProvider, string> = {
-  codex: '/openai-favicon.png',
-  claude: '/claude.png',
-};
 const safeStringifyForToolLog = (value: unknown, maxLength = MAX_UNKNOWN_TOOL_LOG_LENGTH) => {
   try {
     const serialized = JSON.stringify(value);
@@ -283,13 +211,7 @@ const normalizeOptionalString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const normalizeBaseAgentId = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
+
 
 const extractAgentSessionFromPath = (
   candidatePath: string
@@ -348,14 +270,6 @@ const resolveWebsiteFaviconUrl = (website: string | null | undefined): string | 
   } catch {
     return null;
   }
-};
-
-const normalizeLocalCodingProvider = (value: unknown): LocalCodingProvider | null => {
-  const normalized = normalizeOptionalString(value)?.toLowerCase();
-  if (normalized === 'codex' || normalized === 'claude') {
-    return normalized;
-  }
-  return null;
 };
 
 type ToolActionPresentationOverride = {
@@ -474,57 +388,6 @@ const coerceActionPresentationOverride = (
   };
 };
 
-const getPhotosActionPresentation = (
-  args: Record<string, any>,
-  platform: NodeJS.Platform
-): ToolActionPresentationOverride | null => {
-  const normalizedToolName = 'p1_photos';
-  const action = normalizeOptionalString(args.action);
-  if (!action) {
-    return null;
-  }
-
-  const inputSchema = getToolSchema(normalizedToolName)?.inputSchema as
-    | Record<string, unknown>
-    | undefined;
-  if (!isRecord(inputSchema)) {
-    return null;
-  }
-
-  const properties = isRecord(inputSchema.properties) ? inputSchema.properties : null;
-  const actionSchema =
-    properties && isRecord(properties.action)
-      ? (properties.action as Record<string, unknown>)
-      : null;
-  if (!actionSchema) {
-    return null;
-  }
-
-  const presentationMapRaw = actionSchema[ACTION_PRESENTATION_EXTENSION];
-  if (!isRecord(presentationMapRaw)) {
-    return null;
-  }
-
-  const actionEntry = getCaseInsensitiveRecordValue(presentationMapRaw, action);
-  if (!actionEntry) {
-    return null;
-  }
-
-  const platformKey = platform.toLowerCase();
-  if (isRecord(actionEntry)) {
-    const platformEntry =
-      getCaseInsensitiveRecordValue(actionEntry, platformKey) ??
-      getCaseInsensitiveRecordValue(actionEntry, 'default') ??
-      getCaseInsensitiveRecordValue(actionEntry, 'all');
-    if (platformEntry && isRecord(platformEntry)) {
-      return coerceActionPresentationOverride(platformEntry);
-    }
-    return coerceActionPresentationOverride(actionEntry);
-  }
-
-  return null;
-};
-
 const getActionPresentationFromInputSchema = (
   inputSchema: Record<string, unknown> | undefined,
   args: Record<string, any>,
@@ -595,63 +458,12 @@ const getGenericActionPresentation = (
   return getActionPresentationFromInputSchema(inputSchema, args, platform);
 };
 
-const getCodeActionPresentation = (
-  args: Record<string, any>
-): ToolActionPresentationOverride | null => {
-  const action = normalizeOptionalString(args.action)?.toLowerCase();
-  if (action && action !== 'launch' && action !== 'run' && action !== 'start') {
-    return null;
-  }
-
-  const provider = normalizeLocalCodingProvider(args.provider);
-  const providerLabel = provider ? LOCAL_CODING_PROVIDER_ACTION_LABELS[provider] : null;
-  const appIcon = provider ? LOCAL_CODING_PROVIDER_APP_ICONS[provider] : undefined;
-
-  return {
-    displayName: 'Code',
-    resolvedToolId: 'p1_code',
-    actionLabel: providerLabel ? `Launch ${providerLabel} CLI` : 'Launch CLI',
-    ...(provider ? { appId: provider } : {}),
-    ...(appIcon ? { appIcon } : {}),
-  };
-};
-
 const getSchemaActionPresentation = (
   toolName: string,
   args: Record<string, any>,
   platform: NodeJS.Platform
 ): ToolActionPresentationOverride | null => {
-  if (toolName === 'p1_code') {
-    return getCodeActionPresentation(args);
-  }
-  if (toolName === 'p1_photos') {
-    return getPhotosActionPresentation(args, platform);
-  }
   return getGenericActionPresentation(toolName, args, platform);
-};
-
-const getDefaultToolPresentation = async (
-  toolName: string
-): Promise<ToolActionPresentationOverride | null> => {
-  if (toolName !== 'p1_photos') {
-    return null;
-  }
-
-  const appId = process.platform === 'win32' ? 'Microsoft.Windows.Photos' : 'com.apple.Photos';
-  let appIcon: string | undefined;
-  try {
-    appIcon = normalizeOptionalString(await getAppIconBase64(appId)) ?? undefined;
-  } catch {
-    appIcon = undefined;
-  }
-
-  return {
-    displayName: 'Photos',
-    resolvedToolId: 'p1_photos',
-    ...(appIcon ? { appIcon } : {}),
-    appId,
-    ...(process.platform === 'darwin' ? { desktopAppleBundleId: appId } : {}),
-  };
 };
 
 const toolListIncludesIdentifier = (
@@ -902,25 +714,9 @@ const mergeManagedAgentWithPersistedState = (
   managedAgent: AgentConfig,
   persistedAgent: AgentConfig
 ): AgentConfig => {
-  const preservedFields = [
-    'remoteMcpEnabled',
-    'remotePublicChatEnabled',
-    'remotePublicChatDomain',
-    'remotePublicChatUrl',
-    'remoteAccessPublicKey',
-  ] as const;
-
-  const persistedRecord = persistedAgent as unknown as Record<string, unknown>;
-  const preserved: Record<string, unknown> = {};
-  for (const field of preservedFields) {
-    if (persistedRecord[field] !== undefined) {
-      preserved[field] = persistedRecord[field];
-    }
-  }
-
   return {
     ...managedAgent,
-    ...(preserved as Partial<AgentConfig>),
+    ...persistedAgent,
     id: managedAgent.id,
   };
 };
@@ -1104,7 +900,6 @@ const extractTerminalText = (payloadData: any): string | null => {
 };
 
 const MIN_TOOL_TIMEOUT_SECONDS = 1;
-const MAX_TOOL_TIMEOUT_SECONDS = Number.POSITIVE_INFINITY;
 // Default to "infinite" for now. Some first-party tools (e.g. local image gen)
 // can legitimately take minutes on consumer hardware, and the old default caused
 // false failures + cascading retries (which can lead to OOM).
@@ -1131,83 +926,11 @@ const parsedGlobalTimeout = parseDefaultToolTimeout(
 const GLOBAL_TOOL_TIMEOUT_SECONDS =
   parsedGlobalTimeout === undefined ? DEFAULT_TOOL_TIMEOUT_SECONDS : parsedGlobalTimeout;
 
-// Keep a finite response soft-timeout enabled so long-running tools can return
-// a deferred status instead of stalling the turn indefinitely.
-const DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS = 10;
-const parseResponseSoftTimeoutSeconds = (raw?: string | null): number | undefined => {
-  if (!raw || !raw.trim()) {
-    return undefined;
-  }
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return undefined;
-  }
-  return Math.round(parsed);
-};
-const parsedSoftToolResponseTimeout = parseResponseSoftTimeoutSeconds(
-  process.env.AGLIT_DEFAULT_TOOL_RESPONSE_TIMEOUT_SECONDS ?? null
-);
-const GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS =
-  parsedSoftToolResponseTimeout ?? DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS;
-
-// Recovery timeout for deferred tool executions (those that already exceeded soft-timeout and
-// continued in background). Kept scoped to quick-turn custom invokes to avoid impacting
-// intentionally long-running tools.
-const DEFAULT_DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS = 45;
-const parseDeferredRecoveryTimeoutSeconds = (raw?: string | null): number | undefined => {
-  if (!raw || !raw.trim()) {
-    return undefined;
-  }
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return undefined;
-  }
-  return Math.round(parsed);
-};
-const parsedDeferredRecoveryTimeout = parseDeferredRecoveryTimeoutSeconds(
-  process.env.AGLIT_DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS ?? null
-);
-const DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS =
-  parsedDeferredRecoveryTimeout ?? DEFAULT_DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS;
-// Proof-backed todo completion performs a nested semantic review. The reviewer can legitimately
-// outlive the ordinary first-party recovery budget (especially on a cold provider start), but it
-// must still remain bounded so an actually stuck review cannot retain its provider generation.
-const DEFAULT_COMPLETION_PROOF_DEFERRED_RECOVERY_TIMEOUT_SECONDS = 5 * 60;
-const parsedCompletionProofDeferredRecoveryTimeout = parseDeferredRecoveryTimeoutSeconds(
-  process.env.AGLIT_COMPLETION_PROOF_DEFERRED_RECOVERY_TIMEOUT_SECONDS ?? null
-);
-const COMPLETION_PROOF_DEFERRED_RECOVERY_TIMEOUT_SECONDS =
-  parsedCompletionProofDeferredRecoveryTimeout ??
-  DEFAULT_COMPLETION_PROOF_DEFERRED_RECOVERY_TIMEOUT_SECONDS;
-const DEFAULT_WEB_CUSTOM_TOOL_RESPONSE_SOFT_TIMEOUT_MS = 8_000;
-const DEFAULT_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 75_000;
-const MAX_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 105_000;
-
 class ToolExecutionCancelledError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ToolExecutionCancelledError';
   }
-}
-
-/**
- * Fields in providerSettings that should ALWAYS come from packaged defaults for root-agent.
- * These are not user-customizable and will be reset on app updates.
- * Add new packaged-only fields here to ensure they're preserved during agent updates.
- */
-const ROOT_AGENT_PACKAGED_PROVIDER_FIELDS = ['ttsVoice', 'ttsSpeed', 'ttsProvider'] as const;
-
-/**
- * Fields in providerSettings that should be DELETED from root-agent stored settings.
- * The root-agent should always inherit chatProvider/chatModel from system settings,
- * never storing its own override. This prevents stale provider settings from persisting.
- */
-const ROOT_AGENT_SYSTEM_INHERITED_FIELDS = ['chatProvider', 'chatModel'] as const;
-const ROOT_AGENT_SYNC_CHECK_INTERVAL_MS = 2000;
-
-function isAutomaticSessionResumptionDisabled(): boolean {
-  const raw = process.env.AGLIT_DISABLE_TASK_RESUMPTION?.trim().toLowerCase();
-  return raw === '1' || raw === 'true' || raw === 'yes';
 }
 
 // Cache for resolved agent configs to avoid redundant hydration
@@ -1254,52 +977,32 @@ export class AgentManagementService {
     readOnly: boolean;
     approvalPolicy: IntelligentApprovalPolicy | null;
   }>();
-  private userCreatedAgents: Map<string, AgentConfig> = new Map();
+  private readonly profiles = new EmployeeProfileStore<AgentConfig>({
+    read: async () => ((await this.storageManager.get<AgentConfig[]>('agents', 'list')) || [])
+      .map(profile => ({ ...profile,
+        toolIdToAgentSpecificToolContext: profile.toolIdToAgentSpecificToolContext || {},
+        assets: normalizeEmployeeAssets(profile.assets),
+      })),
+    write: profiles => this.storageManager.put('agents', 'list', profiles),
+  });
+  private get userCreatedAgents(): ReadonlyMap<string, AgentConfig> { return this.profiles.records; }
   private ephemeralAgents: Map<string, { agent: AgentConfig; expiresAt?: number }> = new Map();
-  private agentVersions: Map<string, AgentVersionHistory> = new Map();
-  private backgroundManager: BackgroundExecutionManager;
-  private sseResponseRegistry: Map<string, Response> = new Map();
-  private toolExecutionFileMap: Map<string, string> = new Map();
   private activeToolExecutions: Map<string, Map<string, AbortController>> = new Map();
   private agentsReloadInFlight: Promise<void> | null = null;
-  private rootAgentSyncInFlight: Promise<void> | null = null;
-  private systemAgentsSyncInFlight: Promise<void> | null = null;
   private lastAgentsReloadAt = 0;
-  private lastRootAgentSyncCheckAt = 0;
-  private rootBaseFingerprint = '';
-  private lastSystemAgentsSyncCheckAt = 0;
-  private deferredAutoContinueRequests = new Map<
-    string,
-    { agentId: string; sessionId: string; sessionPath: string; resumeMessage: string }
-  >();
-  // Cache to track sessions that have been initialized this process - avoids redundant file I/O
-  private initializedSessions: Set<string> = new Set();
   private userInformationService?: UserInformationService;
   private pushNotificationService?: PushNotificationService;
   private liveStreamControllerService: LiveStreamControllerService | null;
-  private approvalIntentClassifier: ApprovalIntentClassifier;
   constructor(
     private toolsProviderService: ToolsProviderService | null,
-    @inject(delay(() => LocalToolsProviderService))
-    private localToolsProviderService: LocalToolsProviderService | null,
     @inject('StorageManager') private storageManager: FileStorageManager,
     private toolApprovalService: PausedToolService,
     @inject('LiveStreamControllerService') liveStreamController?: LiveStreamControllerService,
     @inject('RemoteAccessService') private remoteAccessService?: RemoteAccessService,
-    @inject(delay(() => SessionManager)) private sessionManager?: SessionManager,
     @inject('SystemSettingsService')
     private systemSettingsService?: SystemSettingsServiceLike,
-    @inject('AgentLearningService')
-    private agentLearningService?: AgentLearningService
   ) {
-    // Initialize background execution manager
-    this.backgroundManager = new BackgroundExecutionManager({
-      defaultTimeout: 300000, // 5 minutes default for agent tools
-      maxConcurrentExecutions: 10, // Allow more concurrent operations for agents
-      cleanupInterval: 600000, // 10 minutes cleanup interval
-    });
     this.liveStreamControllerService = liveStreamController ?? null;
-    this.approvalIntentClassifier = new ApprovalIntentClassifier(this.toolsProviderService);
     this.resolvePendingApprovalFromUserMessage =
       this.resolvePendingApprovalFromUserMessage.bind(this);
 
@@ -1312,10 +1015,6 @@ export class AgentManagementService {
 
   public setPushNotificationService(service: PushNotificationService): void {
     this.pushNotificationService = service;
-  }
-
-  public setAgentLearningService(service: AgentLearningService): void {
-    this.agentLearningService = service;
   }
 
   private resolveNotificationSessionScope(
@@ -1344,36 +1043,10 @@ export class AgentManagementService {
     return currentUserEmail ? [currentUserEmail] : [];
   }
 
-  private async resolveNotificationAgentName(
-    agentId: string,
-    fallbackName: string | undefined,
-    options?: { sessionId?: string }
-  ): Promise<string | undefined> {
-    const { resolveWorkspaceScope } = await import('../tool/first-party-providers/system/tools/workspace-scope');
-    const { workspaceId } = await resolveWorkspaceScope(this.storageManager, {});
-    if (!workspaceId) {
-      return (await this.getAgent(agentId))?.name?.trim() || fallbackName;
-    }
-
-    // Progress emitters need not carry a display name. Resolve the actual scoped
-    // employee before considering primary-assistant branding or caller snapshots.
-    const scopedAgent = await getManagedWorkspaceAgent(this.storageManager, workspaceId, agentId);
-    if (scopedAgent?.name?.trim()) return scopedAgent.name.trim();
-
-    const snapshot = await this.getManagedSnapshotSafely(
-      `resolveNotificationAgentName:${agentId}:${workspaceId}`
-    );
-    const reference = snapshot.references.find(entry => entry.id === workspaceId);
-    const primaryAssistantAgentId = reference?.primaryAssistantAgentId?.trim();
-    const primaryAssistantName = reference?.primaryAssistantName?.trim();
-
-    if (
-      primaryAssistantName &&
-      (agentId === ROOT_AGENT_ID || agentId === primaryAssistantAgentId)
-    ) {
-      return primaryAssistantName;
-    }
-    return fallbackName;
+  private async resolveNotificationAgentName(agentId: string): Promise<string> {
+    const agent = await this.getAgent(agentId, { skipProviderHydration: true });
+    if (!agent?.name?.trim()) throw new Error('Employee profile name unavailable');
+    return agent.name.trim();
   }
 
   private async resolveNotificationTaskContext(sessionId: string): Promise<{
@@ -1589,7 +1262,7 @@ export class AgentManagementService {
         args: params.args,
       }));
     const fallbackPresentation =
-      customSchemaPresentation ?? (await getDefaultToolPresentation(normalizedToolName));
+      customSchemaPresentation;
     if (!fallbackPresentation) {
       return {
         displayName: params.displayName,
@@ -1601,13 +1274,10 @@ export class AgentManagementService {
       };
     }
 
-    let appIcon = params.appIcon;
-    if (!appIcon && fallbackPresentation.appIcon) {
-      appIcon = fallbackPresentation.appIcon;
-    }
-    if (!appIcon && fallbackPresentation.appId) {
+    let appIcon = fallbackPresentation.appIcon ?? params.appIcon;
+    if (!fallbackPresentation.appIcon && fallbackPresentation.appId) {
       try {
-        appIcon = normalizeOptionalString(await getAppIconBase64(fallbackPresentation.appId));
+        appIcon = normalizeOptionalString(await getAppIconBase64(fallbackPresentation.appId)) ?? appIcon;
       } catch {
         // Best-effort icon lookup; retain null if unavailable.
       }
@@ -1756,204 +1426,6 @@ export class AgentManagementService {
     );
   }
 
-  private resolveToolResponseSoftTimeoutMillis(
-    toolId?: string,
-    toolArgs?: Record<string, any> | null,
-    _options?: {
-      userInitiated?: boolean;
-      source?: string | null;
-    }
-  ): number | null {
-    if (this.shouldBypassToolResponseSoftTimeout(toolId, toolArgs)) {
-      return null;
-    }
-
-    const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : null;
-    if (toolId === 'p1_file' && action === 'image_to_text') {
-      // OCR can pay a one-time vision-worker cold start cost; avoid premature deferred responses.
-      return Math.max(Math.max(1, GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS), 45) * 1000;
-    }
-    if (toolId === 'p1_custom' && action === 'invoke') {
-      const targetToolId =
-        typeof toolArgs?.x_aglit_tool_name === 'string' ? toolArgs.x_aglit_tool_name.trim() : '';
-
-      if (/^custom_web_/i.test(targetToolId)) {
-        // Keep web custom tools responsive: return deferred status quickly and let the
-        // background execution continue while the agent polls/checks progress.
-        return DEFAULT_WEB_CUSTOM_TOOL_RESPONSE_SOFT_TIMEOUT_MS;
-      }
-    }
-
-    return Math.max(1, GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS) * 1000;
-  }
-
-  private resolveDeferredToolRecoveryTimeoutMillis(
-    toolId: string,
-    toolArgs: Record<string, any> | null | undefined,
-    toolTimeoutMs: number | null,
-    responseSoftTimeoutMs: number
-  ): number | null {
-    // If a hard timeout is already configured, recovery should align with the remaining hard-timeout budget.
-    if (toolTimeoutMs !== null) {
-      const remaining = toolTimeoutMs - responseSoftTimeoutMs;
-      return remaining > 0 ? remaining : 1000;
-    }
-
-    // Typing duration is agent-controlled. Each extension request has its own
-    // transport deadline, and the session can still cancel the active execution.
-    if (toolId === 'p1_browser' && toolArgs?.action === 'type_text') {
-      return null;
-    }
-
-    // Cold Windows native control and focus perform fresh identity observations
-    // before the harness action. The ordinary 45-second recovery can cancel the
-    // first browser call and discard its REPL bindings before it finishes.
-    // Retain a finite budget, explicit hard limits and normal cancellation.
-    if (process.platform === 'win32' && ['execute','capture','focus'].includes(toolArgs?.action) &&
-      (toolId === 'p1_codex_browser' || toolId === 'p1_codex_computer')) {
-      return 180_000;
-    }
-
-    // A deferred execution must always have a bounded recovery path. The provider-facing
-    // response has already returned at this point, so leaving the execution registered forever
-    // strands retired runtime generations and retains the tool/provider resources they own.
-    // Explicitly long-running custom tools are handled below. Proof-backed todo completion gets
-    // a larger, still-bounded budget because it waits on a nested semantic reviewer; other
-    // first-party actions keep the ordinary recovery budget.
-    if (toolId !== 'p1_custom') {
-      const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : '';
-      if (
-        toolId === 'p1_todo' &&
-        action === 'mark_done' &&
-        toolArgs?.proof &&
-        typeof toolArgs.proof === 'object'
-      ) {
-        return Math.max(5_000, COMPLETION_PROOF_DEFERRED_RECOVERY_TIMEOUT_SECONDS * 1000);
-      }
-      return Math.max(5_000, DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS * 1000);
-    }
-    const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : '';
-    if (action !== 'invoke') {
-      return null;
-    }
-
-    const targetToolId =
-      typeof toolArgs?.x_aglit_tool_name === 'string' ? toolArgs.x_aglit_tool_name : '';
-    const payload =
-      toolArgs?.payload && typeof toolArgs.payload === 'object'
-        ? (toolArgs.payload as Record<string, unknown>)
-        : null;
-
-    const parsePositiveNumber = (value: unknown): number | null => {
-      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-        return null;
-      }
-      return value;
-    };
-
-    const explicitLongTimeoutMs =
-      parsePositiveNumber(toolArgs?.timeoutMs) ??
-      parsePositiveNumber(payload?.timeoutMs) ??
-      parsePositiveNumber(payload?.generationTimeoutMs) ??
-      parsePositiveNumber(payload?.downloadResultTimeoutMs) ??
-      parsePositiveNumber(payload?.resultWaitMs) ??
-      parsePositiveNumber(payload?.maxWaitMs);
-    if (explicitLongTimeoutMs !== null && explicitLongTimeoutMs >= 120_000) {
-      if (/^custom_web_/i.test(targetToolId)) {
-        return Math.min(
-          MAX_WEB_DEFERRED_RECOVERY_TIMEOUT_MS,
-          Math.max(DEFAULT_WEB_DEFERRED_RECOVERY_TIMEOUT_MS, explicitLongTimeoutMs + 15_000)
-        );
-      }
-      return null;
-    }
-
-    if (/^custom_web_/i.test(targetToolId)) {
-      return DEFAULT_WEB_DEFERRED_RECOVERY_TIMEOUT_MS;
-    }
-
-    return Math.max(5_000, DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS * 1000);
-  }
-
-  private buildToolUseSessionAssetPath(
-    agentId: string,
-    sessionId: string | undefined,
-    sessionPath: string | undefined,
-    absoluteToolFilePath: string | null
-  ): string | null {
-    if (!sessionId || !sessionPath || !absoluteToolFilePath) {
-      return null;
-    }
-
-    if (!absoluteToolFilePath.startsWith(sessionPath)) {
-      return null;
-    }
-
-    const relativePath = path.relative(sessionPath, absoluteToolFilePath);
-    if (!relativePath || relativePath.startsWith('..')) {
-      return null;
-    }
-
-    const encodedRelativePath = relativePath
-      .split(path.sep)
-      .filter(Boolean)
-      .map(segment => encodeURIComponent(segment))
-      .join('/');
-
-    if (!encodedRelativePath) {
-      return null;
-    }
-
-    const agentSessionSuffix = path.join('agents', agentId, 'sessions', sessionId);
-    const normalizedSessionPath = path.normalize(sessionPath);
-    const isAgentScopedSession = normalizedSessionPath.endsWith(agentSessionSuffix);
-    return isAgentScopedSession
-      ? `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${encodedRelativePath}`
-      : `/session-assets/sessions/${encodeURIComponent(sessionId)}/${encodedRelativePath}`;
-  }
-
-  private normalizeAgentAssets(assets?: AgentAsset[] | null): AgentAsset[] {
-    if (!Array.isArray(assets)) {
-      return [];
-    }
-
-    const seenIds = new Set<string>();
-    const normalized: AgentAsset[] = [];
-
-    for (const entry of assets) {
-      if (!entry || typeof entry !== 'object') {
-        continue;
-      }
-
-      const id = typeof entry.id === 'string' ? entry.id.trim() : '';
-      const label = typeof entry.label === 'string' ? entry.label.trim() : '';
-      const uri = typeof entry.uri === 'string' ? entry.uri.trim() : '';
-      const type = entry.type === 'url' ? 'url' : entry.type === 'file' ? 'file' : null;
-
-      if (!id || !label || !uri || !type) {
-        continue;
-      }
-
-      if (seenIds.has(id)) {
-        continue;
-      }
-      seenIds.add(id);
-
-      const description =
-        typeof entry.description === 'string' ? entry.description.trim() : undefined;
-
-      normalized.push({
-        id,
-        label,
-        type,
-        uri,
-        ...(description ? { description } : {}),
-      });
-    }
-
-    return normalized;
-  }
-
   setToolsProviderService(service: ToolsProviderService): void {
     this.toolsProviderService = service;
   }
@@ -1968,127 +1440,12 @@ export class AgentManagementService {
   async initializeAsync(): Promise<void> {
     verboseLog('🔄 [AgentManagement] Starting initialization...');
     await this.loadAgentsFromDisk();
-    await this.ensureSystemAgentUpToDate();
     verboseLog(
       `📂 [AgentManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
     );
-    await this.loadVersionsFromDisk();
-    await this.purgeSystemAgentVersionsFromHistory();
-    if (process.env.AGLIT_SKIP_DEFAULT_AGENT_VERSIONS !== '1') {
-      if (this.agentVersions.size === 0) {
-        await this.initializeDefaultAgentVersions().catch(err =>
-          console.error('Failed to initialize default agent versions:', err)
-        );
-      }
-
-      await this.ensureDefaultAgentVersionsUpToDate().catch(err =>
-        console.error('Failed to ensure default agent versions are up to date:', err)
-      );
-    }
-
-    // Clean up old test agents in the background (don't block startup)
-    this.cleanupOldTestAgents().catch(err =>
-      console.warn('⚠️ [AgentManagement] Failed to cleanup old test agents:', err)
-    );
-
     verboseLog(
       `✅ [AgentManagement] Initialization complete. DefaultAgentService.getAllAgents(): ${DefaultAgentService.getAllAgents().length}, userCreatedAgents: ${this.userCreatedAgents.size}`
     );
-    // Removed: TTS pre-generation on startup was causing 15+ second delays
-    // TTS is now generated on-demand when the avatar speaks (1-2s per phrase)
-  }
-
-  /**
-   * Clean up old test/custom agents that are older than 7 days.
-   * Targets agents with prefixes: test-*, custom-*
-   * This runs in the background and doesn't block startup.
-   */
-  private async cleanupOldTestAgents(): Promise<void> {
-    const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const agentsDir = storageManager.getFullFilePath(['agents'], { ensureParent: false });
-
-    try {
-      const entries = await fs.promises.readdir(agentsDir, { withFileTypes: true });
-      const ephemeralAgentDirs = entries.filter(
-        e => e.isDirectory() && (e.name.startsWith('test-') || e.name.startsWith('custom-'))
-      );
-
-      const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-      let cleanedCount = 0;
-
-      for (const dir of ephemeralAgentDirs) {
-        const agentPath = path.join(agentsDir, dir.name);
-        try {
-          const stat = await fs.promises.stat(agentPath);
-          if (stat.mtimeMs < sevenDaysAgo) {
-            await fs.promises.rm(agentPath, { recursive: true, force: true });
-            this.userCreatedAgents.delete(dir.name);
-            cleanedCount++;
-          }
-        } catch {
-          // Ignore errors for individual agents
-        }
-      }
-
-      if (cleanedCount > 0) {
-        verboseLog(`🧹 [AgentManagement] Cleaned up ${cleanedCount} old test/custom agents`);
-      }
-    } catch (err) {
-      // Silently fail - this is a background cleanup task
-    }
-  }
-
-  private async ensureDefaultAgentVersionsUpToDate(): Promise<void> {
-    let updatedCount = 0;
-
-    for (const agent of DefaultAgentService.getAllAgents()) {
-      if (!agent.id) {
-        continue;
-      }
-      if (this.isSystemAgent(agent)) {
-        continue;
-      }
-
-      const targetVersion = agent.version ?? 1;
-      const history = this.agentVersions.get(agent.id);
-
-      if (!history) {
-        continue;
-      }
-
-      const hasTargetVersion = history.versions.some(v => v.version === targetVersion);
-      if (hasTargetVersion) {
-        continue;
-      }
-
-      const versionEntry = this.createVersionFromAgent(
-        {
-          ...agent,
-          version: targetVersion,
-        },
-        `Default agent updated to v${targetVersion}`,
-        history.currentVersion
-      );
-
-      await this.addAgentVersion(agent.id, versionEntry);
-      updatedCount++;
-      console.log(
-        `🔁 [AgentManagement] Added default agent version v${targetVersion} for ${agent.id}`
-      );
-    }
-
-    if (updatedCount > 0) {
-      console.log(
-        `✅ [AgentManagement] Ensured ${updatedCount} default agent(s) are on their latest version`
-      );
-    }
-  }
-
-  /**
-   * Get the background execution manager for monitoring and control
-   */
-  getBackgroundManager(): BackgroundExecutionManager {
-    return this.backgroundManager;
   }
 
   private extractToolContext(meta: any): AgentToolContext | undefined {
@@ -2116,109 +1473,7 @@ export class AgentManagementService {
   }
 
   private async loadAgentsFromDisk(): Promise<void> {
-    try {
-      const agentsArray = (await this.storageManager.get<AgentConfig[]>('agents', 'list')) || [];
-      const normalizeLegacyImportedName = (name: unknown): string | null => {
-        if (typeof name !== 'string') {
-          return null;
-        }
-        const trimmed = name.trim();
-        if (!trimmed) {
-          return null;
-        }
-        const withoutLegacyPrefix = trimmed.replace(/^\[Imported\]\s*/i, '').trim();
-        if (!withoutLegacyPrefix || withoutLegacyPrefix === trimmed) {
-          return null;
-        }
-        return withoutLegacyPrefix;
-      };
-      let migratedLegacyImportedAgentNames = 0;
-
-      verboseLog(`📂 [AgentManagement] Loading ${agentsArray.length} agents from storage...`);
-      if (agentsArray.length > 0) {
-        verboseLog(
-          `📂 [AgentManagement] Agent IDs in storage:`,
-          agentsArray.map(a => a.id).join(', ')
-        );
-      }
-
-      // Clear existing and load from storage
-      this.userCreatedAgents.clear();
-
-      for (const agent of agentsArray) {
-        const agentWithContext = {
-          ...agent,
-          toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
-          assets: this.normalizeAgentAssets(agent.assets),
-        };
-        const normalizedName = normalizeLegacyImportedName(agentWithContext.name);
-        if (normalizedName) {
-          agentWithContext.name = normalizedName;
-          migratedLegacyImportedAgentNames += 1;
-        }
-        const legacyScenarios = (agentWithContext as any).scenarios as any[] | undefined;
-        if (Array.isArray(legacyScenarios)) {
-          delete (agentWithContext as any).scenarios;
-        }
-        // Load ALL persisted agents including system agents with overrides
-        this.userCreatedAgents.set(agentWithContext.id, agentWithContext);
-      }
-
-      // Migrate legacy 'overrides' format to full agent configs
-      const legacyOverrides = await this.storageManager
-        .get<Record<string, Partial<AgentConfig>>>('agents', 'overrides')
-        .catch(() => null);
-      if (legacyOverrides && Object.keys(legacyOverrides).length > 0) {
-        verboseLog(
-          `🔄 [AgentManagement] Migrating ${Object.keys(legacyOverrides).length} legacy overrides...`
-        );
-        let migratedCount = 0;
-        for (const [agentId, overrides] of Object.entries(legacyOverrides)) {
-          // Skip if already loaded
-          if (this.userCreatedAgents.has(agentId)) {
-            continue;
-          }
-          // Get default agent and merge with overrides
-          const defaultAgent = this.getDefaultAgent(agentId);
-          if (defaultAgent) {
-            const mergedAgent: AgentConfig = {
-              ...defaultAgent,
-              ...overrides,
-              id: agentId,
-              toolIdToAgentSpecificToolContext:
-                overrides.toolIdToAgentSpecificToolContext ||
-                defaultAgent.toolIdToAgentSpecificToolContext ||
-                {},
-            };
-            this.userCreatedAgents.set(agentId, mergedAgent);
-            migratedCount++;
-          }
-        }
-        if (migratedCount > 0) {
-          verboseLog(`✅ [AgentManagement] Migrated ${migratedCount} legacy overrides`);
-          // Save migrated agents and remove legacy overrides
-          await this.saveAgentsToDisk();
-          await this.storageManager.delete('agents', 'overrides').catch(() => {});
-        }
-      }
-
-      verboseLog(
-        `✅ [AgentManagement] Loaded ${agentsArray.length} agents from storage (including system agent overrides)`
-      );
-      verboseLog(`✅ [AgentManagement] userCreatedAgents Map size: ${this.userCreatedAgents.size}`);
-      if (migratedLegacyImportedAgentNames > 0) {
-        await this.saveAgentsToDisk();
-        console.log(
-          `🧹 [AgentManagement] Removed legacy "[Imported]" prefixes from ${migratedLegacyImportedAgentNames} agent name(s)`
-        );
-      }
-
-      await this.storageManager.delete('agents', 'deleted-defaults').catch(() => {
-        /* Backwards compatibility cleanup */
-      });
-    } catch (error) {
-      console.error('⚠️ [AgentManagement] Failed to load agents from storage:', error);
-    }
+    await this.profiles.load();
   }
 
   private async reloadAgentsFromDiskIfStale(reason: string): Promise<void> {
@@ -2235,7 +1490,7 @@ export class AgentManagementService {
       console.warn(`🔄 [AgentManagement] Reloading agents from disk (${reason})`);
     }
     this.agentsReloadInFlight = this.loadAgentsFromDisk()
-      .then(() => this.ensureSystemAgentUpToDate(true))
+      .then(() => resolvedAgentCache.clear())
       .catch(error => {
         console.warn('⚠️ [AgentManagement] Reload from disk failed:', error);
       })
@@ -2246,469 +1501,9 @@ export class AgentManagementService {
     await this.agentsReloadInFlight;
   }
 
-  private async ensureRootAgentUpToDateIfStale(): Promise<void> {
-    const now = Date.now();
-    if (now - this.lastRootAgentSyncCheckAt < ROOT_AGENT_SYNC_CHECK_INTERVAL_MS) {
-      if (this.rootAgentSyncInFlight) {
-        await this.rootAgentSyncInFlight;
-      }
-      return;
-    }
-    this.lastRootAgentSyncCheckAt = now;
-    if (this.rootAgentSyncInFlight) {
-      await this.rootAgentSyncInFlight;
-      return;
-    }
-
-    this.rootAgentSyncInFlight = this.ensureSystemAgentUpToDate()
-      .then(() => {
-        resolvedAgentCache.delete(ROOT_AGENT_ID);
-      })
-      .catch(error => {
-        console.warn('⚠️ [AgentManagement] Root-agent sync check failed:', error);
-      })
-      .finally(() => {
-        this.rootAgentSyncInFlight = null;
-      });
-
-    await this.rootAgentSyncInFlight;
-  }
-
-  private async ensureNonRootSystemAgentsUpToDateIfStale(): Promise<void> {
-    const now = Date.now();
-    if (now - this.lastSystemAgentsSyncCheckAt < ROOT_AGENT_SYNC_CHECK_INTERVAL_MS) {
-      if (this.systemAgentsSyncInFlight) {
-        await this.systemAgentsSyncInFlight;
-      }
-      return;
-    }
-    this.lastSystemAgentsSyncCheckAt = now;
-    if (this.systemAgentsSyncInFlight) {
-      await this.systemAgentsSyncInFlight;
-      return;
-    }
-
-    this.systemAgentsSyncInFlight = this.ensureNonRootSystemAgentsUpToDate()
-      .catch(error => {
-        console.warn('⚠️ [AgentManagement] Non-root system-agent sync check failed:', error);
-      })
-      .finally(() => {
-        this.systemAgentsSyncInFlight = null;
-      });
-
-    await this.systemAgentsSyncInFlight;
-  }
-
-  private async ensureNonRootSystemAgentsUpToDate(): Promise<void> {
-    const { getSystemAgents, MYRA_LINKED_GLOBAL_SKILL_IDS } = await import('./system-agents');
-    const systemAgents = getSystemAgents().filter(agent => agent.id !== ROOT_AGENT_ID);
-    let changed = false;
-
-    for (const packagedAgent of systemAgents) {
-      const current = this.userCreatedAgents.get(packagedAgent.id);
-      if (!current) {
-        this.userCreatedAgents.set(packagedAgent.id, packagedAgent);
-        changed = true;
-        continue;
-      }
-
-      const shouldRefresh =
-        current.hidden !== packagedAgent.hidden ||
-        current.name !== packagedAgent.name ||
-        current.baseAgentId !== packagedAgent.baseAgentId ||
-        current.extendedSystemPrompt !== packagedAgent.extendedSystemPrompt ||
-        current.description !== packagedAgent.description ||
-        current.shortDescription !== packagedAgent.shortDescription ||
-        current.systemPrompt !== packagedAgent.systemPrompt ||
-        JSON.stringify(current.categories ?? []) !==
-          JSON.stringify(packagedAgent.categories ?? []) ||
-        JSON.stringify(current.toolIds ?? []) !== JSON.stringify(packagedAgent.toolIds ?? []) ||
-        JSON.stringify(current.securityConfig ?? null) !==
-          JSON.stringify(packagedAgent.securityConfig ?? null) ||
-        JSON.stringify(current.toolIdToAgentSpecificToolContext ?? {}) !==
-          JSON.stringify(packagedAgent.toolIdToAgentSpecificToolContext ?? {}) ||
-        JSON.stringify(current.examplePhrases ?? []) !==
-          JSON.stringify(packagedAgent.examplePhrases ?? []) ||
-        JSON.stringify(current.introductionPhrases ?? []) !==
-          JSON.stringify(packagedAgent.introductionPhrases ?? []) ||
-        JSON.stringify(current.providerSettings ?? null) !==
-          JSON.stringify(packagedAgent.providerSettings ?? null);
-
-      if (shouldRefresh) {
-        this.userCreatedAgents.set(packagedAgent.id, {
-          ...packagedAgent,
-          remoteMcpEnabled: current.remoteMcpEnabled,
-          remotePublicChatEnabled: current.remotePublicChatEnabled,
-          remotePublicChatDomain: current.remotePublicChatDomain,
-          remotePublicChatUrl: current.remotePublicChatUrl,
-          remoteAccessPublicKey: current.remoteAccessPublicKey,
-        });
-        changed = true;
-      }
-    }
-
-    if (changed) {
-      await this.saveAgentsToDisk();
-      resolvedAgentCache.clear();
-    }
-
-    const linkedSkillMap: Record<string, readonly string[]> = {
-      'myra-personalization': MYRA_LINKED_GLOBAL_SKILL_IDS,
-    };
-
-    for (const packagedAgent of systemAgents) {
-      const skillIds = linkedSkillMap[packagedAgent.id];
-      if (!Array.isArray(skillIds) || skillIds.length === 0) {
-        continue;
-      }
-      try {
-        await addGlobalSkillsToAgent(packagedAgent.id, [...skillIds]);
-      } catch (error) {
-        console.warn(
-          `⚠️ [AgentManagement] Failed to attach linked skills for system agent ${packagedAgent.id}:`,
-          error
-        );
-      }
-    }
-  }
-
-  /** Invalidate derived agents when the code base changes; never rewrite saved base copies. */
-  private async ensureSystemAgentUpToDate(forceRefresh: boolean = false): Promise<void> {
-    const packaged = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
-    if (!packaged) return;
-    const fingerprint = JSON.stringify([
-      packaged.version,
-      packaged.systemPrompt,
-      packaged.extendedSystemPrompt,
-      packaged.toolIds,
-      packaged.toolIdToAgentSpecificToolContext,
-    ]);
-    if (forceRefresh || fingerprint !== this.rootBaseFingerprint) {
-      this.rootBaseFingerprint = fingerprint;
-      resolvedAgentCache.clear();
-    }
-  }
-
   private resolveRootAgent(saved?: AgentConfig | null): AgentConfig | null {
     const packaged = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
     return packaged ? resolveCanonicalRootAgent(packaged, saved) : null;
-  }
-
-  private async saveAgentsToDisk(): Promise<void> {
-    try {
-      // Convert Map to array for storage - include system agents with overrides
-      // Save the complete agent object as-is to avoid any field extraction issues
-      const agentsArray: AgentConfig[] = [];
-      for (const agent of Array.from(this.userCreatedAgents.values())) {
-        // Only normalize empty fields, don't strip any data
-        const normalized: AgentConfig = { ...agent };
-        if (!normalized.toolIdToAgentSpecificToolContext) {
-          normalized.toolIdToAgentSpecificToolContext = {};
-        }
-        normalized.assets = this.normalizeAgentAssets(agent.assets);
-        const scenarioList = (normalized as any).scenarios as any[] | undefined;
-        if (Array.isArray(scenarioList)) {
-          delete (normalized as any).scenarios;
-        }
-        agentsArray.push(normalized);
-      }
-
-      // Save to storage
-      await this.storageManager.put('agents', 'list', agentsArray);
-      verboseLog(`💾 [AgentManagement] Saved ${agentsArray.length} agents to storage`);
-    } catch (error) {
-      console.error('⚠️ [AgentManagement] Failed to save agents to storage:', error);
-    }
-  }
-
-  private async loadVersionsFromDisk(): Promise<void> {
-    try {
-      // Get list of agent databases (each agent has its own database namespace)
-      const agentDatabases = (await this.storageManager.list?.('agent-versions')) || [];
-
-      this.agentVersions.clear();
-      for (const agentId of agentDatabases) {
-        try {
-          // Each agent has its own database: agent-versions/<agent-id>
-          const agentDbName = `agent-versions/${agentId}`;
-
-          // Load metadata
-          const metadata = await this.storageManager.get<{
-            agentId: string;
-            currentVersion: number;
-          }>(agentDbName, 'metadata');
-          if (!metadata) continue;
-
-          // Get all version keys for this agent
-          const versionKeys = (await this.storageManager.list?.(agentDbName)) || [];
-          const versions: AgentVersion[] = [];
-
-          for (const versionKey of versionKeys) {
-            if (versionKey.startsWith('v') && versionKey !== 'metadata') {
-              const versionData = await this.storageManager.get<AgentVersion>(
-                agentDbName,
-                versionKey
-              );
-              if (versionData) {
-                versions.push({
-                  ...versionData,
-                  toolIdToAgentSpecificToolContext:
-                    versionData.toolIdToAgentSpecificToolContext || {},
-                });
-              }
-            }
-          }
-
-          // Sort versions by version number
-          versions.sort((a, b) => (a.version || 0) - (b.version || 0));
-
-          const versionHistory: AgentVersionHistory = {
-            agentId: metadata.agentId,
-            versions,
-            currentVersion: metadata.currentVersion,
-          };
-
-          this.agentVersions.set(agentId, versionHistory);
-        } catch (error) {
-          console.error(
-            `⚠️ [AgentManagement] Failed to load versions for agent ${agentId}:`,
-            error
-          );
-        }
-      }
-
-      verboseLog(
-        `✅ [AgentManagement] Loaded ${agentDatabases.length} agent version histories from folder structure`
-      );
-    } catch (error) {
-      console.error('⚠️ [AgentManagement] Failed to load versions from storage:', error);
-    }
-  }
-
-  private async saveVersionsToDisk(): Promise<void> {
-    try {
-      const versionHistories = Array.from(this.agentVersions.values());
-
-      for (const history of versionHistories) {
-        const agentId = history.agentId;
-        const agentDbName = `agent-versions/${agentId}`;
-
-        // Save metadata to agent-versions/<agent-id>/metadata
-        const metadata = {
-          agentId: history.agentId,
-          currentVersion: history.currentVersion,
-        };
-        await this.storageManager.put(agentDbName, 'metadata', metadata);
-
-        // Save each version as a separate file: agent-versions/<agent-id>/v<number>
-        for (const version of history.versions) {
-          const versionData = {
-            ...version,
-            toolIdToAgentSpecificToolContext: version.toolIdToAgentSpecificToolContext || {},
-          };
-          await this.storageManager.put(agentDbName, `v${version.version}`, versionData);
-        }
-      }
-
-      verboseLog(
-        `💾 [AgentManagement] Saved ${versionHistories.length} agent version histories to folder structure`
-      );
-    } catch (error) {
-      console.error('⚠️ [AgentManagement] Failed to save versions to storage:', error);
-    }
-  }
-
-  private generateVersion(agentId?: string): number {
-    if (!agentId) {
-      // For new agents without history, start with version 1
-      return 1;
-    }
-
-    // For existing agents, find the highest version number and add 1
-    const versionHistory = this.agentVersions.get(agentId);
-    if (!versionHistory || versionHistory.versions.length === 0) {
-      return 1;
-    }
-
-    const maxVersion = Math.max(...versionHistory.versions.map(v => v.version));
-    return maxVersion + 1;
-  }
-
-  private createVersionFromAgent(
-    agent: AgentConfig,
-    changelog?: string,
-    parentVersion?: number
-  ): AgentVersion {
-    const now = new Date().toISOString();
-    return {
-      ...agent,
-      version: agent.version || this.generateVersion(agent.id),
-      createdAt: agent.createdAt || now,
-      changelog: changelog || 'Agent created',
-      parentVersion: parentVersion,
-      createdBy: 'system', // TODO: Replace with actual user ID when auth context available
-    };
-  }
-
-  private async addAgentVersion(agentId: string, version: AgentVersion): Promise<void> {
-    if (this.isSystemAgent(version)) {
-      return;
-    }
-    let versionHistory = this.agentVersions.get(agentId);
-
-    if (!versionHistory) {
-      versionHistory = {
-        agentId: agentId,
-        versions: [],
-        currentVersion: version.version || 1,
-      };
-    }
-
-    versionHistory.versions.push(version);
-    versionHistory.currentVersion = version.version || 1;
-
-    // Keep only the last 10 versions to prevent unlimited growth
-    if (versionHistory.versions.length > 10) {
-      versionHistory.versions = versionHistory.versions.slice(-10);
-    }
-
-    this.agentVersions.set(agentId, versionHistory);
-    await this.saveVersionsToDisk();
-  }
-
-  compareAgentVersions(
-    agentId: string,
-    fromVersion: number,
-    toVersion: number
-  ): AgentVersionDelta | null {
-    const versionHistory = this.agentVersions.get(agentId);
-    if (!versionHistory) return null;
-
-    const fromVersionAgent = versionHistory.versions.find(v => v.version === fromVersion);
-    const toVersionAgent = versionHistory.versions.find(v => v.version === toVersion);
-
-    if (!fromVersionAgent || !toVersionAgent) return null;
-
-    const changes: VersionChange[] = [];
-    let added = 0,
-      removed = 0,
-      modified = 0,
-      unchanged = 0;
-
-    // Compare each field
-    const fieldsToCompare: (keyof AgentConfig)[] = [
-      'name',
-      'baseAgentId',
-      'extendedSystemPrompt',
-      'systemPrompt',
-      'toolIds',
-      'toolIdToAgentSpecificToolContext',
-    ];
-
-    fieldsToCompare.forEach(field => {
-      const oldValue = fromVersionAgent[field];
-      const newValue = toVersionAgent[field];
-
-      if (field === 'toolIds') {
-        // Special handling for toolIds array comparison
-        const oldTools = (oldValue as string[]) || [];
-        const newTools = (newValue as string[]) || [];
-
-        const addedTools = newTools.filter(tool => !oldTools.includes(tool));
-        const removedTools = oldTools.filter(tool => !newTools.includes(tool));
-
-        if (addedTools.length > 0) {
-          changes.push({
-            field,
-            type: 'added',
-            newValue: addedTools,
-            description: `Added tools: ${addedTools.join(', ')}`,
-          });
-          added += addedTools.length;
-        }
-
-        if (removedTools.length > 0) {
-          changes.push({
-            field,
-            type: 'removed',
-            oldValue: removedTools,
-            description: `Removed tools: ${removedTools.join(', ')}`,
-          });
-          removed += removedTools.length;
-        }
-
-        if (addedTools.length === 0 && removedTools.length === 0) {
-          unchanged++;
-        }
-      } else {
-        // Standard field comparison
-        if (JSON.stringify(oldValue) !== JSON.stringify(newValue)) {
-          const changeType = !oldValue ? 'added' : !newValue ? 'removed' : 'modified';
-          changes.push({
-            field,
-            type: changeType,
-            oldValue,
-            newValue,
-            description: `${field} ${changeType}: ${oldValue || 'none'} → ${newValue || 'none'}`,
-          });
-
-          if (changeType === 'added') added++;
-          else if (changeType === 'removed') removed++;
-          else modified++;
-        } else {
-          unchanged++;
-        }
-      }
-    });
-
-    return {
-      fromVersion,
-      toVersion,
-      changes,
-      summary: { added, removed, modified, unchanged },
-    };
-  }
-
-  getAgentVersionHistory(agentId: string): AgentVersionHistory | null {
-    return this.agentVersions.get(agentId) || null;
-  }
-
-  getAgentVersion(agentId: string, version: number): AgentVersion | null {
-    const versionHistory = this.agentVersions.get(agentId);
-    if (!versionHistory) return null;
-
-    return versionHistory.versions.find(v => v.version === version) || null;
-  }
-
-  private async initializeDefaultAgentVersions(): Promise<void> {
-    // Initialize version history for each default agent if not already exists
-    DefaultAgentService.getAllAgents().forEach(agent => {
-      if (this.isSystemAgent(agent)) {
-        return;
-      }
-      if (!this.agentVersions.has(agent.id)) {
-        const initialVersion: AgentVersion = {
-          version: 1,
-          createdAt: new Date().toISOString(),
-          createdBy: 'system',
-          changelog: 'Initial default agent configuration',
-          // Spread agent properties directly since AgentVersion extends AgentConfig
-          ...agent,
-        };
-
-        const versionHistory: AgentVersionHistory = {
-          agentId: agent.id,
-          versions: [initialVersion],
-          currentVersion: 1,
-        };
-
-        this.agentVersions.set(agent.id, versionHistory);
-        verboseLog(`📦 Initialized version history for default agent: ${agent.id} v1`);
-      }
-    });
-
-    // Save the initialized versions to storage
-    await this.saveVersionsToDisk();
   }
 
   private getDefaultAgent(agentId: string) {
@@ -2716,49 +1511,11 @@ export class AgentManagementService {
   }
 
   /**
-   * Only root-agent has update/delete restrictions.
+   * The root agent keeps its identity; saved configuration overrides defaults.
    * All other agents (including other default agents) are fully modifiable.
    */
   private isRootAgent(agentId: string): boolean {
     return agentId === ROOT_AGENT_ID;
-  }
-
-  // Legacy aliases - redirect to isRootAgent for simplicity
-  private isSystemAgent(agent: AgentConfig | null | undefined): boolean {
-    return agent?.id === ROOT_AGENT_ID;
-  }
-
-  private isSystemAgentId(agentId: string): boolean {
-    return agentId === ROOT_AGENT_ID;
-  }
-
-  /**
-   * Get a default agent by ID - centralized lookup function
-   */
-  static getDefaultAgentById(agentId: string): AgentConfig | null {
-    return DefaultAgentService.getAgentById(agentId);
-  }
-
-  /**
-   * Get all default agents - centralized access
-   */
-  static getDefaultAgents(): AgentConfig[] {
-    return DefaultAgentService.getAllAgents();
-  }
-
-  getAllAgentIds(): string[] {
-    const ids = new Set<string>();
-    for (const agent of DefaultAgentService.getAllAgents()) {
-      ids.add(agent.id);
-    }
-    for (const agent of this.userCreatedAgents.values()) {
-      if (agent.deletedAt) {
-        ids.delete(agent.id);
-      } else {
-        ids.add(agent.id);
-      }
-    }
-    return Array.from(ids);
   }
 
   private normalizeAgentToolContext(agent: AgentConfig): AgentConfig {
@@ -2766,110 +1523,6 @@ export class AgentManagementService {
       ...agent,
       toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
     };
-  }
-
-  private mergeInheritedAgentConfig(baseAgent: AgentConfig, childAgent: AgentConfig): AgentConfig {
-    const basePrompt =
-      typeof baseAgent.systemPrompt === 'string' ? baseAgent.systemPrompt.trim() : '';
-    const childPrompt =
-      typeof childAgent.systemPrompt === 'string' ? childAgent.systemPrompt.trim() : '';
-    const childExtendedPrompt =
-      typeof childAgent.extendedSystemPrompt === 'string'
-        ? childAgent.extendedSystemPrompt.trim()
-        : '';
-
-    const mergedSystemPrompt =
-      childPrompt.length > 0
-        ? childPrompt
-        : [basePrompt, childExtendedPrompt].filter(part => part.length > 0).join('\n\n');
-
-    const { toolIds: mergedToolIds, toolIdToAgentSpecificToolContext: mergedToolContext } =
-      resolveInheritedAgentTools(baseAgent, childAgent);
-
-    const mergedProviderSettings =
-      baseAgent.providerSettings || childAgent.providerSettings
-        ? {
-            ...(baseAgent.providerSettings || {}),
-            ...(childAgent.providerSettings || {}),
-          }
-        : undefined;
-
-    const mergedProviderModelSettings =
-      baseAgent.providerModelSettings || childAgent.providerModelSettings
-        ? {
-            ...(baseAgent.providerModelSettings || {}),
-            ...(childAgent.providerModelSettings || {}),
-          }
-        : undefined;
-
-    const mergedSecurityConfig =
-      baseAgent.securityConfig || childAgent.securityConfig
-        ? {
-            ...(baseAgent.securityConfig || {}),
-            ...(childAgent.securityConfig || {}),
-          }
-        : undefined;
-
-    return {
-      ...baseAgent,
-      ...childAgent,
-      id: childAgent.id,
-      name: childAgent.name || baseAgent.name,
-      baseAgentId: childAgent.baseAgentId,
-      systemPrompt: mergedSystemPrompt,
-      toolIds: mergedToolIds,
-      toolIdToAgentSpecificToolContext: mergedToolContext,
-      providerSettings: mergedProviderSettings,
-      providerModelSettings: mergedProviderModelSettings,
-      securityConfig: mergedSecurityConfig,
-      isDefault: childAgent.isDefault ?? false,
-      deletedAt: childAgent.deletedAt,
-    };
-  }
-
-  private resolveAgentInheritanceFromMap(
-    agent: AgentConfig,
-    agentMap: Map<string, AgentConfig>
-  ): AgentConfig {
-    if (agent.id === ROOT_AGENT_ID) return this.resolveRootAgent(agent) ?? agent;
-    const baseAgentId = normalizeBaseAgentId(agent.baseAgentId);
-    if (!baseAgentId) {
-      if (
-        (!agent.systemPrompt || agent.systemPrompt.trim().length === 0) &&
-        typeof agent.extendedSystemPrompt === 'string' &&
-        agent.extendedSystemPrompt.trim().length > 0
-      ) {
-        return {
-          ...agent,
-          systemPrompt: agent.extendedSystemPrompt.trim(),
-        };
-      }
-      return agent;
-    }
-
-    if (baseAgentId === agent.id) {
-      console.warn(`⚠️ [AgentManagement] Agent ${agent.id} cannot inherit from itself`);
-      return agent;
-    }
-
-    const baseAgent = baseAgentId === ROOT_AGENT_ID
-      ? this.resolveRootAgent(agentMap.get(baseAgentId))
-      : agentMap.get(baseAgentId);
-    if (!baseAgent || baseAgent.deletedAt) {
-      console.warn(
-        `⚠️ [AgentManagement] Agent ${agent.id} references missing base agent: ${baseAgentId}`
-      );
-      return agent;
-    }
-
-    if (normalizeBaseAgentId(baseAgent.baseAgentId)) {
-      console.warn(
-        `⚠️ [AgentManagement] Agent ${agent.id} inherits from ${baseAgentId}, but nested inheritance is not allowed`
-      );
-      return agent;
-    }
-
-    return this.mergeInheritedAgentConfig(baseAgent, agent);
   }
 
   private async getRawAgentById(
@@ -2949,53 +1602,8 @@ export class AgentManagementService {
     }
   }
 
-  private async resolveAgentInheritance(agent: AgentConfig): Promise<AgentConfig> {
-    if (agent.id === ROOT_AGENT_ID) return this.resolveRootAgent(agent) ?? agent;
-    const baseAgentId = normalizeBaseAgentId(agent.baseAgentId);
-    if (!baseAgentId) {
-      if (
-        (!agent.systemPrompt || agent.systemPrompt.trim().length === 0) &&
-        typeof agent.extendedSystemPrompt === 'string' &&
-        agent.extendedSystemPrompt.trim().length > 0
-      ) {
-        return {
-          ...agent,
-          systemPrompt: agent.extendedSystemPrompt.trim(),
-        };
-      }
-      return agent;
-    }
-
-    if (baseAgentId === agent.id) {
-      console.warn(`⚠️ [AgentManagement] Agent ${agent.id} cannot inherit from itself`);
-      return agent;
-    }
-
-    if (baseAgentId === ROOT_AGENT_ID) {
-      await this.ensureRootAgentUpToDateIfStale();
-    }
-
-    const baseAgent = await this.getRawAgentById(baseAgentId, { skipReload: true });
-    if (!baseAgent || baseAgent.deletedAt) {
-      console.warn(
-        `⚠️ [AgentManagement] Agent ${agent.id} references missing base agent: ${baseAgentId}`
-      );
-      return agent;
-    }
-
-    if (normalizeBaseAgentId(baseAgent.baseAgentId)) {
-      console.warn(
-        `⚠️ [AgentManagement] Agent ${agent.id} inherits from ${baseAgentId}, but nested inheritance is not allowed`
-      );
-      return agent;
-    }
-
-    return this.mergeInheritedAgentConfig(baseAgent, agent);
-  }
-
   // Get all agents (excludes hidden agents by default)
   async getAllAgents(includeHidden: boolean = false): Promise<AgentConfig[]> {
-    await this.ensureNonRootSystemAgentsUpToDateIfStale();
     // Merge defaults with user-specific overrides; prefer overrides when IDs collide
     const agentMap = new Map<string, AgentConfig>();
     if (process.env.AGLIT_AGENT_DEBUG === '1') {
@@ -3076,19 +1684,10 @@ export class AgentManagementService {
     const normalizedMergedAgents = mergedAgents.map((agent: AgentConfig) =>
       this.normalizeAgentToolContext(agent)
     );
-    const normalizedMergedAgentMap = new Map<string, AgentConfig>();
-    normalizedMergedAgents.forEach(agent => {
-      normalizedMergedAgentMap.set(agent.id, agent);
-    });
-
-    const resolvedMergedAgents = normalizedMergedAgents.map(agent =>
-      this.resolveAgentInheritanceFromMap(agent, normalizedMergedAgentMap)
-    );
-
     // Filter out hidden agents unless explicitly requested
     const filteredAgents = includeHidden
-      ? resolvedMergedAgents
-      : resolvedMergedAgents.filter(agent => !agent.hidden);
+      ? normalizedMergedAgents
+      : normalizedMergedAgents.filter(agent => !agent.hidden);
     if (process.env.AGLIT_AGENT_DEBUG === '1') {
       console.debug(
         `📋 [AgentManagement] After filtering (includeHidden=${includeHidden}): ${filteredAgents.length} visible agents`
@@ -3110,11 +1709,34 @@ export class AgentManagementService {
   }
 
   // Get agent data (includes hidden agents)
+  /** The installed employee profile owns the device's product name. */
+  async getInstalledEmployee(): Promise<AgentConfig> {
+    let id: string = ROOT_AGENT_ID;
+    if (!isSourceDevelopmentSdkRuntime()) {
+      const localOwner = readCustomerGuestLocalOwner(this.storageManager.userDataPath);
+      if (localOwner) {
+        const configured = await this.storageManager.get<{ agentId: string }>('customer-local-guest-configuration-v1', 'agent');
+        if (!matchesCustomerGuestLocalConfigurationReceipt(configured, localOwner))
+          throw new Error('Installed employee assignment unavailable');
+        id = configured!.agentId;
+      } else {
+        const deviceId = getLocalSessionDeviceId();
+        if (managedRuntimeRegistry.length > 0) {
+          const installed = await resolveKeyBoundEmployeeScope(this.storageManager, deviceId);
+          if (!installed) throw new Error('Installed employee assignment unavailable');
+          id = installed.agentId;
+        }
+      }
+    }
+    const employee = await this.getAgent(id, { skipProviderHydration: true });
+    if (!employee?.name?.trim()) throw new Error('Installed employee profile unavailable');
+    return employee;
+  }
+
   async getAgent(
     agentId: string,
     options?: { skipReload?: boolean; skipProviderHydration?: boolean }
   ): Promise<AgentConfig | null> {
-    await this.ensureRootAgentUpToDateIfStale();
 
     // Check short-lived cache first to avoid redundant hydration
     const now = Date.now();
@@ -3127,9 +1749,9 @@ export class AgentManagementService {
 
     const rawAgent = await this.getRawAgentById(agentId, { skipReload: true });
     if (rawAgent) {
-      const inherited = await this.resolveAgentInheritance(rawAgent);
+      const profile = rawAgent;
       const hydrated = await this.applyReasonRequirementToSystemPrompt(
-        await this.hydrateRootAgentTools(inherited, {
+        await this.hydrateRootAgentTools(profile, {
           skipProviderHydration: options?.skipProviderHydration,
         })
       );
@@ -3160,9 +1782,9 @@ export class AgentManagementService {
     if (!managed) {
       return null;
     }
-    const inherited = await this.resolveAgentInheritance(managed);
+    const profile = managed;
     const hydrated = await this.applyReasonRequirementToSystemPrompt(
-      await this.hydrateRootAgentTools(inherited, {
+      await this.hydrateRootAgentTools(profile, {
         skipProviderHydration: options?.skipProviderHydration,
       })
     );
@@ -3212,63 +1834,6 @@ export class AgentManagementService {
     }
 
     return entry.agent;
-  }
-
-  // Get agent by specific version
-  async getAgentByVersion(agentId: string, version: string | number): Promise<AgentConfig | null> {
-    if (agentId === ROOT_AGENT_ID) return this.getAgent(agentId);
-    const versionHistory = this.agentVersions.get(agentId);
-    if (!versionHistory) {
-      // Fallback to current agent if no version history
-      return this.getAgent(agentId);
-    }
-
-    // Handle 'latest' version
-    if (version === 'latest') {
-      return this.getLatestAgentVersion(agentId);
-    }
-
-    // Convert string version to number if needed
-    const versionNum = typeof version === 'string' ? parseInt(version, 10) : version;
-    if (isNaN(versionNum)) {
-      console.warn(`Invalid version format: ${version}`);
-      return this.getLatestAgentVersion(agentId);
-    }
-
-    // Find specific version
-    const agentVersion = versionHistory.versions.find(v => v.version === versionNum);
-    if (agentVersion) {
-      const agent = {
-        ...agentVersion,
-        toolIdToAgentSpecificToolContext: agentVersion.toolIdToAgentSpecificToolContext || {},
-      };
-      const inherited = await this.resolveAgentInheritance(agent);
-      const hydrated = await this.hydrateRootAgentTools(inherited);
-      return this.ensureAlwaysEnabledTools(hydrated);
-    }
-
-    // Fallback to latest version if specific version not found
-    console.warn(`⚠️ Version ${version} not found for agent ${agentId}, falling back to latest`);
-    return this.getLatestAgentVersion(agentId);
-  }
-
-  // Get latest version of an agent
-  private async getLatestAgentVersion(agentId: string): Promise<AgentConfig | null> {
-    const versionHistory = this.agentVersions.get(agentId);
-    if (!versionHistory || versionHistory.versions.length === 0) {
-      // Fallback to current agent configuration
-      return this.getAgent(agentId);
-    }
-
-    // Get the most recent version
-    const latestVersion = versionHistory.versions[versionHistory.versions.length - 1];
-    const agent = {
-      ...latestVersion,
-      toolIdToAgentSpecificToolContext: latestVersion.toolIdToAgentSpecificToolContext || {},
-    };
-    const inherited = await this.resolveAgentInheritance(agent);
-    const hydrated = await this.hydrateRootAgentTools(inherited);
-    return this.ensureAlwaysEnabledTools(hydrated);
   }
 
   private async hydrateRootAgentTools(
@@ -3331,14 +1896,11 @@ export class AgentManagementService {
   }
 
   private ensureAlwaysEnabledTools(agent: AgentConfig): AgentConfig {
+    agent = withDefaultAgentExamplePhrases(agent);
     const sourceToolIds = Array.isArray(agent.toolIds) ? [...agent.toolIds] : [];
     const toolIds = this.ensureAlwaysEnabledToolIds(sourceToolIds);
-    const canonicalAgentName = resolveCanonicalAgentName(agent.id, agent.name);
     let changed = false;
     if (toolIds.length !== sourceToolIds.length || toolIds.some((id, index) => id !== sourceToolIds[index])) {
-      changed = true;
-    }
-    if (canonicalAgentName && canonicalAgentName !== agent.name) {
       changed = true;
     }
 
@@ -3355,7 +1917,6 @@ export class AgentManagementService {
 
     return {
       ...agent,
-      ...(canonicalAgentName ? { name: canonicalAgentName } : {}),
       toolIds,
     };
   }
@@ -3371,29 +1932,6 @@ export class AgentManagementService {
       }
     }
     return normalized;
-  }
-
-  private async purgeSystemAgentVersionsFromHistory(): Promise<void> {
-    let removed = false;
-    for (const [agentId, history] of this.agentVersions.entries()) {
-      if (!history || history.versions.length === 0) {
-        continue;
-      }
-      const latestVersion =
-        history.versions[history.versions.length - 1] ?? DefaultAgentService.getAgentById(agentId);
-      if (this.isSystemAgent(latestVersion) || this.isSystemAgentId(agentId)) {
-        this.agentVersions.delete(agentId);
-        removed = true;
-      }
-    }
-
-    if (removed) {
-      try {
-        await this.saveVersionsToDisk();
-      } catch (error) {
-        console.warn('[AgentManagement] Failed to persist version history purge:', error);
-      }
-    }
   }
 
   private async ensureAgentProvider(agent: AgentConfig): Promise<AgentConfig> {
@@ -3444,30 +1982,6 @@ export class AgentManagementService {
       );
       return agent;
     }
-  }
-
-  // Resolve version string to actual version
-  resolveVersion(agentId: string, requestedVersion?: string): string {
-    const versionHistory = this.agentVersions.get(agentId);
-
-    if (!requestedVersion || requestedVersion === 'latest') {
-      return String(versionHistory?.currentVersion || 'latest');
-    }
-
-    // Convert to number for comparison
-    const versionNum = parseInt(requestedVersion, 10);
-    if (!isNaN(versionNum)) {
-      // Check if specific version exists
-      if (versionHistory && versionHistory.versions.some(v => v.version === versionNum)) {
-        return requestedVersion;
-      }
-    }
-
-    // Fallback to latest
-    console.warn(
-      `⚠️ Version ${requestedVersion} not found for agent ${agentId}, resolving to latest`
-    );
-    return String(versionHistory?.currentVersion || 'latest');
   }
 
   // Create a new agent configuration
@@ -3545,7 +2059,7 @@ export class AgentManagementService {
 
   async createAgent(agentConfig: Omit<AgentConfig, 'id'> & { id?: string }, options?: { ignoreCodeManagedRootName?: boolean }): Promise<AgentConfig> {
     if (agentConfig.providerSettings?.chatProvider !== undefined || agentConfig.providerSettings?.chatModel !== undefined)
-      await assertCustomerModelSelection(agentConfig.providerSettings?.chatProvider, agentConfig.providerSettings?.chatModel);
+      await assertCustomerModelSelection(agentConfig.providerSettings?.chatProvider, agentConfig.providerSettings?.chatModel, agentConfig.providerSettings?.useModelProxy, agentConfig.providerSettings?.chatEndpointId);
     if (agentConfig.id === ROOT_AGENT_ID) {
       throw new Error('The root agent is code-managed; use its supported settings update instead.');
     }
@@ -3560,8 +2074,7 @@ export class AgentManagementService {
     // Generate ID from name if not provided
     const agentId = agentConfig.id || (await this.generateUniqueIdFromName(uniqueName));
     const now = new Date().toISOString();
-    const version = this.generateVersion(agentId);
-    const normalizedAssets = this.normalizeAgentAssets(agentConfig.assets);
+    const normalizedAssets = normalizeEmployeeAssets(agentConfig.assets);
 
     const normalizedToolIds = this.ensureAlwaysEnabledToolIds(
       Array.isArray(agentConfig.toolIds) ? (agentConfig.toolIds as ToolId[]) : []
@@ -3585,7 +2098,6 @@ export class AgentManagementService {
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
       providerSettings: mergedProviderSettings,
       assets: normalizedAssets,
-      version,
       createdAt: now,
       updatedAt: now,
     };
@@ -3602,27 +2114,15 @@ export class AgentManagementService {
     };
 
     // Save to user-created agents map (overwriting any tombstone)
-    this.userCreatedAgents.set(agentId, sanitizedAgent);
-    verboseLog('🔧 [AGENT-MANAGEMENT] Created agent:', { agentId, name: newAgent.name, version });
+    await this.profiles.save(sanitizedAgent);
+    verboseLog('🔧 [AGENT-MANAGEMENT] Created agent:', { agentId, name: newAgent.name });
 
-    // Create first version
-    const agentVersion = this.createVersionFromAgent(newAgent, 'Initial agent creation');
-    await this.addAgentVersion(agentId, agentVersion);
-
-    // Persist to storage
-    await this.saveAgentsToDisk();
 
     return newAgent;
   }
 
   // Update an existing agent configuration
   async updateAgent(agentId: string, updates: Partial<AgentConfig>, options?: { ignoreCodeManagedRootName?: boolean }): Promise<AgentConfig> {
-    if (await isManagedAgentId(this.storageManager, agentId)) {
-      throw new Error(
-        `Agent "${agentId}" is managed by an Aglit pointer reference and is read-only. Open the Aglits page to update the source reference.`
-      );
-    }
-
     const existingAgent = await this.getRawAgentById(agentId);
     if (!existingAgent) {
       throw new Error(`Agent not found: ${agentId}`);
@@ -3630,45 +2130,9 @@ export class AgentManagementService {
 
     if (updates.providerSettings?.chatProvider !== undefined || updates.providerSettings?.chatModel !== undefined)
       await assertCustomerModelSelection(updates.providerSettings?.chatProvider ?? existingAgent.providerSettings?.chatProvider,
-        updates.providerSettings?.chatModel ?? existingAgent.providerSettings?.chatModel);
-
-    // Prevent editing of default agents, except for remote access configuration
-    const allowedDefaultOverrideFields = [
-      'remoteMcpEnabled',
-      'remotePublicChatEnabled',
-      'remotePublicChatDomain',
-      'remotePublicChatUrl',
-      'remoteAccessPublicKey',
-      'publicationStatus',
-      'provider',
-      'model',
-      'startDirectory',
-      'toolTimeoutSeconds',
-      'prewarmOnStartup',
-      'enableAutopilotByDefault',
-      'riskInstructions',
-      'examplePhrases',
-      'introductionPhrases',
-      'facts',
-    ];
-
-    // Only root-agent has update restrictions - all other agents are fully modifiable
-    if (this.isRootAgent(agentId)) {
-      const updateKeys = Object.keys(updates);
-      const hasDisallowedUpdates = updateKeys.some(
-        key => !allowedDefaultOverrideFields.includes(key)
-      );
-
-      if (hasDisallowedUpdates) {
-        const disallowedKeys = updateKeys.filter(
-          key => !allowedDefaultOverrideFields.includes(key)
-        );
-        throw new Error(
-          `Cannot modify root-agent fields: ${disallowedKeys.join(', ')}. ` +
-            `Allowed fields: ${allowedDefaultOverrideFields.join(', ')}`
-        );
-      }
-    }
+        updates.providerSettings?.chatModel ?? existingAgent.providerSettings?.chatModel,
+        updates.providerSettings?.useModelProxy ?? existingAgent.providerSettings?.useModelProxy,
+        updates.providerSettings?.chatEndpointId ?? existingAgent.providerSettings?.chatEndpointId);
 
     // Generate unique name if there are duplicates and name is being updated
     if (updates.name && updates.name.toLowerCase() !== existingAgent.name?.toLowerCase()) {
@@ -3682,13 +2146,11 @@ export class AgentManagementService {
       }
     }
 
-    const previousVersion = existingAgent.version;
-    const newVersion = this.generateVersion(agentId);
     const now = new Date().toISOString();
     const normalizedAssets =
       updates.assets !== undefined
-        ? this.normalizeAgentAssets(updates.assets)
-        : this.normalizeAgentAssets(existingAgent.assets);
+        ? normalizeEmployeeAssets(updates.assets)
+        : normalizeEmployeeAssets(existingAgent.assets);
 
     // Apply updates while preserving the ID and updating version info
     const normalizedToolIds = this.ensureAlwaysEnabledToolIds(
@@ -3697,46 +2159,10 @@ export class AgentManagementService {
         : (existingAgent.toolIds as ToolId[] | undefined)
     );
 
-    // For root-agent, use packaged defaults for specific providerSettings fields (voice, avatar, etc.)
-    // This ensures agent updates (like remote access changes) don't lose user customizations
-    let baseAgent = existingAgent;
-    if (this.isRootAgent(agentId)) {
-      const defaultRootAgent = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
-      if (defaultRootAgent) {
-        const existingProviderSettings = existingAgent.providerSettings || {};
-        const defaultProviderSettings = defaultRootAgent.providerSettings || {};
-
-        // Start with existing user settings, then override with packaged-only fields
-        const mergedProviderSettings = {
-          ...existingProviderSettings, // Preserve all user customizations
-        };
-
-        // Apply packaged defaults for fields that shouldn't be user-overridden
-        for (const field of ROOT_AGENT_PACKAGED_PROVIDER_FIELDS) {
-          if (field in defaultProviderSettings) {
-            (mergedProviderSettings as Record<string, unknown>)[field] = (
-              defaultProviderSettings as Record<string, unknown>
-            )[field];
-          }
-        }
-        // Remove system-inherited fields so root-agent uses system settings instead
-        for (const field of ROOT_AGENT_SYSTEM_INHERITED_FIELDS) {
-          delete (mergedProviderSettings as Record<string, unknown>)[field];
-        }
-
-        baseAgent = {
-          ...existingAgent,
-          version: defaultRootAgent.version, // Always use packaged version
-          providerSettings: mergedProviderSettings,
-        };
-      }
-    }
-
     const updatedAgent: AgentConfig = {
-      ...baseAgent,
+      ...existingAgent,
       ...updates,
       id: agentId, // Always preserve the original ID
-      version: this.isRootAgent(agentId) ? baseAgent.version : newVersion,
       updatedAt: now,
       toolIds: normalizedToolIds,
       toolIdToAgentSpecificToolContext:
@@ -3745,17 +2171,6 @@ export class AgentManagementService {
         {},
       assets: normalizedAssets,
     };
-
-    // For root-agent, ensure system-inherited fields are removed from providerSettings
-    // This must happen AFTER the merge since updates.providerSettings could re-add them
-    if (this.isRootAgent(agentId) && updatedAgent.providerSettings) {
-      const cleanedProviderSettings = { ...updatedAgent.providerSettings };
-      for (const field of ROOT_AGENT_SYSTEM_INHERITED_FIELDS) {
-        delete (cleanedProviderSettings as Record<string, unknown>)[field];
-      }
-      updatedAgent.providerSettings =
-        Object.keys(cleanedProviderSettings).length > 0 ? cleanedProviderSettings : undefined;
-    }
 
     // Skip validation for remote access only updates on default agents
     const remoteAccessOnlyFields = [
@@ -3785,23 +2200,17 @@ export class AgentManagementService {
       deletedAt: undefined,
     };
 
-    this.userCreatedAgents.set(agentId, normalizedAgent);
+    await this.profiles.save(normalizedAgent);
 
-    // Create a new version (skip for root-agent to avoid clutter)
-    if (!this.isRootAgent(agentId)) {
-      const changelog = `Updated ${Object.keys(updates).join(', ')}`;
-      const agentVersion = this.createVersionFromAgent(normalizedAgent, changelog, previousVersion);
-      await this.addAgentVersion(agentId, agentVersion);
-    }
-
-    // Persist to storage
-    await this.saveAgentsToDisk();
     resolvedAgentCache.delete(agentId);
+    if (updates.name !== undefined && this.remoteAccessService) {
+      const installed = await this.getInstalledEmployee();
+      if (installed.id === agentId) await this.remoteAccessService.refreshEmployeeRegistration();
+    }
     verboseLog(`🔧 [AGENT-MANAGEMENT] Agent ${agentId} updated and persisted to disk`);
     verboseLog('🔧 [AGENT-MANAGEMENT] Updated agent:', {
       agentId,
       updates: Object.keys(updates),
-      newVersion,
     });
 
     return updatedAgent;
@@ -3820,334 +2229,15 @@ export class AgentManagementService {
       throw new Error('Cannot delete root-agent');
     }
 
-    const defaultAgent = this.getDefaultAgent(agentId);
-    if (defaultAgent) {
-      const now = new Date().toISOString();
-      const existingOverride = this.userCreatedAgents.get(agentId);
-      const tombstone: AgentConfig = {
-        ...(existingOverride || {}),
-        id: agentId,
-        name: existingOverride?.name || defaultAgent.name || agentId,
-        isDefault: true,
-        categories: defaultAgent.categories,
-        deletedAt: now,
-        updatedAt: now,
-        toolIds: existingOverride?.toolIds || defaultAgent.toolIds || [],
-        toolIdToAgentSpecificToolContext:
-          existingOverride?.toolIdToAgentSpecificToolContext ||
-          defaultAgent.toolIdToAgentSpecificToolContext,
-        securityConfig: existingOverride?.securityConfig || defaultAgent.securityConfig,
-        shortDescription: existingOverride?.shortDescription || defaultAgent.shortDescription,
-        systemPrompt: existingOverride?.systemPrompt || defaultAgent.systemPrompt,
-        assets: this.normalizeAgentAssets(existingOverride?.assets || defaultAgent.assets),
-      };
-
-      this.userCreatedAgents.set(agentId, tombstone);
-      resolvedAgentCache.delete(agentId);
-      verboseLog('🗑️ [AGENT-MANAGEMENT] Soft-deleted default agent:', {
-        agentId,
-        timestamp: now,
-      });
-      await this.saveAgentsToDisk();
-      return true;
-    }
-
-    const existingAgent = this.userCreatedAgents.get(agentId);
-    if (existingAgent) {
-      const now = new Date().toISOString();
-      const tombstonedAgent: AgentConfig = {
-        ...existingAgent,
-        deletedAt: now,
-        updatedAt: now,
-      };
-      this.userCreatedAgents.set(agentId, tombstonedAgent);
-      resolvedAgentCache.delete(agentId);
-      verboseLog('🗑️ [AGENT-MANAGEMENT] Soft-deleted agent:', { agentId, timestamp: now });
-      await this.saveAgentsToDisk();
-      return true;
-    }
-
-    throw new Error(`Cannot delete agent: ${agentId} not found`);
+    const deleted = await this.profiles.remove(agentId, this.getDefaultAgent(agentId) ?? undefined);
+    if (!deleted) throw new Error(`Cannot delete agent: ${agentId} not found`);
+    resolvedAgentCache.delete(agentId);
+    return true;
+  }
+  private validateAgentConfig(agentConfig: AgentConfig) {
+    return validateEmployeeProfileConfig(agentConfig, this.requireToolsProviderService());
   }
 
-  // Validate agent configuration
-  private async validateAgentConfig(agentConfig: AgentConfig): Promise<{
-    isValid: boolean;
-    errors: string[];
-    warnings: string[];
-  }> {
-    const errors: string[] = [];
-    const warnings: string[] = [];
-
-    // Basic required fields validation
-    if (!agentConfig.id || agentConfig.id.trim() === '') {
-      errors.push('Agent ID is required');
-    }
-
-    if (!agentConfig.name || agentConfig.name.trim() === '') {
-      errors.push('Agent name is required');
-    }
-
-    const baseAgentId = normalizeBaseAgentId(agentConfig.baseAgentId);
-    if (agentConfig.baseAgentId !== undefined && !baseAgentId) {
-      errors.push('baseAgentId must be a non-empty string when provided');
-    } else if (baseAgentId === agentConfig.id) {
-      errors.push('baseAgentId cannot reference the same agent');
-    }
-
-    if (
-      agentConfig.extendedSystemPrompt !== undefined &&
-      typeof agentConfig.extendedSystemPrompt !== 'string'
-    ) {
-      errors.push('extendedSystemPrompt must be a string');
-    }
-
-    let resolvedBaseAgentForValidation: AgentConfig | null = null;
-    if (baseAgentId) {
-      resolvedBaseAgentForValidation = await this.getRawAgentById(baseAgentId, {
-        skipReload: true,
-      });
-      if (!resolvedBaseAgentForValidation) {
-        errors.push(`baseAgentId references a missing agent: ${baseAgentId}`);
-      } else if (normalizeBaseAgentId(resolvedBaseAgentForValidation.baseAgentId)) {
-        errors.push(
-          'Base inheritance only supports one level. Base agent cannot also define baseAgentId.'
-        );
-      }
-    }
-
-    const hasSystemPrompt =
-      typeof agentConfig.systemPrompt === 'string' && agentConfig.systemPrompt.trim() !== '';
-    const hasExtendedSystemPrompt =
-      typeof agentConfig.extendedSystemPrompt === 'string' &&
-      agentConfig.extendedSystemPrompt.trim() !== '';
-
-    if (!hasSystemPrompt && !hasExtendedSystemPrompt && !baseAgentId) {
-      errors.push('Agent description is required');
-    }
-
-    if (agentConfig.toolIds !== undefined && !Array.isArray(agentConfig.toolIds)) {
-      errors.push('toolIds must be an array');
-    } else if (
-      !baseAgentId &&
-      Array.isArray(agentConfig.toolIds) &&
-      agentConfig.toolIds.length === 0
-    ) {
-      warnings.push('Agent has no tools configured');
-    }
-
-    // Validate tool IDs exist in registry and auto-remove invalid ones
-    if (Array.isArray(agentConfig.toolIds)) {
-      const toolsProviderService = this.requireToolsProviderService();
-      const invalidToolIds: ToolId[] = [];
-      const validToolIds: ToolId[] = [];
-
-      for (const toolId of agentConfig.toolIds) {
-        const tool = await toolsProviderService.getTool(toolId);
-        if (!tool) {
-          invalidToolIds.push(toolId);
-        } else {
-          validToolIds.push(toolId);
-        }
-      }
-
-      if (invalidToolIds.length > 0) {
-        console.warn(
-          `⚠️ [AGENT-VALIDATION] Removing invalid tool IDs from agent ${agentConfig.id || 'unknown'}:`,
-          invalidToolIds.join(', ')
-        );
-        // Auto-fix by removing invalid tools
-        agentConfig.toolIds = validToolIds;
-        warnings.push(`Removed invalid tool IDs: ${invalidToolIds.join(', ')}`);
-      }
-    }
-
-    const normalizedAssets = this.normalizeAgentAssets(agentConfig.assets);
-    if (
-      Array.isArray(agentConfig.assets) &&
-      normalizedAssets.length !== agentConfig.assets.length
-    ) {
-      warnings.push('Removed invalid or duplicate asset entries');
-    }
-    agentConfig.assets = normalizedAssets;
-
-    if (agentConfig.startDirectory !== undefined) {
-      if (typeof agentConfig.startDirectory !== 'string') {
-        errors.push('startDirectory must be a string');
-      } else if (agentConfig.startDirectory.trim() === '') {
-        warnings.push('startDirectory is empty and will be ignored');
-      } else {
-        const startDir = agentConfig.startDirectory.trim();
-        const homeDir = require('os').homedir();
-
-        // Security validation: warn about sensitive directory usage
-        if (startDir === homeDir) {
-          warnings.push(
-            'startDirectory set to home directory - this may expose personal files. Consider using a project-specific directory instead.'
-          );
-        } else if (
-          startDir.startsWith(homeDir + '/') &&
-          !startDir.startsWith(PathManager.getUserDataPath()) &&
-          !startDir.includes('/Projects/')
-        ) {
-          warnings.push(
-            'startDirectory points to a subdirectory of home directory - ensure this is intentional and necessary.'
-          );
-        }
-
-        // Check for root or system directories
-        const systemPaths = ['/', '/bin', '/usr', '/System', '/Library', '/Applications'];
-        if (
-          systemPaths.some(sysPath => startDir === sysPath || startDir.startsWith(sysPath + '/'))
-        ) {
-          warnings.push(
-            'startDirectory points to a system directory - this may have security implications.'
-          );
-        }
-      }
-    }
-
-    if (agentConfig.toolTimeoutSeconds !== undefined) {
-      if (agentConfig.toolTimeoutSeconds === null) {
-        // Null means "inherit defaults" – leave as-is
-      } else if (
-        typeof agentConfig.toolTimeoutSeconds !== 'number' ||
-        Number.isNaN(agentConfig.toolTimeoutSeconds)
-      ) {
-        errors.push('toolTimeoutSeconds must be a number');
-      } else {
-        const normalizedTimeout = Math.round(agentConfig.toolTimeoutSeconds);
-        if (
-          normalizedTimeout < MIN_TOOL_TIMEOUT_SECONDS ||
-          normalizedTimeout > MAX_TOOL_TIMEOUT_SECONDS
-        ) {
-          errors.push(
-            `toolTimeoutSeconds must be between ${MIN_TOOL_TIMEOUT_SECONDS} and ${MAX_TOOL_TIMEOUT_SECONDS}`
-          );
-        } else {
-          agentConfig.toolTimeoutSeconds = normalizedTimeout;
-        }
-      }
-    }
-
-    if (
-      agentConfig.enableAutopilotByDefault !== undefined &&
-      typeof agentConfig.enableAutopilotByDefault !== 'boolean'
-    ) {
-      errors.push('enableAutopilotByDefault must be a boolean');
-    }
-
-    if (
-      agentConfig.riskInstructions !== undefined &&
-      typeof agentConfig.riskInstructions !== 'string'
-    ) {
-      errors.push('riskInstructions must be a string');
-    }
-
-    const effectiveToolIdsForContextValidation = new Set<string>([
-      ...(Array.isArray(agentConfig.toolIds) ? agentConfig.toolIds : []),
-      ...(Array.isArray(resolvedBaseAgentForValidation?.toolIds)
-        ? (resolvedBaseAgentForValidation?.toolIds as string[])
-        : []),
-    ]);
-
-    // Validate toolIdToAgentSpecificToolContext configuration
-    if (agentConfig.toolIdToAgentSpecificToolContext) {
-      for (const [toolId, toolContext] of Object.entries(
-        agentConfig.toolIdToAgentSpecificToolContext
-      )) {
-        if (toolId !== '__default__' && !effectiveToolIdsForContextValidation.has(toolId)) {
-          warnings.push(
-            `toolIdToAgentSpecificToolContext contains tool '${toolId}' not in toolIds`
-          );
-        }
-
-        if (toolContext) {
-          // Validate custom description
-          if (toolContext.customDescription && typeof toolContext.customDescription !== 'string') {
-            errors.push(
-              `toolIdToAgentSpecificToolContext.${toolId}.customDescription must be string`
-            );
-          }
-
-          // Validate auto-execute setting
-          if (toolContext.isReadOnly !== undefined) {
-            const isBoolean = typeof toolContext.isReadOnly === 'boolean';
-            const isStringList =
-              Array.isArray(toolContext.isReadOnly) &&
-              toolContext.isReadOnly.every(value => typeof value === 'string');
-            if (!isBoolean && !isStringList) {
-              errors.push(
-                `toolIdToAgentSpecificToolContext.${toolId}.isReadOnly must be boolean or string[]`
-              );
-            }
-          }
-
-          // Validate security settings
-          if (toolContext.securitySettings && typeof toolContext.securitySettings !== 'object') {
-            errors.push(
-              `toolIdToAgentSpecificToolContext.${toolId}.securitySettings must be object`
-            );
-          }
-
-          if (toolContext.sampleUtterances !== undefined) {
-            const isStringList =
-              Array.isArray(toolContext.sampleUtterances) &&
-              toolContext.sampleUtterances.every(value => typeof value === 'string');
-            const isConfigList =
-              Array.isArray(toolContext.sampleUtterances) &&
-              toolContext.sampleUtterances.every(
-                value =>
-                  value &&
-                  typeof value === 'object' &&
-                  typeof (value as { utterance?: unknown }).utterance === 'string'
-              );
-            if (!isStringList && !isConfigList) {
-              errors.push(
-                `toolIdToAgentSpecificToolContext.${toolId}.sampleUtterances must be string[] or SampleUtteranceConfig[]`
-              );
-            }
-          }
-
-          const rawAllowedActions = (toolContext as Record<string, unknown>).allowedActions;
-          if (rawAllowedActions !== undefined) {
-            if (
-              !Array.isArray(rawAllowedActions) ||
-              !rawAllowedActions.every(value => typeof value === 'string')
-            ) {
-              errors.push(
-                `toolIdToAgentSpecificToolContext.${toolId}.allowedActions must be string[]`
-              );
-            } else {
-              const normalizedAllowedActions = normalizeAllowedActions(rawAllowedActions);
-              if (normalizedAllowedActions === null) {
-                errors.push(
-                  `toolIdToAgentSpecificToolContext.${toolId}.allowedActions must be string[]`
-                );
-              } else if (normalizedAllowedActions.length !== rawAllowedActions.length) {
-                warnings.push(
-                  `toolIdToAgentSpecificToolContext.${toolId}.allowedActions has duplicates or empty values`
-                );
-              }
-            }
-          }
-        }
-      }
-    }
-
-    verboseLog('🔧 [AGENT-MANAGEMENT] Validated agent config:', {
-      agentId: agentConfig.id,
-      isValid: errors.length === 0,
-      errorCount: errors.length,
-      warningCount: warnings.length,
-    });
-
-    return {
-      isValid: errors.length === 0,
-      errors,
-      warnings,
-    };
-  }
 
   async executeAgentTool(req: Request, res: Response) {
     if (req.body?.method === 'employee/tasks') {
@@ -4218,6 +2308,16 @@ export class AgentManagementService {
 
       const rawToolName = params?.name;
       args = params?.arguments ?? {};
+      // Retired tools never resolve providers, initialize sessions or emit execution events.
+      const retiredToolName = typeof rawToolName === 'string' &&
+        (isRetiredCustomTool(rawToolName) || getToolSchema(rawToolName)?.isRetired)
+        ? rawToolName
+        : rawToolName === 'p1_custom' && typeof args?.x_aglit_tool_name === 'string' &&
+            isRetiredCustomTool(args.x_aglit_tool_name) ? args.x_aglit_tool_name : null;
+      if (retiredToolName) {
+        return res.status(410).json({ jsonrpc: '2.0', id: req.body.id || null,
+          error: { code: -32003, message: `Tool is retired: ${retiredToolName}` } });
+      }
       if (!params.arguments || typeof params.arguments !== 'object') {
         params.arguments = args;
       }
@@ -4312,20 +2412,14 @@ export class AgentManagementService {
         }
       }
 
-      // Handle versioned agent lookup
-      const requestedVersion = _meta.agentVersion;
-      let agentConfig = requestedVersion
-        ? await this.getAgentByVersion(agentId, String(requestedVersion))
-        : await this.getAgent(agentId);
+      let agentConfig = await this.getAgent(agentId);
 
       if (!agentConfig) {
         console.warn(
           `⚠️ [AgentManagementService] Agent not found in cache: ${agentId}. Reloading from disk.`
         );
         await this.reloadAgentsFromDiskIfStale(`executeAgentTool:${agentId}`);
-        agentConfig = requestedVersion
-          ? await this.getAgentByVersion(agentId, String(requestedVersion))
-          : await this.getAgent(agentId);
+        agentConfig = await this.getAgent(agentId);
       }
 
       if (!agentConfig && requestSessionId) {
@@ -4345,10 +2439,10 @@ export class AgentManagementService {
             agentId
           );
           if (managedAgent) {
-            const inherited = await this.resolveAgentInheritance(managedAgent);
+            const profile = managedAgent;
             agentConfig = this.ensureAlwaysEnabledTools(
               await this.applyReasonRequirementToSystemPrompt(
-                await this.hydrateRootAgentTools(inherited)
+                await this.hydrateRootAgentTools(profile)
               )
             );
           }
@@ -4371,10 +2465,10 @@ export class AgentManagementService {
                 fs.readFileSync(canonicalAgentSnapshotPath, 'utf8')
               ) as AgentConfig;
               if (snapshot.id === agentId && !snapshot.deletedAt) {
-                const inherited = await this.resolveAgentInheritance(snapshot);
+                const profile = snapshot;
                 agentConfig = this.ensureAlwaysEnabledTools(
                   await this.applyReasonRequirementToSystemPrompt(
-                    await this.hydrateRootAgentTools(inherited)
+                    await this.hydrateRootAgentTools(profile)
                   )
                 );
               }
@@ -4424,10 +2518,10 @@ export class AgentManagementService {
             managedAgentMatchesLookupId(entry, agentId)
           );
           if (managedAgent) {
-            const inherited = await this.resolveAgentInheritance(managedAgent.agent);
+            const profile = managedAgent.agent;
             agentConfig = this.ensureAlwaysEnabledTools(
               await this.applyReasonRequirementToSystemPrompt(
-                await this.hydrateRootAgentTools(inherited)
+                await this.hydrateRootAgentTools(profile)
               )
             );
           }
@@ -4440,13 +2534,12 @@ export class AgentManagementService {
       }
 
       if (!agentConfig) {
-        const versionInfo = requestedVersion ? ` version ${requestedVersion}` : '';
         const errorResponse = {
           jsonrpc: '2.0',
           id: req.body.id || null,
           error: {
             code: -32001,
-            message: `Agent${versionInfo} not found`,
+            message: 'Agent not found',
           },
         };
         res.status(404).json(errorResponse);
@@ -4524,27 +2617,11 @@ export class AgentManagementService {
 
       // The configured tool list is a model-discovery preference. Any registered
       // active tool is callable after the same authenticated agent/session admission.
-      // Resource scope, generated inputs, action restrictions and approvals below
+      // Resource scope, generated inputs and approvals below
       // remain authoritative; retired execution never re-enters a legacy provider.
       if (getToolSchema(stableId)?.isRetired) {
         res.status(410).json({ jsonrpc: '2.0', id: req.body.id || null,
           error: { code: -32003, message: `Tool is retired: ${stableId}` } });
-        return;
-      }
-
-      // Role comes from the loaded agent configuration, never request arguments.
-      const historyScopeError = scopeManagerChatHistory({
-        role: agentConfig.orgRole,
-        agentId,
-        toolId: stableId,
-        args,
-      });
-      if (historyScopeError) {
-        res.status(403).json({
-          jsonrpc: '2.0',
-          id: req.body.id || null,
-          error: { code: -32003, message: historyScopeError },
-        });
         return;
       }
 
@@ -4584,7 +2661,8 @@ export class AgentManagementService {
       // A terminal owner has accepted the authenticated, schema-validated
       // request. Inform its forwarding runtime before approval can hold the
       // final response open; this does not approve or execute the tool.
-      if (stableId === 'p1_terminal') res.writeContinue?.();
+      if (stableId === 'p1_terminal' && req.headers.expect?.toLowerCase() === '100-continue')
+        res.writeContinue?.();
 
       const { override: toolContextOverride, defaultOverride: defaultToolContextOverride } =
         this.resolveToolContextOverrides(agentConfig, tool, toolName);
@@ -4594,43 +2672,6 @@ export class AgentManagementService {
           defaultToolContextOverride,
           toolContextOverride
         ) || {};
-
-      const allowedActions = this.resolveAllowedActionsForTool(agentConfig, tool, toolName);
-      if (allowedActions !== null) {
-        const requestedOperation = this.getToolOperation(args)?.toLowerCase();
-        if (!requestedOperation) {
-          const errorResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            error: {
-              code: -32602,
-              message: `Tool action is required for ${toolName} because allowedActions is configured for this agent`,
-              data: {
-                allowedActions,
-              },
-            },
-          };
-          res.status(400).json(errorResponse);
-          return;
-        }
-
-        if (!allowedActions.includes(requestedOperation)) {
-          const errorResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            error: {
-              code: -32003,
-              message: `Action "${requestedOperation}" is not allowed for tool ${toolName} on agent ${agentId}`,
-              data: {
-                allowedActions,
-                requestedAction: requestedOperation,
-              },
-            },
-          };
-          res.status(403).json(errorResponse);
-          return;
-        }
-      }
 
       const directSheetsValidationFailure = this.validateSheetsImageRequestBeforeApproval(
         toolName || tool.id || tool.name || '',
@@ -4853,15 +2894,6 @@ export class AgentManagementService {
         });
       }
 
-      if (persistToolExecutionRequested && requestSessionId && sessionPath) {
-        await this.ensureSessionArtifactsForTool(
-          agentConfig,
-          agentId,
-          requestSessionId,
-          sessionPath
-        );
-      }
-
       effectiveRequestedToolExecutionId = await this.resolveRequestedToolExecutionId({
         requestedToolExecutionId,
         sessionPath,
@@ -4978,23 +3010,6 @@ export class AgentManagementService {
             normalizedToolAction === 'reject' ||
             normalizedToolAction === 'list'));
       const executeToolsChildCall = _meta.executeToolsChildCall === true;
-      const readActions: Record<string, readonly string[]> = {
-        p1_file: ['view', 'search_paths', 'search_content'],
-        p1_task: [
-          'get',
-          'list',
-          'get_run',
-          'list_runs',
-          'get_active_count',
-          'list_pending_approvals',
-        ],
-        p1_employee: ['list_pending_approvals'],
-        p1_terminal: ['view', 'list', 'snapshot'],
-        p1_system: ['get_chat_config'],
-        p1_iphone: ['status', 'list'],
-      };
-      const isIndependentlyApprovedRead =
-        !requiresApproval && readActions[toolName]?.includes(normalizedToolAction) === true;
       if (forceDesktopApprovalsForExecuteTools && !executeToolsChildCall) {
         args = await this.enrichExecuteToolsBatchPreviewArgs({
           agentId,
@@ -5017,170 +3032,6 @@ export class AgentManagementService {
         }
       }
 
-      // Hard gate automation tool calls while an approval is already pending for the session.
-      // This keeps the run loop paused until the user resolves the pending approval.
-      if (
-        requestSessionId &&
-        !userInitiated &&
-        (!hiddenToolCallRequested || Boolean(consumerMode)) &&
-        !isApprovalResolverTool &&
-        !sessionAutoApprove &&
-        !neverRequiresApproval &&
-        !executeToolsChildCall &&
-        !isIndependentlyApprovedRead
-      ) {
-        const sessionPendingApprovals =
-          this.toolApprovalService.listPendingApprovalsForSession(requestSessionId);
-        if (sessionPendingApprovals.length > 0) {
-          const sortedPendingApprovals = [...sessionPendingApprovals].sort((a, b) => {
-            const requestedAtA = Date.parse(a.requestedAt || '');
-            const requestedAtB = Date.parse(b.requestedAt || '');
-            const safeA = Number.isFinite(requestedAtA) ? requestedAtA : 0;
-            const safeB = Number.isFinite(requestedAtB) ? requestedAtB : 0;
-            return safeB - safeA;
-          });
-          const latestPendingApproval = sortedPendingApprovals[0];
-
-          // An unrelated tool call cannot decide older approvals. Reconciliation
-          // retains their original evidence; only the normal decision path may resolve them.
-          const pendingApprovalId = latestPendingApproval?.id ?? null;
-          const pendingApprovalLabel =
-            latestPendingApproval?.presentation?.displayName ||
-            latestPendingApproval?.toolName ||
-            'another tool';
-          let dependencyApprovalResolved = false;
-          if (pendingApprovalId) {
-            verboseLog(
-              '⏸️ [AgentManagementService] Blocking tool call until pending approval resolves:',
-              {
-                sessionId: requestSessionId,
-                toolName,
-                pendingApprovalId,
-              }
-            );
-            // This request does not own the approval. A disconnected caller must
-            // release its dependency waiter, without resolving the user's approval
-            // or executing the abandoned tool when that approval later changes.
-            const dependencyAbort = new AbortController();
-            const onDependencyDisconnect = () => dependencyAbort.abort();
-            req.once?.('aborted', onDependencyDisconnect);
-            res.once?.('close', onDependencyDisconnect);
-            if (req.aborted || res.destroyed) dependencyAbort.abort();
-            let resolution;
-            try {
-              resolution = await this.toolApprovalService.waitForApprovalResolution(
-                pendingApprovalId,
-                {
-                  pollIntervalMs: 500,
-                  pollerKind: 'dependency_waiter',
-                  abortSignal: dependencyAbort.signal,
-                }
-              );
-              if (dependencyAbort.signal.aborted) {
-                console.info(
-                  '[AgentManagementService] Released disconnected approval dependency waiter',
-                  {
-                    sessionId: requestSessionId,
-                    toolName,
-                    pendingApprovalId,
-                  }
-                );
-                return;
-              }
-            } finally {
-              req.removeListener?.('aborted', onDependencyDisconnect);
-              res.removeListener?.('close', onDependencyDisconnect);
-            }
-
-            const resolutionStatus =
-              resolution.status === 'approved'
-                ? 'approved'
-                : resolution.status === 'rejected'
-                  ? 'rejected'
-                  : 'aborted';
-            const rejectionReason = resolution.entry?.message?.trim();
-            if (resolution.status === 'approved') {
-              dependencyApprovalResolved = true;
-              verboseLog(
-                '✅ [AgentManagementService] Pending approval resolved; continuing blocked tool call',
-                {
-                  sessionId: requestSessionId,
-                  toolName,
-                  pendingApprovalId,
-                }
-              );
-            } else {
-              const resolutionText =
-                resolution.status === 'rejected'
-                  ? rejectionReason
-                    ? `PENDING_APPROVAL_REJECTED: approval ${pendingApprovalId} was rejected (${rejectionReason}).`
-                    : `PENDING_APPROVAL_REJECTED: approval ${pendingApprovalId} was rejected.`
-                  : `PENDING_APPROVAL_ABORTED: approval ${pendingApprovalId} was aborted.`;
-              const resolutionResult: CallToolResult = {
-                content: [{ type: 'text', text: resolutionText }],
-                isError: true,
-                _meta: {
-                  approvalRequired: true,
-                  approvalStatus: resolutionStatus,
-                  pendingApprovalId,
-                  pendingApprovalCount: 1,
-                  result: {
-                    status: resolutionStatus,
-                    pendingApprovalId,
-                  },
-                },
-              };
-              const resolutionResponse: JSONRPCResponse = {
-                jsonrpc: '2.0',
-                id: req.body.id || null,
-                result: resolutionResult,
-              };
-              res.status(200).json(resolutionResponse);
-              return;
-            }
-          }
-          if (dependencyApprovalResolved) {
-            verboseLog(
-              '▶️ [AgentManagementService] Prior approval resolved; proceeding with blocked tool call',
-              {
-                sessionId: requestSessionId,
-                toolName,
-                pendingApprovalId,
-              }
-            );
-          } else {
-            const pendingResult: CallToolResult = {
-              content: [
-                {
-                  type: 'text',
-                  text: pendingApprovalId
-                    ? `PENDING_APPROVAL: ${pendingApprovalLabel} is awaiting user approval. Resolve approval ${pendingApprovalId} before running additional tools.`
-                    : `PENDING_APPROVAL: ${pendingApprovalLabel} is awaiting user approval. Resolve the pending approval before running additional tools.`,
-                },
-              ],
-              isError: false,
-              _meta: {
-                approvalRequired: true,
-                approvalStatus: 'pending',
-                pendingApprovalId: pendingApprovalId ?? undefined,
-                pendingApprovalCount: sessionPendingApprovals.length,
-                result: {
-                  status: 'pending_approval',
-                  pendingApprovalId: pendingApprovalId ?? undefined,
-                  pendingApprovalCount: sessionPendingApprovals.length,
-                },
-              },
-            };
-            const pendingResponse: JSONRPCResponse = {
-              jsonrpc: '2.0',
-              id: req.body.id || null,
-              result: pendingResult,
-            };
-            res.status(200).json(pendingResponse);
-            return;
-          }
-        }
-      }
       // Delegation authenticates who may operate the employee task; it must not
       // authorize consequential tool actions on the requester's behalf. Explicit
       // high-risk approval requests still publish a native approval card and wait.
@@ -5196,6 +3047,13 @@ export class AgentManagementService {
         hiddenToolCallRequested: hiddenToolCallRequested && !consumerMode,
         executeToolsChildCall,
       });
+      // One original call owns each decision. Do not chain another approval onto it.
+      if (requiresRuntimeApproval && requestSessionId && !isApprovalResolverTool &&
+          this.toolApprovalService.listPendingApprovalsForSession(requestSessionId).length > 0) {
+        res.status(409).json({ jsonrpc: '2.0', id: req.body.id || null,
+          error: { code: -32000, message: 'Another tool is awaiting approval in this chat.' } });
+        return;
+      }
       let approvalStatusForMetadata: 'pending' | 'approved' | 'rejected' | 'not_required' =
         requiresRuntimeApproval ? 'pending' : 'not_required';
       const approvalBypassReason:
@@ -5554,13 +3412,27 @@ export class AgentManagementService {
         // preview/notification work. A fast approval can otherwise consume the entry during
         // those awaits; the original MCP request then observes a missing entry as "aborted"
         // even though the approved tool already executed in the approval handler.
+        const approvalRequestLifetime = createToolApprovalRequestLifetime(req, res, () => {
+          // Cancel only this original request. A disconnected caller must never
+          // leave an executable approval behind after Codex has received an error.
+          const pending = this.toolApprovalService.getPendingApproval(pendingEntry.id);
+          if (!pending || pending.status !== 'pending' || pending.agentId !== agentId ||
+              pending.sessionId !== requestSessionId || pending.requestedAt !== pendingEntry.requestedAt) return;
+          void this.rejectPendingTool(agentId, pendingEntry.id,
+            'The original tool request disconnected before approval.',
+            { hideReasonFromConversation: true }
+          ).catch(() => {
+            console.warn('[AgentManagementService] Failed to settle disconnected approval');
+          });
+        });
         const approvalResolutionPromise = this.toolApprovalService.waitForApprovalResolution(
           pendingEntry.id,
           {
-            pollIntervalMs: 500,
-            // No timeout - approvals wait indefinitely until user responds
+            // No timeout - the original caller waits until the user decides or disconnects.
+            abortSignal: approvalRequestLifetime.signal,
           }
-        );
+        ).finally(() => approvalRequestLifetime.dispose());
+        if (approvalRequestLifetime.signal.aborted || req.aborted || res.destroyed) return;
 
         if (requestSessionId) {
           const pendingToolStartTimestamp = new Date().toISOString();
@@ -5600,7 +3472,7 @@ export class AgentManagementService {
               metadata: pendingStartMetadata,
             },
           };
-          emitEventToSession(requestSessionId, pendingToolStartEvent);
+          emitEventToSession(requestSessionId, pendingToolStartEvent, agentId);
           pendingToolStartEmitted = true;
           await this.annotateLiveStreamToolStart({
             agentId,
@@ -5612,6 +3484,7 @@ export class AgentManagementService {
             toolDisplayName,
             baseMetadata: pendingStartMetadata,
           });
+          if (approvalRequestLifetime.signal.aborted || req.aborted || res.destroyed) return;
 
           // Update the active session's pending approval status for SSE broadcast
           setSessionPendingApproval(requestSessionId, true);
@@ -5689,13 +3562,14 @@ export class AgentManagementService {
           toolExecutionId: pendingEntry.id,
         });
 
-        // Poll for approval resolution instead of returning 202 immediately
-        verboseLog('⏳ [AgentManagementService] Polling for approval resolution (non-stream):', {
+        // Keep the original tool request pending until its decision callback settles.
+        verboseLog('⏳ [AgentManagementService] Waiting for approval decision (non-stream):', {
           toolExecutionId: pendingEntry.id,
           toolName,
         });
 
         const approvalResult = await approvalResolutionPromise;
+        if (approvalRequestLifetime.signal.aborted || req.aborted || res.destroyed) return;
 
         if (approvalResult.status === 'rejected') {
           approvalStatusForMetadata = 'rejected';
@@ -5717,7 +3591,7 @@ export class AgentManagementService {
 
         if (approvalResult.status === 'aborted') {
           approvalStatusForMetadata = 'rejected';
-          verboseLog('🛑 [AgentManagementService] Approval polling aborted (non-stream):', {
+          verboseLog('🛑 [AgentManagementService] Approval request cancelled:', {
             toolExecutionId: pendingEntry.id,
           });
           const abortedResponse: JSONRPCResponse = {
@@ -5732,16 +3606,6 @@ export class AgentManagementService {
           return;
         }
 
-        // Another generation may already have completed this exact execution. Return its
-        // durable result to the original MCP caller instead of performing the action twice.
-        if (approvalResult.entry?.resolvedResult) {
-          res.status(200).json({
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            result: approvalResult.entry.resolvedResult,
-          });
-          return;
-        }
 
         // Approved! Emit resolved event and fall through to execute the tool
         verboseLog('✅ [AgentManagementService] Approval granted, executing tool (non-stream):', {
@@ -5804,19 +3668,6 @@ export class AgentManagementService {
       );
       const persistToolExecution = persistToolExecutionRequested;
       persistToolExecutionForNonStreaming = persistToolExecution;
-      const shouldAutoResumeAfterDirectToolExecution =
-        !getAuthenticatedEmployeeTaskDelegation(req) &&
-        this.shouldAutoResumeDirectToolSession({
-          meta: _meta,
-          sessionId: requestSessionId,
-          toolName,
-          toolArgs: args,
-          hasProviderOwner: getActiveProviderInvocations(true, 'runtime').some(
-            invocation =>
-              invocation.sessionId === requestSessionId && invocation.agentId === agentId
-          ),
-        });
-
       const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
       let toolDisplayName = tool.displayName || toolName;
       let resolvedToolIdForMetadata = tool.id;
@@ -5959,7 +3810,7 @@ export class AgentManagementService {
           provider: llmProvider,
           model: llmModel,
           data: args.sensitive_text === true ? sanitizeToolResponseForStorage(data) : data,
-        });
+        }, agentId);
         // Don't warn for 'hidden' sessions - this is expected behavior
         if (!emitted && requestSessionId !== 'hidden') {
           console.warn(
@@ -5993,7 +3844,7 @@ export class AgentManagementService {
         });
       }
 
-      // Write initial tool-use file with isExecuting: true
+      // Publish one timeline transition for history and reconnect.
       if (sessionPath && persistToolExecution) {
         await this.logToolExecutionStart(agentId, toolName, args, sessionPath, {
           toolExecutionId,
@@ -6003,248 +3854,6 @@ export class AgentManagementService {
         });
       }
 
-      const runDeferredSuccessHandling = async (deferredResult: CallToolResult): Promise<void> => {
-        verboseLog(`✅ [AgentManagementService] Deferred tool execution completed: ${toolName}`);
-
-        if (requestedChatTitle && sessionPath && requestSessionId) {
-          void updateSessionTitle(sessionPath, requestedChatTitle).then(appliedTitle => {
-            if (appliedTitle) {
-              setSessionTitle(requestSessionId!, appliedTitle);
-              void container
-                .resolve(TaskService)
-                .syncChatSessionTaskMetadata(requestSessionId!, { title: appliedTitle })
-                .catch(error => {
-                  console.warn('[AgentManagementService] Failed to sync chat task title:', error);
-                });
-              emitEventToSession(requestSessionId!, {
-                type: 'session_title_updated',
-                title: appliedTitle,
-                timestamp: new Date().toISOString(),
-              });
-            }
-          });
-        }
-
-        const resultMeta =
-          deferredResult && typeof deferredResult === 'object' && (deferredResult as any)._meta;
-        const resolvedDisplayName =
-          resultMeta && typeof resultMeta.displayName === 'string' && resultMeta.displayName.trim()
-            ? resultMeta.displayName.trim()
-            : toolDisplayName;
-
-        // Persist the terminal tool result before publishing completion or starting a provider
-        // continuation. Approval owners can outlive the provider process that requested the tool;
-        // resuming from an event that raced this write reconstructs the stale PENDING_EXECUTION
-        // state and makes a completed approval appear permanently stuck.
-        let approvalResultPersisted = false;
-        if (sessionPath && persistToolExecution) {
-          const logStart = Date.now();
-          await this.logToolExecution(agentId, toolName, args, deferredResult, sessionPath, {
-            toolExecutionId,
-            displayName: toolDisplayName,
-            metadata: toolMetadataForLogs,
-          })
-            .then(() => {
-              approvalResultPersisted = true;
-            })
-            .catch(error => {
-              console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
-            });
-          const logMs = Date.now() - logStart;
-          if (logMs > 250) {
-            console.log(
-              `[ToolLatency] tool_log session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${logMs}`
-            );
-          }
-        }
-
-        const toolDurationMs = Date.now() - toolStartTimeMs;
-        console.log(
-          `[ToolLatency] tool_complete session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${toolDurationMs} toolExecutionId=${toolExecutionId}`
-        );
-        emitToolEvent('tool_complete', {
-          id: toolExecutionId,
-          toolName,
-          displayName: resolvedDisplayName,
-          arguments: args,
-          result: deferredResult,
-          isError: deferredResult?.isError === true,
-          timestamp: new Date().toISOString(),
-          metadata: {
-            ...baseMetadata,
-            displayName: resolvedDisplayName,
-            isExecuting: false,
-            durationMs: toolDurationMs,
-          },
-        });
-
-        if (persistToolExecution) {
-          verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
-          const snapshotSyncStart = Date.now();
-          void this.syncRemoteSnapshotsAfterTool(
-            agentId,
-            requestSessionId,
-            toolName,
-            deferredResult
-          )
-            .then(() => {
-              const syncMs = Date.now() - snapshotSyncStart;
-              if (syncMs > 250) {
-                console.log(
-                  `[ToolLatency] remote_snapshot_sync session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${syncMs}`
-                );
-              }
-              verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
-            })
-            .catch(() => {
-              // syncRemoteSnapshotsAfterTool already logs failures
-            });
-        }
-
-        if (persistToolExecution && deferredResult?.isError && this.agentLearningService) {
-          const deferredErrorMessage = (() => {
-            const contentArray = Array.isArray(deferredResult.content)
-              ? deferredResult.content
-              : [];
-            const textBlock = contentArray.find(
-              item => item && typeof item === 'object' && (item as any).type === 'text'
-            ) as { text?: string } | undefined;
-            return textBlock?.text?.trim() || 'Tool execution failed';
-          })();
-          void this.agentLearningService.handleToolFailure({
-            agentId,
-            sessionId: requestSessionId,
-            toolId: tool?.id || toolName,
-            toolName,
-            toolDisplayName: toolDisplayName,
-            toolDescription: tool?.description,
-            toolArgs: args.sensitive_text === true ? sanitizeToolResponseForStorage(args) : args,
-            errorMessage: deferredErrorMessage,
-            toolReason: normalizedToolReason,
-          });
-        }
-
-        if (
-          (shouldAutoResumeAfterDirectToolExecution ||
-            (pendingToolExecutionIdFromApproval && approvalResultPersisted)) &&
-          requestSessionId &&
-          sessionPath &&
-          !this.isSessionProviderActive(requestSessionId)
-        ) {
-          void this.resumeAfterDeferredToolCompletion({
-            agentId,
-            sessionId: requestSessionId,
-            sessionPath,
-            toolName,
-            toolResult: deferredResult,
-          });
-        }
-      };
-
-      const runDeferredErrorHandling = async (deferredError: unknown): Promise<void> => {
-        let approvalResultPersisted = false;
-        console.error('Execute tool error (deferred):', deferredError);
-        const deferredErrorMessage =
-          deferredError instanceof Error ? deferredError.message : 'Failed to execute tool';
-
-        if (persistToolExecution && this.agentLearningService && tool) {
-          void this.agentLearningService.handleToolFailure({
-            agentId,
-            sessionId: requestSessionId,
-            toolId: tool.id || toolName,
-            toolName,
-            toolDisplayName: toolDisplayName,
-            toolDescription: tool.description,
-            toolArgs: args.sensitive_text === true ? sanitizeToolResponseForStorage(args) : args,
-            errorMessage: deferredErrorMessage,
-            toolReason: normalizedToolReason,
-          });
-        }
-
-        if (requestSessionId) {
-          const errorMetadata: Record<string, unknown> = {
-            provider: 'mcp',
-            agentId,
-            sessionId: requestSessionId,
-            toolExecutionId,
-            isExecuting: false,
-          };
-
-          const errorPayload = {
-            id: toolExecutionId,
-            toolName,
-            displayName: toolDisplayName,
-            arguments: args,
-            result: null,
-            isError: true,
-            timestamp: new Date().toISOString(),
-            metadata: {
-              ...errorMetadata,
-              durationMs: toolStartTimeMs > 0 ? Date.now() - toolStartTimeMs : undefined,
-              ...(baseMetadataForNonStreaming ?? {}),
-              isExecuting: false,
-            },
-          };
-
-          emitToolEvent('tool_complete', errorPayload);
-          emitToolEvent('tool_error', {
-            ...errorPayload,
-            error: deferredErrorMessage,
-          });
-        }
-
-        if (sessionPath && persistToolExecution) {
-          const errorResult = {
-            isError: true,
-            content: [
-              {
-                type: 'text',
-                text: deferredErrorMessage,
-              },
-            ],
-          };
-          await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
-            toolExecutionId,
-            message: deferredErrorMessage,
-            displayName: toolDisplayName,
-            metadata: toolMetadataForLogs,
-          })
-            .then(() => {
-              approvalResultPersisted = true;
-            })
-            .catch(logError => {
-              console.warn(
-                '⚠️ [AgentManagementService] Failed to log errored tool execution:',
-                logError
-              );
-            });
-        }
-
-        if (
-          (shouldAutoResumeAfterDirectToolExecution ||
-            (pendingToolExecutionIdFromApproval && approvalResultPersisted)) &&
-          requestSessionId &&
-          sessionPath &&
-          !this.isSessionProviderActive(requestSessionId)
-        ) {
-          void this.resumeAfterDeferredToolCompletion({
-            agentId,
-            sessionId: requestSessionId,
-            sessionPath,
-            toolName,
-            toolResult: {
-              isError: true,
-              content: [
-                {
-                  type: 'text',
-                  text: deferredErrorMessage,
-                },
-              ],
-            },
-          });
-        }
-      };
-
       // Reject before allocating a timer: a stopped request never enters the
       // execution cleanup below.
       if (!isStoppedSessionResumeControl) {
@@ -6253,46 +3862,17 @@ export class AgentManagementService {
           'Tool execution cancelled due to session stop'
         );
       }
-      let timeoutHandle: NodeJS.Timeout | null = null;
-      let timeoutPromise: Promise<CallToolResult> | null = null;
-      let cancellationController: AbortController | null = null;
-      if (toolTimeoutMs !== null) {
-        timeoutPromise = new Promise<CallToolResult>((_, reject) => {
-          timeoutHandle = setTimeout(() => {
-            const errorMessage = `Tool execution timed out after ${timeoutLabel}`;
-            console.error(
-              `⏱️  [AgentManagementService] Tool timeout: ${toolName} (${timeoutLabel})`
-            );
-            cancellationController?.abort(new ToolExecutionCancelledError(errorMessage));
-            reject(new Error(errorMessage));
-          }, toolTimeoutMs);
-        });
-      }
-
-      cancellationController = this.registerActiveToolExecution(
+      const cancellationController = this.registerActiveToolExecution(
         requestSessionId,
-        toolExecutionId,
-        toolName,
-        args
+        toolExecutionId
+      ) ?? new AbortController();
+      const onExecutionDisconnect = () => cancellationController.abort(
+        new ToolExecutionCancelledError('The original tool request disconnected')
       );
-      const abortSignal = cancellationController?.signal;
-      let abortListener: (() => void) | null = null;
-      const cancellationPromise =
-        abortSignal !== undefined
-          ? new Promise<CallToolResult>((_, reject) => {
-              abortListener = () => {
-                abortSignal.removeEventListener('abort', abortListener!);
-                const abortReason =
-                  abortSignal.reason instanceof Error
-                    ? abortSignal.reason
-                    : new ToolExecutionCancelledError('Tool execution cancelled');
-                reject(abortReason);
-              };
-              abortSignal.addEventListener('abort', abortListener);
-            })
-          : null;
-
-      const executeToolPromise = (async (): Promise<CallToolResult> => {
+      req.once?.('aborted', onExecutionDisconnect);
+      res.once?.('close', onExecutionDisconnect);
+      if (req.aborted || res.destroyed) onExecutionDisconnect();
+      const executeToolPromise = executeToolCall(cancellationController.signal, async abortSignal => {
         if (!isStoppedSessionResumeControl) {
           this.throwIfSessionStopped(
             requestSessionId,
@@ -6337,11 +3917,6 @@ export class AgentManagementService {
           typeof (req as any).remoteUserAccessToken === 'string'
             ? ((req as any).remoteUserAccessToken as string)
             : undefined;
-        const requestScopedModelProxyToken =
-          typeof req.headers['x-aglit-model-proxy-token'] === 'string' &&
-          req.headers['x-aglit-model-proxy-token'].trim().length > 0
-            ? req.headers['x-aglit-model-proxy-token'].trim()
-            : undefined;
         const requestScopedUserToken =
           typeof req.headers['x-aglit-user-token'] === 'string' &&
           req.headers['x-aglit-user-token'].trim().length > 0
@@ -6370,7 +3945,7 @@ export class AgentManagementService {
               ? (req as any).remoteUser.id
               : undefined,
           isRemoteSession: Boolean((req as any).remoteSession),
-          publicApiAccessToken: requestScopedModelProxyToken ?? requestScopedUserToken,
+          publicApiAccessToken: requestScopedUserToken,
           provider: resolvedChatProvider,
           model: resolvedChatModel,
           visionProvider:
@@ -6400,189 +3975,45 @@ export class AgentManagementService {
           },
           source: typeof _meta?.source === 'string' ? _meta.source : undefined,
         };
-        if (resolvedChatProvider === 'aglit' || toolName === 'p1_chat' || toolName === 'p1_task') {
+        if (toolName === 'p1_chat' || toolName === 'p1_task') {
           appendAglitProxyDebugLog('agent_management_execute_tool', {
             toolName,
             agentId,
             requestSessionId,
             resolvedChatProvider,
-            hasModelProxyToken: Boolean(requestScopedModelProxyToken),
             hasUserToken: Boolean(requestScopedUserToken),
             hasPublicApiAccessToken:
               typeof executionContext.publicApiAccessToken === 'string' &&
               executionContext.publicApiAccessToken.length > 0,
           });
         }
-        // console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
-        //   toolName,
-        //   contextAgentId: executionContext.agentId,
-        //   contextSessionId: executionContext.sessionId,
-        // });
         // Strip internal flags from args before passing to the tool
         const cleanedArgs = { ...args };
         delete cleanedArgs.__userInitiated;
         delete cleanedArgs.__customToolInvokeReadOnly;
         delete cleanedArgs.x_aglit_ai_set_chat_title;
         delete cleanedArgs.x_aglit_ai_tool_approval_image;
+        if (abortSignal?.aborted) throw abortSignal.reason ?? new ToolExecutionCancelledError('Tool execution cancelled');
         const executionPromise = toolsProviderService.executeTool(
           toolName, // Use toolName which is the full tool ID
           cleanedArgs,
           executionContext
         );
-        const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
-        if (timeoutPromise) {
-          racePromises.push(timeoutPromise);
-        }
-        if (cancellationPromise) {
-          racePromises.push(cancellationPromise);
-        }
-        const executionResult =
-          racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
+        const executionResult = await executionPromise;
         const execMs = Date.now() - toolStartTimeMs;
         // Log tool execution time to file (async to not block)
         appendToolPerformanceLog(
           `[${new Date().toISOString()}] ${toolName}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
         );
         return executionResult;
-      })().finally(() => {
-        if (timeoutHandle) {
-          clearTimeout(timeoutHandle);
-          timeoutHandle = null;
-        }
-        if (abortListener && abortSignal) {
-          abortSignal.removeEventListener('abort', abortListener);
-        }
+      }, {
+        timeoutMs: toolTimeoutMs,
+        timeoutError: new ToolExecutionCancelledError(`Tool execution timed out after ${timeoutLabel}`),
+      }).finally(() => {
+        req.removeListener?.('aborted', onExecutionDisconnect);
+        res.removeListener?.('close', onExecutionDisconnect);
         this.unregisterActiveToolExecution(requestSessionId, toolExecutionId);
       });
-
-      const responseSoftTimeoutMs = awaitUiReadResult
-        ? null
-        : this.resolveToolResponseSoftTimeoutMillis(toolName, args, {
-            userInitiated,
-            source: typeof _meta?.source === 'string' ? _meta.source : null,
-          });
-      let responseSoftTimeoutHandle: NodeJS.Timeout | null = null;
-      let deferredRecoveryHandle: NodeJS.Timeout | null = null;
-      let deferredRecoverySeconds: number | null = null;
-      if (responseSoftTimeoutMs !== null) {
-        const responseSoftTimeoutPromise = new Promise<'soft_timeout'>(resolve => {
-          responseSoftTimeoutHandle = setTimeout(
-            () => resolve('soft_timeout'),
-            responseSoftTimeoutMs
-          );
-        });
-
-        const softTimeoutOutcome = await Promise.race([
-          executeToolPromise.then(
-            () => 'completed' as const,
-            () => 'completed' as const
-          ),
-          responseSoftTimeoutPromise,
-        ]);
-
-        if (softTimeoutOutcome === 'soft_timeout') {
-          const softTimeoutSeconds = Math.max(1, Math.round(responseSoftTimeoutMs / 1000));
-          const pendingToolUseFilePath = this.toolExecutionFileMap.get(toolExecutionId) ?? null;
-          const pendingSessionAssetPath = this.buildToolUseSessionAssetPath(
-            agentId,
-            requestSessionId,
-            sessionPath,
-            pendingToolUseFilePath
-          );
-
-          console.warn(
-            `⏳ [AgentManagementService] Tool response soft-timeout: ${toolName} (${softTimeoutSeconds}s), execution continues in background`
-          );
-          await stampDeferredToolSoftTimeout({
-            toolUseFilePath: pendingToolUseFilePath,
-            toolExecutionId,
-            timeoutMs: responseSoftTimeoutMs,
-          });
-
-          const deferredRecoveryMs = this.resolveDeferredToolRecoveryTimeoutMillis(
-            toolName,
-            args,
-            toolTimeoutMs,
-            responseSoftTimeoutMs
-          );
-          if (deferredRecoveryMs !== null && cancellationController && requestSessionId) {
-            const recoverySessionId = requestSessionId;
-            deferredRecoverySeconds = Math.max(1, Math.round(deferredRecoveryMs / 1000));
-            deferredRecoveryHandle = setTimeout(() => {
-              if (!this.activeToolExecutions.get(recoverySessionId)?.has(toolExecutionId)) {
-                return;
-              }
-              const reason = `Deferred tool execution exceeded recovery timeout (${deferredRecoverySeconds}s)`;
-              console.warn(
-                `⛑️ [AgentManagementService] Auto-cancelling deferred tool execution: ${toolName} (${toolExecutionId}) after ${deferredRecoverySeconds}s`
-              );
-              try {
-                cancellationController.abort(new ToolExecutionCancelledError(reason));
-              } catch (abortError) {
-                console.warn(
-                  '⚠️ [AgentManagementService] Failed to auto-cancel deferred tool execution:',
-                  abortError
-                );
-              }
-            }, deferredRecoveryMs);
-          }
-
-          const clearDeferredRecoveryHandle = () => {
-            if (deferredRecoveryHandle) {
-              clearTimeout(deferredRecoveryHandle);
-              deferredRecoveryHandle = null;
-            }
-          };
-
-          void executeToolPromise
-            .then(async deferredResult => {
-              await runDeferredSuccessHandling(deferredResult);
-            })
-            .catch(async deferredError => {
-              await runDeferredErrorHandling(deferredError);
-            })
-            .finally(clearDeferredRecoveryHandle);
-
-          const pendingReceipt = buildDeferredPendingReceipt({
-            toolExecutionId,
-            toolName,
-            timeoutMs: responseSoftTimeoutMs,
-            recoveryTimeoutMs:
-              deferredRecoveryHandle && deferredRecoverySeconds !== null
-                ? deferredRecoverySeconds * 1000
-                : null,
-            sessionAssetPath: pendingSessionAssetPath,
-          });
-
-          const timeoutResult: CallToolResult = {
-            content: [{ type: 'text', text: JSON.stringify(pendingReceipt) }],
-            isError: false,
-            _meta: {
-              executionId: toolExecutionId,
-              deferred: true,
-              timedOut: true,
-              timeoutMs: responseSoftTimeoutMs,
-              isExecuting: true,
-              ...(pendingSessionAssetPath
-                ? { toolUseSessionAssetPath: pendingSessionAssetPath }
-                : {}),
-            },
-          };
-
-          const timeoutResponse: JSONRPCResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            result: timeoutResult,
-          };
-          res.status(200).json(timeoutResponse);
-          return;
-        }
-      }
-
-      if (responseSoftTimeoutHandle) {
-        clearTimeout(responseSoftTimeoutHandle);
-        responseSoftTimeoutHandle = null;
-      }
 
       const result = await executeToolPromise;
       verboseLog(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
@@ -6602,7 +4033,7 @@ export class AgentManagementService {
               type: 'session_title_updated',
               title: appliedTitle,
               timestamp: new Date().toISOString(),
-            });
+            }, agentId);
           }
         });
       }
@@ -6655,27 +4086,6 @@ export class AgentManagementService {
       // Result should already be in MCP format
       const mcpResult: CallToolResult = result;
 
-      if (persistToolExecution && mcpResult?.isError && this.agentLearningService) {
-        const errorMessage = (() => {
-          const contentArray = Array.isArray(mcpResult.content) ? mcpResult.content : [];
-          const textBlock = contentArray.find(
-            item => item && typeof item === 'object' && (item as any).type === 'text'
-          ) as { text?: string } | undefined;
-          return textBlock?.text?.trim() || 'Tool execution failed';
-        })();
-        void this.agentLearningService.handleToolFailure({
-          agentId,
-          sessionId: requestSessionId,
-          toolId: tool?.id || toolName,
-          toolName,
-          toolDisplayName: toolDisplayName,
-          toolDescription: tool?.description,
-          toolArgs: args.sensitive_text === true ? sanitizeToolResponseForStorage(args) : args,
-          errorMessage,
-          toolReason: normalizedToolReason,
-        });
-      }
-
       verboseLog(`🔍 [AgentManagementService] Tool execution logging:`, {
         toolName,
         hasMeta: !!_meta,
@@ -6683,7 +4093,6 @@ export class AgentManagementService {
         sessionPath,
         willLog: !!sessionPath && persistToolExecution,
       });
-      let approvalResultPersisted = false;
       if (sessionPath && persistToolExecution) {
         const logStart = Date.now();
         const toolLogPromise = this.logToolExecution(
@@ -6699,7 +4108,6 @@ export class AgentManagementService {
           }
         )
           .then(() => {
-            approvalResultPersisted = true;
             const logMs = Date.now() - logStart;
             if (logMs > 250) {
               console.log(
@@ -6744,25 +4152,6 @@ export class AgentManagementService {
       };
 
       res.json(response);
-      if (
-        pendingToolExecutionIdFromApproval &&
-        approvalResultPersisted &&
-        requestSessionId &&
-        sessionPath &&
-        !this.isSessionProviderActive(requestSessionId)
-      ) {
-        // The MCP waiter can outlive the provider that requested approval. Its response
-        // no longer wakes that provider; recover the original chat through the shared queue.
-        await this.resumeAfterDeferredToolCompletion({
-          agentId,
-          sessionId: requestSessionId,
-          sessionPath,
-          toolName,
-          toolResult: mcpResult,
-        }).catch(error => {
-          console.warn('[AgentManagementService] Failed to recover approved tool owner:', error);
-        });
-      }
     } catch (error: any) {
       console.error('Execute tool error:', error);
 
@@ -6803,20 +4192,6 @@ export class AgentManagementService {
         baseMetadataForNonStreaming && typeof baseMetadataForNonStreaming === 'object'
           ? ({ ...baseMetadataForNonStreaming } as Record<string, unknown>)
           : undefined;
-
-      if (persistToolExecutionForNonStreaming && this.agentLearningService && tool) {
-        void this.agentLearningService.handleToolFailure({
-          agentId,
-          sessionId: requestSessionId,
-          toolId: tool.id || toolName,
-          toolName,
-          toolDisplayName: toolDisplayNameForError,
-          toolDescription: tool.description,
-          toolArgs: args.sensitive_text === true ? sanitizeToolResponseForStorage(args) : args,
-          errorMessage,
-          toolReason: normalizedToolReason,
-        });
-      }
 
       const toolExecutionId = toolExecutionIdForNonStreaming;
       if (
@@ -6864,7 +4239,6 @@ export class AgentManagementService {
         });
       }
 
-      let approvalErrorPersisted = false;
       if (persistToolExecutionForNonStreaming && sessionPath && toolExecutionIdForNonStreaming) {
         const errorResult = {
           isError: true,
@@ -6886,9 +4260,6 @@ export class AgentManagementService {
             ) ?? toolDisplayNameForError,
           ...(toolMetadataForErrorLog ? { metadata: toolMetadataForErrorLog } : {}),
         })
-          .then(() => {
-            approvalErrorPersisted = true;
-          })
           .catch(logError => {
             console.warn(
               '⚠️ [AgentManagementService] Failed to log errored tool execution:',
@@ -6906,26 +4277,6 @@ export class AgentManagementService {
         },
       };
       res.status(500).json(errorResponse);
-      if (
-        pendingToolExecutionIdFromApproval &&
-        approvalErrorPersisted &&
-        requestSessionId &&
-        sessionPath &&
-        !this.isSessionProviderActive(requestSessionId)
-      ) {
-        await this.resumeAfterDeferredToolCompletion({
-          agentId,
-          sessionId: requestSessionId,
-          sessionPath,
-          toolName,
-          toolResult: { isError: true, content: [{ type: 'text', text: errorMessage }] },
-        }).catch(recoveryError => {
-          console.warn(
-            '[AgentManagementService] Failed to recover approved tool owner:',
-            recoveryError
-          );
-        });
-      }
     }
   }
 
@@ -6942,344 +4293,36 @@ export class AgentManagementService {
   }): Promise<void> {
     const executionId = `codex-native-${crypto.createHash('sha256')
       .update(`${params.sessionId}:${params.executionId}`).digest('hex')}`;
+    const presentation = createToolPresentation({
+      toolName: params.toolName,
+      resolvedToolId: params.metadata.resolvedToolId ?? params.toolName,
+      displayName: params.metadata.displayName,
+      actionLabel: params.metadata.actionLabel,
+      appIcon: params.metadata.appIcon,
+      appId: params.metadata.appId,
+      previewKind: params.metadata.previewKind,
+      nativeToolName: params.metadata.nativeToolName,
+    });
+    const metadata = { ...params.metadata, ...presentation, presentation };
     await this.logToolExecution(params.agentId, params.toolName, params.arguments,
       params.result, params.sessionPath, {
         toolExecutionId: executionId,
-        displayName: String(params.metadata.displayName),
-        metadata: params.metadata,
+        displayName: presentation.displayName,
+        metadata,
         throwOnError: true,
       });
     emitEventToSession(params.sessionId, {
       type: 'tool_complete', provider: 'codex', data: {
         id: executionId, toolName: params.toolName,
         arguments: params.arguments, result: params.result,
-        timestamp: new Date().toISOString(), metadata: params.metadata,
+        timestamp: new Date().toISOString(), metadata, presentation,
       },
-    });
-  }
-
-  async recordRemoteMcpToolExecution(params: {
-    agentId: string;
-    sessionId: string;
-    toolName: string;
-    args: Record<string, any>;
-    result: CallToolResult;
-  }): Promise<void> {
-    const { agentId, sessionId, toolName, args, result } = params;
-
-    if (!agentId || !sessionId) {
-      return;
-    }
-
-    try {
-      const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
-
-      if (!sessionPath || !fs.existsSync(sessionPath)) {
-        console.warn(
-          `⚠️ [AgentManagementService] Remote MCP session path missing; skipping log for ${toolName}`
-        );
-        return;
-      }
-
-      // Look up tool for display name
-      const toolsProviderService = this.requireToolsProviderService();
-      const tool = await toolsProviderService.findTool(toolName);
-      let toolDisplayName = normalizeOptionalString(tool?.displayName) ?? toolName;
-      let resolvedToolId = normalizeOptionalString(tool?.id) ?? toolName;
-      let toolAppIcon =
-        normalizeOptionalString(tool?.appIcon) ??
-        resolveWebsiteFaviconUrl(normalizeOptionalString(tool?.website));
-
-      const toolPresentation = await this.applySchemaActionPresentation({
-        toolName,
-        args,
-        displayName: toolDisplayName,
-        resolvedToolId,
-        appIcon: toolAppIcon,
-      });
-      toolDisplayName = toolPresentation.displayName;
-      resolvedToolId = toolPresentation.resolvedToolId;
-      toolAppIcon = toolPresentation.appIcon;
-
-      await this.logToolExecution(agentId, toolName, args, result, sessionPath, {
-        toolExecutionId: `remote-mcp-${crypto.randomUUID()}`,
-        displayName: toolDisplayName,
-        metadata: {
-          resolvedToolId,
-          ...(toolPresentation.actionLabel ? { actionLabel: toolPresentation.actionLabel } : {}),
-          ...(toolPresentation.appId ? { appId: toolPresentation.appId } : {}),
-          ...(toolPresentation.desktopAppleBundleId
-            ? { desktopAppleBundleId: toolPresentation.desktopAppleBundleId }
-            : {}),
-          ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
-        },
-      });
-    } catch (error) {
-      console.warn(
-        `⚠️ [AgentManagementService] Failed to log remote MCP tool execution for ${toolName}:`,
-        error
-      );
-    }
-  }
-
-  private async ensureSessionArtifactsForTool(
-    agentConfig: AgentConfig,
-    agentId: string,
-    sessionId: string,
-    sessionPath: string
-  ): Promise<void> {
-    // Fast path: if we already initialized this session in this process, skip all file I/O
-    const cacheKey = `${agentId}:${sessionId}`;
-    if (this.initializedSessions.has(cacheKey)) {
-      return;
-    }
-
-    try {
-      let ensuredPath = sessionPath;
-      if (!fs.existsSync(sessionPath)) {
-        try {
-          const manager =
-            this.sessionManager ??
-            (container.isRegistered(SessionManager) ? container.resolve(SessionManager) : null);
-          if (manager) {
-            ensuredPath = await manager.initializeSession({
-              agentId,
-              sessionId,
-              agentName: agentConfig.name,
-              agentDescription: agentConfig.description,
-              tools: agentConfig.toolIds ?? [],
-            });
-          } else {
-            await fs.promises.mkdir(sessionPath, { recursive: true });
-          }
-        } catch (error) {
-          console.warn(
-            `⚠️ [AgentManagementService] Failed to initialize session folder for ${sessionId}:`,
-            error
-          );
-          await fs.promises.mkdir(sessionPath, { recursive: true });
-        }
-      }
-
-      await this.writeSessionConfigForToolSession(ensuredPath, agentConfig);
-      await this.ensureSessionTimelinePath(ensuredPath);
-      // Mark as initialized so subsequent tool calls skip all this file I/O
-      this.initializedSessions.add(cacheKey);
-    } catch (error) {
-      console.warn(
-        `⚠️ [AgentManagementService] Failed to ensure session artifacts for ${sessionId}:`,
-        error
-      );
-    }
-  }
-
-  private async writeSessionConfigForToolSession(
-    sessionPath: string,
-    agentConfig: AgentConfig
-  ): Promise<void> {
-    try {
-      let systemChatProvider: string | undefined;
-      let systemChatModel: string | null | undefined;
-      let systemVisionProvider: string | undefined;
-      let systemVisionModel: string | null | undefined;
-      if (this.systemSettingsService) {
-        try {
-          const settings = await this.systemSettingsService.getSettings();
-          systemChatProvider =
-            typeof settings.providerSettings?.chatProvider === 'string'
-              ? settings.providerSettings.chatProvider
-              : undefined;
-          systemChatModel =
-            typeof settings.providerSettings?.chatModel === 'string' ||
-            settings.providerSettings?.chatModel === null
-              ? (settings.providerSettings?.chatModel as string | null | undefined)
-              : undefined;
-          systemVisionProvider =
-            typeof settings.providerSettings?.visionProvider === 'string'
-              ? settings.providerSettings.visionProvider
-              : undefined;
-          systemVisionModel =
-            typeof settings.providerSettings?.visionModel === 'string' ||
-            settings.providerSettings?.visionModel === null
-              ? (settings.providerSettings?.visionModel as string | null | undefined)
-              : undefined;
-        } catch {
-          systemChatProvider = undefined;
-          systemChatModel = undefined;
-          systemVisionProvider = undefined;
-          systemVisionModel = undefined;
-        }
-      }
-
-      const configPath = path.join(sessionPath, 'session-config.json');
-      let existing: Record<string, unknown> | null = null;
-      if (fs.existsSync(configPath)) {
-        try {
-          const raw = await fs.promises.readFile(configPath, 'utf-8');
-          existing = JSON.parse(raw);
-        } catch (error) {
-          console.warn(
-            '⚠️ [AgentManagementService] Failed to parse existing session-config.json:',
-            error
-          );
-        }
-      }
-
-      const timestamp = new Date().toISOString();
-      const existingProviderSettings =
-        existing?.providerSettings && typeof existing.providerSettings === 'object'
-          ? (existing.providerSettings as Record<string, unknown>)
-          : {};
-      const resolvedChatProvider =
-        (existingProviderSettings.chatProvider as string | undefined) ||
-        agentConfig.providerSettings?.chatProvider ||
-        systemChatProvider ||
-        'aglit';
-      const resolvedChatModel =
-        (existingProviderSettings.chatModel as string | undefined) ||
-        agentConfig.providerSettings?.chatModel ||
-        systemChatModel ||
-        null;
-      const resolvedProviderSource =
-        typeof existing?.providerSource === 'string'
-          ? existing.providerSource
-          : agentConfig.providerSettings?.chatProvider
-            ? 'agent'
-            : 'system';
-      const resolvedVisionProviderSource =
-        typeof existing?.visionProviderSource === 'string'
-          ? existing.visionProviderSource
-          : agentConfig.providerSettings?.visionProvider
-            ? 'agent'
-            : 'system';
-      const snapshotToolIds = resolveSessionToolSnapshot(
-        agentConfig,
-        existing ?? {},
-        ALWAYS_ENABLED_TOOL_IDS
-      );
-      const snapshotProfiles =
-        existing?.profiles && typeof existing.profiles === 'object'
-          ? existing.profiles
-          : agentConfig.securityConfig
-            ? {
-                browserProfileId: agentConfig.securityConfig.browserProfileId,
-                desktopAppProfileId: agentConfig.securityConfig.desktopAppProfileId,
-              }
-            : undefined;
-      let securitySnapshot: SessionSecuritySnapshot | undefined;
-      if (existing?.securitySnapshot && typeof existing.securitySnapshot === 'object') {
-        securitySnapshot = existing.securitySnapshot as SessionSecuritySnapshot;
-      } else if (agentConfig.securityConfig) {
-        const browserProfileId = agentConfig.securityConfig.browserProfileId;
-        const desktopAppProfileId = agentConfig.securityConfig.desktopAppProfileId;
-        try {
-          const browserProfileService = container.resolve(BrowserProfileService);
-          const desktopProfileService = container.resolve(DesktopAppProfileService);
-          const [browserProfile, desktopProfile] = await Promise.all([
-            browserProfileId ? browserProfileService.getProfile(browserProfileId) : null,
-            desktopAppProfileId ? desktopProfileService.getProfile(desktopAppProfileId) : null,
-          ]);
-          securitySnapshot = {
-            ...(browserProfile
-              ? {
-                  browserProfile: {
-                    id: browserProfile.id,
-                    name: browserProfile.name,
-                    description: browserProfile.description,
-                    allowedOrigins: browserProfile.settings?.securitySettings?.allowedOrigins,
-                  },
-                }
-              : browserProfileId
-                ? { browserProfile: { id: browserProfileId } }
-                : {}),
-            ...(desktopProfile
-              ? {
-                  desktopAppProfile: {
-                    id: desktopProfile.id,
-                    name: desktopProfile.name,
-                    description: desktopProfile.description,
-                    allowedAppIds: desktopProfile.settings?.securitySettings?.allowedAppIds,
-                  },
-                }
-              : desktopAppProfileId
-                ? { desktopAppProfile: { id: desktopAppProfileId } }
-                : {}),
-          };
-        } catch (error) {
-          securitySnapshot = {
-            ...(browserProfileId ? { browserProfile: { id: browserProfileId } } : {}),
-            ...(desktopAppProfileId ? { desktopAppProfile: { id: desktopAppProfileId } } : {}),
-          };
-        }
-      }
-
-      const nextConfig: Record<string, unknown> = {
-        ...(existing ?? {}),
-        providerSettings: {
-          ...(existingProviderSettings ?? {}),
-          chatProvider: resolvedChatProvider,
-          chatModel: resolvedChatModel,
-          ttsProvider:
-            (existingProviderSettings.ttsProvider as string | undefined) ||
-            agentConfig.providerSettings?.ttsProvider ||
-            DEFAULT_TTS_PROVIDER,
-          ttsModel:
-            (existingProviderSettings.ttsModel as string | undefined) ||
-            agentConfig.providerSettings?.ttsModel ||
-            DEFAULT_TTS_MODEL,
-          ttsVoice:
-            (existingProviderSettings.ttsVoice as string | undefined) ||
-            agentConfig.providerSettings?.ttsVoice ||
-            DEFAULT_TTS_VOICE,
-          visionProvider:
-            (existingProviderSettings.visionProvider as string | undefined) ??
-            agentConfig.providerSettings?.visionProvider ??
-            systemVisionProvider ??
-            null,
-          visionModel:
-            (existingProviderSettings.visionModel as string | undefined) ??
-            agentConfig.providerSettings?.visionModel ??
-            systemVisionModel ??
-            null,
-        },
-        providerSource: resolvedProviderSource,
-        visionProviderSource: resolvedVisionProviderSource,
-        ...(snapshotToolIds.length > 0 ? { toolIds: snapshotToolIds } : {}),
-        ...(snapshotProfiles ? { profiles: snapshotProfiles } : {}),
-        ...(securitySnapshot ? { securitySnapshot } : {}),
-        ...(typeof agentConfig.version === 'number' ? { agentVersion: agentConfig.version } : {}),
-        // Legacy fields are intentionally omitted to avoid flattening
-        createdAt: existing?.createdAt ?? timestamp,
-        updatedAt: timestamp,
-      };
-      nextConfig.agentFilePath = await persistSessionAgentSnapshot(sessionPath, agentConfig);
-
-      await writeSessionConfigFile(configPath, nextConfig);
-    } catch (error) {
-      console.warn(
-        '⚠️ [AgentManagementService] Failed to persist session-config.json for on-demand session:',
-        error
-      );
-    }
-  }
-
-  private async ensureSessionTimelinePath(sessionPath: string): Promise<void> {
-    try {
-      await fs.promises.mkdir(sessionPath, { recursive: true });
-      ensureSessionTimeline(sessionPath);
-    } catch (error) {
-      console.warn(
-        '⚠️ [AgentManagementService] Failed to create session timeline for on-demand session:',
-        error
-      );
-    }
+    }, params.agentId);
   }
 
   private registerActiveToolExecution(
     sessionId: string | undefined,
-    toolExecutionId: string | null,
-    _toolName?: string,
-    _toolArgs?: Record<string, any> | null
+    toolExecutionId: string | null
   ): AbortController | null {
     if (!sessionId || !toolExecutionId) {
       return null;
@@ -7334,21 +4377,10 @@ export class AgentManagementService {
     if (!sessionPath || !toolExecutionId) {
       return false;
     }
-    const toolUseDir = path.join(sessionPath, 'tool-use');
-    try {
-      const fileNames = await fs.promises.readdir(toolUseDir);
-      const suffix = `_${toolExecutionId}.json`;
-      return fileNames.some(fileName => fileName.endsWith(suffix));
-    } catch (error: any) {
-      if (error?.code === 'ENOENT') {
-        return false;
-      }
-      console.warn(
-        '⚠️ [AgentManagementService] Failed to inspect tool-use history for execution id collision:',
-        error
-      );
-      return false;
-    }
+    const matches = await readRecentSessionTimelineEntriesAsync(sessionPath, {
+      limit: 1, roles: ['tool'], predicate: entry => entry.tool_use_id === toolExecutionId,
+    });
+    return matches.length > 0;
   }
 
   private async resolveRequestedToolExecutionId(params: {
@@ -7368,13 +4400,12 @@ export class AgentManagementService {
       return null;
     }
     const inActiveExecutionMap = this.isToolExecutionActive(requestedId);
-    const inActiveStartMap = this.toolExecutionFileMap.has(requestedId);
     const inPendingApprovals = Boolean(this.toolApprovalService.getPendingApproval(requestedId));
     const inSessionHistory = await this.hasToolExecutionIdInSessionHistory(
       params.sessionPath,
       requestedId
     );
-    if (!inActiveExecutionMap && !inActiveStartMap && !inPendingApprovals && !inSessionHistory) {
+    if (!inActiveExecutionMap && !inPendingApprovals && !inSessionHistory) {
       return requestedId;
     }
 
@@ -7395,7 +4426,6 @@ export class AgentManagementService {
       sessionId: params.requestSessionId ?? null,
       reason: {
         inActiveExecutionMap,
-        inActiveStartMap,
         inPendingApprovals,
         inSessionHistory,
       },
@@ -7587,28 +4617,6 @@ export class AgentManagementService {
     };
   }
 
-  private describeCustomToolTarget(customToolName: string): string | null {
-    const normalized = customToolName
-      .trim()
-      .replace(/^custom_web_/i, '')
-      .replace(/^custom_/i, '')
-      .replace(/[_-]+/g, ' ')
-      .trim();
-    if (!normalized) {
-      return null;
-    }
-
-    return normalized
-      .split(/\s+/)
-      .map(token => {
-        if (token.length <= 3) {
-          return token.toUpperCase();
-        }
-        return token.charAt(0).toUpperCase() + token.slice(1);
-      })
-      .join(' ');
-  }
-
   private validateSheetsImageRequestBeforeApproval(
     toolName: string,
     args: Record<string, unknown>
@@ -7640,126 +4648,14 @@ export class AgentManagementService {
   }
 
   private async validateCustomToolInvocationBeforeApproval(
-    args: Record<string, any>,
-    toolsProviderService: ToolsProviderService
+    _args: Record<string, any>,
+    _toolsProviderService: ToolsProviderService
   ): Promise<CallToolResult | null> {
-    const action = typeof args.action === 'string' ? args.action.trim() : '';
-    const providedTopLevelParameters = Object.keys(args);
-
-    if (!action) {
-      return this.buildToolValidationErrorResult({
-        code: 'SCHEMA_VALIDATION_FAILED',
-        error: 'Schema validation failed: missing required parameter(s): action',
-        missingParameters: ['action'],
-        requiredParameters: ['action'],
-        providedParameters: providedTopLevelParameters,
-        toolId: 'p1_custom',
-      });
-    }
-
-    if (action !== 'invoke' && action !== 'get_schema') {
-      return null;
-    }
-
-    const customToolName =
-      typeof args.x_aglit_tool_name === 'string' ? args.x_aglit_tool_name.trim() : '';
-    if (!customToolName) {
-      return this.buildToolValidationErrorResult({
-        code: 'SCHEMA_VALIDATION_FAILED',
-        error: 'Schema validation failed: missing required parameter(s): x_aglit_tool_name',
-        missingParameters: ['x_aglit_tool_name'],
-        requiredParameters: ['x_aglit_tool_name'],
-        providedParameters: providedTopLevelParameters,
-        toolId: 'p1_custom',
-      });
-    }
-
-    const resolvedCustomTool = await toolsProviderService.findTool(customToolName);
-    const resolvedLocalCustomTool =
-      resolvedCustomTool || typeof this.localToolsProviderService?.findCustomTool !== 'function'
-        ? null
-        : await this.localToolsProviderService.findCustomTool(customToolName);
-    const isResolvedCustomTool = Boolean(
-      resolvedCustomTool &&
-      (resolvedCustomTool.providerType === 'local' ||
-        resolvedCustomTool.providerId === 'local' ||
-        resolvedCustomTool.id.startsWith('custom_'))
-    );
-    const hasResolvedLocalCustomTool = Boolean(resolvedLocalCustomTool);
-    if (!isResolvedCustomTool && !hasResolvedLocalCustomTool) {
-      const targetLabel = this.describeCustomToolTarget(customToolName);
-      const nextStepHint = targetLabel
-        ? `Custom tool "${customToolName}" is unavailable. Continue with p1_codex_browser for the same ${targetLabel} flow. Read its native API documentation before acting.`
-        : `Custom tool "${customToolName}" is unavailable. Continue with p1_codex_browser web control for the same task. Read its native API documentation before acting.`;
-      return this.buildToolValidationErrorResult({
-        code: 'INVALID_TOOL_REFERENCE',
-        error: `Invalid custom tool reference: ${customToolName}`,
-        providedParameters: providedTopLevelParameters,
-        toolId: 'p1_custom',
-        invalidParameter: 'x_aglit_tool_name',
-        fallbackToolId: 'p1_codex_browser',
-        fallbackReason: 'custom_tool_unavailable',
-        nextStepHint,
-      });
-    }
-
-    if (action !== 'invoke') {
-      return null;
-    }
-
-    const resolvedCustomToolReference = resolvedCustomTool ?? {
-      id: resolvedLocalCustomTool!.id,
-      inputSchema: resolvedLocalCustomTool!.tool?.inputSchema,
-      isReadOnly: resolvedLocalCustomTool!.tool?.isReadOnly,
-    };
-
-    const payload =
-      args.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
-        ? (args.payload as Record<string, unknown>)
-        : {};
-    const payloadAction =
-      typeof payload.action === 'string' ? payload.action.trim().toLowerCase() : undefined;
-    const sheetsValidationFailure = this.validateSheetsImageRequestBeforeApproval(
-      resolvedCustomToolReference.id,
-      payload
-    );
-    if (sheetsValidationFailure) {
-      return sheetsValidationFailure;
-    }
-    const customInvokeReadOnly = this.resolveAutoExecuteSetting(
-      resolvedCustomToolReference.isReadOnly,
-      payloadAction
-    );
-    const customInvokeApprovalPolicy = this.resolveInputSchemaActionApprovalPolicy(
-      resolvedCustomToolReference.inputSchema,
-      payload
-    );
-    delete args.__customToolInvokeReadOnly;
-    delete args.__customToolApprovalPolicy;
-    this.customInvokeApprovalHints.set(args, {
-      readOnly: customInvokeReadOnly === true,
-      approvalPolicy: customInvokeApprovalPolicy,
-    });
-
-    const requiredFields = getRequiredSchemaFields(resolvedCustomToolReference.inputSchema);
-    if (requiredFields.length === 0) {
-      return null;
-    }
-
-    const missingRequiredFields = requiredFields.filter(field =>
-      isMissingRequiredValue(payload[field])
-    );
-    if (missingRequiredFields.length === 0) {
-      return null;
-    }
-
     return this.buildToolValidationErrorResult({
-      code: 'SCHEMA_VALIDATION_FAILED',
-      error: `Schema validation failed: missing required parameter(s): ${missingRequiredFields.join(', ')}`,
-      missingParameters: missingRequiredFields,
-      requiredParameters: requiredFields,
-      providedParameters: Object.keys(payload),
-      toolId: resolvedCustomToolReference.id,
+      code: 'INVALID_TOOL_REFERENCE',
+      error: 'Custom tools have been retired. Use the harness or built-in tools.',
+      providedParameters: [],
+      toolId: 'p1_custom',
     });
   }
 
@@ -7863,26 +4759,6 @@ export class AgentManagementService {
     applyContext(defaultOverride);
     applyContext(override);
     return merged;
-  }
-
-  private resolveAllowedActionsForTool(
-    agentConfig: AgentConfig,
-    tool: ProviderTool,
-    requestedToolName: string
-  ): string[] | null {
-    const { override, defaultOverride } = this.resolveToolContextOverrides(
-      agentConfig,
-      tool,
-      requestedToolName
-    );
-    const allowedActions = resolveAllowedActionsFromToolContexts(
-      override as Partial<AgentToolContext> | undefined,
-      defaultOverride as Partial<AgentToolContext> | undefined
-    );
-    const normalizedToolId = normalizeToolIdentifier(
-      requestedToolName || tool.id || tool.name || ''
-    );
-    return applyAlwaysAllowedActionsForTool(normalizedToolId, allowedActions);
   }
 
   private resolveAutoExecuteSetting(setting: unknown, operation?: string): boolean | undefined {
@@ -8962,35 +5838,6 @@ export class AgentManagementService {
     return false;
   }
 
-  public async executeToolsChildAllowedActions(params: {
-    agentId: string;
-    toolName: string;
-  }): Promise<string[] | null> {
-    const agentConfig = await this.getAgent(params.agentId);
-    if (!agentConfig) {
-      return null;
-    }
-
-    let tool: ProviderTool | null = null;
-    try {
-      const toolsProvider = this.requireToolsProviderService();
-      tool = (await toolsProvider.findTool(params.toolName)) ?? null;
-    } catch {
-      tool = null;
-    }
-
-    if (!tool) {
-      const schemaReadOnly = this.resolveSchemaReadOnlyActions(params.toolName);
-      tool = {
-        id: params.toolName,
-        name: params.toolName,
-        ...(schemaReadOnly !== undefined ? { isReadOnly: schemaReadOnly } : {}),
-      } as ProviderTool;
-    }
-
-    return this.resolveAllowedActionsForTool(agentConfig, tool, params.toolName);
-  }
-
   public async executeToolsChildRequiresApproval(params: {
     agentId: string;
     sessionId?: string;
@@ -9442,448 +6289,59 @@ export class AgentManagementService {
   }
 
   private async logToolExecutionStart(
-    agentId: string,
-    toolName: string,
-    args: any,
-    sessionPath: string,
-    options: {
-      toolExecutionId: string;
-      timestamp: string;
-      displayName?: string;
-      metadata?: Record<string, unknown>;
-    }
+    agentId: string, toolName: string, args: any, sessionPath: string,
+    options: { toolExecutionId: string; timestamp: string; displayName?: string; metadata?: Record<string, unknown> }
   ): Promise<void> {
-    try {
-      if (!sessionPath) {
-        return;
-      }
-
-      // Skip tool-use logging for hidden sessions to save disk space
-      if (sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) {
-        return;
-      }
-
-      const toolUseDir = path.join(sessionPath, 'tool-use');
-      // Use async mkdir - creates if needed, no-op if exists
-      await fs.promises.mkdir(toolUseDir, { recursive: true });
-
-      const timestampForFile = options.timestamp.replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
-      // Approval already created the original execution receipt. Keep its path
-      // and decision metadata when transitioning to execution; a second file
-      // makes exact-ID result readers ambiguous and can strand the waiting agent.
-      const mappedPath = this.toolExecutionFileMap.get(options.toolExecutionId);
-      const originalPath = (mappedPath && path.dirname(mappedPath) === toolUseDir ? mappedPath : null) ??
-        await this.findExistingToolExecutionFilePath(sessionPath, options.toolExecutionId);
-      const originalRecord = originalPath
-        ? JSON.parse(await fs.promises.readFile(originalPath, 'utf8'))
-        : null;
-      if (originalRecord && originalRecord.request?.toolName !== toolName) {
-        throw new Error('Original execution receipt belongs to a different tool.');
-      }
-      const toolFilePath = originalPath ?? path.join(toolUseDir, `${timestampForFile}_${options.toolExecutionId}.json`);
-      const toolFileName = path.basename(toolFilePath);
-
-      const metadata = {
-        ...originalRecord?.metadata,
-        provider: 'mcp',
-        agentId: agentId,
-        mode: 'one-shot',
-        isExecuting: true,
-        ...(options.metadata ?? {}),
-        ...(options.displayName
-          ? {
-              displayName: options.displayName,
-            }
-          : {}),
-        toolUseFileName: toolFileName,
-        toolUseFilePath: toolFilePath,
-      };
-
-      const sanitizedArgs = sanitizeToolResponseForStorage(args);
-      const toolFileData = {
-        ...originalRecord,
-        request: {
-          toolName: toolName,
-          arguments: sanitizedArgs,
-        },
-        response: null, // Will be filled in when execution completes
-        isError: false,
-        timestamp: options.timestamp,
-        metadata,
-      };
-
-      await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
-      this.toolExecutionFileMap.set(options.toolExecutionId, toolFilePath);
-      verboseLog(`📝 [AgentManagementService] Logged tool start to tool-use: ${toolFileName}`);
-
-      const toolLogEntry = {
-        role: 'tool',
-        tool_name: toolName,
-        tool_use_id: options.toolExecutionId,
-        content: 'PENDING_EXECUTION',
-        arguments: sanitizedArgs,
-        is_error: false,
-        timestamp: options.timestamp,
-        metadata: {
-          ...metadata,
-          },
-      };
-      appendSessionTimelineEntry(sessionPath, toolLogEntry);
-    } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to log tool start:', error);
-    }
+    if (!sessionPath || sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) return;
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'tool', tool_name: toolName, tool_use_id: options.toolExecutionId,
+      content: 'PENDING_EXECUTION', arguments: sanitizeToolResponseForStorage(args),
+      is_error: false, timestamp: options.timestamp,
+      metadata: { provider: 'mcp', agentId, ...options.metadata,
+        displayName: options.displayName, isExecuting: true },
+    });
   }
 
   private async logToolExecution(
-    agentId: string,
-    toolName: string,
-    args: any,
-    result: any,
-    sessionPath: string,
-    options?: {
-      toolExecutionId?: string;
-      approvalStatus?: 'approved' | 'rejected';
-      message?: string;
-      displayName?: string;
-      metadata?: Record<string, unknown>;
-      throwOnError?: boolean;
-    }
+    agentId: string, toolName: string, args: any, result: any, sessionPath: string,
+    options?: { toolExecutionId?: string; approvalStatus?: 'approved' | 'rejected'; message?: string;
+      displayName?: string; metadata?: Record<string, unknown>; throwOnError?: boolean }
   ): Promise<void> {
     try {
-      // Session path is required for logging
-      if (!sessionPath) {
-        console.warn('⚠️ [AgentManagementService] Cannot log tool execution: no session path');
-        return;
-      }
-
-      // Extract result content
-      const resultForStorage = sanitizeToolResponseForStorage(result ?? null);
-      const argsForStorage = sanitizeToolResponseForStorage(args);
-      let resultContent = '';
-      if (resultForStorage?.structuredContent) {
-        // MCP content can be only a summary; preserve the canonical business output
-        // so ordinary chat history reads do not require the full tool-use artifact.
-        resultContent = JSON.stringify(resultForStorage.structuredContent);
-      } else if (Array.isArray(resultForStorage?.content)) {
-        resultContent = resultForStorage.content
-          .map((item: any) => item?.text || item?.url || JSON.stringify(item))
-          .join('\n');
-      } else if (Array.isArray(resultForStorage)) {
-        resultContent = resultForStorage
-          .map((item: any) => item?.text || item?.url || JSON.stringify(item))
-          .join('\n');
-      } else if (typeof resultForStorage === 'string') {
-        resultContent = resultForStorage;
-      } else if (
-        resultForStorage &&
-        typeof resultForStorage === 'object' &&
-        typeof resultForStorage.content === 'string'
-      ) {
-        resultContent = resultForStorage.content;
-      } else {
-        resultContent = JSON.stringify(resultForStorage, null, 2);
-      }
-
-      // Create a timeline entry matching the historical chat log shape.
-      const toolUseId =
-        options?.toolExecutionId ||
-        `mcp-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
-      const timestampIso = new Date().toISOString();
-
-      // Skip tool-use file logging for hidden sessions to save disk space
-      const isHiddenSession = sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/');
-      if (isHiddenSession) {
-        return;
-      }
-
-      const toolUseDir = path.join(sessionPath, 'tool-use');
-      // Use async mkdir - creates if needed, no-op if exists
-      await fs.promises.mkdir(toolUseDir, { recursive: true });
-
-      let toolFilePath = '';
-      let toolFileName = '';
-      let existingStartData: any | null = null;
-
-      if (options?.toolExecutionId) {
-        const existingPath = this.toolExecutionFileMap.get(options.toolExecutionId);
-        if (existingPath && path.dirname(existingPath) === toolUseDir) {
-          try {
-            // Check if file exists and read it in one async call
-            const existingRaw = await fs.promises.readFile(existingPath, 'utf-8');
-            toolFilePath = existingPath;
-            toolFileName = path.basename(existingPath);
-            existingStartData = JSON.parse(existingRaw);
-          } catch (readError: any) {
-            if (readError?.code !== 'ENOENT') {
-              console.warn(
-                '⚠️ [AgentManagementService] Failed to read existing tool start record:',
-                readError
-              );
-            }
-            existingStartData = null;
-          }
-          this.toolExecutionFileMap.delete(options.toolExecutionId);
-        }
-
-        if (!toolFilePath) {
-          const recoveredPath = await this.findExistingToolExecutionFilePath(
-            sessionPath,
-            options.toolExecutionId
-          );
-          if (recoveredPath) {
-            try {
-              const existingRaw = await fs.promises.readFile(recoveredPath, 'utf-8');
-              toolFilePath = recoveredPath;
-              toolFileName = path.basename(recoveredPath);
-              existingStartData = JSON.parse(existingRaw);
-            } catch (readError: any) {
-              if (readError?.code !== 'ENOENT') {
-                console.warn(
-                  '⚠️ [AgentManagementService] Failed to recover existing tool start record:',
-                  readError
-                );
-              }
-              existingStartData = null;
-            }
-          }
-        }
-      }
-
-      if (!toolFilePath) {
-        const timestampForFile = timestampIso.replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
-        toolFileName = `${timestampForFile}_${toolUseId}.json`;
-        toolFilePath = path.join(toolUseDir, toolFileName);
-      }
-
-      const resultAudioPath =
-        typeof resultForStorage?._meta?.result?.audioPath === 'string'
-          ? resultForStorage._meta.result.audioPath
-          : typeof resultForStorage?.audioPath === 'string'
-            ? resultForStorage.audioPath
-            : null;
-      const toolResponseMeta =
-        resultForStorage &&
-        typeof resultForStorage === 'object' &&
-        resultForStorage._meta &&
-        typeof resultForStorage._meta === 'object'
-          ? (resultForStorage._meta as Record<string, unknown>)
-          : null;
-      const parentSessionId = path.basename(sessionPath);
-      const childSessionId =
-        toolName === 'p1_chat' &&
-        args?.action === 'send_message' &&
-        typeof toolResponseMeta?.sessionId === 'string' &&
-        toolResponseMeta.sessionId.trim().length > 0
-          ? toolResponseMeta.sessionId.trim()
-          : null;
-      const childAgentId =
-        childSessionId &&
-        typeof toolResponseMeta?.agentId === 'string' &&
-        toolResponseMeta.agentId.trim().length > 0
-          ? toolResponseMeta.agentId.trim()
-          : null;
-      const subsessionMetadata =
-        childSessionId && childAgentId && childSessionId !== parentSessionId
-          ? {
-              childSessionId,
-              childAgentId,
-              parentSessionId,
-              parentAgentId: agentId,
-              parentToolExecutionId: toolUseId,
-              spawnedSubsession: {
-                parentSessionId,
-                parentAgentId: agentId,
-                parentToolExecutionId: toolUseId,
-                childSessionId,
-                childAgentId,
-              },
-            }
-          : {};
-      // Keep full response metadata in the audit artifact. The text-only timeline
-      // retains only the bounded assignment presentation needed without full-tool reads.
-      const metadata = {
-        provider: 'mcp',
-        agentId: agentId,
-        mode: 'one-shot',
-        isExecuting: false,
-        ...(options?.metadata ?? {}),
-        ...projectTaskAssignmentPresentation(toolResponseMeta),
-        ...(toolResponseMeta?.waitingForUserResolved === true
-          ? { waitingForUserResolved: true }
-          : {}),
-        ...subsessionMetadata,
-        ...(resultAudioPath ? { audioPath: resultAudioPath } : {}),
-        ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
-        ...(options?.message ? { message: options.message } : {}),
-        ...(options?.displayName
-          ? {
-              displayName: options.displayName,
-            }
-          : {}),
-        toolUseFileName: toolFileName,
-        toolUseFilePath: toolFilePath,
-      };
-
-      const toolLogEntry = {
-        role: 'tool',
-        tool_name: toolName,
-        tool_use_id: toolUseId,
-        content: resultContent,
-        arguments: argsForStorage,
-        is_error: resultForStorage?.isError || false,
-        timestamp: timestampIso,
-        metadata,
-      };
-
-      appendSessionTimelineEntry(sessionPath, toolLogEntry);
-      verboseLog(`📝 [AgentManagementService] Logged MCP tool to session timeline: ${toolName}`);
-
-      const mergedMetadata = {
-        ...(existingStartData?.metadata ?? {}),
-        ...toolLogEntry.metadata,
-        isExecuting: false,
-        completedAt: timestampIso,
-      };
-      delete (mergedMetadata as Record<string, unknown>).pendingApproval;
-      delete (mergedMetadata as Record<string, unknown>).isPendingApproval;
-      (mergedMetadata as Record<string, unknown>).status = resultForStorage?.isError
-        ? 'error'
-        : 'completed';
-
-      // Delivering a clarification completes this tool call, not the user's
-      // pending interaction. Keep its original decision record resolvable.
+      if (!sessionPath || sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) return;
+      const toolUseId = options?.toolExecutionId ?? crypto.randomUUID();
+      const response = sanitizeToolResponseForStorage(result ?? null);
+      const responseMeta = response?._meta;
       const pendingInteraction = this.toolApprovalService.getPendingApproval(toolUseId);
-      const retainsPendingInteraction = pendingInteraction?.status === 'pending' &&
-        pendingInteraction.agentId === agentId && pendingInteraction.sessionId === parentSessionId &&
-        pendingInteraction.toolName === toolName;
-      if (retainsPendingInteraction) {
-        Object.assign(mergedMetadata, pendingInteraction, { isExecuting: false });
-        delete (mergedMetadata as Record<string, unknown>).completedAt;
-      }
-
-      const toolFileData = {
-        request: sanitizeToolResponseForStorage(
-          existingStartData?.request ?? {
-            toolName: toolName,
-            arguments: argsForStorage,
-          }
-        ),
-        response: retainsPendingInteraction
-          ? { ...resultForStorage, status: 'pending_approval', approvalRequired: true }
-          : resultForStorage,
-        isError: resultForStorage?.isError || false,
-        timestamp: timestampIso,
-        metadata: mergedMetadata,
-      };
-
-      await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
-      const responseRecord =
-        resultForStorage && typeof resultForStorage === 'object'
-          ? (resultForStorage as Record<string, unknown>)
-          : null;
-      const responseMeta =
-        responseRecord?._meta && typeof responseRecord._meta === 'object'
-          ? (responseRecord._meta as Record<string, unknown>)
-          : null;
-      const responseMetaResult =
-        responseMeta?.result && typeof responseMeta.result === 'object'
-          ? (responseMeta.result as Record<string, unknown>)
-          : null;
-      const persistedResponse =
-        toolFileData.response && typeof toolFileData.response === 'object'
-          ? (toolFileData.response as Record<string, unknown>)
-          : null;
-      const pendingApprovalPersisted =
-        persistedResponse?.status === 'pending_approval' ||
-        responseMetaResult?.status === 'pending_approval' ||
-        responseMeta?.approvalStatus === 'pending';
-      if (pendingApprovalPersisted && !(retainsPendingInteraction && pendingInteraction.pausedType === 'manual')) {
-        const metadataRecord = mergedMetadata as Record<string, unknown>;
-        const presentationRecord =
-          metadataRecord.presentation && typeof metadataRecord.presentation === 'object'
-            ? (metadataRecord.presentation as Record<string, unknown>)
-            : metadataRecord;
-        const pendingEntry: PendingApprovalEntry = {
-          id:
-            typeof metadataRecord.id === 'string' && metadataRecord.id.trim().length > 0
-              ? metadataRecord.id.trim()
-              : toolUseId,
-          agentId:
-            typeof metadataRecord.agentId === 'string' && metadataRecord.agentId.trim().length > 0
-              ? metadataRecord.agentId.trim()
-              : agentId,
-          toolName,
-          presentation: createToolPresentation({
-            toolName,
-            resolvedToolId:
-              typeof presentationRecord.resolvedToolId === 'string'
-                ? presentationRecord.resolvedToolId
-                : toolName,
-            displayName:
-              typeof presentationRecord.displayName === 'string'
-                ? presentationRecord.displayName
-                : toolName,
-            actionLabel:
-              typeof presentationRecord.actionLabel === 'string'
-                ? presentationRecord.actionLabel
-                : null,
-            appIcon:
-              typeof presentationRecord.appIcon === 'string' ? presentationRecord.appIcon : null,
-            appId: typeof presentationRecord.appId === 'string' ? presentationRecord.appId : null,
-          }),
-          arguments: argsForStorage && typeof argsForStorage === 'object' ? argsForStorage : {},
-          sessionId:
-            typeof metadataRecord.sessionId === 'string' &&
-            metadataRecord.sessionId.trim().length > 0
-              ? metadataRecord.sessionId.trim()
-              : path.basename(sessionPath),
-          sessionPath,
-          requestedAt:
-            typeof metadataRecord.requestedAt === 'string' &&
-            metadataRecord.requestedAt.trim().length > 0
-              ? metadataRecord.requestedAt
-              : timestampIso,
-          status: 'pending',
-          ...(typeof metadataRecord.message === 'string'
-            ? { message: metadataRecord.message }
-            : {}),
-          ...(typeof metadataRecord.approvalRequest === 'string'
-            ? { approvalRequest: metadataRecord.approvalRequest }
-            : {}),
-          ...(typeof metadataRecord.riskScore === 'number'
-            ? { riskScore: metadataRecord.riskScore }
-            : {}),
-          ...(metadataRecord.previewPayload && typeof metadataRecord.previewPayload === 'object'
-            ? { previewPayload: metadataRecord.previewPayload as Record<string, unknown> }
-            : {}),
-          ...(metadataRecord.isRemoteSession === true ? { isRemoteSession: true } : {}),
-        };
-        void this.notifyEmailRelayPendingApproval(pendingEntry);
-      }
-      verboseLog(`📝 [AgentManagementService] Logged MCP tool to tool-use: ${toolFileName}`);
+      const pending = pendingInteraction?.status === 'pending' && pendingInteraction.agentId === agentId &&
+        pendingInteraction.sessionId === path.basename(sessionPath);
+      const parentSessionId = path.basename(sessionPath);
+      const childSessionId = toolName === 'p1_chat' && args?.action === 'send_message' &&
+        typeof responseMeta?.sessionId === 'string' ? responseMeta.sessionId : null;
+      const childAgentId = typeof responseMeta?.agentId === 'string' ? responseMeta.agentId : null;
+      const childChat = childSessionId && childAgentId && childSessionId !== parentSessionId
+        ? { childSessionId, childAgentId, parentSessionId, parentAgentId: agentId, parentToolExecutionId: toolUseId } : null;
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'tool', tool_name: toolName, tool_use_id: toolUseId,
+        content: response, arguments: sanitizeToolResponseForStorage(args),
+        is_error: response?.isError === true, timestamp: new Date().toISOString(),
+        metadata: { provider: 'mcp', agentId, ...options?.metadata,
+          toolUseFilePath: null, toolUseFileName: null,
+          ...(childChat ? { ...childChat, spawnedSubsession: childChat } : {}),
+          ...projectTaskAssignmentPresentation(responseMeta),
+          ...(responseMeta?.waitingForUserResolved === true ? { waitingForUserResolved: true } : {}),
+          ...(responseMeta?.result?.audioPath || response?.audioPath
+            ? { audioPath: responseMeta?.result?.audioPath || response.audioPath } : {}),
+          ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
+          ...(options?.message ? { message: options.message } : {}),
+          ...(options?.displayName ? { displayName: options.displayName } : {}),
+          ...(pending ? { approvalStatus: 'pending', requiresApproval: true } : {}),
+          isExecuting: false,
+        },
+      });
     } catch (error) {
-      // Don't throw - logging failures shouldn't break tool execution
-      console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
+      console.warn('[AgentManagementService] Failed to project tool result:', error);
       if (options?.throwOnError) throw error;
-    }
-  }
-
-  private async findExistingToolExecutionFilePath(
-    sessionPath: string,
-    toolExecutionId: string
-  ): Promise<string | null> {
-    try {
-      const toolUseDir = path.join(sessionPath, 'tool-use');
-      const entries = await fs.promises.readdir(toolUseDir);
-      const matches = entries
-        .filter(fileName => fileName.endsWith(`_${toolExecutionId}.json`))
-        .sort();
-      if (matches.length === 0) {
-        return null;
-      }
-      return path.join(toolUseDir, matches[matches.length - 1]!);
-    } catch {
-      return null;
     }
   }
 
@@ -9904,40 +6362,6 @@ export class AgentManagementService {
     }
 
     const resolvedAt = new Date().toISOString();
-    try {
-      const existingPath =
-        this.toolExecutionFileMap.get(entry.id) ??
-        (await this.findExistingToolExecutionFilePath(sessionPath, entry.id));
-      if (existingPath) {
-        const existingRaw = await fs.promises.readFile(existingPath, 'utf8');
-        const existing = JSON.parse(existingRaw) as Record<string, any>;
-        existing.response = {
-          status: 'pending_execution',
-          approvalRequired: true,
-          approvalStatus: 'approved',
-        };
-        existing.isError = false;
-        existing.approvalRequired = true;
-        existing.metadata = {
-          ...(isRecord(existing.metadata) ? existing.metadata : {}),
-          status: 'approved',
-          approvalStatus: 'approved',
-          isExecuting: true,
-          resolvedAt,
-        };
-        await writeSessionConfigFile(existingPath, existing);
-        this.toolExecutionFileMap.set(entry.id, existingPath);
-      }
-    } catch (error) {
-      // The timeline transition below is an independent durable resolution signal. Keep writing
-      // it even when an old/corrupt tool-use snapshot cannot be updated, otherwise a refresh can
-      // reconstruct the stale PENDING_APPROVAL record after the in-memory entry was consumed.
-      console.warn(
-        '⚠️ [AgentManagementService] Failed to update approved tool-use snapshot:',
-        error
-      );
-    }
-
     try {
       const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
       appendSessionTimelineEntry(sessionPath, {
@@ -10043,9 +6467,7 @@ export class AgentManagementService {
         metadata: pendingEntry,
       };
 
-      // Must be sync since toolExecutionFileMap.set needs the file to exist
       await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
-      this.toolExecutionFileMap.set(pendingEntry.id, toolFilePath);
       await this.notifyEmailRelayPendingApproval(pendingEntry);
       verboseLog(
         `📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`
@@ -10133,9 +6555,8 @@ export class AgentManagementService {
    * @param agentId - Agent identifier
    * @param agentName - Agent display name
    * @param sessionId - Session identifier
-   * @param finalMessage - The final message from respond_to_user tool (notification body)
+   * @param finalMessage - The canonical native final message (notification body)
    * @param initialUserMessage - The first user message in the session (for notification title)
-   * @param followUpSuggestions - Optional array of follow-up suggestions from finalize
    * @param imageUrl - Optional URL to an image to display in the notification (visual proof)
    */
   public async sendSessionCompletedPushNotification(
@@ -10144,7 +6565,6 @@ export class AgentManagementService {
     sessionId: string,
     finalMessage: string,
     initialUserMessage: string,
-    followUpSuggestions?: string[],
     imageUrl?: string,
     attentionKind: 'reply' | 'speak' = 'reply'
   ): Promise<void> {
@@ -10204,12 +6624,9 @@ export class AgentManagementService {
         notificationAgentId,
         sessionId,
         {
-          agentName: await this.resolveNotificationAgentName(notificationAgentId, agentName, {
-            sessionId,
-          }),
+          agentName: await this.resolveNotificationAgentName(notificationAgentId),
           finalMessage,
           imageUrl,
-          followUpSuggestions,
           attentionKind,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           taskName: taskContext.taskName,
@@ -10253,7 +6670,6 @@ export class AgentManagementService {
     const accessToken = await this.getCurrentUserAccessToken();
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
-      const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
       // The request_clarification caller passes the executing provider's agent identity.
       // Persisted session/task metadata may still describe the parent that launched it, so
       // it is fallback presentation context only and must never override the live agent.
@@ -10262,17 +6678,7 @@ export class AgentManagementService {
         notificationAgentId,
         sessionId
       );
-      const fallbackNotificationAgentName =
-        agentName ||
-        (sessionOwner.agentId === notificationAgentId ? sessionOwner.agentName : undefined) ||
-        notificationAgentId;
-      const notificationAgentName = await this.resolveNotificationAgentName(
-        notificationAgentId,
-        fallbackNotificationAgentName,
-        {
-          sessionId,
-        }
-      );
+      const notificationAgentName = await this.resolveNotificationAgentName(notificationAgentId);
       await this.pushNotificationService.sendTaskClarificationRequiredNotification(
         accessToken,
         notificationAgentId,
@@ -10320,7 +6726,6 @@ export class AgentManagementService {
 
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
-      const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
       // The executing agent owns the todo evidence. Delegated tasks can retain
       // their manager's assignment; that must not change the proof's asset scope.
       const notificationAgentId = agentId;
@@ -10331,22 +6736,7 @@ export class AgentManagementService {
         notificationAgentId,
         sessionId
       );
-      const notificationAgent =
-        notificationAgentId === agentId
-          ? null
-          : await this.getAgent(notificationAgentId).catch(() => null);
-      const mayUseSessionOwnerName =
-        !taskContext.assignedAgentId && sessionOwner.agentId === notificationAgentId;
-      const fallbackNotificationAgentName =
-        (notificationAgentId === agentId ? agentName : undefined) ||
-        notificationAgent?.name ||
-        (mayUseSessionOwnerName ? sessionOwner.agentName : undefined) ||
-        notificationAgentId;
-      const notificationAgentName = await this.resolveNotificationAgentName(
-        notificationAgentId,
-        fallbackNotificationAgentName,
-        { sessionId }
-      );
+      const notificationAgentName = await this.resolveNotificationAgentName(notificationAgentId);
       const notificationScope = this.resolveNotificationSessionScope(
         notificationAgentId,
         sessionId
@@ -10405,9 +6795,7 @@ export class AgentManagementService {
         {
           senderName,
           recipientName:
-            (await this.resolveNotificationAgentName(agentId, recipientName, {
-              sessionId,
-            })) || recipientName,
+            (await this.resolveNotificationAgentName(agentId)),
           message,
           ticketId: task?.taskTicketId,
           deviceId: scope.deviceId,
@@ -10458,9 +6846,7 @@ export class AgentManagementService {
       const sessionScope = options?.sessionId
         ? this.resolveNotificationSessionScope(agentId, options.sessionId)
         : {};
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
-        sessionId: options?.sessionId,
-      });
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId);
       const results = await this.pushNotificationService.sendTaskCreatedNotification(
         accessToken,
         agentId,
@@ -10533,9 +6919,7 @@ export class AgentManagementService {
       const sessionScope = options?.sessionId
         ? this.resolveNotificationSessionScope(agentId, options.sessionId)
         : {};
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
-        sessionId: options?.sessionId,
-      });
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId);
       const results = await this.pushNotificationService.sendTaskUpdatedNotification(
         accessToken,
         agentId,
@@ -10598,7 +6982,7 @@ export class AgentManagementService {
         agentId,
         sessionId,
         {
-          agentName: await this.resolveNotificationAgentName(agentId, agentName, { sessionId }),
+          agentName: await this.resolveNotificationAgentName(agentId),
           todoId,
           todoContent,
           cancelledReason,
@@ -10647,9 +7031,7 @@ export class AgentManagementService {
     try {
       // Relay credentials are optional for publishing authorized in-app attention.
       const accessToken = await this.getCurrentUserAccessToken();
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
-        sessionId,
-      });
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId);
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const isStillPending = () => {
         const entry = this.toolApprovalService.getPendingApproval(toolExecutionId);
@@ -10764,633 +7146,41 @@ export class AgentManagementService {
   async approvePendingTool(
     agentId: string,
     toolExecutionId: string,
-    fallbackToolInfo?: {
-      toolName: string;
-      arguments: Record<string, any>;
-      sessionId: string;
-    },
     manualActionId?: string,
     decisionOptions?: {
-      decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
-      validate: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
+      decisionActor?: import('../../runtime/desktop-approvals').ApprovalDecisionActor;
+      validate: (entry: import('../../runtime/desktop-approvals').PendingApprovalEntry) => void;
       beforeDecision: (
-        entry: import('./paused-tool-service').PendingApprovalEntry
+        entry: import('../../runtime/desktop-approvals').PendingApprovalEntry
       ) => Promise<void>;
     },
-    decisionGuard?: () => Promise<void>
+    decisionGuard?: () => Promise<void>,
+    userInputAnswers?: import('@aglit-ai/types').NativeUserInputAnswers
   ): Promise<CallToolResult> {
-    const toolApprovalService = this.getToolApprovalService();
-    if (!toolApprovalService) {
-      throw new Error('Tool approval service is unavailable');
-    }
-    await toolApprovalService.ensureStorageLoaded();
-
+    const approvals = this.getToolApprovalService();
+    if (!approvals) throw new Error('Tool approval service is unavailable');
+    await approvals.ensureStorageLoaded();
     if (decisionGuard) await decisionGuard();
-    const pendingApproval = toolApprovalService.getPendingApproval(toolExecutionId);
+    const pending = approvals.getPendingApproval(toolExecutionId);
+    if (!pending || pending.agentId !== agentId) throw new Error('Original pending approval is unavailable');
     if (decisionOptions) {
-      if (!pendingApproval) throw new Error('The exact pending approval is unavailable.');
-      await decisionOptions.beforeDecision(pendingApproval);
-      const current = toolApprovalService.getPendingApproval(toolExecutionId);
-      if (!current) throw new Error('The exact pending approval was already resolved.');
-      decisionOptions.validate(current);
+      await decisionOptions.beforeDecision(pending);
+      if (approvals.getPendingApproval(toolExecutionId) !== pending) throw new Error('Approval changed');
+      decisionOptions.validate(pending);
     }
-    // Approval state is authoritative. Validate it before consuming so a stale or misrouted
-    // request can neither execute caller-supplied fallback data nor remove another agent's entry.
-    if (!pendingApproval || pendingApproval.agentId !== agentId) {
-      const failureReason = pendingApproval ? 'agent mismatch' : 'entry not found';
-      console.warn('⛔ [AgentManagementService] Refusing approval without authoritative state:', {
-        toolExecutionId,
-        requestedAgentId: agentId,
-        pendingAgentId: pendingApproval?.agentId ?? null,
-        failureReason,
-        hasFallbackToolInfo: Boolean(fallbackToolInfo),
-      });
-      throw new Error(`Pending approval ${failureReason} for toolExecutionId ${toolExecutionId}`);
+    if (pending.userInputRequest && manualActionId) throw new Error('Answer the original native questions');
+    if (pending.pausedType !== 'manual' && !approvals.hasExecutionOwner(toolExecutionId)) {
+      throw new Error('The original tool call is no longer waiting; start a new request.');
     }
-    const isManualPendingAction =
-      pendingApproval?.pausedType === 'manual' ||
-      (pendingApproval?.toolName === 'p1_system' &&
-        pendingApproval.arguments?.action === 'request_clarification');
-
-    // Check if this tool execution is already in progress (prevents double execution from rapid clicks)
-    // Manual input tools are expected to remain active while awaiting the user's choice. They
-    // still need their pending approval consumed so the waiting resolver can continue.
-    if (this.isToolExecutionActive(toolExecutionId) && !isManualPendingAction) {
-      if (decisionOptions)
-        throw new Error('Pending execution is already running; inspect its current state.');
-      verboseLog(
-        '⏭️ [AgentManagementService] Tool execution already in progress, skipping duplicate:',
-        { toolExecutionId, agentId }
-      );
-      return {
-        content: [{ type: 'text', text: 'Tool execution already in progress' }],
-        isError: false,
-      };
-    }
-
-    // IMPORTANT: Check for an execution-owner poller BEFORE consuming the approval to avoid race.
-    // When consumePendingApproval is called, it notifies the resolver in waitForApprovalResolution.
-    // The poller then starts unwinding and unregisters itself in its finally block.
-    // If we check after consuming, the poller may have already unregistered,
-    // causing us to execute the tool here even though executeAgentTool will also execute it.
-    const hasExecutionOwnerPollerBeforeConsume =
-      toolApprovalService.hasExecutionOwnerPoller(toolExecutionId);
-    // Another runtime generation can own the original waiter. Its durable owner
-    // is routing metadata: do not steal or replay that execution in this process.
-    const ownedByOtherProcess = Number.isSafeInteger(pendingApproval.executionOwnerPid) &&
-      pendingApproval.executionOwnerPid! > 0 && pendingApproval.executionOwnerPid !== process.pid;
-    if (ownedByOtherProcess) {
-      try { process.kill(pendingApproval.executionOwnerPid!, 0); }
-      catch { throw new Error('The original execution owner is unavailable; this approval cannot replay its action.'); }
-    }
-    const originalOwnerHandlesExecution = hasExecutionOwnerPollerBeforeConsume || ownedByOtherProcess;
-
-    const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
-      status: 'approved',
-      resolvedAt: new Date().toISOString(),
+    if (pending.sessionId) this.throwIfSessionStopped(pending.sessionId, 'Tool request was stopped');
+    const entry = approvals.consumePendingApproval(toolExecutionId, {
+      status: 'approved', resolvedAt: new Date().toISOString(),
       ...(decisionOptions?.decisionActor ? { decisionActor: decisionOptions.decisionActor } : {}),
       ...(manualActionId ? { chosenActionId: manualActionId } : {}),
+      ...(userInputAnswers ? { userInputAnswers } : {}),
     });
-
-    // The entry was present immediately above and this path is synchronous through consumption.
-    // Keep a defensive assertion in case approval storage behavior changes later.
-    if (!entry) {
-      throw new Error(`Pending approval entry not found for toolExecutionId ${toolExecutionId}`);
-    }
-
-    // Persist the approved/executing transition before returning from the approval endpoint.
-    // Without this write, a refresh can rehydrate the old PENDING_APPROVAL tool-use record and
-    // present the same approval again while its command is already running.
-    // A live owner writes its own start/result after receiving the durable
-    // decision. A second start here can overwrite that owner's fast completion.
-    if (!originalOwnerHandlesExecution) await this.logApprovedToolExecutionStart(agentId, entry);
-
-    const { arguments: toolArgs, sessionId, sessionPath } = entry;
-    if (decisionOptions) {
-      // A manager decision never resumes a user-held session. Recheck after the durable
-      // write, which can yield long enough for a user to stop or pause the task.
-      await decisionOptions.beforeDecision(pendingApproval);
-      this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
-    } else if (sessionId) {
-      // A direct user approval is an explicit request to continue this
-      // session, even if its original provider turn has already exited or was stopped.
-      // Clear both in-memory and persisted terminal gates before executing so the
-      // approved result can resume the same native conversation.
-      clearUserCancelledFlag(sessionId);
-      clearFinalizedFlag(sessionId);
-      await clearSessionTerminalState(sessionId, agentId, sessionPath);
-      this.reactivateChatTaskAfterApproval(sessionId);
-    }
-    if (originalOwnerHandlesExecution) {
-      return {
-        content: [{ type: 'text', text: 'Approval recorded for the original execution owner.' }],
-        isError: false,
-      };
-    }
-    const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
-    const toolsProviderService = this.requireToolsProviderService();
-
-    let agentConfig: AgentConfig | null = null;
-    try {
-      agentConfig = await this.getAgent(agentId);
-    } catch (error) {
-      console.warn(
-        '⚠️ [AgentManagementService] Failed to load agent config while approving tool execution:',
-        {
-          agentId,
-          toolExecutionId,
-          error,
-        }
-      );
-    }
-
-    const toolTimeoutMs = this.resolveToolTimeoutMillis(
-      agentConfig ?? null,
-      resolvedToolId,
-      toolArgs
-    );
-    const approvedExecutionTimeoutMs =
-      toolTimeoutMs ??
-      this.resolveDeferredToolRecoveryTimeoutMillis(resolvedToolId, toolArgs, null, 0);
-    const toolTimeoutSeconds =
-      approvedExecutionTimeoutMs === null
-        ? null
-        : Math.max(1, Math.round(approvedExecutionTimeoutMs / 1000));
-    const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
-    // Check if we have an SSE response stored for this approval
-    const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
-
-    verboseLog(
-      '▶️ [AgentManagementService] Paused action approved, executing tool in background:',
-      {
-        toolExecutionId,
-        agentId,
-        sessionId,
-        toolName: resolvedToolId,
-        hasSSEResponse: !!sseResponse,
-        sseResponseWritableEnded: sseResponse?.writableEnded,
-        timeoutSeconds: toolTimeoutSeconds ?? null,
-        hasExecutionOwnerPoller: hasExecutionOwnerPollerBeforeConsume,
-        skipExecution: hasExecutionOwnerPollerBeforeConsume,
-      }
-    );
-
-    // If the original execution owner is actively polling, skip execution here.
-    // NOTE: We use hasExecutionOwnerPollerBeforeConsume which was checked BEFORE consumePendingApproval
-    // to avoid race conditions where the poller unregisters after being notified
-    if (hasExecutionOwnerPollerBeforeConsume) {
-      verboseLog(
-        '⏭️ [AgentManagementService] Skipping tool execution - active poller will handle it:',
-        { toolExecutionId, toolName: resolvedToolId }
-      );
-      // Return a placeholder result - the actual result will be handled by executeAgentTool
-      return {
-        content: [{ type: 'text', text: 'Tool execution delegated to polling handler' }],
-        isError: false,
-      };
-    }
-
-    // Execute tool asynchronously in background - don't block the approval response
-    void (async () => {
-      const toolStartTime = Date.now();
-      let timeoutHandle: NodeJS.Timeout | null = null;
-      let timeoutPromise: Promise<CallToolResult> | null = null;
-      let cancellationController: AbortController | null = null;
-      if (approvedExecutionTimeoutMs !== null) {
-        timeoutPromise = new Promise<CallToolResult>((_, reject) => {
-          timeoutHandle = setTimeout(() => {
-            const timeoutError = new ToolExecutionCancelledError(
-              `Approved tool execution timed out after ${timeoutLabel}`
-            );
-            console.error(
-              `⏱️  [AgentManagementService] Approved tool timed out: ${resolvedToolId} (${timeoutLabel})`
-            );
-            cancellationController?.abort(timeoutError);
-            reject(timeoutError);
-          }, approvedExecutionTimeoutMs);
-        });
-      }
-
-      this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
-
-      cancellationController = this.registerActiveToolExecution(
-        sessionId,
-        toolExecutionId,
-        resolvedToolId,
-        toolArgs
-      );
-      const abortSignal = cancellationController?.signal;
-      let abortListener: (() => void) | null = null;
-      const cancellationPromise =
-        abortSignal !== undefined
-          ? new Promise<CallToolResult>((_, reject) => {
-              abortListener = () => {
-                abortSignal.removeEventListener('abort', abortListener!);
-                const abortReason =
-                  abortSignal.reason instanceof Error
-                    ? abortSignal.reason
-                    : new ToolExecutionCancelledError('Tool execution cancelled');
-                reject(abortReason);
-              };
-              abortSignal.addEventListener('abort', abortListener);
-            })
-          : null;
-
-      let tool: ProviderTool | null | undefined;
-      let approvedToolDisplayName =
-        normalizeOptionalString(entry.presentation.displayName) ?? resolvedToolId;
-      let approvedToolAppIcon = normalizeOptionalString(entry.presentation.appIcon);
-      let approvedToolAppId = normalizeOptionalString(entry.appId);
-      const approvedToolPresentation = isRecord(entry.previewPayload)
-        ? entry.previewPayload
-        : isRecord(entry.preview)
-          ? entry.preview
-          : null;
-      let approvedToolMetadata: Record<string, unknown> = {
-        resolvedToolId,
-        ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
-        ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-        ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
-      };
-      try {
-        this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
-
-        // Fetch tool metadata for display name
-        tool = await toolsProviderService.findTool(resolvedToolId);
-        approvedToolDisplayName =
-          normalizeOptionalString(entry.presentation.displayName) ??
-          normalizeOptionalString(tool?.displayName) ??
-          resolvedToolId;
-        approvedToolAppIcon =
-          normalizeOptionalString(entry.presentation.appIcon) ??
-          normalizeOptionalString(tool?.appIcon);
-        approvedToolAppId = normalizeOptionalString(entry.appId);
-        approvedToolMetadata = {
-          resolvedToolId,
-          ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
-          ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-          ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
-          ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
-        };
-        if (sessionId) {
-          emitEventToSession(sessionId, {
-            type: 'tool_start',
-            data: {
-              id: toolExecutionId,
-              toolName: resolvedToolId,
-              displayName: approvedToolDisplayName,
-              arguments: toolArgs,
-              timestamp: new Date().toISOString(),
-              metadata: {
-                provider: 'mcp',
-                agentId,
-                sessionId,
-                source: 'automation',
-                isExecuting: true,
-                resolvedToolId,
-                ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
-                ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-                ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
-                ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
-                requiresApprovalConfigured: true,
-                requiresApproval: true,
-                approvalStatus: 'approved',
-              },
-            },
-          });
-        }
-        // Strip internal flags from args before passing to the tool
-        const cleanedToolArgs = { ...toolArgs };
-        delete cleanedToolArgs.__userInitiated;
-        delete cleanedToolArgs.__customToolInvokeReadOnly;
-        delete cleanedToolArgs.x_aglit_ai_tool_approval_image;
-        const approvedExecutionToolContext: AgentToolContext = { isReadOnly: true };
-        if (
-          this.isExecuteToolsWrapperAction({
-            toolName: resolvedToolId,
-            resolvedToolId,
-            args: cleanedToolArgs,
-          })
-        ) {
-          (approvedExecutionToolContext as Record<string, unknown>).executeToolsWrapperApproved =
-            true;
-        }
-        const executionPromise = toolsProviderService.executeTool(resolvedToolId, cleanedToolArgs, {
-          id: toolExecutionId,
-          approvedExecution: true,
-          agentId,
-          sessionId,
-          taskId: sessionPath ? readSessionConfig(sessionPath)?.taskId : undefined,
-          isRemoteSession: entry.isRemoteSession === true,
-          timeoutMs: toolTimeoutMs ?? undefined,
-          toolContext: approvedExecutionToolContext,
-          abortSignal,
-          displayName: approvedToolDisplayName,
-          toolId: resolvedToolId,
-        });
-        const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
-        if (timeoutPromise) {
-          racePromises.push(timeoutPromise);
-        }
-        if (cancellationPromise) {
-          racePromises.push(cancellationPromise);
-        }
-
-        const result =
-          racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
-
-        if (sessionPath) {
-          await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath, {
-            toolExecutionId,
-            approvalStatus: 'approved',
-            message: entry.message,
-            displayName: approvedToolDisplayName,
-            metadata: approvedToolMetadata,
-          });
-        }
-
-        verboseLog('✅ [AgentManagementService] Tool execution completed:', {
-          toolExecutionId,
-          toolName: resolvedToolId,
-          durationMs: Date.now() - toolStartTime,
-          timeoutSeconds: toolTimeoutSeconds ?? null,
-        });
-
-        const completionEvent = {
-          type: 'tool_complete',
-          data: {
-            id: toolExecutionId,
-            toolName: resolvedToolId,
-            displayName: approvedToolDisplayName,
-            arguments: toolArgs,
-            result,
-            isError: result?.isError === true,
-            timestamp: new Date().toISOString(),
-            metadata: {
-              provider: 'mcp',
-              agentId,
-              sessionId: sessionId ?? null,
-              source: 'automation',
-              isExecuting: false,
-              resolvedToolId,
-              ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
-              ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-              ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
-              ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
-              requiresApprovalConfigured: true,
-              requiresApproval: true,
-              approvalStatus: 'approved',
-            },
-          },
-        };
-
-        const providerActive = sessionId ? this.isSessionProviderActive(sessionId) : false;
-        const shouldResumeSession = this.shouldResumeAfterApprovedBackgroundExecution({
-          sessionPath,
-          providerActive,
-          sseResponse,
-        });
-
-        // Send completion event through SSE response if available
-        if (sseResponse && !sseResponse.writableEnded) {
-          try {
-            verboseLog('📤 [AgentManagementService] Sending tool_complete via SSE:', {
-              toolExecutionId,
-              event: completionEvent,
-            });
-            sseResponse.write(`data: ${JSON.stringify(completionEvent)}\n\n`);
-            sseResponse.end();
-            verboseLog('✅ [AgentManagementService] Sent result via SSE response');
-          } catch (err) {
-            console.warn('⚠️ [AgentManagementService] Failed to write to SSE response:', err);
-          } finally {
-            // Clean up the stored response
-            this.sseResponseRegistry.delete(toolExecutionId);
-          }
-
-          if (shouldResumeSession && sessionId && sessionPath) {
-            verboseLog(
-              '🔄 [AgentManagementService] Approved tool result sent via stale SSE; resuming session:',
-              {
-                sessionId,
-                toolExecutionId,
-                providerActive,
-                hasLiveSseResponse: Boolean(sseResponse && !sseResponse.writableEnded),
-              }
-            );
-            const resumeSessionPath =
-              sessionPath ||
-              container
-                .resolve<FileStorageManager>('StorageManager')
-                .getFullFilePath(['sessions', sessionId], {
-                  ensureParent: false,
-                });
-            void this.triggerSessionResume({
-              agentId,
-              sessionId,
-              sessionPath: resumeSessionPath,
-              toolName: resolvedToolId,
-              toolResult: result,
-            });
-          }
-        } else {
-          console.warn(
-            '⚠️ [AgentManagementService] No SSE response available, falling back to emitEventToSession:',
-            {
-              toolExecutionId,
-              hasSSEResponse: !!sseResponse,
-              sseResponseWritableEnded: sseResponse?.writableEnded,
-              hasSessionId: !!sessionId,
-            }
-          );
-          if (sessionId) {
-            emitEventToSession(sessionId, completionEvent);
-
-            // UI/session subscribers are not the same as the transport the model is blocked on.
-            // If the original SSE response is gone, or the provider is already inactive, resume
-            // the session so the approved tool result can get back into the model loop.
-            if (shouldResumeSession && sessionPath) {
-              verboseLog(
-                '🔄 [AgentManagementService] Approved background tool requires session resume:',
-                {
-                  sessionId,
-                  toolExecutionId,
-                  providerActive,
-                  hasLiveSseResponse: Boolean(sseResponse && !sseResponse.writableEnded),
-                }
-              );
-              const resumeSessionPath =
-                sessionPath ||
-                container
-                  .resolve<FileStorageManager>('StorageManager')
-                  .getFullFilePath(['sessions', sessionId], {
-                    ensureParent: false,
-                  });
-              void this.triggerSessionResume({
-                agentId,
-                sessionId,
-                sessionPath: resumeSessionPath,
-                toolName: resolvedToolId,
-                toolResult: result,
-              });
-            }
-          }
-        }
-      } catch (error) {
-        console.error('❌ [AgentManagementService] Tool execution failed:', error);
-        const errorMessage = error instanceof Error ? error.message : 'Tool execution failed';
-
-        if (sessionPath) {
-          const failureResult = {
-            isError: true,
-            content: [
-              {
-                type: 'text' as const,
-                text: `Error: ${errorMessage}`,
-              },
-            ],
-          };
-
-          await this.logToolExecution(
-            agentId,
-            resolvedToolId,
-            toolArgs,
-            failureResult,
-            sessionPath,
-            {
-              toolExecutionId,
-              approvalStatus: 'approved',
-              message: entry.message ?? `Error: ${errorMessage}`,
-              displayName: approvedToolDisplayName,
-              metadata: approvedToolMetadata,
-            }
-          );
-        }
-
-        const errorResult = {
-          content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
-          isError: true,
-        };
-        const providerActive = sessionId ? this.isSessionProviderActive(sessionId) : false;
-        const shouldResumeSession = this.shouldResumeAfterApprovedBackgroundExecution({
-          sessionPath,
-          providerActive,
-          sseResponse,
-        });
-        const errorEvent = {
-          type: 'tool_error',
-          data: {
-            id: toolExecutionId,
-            toolName: resolvedToolId,
-            displayName: approvedToolDisplayName,
-            arguments: toolArgs,
-            result: errorResult,
-            isError: true,
-            error: errorMessage,
-            timestamp: new Date().toISOString(),
-            metadata: {
-              provider: 'mcp',
-              agentId,
-              sessionId: sessionId ?? null,
-              source: 'automation',
-              isExecuting: false,
-              resolvedToolId,
-              ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
-              ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-              ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
-              requiresApprovalConfigured: true,
-              requiresApproval: true,
-              approvalStatus: 'approved',
-            },
-          },
-        };
-
-        // Send error through SSE response if available
-        if (sseResponse && !sseResponse.writableEnded) {
-          try {
-            sseResponse.write(`data: ${JSON.stringify(errorEvent)}\n\n`);
-            sseResponse.end();
-            verboseLog('✅ [AgentManagementService] Sent error via SSE response');
-          } catch (err) {
-            console.warn('⚠️ [AgentManagementService] Failed to write error to SSE response:', err);
-          } finally {
-            // Clean up the stored response
-            this.sseResponseRegistry.delete(toolExecutionId);
-          }
-
-          if (shouldResumeSession && sessionId && sessionPath) {
-            verboseLog(
-              '🔄 [AgentManagementService] Approved tool error sent via stale SSE; resuming session:',
-              {
-                sessionId,
-                toolExecutionId,
-                errorMessage,
-                providerActive,
-                hasLiveSseResponse: Boolean(sseResponse && !sseResponse.writableEnded),
-              }
-            );
-            const resumeSessionPath =
-              sessionPath ||
-              container
-                .resolve<FileStorageManager>('StorageManager')
-                .getFullFilePath(['sessions', sessionId], {
-                  ensureParent: false,
-                });
-            void this.triggerSessionResume({
-              agentId,
-              sessionId,
-              sessionPath: resumeSessionPath,
-              toolName: resolvedToolId,
-              toolResult: errorResult as CallToolResult,
-            });
-          }
-        } else if (sessionId) {
-          emitEventToSession(sessionId, errorEvent);
-
-          if (shouldResumeSession && sessionPath) {
-            verboseLog(
-              '🔄 [AgentManagementService] Approved background tool error requires session resume:',
-              {
-                sessionId,
-                toolExecutionId,
-                errorMessage,
-                providerActive,
-                hasLiveSseResponse: Boolean(sseResponse && !sseResponse.writableEnded),
-              }
-            );
-            const resumeSessionPath =
-              sessionPath ||
-              container
-                .resolve<FileStorageManager>('StorageManager')
-                .getFullFilePath(['sessions', sessionId], {
-                  ensureParent: false,
-                });
-            void this.triggerSessionResume({
-              agentId,
-              sessionId,
-              sessionPath: resumeSessionPath,
-              toolName: resolvedToolId,
-              toolResult: errorResult as CallToolResult,
-            });
-          }
-        }
-      } finally {
-        if (timeoutHandle) {
-          clearTimeout(timeoutHandle);
-        }
-        if (abortListener && abortSignal) {
-          abortSignal.removeEventListener('abort', abortListener);
-        }
-        if (sessionId) {
-          this.unregisterActiveToolExecution(sessionId, toolExecutionId);
-        }
-      }
-    })();
-
-    // Return immediately with a placeholder result
-    return {
-      content: [{ type: 'text' as const, text: 'Tool execution started in background...' }],
-    };
+    if (!entry) throw new Error('Approval already resolved');
+    return { content: [{ type: 'text', text: 'Decision delivered to the original tool call.' }], isError: false };
   }
 
   private reactivateChatTaskAfterApproval(sessionId: string): void {
@@ -11417,90 +7207,8 @@ export class AgentManagementService {
 
   /**
    * Handle tool rejection when the pending approval entry is not found (e.g., after app restart).
-   * This logs the rejection to the conversation and triggers a session resume with the rejection message.
+   * This records the rejection and resolves the original waiting tool call.
    */
-  private async rejectToolWithFallback(
-    agentId: string,
-    toolExecutionId: string,
-    toolName: string,
-    toolArgs: Record<string, any>,
-    sessionId: string,
-    reason?: string,
-    hideReasonFromConversation?: boolean
-  ): Promise<void> {
-    const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const sessionPath = storageManager.getFullFilePath(['sessions', sessionId], {
-      ensureParent: false,
-    });
-
-    const rejectedAt = new Date().toISOString();
-
-    // Log the rejection to the conversation
-    if (sessionPath) {
-      await this.logToolRejection(
-        agentId,
-        toolName,
-        toolArgs,
-        {
-          toolExecutionId,
-          rejectedAt,
-          requestedAt: rejectedAt, // We don't know the original request time
-          reason,
-          displayName: undefined,
-          resolvedToolId: toolName,
-        },
-        sessionPath
-      );
-    }
-
-    console.log(`✅ [AgentManagementService] Fallback tool rejection logged:`, {
-      toolExecutionId,
-      toolName,
-      sessionId,
-      sessionPath,
-      reason,
-    });
-
-    const rejectionReason = reason?.trim();
-
-    // Trigger session resume with the rejection message
-    if (sessionPath) {
-      const resumeMessage = buildApprovalRejectionFollowUpMessage(rejectionReason);
-
-      console.log(`🔄 [AgentManagementService] Triggering session resume after tool rejection:`, {
-        agentId,
-        sessionId,
-        toolName,
-        resumeMessageLength: resumeMessage.length,
-      });
-
-      try {
-        await this.sendSessionResumeRequest({
-          agentId,
-          sessionId,
-          sessionPath,
-          resumeMessage,
-        });
-        console.log(`✅ [AgentManagementService] Session resume request sent successfully`);
-      } catch (error) {
-        console.error(`❌ [AgentManagementService] Failed to send session resume request:`, error);
-      }
-    } else {
-      // Without a resumable provider session, the pending-message queue is the only delivery path.
-      // Do not also queue when resuming: the resume prompt already contains the rejection reason.
-      this.queueRejectionReasonForSession(
-        sessionId,
-        rejectionReason,
-        hideReasonFromConversation,
-        'fallback'
-      );
-      console.warn(
-        `⚠️ [AgentManagementService] Cannot trigger session resume - sessionPath is empty`,
-        { agentId, sessionId, toolName }
-      );
-    }
-  }
-
   async rejectPendingTool(
     agentId: string,
     toolExecutionId: string,
@@ -11508,16 +7216,11 @@ export class AgentManagementService {
     options?: {
       hideReasonFromConversation?: boolean;
       decisionGuard?: () => Promise<void>;
-      decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
-      validate?: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
+      decisionActor?: import('../../runtime/desktop-approvals').ApprovalDecisionActor;
+      validate?: (entry: import('../../runtime/desktop-approvals').PendingApprovalEntry) => void;
       beforeDecision?: (
-        entry: import('./paused-tool-service').PendingApprovalEntry
+        entry: import('../../runtime/desktop-approvals').PendingApprovalEntry
       ) => Promise<void>;
-      fallbackToolInfo?: {
-        toolName: string;
-        arguments: Record<string, any>;
-        sessionId: string;
-      };
     }
   ): Promise<void> {
     const toolApprovalService = this.getToolApprovalService();
@@ -11536,7 +7239,6 @@ export class AgentManagementService {
       if (!current) throw new Error('The exact pending approval was already resolved.');
       options.validate(current);
     }
-    const fallbackToolInfo = options?.fallbackToolInfo;
     const rejectedAt = new Date().toISOString();
     const rejectionReason = reason?.trim();
     if (options?.decisionGuard) await options.decisionGuard();
@@ -11551,39 +7253,10 @@ export class AgentManagementService {
       ...(options?.decisionActor ? { decisionActor: options.decisionActor } : {}),
     });
 
-    // If entry not found but we have fallback info from UI, use that instead
-    if (!entry || entry.agentId !== agentId) {
-      if (fallbackToolInfo && fallbackToolInfo.toolName && fallbackToolInfo.sessionId) {
-        console.log(
-          `🔄 [AgentManagementService] Pending approval not found for rejection, using fallback tool info:`,
-          {
-            toolExecutionId,
-            agentId,
-            toolName: fallbackToolInfo.toolName,
-            sessionId: fallbackToolInfo.sessionId,
-          }
-        );
-        // Handle rejection with fallback info
-        return this.rejectToolWithFallback(
-          agentId,
-          toolExecutionId,
-          fallbackToolInfo.toolName,
-          fallbackToolInfo.arguments,
-          fallbackToolInfo.sessionId,
-          reason,
-          hideReasonFromConversation
-        );
-      }
-      throw new Error(`Pending approval not found for toolExecutionId ${toolExecutionId}`);
-    }
-
-    void this.maybeResumeDeferredAutoContinue(entry.sessionId);
+    if (!entry || entry.agentId !== agentId) throw new Error('Original pending approval is unavailable');
 
     const { arguments: toolArgs, sessionId, sessionPath, requestedAt } = entry;
     const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
-
-    // Check if we have an SSE response stored for this approval
-    const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
 
     if (sessionPath) {
       await this.logToolRejection(
@@ -11639,53 +7312,10 @@ export class AgentManagementService {
       sessionId,
       toolName: resolvedToolId,
       reason: reason || 'User rejected the request.',
-      hasSSEResponse: !!sseResponse,
     });
 
-    // Send rejection through SSE response if available
-    if (sseResponse && !sseResponse.writableEnded) {
-      try {
-        sseResponse.write(`data: ${JSON.stringify(rejectionEvent)}\n\n`);
-        sseResponse.end();
-        verboseLog('✅ [AgentManagementService] Sent rejection via SSE response');
-      } catch (err) {
-        console.warn('⚠️ [AgentManagementService] Failed to write rejection to SSE response:', err);
-      } finally {
-        // Clean up the stored response
-        this.sseResponseRegistry.delete(toolExecutionId);
-      }
-    } else if (sessionId) {
-      const providerActive = this.isSessionProviderActive(sessionId);
-      emitEventToSession(sessionId, rejectionEvent);
-
-      // UI/session subscribers are not the same as an active model/provider loop.
-      // This happens when the app was restarted and the provider process died.
-      if (sessionPath && !providerActive) {
-        verboseLog(
-          '🔄 [AgentManagementService] Provider not active after rejection, triggering session resume:',
-          {
-            sessionId,
-            toolExecutionId,
-          }
-        );
-        const resumeMessage = buildApprovalRejectionFollowUpMessage(rejectionReason);
-
-        void this.sendSessionResumeRequest({
-          agentId,
-          sessionId,
-          sessionPath,
-          resumeMessage,
-        });
-      } else {
-        // The active provider has no writable SSE response, so inject the reason into its next
-        // tool result. Keep this mutually exclusive with both SSE delivery and provider resume.
-        this.queueRejectionReasonForSession(
-          sessionId,
-          rejectionReason,
-          hideReasonFromConversation,
-          'primary'
-        );
-      }
+    if (sessionId) {
+      emitEventToSession(sessionId, rejectionEvent, agentId);
     }
   }
 
@@ -11771,11 +7401,22 @@ export class AgentManagementService {
     const latest = pendingApprovals[pendingApprovals.length - 1];
     const fallbackToolName = latest.presentation.resolvedToolId || latest.toolName;
     const fallbackSessionId = latest.sessionId || sessionId;
-    const fallbackToolInfo = {
-      toolName: fallbackToolName,
-      arguments: latest.arguments,
-      sessionId: fallbackSessionId,
-    };
+
+    if (latest.userInputRequest) {
+      if (!message || latest.userInputRequest.questions.length !== 1 ||
+          latest.userInputRequest.questions.some(question => question.isSecret === true) ||
+          /^(?:approve(?:d| all)?|allow|deny|reject)[.!\s]*$/i.test(message) ||
+          !toolApprovalService.hasExecutionOwner(latest.id)) {
+        return { handled: true, success: false, action: 'reply', toolExecutionId: latest.id,
+          error: 'Answer the questions in the original chat.' };
+      }
+      const question = latest.userInputRequest.questions[0];
+      toolApprovalService.consumePendingApproval(latest.id, {
+        status: 'approved', userInputAnswers: { [question.id]: { answers: [message] } },
+      });
+      this.reactivateChatTaskAfterApproval(fallbackSessionId);
+      return { handled: true, success: true, action: 'reply', toolExecutionId: latest.id };
+    }
 
     const waitingSystemAction =
       latest.pausedType === 'manual' &&
@@ -11783,7 +7424,7 @@ export class AgentManagementService {
       (latest.arguments?.action === 'request_clarification' ||
         latest.arguments?.action === 'respond_to_user');
     if (waitingSystemAction && message) {
-      const hasExecutionOwner = toolApprovalService.hasExecutionOwnerPoller(latest.id);
+      const hasExecutionOwner = toolApprovalService.hasExecutionOwner(latest.id);
       const resolvedEntry = toolApprovalService.consumePendingApproval(latest.id, {
         status: 'approved',
         resolvedAt: new Date().toISOString(),
@@ -11858,7 +7499,7 @@ export class AgentManagementService {
       }
 
       try {
-        const result = await this.approvePendingTool(latest.agentId, latest.id, fallbackToolInfo);
+        const result = await this.approvePendingTool(latest.agentId, latest.id);
         return {
           handled: true,
           success: !result.isError,
@@ -11884,7 +7525,6 @@ export class AgentManagementService {
       const reason = message || 'Rejected by user message';
       try {
         await this.rejectPendingTool(latest.agentId, latest.id, reason, {
-          fallbackToolInfo,
         });
         return {
           handled: true,
@@ -11915,13 +7555,7 @@ export class AgentManagementService {
       return { handled: false, success: false };
     }
 
-    const intentClassification = await this.approvalIntentClassifier.classify({
-      sessionId,
-      message,
-      language: options.language,
-      pendingToolName: fallbackToolName,
-      pendingToolArgs: latest.arguments as Record<string, unknown>,
-    });
+    const intentClassification = classifyApprovalIntent({ message, language: options.language });
     if (intentClassification.action === 'unknown') {
       // Voice approval flow contract: explicit approve -> approve, otherwise reject.
       // Text chat can opt into "ignore" so ambiguous follow-ups do not auto-reject
@@ -11933,7 +7567,6 @@ export class AgentManagementService {
       const fallbackReason = message || intentClassification.reason || 'Rejected by user message';
       try {
         await this.rejectPendingTool(latest.agentId, latest.id, fallbackReason, {
-          fallbackToolInfo,
         });
         if (DEBUG_REJECTION_REASON) {
           console.log('🔎 [RejectionReason] Rejected pending tool from unknown intent fallback', {
@@ -12012,7 +7645,7 @@ export class AgentManagementService {
       }
 
       try {
-        const result = await this.approvePendingTool(latest.agentId, latest.id, fallbackToolInfo);
+        const result = await this.approvePendingTool(latest.agentId, latest.id);
         return {
           handled: true,
           success: !result.isError,
@@ -12037,7 +7670,6 @@ export class AgentManagementService {
     const reason = intentClassification.reason || message || 'Rejected by user message';
     try {
       await this.rejectPendingTool(latest.agentId, latest.id, reason, {
-        fallbackToolInfo,
       });
       if (DEBUG_REJECTION_REASON) {
         console.log('🔎 [RejectionReason] Rejected pending tool from user message', {
@@ -12100,426 +7732,15 @@ export class AgentManagementService {
         appendSessionTimelineEntry(sessionPath, userMessage);
       }
 
-      // Skip tool-use file logging for hidden sessions to save disk space
-      if (sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) {
-        return;
-      }
-
-      const toolUseDir = path.join(sessionPath, 'tool-use');
-      // Use async mkdir - creates if needed, no-op if exists
-      await fs.promises.mkdir(toolUseDir, { recursive: true });
-
-      const timestamp = rejection.rejectedAt.replace(/:/g, '-').replace(/\./g, '-');
-      const toolFileName = `${timestamp}_${rejection.toolExecutionId}.json`;
-      const toolFilePath = path.join(toolUseDir, toolFileName);
-
-      const toolFileData = {
-        request: {
-          toolName,
-          arguments: args,
-        },
-        response: {
-          status: 'rejected',
-          approvalRequired: true,
-          reason: rejection.reason || 'User rejected the request.',
-        },
-        isError: true,
-        metadata: {
-          agentId,
-          rejectedAt: rejection.rejectedAt,
-          requestedAt: rejection.requestedAt,
-          },
-      };
-
-      await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'tool', tool_name: toolName, tool_use_id: rejection.toolExecutionId,
+        content: { isError: true, content: [{ type: 'text', text: rejectionReason || 'User rejected the request.' }] },
+        arguments: sanitizeToolResponseForStorage(args), is_error: true, timestamp: rejection.rejectedAt,
+        metadata: { agentId, displayName: rejection.displayName, resolvedToolId: rejection.resolvedToolId,
+          approvalStatus: 'rejected', isExecuting: false },
+      });
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log tool rejection:', error);
-    }
-  }
-
-  private queueRejectionReasonForSession(
-    sessionId: string | undefined,
-    reason: string | undefined,
-    hideReasonFromConversation: boolean | undefined,
-    path: 'primary' | 'fallback'
-  ): void {
-    if (!sessionId || !reason || hideReasonFromConversation) {
-      return;
-    }
-    try {
-      const pendingUserMessageService = container.resolve(PendingUserMessageService);
-      pendingUserMessageService.queue(sessionId, reason, {
-        displayMessage: reason,
-        source: 'tool_rejection_reason',
-      });
-      if (DEBUG_REJECTION_REASON) {
-        console.log('🔎 [RejectionReason] Queued from AgentManagementService', {
-          sessionId,
-          path,
-          reasonPreview: reason.slice(0, 120),
-        });
-      }
-    } catch (error) {
-      console.warn(`⚠️ [AgentManagementService] Failed to queue ${path} rejection reason:`, error);
-    }
-  }
-
-  /**
-   * Check if there's an active provider process for a given session.
-   */
-  private isSessionProviderActive(sessionId: string | undefined): boolean {
-    if (!sessionId) {
-      return false;
-    }
-    const activeInvocations = getActiveProviderInvocations();
-    return activeInvocations.some(inv => inv.sessionId === sessionId);
-  }
-
-  /**
-   * Trigger a session resume by making an HTTP request to the provider invocation endpoint.
-   * This is used when a tool approval is resolved but the provider process is no longer active.
-   */
-  private async triggerSessionResume(options: {
-    agentId: string;
-    sessionId: string;
-    sessionPath: string;
-    toolName: string;
-    toolResult: CallToolResult;
-  }): Promise<void> {
-    const { agentId, sessionId, sessionPath, toolName, toolResult } = options;
-
-    if (
-      wasSessionFinalized(sessionId) ||
-      wasSessionClarificationRequested(sessionId) ||
-      isSessionPersistentlyTerminal(sessionId, agentId, sessionPath)
-    ) {
-      verboseLog('🔄 [AgentManagementService] Skipping resume for already-finalized session', {
-        agentId,
-        sessionId,
-        toolName,
-      });
-      return;
-    }
-
-    if (this.isSessionProviderActive(sessionId)) {
-      verboseLog('🔄 [AgentManagementService] Provider still active, skipping resume request', {
-        agentId,
-        sessionId,
-        toolName,
-      });
-      return;
-    }
-
-    verboseLog('🔄 [AgentManagementService] Triggering session resume after tool approval:', {
-      agentId,
-      sessionId,
-      toolName,
-    });
-
-    try {
-      // Build a resume message that includes the tool result context
-      const contentArray = Array.isArray(toolResult.content) ? toolResult.content : [];
-      const resultText =
-        contentArray
-          .map((c: any) => (typeof c === 'string' ? c : c?.text || ''))
-          .filter(Boolean)
-          .join('\n') || 'Tool execution completed.';
-
-      const resumeMessage = toolResult.isError
-        ? `The tool "${toolName}" that was pending approval has now been executed but encountered an error:\n\n${resultText}\n\nPlease continue with the task, handling this error appropriately.`
-        : `The tool "${toolName}" that was pending approval has now been executed successfully. Here is the result:\n\n${resultText}\n\nPlease continue with the task based on this result.`;
-
-      await this.sendSessionResumeRequest({
-        agentId,
-        sessionId,
-        sessionPath,
-        resumeMessage,
-      });
-    } catch (error) {
-      console.error('❌ [AgentManagementService] Failed to trigger session resume:', {
-        agentId,
-        sessionId,
-        toolName,
-        error,
-      });
-      // Don't throw - this is a best-effort operation
-    }
-  }
-
-  private shouldResumeAfterApprovedBackgroundExecution(options: {
-    sessionPath?: string;
-    providerActive: boolean;
-    sseResponse?: Response | null;
-  }): boolean {
-    const { sessionPath, providerActive, sseResponse } = options;
-    if (isAutomaticSessionResumptionDisabled()) {
-      return false;
-    }
-    if (!sessionPath) {
-      return false;
-    }
-
-    const hasLiveSseResponse = Boolean(sseResponse && !sseResponse.writableEnded);
-    if (!hasLiveSseResponse) {
-      return true;
-    }
-
-    return !providerActive;
-  }
-
-  private async resumeAfterDeferredToolCompletion(options: {
-    agentId: string;
-    sessionId: string;
-    sessionPath: string;
-    toolName: string;
-    toolResult: CallToolResult;
-  }): Promise<void> {
-    const { agentId, sessionId, sessionPath, toolName, toolResult } = options;
-
-    if (isAutomaticSessionResumptionDisabled()) {
-      verboseLog('⏸️ [AgentManagementService] Deferred tool resume disabled', {
-        agentId,
-        sessionId,
-        toolName,
-      });
-      return;
-    }
-
-    // A replacement turn may have started since the deferred callback checked ownership.
-    // Its live provider owns mailbox delivery; never enqueue a second recovery turn.
-    if (this.isSessionProviderActive(sessionId)) return;
-
-    if (
-      wasSessionFinalized(sessionId) ||
-      wasSessionClarificationRequested(sessionId) ||
-      isSessionPersistentlyTerminal(sessionId, agentId, sessionPath)
-    ) {
-      verboseLog(
-        '🔄 [AgentManagementService] Skipping deferred resume for already-finalized session',
-        {
-          agentId,
-          sessionId,
-          toolName,
-        }
-      );
-      return;
-    }
-
-    try {
-      const contentArray = Array.isArray(toolResult.content) ? toolResult.content : [];
-      const resultText =
-        contentArray
-          .map((entry: any) => (typeof entry === 'string' ? entry : entry?.text || ''))
-          .filter(Boolean)
-          .join('\n')
-          .trim() || 'Tool execution completed.';
-
-      const resumeMessage = toolResult.isError
-        ? `The deferred tool "${toolName}" finished after the background timeout and failed.\n\nResult:\n${resultText}\n\nResume from the current state, handle this tool failure, and continue the task.`
-        : `The deferred tool "${toolName}" finished after the background timeout.\n\nResult:\n${resultText}\n\nResume from the current state and continue the task using this result.`;
-
-      await this.sendSessionResumeRequest({
-        agentId,
-        sessionId,
-        sessionPath,
-        resumeMessage,
-      });
-    } catch (error) {
-      console.error(
-        '❌ [AgentManagementService] Failed to resume after deferred tool completion:',
-        {
-          agentId,
-          sessionId,
-          toolName,
-          error,
-        }
-      );
-    }
-  }
-
-  private async maybeResumeDeferredAutoContinue(sessionId: string | undefined): Promise<void> {
-    if (!sessionId) {
-      return;
-    }
-    if (isAutomaticSessionResumptionDisabled()) {
-      this.deferredAutoContinueRequests.delete(sessionId);
-      verboseLog('⏸️ [AgentManagementService] Deferred auto-continue disabled', {
-        sessionId,
-      });
-      return;
-    }
-    if (wasSessionFinalized(sessionId) || wasSessionClarificationRequested(sessionId)) {
-      this.deferredAutoContinueRequests.delete(sessionId);
-      verboseLog(
-        '🔄 [AgentManagementService] Clearing deferred auto-continue for finalized session',
-        {
-          sessionId,
-        }
-      );
-      return;
-    }
-    const deferredRequest = this.deferredAutoContinueRequests.get(sessionId);
-    if (!deferredRequest) {
-      return;
-    }
-
-    const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
-    if (pendingApprovals.length > 0) {
-      verboseLog(
-        '⏸️ [AgentManagementService] Still waiting on approvals before resuming deferred auto-continue',
-        {
-          sessionId,
-          pendingCount: pendingApprovals.length,
-        }
-      );
-      return;
-    }
-
-    if (this.isSessionProviderActive(sessionId)) {
-      verboseLog(
-        '🔄 [AgentManagementService] Provider already active, skipping deferred auto-continue resume',
-        {
-          sessionId,
-        }
-      );
-      this.deferredAutoContinueRequests.delete(sessionId);
-      return;
-    }
-
-    this.deferredAutoContinueRequests.delete(sessionId);
-
-    try {
-      await this.sendSessionResumeRequest(deferredRequest);
-      verboseLog('✅ [AgentManagementService] Deferred auto-continue resumed', {
-        agentId: deferredRequest.agentId,
-        sessionId,
-      });
-    } catch (error) {
-      console.error('❌ [AgentManagementService] Failed to resume deferred auto-continue:', {
-        agentId: deferredRequest.agentId,
-        sessionId,
-        error,
-      });
-    }
-  }
-
-  public async autoContinueSessionAfterMissingFinalize(options: {
-    agentId: string;
-    sessionId: string;
-    sessionPath?: string;
-    reason?: string;
-  }): Promise<void> {
-    const { agentId, sessionId, sessionPath, reason } = options;
-
-    if (isAutomaticSessionResumptionDisabled()) {
-      this.deferredAutoContinueRequests.delete(sessionId);
-      verboseLog('⏸️ [AgentManagementService] Missing-finalize auto-continue disabled', {
-        agentId,
-        sessionId,
-        reason,
-      });
-      return;
-    }
-
-    if (!sessionPath) {
-      console.warn(
-        '⚠️ [AgentManagementService] Cannot auto-continue session without session path',
-        {
-          agentId,
-          sessionId,
-        }
-      );
-      return;
-    }
-
-    if (this.isSessionProviderActive(sessionId)) {
-      verboseLog(
-        '🔄 [AgentManagementService] Provider already active, skipping auto-continue request',
-        {
-          agentId,
-          sessionId,
-        }
-      );
-      return;
-    }
-
-    const resumeMessage =
-      `The previous run ended before calling p1_system respond_to_user${reason ? ` (${reason})` : ''}. ` +
-      'Please resume from your last state, complete the pending work, and call p1_system respond_to_user when finished or blocked.';
-
-    const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
-    if (pendingApprovals.length > 0) {
-      verboseLog('⏸️ [AgentManagementService] Deferring auto-continue until approvals resolve', {
-        agentId,
-        sessionId,
-        pendingCount: pendingApprovals.length,
-      });
-      this.deferredAutoContinueRequests.set(sessionId, {
-        agentId,
-        sessionId,
-        sessionPath,
-        resumeMessage,
-      });
-      return;
-    }
-
-    try {
-      await this.sendSessionResumeRequest({
-        agentId,
-        sessionId,
-        sessionPath,
-        resumeMessage,
-      });
-      this.deferredAutoContinueRequests.delete(sessionId);
-      verboseLog('✅ [AgentManagementService] Auto-continue resume request sent', {
-        agentId,
-        sessionId,
-      });
-    } catch (error) {
-      console.error('❌ [AgentManagementService] Failed to auto-continue unfinalized session:', {
-        agentId,
-        sessionId,
-        error,
-      });
-    }
-  }
-
-  private async sendSessionResumeRequest(options: {
-    agentId: string;
-    sessionId: string;
-    sessionPath: string;
-    resumeMessage: string;
-  }): Promise<void> {
-    const { agentId, sessionId, resumeMessage } = options;
-    if (isAutomaticSessionResumptionDisabled()) {
-      console.warn(
-        `⏸️ [AgentManagementService] Automatic session resumption disabled; not spawning provider for ${sessionId}`
-      );
-      return;
-    }
-
-    // Recovery is another queued turn, not a separate provider-launch path. ChatTool owns
-    // native-thread selection, active-invocation checks, and durable task-run attachment.
-    const result = await this.requireToolsProviderService().executeTool(
-      'p1_chat',
-      {
-        action: 'queue_message',
-        agent_id: agentId,
-        session_id: sessionId,
-        message: resumeMessage,
-        resume_inactive_session: true,
-        focus: false,
-        x_aglit_ai_tool_reason: 'Continue session after tool recovery',
-      },
-      {
-        id: `session-recovery:${crypto.randomUUID()}`,
-        agentId,
-        sessionId,
-        metadata: { recoveredProviderRestart: true },
-      }
-    );
-    if (result.isError || result._meta?.agentToolError === true) {
-      throw new Error('Session recovery could not be queued.');
     }
   }
 
@@ -12631,33 +7852,6 @@ export class AgentManagementService {
       return true;
     }
     return false;
-  }
-
-  private shouldAutoResumeDirectToolSession(options: {
-    meta: AglitToolRequestMeta;
-    sessionId?: string;
-    toolName?: string;
-    toolArgs?: Record<string, any> | null;
-    hasProviderOwner?: boolean;
-  }): boolean {
-    const { meta, sessionId, toolName, toolArgs } = options;
-
-    // A persisted SDK tool receipt is not an agent conversation. Capture native ownership
-    // at dispatch, so a genuine deferred provider tool can recover after its owner exits.
-    if (meta?.source !== 'mcp_stdio' || options.hasProviderOwner !== true) return false;
-    if (!sessionId || sessionId === 'hidden') {
-      return false;
-    }
-    if (meta?.persistExecution === false) {
-      return false;
-    }
-
-    const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : '';
-    if (toolName === 'p1_chat' && action !== 'send_message') {
-      return false;
-    }
-
-    return true;
   }
 
 

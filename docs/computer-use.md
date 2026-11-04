@@ -17,7 +17,10 @@ flowchart LR
 
 ## Native control boundary
 
-The request contract is `packages/types/schema/computer-use-control.schema.json`.
+The native request contract is enforced by `validateComputerUseInput` in
+`packages/desktop-app/api/src/services/sdk/computer-use-control.ts`. The old,
+unconsumed JSON schema was retired because it duplicated an incomplete command
+list. HTTP and tool contracts continue to use their generated OpenAPI schemas.
 `/computer-use/control` is a native SDK socket operation, not an HTTP route. It is
 not registered in tool discovery or the remote proxy. The existing SDK handshake
 must succeed before it is dispatched. The private installation receipt binds the
@@ -68,9 +71,10 @@ installed revision:
 
 The terminal wizard installs the signed runtime, names the computer, signs in,
 shows account team memberships and the authorized pipeline-device catalog, and
-selects a locally authenticated AI provider. Headless is the default for setup,
-`aglit start`, and login startup. `aglit start --headed` opens the same runtime's
-Desktop window; `aglit start --headless` hides it without disabling access.
+selects a locally authenticated AI provider. Successful setup and `aglit start`
+open the Desktop window by default. `aglit init --headless` keeps setup headless;
+`aglit start --headless` hides the window without disabling access. Login startup
+remains headless.
 Window changes use the same serialized, owner-authenticated native socket.
 `aglit pipelines --open` opens the existing encrypted viewer; the CLI does not
 substitute a plaintext endpoint for device pipeline contents. `--json` preserves
@@ -97,3 +101,24 @@ source commit. A draft archive or a healthy process is not delivery. Install,
 sign in, name the computer, select its provider, grant OS permissions, then verify
 the account registration and remote viewer behavior above. Record the installed
 revision and outstanding acceptance in the existing task/chat.
+
+Anywhere Access requires a two-factor security code by default; an explicit off preference is preserved. In CLI headless mode, incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
+
+The CLI and its signed Desktop runtime are published through npm. Desktop Pipeline publication and public native-inspection readback use npm; they do not create or upload GitHub releases. Native signing, artifact privacy inspection and cohort tool verification remain required.
+
+## Guest Desktop updates
+
+The store-distributed Host keeps ownership of the original VM and receives its
+own updates through the store. Guest Desktop polls its selected stable or canary
+npm runtime channel automatically. Its updater uses the shared CLI downloader in
+`packages/cli/src/runtime-download.cjs`; this does not install a separate Computer
+Use profile or run the interactive CLI wizard inside an existing guest.
+
+Release discovery requires the matching published native qualification package.
+The downloader verifies npm package integrity, each runtime part, and the complete
+ZIP before the existing native supervisor admits and activates the candidate.
+Active sessions, rollback generations, account state and VM identity remain under
+that supervisor. Explicit updater holds remain effective. Guest polling, native receipt admission and Windows baseline acquisition use
+the same npm release reader and CLI part stream. GitHub release and delta URLs
+and cached-ZIP fallback paths are removed. A missing qualification
+keeps the installed runtime serving and reports a publication error.

@@ -1,8 +1,12 @@
 version: 1
 name: Host
+repair:
+  enabled: true
+  notify: true
 cache:
   directory: ~/.aglit-ai/pipelines/host-app
 inputs:
+  - ../../skills/aglit-remote-qa
   - ../../assets/icons
   - ../../patches
   - ../../scripts/deploy
@@ -35,13 +39,38 @@ stages:
           command: deploy:mac-app-store
           metadata:
             - label: App Store Connect upload
-              url: https://appstoreconnect.apple.com/apps/6826745396/distribution
+              url: https://appstoreconnect.apple.com/apps/6754395814/distribution
+          workflows:
+            - id: canary-journeys
+              name: Installed app regression checks
+              runner:
+                platform: darwin
+                employeeId: employee-6274c588cc041450
+              acceptance:
+                target: miki
+              agent: |
+                Read skills/aglit-remote-qa/SKILL.md and its
+                references/pipeline-canary-acceptance.md from this frozen source.
+                Use Miki's submitted TestFlight Host. Wait for this exact uploaded Mac build in TestFlight, install through TestFlight, and test it on Miki's original host.
+                Bind the expected version to this run's successful predecessor
+                release/upload receipt. Exercise the real installed product with
+                original screenshot/tool evidence; preserve accounts, employee
+                identities, hosts and active work. Never build from source on a
+                canary or use a simulator. Follow the runbook's exact final JSON
+                acceptance report; a completed task alone is not a test pass.
         - id: review
           name: Submit Mac app for review
           command: review:mac-app-store
           metadata:
-            - label: App Store Connect review (manual release)
-              url: https://appstoreconnect.apple.com/apps/6826745396/distribution/reviewsubmissions
+            - label: App Store Connect review and automatic publication
+              url: https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions
+        - id: verify-publication
+          name: Wait for Mac App Store publication
+          command: deploy:verify-mac-app-store
+          retry: automatic
+          metadata:
+            - label: Mac App Store
+              url: https://apps.apple.com/app/id6754395814
       windows:
         - id: build
           name: Build Microsoft Store package
@@ -80,12 +109,12 @@ stages:
                 remain blocked. Do not rebuild, repoint selectors, edit receipts
                 or substitute another package to make this workflow pass.
 
-                Before uploading, require the release owner's actual behavioral
-                acceptance for this candidate's Host and guest runtime: intended
-                account/model replies, approvals, clarification and follow-ups,
-                native tools, advancing frames/input, reload and reconnect. Keep
-                Iris source checks and Joe released-executable acceptance distinct.
-                Compilation, file hashes and preparation are not those results.
+                Upload prepares this exact native candidate for Microsoft signing.
+                Require the successful original native build and production upload
+                validation; never invent installed-product acceptance from those
+                receipts. Joe's Microsoft-signed acceptance runs after certification
+                in verify-signed-canary, before Publish now. Do not require that
+                not-yet-signed Store candidate to be installed before uploading it.
 
                 Use Agle's existing authorized Partner Center session for
                 product 9NXF276M579P and the matching Aglit Labs publisher. Do not
@@ -125,7 +154,9 @@ stages:
                 references/automatic-pipeline.md. Read this stage's native Windows
                 prepare:windows-store-submission result and reconcile its source, version,
                 hashes, product 9NXF276M579P and upload task's saved submission ID.
-                Missing acceptance or a different package/submission stays blocked.
+                Missing native preparation/upload validation or a different
+                package/submission stays blocked. Signed installed acceptance is
+                required after certification and before publication.
 
                 Use the existing authorized Partner Center session. Inspect the
                 actual current validation report, listing, certification fields
@@ -153,6 +184,29 @@ stages:
           runner:
             platform: win32
           workflows:
+            - id: verify-signed-canary
+              name: Signed Windows installer regression checks
+              runner:
+                platform: darwin
+                employeeId: employee-6274c588cc041450
+              acceptance:
+                target: joe
+              agent: |
+                Read skills/aglit-microsoft-store-submission/SKILL.md and its
+                references/automatic-pipeline.md, plus skills/aglit-remote-qa/
+                references/pipeline-canary-acceptance.md from this frozen source.
+                Reconcile this run's exact candidate, upload and certification
+                receipts with the original Partner Center submission. Wait in this
+                same task for approval; preserve the Publish now hold and all
+                other submissions. Never publish or cancel certification here.
+                Obtain only the exact approved Microsoft-signed production
+                candidate through its existing authorized release/test channel.
+                Use Joe's released installer on original joe.tailnet.ts.net;
+                preserve Joe's host, VM, employee, account and existing computers.
+                Exercise all required journeys and return the runbook's exact
+                JSON acceptance report with target joe. Missing signed access is
+                Blocked, not a pass. A development package, older installer or
+                Iris source compilation does not establish this acceptance.
             - id: publish-approved
               name: Wait for approval, verify installation and publish
               runner:
@@ -196,3 +250,9 @@ stages:
                 delivery receipt and original proof links before reporting success.
                 Do not call pending publication publicly live or infer signing or
                 installation from upload alone.
+                Before publication, require this run's successful immediately
+                preceding verify-signed-canary result for the exact same candidate,
+                source and installed version. Read its original evidence, not a
+                task-completed flag. Missing, failed or blocked acceptance must
+                leave the Publish now hold intact. Do not retest another version
+                or substitute a prior run's success to release this submission.

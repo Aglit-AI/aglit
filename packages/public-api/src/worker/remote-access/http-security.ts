@@ -16,7 +16,7 @@ export const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * Allowed WebSocket paths for remote access.
  * WebSocket upgrades to paths not in this list will be rejected.
  */
-export const ALLOWED_WEBSOCKET_PATHS = new Set(['/voice/ws', '/remote-access/api/voice/ws']);
+export const ALLOWED_WEBSOCKET_PATHS = new Set(['/voice/ws', '/remote-access/api/voice/ws', '/ssh/stream', '/remote-access/api/ssh/stream']);
 
 /**
  * Check if a WebSocket path is allowed.
@@ -52,7 +52,7 @@ export const generateNonce = (): string => {
  * Parse DEV_ALLOWED_ORIGINS env var into an array of origin strings.
  * Returns empty array if not set (production mode).
  */
-export const parseAllowedOrigins = (env: RemoteChatEnv): string[] => {
+export const parseAllowedOrigins = (env: Pick<RemoteChatEnv, 'DEV_ALLOWED_ORIGINS'>): string[] => {
   if (!env.DEV_ALLOWED_ORIGINS) {
     return [];
   }
@@ -80,7 +80,7 @@ export const isLocalDevHostname = (hostname: string): boolean => isSharedLocalDe
  * In dev mode, redirect to the web-app dev server (port 6173).
  * In production, use the production app URL.
  */
-export const getAppBaseUrl = (env: RemoteChatEnv): string => {
+export const getAppBaseUrl = (env: Pick<RemoteChatEnv, 'DEV_ALLOWED_ORIGINS' | 'DOMAIN_NAME'>): string => {
   const isDev = hasDevOrigins(parseAllowedOrigins(env));
   if (isDev) {
     // Keep browser auth and scoped app routes on the canonical local Public API surface.
@@ -93,7 +93,7 @@ export const getAppBaseUrl = (env: RemoteChatEnv): string => {
       allowedOrigins.find(o => o.includes(':6173'));
     return webAppOrigin || getLocalAppPublicOrigin();
   }
-  return 'https://console.aglit.ai';
+  return `https://console.${env.DOMAIN_NAME || 'aglit.ai'}`;
 };
 
 export const buildSecurityHeaders = (
@@ -140,7 +140,7 @@ export const buildSecurityHeaders = (
     'Content-Security-Policy': [
       "default-src 'self'",
       "media-src 'self' blob: data:",
-      `script-src 'self' blob: 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
+      `script-src 'self' 'wasm-unsafe-eval' blob: 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
       `connect-src 'self' blob: https://console.aglit.ai https://console.aglit.test https://*.aglit.test https://console.aglit.app:* https://*.aglit.app:* https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.aglit.app https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://stats.g.doubleclick.net https://www.googletagmanager.com wss://*.aglit.ai wss://*.aglit.test wss://console.aglit.test wss://*.aglit.app wss://console.aglit.app:* wss://*.trycloudflare.com${extraConnectSrc}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",

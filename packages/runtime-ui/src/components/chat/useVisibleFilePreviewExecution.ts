@@ -1,0 +1,131 @@
+import { useEffect, useRef, useState } from 'react';
+
+import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
+
+import { useSessionConversationStore } from '../../stores/sessionConversationStore';
+import { resolveToolDetailExecution } from './shared/toolDetailExecution';
+import { isToolExecutionPendingOrExecuting } from './shared/toolExecutionStatus';
+import { normalizeToolIdentifier } from './toolIdentifiers';
+import { isStandardVisualAction } from './tool-previews/StandardVisualActionPreview';
+
+/** Compact history omits audited arguments and response bodies. */
+export function needsTerminalOrWaitAudit(execution: ToolExecutionRecord): boolean {
+  if (execution.fullToolData) return false;
+  const toolName = normalizeToolIdentifier(execution.toolName ?? execution.toolId);
+  const action = execution.arguments?.action;
+  const isTerminal = toolName === 'p1_terminal' || toolName.startsWith('p1_terminal_');
+  const isSystem = toolName === 'p1_system' || toolName === 'p1_system_wait';
+  return (
+    (isTerminal && (execution.result == null || typeof execution.result === 'string')) ||
+    (isSystem && (!action || (action === 'wait' && execution.result == null)))
+  );
+}
+
+/** Native PostToolUse history keeps the receipt, not its full terminal body. */
+export function needsNativeLifecycleAudit(execution: ToolExecutionRecord): boolean {
+  return !execution.fullToolData &&
+    execution.metadata?.source === 'codex-lifecycle-hook' &&
+    execution.result != null &&
+    !isToolExecutionPendingOrExecuting(execution);
+}
+
+/** Fetch omitted audit data only for a relevant preview entering the viewport. */
+export function useVisibleFilePreviewExecution(
+  execution: ToolExecutionRecord,
+  sessionId: string | undefined,
+  enabled: boolean
+) {
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [hydrated, setHydrated] = useState<{ key: string; execution: ToolExecutionRecord } | null>(
+    null
+  );
+  const agentId = typeof execution.metadata?.agentId === 'string' ? execution.metadata.agentId : '';
+  const id = execution.id;
+  const key = JSON.stringify([agentId, sessionId, id]);
+  const action = execution.arguments?.action;
+  const toolName = execution.toolName ?? execution.toolId;
+  const needsFileResult =
+    enabled &&
+    (toolName === 'p1_file' || toolName === 'p1_file_view' || toolName === 'p1_file_read') &&
+    (action === 'view' ||
+      action === 'read' ||
+      action === 'update' ||
+      action === 'patch' ||
+      action === 'revert' ||
+      toolName === 'p1_file_view' ||
+      toolName === 'p1_file_read') &&
+    execution.result == null;
+  const resultRecord = execution.result && typeof execution.result === 'object'
+    ? execution.result as Record<string, unknown> : null;
+  const hasSavedVisualProof = [resultRecord, resultRecord?.structuredContent, resultRecord?._meta]
+    .some(value => value && typeof value === 'object' &&
+      ['screenshotPath', 'imageAssetUri', 'latestFrame', 'afterFrame', 'latestFramePath']
+        .some(field => Boolean((value as Record<string, unknown>)[field])));
+  const needsVisualResult =
+    enabled &&
+    !execution.fullToolData &&
+    execution.metadata?.isExecuting !== true &&
+    !hasSavedVisualProof &&
+    ((toolName === 'p1_codex_computer' &&
+      (action === 'inspect_system_prompt' || action === 'respond_system_prompt')) || isStandardVisualAction(
+      normalizeToolIdentifier(toolName),
+      action,
+      execution.presentation ?? execution.metadata
+    ));
+  const needsResult = needsFileResult || needsVisualResult || needsTerminalOrWaitAudit(execution) ||
+    (enabled && needsNativeLifecycleAudit(execution));
+
+  useEffect(() => {
+    if (!needsResult || !agentId || !sessionId || !id || !previewRef.current) return;
+    let disposed = false;
+    let started = false;
+    const hydrate = async () => {
+      if (disposed || started) return;
+      started = true;
+      const tools = useSessionConversationStore.getState().conversations[sessionId]?.toolExecutions;
+      const index = tools?.findIndex(tool => tool.id === id) ?? -1;
+      // Use the existing history window contract; never scan unrelated executions.
+      if (!tools || index < 0) return;
+      try {
+        const { getRuntimeAPI } = await import('../../api/runtime-api');
+        if (disposed) return;
+        const response = await getRuntimeAPI().getChat(sessionId, agentId, {
+          includeMessages: false,
+          includeToolExecutions: true,
+          includeFullToolData: true,
+          toolExecutionLimit: 1,
+          toolExecutionOffset: tools.length - 1 - index,
+        }, typeof execution.metadata?.deviceId === 'string' ? execution.metadata.deviceId : undefined);
+        const conversation = (response.conversation ?? response.chat) as SessionConversation | undefined;
+        const full = conversation?.toolExecutions?.find(tool => tool.id === id);
+        if (!disposed && response.success && full && (full.result != null || full.fullToolData)) {
+          setHydrated({ key, execution: resolveToolDetailExecution(full) ?? full });
+        }
+      } catch (error) {
+        console.warn('[ToolPreview] Failed to hydrate visible result:', error);
+      }
+    };
+    if (typeof IntersectionObserver === 'undefined') {
+      void hydrate();
+      return () => {
+        disposed = true;
+      };
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        void hydrate();
+      }
+    });
+    observer.observe(previewRef.current);
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
+  }, [agentId, execution.timestamp, id, key, needsResult, sessionId]);
+
+  return {
+    previewRef,
+    execution: needsResult && hydrated?.key === key ? hydrated.execution : execution,
+  };
+}

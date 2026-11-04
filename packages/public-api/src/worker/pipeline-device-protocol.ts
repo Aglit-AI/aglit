@@ -1,15 +1,10 @@
-import registry from '../../../pipeline-app/data/managed-device-registry.json';
+import { pipelineDeviceBinding } from './pipeline-device-bindings';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { strictObject } from './pipeline-contract';
 
-export const pipelineControllerId = '6274c588cc041450';
+export const pipelineController = pipelineDeviceBinding('controller');
+export const pipelineControllerId = pipelineController.deviceId;
 export const pipelineDeviceFrameLimit = 8 * 1024 * 1024;
-const matches = registry.filter(device => device.deviceId === pipelineControllerId);
-if (matches.length !== 1 || !matches[0].deviceIdentity?.publicKey || matches[0].rolloutHostDns !== 'allens-macbook-pro.tailnet.ts.net')
-  throw Error('Original Pipeline controller identity is unavailable');
-export const pipelineController = { deviceId: pipelineControllerId, deviceName: matches[0].deviceName,
-  publicKey: matches[0].deviceIdentity.publicKey, physicalHost: matches[0].rolloutHostDns,
-  origin: 'https://agle.tailnet.ts.net' };
 export type DeviceClientFrame = components['schemas']['PipelineDeviceClientFrame'];
 export type DeviceServerFrame = components['schemas']['PipelineDeviceServerFrame'];
 export type DeviceExportRequest = components['schemas']['PipelineDeviceExportRequest'];

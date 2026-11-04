@@ -1,0 +1,484 @@
+import type { components } from '@aglit-ai/types/generated/public-api-types';
+import type { managementComponents } from '../../../../shared-ui/src/management/index';
+import type { PipelinePageRoute } from './contracts';
+
+/** Pipelines display native runs and command attempts; controls retain their existing CAS boundary. */
+export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typeof managementComponents, scope: Document | ShadowRoot = document) {
+  type View = components['schemas']['PipelineView'];
+  type RefreshOptions = { signal?: AbortSignal; onProgress?: (value: unknown) => void };
+  type Remote = {
+    api(name:string,body?:unknown,query?:string,parameters?:Record<string,string>,options?:RefreshOptions):Promise<{handled:boolean;value?:unknown}>;
+    pageRoutes?():PipelinePageRoute[];
+  };
+  const listeners: Array<() => void> = [];
+  const listen = (name: string, listener: EventListener) => {
+    window.addEventListener(name, listener);
+    listeners.push(() => window.removeEventListener(name, listener));
+  };
+  const remote = () => (window as unknown as {aglitPipelineRemote?:Remote}).aglitPipelineRemote;
+  type ReadModel = components['schemas']['PipelineReadModel'];
+  type Run = components['schemas']['PipelineRun'];
+  type Attempt = components['schemas']['PipelineStepAttempt'];
+  type RunList = components['schemas']['PipelineRunList'];
+  type RunDetail = components['schemas']['PipelineRunDetail'];
+  type LogRead = components['schemas']['PipelineLogRead'];
+  type Queue = View & { key: View['reportKey'] };
+  const { element, append, actionButton } = management();
+  const list = scope.querySelector<HTMLElement>('#pipeline-list')!;
+  const detail = scope.querySelector<HTMLElement>('#pipeline-detail')!;
+  const title = scope.querySelector<HTMLElement>('#pipeline-title')!;
+  const back = scope.querySelector<HTMLAnchorElement>('#pipeline-back')!;
+  const separator = scope.querySelector<HTMLElement>('#pipeline-breadcrumb-separator')!;
+  const description = scope.querySelector<HTMLElement>('#pipeline-description')!;
+  const badge = scope.querySelector<HTMLElement>('#cd-badge')!;
+  const message = scope.querySelector<HTMLElement>('#message')!;
+  const sync = scope.querySelector<HTMLElement>('#sync-state')!;
+  const refreshButton = scope.querySelector<HTMLButtonElement>('#refresh')!;
+  let pipelines: Queue[] = [], readAvailable = false, active = true, pending = false, needsSignIn = false;
+  let accessRevision = 0, refreshAfterConnection = false;
+  const reads = new Set<AbortController>();
+  const visible = () => active && document.visibilityState === 'visible';
+  let selectedPage: string | null = null;
+  const page = () => pageRoutes.find(route => route.name === selectedPage);
+  const short = (sha?: string) => sha?.slice(0, 12) || 'Not reported';
+  const date = (value: string) => new Date(value).toLocaleString();
+  const reportCurrent = (queue?: Queue) => {
+    const age = queue?.reportedAt ? Date.now() - Date.parse(queue.reportedAt) : Infinity;
+    return readAvailable && age >= 0 && age <= Math.max(120000, (queue?.intervalSeconds ?? 60) * 3000);
+  };
+  const fresh = (queue?: Queue) => Boolean(queue?.available) && reportCurrent(queue);
+  function stopReads() { for (const read of reads) read.abort(); reads.clear(); }
+  async function api(name: string, body?: unknown, query = '', parameters: Record<string, string> = {}, options?: RefreshOptions): Promise<unknown> {
+    // A write invalidates any status sweep already in flight. Its late snapshots
+    // must not restore controls after the action marks the read model stale.
+    if (body) { stopReads(); markReadModelStale(); }
+    const revision = accessRevision;
+    const delegated = await remote()?.api(name, body, query, parameters, { ...options, onProgress: value => {
+      if (active && revision === accessRevision && !options?.signal?.aborted) options?.onProgress?.(value);
+    } });
+    if (revision !== accessRevision) throw Error('Employee access changed. Refresh to read current pipelines.');
+    if (delegated?.handled) return delegated.value;
+    throw Error('Pipeline device access is unavailable. Refresh to retry.');
+  }
+
+  function statusBadge(status: string, running = false) {
+    const state = ['Ready', 'Succeeded', 'Retry completed'].includes(status) ? 'good' : ['Blocked', 'Failed', 'Needs attention', 'Retry rejected', 'Retry uncertain'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
+    return element('span', status, 'status ' + state + (running ? ' stage-activity' : ''));
+  }
+  function stageCard(name: string, status: string, text: string, running = false) {
+    const card = element('section', undefined, 'workflow-row release-stage' + (running ? ' is-running' : ''));
+    card.setAttribute('aria-label', name + ': ' + status);
+    append(card, element('h3', name), statusBadge(status, running));
+    if (text) append(card, element('small', text, 'workflow-detail'));
+    return card;
+  }
+  type Step = View['definition']['steps'][number];
+  function renderTargetMetadata(view: Queue, stageId: string) {
+    const rows = element('dl', undefined, 'target-metadata');
+    for (const item of view.definition.targetMetadata ?? []) {
+      if (item.stageId !== stageId) continue;
+      const value = element('dd'); let url: URL | undefined;
+      try { if (item.url) { const parsed = new URL(item.url); if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) url = parsed; } } catch { /* Invalid links remain plain text. */ }
+      if (url) { const link = element('a', item.text); link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; append(value, link); }
+      else value.textContent = item.text;
+      append(rows, element('dt', item.label), value);
+    }
+    return rows;
+  }
+  function stepName(step: Pick<Step, 'id' | 'name'>) {
+    if (page()?.name !== 'public-api' || step.name && step.name !== step.id) return step.name || step.id;
+    return ({ build: 'Build', default: 'Production', 'verify-production': 'Production verification' } as Record<string, string>)[step.id] || step.id.replace(/[-_]+/g, ' ').replace(/^./, value => value.toUpperCase());
+  }
+  const latestAttempt = (view: View, stepId: string) => view.attempts.filter(attempt => attempt.runId === view.run?.id && attempt.stepId === stepId).sort((a, b) => b.attempt - a.attempt)[0];
+  function attemptStatus(attempt?: Attempt) {
+    if (!attempt) return 'Not recorded';
+    if (attempt.historicalOnly && attempt.closureConfirmed !== true) return 'Unknown';
+    if (attempt.status === 'queued' && attempt.closureConfirmed && typeof attempt.resultPreview === 'string') return 'Pending';
+    // The task runtime can report terminal state while its provider owner still
+    // runs. Only the pipeline attempt's confirmed observation closes this step.
+    if (attempt.task) return ({queued:'Waiting',running:'Running',succeeded:'Succeeded',blocked:'Blocked',cancelled:'Cancelled',unknown:'Unknown'} as const)[attempt.status];
+    if (attempt.status === 'blocked' || attempt.exitCode !== null && attempt.exitCode !== 0 || attempt.signal !== null) return 'Blocked';
+    if (attempt.status === 'succeeded') return attempt.exitCode === 0 ? 'Succeeded' : 'Completed · exit not recorded';
+    return { queued: 'Waiting', running: 'Running', cancelled: 'Cancelled', unknown: 'Unknown' }[attempt.status];
+  }
+  type LogState = { chunks: LogRead['chunks']; after: number; next: number | null; available: boolean | null; complete: boolean; truncated: boolean; pending: boolean; attempted: boolean; error: string; result?: LogRead['result']; resultRead?: boolean };
+  const logs = new Map<string, LogState>(), openLogs = new Set<string>(), openResults = new Set<string>(); let panelId = 0;
+  function renderLogs(attempt: Attempt, deviceId?: string) {
+    const key = attempt.runId + ':' + attempt.id, panel = element('div', undefined, 'step-logs');
+    if (attempt.historicalOnly) append(panel, element('small',
+      'Imported history' + (attempt.nativeRecordedStatus ? ' · Native recorded status: ' + attempt.nativeRecordedStatus : '') +
+      (attempt.closureConfirmed === true ? ' · Completion evidence retained.' : ' · Completion could not be confirmed.'), 'muted'));
+    if (attempt.error) append(panel, element('small', attempt.error, 'muted'));
+    if (attempt.task) {
+      const nativeStatus = attempt.task.nativeStatus ?? attempt.task.status;
+      const observing = attempt.status === 'running' && ['succeeded', 'failed', 'cancelled'].includes(nativeStatus);
+      append(panel, element('small', 'Agent task · ' + nativeStatus + (observing ? ' · Waiting for workflow completion evidence' : ''), 'muted'));
+      const taskDeviceId = attempt.task.deviceId ?? deviceId;
+      if (taskDeviceId && /^[a-f0-9]{16}$/.test(taskDeviceId) &&
+          typeof attempt.task.sessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
+        const link = element('a', 'Open agent task');
+        link.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
+        link.target = '_blank'; link.rel = 'noopener noreferrer'; append(panel, link);
+      }
+    }
+    if (attempt.logRef === null && typeof attempt.resultPreview === 'string') append(panel, element('pre', attempt.resultPreview, 'mono'));
+    if (attempt.logRef === null) { const button = element('button', 'View logs'); button.disabled = true; append(panel, button, element('small', 'Logs were not recorded for this attempt.', 'muted')); return panel; }
+    let state = logs.get(key);
+    if (!state) {
+      if (logs.size >= 16) { const oldest = logs.keys().next().value!; logs.delete(oldest); openLogs.delete(oldest); openResults.delete(oldest); }
+      state = { chunks: [], after: 0, next: null, available: null, complete: false, truncated: false, pending: false, attempted: false, error: '' }; logs.set(key, state);
+    }
+    const selected = state, toggle = element('button'), content = element('div'), status = element('small', '', 'muted'), output = element('pre', '', 'mono'), more = element('button');
+    toggle.type = more.type = 'button'; output.tabIndex = 0; output.setAttribute('aria-label', 'Command output');
+    content.id = 'step-logs-' + (++panelId); toggle.setAttribute('aria-controls', content.id); status.setAttribute('role', 'status');
+    append(content, status, output, more); append(panel, toggle, content);
+    const resultBox = element('div'), resultLabel = element('small', attempt.task ? 'Last agent message' : 'Return message', 'muted');
+    const resultPreview = element('pre', '', 'mono'), resultFull = element('pre', '', 'mono'), resultToggle = element('button'), resultStatus = element('small', '', 'muted');
+    resultToggle.type = 'button'; resultFull.tabIndex = 0;
+    resultFull.id = 'step-result-' + (++panelId); resultToggle.setAttribute('aria-controls', resultFull.id);
+    append(resultBox, resultLabel, resultPreview, resultToggle, resultFull, resultStatus); append(panel, resultBox);
+    const paint = () => {
+      const hasPreview = typeof attempt.resultPreview === 'string', expanded = openResults.has(key);
+      resultBox.hidden = !hasPreview && !selected.result;
+      resultPreview.textContent = attempt.resultPreview ?? selected.result?.message.slice(0, 500) ?? '';
+      resultPreview.hidden = expanded && Boolean(selected.result);
+      resultFull.hidden = !expanded || !selected.result; resultFull.textContent = selected.result?.message ?? '';
+      resultToggle.hidden = !attempt.resultTruncated && !selected.result?.truncated && (selected.result?.message.length ?? 0) <= 500;
+      resultToggle.textContent = expanded ? 'Collapse message' : 'Expand message';
+      resultToggle.setAttribute('aria-expanded', String(expanded)); resultToggle.disabled = selected.pending;
+      resultStatus.hidden = !expanded;
+      resultStatus.textContent = selected.pending ? 'Reading saved message…' : selected.error ||
+        (selected.result?.truncated ? 'Showing a bounded saved message.' : selected.resultRead && !selected.result ? 'The full saved message is unavailable.' : '');
+      const open = openLogs.has(key); content.hidden = !open; toggle.textContent = open ? 'Hide logs' : 'View logs'; toggle.setAttribute('aria-expanded', String(open));
+      status.textContent = selected.error || (selected.pending ? 'Reading logs…' : selected.available === false ? 'Logs are unavailable for this attempt.' : attempt.historicalOnly && selected.available && !selected.complete ? 'Saved logs are incomplete; execution closure is unknown.' : selected.truncated ? 'Showing a bounded log excerpt.' : selected.complete ? 'End of logs.' : selected.available ? 'More output may be available.' : '');
+      output.textContent = selected.chunks.map(chunk => chunk.text).join('');
+      more.textContent = selected.next !== null ? 'Load more logs' : 'Refresh logs'; more.disabled = selected.pending || selected.complete;
+      toggle.disabled = selected.pending;
+    };
+    const load = async (readResult = false) => {
+      if (selected.pending || needsSignIn || !visible() || selected.complete && !readResult) return;
+      const after = selected.after; selected.pending = true; selected.attempted = true; selected.error = ''; paint();
+      try {
+        const value = await api('logs', undefined, '?after=' + after, { runId: attempt.runId, attemptId: attempt.id }) as LogRead;
+        if (!value || value.after !== after || !Array.isArray(value.chunks) || value.chunks.length > 256 ||
+          typeof value.available !== 'boolean' || typeof value.complete !== 'boolean' || typeof value.truncated !== 'boolean' ||
+          value.nextCursor !== null && (!Number.isSafeInteger(value.nextCursor) || value.nextCursor < Math.max(0, after))) throw Error('Log response could not be confirmed.');
+        if (value.result !== undefined) {
+          if (!value.result || typeof value.result.message !== 'string' || value.result.message.length > 49152 ||
+              typeof value.result.truncated !== 'boolean' || Object.keys(value.result).some(key => key !== 'message' && key !== 'truncated')) throw Error('Saved message could not be confirmed.');
+          selected.result = value.result;
+        }
+        selected.resultRead = true;
+        if (!value.available) {
+          selected.chunks = []; selected.after = 0; selected.next = null;
+          selected.available = false; selected.complete = false; selected.truncated = false;
+          return;
+        }
+        let cursor = after, bytes = selected.chunks.reduce((sum, chunk) => sum + chunk.text.length, 0);
+        for (const chunk of value.chunks) {
+          if (!Number.isSafeInteger(chunk.sequence) || chunk.sequence <= cursor || !['stdout', 'stderr'].includes(chunk.stream) || typeof chunk.text !== 'string' || chunk.text.length > 4096) throw Error('Log sequence changed. Refresh to inspect the saved attempt.');
+          cursor = chunk.sequence;
+          selected.chunks.push(chunk); bytes += chunk.text.length; selected.after = cursor;
+          // Keep a bounded rolling tail, while allowing an incomplete server
+          // excerpt to continue past an earlier truncation boundary.
+          while (bytes > 262144 || selected.chunks.length > 1024) { bytes -= selected.chunks.shift()!.text.length; selected.truncated = true; }
+        }
+        if (value.nextCursor !== null && value.nextCursor < cursor) throw Error('Log cursor changed. Refresh to inspect the saved attempt.');
+        selected.available = value.available; selected.complete = value.complete; selected.next = value.nextCursor; selected.truncated ||= value.truncated;
+        if (value.nextCursor !== null) selected.after = value.nextCursor;
+      } catch (error) { selected.error = error instanceof Error ? error.message : 'Logs unavailable. Refresh to retry.'; }
+      finally { selected.pending = false; if (panel.isConnected) paint(); }
+    };
+    toggle.onclick = () => { if (openLogs.has(key)) openLogs.delete(key); else openLogs.add(key); paint(); if (openLogs.has(key) && selected.available === null) void load(); };
+    resultToggle.onclick = () => {
+      if (openResults.has(key)) openResults.delete(key); else openResults.add(key);
+      paint(); if (openResults.has(key) && !selected.result) void load(true);
+    };
+    more.onclick = () => { void load(); }; paint();
+    if (openLogs.has(key) && !selected.attempted) queueMicrotask(() => { if (panel.isConnected) void load(); });
+    return panel;
+  }
+  const nativeRequests = new Set<string>();
+  async function changeDevicePipeline(view: Queue, name: string, body: unknown, parameters: Record<string,string> = {}) {
+    const key = view.definition.id;
+    if (nativeRequests.has(key)) return;
+    nativeRequests.add(key); render();
+    try {
+      await api(name, body, '', { pipelineId:key, ...parameters });
+      message.textContent = 'Pipeline change saved.';
+    } catch (error) { message.textContent = error instanceof Error ? error.message : 'Pipeline change could not be confirmed. Refresh before retrying.'; }
+    finally { nativeRequests.delete(key); markReadModelStale(); render(); }
+  }
+  function renderDeviceControls(view: Queue) {
+    const controls = element('section', undefined, 'pipeline-controls'), management = view.management!;
+    const disabled = !management.canManage || !fresh(view) || needsSignIn || nativeRequests.has(view.definition.id);
+    const build = actionButton('New build', () => changeDevicePipeline(view, 'deviceRun', {
+      requestId:crypto.randomUUID(), sourceCommit:management.sourceCommit,
+      expectedRunId:management.activeRunId || management.lastRunId || null,
+    }));
+    build.disabled = disabled || Boolean(management.pendingSourceCommit) || Boolean(view.configurationError) || view.run?.status === 'running';
+    append(controls, build);
+    const settings = element('details'); append(settings, element('summary', 'Progression settings'));
+    for (const step of view.definition.steps) {
+      const enabled = management.gates[step.id] !== false, row = element('div', undefined, 'workflow-row');
+      const toggle = actionButton(enabled ? 'Pause' : 'Enable', () => changeDevicePipeline(view, 'deviceGate',
+        { enabled:!enabled, expectedRevision:management.revision }, { commandId:step.id }));
+      toggle.disabled = disabled; toggle.setAttribute('aria-label', (enabled ? 'Pause ' : 'Enable ') + stepName(step));
+      append(row, element('span', stepName(step)), toggle); append(settings, row);
+    }
+    append(controls, settings); return controls;
+  }
+  const openSteps = new Set<string>();
+  function renderStep(view: Queue, step: Step, compact = false, name = stepName(step)) {
+    const attempt = latestAttempt(view, step.id), current = fresh(view);
+    const waiting = !attempt && !view.attemptsTruncated && view.run && ['queued', 'running'].includes(view.run.status);
+    const status = !current ? 'Unknown' : waiting ? 'Waiting' : compact && !attempt && view.run?.status === 'superseded' ? 'Superseded' : attemptStatus(attempt);
+    const outcome = attempt ? 'Attempt ' + attempt.attempt + (attempt.exitCode === null ? '' : ' · Exit ' + attempt.exitCode) : '';
+    const text = compact ? outcome : (step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script) + (attempt ? ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)) : ' · Step attempts have not been reported.');
+    const card = stageCard(name, status, text, current && attempt?.status === 'running');
+    if (attempt?.resultPreview) { const detail=element('p',attempt.resultPreview,'stage-message');detail.setAttribute('role','status');append(card,detail); }
+    append(card, renderTargetMetadata(view, step.id));
+    if (view.management?.canManage && view.run && !view.run.historicalOnly && attempt && !attempt.historicalOnly &&
+        attempt.closureConfirmed === true && ['blocked','unknown'].includes(attempt.status)) {
+      const retry = actionButton('Retry ' + ('agent' in step ? 'workflow' : 'step'), () => changeDevicePipeline(view, 'deviceRetry',
+        { attemptId:attempt.id }, { runId:view.run!.id, commandId:step.id }));
+      retry.disabled = !fresh(view) || needsSignIn || nativeRequests.has(view.definition.id);
+      append(card, retry);
+    }
+    if (attempt) append(card, renderLogs(attempt, view.runnerId)); else if (!compact) append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
+    const earlier = view.attempts.filter(value => value.runId === view.run?.id && value.stepId === step.id && value.id !== attempt?.id).sort((a, b) => b.attempt - a.attempt);
+    if (earlier.length) {
+      const key = view.run!.id + ':' + step.id, saved = element('details', undefined, 'workflow-detail'); saved.open = openSteps.has(key); saved.ontoggle = () => { if (saved.open) openSteps.add(key); else openSteps.delete(key); }; append(saved, element('summary', 'Earlier attempts (' + earlier.length + ')'));
+      for (const previous of earlier) { const row = stageCard('Attempt ' + previous.attempt, attemptStatus(previous), step.agent ? 'Agent workflow' : previous.exitCode === null ? 'Exit not recorded' : 'Exit ' + previous.exitCode); append(row, renderLogs(previous, view.runnerId)); append(saved, row); }
+      append(card, saved);
+    }
+    return card;
+  }
+  type Stage = { name: string; command: Step; workflows: Step[] };
+  function stageCommands(steps: Step[], persisted?: View['definition']['stages']): Stage[] {
+    if (persisted) return persisted.map(stage => ({name:stage.name,command:stage.command,workflows:stage.workflows}));
+    const stages: Stage[] = [];
+    for (const step of steps) {
+      const stage = stages.at(-1);
+      if (stage && step.id.startsWith('verify-')) stage.workflows.push(step);
+      else stages.push({ name: stepName(step), command: step, workflows: [] });
+    }
+    return stages;
+  }
+  function renderQueuedSource(container: HTMLElement, view: Queue, commit: string | undefined) {
+    const queued = view.target?.queuedSourceCommit;
+    if (queued && queued !== commit) append(container, element('small', 'Queued ' + short(queued), 'muted'));
+  }
+  function renderLayout(view: Queue, entries: NonNullable<View['definition']['layout']>, scope = ''): HTMLElement {
+    const flow = element('section', undefined, 'release-workflow');
+    for (const entry of entries) {
+      if ('parallel' in entry) {
+        const branches = element('div', undefined, 'platform-branches');
+        for (const [name, children] of Object.entries(entry.parallel)) {
+          const lane = element('section', undefined, 'platform-lane');
+          lane.setAttribute('aria-label', name);
+          append(lane, element('h2', name, 'platform-name'), renderLayout(view, children, scope ? scope + '/' + name : name));
+          append(branches, lane);
+        }
+        append(flow, branches);
+      } else {
+        const key = (scope ? scope + '/' : '') + entry.id;
+        const command = view.definition.steps.find(step => step.id === key);
+        if (!command) { append(flow, element('p', 'Stage configuration is unavailable.', 'muted')); continue; }
+        append(flow, renderStep(view, command, false, entry.name ?? entry.id));
+        if (entry.workflows?.length) {
+          const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
+          box.setAttribute('aria-label', (entry.name ?? entry.id) + ' workflows');
+          append(box, element('h3', 'Workflows'), rows);
+          for (const item of entry.workflows) {
+            const workflow = view.definition.steps.find(step => step.id === (scope ? scope + '/' : '') + item.id);
+            if (workflow) append(rows, renderStep(view, workflow, true, item.name ?? item.id));
+          }
+          append(flow, box);
+        }
+      }
+    }
+    return flow;
+  }
+  function renderSteps(view: Queue) {
+    if (view.definition.layout) return renderLayout(view, view.definition.layout);
+
+    const lane = element('section', undefined, 'platform-lane');
+    lane.setAttribute('aria-label', view.definition.name + ' pipeline'); append(lane, element('h2', view.definition.name, 'platform-name'));
+    append(lane, element('small', 'Source ' + short(view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit), 'muted'));
+    renderQueuedSource(lane, view, view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit);
+    append(lane, renderTargetMetadata(view, 'source'));
+    if (view.attemptsTruncated) append(lane, element('small', 'Older command attempts are unavailable in this bounded run record.', 'muted'));
+    if (reportCurrent(view) && !view.available) append(lane, element('p', 'This pipeline is not configured on the original runner.', 'muted'));
+    if (!view.definition.steps.length) {
+      append(lane, element('p', 'The runner has not reported command step metadata.', 'muted'));
+
+    }
+    for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
+      append(lane, renderStep(view, stage.command, false, stage.name));
+      if (stage.workflows.length) {
+        const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
+        box.setAttribute('aria-label', stage.name + ' workflows');
+        append(box, element('h3', 'Workflows'), rows);
+        for (const workflow of stage.workflows) append(rows, renderStep(view, workflow, true));
+        append(lane, box);
+      }
+    }
+    return lane;
+  }
+  type HistoryState = { runs: Run[]; next: string | null; pending: boolean; loaded: boolean; error: string };
+  const histories = new Map<string, HistoryState>(), runDetails = new Map<string, RunDetail>(), openHistory = new Set<string>(), openRuns = new Set<string>();
+  function renderHistory(view: Queue) {
+    const id = view.definition.id, box = element('details', undefined, 'saved-workflows'); box.open = openHistory.has(id);
+    append(box, element('summary', view.definition.name + ' · Run history'));
+    let state = histories.get(id); if (!state) { state = { runs: [], next: null, pending: false, loaded: false, error: '' }; histories.set(id, state); }
+    const selected = state, rows = element('div'), status = element('p', '', 'muted'), more = element('button', 'Load run history'); append(box, status, rows, more);
+    const paint = () => {
+      status.textContent = selected.error || (selected.pending ? 'Reading run history…' : selected.loaded && !selected.runs.length ? 'No saved runs are available.' : '');
+      more.disabled = selected.pending; more.hidden = selected.loaded && selected.next === null; more.textContent = selected.loaded ? 'Load more runs' : 'Load run history'; rows.replaceChildren();
+      for (const run of selected.runs) {
+        const row = element('details'), summary = element('summary', short(run.sourceCommit) + ' · ' + run.status + ' · ' + date(run.startedAt || run.createdAt)); row.open = openRuns.has(run.id); row.ontoggle = () => { if (row.open) openRuns.add(run.id); else openRuns.delete(run.id); }; append(row, summary);
+        if (run.historicalOnly) append(row, element('small',
+          'Imported history' + (run.nativeRecordedStatus ? ' · Native recorded status: ' + run.nativeRecordedStatus : '') +
+          (run.legacyHistoryComplete === true ? ' · Saved execution evidence retained.' : ' · History is incomplete; outcome is unknown.'), 'muted'));
+        const content = element('div'), read = element('button', 'View step attempts'); append(row, content, read); append(rows, row);
+        const show = (value: RunDetail) => {
+          content.replaceChildren();
+          if (value.attemptsTruncated) append(content, element('p', 'Older command attempts are unavailable in this bounded run record.', 'muted'));
+          for (const step of value.steps) {
+            const attempts = value.attempts.filter(attempt => attempt.stepId === step.id).sort((a, b) => a.attempt - b.attempt);
+            const execution = step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script;
+            if (!attempts.length) append(content, stageCard(stepName(step), 'Not recorded', execution + ' · No attempt was recorded.'));
+            for (const attempt of attempts) {
+              const card = stageCard(stepName(step), attemptStatus(attempt), execution + ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)));
+              append(card, renderLogs(attempt, view.runnerId)); append(content, card);
+            }
+          }
+          read.hidden = true;
+        };
+        const saved = runDetails.get(run.id); if (saved) show(saved);
+        read.onclick = async () => {
+          if (needsSignIn || !visible()) return;
+          read.disabled = true;
+          try { const value = await api('run', undefined, '', { runId: run.id }) as RunDetail; if (value.run.id !== run.id || value.run.pipelineId !== id || !Array.isArray(value.attempts) || value.attempts.some(attempt => attempt.runId !== run.id)) throw Error('Saved run could not be confirmed.'); if (runDetails.size >= 32) runDetails.delete(runDetails.keys().next().value!); runDetails.set(run.id, value); if (row.isConnected) show(value); }
+          catch (error) { content.textContent = error instanceof Error ? error.message : 'Run history unavailable.'; }
+          finally { read.disabled = false; }
+        };
+      }
+    };
+    const load = async () => {
+      if (selected.pending || needsSignIn || !visible() || selected.loaded && selected.next === null) return;
+      selected.pending = true; selected.error = ''; paint();
+      try {
+        const query = '?pipelineId=' + encodeURIComponent(id) + '&limit=20' + (selected.next ? '&cursor=' + encodeURIComponent(selected.next) : '');
+        const value = await api('runs', undefined, query) as RunList;
+        if (value.pipelineId !== id || !Array.isArray(value.runs) || value.runs.some(run => run.pipelineId !== id)) throw Error('Run history could not be confirmed.');
+        for (const run of value.runs) if (!selected.runs.some(saved => saved.id === run.id)) selected.runs.push(run);
+        selected.runs = selected.runs.slice(-100); selected.next = value.nextCursor; selected.loaded = true;
+      } catch (error) { selected.error = error instanceof Error ? error.message : 'Run history unavailable.'; }
+      finally { selected.pending = false; if (box.isConnected) paint(); }
+    };
+    box.ontoggle = () => { if (box.open) { openHistory.add(id); if (!selected.loaded) void load(); } else openHistory.delete(id); };
+    more.onclick = () => { void load(); }; paint(); return box;
+  }
+  function pipelineState(selected: PipelinePageRoute) {
+    const views = pipelines.filter(view => selected.pipelineId ? view.definition.id === selected.pipelineId : view.definition.packageName === selected.packageName), blockers: string[] = [];
+    let setup = !views.length, failed = false;
+    if (!readAvailable) blockers.push('Current pipeline status is unavailable.');
+    if (!views.length) blockers.push('The original runner has not reported this pipeline configuration.');
+    for (const view of views) {
+      const name = view.definition.name;
+      if (!reportCurrent(view)) { blockers.push(name + ': current run progress is unknown.'); continue; }
+      if (view.configurationError) { setup = true; blockers.push(name + ': ' + view.configurationError); continue; }
+      if (!view.available) { setup = true; blockers.push(name + ': pipeline configuration is missing on the original runner.'); continue; }
+      if (!view.definition.steps.length) { setup = true; blockers.push(name + ': step configuration is unavailable.'); }
+      if (view.status === 'blocked' || view.definition.steps.some(step => attemptStatus(latestAttempt(view, step.id)) === 'Blocked')) { failed = true; blockers.push(name + ': a command is blocked.'); }
+      if (view.status === 'unknown') blockers.push(name + ': current run progress is unknown.');
+      if (!view.run) blockers.push(name + ': native run identity has not been reported.');
+      if (view.management) for (const step of view.definition.steps) if (view.management.gates[step.id] === false) blockers.push(name + ': ' + stepName(step) + ' progression is disabled.');
+    }
+    return { views, blockers, label: blockers.length ? failed ? 'Blocked' : setup ? 'Setup needed' : 'Blocked' : 'Progression enabled', style: blockers.length ? 'blocked' : 'good' };
+  }
+  function cdBadge(selected: PipelinePageRoute) { const state = pipelineState(selected), badge = element('span', state.label, 'status cd-badge ' + state.style); badge.title = state.blockers.join(' ') || 'All configured command progressions are enabled.'; return badge; }
+  const openHistoryPages = new Set<string>();
+  function render() {
+    const selected = page(); list.hidden = Boolean(selected); detail.hidden = !selected;
+    title.textContent = selected?.name || 'Pipelines'; back.hidden = !selected; separator.hidden = !selected;
+    description.textContent = selected?.description || ''; description.hidden = !selected?.description; refreshButton.hidden = false; badge.hidden = !selected;
+    list.replaceChildren(); detail.replaceChildren();
+    if (!selected) {
+      const nav = element('nav', undefined, 'pipeline-list'); nav.setAttribute('aria-label', 'Pipelines');
+      for (const route of pageRoutes) { const link = element('a', undefined, 'list-row'); link.href = '#'; link.onclick = event => { event.preventDefault(); selectedPage = route.name; render(); }; const copy = element('span', undefined, 'pipeline-copy'); append(copy, element('strong', route.name), element('small', route.description, 'pipeline-description')); const arrow = element('span', '→', 'list-arrow'); arrow.setAttribute('aria-hidden', 'true'); append(link, copy, cdBadge(route), arrow); append(nav, link); }
+      append(list, nav); return;
+    }
+    const { views, blockers, label, style } = pipelineState(selected); badge.textContent = label; badge.title = blockers.join(' '); badge.className = 'status cd-badge ' + style;
+    if (blockers.length) { const reasons = element('ul', undefined, 'muted'); reasons.setAttribute('aria-label', 'Continuous deployment blockers'); for (const reason of blockers) append(reasons, element('li', reason)); append(detail, reasons); }
+    {
+      const flow = element('section', undefined, views.length > 1 ? 'platform-flow' : 'release-workflow');
+      const commits = [...new Set(views.map(view => view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit).filter(Boolean))];
+      append(flow, stageCard('Source', views.length && views.every(view => fresh(view) && (view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit)) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : 'Source identities are reported separately for each pipeline.'));
+      const branches = element('div', undefined, views.length > 1 ? 'platform-branches' : 'release-workflow');
+      for (const view of views) { append(detail, element('p', view.definition.name + ' · ' + (view.reportedAt ? (fresh(view) ? 'Reported ' : 'Last reported · current progress unknown · ') + date(view.reportedAt) : 'Current run status has not been reported.'), 'muted')); append(branches, renderSteps(view)); }
+      append(flow, branches); append(detail, flow);
+    }
+    for (const view of views) if (view.management) append(detail, renderDeviceControls(view));
+    const history = element('details', undefined, 'pipeline-history'); history.open = openHistoryPages.has(selected.name);
+    history.ontoggle = () => { if (history.open) openHistoryPages.add(selected.name); else openHistoryPages.delete(selected.name); };
+    append(history, element('summary', 'History'));
+    for (const view of views) append(history, renderHistory(view));
+    append(detail, history);
+  }
+  function markReadModelStale() {
+    readAvailable = false;
+    sync.textContent = 'Refresh to read the latest status';
+  }
+  function applyReadModel(value: ReadModel) {
+    if (!value || !Array.isArray(value.pipelines)) throw Error('Pipeline response is unavailable.');
+    const discovered = remote()?.pageRoutes?.();
+    if (discovered) {
+      const devices = discovered.filter(route => value.pipelines.some(view => view.definition.id === route.pipelineId));
+      pageRoutes.splice(0, pageRoutes.length, ...devices);
+    }
+    pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey }));
+    readAvailable = true;
+    message.textContent = ''; render();
+  }
+  // One initial refresh. Results arrive independently; only an explicit Refresh
+  // starts another roster read, never navigation, focus, device events or writes.
+  async function refresh() {
+    if (pending || !active || needsSignIn) return;
+    const controller = new AbortController(); reads.add(controller);
+    pending = true; refreshButton.disabled = true; sync.textContent = 'Updating…';
+    try {
+      const value = await api('pipelines', undefined, '', {}, {
+        signal: controller.signal,
+        onProgress: value => applyReadModel(value as ReadModel),
+      }) as ReadModel;
+      if (!active || controller.signal.aborted) return;
+      applyReadModel(value);
+      sync.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch (error) { if (active && !controller.signal.aborted) { readAvailable = false; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
+    finally { reads.delete(controller); pending = false; refreshButton.disabled = false;
+      if (refreshAfterConnection) { refreshAfterConnection = false; void refresh(); }
+    }
+  }
+  function navigate() {  render(); }
+  refreshButton.onclick = () => { histories.clear(); runDetails.clear(); logs.clear(); void refresh(); };
+  listen('aglit:pipeline-access-revoked', () => {
+    accessRevision++; stopReads();
+    histories.clear(); runDetails.clear(); logs.clear();
+    openLogs.clear(); openResults.clear(); openSteps.clear(); openHistory.clear(); openRuns.clear();
+    pipelines = []; pageRoutes.splice(0, pageRoutes.length);
+    readAvailable = false;
+    message.textContent = 'Employee access changed. Refresh to read current pipelines.';
+    sync.textContent = 'Current status unavailable'; render();
+  });
+  listen('aglit:pipeline-connected', () => {
+    if (pending) refreshAfterConnection = true; else void refresh();
+  });
+  listen('aglit:pipelines-changed', () => { markReadModelStale(); render(); });
+  back.onclick = event => { event.preventDefault(); selectedPage = null; render(); };
+  listen('pagehide', () => { active = false; stopReads(); });
+  listen('pageshow', () => { active = true; }); navigate(); void refresh();
+  return () => { active = false; stopReads(); for (const remove of listeners) remove(); };
+}

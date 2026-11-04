@@ -9,6 +9,12 @@ Show a mini computer for a personal assistant doing useful work. Build each prev
 
 ## Choose the scene and platform
 
+- Write headlines about Aglit's capabilities, with the visible task as supporting evidence. Do not position Aglit as a finance app because a scene contains a budget. User-rejected copy overrides historical title reuse; update every platform, export size, preview and download together. See the copy guidance in [Polished multi-device galleries](references/polished-galleries.md).
+
+- Typography contract for the coordinated gallery: exactly one-line headline in Georgia Bold (700) and one-line description in Segoe UI Regular (400). Use the fixed per-canvas pixel sizes in [Polished multi-device galleries](references/polished-galleries.md#typography-contract); shorten copy instead of wrapping. Inspect actual rendered bounds before accepting exports.
+
+- For a coordinated gallery refresh with headlines, supporting descriptions, phone/tablet/desktop frames and foldable concepts, follow [Polished multi-device galleries](references/polished-galleries.md). Use its reproducible HTML renderer and visual acceptance checks. A successful export is not an approved design: inspect every composition and its smallest delivery size before selecting it for the canonical catalog.
+
 - Lead with the core experience: a working desktop stream and multiple chats. Include both when requested; do not silently replace them with a text-only result. [Scene recipes](references/scene-recipes.md) covers these and useful file, coding, chess, and research examples.
 - Plan the functional scenes before applying artwork. Include stock updates and personal-finance organization when requested, with the real work, live thumbnails, navigation, and resulting files in context. Read [Art direction and repairs](references/art-direction.md) for making these captures eye-catching and repairing blank areas when authorized.
 - Mobile embeds the shared UI, so an existing authenticated Chrome tab at the appropriate responsive width is useful for ordinary mobile artwork. Use one owned tab through CUA and preserve unrelated chats and browser sessions.

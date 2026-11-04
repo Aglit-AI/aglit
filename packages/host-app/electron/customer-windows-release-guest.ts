@@ -1,3 +1,6 @@
+import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
+import {customerWindowsHostTransport} from './customer-windows-host-transport';
+
 /** Fixed native owner's one-use normal provider turn. Local SDK authorization
  * and all agent/tool approvals remain enforced; no direct tool-execution grant. */
 export const WINDOWS_RELEASE_GUEST_PROGRAM=String.raw`
@@ -118,14 +121,14 @@ const finalJob=await request('/customer-guest/session-job-state',{sessionId});ne
 const proof={requestId:data.requestId,deviceId:data.selector.deviceId,deviceFingerprint:data.selector.deviceFingerprint,vmId:owner.vmId,ownerSha256:hash(canonical(owner)),runtime,agentId,sessionId,taskId,provider:selection.provider,model:selection.model,selectionSha256:hash(canonical(selection)),accountSha256:hash(canonical(account)),computerInventorySha256,ledgerSha256:hash(canonical(tools)),conversationSha256:hash(canonical(chat)),artifacts:[titled,computer,computerClosed,opened,verifiedView,closed].map(x=>({id:x.tool.id,filename:x.filename,sha256:x.artifactSha256})),terminalViewId:observed.id,startedAt,completedAt:Date.now()};write('completed',proof);process.stdout.write(JSON.stringify(proof));
 `;
 
-export const WINDOWS_RELEASE_GUEST_NATIVE=String.raw`
+export const WINDOWS_RELEASE_GUEST_NATIVE=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation'))-or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId-or $sid -cne $r.owner.guestSid){throw 'Original guest required'}
-$parent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest';$node=Join-Path $parent 'application\resources\app.asar.unpacked\dist-electron\runtime\node.exe'
+$parent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest';$node=Join-Path $parent 'host-transport-v1\node.exe'
 function Private($p){$i=Get-Item -LiteralPath $p -Force;$a=Get-Acl -LiteralPath $p;if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $a.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Original private guest required'};foreach($e in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($e.AccessControlType -ne 'Allow'-or $e.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Original private guest required'}}}
-Private $parent;Private (Join-Path $parent 'profile');$at=Join-Path $parent 'application';Private $at;foreach($part in @('resources','app.asar.unpacked','dist-electron','runtime')){$at=Join-Path $at $part;Private $at};Private $node
-$i=Get-Item -LiteralPath $node -Force;if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint)-or (Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.nodeSha256){throw 'Admitted original guest Node required'}
+Private $parent;Private (Join-Path $parent 'profile');Private (Join-Path $parent 'host-transport-v1');[AglitPrivateGuestFile]::Verify($node,$sid,$true)
+$i=Get-Item -LiteralPath $node -Force;if($r.nodeSha256 -cne '${customerWindowsHostTransport.sha256}' -or $i.Length -ne ${customerWindowsHostTransport.bytes} -or (Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash.ToLowerInvariant() -cne '${customerWindowsHostTransport.sha256}'){throw 'Admitted original Host transport required'}
 $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$node;$start.Arguments='-e "eval(Buffer.from('''+$r.program+''',''base64'').toString(''utf8''))"';$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
 if($start.Arguments.Length+$node.Length+4 -gt 32766){throw 'Bounded fixed native command line required'}
 $start.EnvironmentVariables.Clear();foreach($name in @('SystemRoot','WINDIR','TEMP','TMP','LOCALAPPDATA','USERPROFILE')){if([Environment]::GetEnvironmentVariable($name)){$start.EnvironmentVariables[$name]=[Environment]::GetEnvironmentVariable($name)}}
