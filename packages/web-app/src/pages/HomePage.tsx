@@ -1,3 +1,4 @@
+import { AuthenticationDialogHeader } from '../../../shared-ui/src/components/AuthenticationDialogHeader';
 import { desktopOAuthCallbackTarget } from '@aglit-ai/host-setup-shared/desktop-oauth-callback';
 import {
   type CSSProperties,
@@ -2621,7 +2622,7 @@ function MarketingHomePage() {
 
       {isLoginDialogOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md overflow-hidden rounded-[28px] border border-black/10 bg-white shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)]">
+          <div className="aglit-auth-surface w-full max-w-[400px] overflow-hidden rounded-2xl border border-black/10 bg-white shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)]">
             {isLoginDialogEmailMode ? (
               <CompanyEmailLoginDialog
                 isOpen
@@ -2648,33 +2649,17 @@ function MarketingHomePage() {
                 showCloseButton
                 showHeader
                 className="w-full rounded-none border-0 bg-transparent shadow-none"
-                contentClassName="px-5 py-4"
-                headerClassName="px-5 py-4"
+                contentClassName="px-8 pb-8"
               />
             ) : (
               <>
-                <div className="border-b border-black/10 bg-white px-5 py-4 text-black">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-lg font-semibold text-black">Login</h2>
-                      <p className="mt-1 text-sm text-black/65">
-                        Continue with your preferred sign-in method.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={closeLoginDialog}
-                      className="rounded-md border border-black/15 px-2 py-1 text-xs font-medium text-black/70 transition-colors hover:border-black/30 hover:text-black"
-                    >
-                      Close
-                    </button>
-                  </div>
-                </div>
-                <div className="space-y-3 bg-white px-5 py-4 text-black">
+                <AuthenticationDialogHeader title="Sign in or sign up"
+                  description="Continue with your preferred sign-in method." onClose={closeLoginDialog} />
+                <div className="space-y-3 bg-white px-8 pb-8 text-black">
                   <button
                     type="button"
                     onClick={openLoginEmailDialog}
-                    className="flex w-full items-center justify-center gap-2 rounded-full border border-black bg-black px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-neutral-800"
+                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-black bg-black px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-neutral-800"
                   >
                     <span>Login with Company Email</span>
                   </button>
@@ -2688,10 +2673,10 @@ function MarketingHomePage() {
                         void startLoginSignIn('google');
                       }}
                       disabled={loginAuthProvider !== null}
-                      className="flex w-full items-center justify-center gap-2 rounded-full border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50 disabled:opacity-60"
+                      className="flex w-full items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50 disabled:opacity-60"
                     >
                       {loginAuthProvider === 'google' ? (
-                        <div className="h-4 w-4 animate-spin rounded-full border-2 border-black border-t-transparent" />
+                        <div className="h-4 w-4 animate-spin rounded-lg border-2 border-black border-t-transparent" />
                       ) : (
                         <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
                           <path
@@ -2720,10 +2705,10 @@ function MarketingHomePage() {
                         void startLoginSignIn('apple');
                       }}
                       disabled={loginAuthProvider !== null}
-                      className="flex w-full items-center justify-center gap-2 rounded-full border border-black bg-black px-4 py-2.5 text-sm font-medium text-white transition hover:bg-neutral-800 disabled:opacity-60"
+                      className="flex w-full items-center justify-center gap-2 rounded-lg border border-black bg-black px-4 py-2.5 text-sm font-medium text-white transition hover:bg-neutral-800 disabled:opacity-60"
                     >
                       {loginAuthProvider === 'apple' ? (
-                        <div className="h-4 w-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                        <div className="h-4 w-4 rounded-lg border-2 border-white border-t-transparent animate-spin" />
                       ) : (
                         <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
                           <path

@@ -6,11 +6,24 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawn}=require('node:child_process');
 async function refresh(){
  const root=path.resolve(__dirname,'../..'),state=path.join(os.homedir(),'.aglit-ai/development/private-dev-api');
- const current=JSON.parse(fs.readFileSync(path.join(state,'wrangler.json'),'utf8'));
+ const liveConfig=path.join(state,'wrangler.json'),previousConfig=fs.readFileSync(liveConfig);
+ const current=JSON.parse(previousConfig);
  if(current.name!=='aglit-private-development-api'||current.vars?.AGLIT_APP_ORIGIN!=='https://console.aglit.app')throw Error('Private Dev Worker required');
+ // Source changes may add a Durable Object. Refresh its local binding and
+ // migration together with the compiled snapshot, preserving private settings.
+ const canonical=require('smol-toml').parse(fs.readFileSync(path.join(root,'packages/public-api/wrangler.toml'),'utf8'));
+ const bindings=[...(current.durable_objects?.bindings||[])],migrations=[...(current.migrations||[])];
+ for(const binding of canonical.durable_objects?.bindings||[]){
+  const existing=bindings.find(item=>item.name===binding.name);
+  if(existing&&existing.class_name!==binding.class_name)throw Error('Local Durable Object binding conflicts with source');
+  if(!existing)bindings.push(binding);
+ }
+ for(const migration of canonical.migrations||[])if(!migrations.some(item=>item.tag===migration.tag))migrations.push(migration);
+ const updatedConfig={...current,durable_objects:{...current.durable_objects,bindings},migrations};
+ const writeConfig=body=>{fs.writeFileSync(liveConfig+'.next',body,{mode:0o600});fs.renameSync(liveConfig+'.next',liveConfig);};
  const output=path.join(os.homedir(),'.aglit-ai/pipelines/private-dev-api-snapshot');
  const build=path.join(output,'build-'+Date.now());fs.mkdirSync(build,{recursive:true,mode:0o700});
- const config={...current,main:path.join(root,'packages/public-api/src/worker/public-api-worker.ts'),no_bundle:false,find_additional_modules:false,alias:{...current.alias,'@aglit-ai/types/task-email-template':path.join(root,'packages/types/src/task-email-template.ts')}};
+ const config={...updatedConfig,main:path.join(root,'packages/public-api/src/worker/public-api-worker.ts'),no_bundle:false,find_additional_modules:false,alias:{...current.alias,'@aglit-ai/types/task-email-template':path.join(root,'packages/types/src/task-email-template.ts')}};
  const configFile=path.join(build,'wrangler.json');fs.writeFileSync(configFile,JSON.stringify(config),{mode:0o600});
  const cli=path.join(path.dirname(require.resolve('wrangler/package.json')),'bin/wrangler.js');
  await new Promise((resolve,reject)=>{
@@ -21,7 +34,9 @@ async function refresh(){
  const target=path.join(output,'public-api-worker.mjs'),previous=fs.readFileSync(target),next=fs.readFileSync(source);
  fs.writeFileSync(path.join(build,'previous-worker.mjs'),previous,{mode:0o600});
  const publish=body=>{const temporary=target+'.next';fs.writeFileSync(temporary,body,{mode:0o600});fs.renameSync(temporary,target);};
+ fs.writeFileSync(path.join(build,'previous-config.json'),previousConfig,{mode:0o600});
  publish(next);
+ if(JSON.stringify(updatedConfig)!==JSON.stringify(current))writeConfig(JSON.stringify(updatedConfig,null,2));
  const deadline=Date.now()+30000;
  while(Date.now()<deadline){
   try{
@@ -31,6 +46,6 @@ async function refresh(){
   }catch{}
   await new Promise(resolve=>setTimeout(resolve,500));
  }
- publish(previous);throw Error('New Dev API did not become ready; restored previous compiled snapshot');
+ publish(previous);writeConfig(previousConfig);throw Error('New Dev API did not become ready; restored previous compiled snapshot and configuration');
 }
 module.exports={refresh};if(require.main===module)refresh().catch(error=>{console.error(error.message);process.exitCode=1;});

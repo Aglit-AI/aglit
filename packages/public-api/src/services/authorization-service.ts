@@ -3,6 +3,7 @@
  * Handles Google and Apple OAuth verification, session creation, and cookie validation
  */
 
+import { accountPasskeyPolicy, type PasskeyEnv } from './passkey-service';
 import type { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
@@ -15,6 +16,8 @@ export interface AuthSession {
   expiresAt: string;
   isValid: boolean;
   csrfToken: string;
+  passkeyVersion?: string;
+  passkeyVerifiedAt?: string;
 }
 
 export interface SessionTokenRecord {
@@ -449,10 +452,12 @@ const buildOAuth1AuthorizationHeader = ({
 
 export const createAuthorizationService = (env: {
   USER_SESSIONS: KVNamespace;
+  PASSKEY_STATE?: PasskeyEnv['PASSKEY_STATE'];
   SESSION_HMAC_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
 }): AuthorizationService =>
   new AuthorizationService(env.USER_SESSIONS, {
+    passkeyEnv: env,
     sessionSigningKey:
       env.SESSION_HMAC_SECRET?.trim() ||
       env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim() ||
@@ -472,7 +477,10 @@ export class AuthorizationService {
   private readonly SPOOF_TOKEN_PREFIX = 'spoof-token:';
   private readonly SPOOF_TOKEN_DURATION = 8 * 60 * 60 * 1000; // 8 hours
 
-  constructor(sessionsKV: KVNamespace, options: { sessionSigningKey?: string | null } = {}) {
+  private readonly passkeyEnv?: PasskeyEnv;
+
+  constructor(sessionsKV: KVNamespace, options: { sessionSigningKey?: string | null; passkeyEnv?: PasskeyEnv } = {}) {
+    this.passkeyEnv = options.passkeyEnv;
     this.sessions = sessionsKV;
     this.sessionSigningKey = options.sessionSigningKey?.trim() || null;
   }
@@ -1465,7 +1473,7 @@ export class AuthorizationService {
    */
   async validateSession(
     sessionId: string,
-    options: { throwOnUnavailable?: boolean } = {}
+    options: { throwOnUnavailable?: boolean; allowUnverifiedPasskey?: boolean } = {}
   ): Promise<AuthSession | null> {
     if (!sessionId) {
       return null;
@@ -1479,6 +1487,8 @@ export class AuthorizationService {
       evictSessionValidation(this.sessions, signedSession.sessionId);
       return null;
     }
+    if (!options.allowUnverifiedPasskey && this.passkeyEnv &&
+        !(await accountPasskeyPolicy(this.passkeyEnv, signedSession.email, signedSession)).allowed) return null;
     const cachedSigned = readCachedSessionValidation(
       this.sessions,
       signedSession.sessionId,
@@ -1486,7 +1496,7 @@ export class AuthorizationService {
     );
     if (cachedSigned) {
       logAuthorizationKvMetric('isolate');
-      return cachedSigned;
+      return signedSession;
     }
     cacheSessionValidation(this.sessions, signedSession);
     return signedSession;
@@ -1828,6 +1838,8 @@ export class AuthorizationService {
           return null;
         }
       }
+      if (this.passkeyEnv && (await accountPasskeyPolicy(this.passkeyEnv, record.actorEmail)).enabled &&
+          (!record.actorSessionId || !await this.validateSession(record.actorSessionId, { throwOnUnavailable: true }))) return null;
       const expiresAt = new Date(record.expiresAt);
       if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
         await this.invalidateSpoofToken(normalized);
@@ -1883,6 +1895,8 @@ export class AuthorizationService {
         iat: session.createdAt,
         exp: session.expiresAt,
         csrf: session.csrfToken,
+        pk: session.passkeyVersion,
+        pkat: session.passkeyVerifiedAt,
       })
     );
     const signature = createHmac('sha256', this.sessionSigningKey)
@@ -1921,6 +1935,8 @@ export class AuthorizationService {
         iat?: string;
         exp?: string;
         csrf?: string;
+        pk?: string;
+        pkat?: string;
       };
       if (
         !parsed.sid ||
@@ -1940,6 +1956,8 @@ export class AuthorizationService {
         expiresAt: parsed.exp,
         isValid: true,
         csrfToken: parsed.csrf,
+        passkeyVersion: parsed.pk,
+        passkeyVerifiedAt: parsed.pkat,
       };
       return isUsableSessionValidation(session, Date.now()) ? session : null;
     } catch {
