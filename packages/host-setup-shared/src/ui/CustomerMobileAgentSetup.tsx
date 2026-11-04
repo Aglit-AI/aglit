@@ -9,8 +9,8 @@ import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProvider
 import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from './customerSetupFailureMessage';
 
 /** The Host account/name presentation, backed by an actual private phone computer. */
-export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, onAccount }: {
-  adapter: MobileAgentSetupAdapter; onComplete?(): void; onCancel?(): void; onAccount?(): Promise<void>;
+export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
+  adapter: MobileAgentSetupAdapter; onComplete?(): void; onCancel?(): void;
 }) {
   const [state, setState] = useState<MobileAgentSetupState | null>(null);
   const [step, setStep] = useState<'provider' | 'name'>('provider');
@@ -67,11 +67,8 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, onAcco
       .finally(() => { if (generation.current === current) { busy.current = false; setPending(null); } });
   }
   return <main className="flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain bg-white px-6 text-neutral-950" style={{ height: 'var(--aglit-native-webview-height, 100dvh)', WebkitOverflowScrolling: 'touch', paddingTop: 'max(0.5rem, var(--aglit-native-safe-area-top, 0px))', paddingBottom: 'max(1.5rem, var(--aglit-native-safe-area-bottom, 0px))' }}>
-    <nav className="mx-auto flex w-full max-w-xl shrink-0 items-center justify-between text-left">
+    <nav className="mx-auto w-full max-w-xl shrink-0 text-left">
       <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm text-neutral-700 hover:text-neutral-950" disabled={pending === 'Going back…'} onClick={back}><span aria-hidden="true" className="text-2xl">‹</span> Back</button>
-      {onAccount && <button type="button" aria-label="Account" title="Account" className="inline-flex min-h-11 min-w-11 items-center justify-center text-neutral-700 hover:text-neutral-950" onClick={() => { void onAccount().catch(failure => setError(customerSetupFailureDetails(failure))); }}>
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M20 21v-2a8 8 0 0 0-16 0v2" /></svg>
-      </button>}
     </nav>
     <div className={`mx-auto my-auto w-full shrink-0 ${step === 'provider' ? 'max-w-xl' : 'max-w-[420px]'} space-y-8 py-6 text-center`}>
       <header className="space-y-4 text-center">
