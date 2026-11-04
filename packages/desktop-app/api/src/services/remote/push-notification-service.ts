@@ -46,6 +46,13 @@ const NOTIFICATION_AUDIT_LOG_MAX_BYTES = 1024 * 1024;
 const NOTIFICATION_AUDIT_TEXT_MAX_LENGTH = 500;
 const NOTIFICATION_RELAY_TIMEOUT_MS = 15_000;
 const NOTIFICATION_PRESENTATION_TEXT_MAX_LENGTH = 768;
+const NATIVE_NOTIFICATION_ACTION_CAPABILITY_KEYS = [
+  'notificationActionEndpoint',
+  'notificationActionToken',
+  'notificationActionIdempotencyKey',
+  'notificationActionExpiresAt',
+  'notificationActionAllowed',
+] as const;
 
 // Native providers limit the entire encrypted envelope to 4KB. Commands belong
 // in the approval record/preview; copying them into the push can prevent delivery.
@@ -1288,6 +1295,14 @@ export class PushNotificationService {
           : {}),
       };
     }
+    // Retired native action credentials must not reach in-app attention or audit.
+    // Keep category/actionable so the verified in-app approval flow still works.
+    if (payload.data) payload.data = { ...payload.data };
+    for (const key of NATIVE_NOTIFICATION_ACTION_CAPABILITY_KEYS) {
+      delete (payload as unknown as Record<string, unknown>)[key];
+      if (payload.data) delete payload.data[key];
+      if (sensitivePayload) delete sensitivePayload[key];
+    }
     const results: PushNotificationDeliveryResult[] = [];
     const sensitiveRecipientEmails =
       sensitivePayload && typeof sensitivePayload === 'object'
@@ -1426,11 +1441,9 @@ export class PushNotificationService {
       // OS notification actions sent reply text through a relay capability.
       // The app's existing verified remote channel owns those actions now.
       sensitivePayload = { ...prepared.sensitive, actionable: false };
-      for (const key of [
-        'category', 'categoryId', 'notificationActionEndpoint',
-        'notificationActionToken', 'notificationActionIdempotencyKey',
-        'notificationActionExpiresAt', 'notificationActionAllowed',
-      ]) delete sensitivePayload[key];
+      for (const key of ['category', 'categoryId', ...NATIVE_NOTIFICATION_ACTION_CAPABILITY_KEYS]) {
+        delete sensitivePayload[key];
+      }
       let perDevicePayloads: Array<{ deviceId: string; payload: PushNotificationPayload }>;
       const relayEncryptedAssets: Array<{ assetId: string; token: string; blob: EncryptedBlobPayload }> = [];
       let relayEncryptedAssetsBytes = 0;

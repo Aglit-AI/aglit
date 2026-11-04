@@ -114,13 +114,6 @@ private final class AglitNotificationActionExecutor: NotificationDelegate {
     completion()
     return true
   }
-
-  func execute(request: UNNotificationRequest, userInfo: [String: Any], action: String,
-               userText: String?, completion: @escaping () -> Void) -> Bool {
-    guard retiredActions.contains(action) else { return false }
-    completion()
-    return true
-  }
 }
 
 class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
@@ -263,8 +256,6 @@ final class AglitForegroundNotificationPresenter: NSObject {
     let owner: UUID
   }
   private var context: Context?
-  private var actionPrompt: UIAlertController?
-  private var actionInFlight = false
 
   private override init() {
     super.init()
@@ -279,9 +270,6 @@ final class AglitForegroundNotificationPresenter: NSObject {
     banner?.removeFromSuperview()
     banner = nil
     context = nil
-    actionInFlight = false
-    actionPrompt?.dismiss(animated: false)
-    actionPrompt = nil
   }
 
   func revoke() {
@@ -316,7 +304,7 @@ final class AglitForegroundNotificationPresenter: NSObject {
 
     let owner = UUID()
     let view = UIControl()
-    view.addAction(UIAction { [weak self] _ in self?.handleAction("view_session", owner: owner) }, for: .touchUpInside)
+    view.addAction(UIAction { [weak self] _ in self?.openChat(owner: owner) }, for: .touchUpInside)
     view.translatesAutoresizingMaskIntoConstraints = false
     view.backgroundColor = .secondarySystemBackground
     view.layer.cornerRadius = 14
@@ -356,20 +344,15 @@ final class AglitForegroundNotificationPresenter: NSObject {
       label.text = subtitle
       stack.insertArrangedSubview(label, at: 1)
     }
-    var actions = notificationActions(verified.payload)
-    if navigationURL(verified.payload) != nil { actions.insert(("view_session", "Open Chat"), at: 0) }
-    for offset in stride(from: 0, to: actions.count, by: 2) {
+    if navigationURL(verified.payload) != nil {
       let row = UIStackView()
       row.axis = .horizontal
       row.distribution = .fillEqually
       row.spacing = 12
-      for (action, label) in actions[offset..<min(offset + 2, actions.count)] {
-        let button = UIButton(type: .system)
-        button.setTitle(label, for: .normal)
-        if action == "reject" { button.setTitleColor(.systemRed, for: .normal) }
-        button.addAction(UIAction { [weak self] _ in self?.handleAction(action, owner: owner) }, for: .touchUpInside)
-        row.addArrangedSubview(button)
-      }
+      let button = UIButton(type: .system)
+      button.setTitle("Open Chat", for: .normal)
+      button.addAction(UIAction { [weak self] _ in self?.openChat(owner: owner) }, for: .touchUpInside)
+      row.addArrangedSubview(button)
       stack.addArrangedSubview(row)
     }
     stack.axis = .vertical
@@ -413,79 +396,20 @@ final class AglitForegroundNotificationPresenter: NSObject {
 
   @objc private func openBanner(_ gesture: UITapGestureRecognizer) {
     guard let name = gesture.name, let owner = UUID(uuidString: name) else { return }
-    handleAction("view_session", owner: owner)
+    openChat(owner: owner)
   }
 
-  private func validatedAction(owner: UUID) -> (context: Context, payload: [String: Any])? {
-    guard !actionInFlight, let context, context.owner == owner,
+  private func openChat(owner: UUID) {
+    guard let context, context.owner == owner,
           UIApplication.shared.applicationState == .active,
           context.expiresAt > Int64(Date().timeIntervalSince1970 * 1000),
           let payload = SharedKeychainModule.foregroundActionPayload(context.request,
-            account: context.account, generation: context.generation) else { return nil }
-    return (context, payload)
-  }
-
-  private func notificationActions(_ payload: [String: Any]) -> [(String, String)] {
-    // Only Open Chat is supported after retiring direct notification actions.
-    return []
-  }
-
-  private func handleAction(_ action: String, owner: UUID, userText: String? = nil) {
-    guard let verified = validatedAction(owner: owner) else { return }
-    if action == "view_session" {
-      guard let url = navigationURL(verified.payload) else { return }
-      // Only the routing URL enters the existing linking boundary. Account and
-      // resource access remain governed by the normal authenticated app route.
-      _ = RCTLinkingManager.application(UIApplication.shared, open: url, options: [:])
-      invalidate()
-      return
-    }
-    guard notificationActions(verified.payload).contains(where: { $0.0 == action }) else { return }
-    if ["reply", "add_todo", "reopen_todo", "send_clarification"].contains(action), userText == nil {
-      showTextInput(action, owner: owner)
-      return
-    }
-    let text = userText?.trimmingCharacters(in: .whitespacesAndNewlines)
-    if userText != nil && (text?.isEmpty ?? true) {
-      scheduleDismissal(owner: owner, maximumSeconds: 8)
-      return
-    }
-    // Reverify at final submission, including after native text entry. This is
-    // the same main queue as revocation; no stale prompt can authorize a send.
-    guard let submitted = validatedAction(owner: owner) else { return }
-    actionInFlight = true
-    _ = AglitNotificationActionExecutor.shared.execute(request: submitted.context.request,
-      userInfo: submitted.payload, action: action, userText: text) { [weak self] in
-        guard let self, self.context?.owner == owner else { return }
-        self.invalidate()
-      }
-  }
-
-  private func showTextInput(_ action: String, owner: UUID) {
-    guard validatedAction(owner: owner) != nil, actionPrompt == nil,
-          var controller = banner?.window?.rootViewController else { return }
-    while let presented = controller.presentedViewController { controller = presented }
-    // Preserve an unrelated native approval/dialog rather than layering over it.
-    guard !(controller is UIAlertController) else { return }
-    let labels: [String: (String, String)] = [
-      "reply": ("Reply", "Type your reply…"), "add_todo": ("Add Todo", "Add one or more todos…"),
-      "reopen_todo": ("Reopen Todo", "Type your reason…"), "send_clarification": ("Clarify", "Clarify what the agent should do…")]
-    guard let (title, placeholder) = labels[action] else { return }
-    let prompt = UIAlertController(title: title, message: nil, preferredStyle: .alert)
-    prompt.addTextField { $0.placeholder = placeholder }
-    prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
-      guard let self, self.context?.owner == owner else { return }
-      self.actionPrompt = nil
-      self.scheduleDismissal(owner: owner, maximumSeconds: 8)
-    })
-    prompt.addAction(UIAlertAction(title: action == "reopen_todo" ? "Reopen" : "Send", style: .default) { [weak self, weak prompt] _ in
-      guard let self, self.context?.owner == owner else { return }
-      self.actionPrompt = nil
-      self.handleAction(action, owner: owner, userText: prompt?.textFields?.first?.text ?? "")
-    })
-    actionPrompt = prompt
-    scheduleDismissal(owner: owner, maximumSeconds: 300)
-    controller.present(prompt, animated: true)
+            account: context.account, generation: context.generation),
+          let url = navigationURL(payload) else { return }
+    // Only the routing URL enters the existing linking boundary. Account and
+    // resource access remain governed by the normal authenticated app route.
+    _ = RCTLinkingManager.application(UIApplication.shared, open: url, options: [:])
+    invalidate()
   }
 
   private func navigationURL(_ payload: [String: Any]) -> URL? {
