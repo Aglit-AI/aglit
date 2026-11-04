@@ -65,7 +65,7 @@
     "sync:runtime-scripts": "node scripts/sync-runtime-scripts.js",
     "patch:gradient-string": "node scripts/patch-gradient-string.js",
     "dev:api": "pnpm run dev:api:cross-platform",
-    "dev:api:cross-platform": "node -e \"require('dotenv').config({path:'../../.env.shared'});require('dotenv').config({path:'../../.env.development'});process.env.NODE_ENV='development';require('./scripts/dev-user-data').applyDevUserDataIsolation(process.env);process.env.AGLIT_API_MODE='hmr';require('child_process').spawn(process.execPath,[require.resolve('tsx/cli'),'--tsconfig','api/tsconfig.json','api/dev-server.ts'],{stdio:'inherit',env:process.env})\"",
+    "dev:api:cross-platform": "node -e \"require('dotenv').config({path:'../../.env.shared'});require('dotenv').config({path:'../../.env.development'});process.env.NODE_ENV='development';require('./scripts/dev-user-data').applyDevUserDataIsolation(process.env);process.env.AGLIT_API_MODE='hmr';require('child_process').spawn(process.execPath,[require.resolve('tsx/cli'),'--tsconfig','api/tsconfig.dev.json','api/dev-server.ts'],{stdio:'inherit',env:process.env})\"",
     "dev:api:embedded": "AGLIT_EMBEDDED_API=1 pnpm run dev:electron",
     "dev:electron-only": "pnpm run build:ui:dev && pnpm run dev:electron",
     "dev:hmr": "concurrently -k \"vite\" \"tsc -p tsconfig.electron.json --watch\" \"wait-on tcp:5174 && nodemon --watch dist-electron --exec \"node scripts/sync-runtime-scripts.js && node scripts/launch-electron.js dist-electron/desktop-app/electron/main.js\"\"",

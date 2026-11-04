@@ -32,6 +32,7 @@ const help = `Aglit Computer Use
   aglit enable [--two-factor on|off] | disable
   aglit teams list
   aglit teams init --name "Team name" [--team TEAM_ID] [--workspace WORKSPACE_ID]
+  aglit teams enroll --team TEAM_ID [--codes-file PRIVATE_JSON_FILE]
   aglit teams invite EMAIL --team TEAM_ID
   aglit pipelines list | devices
   aglit pipelines init [--repo GIT_URL] [--branch BRANCH]
@@ -74,7 +75,7 @@ async function finishUninstall(receipt) {
 async function main() {
   const delegated = installation.development ? null : updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parseArgs({ options: {
-    'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
+    'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, application: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     home: { type: 'string' }, repo: { type: 'string' }, branch: { type: 'string' }, team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
@@ -85,14 +86,14 @@ async function main() {
   const options = {
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel', 'accept-unsigned-windows'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh'],
-    ssh: ['fingerprint', 'command', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
+    ssh: ['fingerprint', 'command', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   if (values['allow-ssh'] !== undefined && !['on','off'].includes(values['allow-ssh'])) throw Error('Choose --allow-ssh on or off.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || !/^[a-f0-9]{64}$/.test(values.fingerprint ?? '') || values.json))) throw Error('Use aglit ssh on|off|status|list or aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND].');
   if (values['two-factor'] !== undefined && !['on', 'off'].includes(values['two-factor']))
     throw Error('Choose --two-factor on or off.');
-  if (installation.development && !['ssh','models','status','init','models-accounts','enable','disable','ui','browser'].includes(command)) throw Error('Source profile supports model/setup, access and window commands; installed runtime management is separate');
+  if (installation.development && !['ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
   if (values.channel !== undefined && !['latest', 'canary', 'embedded'].includes(values.channel)) throw Error('Update channel must be latest, canary or embedded');
@@ -207,6 +208,19 @@ async function main() {
     if (!values.name) throw Error('Provide --name to rename this computer');
     ui.result(await control('configure', { name: values.name })); ui.finish('Computer renamed'); return;
   }
+  if (command === 'team-enroll') {
+    if (!values.team) throw Error('Provide --team TEAM_ID. Run once to request one code, then provide --codes-file with one computer ID and its code.');
+    let codes = '{}';
+    if (values['codes-file']) {
+    const file = require('node:path').resolve(values['codes-file']);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 8192 ||
+      process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)) throw Error('Security-code file must be private to this OS account');
+    codes = fs.readFileSync(file, 'utf8');
+    }
+    const result = await control('enroll-team', { teamId: values.team, codes });
+    ui.result(result); ui.finish(result.complete ? 'Team computers connected' : 'Approve sign-in on the selected computer and enter its code.'); return;
+  }
   if (command === 'team') {
     if (!values.name) throw Error('Provide --name for the team');
     ui.result(await ui.step('Set up your team', () => control('setup-team', {
@@ -253,10 +267,13 @@ async function main() {
     if (!interactive) ui.result(permissions);
     if (permissions.permissions?.supported && (permissions.permissions.screenRecording !== 'granted' || permissions.permissions.accessibility !== 'granted'))
       throw Error('Grant Screen Recording and Accessibility in System Settings, then rerun aglit init. Anywhere Access has not been enabled.');
-    state = await ui.step('Connect this computer to your account', async () => {
-      await control('enable');
-      return control('status');
-    });
+    state = await control('status');
+    if (!state.enabled) {
+      const window = await control('window', { mode: 'headed' });
+      ui.result({ ...state, ...window, requiresLocalApproval: true });
+      ui.finish('Open user settings → Anywhere Access in the desktop app and approve with Touch ID or Windows Hello.');
+      return;
+    }
     if (!installation.development) updates.rememberStatus(state);
     if (typeof state.deviceId !== 'string' || !state.deviceId) throw Error('Registration returned no device ID. Check aglit status before retrying.');
     const ssh = await require('../src/ssh.cjs').setupSsh(control, ui, values['allow-ssh']);
@@ -265,7 +282,7 @@ async function main() {
     state = { ...state, ssh, browser, employeeUrl: new URL(`/employees/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href };
     ui.result(state); ui.finish('Anywhere Access enabled'); return;
   }
-  if (command === 'invite') { ui.result(await control('invite', { teamId: values.team, email })); ui.finish('Invitation sent'); return; }
+  if (command === 'invite') { const result = await control('invite', { teamId: values.team, email }); ui.result(result); ui.finish(result?.invitationWarning || 'Invitation sent'); return; }
   if (command === 'uninstall') {
     const unlock = await updates.prepareUninstall();
     try {

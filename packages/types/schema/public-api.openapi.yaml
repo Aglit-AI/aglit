@@ -33,6 +33,7 @@ x-aglit-public-api-client:
     - /_sites/context
     - /api/team/access
     - /api/team/setup
+    - /api/team/enrollment
     - /api/downloads/customer/mac
     - /api/downloads/customer/mac/versions/{version}/assets/{assetName}
     - /api/downloads/customer/mac/factories/{archiveName}
@@ -510,19 +511,6 @@ paths:
           description: Stale state or conflict
         "503":
           description: Pipeline dependency unavailable
-  /team:
-    get:
-      operationId: team_management_page
-      responses:
-        '200': { description: Authenticated team-management page }
-        '302': { description: Sign-in required }
-        '403': { description: Human authentication required }
-  /team/login:
-    get:
-      operationId: team_management_login
-      security: []
-      responses:
-        '302': { description: Fixed return to the canonical Aglit sign-in page }
   /api/team/setup:
     post:
       operationId: setup_account_team
@@ -535,7 +523,7 @@ paths:
             schema: { $ref: '#/components/schemas/AccountTeamSetup' }
       responses:
         '200':
-          description: Persisted team registration, managed at teams.aglit.ai
+          description: Persisted team registration, managed in Console user settings
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TeamManagementTeam' }
@@ -544,6 +532,54 @@ paths:
         '403': { description: Account ownership and team administrator membership required }
         '409': { description: Registration or request identity conflict }
         '503': { description: Team storage unavailable }
+  /api/team/enrollment:
+    post:
+      operationId: prepare_team_device_enrollment
+      summary: Read a bounded candidate roster for local code approval
+      description: Requires authenticated accepted team membership. Returned identifiers and public keys do not grant peer trust. One trusted computer approves the client through Anywhere Access code pairing, then broadcasts signed enrollment using its existing decentralized team keys.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [teamId]
+              properties:
+                teamId: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200':
+          description: Candidate proposal; not a trust grant
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [proposal, computerNames]
+                properties:
+                  proposal:
+                    type: object
+                    additionalProperties: false
+                    required: [teamId, requestId, computers]
+                    properties:
+                      teamId: {type: string}
+                      requestId: {type: string, format: uuid}
+                      computers:
+                        type: array
+                        minItems: 1
+                        maxItems: 50
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required: [deviceId, publicKey]
+                          properties:
+                            deviceId: {type: string}
+                            publicKey: {type: string, maxLength: 16384}
+                  computerNames: {type: object, additionalProperties: {type: string}}
+        '400': {description: Invalid input}
+        '401': {description: Authentication required}
+        '403': {description: Accepted team membership required}
+        '503': {description: Computer identity unavailable}
   /api/team/access:
     get:
       operationId: team_management_snapshot

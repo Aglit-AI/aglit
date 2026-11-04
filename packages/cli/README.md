@@ -46,7 +46,7 @@ Setup registers a Personal computer with your signed-in account. It asks for its
 name and AI provider, requests the required OS permissions, enables Anywhere
 Access, then offers the Aglit AI Chrome extension. Team selection and
 pipeline discovery are separate from setup.
-Use `aglit teams init --name "My team"` to associate this computer with a team on your account. The CLI derives its installed workspace; no server-side workspace record or private-key provisioning is required. Manage invitations at teams.aglit.ai.
+Use `aglit teams init --name "My team"` to associate this computer with a team on your account. The CLI derives its installed workspace; no server-side workspace record or private-key provisioning is required. Manage invitations in Console → User Settings → Teams.
 Use `aglit teams list` to inspect memberships and `aglit pipelines list` to inspect the
 encrypted pipeline viewer. A listed device does not prove its pipelines are connected.
 
@@ -75,6 +75,14 @@ members access to a separately registered personal computer. The backend require
 current accepted membership/admin authority for its operations; a pending
 invitation is not access. Shared computer enrollment needs an authoritative team
 device binding, which this CLI does not create from a caller-supplied team ID.
+
+`aglit teams enroll --team TEAM_ID` requests approval on reachable trusted team
+computers. Enter one Anywhere Access code from any of them. Submit one entry with `--codes-file PRIVATE_JSON_FILE`
+(`{"computer-id":"123456"}`); the file must be private to your OS account.
+One approval is broadcast through the encrypted team channel. Offline computers
+accept the signed enrollment when they reconnect; they do not need separate codes.
+This reuses existing decentralized team trust and does not create trust from a
+server-provided device list.
 
 `status` distinguishes the local enabled setting from a connected tunnel. It also
 reports permissions and the selected provider. Neither status means video/input,
@@ -119,7 +127,8 @@ Downloads verify the npm package integrities, every runtime part, the complete
 Desktop archive and the native publisher before launch. GitHub delta downloads
 are not used by this installation.
 
-Automatic update checks run while Desktop is active. They preserve the computer's
+Automatic update checks run at startup and every 15 minutes while Desktop is active.
+Busy runtimes defer adoption and retry after one minute. Checks preserve the computer's
 account, device identity and profile, and wait for an idle runtime before a native
 restart. Use `aglit update --check` to inspect available updates, `aglit update`
 to apply one, and `aglit updates off` or `aglit updates on` to change automatic

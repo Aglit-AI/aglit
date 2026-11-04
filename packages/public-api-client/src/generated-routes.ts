@@ -420,6 +420,22 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['TeamManagementSnapshot'] | components['schemas']['TeamManagementTeam'];
   };
+  '/team/enrollment': {
+    input: {
+  "teamId": string;
+};
+    output: {
+  "proposal": {
+  "teamId": string;
+  "requestId": string;
+  "computers": {
+  "deviceId": string;
+  "publicKey": string;
+}[];
+};
+  "computerNames": Record<string, string>;
+};
+  };
   '/team/setup': {
     input: components['schemas']['AccountTeamSetup'];
     output: components['schemas']['TeamManagementTeam'];
@@ -1301,6 +1317,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/team/enrollment': {
+    pathTemplate: '/team/enrollment',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["teamId"],
   },
   '/team/setup': {
     pathTemplate: '/team/setup',

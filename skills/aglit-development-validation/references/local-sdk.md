@@ -91,3 +91,29 @@ previews must have no production routes/data bindings, a private loopback token,
 a bounded lifetime and an exact recipient allowlist; stop them and restore only
 their owned local settings after verification. Workers fetch uses redirect manual
 with explicit rejection; redirect error is unsupported in workerd.
+
+### Native authentication component checks
+
+For a bounded Windows Hello check, run the actual source authentication helper
+under the original interactive user with an owned Electron window. Use that
+user's existing home for the isolated profile and result files; an administrator
+SSH-created directory under a different C:\Users path can be readable yet deny
+native result writes to the Limited GUI process. A diagnostic-write failure must
+not be mistaken for an authentication failure. Keep the native helper unchanged
+and inspect its actual result, not Task Scheduler's running status.
+
+Check native Sign-in options before declaring PIN readiness. SSH WinRT availability
+alone does not prove interactive-user configuration. After a user configures Hello,
+verify real approval and cancellation from the foreground HWND-bound prompt.
+Stop/remove the exact owned task and process afterward. This component evidence
+qualifies the authentication helper; it does not prove Host-to-VM settings mutation,
+persisted readback, CLI enrollment or mobile acceptance.
+
+
+Workspace CommonJS providers included in Vite optimizeDeps need source-versioned
+immutable dependency URLs. A forced rebuild can preserve the old browser hash even
+when generated dependency bytes change. For Teams enrollment the optimizer define
+includes the source SHA-256. Check the actually served module URL and run the real
+changed action after reload; a fresh renderer file alone does not establish that
+its imported provider is current. Do not keep rebuilding native code to repair a
+renderer dependency cache.

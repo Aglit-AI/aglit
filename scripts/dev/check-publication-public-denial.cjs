@@ -17,7 +17,7 @@ global.fetch=async(url,options)=>{
  assert.equal(options.method,'GET');
  if(url==='https://console.aglit.ai/health')return Response.json({status:'healthy'});
  if(url==='https://3p-api.aglit.ai/health')return Response.json({worker:'3PAPIWorker'});
- assert.ok(['https://pipelines.aglit.ai/api/pipeline/package-cd','https://teams.aglit.ai/api/team/access'].includes(url));return Response.json({error:'Human authentication required'},{status:401,headers:{'cache-control':'private, no-store'}});
+ assert.ok(['https://pipelines.aglit.ai/api/pipeline/package-cd','https://console.aglit.ai/api/team/access'].includes(url));return Response.json({error:'Human authentication required'},{status:401,headers:{'cache-control':'private, no-store'}});
 };
 (async()=>{try{
  const probes=await evidence.publicChecks({uiAssets:[]},AbortSignal.timeout(30000));assert.deepEqual(probes.slice(-2),[{id:'pipeline-publication-auth',status:404},{id:'pipeline-publication-wrong-bearer',status:404}]);assert.equal(calls.length,2);

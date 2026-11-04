@@ -3,12 +3,12 @@ import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/ge
 import { managementSignInDocument } from '@aglit-ai/shared-ui/management';
 
 export function isStandaloneEmailLoginRequest(url: URL, method: string) {
-  return ['pipelines.aglit.ai','teams.aglit.ai','sites.aglit.ai'].includes(url.hostname) && method==='POST' &&
+  return ['pipelines.aglit.ai','sites.aglit.ai'].includes(url.hostname) && method==='POST' &&
     ['/auth/email/request-code','/auth/email/verify-code'].includes(url.pathname);
 }
 
 /** Static sign-in only; existing auth handlers and role checks retain authority. */
-export function renderStandaloneSignIn(c: Context, title: 'Pipelines' | 'Teams' | 'Sites', returnPath: string) {
+export function renderStandaloneSignIn(c: Context, title: 'Pipelines' | 'Sites', returnPath: string) {
   const target=new URL(returnPath,new URL(c.req.url).origin);
   if(target.origin!==new URL(c.req.url).origin||!returnPath.startsWith('/')||returnPath.startsWith('//')||(title!=='Sites'&&Boolean(target.search))||target.hash)throw Error('Same-origin sign-in return required');
   const nonce=crypto.randomUUID();

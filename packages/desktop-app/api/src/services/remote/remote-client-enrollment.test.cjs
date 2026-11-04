@@ -106,7 +106,9 @@ test('production auth handler issues only after PAKE and admits the exact signed
   a.binding.authenticatedEmail = b.binding.authenticatedEmail = 'owner@aglit.ai';
   const team = { teamId: 'local-team', computers: [a, b].map(f => ({ deviceId: f.binding.deviceId,
     publicKey: publicKey(f.storage.userDataPath) })) };
-  const first = authFixture(a, { team }), second = authFixture(b, { team });
+  const broadcasts = [];
+  const first = authFixture(a, { team, broadcast: async (_storage, certificate, recipients) =>
+    broadcasts.push({ certificate, recipients }) }), second = authFixture(b, { team });
   await a.init();
   const body = { deviceId: a.binding.deviceId, challengeId: a.binding.challengeId,
     clientInstanceId: a.binding.clientInstanceId, signingPublicKey: a.binding.clientSigningPublicKey,
@@ -115,11 +117,15 @@ test('production auth handler issues only after PAKE and admits the exact signed
   const client = await pairing.startDevicePairingClient(a.code(), a.binding);
   const start = await first({ ...body, pairing: { version: 1, stage: 'start', message: client.message } });
   assert.equal(start.payload.clientEnrollment, undefined);
+  assert.equal(broadcasts.length, 0);
   const finish = client.finish(start.payload.pairing.message);
   const paired = await first({ ...body, pairing: { version: 1, stage: 'finish',
     exchangeId: start.payload.pairing.exchangeId, message: finish.message } });
   assert.equal(paired.status, 200); assert.ok(paired.payload.clientEnrollment);
   const certificate = paired.payload.clientEnrollment;
+  assert.equal(broadcasts.length, 1);
+  assert.equal(broadcasts[0].certificate, certificate);
+  assert.equal(broadcasts[0].recipients, team);
   const nonce = crypto.randomUUID(), timestamp = String(Date.now());
   const data = await remoteRequestProofData({ certificate, targetDeviceId: b.binding.deviceId }, nonce,
     { version: '2', timestamp, method: 'POST', path: '/auth/enrollment', sessionToken: certificate.signature });
@@ -152,4 +158,228 @@ test('new client fingerprints and a runtime restart cannot reset the account cod
   const code = f.service.challenges.get(challenge.challengeId).code;
   const client = await pairing.startDevicePairingClient(code, f.binding);
   await assert.rejects(f.service.beginDevicePairing(f.binding, client.message, 'fixture-UA'), /attempt limit/);
+});
+
+test('team broadcast uses sealed employee transport, excludes outsiders and tolerates offline peers', async context => {
+  const a = fixture(context), b = fixture(context), offline = fixture(context);
+  a.binding.deviceId = 'broadcast-a'; b.binding.deviceId = 'broadcast-b'; offline.binding.deviceId = 'broadcast-offline';
+  const team = { teamId: 'team-a', computers: [a, b, offline].map(f => ({ deviceId: f.binding.deviceId,
+    publicKey: publicKey(f.storage.userDataPath) })) };
+  const transport = source('packages/crypto/src/managed-device-request.ts');
+  const { broadcastClientEnrollment } = source('packages/desktop-app/api/src/services/remote/team-enrollment-broadcast.ts', {
+    '@aglit-ai/crypto/managed-device-request': transport,
+    '../../config/remote-config': { getPublicApiBaseUrl: () => 'https://relay.invalid' },
+  });
+  const certificate = await enrollment.issueClientEnrollment({ profile: a.storage.userDataPath,
+    deviceId: a.binding.deviceId, account: a.binding.authenticatedEmail, team,
+    clientInstanceId: a.binding.clientInstanceId, signingPublicKey: a.binding.clientSigningPublicKey,
+    signingKeyAlgorithm: 'Ed25519', encryptionPublicKey: a.binding.clientEncryptionPublicKey });
+  const destinations = [];
+  const result = await broadcastClientEnrollment(a.storage, certificate, team, async (url, init) => {
+    const envelope = JSON.parse(init.body);
+    destinations.push(envelope.targetDeviceId);
+    assert.equal(url.pathname, '/remote-access/api/teams/team-a/enrollment-broadcast');
+    assert.equal(envelope.agentId, `team:team-a:${envelope.targetDeviceId}`);
+    assert.equal(init.body.includes(certificate.account), false);
+    assert.equal(init.body.includes(certificate.signingPublicKey), false);
+    if (envelope.targetDeviceId === offline.binding.deviceId) throw Error('Peer is offline');
+    const opened = transport.openManagedDeviceEnvelope(envelope,
+      fs.readFileSync(path.join(b.storage.userDataPath, 'app-rsa-key.pem'), 'utf8'),
+      { method: 'POST', path: url.pathname });
+    assert.deepEqual(JSON.parse(JSON.stringify(opened.payload)), JSON.parse(JSON.stringify({ type: 'client_enrollment', certificate })));
+    return Response.json(opened.response({ accepted: true }, 200));
+  });
+  assert.deepEqual(destinations.sort(), [b.binding.deviceId, offline.binding.deviceId].sort());
+  assert.equal(result.delivered, 1); assert.equal(result.deferred, 1);
+  await assert.rejects(broadcastClientEnrollment(a.storage, certificate, { ...team, teamId: 'other-team' }), /scope changed/);
+});
+
+test('moving an issuer removes delegated team authority without deleting an established client pin', async context => {
+  const a = fixture(context), b = fixture(context);
+  a.binding.deviceId = 'move-a'; b.binding.deviceId = 'move-b';
+  const team = { teamId: 'old-team', computers: [a, b].map(f => ({ deviceId: f.binding.deviceId,
+    publicKey: publicKey(f.storage.userDataPath) })) };
+  const certificate = await enrollment.issueClientEnrollment({ profile: a.storage.userDataPath,
+    deviceId: a.binding.deviceId, account: a.binding.authenticatedEmail, team,
+    clientInstanceId: a.binding.clientInstanceId, signingPublicKey: a.binding.clientSigningPublicKey,
+    signingKeyAlgorithm: 'Ed25519', encryptionPublicKey: a.binding.clientEncryptionPublicKey });
+  const { installBrowserStorage, browser } = require('./remote-device-pairing.fixture.cjs');
+  const pins = installBrowserStorage(context);
+  const pin = browser.pinKey(a.binding.deviceId, JSON.stringify([a.binding.authenticatedEmail, a.binding.deviceId]));
+  const fingerprint = crypto.createHash('sha256').update(crypto.createPublicKey(publicKey(a.storage.userDataPath))
+    .export({ type: 'spki', format: 'der' })).digest('hex');
+  pins.set(pin, fingerprint);
+  const nonce = crypto.randomUUID(), timestamp = String(Date.now());
+  const data = await remoteRequestProofData({ certificate, targetDeviceId: b.binding.deviceId }, nonce,
+    { version: '2', timestamp, method: 'POST', path: '/auth/enrollment', sessionToken: certificate.signature });
+  const request = { certificate, proof: { timestamp, nonce,
+    signature: crypto.sign(null, Buffer.from(data), a.signing.privateKey).toString('base64') } };
+  await assert.rejects(enrollment.verifyEnrollmentRequest({ profile: b.storage.userDataPath,
+    deviceId: b.binding.deviceId, account: a.binding.authenticatedEmail,
+    team: { ...team, computers: team.computers.filter(peer => peer.deviceId !== a.binding.deviceId) }, request }), /not locally trusted/);
+  await assert.rejects(enrollment.verifyEnrollmentRequest({ profile: b.storage.userDataPath,
+    deviceId: b.binding.deviceId, account: a.binding.authenticatedEmail,
+    team: { ...team, teamId: 'new-team' }, request }), /not locally trusted/);
+  assert.equal(pins.get(pin), fingerprint);
+});
+
+test('team relay rejects cross-team routing and removed recipients before forwarding', async context => {
+  const a = fixture(context), b = fixture(context);
+  a.binding.deviceId = 'relay-a'; b.binding.deviceId = 'relay-b';
+  const transport = source('packages/crypto/src/managed-device-request.ts');
+  const signature = source('packages/public-api/src/worker/third-party-api/device-signature-auth.ts', {
+    '../computer-identity': {},
+  });
+  let currentTeam = { team: { teamId: 'team-a' }, keys: new Map([a, b].map(f =>
+    [f.binding.deviceId, publicKey(f.storage.userDataPath)])), agentId: () => undefined };
+  const { authenticateEmployeeRequest } = source('packages/public-api/src/worker/remote-access/employee-task-delegation-auth.ts', {
+    '@aglit-ai/crypto/sealed-managed-device': transport,
+    '../enrolled-team': { enrolledTeamForDevice: async () => currentTeam },
+    '../computer-identity': {},
+    '../third-party-api/device-signature-auth': signature,
+  });
+  const env = { AGLIT_ARTIFACTS: { put: async () => ({ etag: 'claimed' }) } };
+  const request = (teamId = 'team-a') => {
+    const signedPath = `/remote-access/api/teams/${teamId}/enrollment-broadcast`;
+    const sealed = transport.sealManagedDeviceEnvelope({ type: 'client_enrollment' }, publicKey(b.storage.userDataPath), {
+      sourceDeviceId: a.binding.deviceId, targetDeviceId: b.binding.deviceId,
+      agentId: `team:${teamId}:${b.binding.deviceId}`, method: 'POST', path: signedPath });
+    const body = JSON.stringify(sealed.envelope);
+    return new Request(`https://relay.invalid${signedPath}`, { method: 'POST', body, headers:
+      transport.createManagedDeviceRequestHeaders({ method: 'POST', signedPath, deviceId: a.binding.deviceId,
+        privateKey: fs.readFileSync(path.join(a.storage.userDataPath, 'app-rsa-key.pem'), 'utf8'),
+        bodySha256: crypto.createHash('sha256').update(body).digest('hex') }) });
+  };
+  const accepted = await authenticateEmployeeRequest(request(), env);
+  assert.equal(accepted.kind, 'enrollment', accepted instanceof Response ? await accepted.text() : JSON.stringify(accepted)); assert.equal(accepted.targetDeviceId, b.binding.deviceId);
+  assert.equal((await authenticateEmployeeRequest(request('team-b'), env)).status, 403);
+  currentTeam.keys.delete(b.binding.deviceId);
+  assert.equal((await authenticateEmployeeRequest(request(), env)).status, 403);
+});
+
+test('production peer adapter decrypts, verifies and caches only current same-team grants', async context => {
+  const a = fixture(context), b = fixture(context);
+  a.binding.deviceId = 'adapter-a'; b.binding.deviceId = 'adapter-b';
+  const team = { teamId: 'adapter-team', computers: [a, b].map(f => ({ deviceId: f.binding.deviceId,
+    publicKey: publicKey(f.storage.userDataPath) })) };
+  let currentTeam = team, cached = 0;
+  const transport = source('packages/crypto/src/managed-device-request.ts');
+  const signature = source('packages/public-api/src/worker/third-party-api/device-signature-auth.ts', { '../computer-identity': {} });
+  const { authenticateTeamEnrollmentBroadcast } = source('packages/desktop-app/api/src/middleware/team-enrollment-broadcast-auth.ts', {
+    tsyringe: { container: { resolve: token => token === 'StorageManager' ? b.storage : { getRegisteredDeviceId: async () => b.binding.deviceId } } },
+    '@aglit-ai/crypto/managed-device-request': transport,
+    '../services/remote/team-enrollment-trust': { currentEnrollmentTeam: async () => currentTeam },
+    '../services/remote/team-enrollment-broadcast': { cacheTeamClientEnrollment: async (_storage, value) => {
+      assert.equal(value.teamId, team.teamId); cached++;
+    } },
+    './remote-channel-principal': { prepareRemoteChannelResponse: (req, _res, options) => { req.seal = options.sealResponse; }, admitPreparedRemoteChannel() {} },
+    '../../../../public-api/src/worker/third-party-api/device-signature-auth': signature,
+  });
+  const certificate = await enrollment.issueClientEnrollment({ profile: a.storage.userDataPath,
+    deviceId: a.binding.deviceId, account: a.binding.authenticatedEmail, team,
+    clientInstanceId: a.binding.clientInstanceId, signingPublicKey: a.binding.clientSigningPublicKey,
+    signingKeyAlgorithm: 'Ed25519', encryptionPublicKey: a.binding.clientEncryptionPublicKey });
+  const deliver = () => transport.signedManagedDeviceRequest({ baseUrl: 'https://relay.invalid',
+    path: `/remote-access/api/teams/${team.teamId}/enrollment-broadcast`, method: 'POST',
+    deviceId: a.binding.deviceId, privateKey: fs.readFileSync(path.join(a.storage.userDataPath, 'app-rsa-key.pem'), 'utf8'),
+    targetDeviceId: b.binding.deviceId, targetPublicKey: publicKey(b.storage.userDataPath),
+    body: { type: 'client_enrollment', certificate }, fetchImpl: async (url, init) => {
+      let status = 200, response;
+      const req = { method: 'POST', originalUrl: url.pathname, body: JSON.parse(init.body), headers: Object.fromEntries(new Headers(init.headers)) };
+      const res = { status(value) { status = value; return this; }, json(value) {
+        response = Response.json(req.seal ? req.seal(value, status) : value, { status });
+      } };
+      assert.equal(await authenticateTeamEnrollmentBroadcast(req, res), true);
+      return response;
+    } });
+  assert.equal((await deliver()).accepted, true); assert.equal(cached, 1);
+  currentTeam = { ...team, computers: team.computers.filter(peer => peer.deviceId !== a.binding.deviceId) };
+  await assert.rejects(deliver()); assert.equal(cached, 1);
+  currentTeam = { ...team, teamId: 'another-team' };
+  await assert.rejects(deliver()); assert.equal(cached, 1);
+});
+
+test('shared enrollment security defaults on and preserves explicit choices', async () => {
+  const { SystemSettingsService } = source('packages/desktop-app/api/src/services/system-settings-service.ts', {
+    '@aglit-ai/runtime-api/node/conversations/session-config-utils': {},
+  });
+  const service = Object.create(SystemSettingsService.prototype);
+  for (const [stored, expected] of [[undefined, true], [true, true], [false, false], [null, true]]) {
+    service.getSetting = async key => { assert.equal(key, 'requireAnywhereAccessTwoFactor'); return stored; };
+    assert.equal(await service.isAnywhereAccessTwoFactorRequired(), expected);
+  }
+});
+
+test('new team computers: shared runtime prepares code-bound approvals, rejects partial trust, then activates both', async context => {
+  const a = fixture(context), b = fixture(context);
+  a.binding.deviceId = 'new-team-a'; b.binding.deviceId = 'new-team-b';
+  const proposal = { teamId: 'new-team', requestId: crypto.randomUUID(), computers: [a, b].map(f => ({
+    deviceId: f.binding.deviceId, publicKey: crypto.createPublicKey(publicKey(f.storage.userDataPath))
+      .export({ type: 'spki', format: 'der' }).toString('base64') })) };
+  const adapters = new Map([a, b].map(f => [f.binding.deviceId, authFixture(f, { useActualEnrollmentState: true })]));
+  await a.init(); await b.init();
+  const { nodeTeamEnrollmentAdapter } = source('packages/runtime-api/src/node/teams-enrollment-client.ts', {
+    '@aglit-ai/crypto/device-identity': require('./remote-device-pairing.fixture.cjs').identity,
+    '@aglit-ai/crypto/request-proof': { remoteRequestProofData },
+  });
+  const adapter = nodeTeamEnrollmentAdapter({ account: a.binding.authenticatedEmail,
+    clientInstanceId: a.binding.clientInstanceId,
+    privateKey: fs.readFileSync(path.join(a.storage.userDataPath, 'app-rsa-key.pem'), 'utf8'),
+    encryptionPublicKey: a.binding.clientEncryptionPublicKey,
+    request: async (deviceId, body) => {
+      const result = await adapters.get(deviceId)(body ?? {}, a.binding.authenticatedEmail, deviceId,
+        body ? {} : { method: 'GET', query: { pairDevice: '1' } });
+      if (result.status !== 200) throw Error(`Auth denied ${result.status}: ${JSON.stringify(result.payload)}`);
+      return result.payload;
+    } });
+  const { createTeamEnrollmentClient } = require(path.join(require('./remote-device-pairing.fixture.cjs').root, 'packages/runtime-api/provider/teams.cjs'));
+  const workflow = createTeamEnrollmentClient(adapter);
+  const first = await workflow.enroll(proposal, { [a.binding.deviceId]: a.code() });
+  assert.equal(first.complete, false); assert.equal(first.approvals.length, 1, JSON.stringify(first.pending));
+  assert.equal(await a.storage.get('security/team-enrollment', 'current'), undefined);
+  await assert.rejects(adapter.activate(proposal, first.approvals, a.binding.deviceId));
+  assert.equal(await a.storage.get('security/team-enrollment', 'current'), undefined);
+  const result = await workflow.enroll(proposal, { [b.binding.deviceId]: b.code() }, first);
+  assert.equal(result.complete, true, JSON.stringify(result.pending));
+  for (const f of [a, b]) {
+    const active = await f.storage.get('security/team-enrollment', 'current');
+    assert.equal(active.teamId, proposal.teamId); assert.equal(active.computers.length, 2);
+  }
+});
+
+test('a compromised relay cannot substitute the team roster inside an otherwise correct code exchange', async context => {
+  const f = fixture(context); await f.init();
+  const { teamEnrollmentHash } = source('packages/crypto/src/remote-client-enrollment.ts');
+  const proposal = { teamId: 'requested-team', requestId: crypto.randomUUID(), computers: [{ deviceId: f.binding.deviceId,
+    publicKey: crypto.createPublicKey(publicKey(f.storage.userDataPath)).export({ type: 'spki', format: 'der' }).toString('base64') }] };
+  const expected = { ...f.binding, teamEnrollmentHash: teamEnrollmentHash(proposal) };
+  const changed = { ...expected, teamEnrollmentHash: teamEnrollmentHash({ ...proposal, teamId: 'substituted-team' }) };
+  const client = await pairing.startDevicePairingClient(f.code(), expected);
+  const server = await pairing.startDevicePairingServer(f.code(), changed, client.message);
+  assert.throws(() => client.finish(server.message));
+});
+
+test('membership reconciliation persists removals, never adds provider keys, and preserves independent pins', async context => {
+  const a = fixture(context), b = fixture(context);
+  a.binding.deviceId = 'reconcile-a'; b.binding.deviceId = 'reconcile-b';
+  const computers = [a, b].map(f => ({ deviceId: f.binding.deviceId, publicKey: crypto.createPublicKey(publicKey(f.storage.userDataPath))
+    .export({ type: 'spki', format: 'der' }).toString('base64') }));
+  const record = { teamId: 'reconcile-team', computers, requestId: crypto.randomUUID(), approvedAt: Date.now(), account: a.binding.authenticatedEmail, approvals: [] };
+  await a.storage.put('security/team-enrollment', 'current', record);
+  const { installBrowserStorage, browser } = require('./remote-device-pairing.fixture.cjs');
+  const pins = installBrowserStorage(context), key = browser.pinKey(b.binding.deviceId, JSON.stringify([a.binding.authenticatedEmail, b.binding.deviceId]));
+  pins.set(key, 'f'.repeat(64));
+  let calls = 0, listed = [a.binding.deviceId, 'provider-injected-peer'];
+  const { reconcileTeamMembership } = source('packages/desktop-app/api/src/services/remote/team-membership-reconciliation.ts', {
+    '@aglit-ai/crypto/managed-device-request': { signedManagedDeviceRequest: async () => { calls++; return { deviceIds: listed }; } },
+    '../../config/remote-config': { getPublicApiBaseUrl: () => 'https://relay.invalid' },
+  });
+  let current = await reconcileTeamMembership(a.storage, a.binding.deviceId, record);
+  assert.deepEqual(current.computers.map(peer => peer.deviceId), [a.binding.deviceId]);
+  assert.equal(pins.get(key), 'f'.repeat(64));
+  listed = computers.map(peer => peer.deviceId);
+  current = await reconcileTeamMembership(a.storage, a.binding.deviceId, current, true);
+  assert.deepEqual(current.computers.map(peer => peer.deviceId), [a.binding.deviceId]);
+  await reconcileTeamMembership(a.storage, a.binding.deviceId, current);
+  assert.equal(calls, 2, 'a cached read does not poll the provider');
 });

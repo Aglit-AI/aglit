@@ -689,7 +689,7 @@ export const Sidebar = memo(function Sidebar({
 
   const sidebarWidthClass = collapsed ? 'w-[48px]' : 'w-[288px]';
   const showSettingsLauncher = showUserModal && settingsEntry === 'menu';
-  const showSettingsDialog = showUserModal && settingsEntry !== 'menu';
+  const showSettingsDialog = !remoteScoped && showUserModal && settingsEntry !== 'menu';
   const settingsAccountItem = React.useMemo(
     () => ({
       key: 'account',

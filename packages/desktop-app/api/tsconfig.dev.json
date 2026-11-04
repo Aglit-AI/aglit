@@ -1,0 +1,37 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@aglit-ai/types": [
+        "../../../packages/types/dist/index"
+      ],
+      "@aglit-ai/types/*": [
+        "../../../packages/types/dist/*"
+      ],
+      "@aglit-ai/crypto": [
+        "../../../packages/crypto/src/index"
+      ],
+      "@aglit-ai/crypto/*": [
+        "../../../packages/crypto/src/*"
+      ],
+      "@aglit-ai/sdk": [
+        "../../../packages/sdk/dist/index"
+      ],
+      "@aglit-ai/sdk/*": [
+        "../../../packages/sdk/dist/*"
+      ],
+      "@aglit-ai/public-api-client": [
+        "../../../packages/public-api-client/dist/index"
+      ],
+      "@aglit-ai/public-api-client/*": [
+        "../../../packages/public-api-client/dist/*"
+      ],
+      "@api/*": [
+        "src/*"
+      ],
+      "@aglit-ai/types/generated/*": [
+        "../../../packages/types/src/generated/*"
+      ]
+    }
+  }
+}

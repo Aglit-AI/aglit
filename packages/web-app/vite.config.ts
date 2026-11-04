@@ -137,6 +137,8 @@ export default defineConfig(({ mode, command }) => {
       'micromark-factory-title',
     ],
     alias: [
+      { find: /^@aglit-ai\/crypto\/(.+)$/, replacement: resolve(__dirname, '../crypto/src/$1.ts') },
+      { find: /^@aglit-ai\/crypto$/, replacement: resolve(__dirname, '../crypto/src/index.ts') },
       { find: '@aglit-ai/host-setup-shared/customer-host-store', replacement: resolve(__dirname, '../host-setup-shared/src/contracts/customer-host-store.cjs') },
       { find: '@aglit-ai/host-setup-shared/desktop-oauth-callback', replacement: resolve(__dirname, '../host-setup-shared/src/contracts/desktop-oauth-callback.cjs') },
       {
@@ -144,7 +146,7 @@ export default defineConfig(({ mode, command }) => {
         replacement: resolve(__dirname, '../../node_modules/micromark-factory-title/dev/index.js'),
       },
       {
-        find: '@aglit-ai/types',
+        find: /^@aglit-ai\/types$/,
         replacement: resolve(__dirname, '../types/src/index.ts'),
       },
       {

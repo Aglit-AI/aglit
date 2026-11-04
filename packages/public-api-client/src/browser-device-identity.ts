@@ -11,7 +11,9 @@ import {
 } from '@aglit-ai/crypto/device-identity';
 import { enrollmentData, verifyClientEnrollment,
   type RemoteClientEnrollment, type RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
-import { getSigningHeaders } from '@aglit-ai/crypto/request-signing';
+import { readBrowserEnrollmentKeys } from './browser-enrollment-keys';
+export { getOrCreateRemoteEnrollmentKeys } from './browser-enrollment-keys';
+import { getSigningHeaders, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
 
 const enrollmentKey = (account: string) => 'aglit.client-enrollment.v1:' + encodeURIComponent(account);
 function cachedEnrollments(account: string): RemoteClientEnrollment[] {
@@ -39,9 +41,27 @@ async function enrollmentFingerprint(certificate: RemoteClientEnrollment, expect
   return verifyClientEnrollment(certificate, { ...expected, issuerFingerprint });
 }
 
+/** Select shared client keys only from a locally verified, signed team grant. */
+export async function getRemoteClientEnrollmentKeys(deviceId: string, account: string | null | undefined, clientInstanceId: string) {
+  if (!account) return null;
+  account = account.trim().toLowerCase();
+  const keys = await readBrowserEnrollmentKeys(account, clientInstanceId).catch(() => null);
+  if (!keys) return null;
+  for (const certificate of cachedEnrollments(account)) {
+    if (certificate.clientInstanceId !== clientInstanceId) continue;
+    try {
+      await enrollmentFingerprint(certificate, { account, targetDeviceId: deviceId,
+        signingPublicKey: keys.signing.publicKeyBase64, encryptionPublicKey: keys.encryption.publicKeyBase64 });
+      return keys;
+    } catch { /* No provider claim may select a client identity. */ }
+  }
+  return null;
+}
+
 /** One proof per bootstrap, no fan-out, polling, or network key discovery. */
 export async function prepareRemoteClientEnrollment(deviceId: string, account: string | null | undefined,
-  body: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string }
+  body: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string },
+  privateKey?: CryptoKey
 ): Promise<RemoteClientEnrollmentRequest | null> {
   if (!account) return null;
   account = account.trim().toLowerCase();
@@ -50,6 +70,12 @@ export async function prepareRemoteClientEnrollment(deviceId: string, account: s
     try {
       await enrollmentFingerprint(certificate, { account, targetDeviceId: deviceId,
         signingPublicKey: body.signingPublicKey, encryptionPublicKey: body.encryptionPublicKey });
+      if (privateKey) {
+        const nonce = crypto.randomUUID(), timestamp = String(Date.now());
+        const signature = await signRequestWithKey(privateKey, { certificate, targetDeviceId: deviceId }, nonce,
+          { version: '2', timestamp, method: 'POST', path: '/auth/enrollment', sessionToken: certificate.signature });
+        return { certificate, proof: { timestamp, nonce, signature } };
+      }
       const headers = await getSigningHeaders({ certificate, targetDeviceId: deviceId }, {
         method: 'POST', path: '/auth/enrollment', sessionToken: certificate.signature });
       if (headers) return { certificate, proof: { timestamp: headers['x-aglit-request-timestamp'],

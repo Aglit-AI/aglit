@@ -1357,7 +1357,7 @@ function ensureWorkspacePackageLink(packageName, packageDir) {
 
 function ensureWorkspacePackageLinks() {
   ensureWorkspacePackageLink('types', path.join(REPO_ROOT, 'packages', 'types'));
-  for (const name of ['shared-ui', 'pipeline-app', 'team-app']) {
+  for (const name of ['shared-ui', 'pipeline-app']) {
     ensureWorkspacePackageLink(name, path.join(REPO_ROOT, 'packages', name));
   }
   ensureWorkspacePackageLink(

@@ -1,9 +1,15 @@
+import { useState } from 'react';
 import { Copy } from 'lucide-react';
 import type { RemoteTwoFactorChallenge } from '@aglit-ai/types';
 import { useTypedTranslation } from '../../i18n';
 
-export function RemoteSecurityCodeContent({challenge,onCopy,onHide,onCancel,standalone=false}:{challenge:RemoteTwoFactorChallenge;onCopy:()=>void;onHide:()=>void;onCancel:()=>void;standalone?:boolean}) {
+export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onHide,onCancel,standalone=false}:{challenge:RemoteTwoFactorChallenge;onApprove?:()=>Promise<void>;onCopy:()=>void;onHide:()=>void;onCancel:()=>void;standalone?:boolean}) {
  const {t}=useTypedTranslation();
+ const [approvedId,setApprovedId]=useState<string|null>(null);
+ const [approving,setApproving]=useState(false);
+ const [error,setError]=useState('');
+ const approved=approvedId===challenge.challengeId;
+ const approve=async()=>{if(approving)return;setApproving(true);setError('');try{await onApprove?.();setApprovedId(challenge.challengeId);}catch{setError('This sign-in request expired. Request a new code.');}finally{setApproving(false);}};
  const deviceLabel=challenge.deviceLabel?.trim();
  const clientLabel=challenge.userAgentSummary?.trim();
  const device=deviceLabel && deviceLabel.toLowerCase()!=='unknown device' ? deviceLabel : clientLabel || t('dialogs.remoteDevice.unnamedDevice');
@@ -13,13 +19,11 @@ export function RemoteSecurityCodeContent({challenge,onCopy,onHide,onCancel,stan
    ? (clientParts && normalize(clientParts[0])===normalize(device) ? clientParts.slice(1).join(' · ') : clientLabel)
    : null;
  return (
-          <div className="space-y-6">
+          <div className={standalone ? "flex min-h-0 flex-1 flex-col gap-6" : "space-y-6"}>
             <p className="text-sm text-neutral-600 leading-relaxed">
-              {t('dialogs.remoteDevice.enterCode', {
-                device,
-              })}
+              {approved ? t('dialogs.remoteDevice.enterCode', { device }) : `Allow ${device} to sign in? Approve to reveal its security code.`}
             </p>
-            <div className="flex items-center gap-3">
+            {approved && <div className="flex items-center gap-3">
               <div className="flex-1 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-4xl font-semibold tracking-[0.45em] text-neutral-950">
                 {challenge.code ?? '------'}
               </div>
@@ -31,7 +35,7 @@ export function RemoteSecurityCodeContent({challenge,onCopy,onHide,onCancel,stan
               >
                 <Copy className="h-4 w-4" />
               </button>
-            </div>
+            </div>}
             <div className="space-y-1 text-xs text-neutral-500">
               <p>
                 {t('dialogs.remoteDevice.userEmail')}:{' '}
@@ -52,7 +56,8 @@ export function RemoteSecurityCodeContent({challenge,onCopy,onHide,onCancel,stan
                 </p>
               ) : null}
             </div>
-            <div className={`flex ${standalone ? 'justify-end' : 'justify-between'} gap-3 pt-4 border-t border-neutral-200`}>
+            {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
+            <div className={`flex ${standalone ? 'mt-auto shrink-0 justify-end' : 'justify-between'} gap-3 pt-4 border-t border-neutral-200`}>
               {!standalone && <button
                 type="button"
                 onClick={onHide}
@@ -65,8 +70,12 @@ export function RemoteSecurityCodeContent({challenge,onCopy,onHide,onCancel,stan
                 onClick={onCancel}
                 className="inline-flex items-center justify-center rounded-full border border-neutral-200 bg-white px-4 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-50"
               >
-                {t(standalone ? 'common.action.cancel' : 'dialogs.remoteDevice.cancelCode')}
+                {approved ? t(standalone ? 'common.action.cancel' : 'dialogs.remoteDevice.cancelCode') : 'Don’t allow'}
               </button>
+              {!approved && <button type="button" disabled={approving} onClick={() => void approve()}
+                className="rounded-full bg-neutral-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50">
+                {approving ? 'Approving…' : 'Approve sign-in'}
+              </button>}
             </div>
           </div>
  );

@@ -4112,6 +4112,12 @@ paths:
                   type: string
                 teamEnrollment:
                   $ref: '#/components/schemas/TeamEnrollmentProposal'
+                teamApprovals:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    $ref: '#/components/schemas/RemoteClientEnrollment'
                 enrollment:
                   $ref: '#/components/schemas/RemoteClientEnrollmentRequest'
                 pairing:

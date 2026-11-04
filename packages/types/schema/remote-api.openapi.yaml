@@ -1716,6 +1716,26 @@ paths:
                       type: object
                   isError:
                     type: boolean
+  /teams/{teamId}/membership:
+    get:
+      operationId: readCurrentTeamPeerMembership
+      summary: Read current membership for removal-only reconciliation
+      description: Requires a signed current team computer. Device IDs may remove locally approved peer keys but never introduce or replace trusted keys. Offline computers retain their last approved roster and reconcile on reconnect without polling.
+      security: [{employeeDeviceSignature: []}]
+      parameters:
+        - {in: path, name: teamId, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      responses:
+        '200':
+          description: Current bounded peer IDs; not a key enrollment grant
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [deviceIds]
+                properties:
+                  deviceIds: {type: array, maxItems: 50, items: {type: string, minLength: 1, maxLength: 128}}
+        '403': {description: Computer is no longer in this team}
   /teams/{teamId}/enrollment-broadcast:
     post:
       operationId: broadcastTeamClientEnrollment
@@ -1825,6 +1845,12 @@ paths:
                   type: string
                 teamEnrollment:
                   $ref: '#/components/schemas/TeamEnrollmentProposal'
+                teamApprovals:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    $ref: '#/components/schemas/RemoteClientEnrollment'
                 enrollment:
                   $ref: '#/components/schemas/RemoteClientEnrollmentRequest'
                 pairing:

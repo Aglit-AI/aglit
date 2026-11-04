@@ -4,7 +4,7 @@ const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
 // Match the closed page paths in public-api's canonicalPipelinePagePath.
 // Return through the existing management session bridge, never an arbitrary path.
 const PIPELINE_CLEAN_PAGE_PATHS = new Set([
-  '/mobile-app', '/public-api', '/pipeline-app', '/team-app',
+  '/mobile-app', '/public-api', '/pipeline-app',
   '/web-app', '/desktop-app', '/host-app', '/model-proxy-service',
   '/mobile', '/web', '/desktop', '/model-proxy',
 ]);

@@ -10,7 +10,6 @@ routes = [
   # Exact Custom Domains provision DNS and certificates for these hostnames.
   { pattern = "sites.aglit.ai", custom_domain = true },
   { pattern = "deliverance.6ff440cb793a8849.sites.aglit.ai", custom_domain = true },
-  { pattern = "teams.aglit.ai/*", zone_name = "aglit.ai" },
   { pattern = "pipelines.aglit.ai/*", zone_name = "aglit.ai" },
   # Installed managed publishers still call this legacy origin. Keep its API
   # on the same deny-by-default parent worker; do not restore a legacy app shell.

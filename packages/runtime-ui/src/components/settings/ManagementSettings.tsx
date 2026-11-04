@@ -1,7 +1,9 @@
+import { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import { getRemotePublicApiAuthHeaders } from '../../config/api';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { TeamDeviceEnrollment } from './TeamDeviceEnrollment';
 import { managementComponents } from '../../../../shared-ui/src/management';
 import { teamManagementShell } from '../../management/teams';
 import { teamManagementBrowser } from '../../management/teams/browser';
@@ -12,6 +14,7 @@ import { mountPipelineRemote } from '../../management/pipelines/remote-browser.m
 /** The existing administration views share the app's origin, session and device-key store. */
 export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
   const container = useRef<HTMLDivElement>(null);
+  const [enrollingTeam, setEnrollingTeam] = useState<string | null>(null);
   useEffect(() => {
     if (!container.current) return;
     const root = container.current.shadowRoot ?? container.current.attachShadow({ mode: 'open' });
@@ -34,7 +37,7 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     let selected: string | null = null;
     const refresh = () => {
       if (!active) return;
-      void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, () => active, controller.signal, { selected, select: id => { selected = id; refresh(); } }).catch(error => {
+      void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, () => active, controller.signal, { selected, select: id => { selected = id; refresh(); }, connect: setEnrollingTeam }, createTeamAccessClient).catch(error => {
         if (active) root.querySelector('#message')!.textContent = error instanceof Error ? error.message : 'Unable to load teams.';
       });
     };
@@ -49,5 +52,6 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     };
   }, [view]);
   return <div className="space-y-4">{view === 'teams' && <AnywhereAccessSettings securityOnly />}
+    {view === 'teams' && enrollingTeam && <TeamDeviceEnrollment key={enrollingTeam} teamId={enrollingTeam} onClose={() => setEnrollingTeam(null)} />}
     <div ref={container} className="min-w-0" /></div>;
 }

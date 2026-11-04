@@ -7,7 +7,6 @@
     "@aglit-ai/public-api-client",
     "@aglit-ai/pipeline-app",
     "@aglit-ai/shared-ui",
-    "@aglit-ai/team-app",
     "@aglit-ai/sdk"
   ],
   "targets": {
@@ -33,7 +32,6 @@
         "{workspaceRoot}/packages/shared-ui/dist/management",
         "{workspaceRoot}/packages/runtime-ui/dist/management",
         "{workspaceRoot}/packages/pipeline-app/dist",
-        "{workspaceRoot}/packages/team-app/dist",
         "{workspaceRoot}/packages/sdk/dist"
       ],
       "options": {

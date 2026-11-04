@@ -1475,9 +1475,6 @@ importers:
       '@aglit-ai/shared-ui':
         specifier: workspace:*
         version: link:../shared-ui
-      '@aglit-ai/team-app':
-        specifier: workspace:*
-        version: link:../team-app
       '@aglit-ai/types':
         specifier: file:../types
         version: link:../types
@@ -1556,6 +1553,9 @@ importers:
 
   packages/runtime-api:
     dependencies:
+      '@aglit-ai/crypto':
+        specifier: workspace:*
+        version: link:../crypto
       '@aglit-ai/types':
         specifier: workspace:*
         version: link:../types
@@ -1572,6 +1572,9 @@ importers:
       '@aglit-ai/crypto':
         specifier: workspace:*
         version: link:../crypto
+      '@aglit-ai/host-setup-shared':
+        specifier: workspace:*
+        version: link:../host-setup-shared
       '@aglit-ai/public-api-client':
         specifier: workspace:*
         version: link:../public-api-client
@@ -1769,28 +1772,6 @@ importers:
         version: 5.9.3
 
   packages/store-screenshots: {}
-
-  packages/team-app:
-    dependencies:
-      '@aglit-ai/runtime-ui':
-        specifier: workspace:*
-        version: link:../runtime-ui
-      '@aglit-ai/public-api-client':
-        specifier: workspace:*
-        version: link:../public-api-client
-      '@aglit-ai/shared-ui':
-        specifier: workspace:*
-        version: link:../shared-ui
-      '@aglit-ai/types':
-        specifier: workspace:*
-        version: link:../types
-    dependenciesMeta:
-      '@aglit-ai/shared-ui':
-        injected: false
-    devDependencies:
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
 
   packages/types:
     dependencies:

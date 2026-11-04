@@ -1,7 +1,10 @@
 import { devicePairingConfirmation, type DevicePairingRequest } from '@aglit-ai/crypto/remote-device-pairing';
-import type { RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
+import { teamEnrollmentHash, type TeamEnrollmentProposal, type RemoteClientEnrollment,
+  type RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
+import { rememberTeamApproval, verifyTeamActivation, activateEnrollmentTeam } from '../services/remote/team-enrollment-state';
 import { issueClientEnrollment, verifyEnrollmentRequest } from '../services/remote/remote-client-enrollment';
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
+import { broadcastClientEnrollment } from '../services/remote/team-enrollment-broadcast';
 import { Response } from 'express';
 import { checkTeamEmailAccess } from '../services/auth/team-email-access';
 import { container } from 'tsyringe';
@@ -183,6 +186,8 @@ export interface PublicAuthRequestBody {
   challengeId?: string;
   pairing?: DevicePairingRequest;
   enrollment?: RemoteClientEnrollmentRequest;
+  teamEnrollment?: TeamEnrollmentProposal;
+  teamApprovals?: RemoteClientEnrollment[];
   deviceId?: string;
   clientInstanceId?: string;
   deviceLabel?: string;
@@ -696,8 +701,7 @@ async function isCurrentEmailAllowed(
 ): Promise<boolean> {
   if (!email) return false;
   const deviceId = await getRemoteAccessService().getRegisteredDeviceId();
-  const team = deviceId ? await currentEnrollmentTeam(getStorageManager(), deviceId) : null;
-  if (!team) return isAllowedEmailForPatterns(email, patterns);
+  if (!deviceId) return isAllowedEmailForPatterns(email, patterns);
   let checks = teamEmailChecks.get(req);
   if (!checks) {
     checks = new Map();
@@ -895,7 +899,7 @@ const handleRemoteDevicePairing = async (
     return true;
   }
   const pairing = body.pairing;
-  if (Object.keys(body).some(key => !['challengeId', 'pairing', 'enrollment', 'clientInstanceId', 'deviceLabel', 'deviceId',
+  if (Object.keys(body).some(key => !['challengeId', 'pairing', 'enrollment', 'teamEnrollment', 'clientInstanceId', 'deviceLabel', 'deviceId',
       'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'encryptionKeyAlgorithm'].includes(key)) ||
       !pairing || typeof pairing !== 'object' || Array.isArray(pairing) ||
       Object.keys(pairing).some(key => !['version', 'stage', 'message', 'exchangeId'].includes(key)) ||
@@ -924,9 +928,13 @@ const handleRemoteDevicePairing = async (
     res.status(403).json({ authenticated: false, error: 'device_pairing_scope_denied' });
     return true;
   }
+  let rosterHash: string | undefined;
+  try { if (body.teamEnrollment !== undefined) rosterHash = teamEnrollmentHash(body.teamEnrollment); }
+  catch { res.status(400).json({ authenticated: false, error: 'invalid_team_proposal' }); return true; }
   const binding = { deviceId, authenticatedEmail, challengeId: body.challengeId.trim(),
     clientInstanceId: getClientInstanceId(req, body) ?? '',
-    clientSigningPublicKey: body.signingPublicKey.trim(), clientEncryptionPublicKey: body.encryptionPublicKey.trim() };
+    clientSigningPublicKey: body.signingPublicKey.trim(), clientEncryptionPublicKey: body.encryptionPublicKey.trim(),
+    ...(rosterHash ? { teamEnrollmentHash: rosterHash } : {}) };
   const service = getRemoteSessionService();
   try {
     if (pairing.stage === 'start') {
@@ -941,10 +949,21 @@ const handleRemoteDevicePairing = async (
     // authenticates the exact signature/transcript it actually returns.
     res.locals.devicePairing = { exchangeId: result.pairingExchangeId, sessionKey: result.pairingKey };
     // Issue only after successful mutual code pairing, never login/repair alone.
-    res.locals.clientEnrollment = await issueClientEnrollment({ profile: getStorageManager().userDataPath,
-      deviceId, account: authenticatedEmail, team: await currentEnrollmentTeam(getStorageManager(), deviceId),
-      clientInstanceId: binding.clientInstanceId, signingPublicKey: binding.clientSigningPublicKey,
-      signingKeyAlgorithm: body.signingKeyAlgorithm!, encryptionPublicKey: binding.clientEncryptionPublicKey }).catch(() => null);
+    // Optional delivery cannot invalidate successful physical-code pairing.
+    res.locals.clientEnrollment = await (async () => {
+      const storage = getStorageManager();
+      const team = body.teamEnrollment ?? await currentEnrollmentTeam(storage, deviceId);
+      const certificate = await issueClientEnrollment({ profile: storage.userDataPath,
+        deviceId, account: authenticatedEmail, team,
+        clientInstanceId: binding.clientInstanceId, signingPublicKey: binding.clientSigningPublicKey,
+        signingKeyAlgorithm: body.signingKeyAlgorithm!, encryptionPublicKey: binding.clientEncryptionPublicKey,
+        ...(body.teamEnrollment ? { teamRequestId: body.teamEnrollment.requestId } : {}) });
+      if (body.teamEnrollment) {
+        if (!certificate) throw Error('Local team approval unavailable');
+        await rememberTeamApproval(storage, body.teamEnrollment, certificate);
+      } else if (certificate && team) await broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
+      return certificate;
+    })().catch(() => null);
     const ownerSession = await resolveScopedOwnerSessionPayload(req);
     RemoteAccessAssetsServer.setRemoteSessionCookie(res, result.sessionToken, req.get('Host'));
     res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken, ownerSession),
@@ -983,14 +1002,18 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
 
   if (body?.enrollment !== undefined) {
     try {
-      if (Object.keys(body).some(key => !['enrollment', 'deviceId', 'clientInstanceId', 'deviceLabel',
+      if (Object.keys(body).some(key => !['enrollment', 'teamEnrollment', 'teamApprovals', 'deviceId', 'clientInstanceId', 'deviceLabel',
         'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'encryptionKeyAlgorithm'].includes(key)) ||
         req.remoteUser?.email?.trim().toLowerCase() !== trustedOAuthEmail ||
         !(await getSystemSettingsService().isAnywhereAccessEnabled())) throw new Error('Enrollment scope denied');
       const deviceId = await getRemoteAccessService().getRegisteredDeviceId();
       if (!deviceId || extractExpectedDeviceId(req, body) !== deviceId) throw new Error('Enrollment destination mismatch');
+      const team = body.teamEnrollment ? await verifyTeamActivation(getStorageManager(), deviceId,
+        body.teamEnrollment, body.teamApprovals!, body.enrollment.certificate) :
+        await currentEnrollmentTeam(getStorageManager(), deviceId, true);
+      if (!body.teamEnrollment && body.teamApprovals !== undefined) throw Error('Team proposal required');
       const certificate = await verifyEnrollmentRequest({ profile: getStorageManager().userDataPath,
-        deviceId, account: trustedOAuthEmail, team: await currentEnrollmentTeam(getStorageManager(), deviceId), request: body.enrollment });
+        deviceId, account: trustedOAuthEmail, team, request: body.enrollment });
       if (body.signingPublicKey !== certificate.signingPublicKey ||
         body.encryptionPublicKey !== certificate.encryptionPublicKey ||
         body.signingKeyAlgorithm !== certificate.signingKeyAlgorithm ||
@@ -1008,6 +1031,8 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         signingPublicKey: certificate.signingPublicKey, signingKeyAlgorithm: certificate.signingKeyAlgorithm,
         encryptionPublicKey: certificate.encryptionPublicKey, encryptionKeyAlgorithm: 'ECDH-P256' }, certificate.issuedAt);
       if (!result.success || !result.session || !result.sessionToken) throw new Error('Enrollment session unavailable');
+      if (body.teamEnrollment) await activateEnrollmentTeam(getStorageManager(), deviceId,
+        body.teamEnrollment, body.teamApprovals!, certificate);
       RemoteAccessAssetsServer.setRemoteSessionCookie(res, result.sessionToken, req.get('Host'));
       res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken,
         await resolveScopedOwnerSessionPayload(req)),
@@ -1541,9 +1566,6 @@ const isAllowedEmailForPatterns = (email: string, patterns: string[]): boolean =
   const normalizedEmail = email.trim().toLowerCase();
   if (!EMAIL_CANDIDATE_RE.test(normalizedEmail)) {
     return false;
-  }
-  if (normalizedEmail.endsWith('@aglit.ai')) {
-    return true;
   }
   if (patterns.length === 0) {
     return false;

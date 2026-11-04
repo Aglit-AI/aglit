@@ -76,6 +76,21 @@ export class AccountTeamDirectory {
             throw Error('Team name already exists for this owner');
           const count = [...sql.exec<{ count: number }>('SELECT COUNT(*) AS count FROM account_teams WHERE owner_user_id = ?', actor.userId)][0].count;
           if (!existing && count >= 100) throw Error('Account team limit exceeded');
+          // A computer has one current team. Moving it removes the old directory
+          // index and roster in the same transaction; it never erases client pins.
+          const moving = new Set(team.deviceIds);
+          for (const sibling of siblings) {
+            const previous = JSON.parse(sibling.definition) as TeamDefinition;
+            const remaining = previous.deviceIds.filter(deviceId => !moving.has(deviceId));
+            if (remaining.length === previous.deviceIds.length) continue;
+            const keep = new Set(remaining);
+            const next = { ...previous, deviceIds: remaining,
+              deviceNames: Object.fromEntries(Object.entries(previous.deviceNames ?? {}).filter(([id]) => keep.has(id))),
+              deviceAgentIds: Object.fromEntries(Object.entries(previous.deviceAgentIds ?? {}).filter(([id]) => keep.has(id))) };
+            sql.exec('UPDATE account_teams SET definition = ? WHERE team_id = ?', JSON.stringify(next), sibling.team_id);
+            sql.exec('DELETE FROM account_team_devices WHERE team_id = ?', sibling.team_id);
+            for (const deviceId of remaining) sql.exec('INSERT INTO account_team_devices(team_id,device_id) VALUES (?,?)', sibling.team_id, deviceId);
+          }
           sql.exec('INSERT INTO account_teams(team_id,owner_user_id,definition,request_id) VALUES (?,?,?,?) ON CONFLICT(team_id) DO UPDATE SET definition=excluded.definition,request_id=excluded.request_id', team.teamId, actor.userId, definition, requestId);
           sql.exec('DELETE FROM account_team_devices WHERE team_id = ?', team.teamId);
           for (const deviceId of team.deviceIds) sql.exec('INSERT INTO account_team_devices(team_id,device_id) VALUES (?,?)', team.teamId, deviceId);

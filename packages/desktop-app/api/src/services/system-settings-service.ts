@@ -358,8 +358,8 @@ export class SystemSettingsService {
   async isAnywhereAccessTwoFactorRequired(): Promise<boolean> {
     const configured = await this.getSetting<boolean>('requireAnywhereAccessTwoFactor');
     if (typeof configured === 'boolean') return configured;
-    // New installations do not require a code; preserve an explicit user choice.
-    return false;
+    // Default to code approval for enrollment; preserve an explicit user choice.
+    return true;
   }
 
   /**

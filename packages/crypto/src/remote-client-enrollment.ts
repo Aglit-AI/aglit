@@ -12,11 +12,30 @@ const key = (value: unknown) => typeof value === 'string' && value.length <= 163
   /^[A-Za-z0-9+/]+={0,2}$/.test(value);
 const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
 
+/** Bind the human code exchange to the exact roster, not an identity-server claim. */
+export function teamEnrollmentHash(value: TeamEnrollmentProposal): string {
+  if (!exact(value, ['teamId', 'requestId', 'computers']) || !id(value.teamId) ||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value.requestId) ||
+    !Array.isArray(value.computers) || !value.computers.length || value.computers.length > 50) throw reject();
+  const seen = new Set<string>();
+  for (const computer of value.computers) {
+    if (!exact(computer, ['deviceId', 'publicKey']) || !id(computer.deviceId) ||
+      !key(computer.publicKey) || seen.has(computer.deviceId)) throw reject();
+    seen.add(computer.deviceId);
+  }
+  const data = JSON.stringify(['aglit-team-enrollment-v1', value.teamId, value.requestId,
+    [...value.computers].sort((a, b) => a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0)
+      .map(computer => [computer.deviceId, computer.publicKey])]);
+  return Array.from(sha256(new TextEncoder().encode(data)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /** Bounded, canonical signed data; unknown fields must never affect trust. */
 export function enrollmentData(value: unknown, now = Date.now()): string {
   const hasTeamRequest = !!value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'teamRequestId');
   if (!exact(value, ['version', 'teamId', 'issuerDeviceId', 'issuerPublicKey', 'account', 'clientInstanceId',
-    'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'issuedAt', 'expiresAt', 'computers', 'signature']) ||
+    'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'issuedAt', 'expiresAt', 'computers', 'signature',
+    ...(hasTeamRequest ? ['teamRequestId'] : [])]) ||
+    (hasTeamRequest && !id(value.teamRequestId)) ||
     value.version !== 1 || !id(value.teamId) || !id(value.issuerDeviceId) || !key(value.issuerPublicKey) ||
     typeof value.account !== 'string' || value.account.length > 254 ||
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.account) || value.account !== value.account.toLowerCase() ||
@@ -39,7 +58,8 @@ export function enrollmentData(value: unknown, now = Date.now()): string {
   return JSON.stringify(['aglit-client-enrollment-v1', value.teamId, value.issuerDeviceId, value.issuerPublicKey,
     value.account, value.clientInstanceId, value.signingPublicKey, value.signingKeyAlgorithm,
     value.encryptionPublicKey, value.issuedAt, value.expiresAt,
-    value.computers.map((computer: any) => [computer.deviceId, computer.publicKey])]);
+    value.computers.map((computer: any) => [computer.deviceId, computer.publicKey]),
+    ...(hasTeamRequest ? [value.teamRequestId] : [])]);
 }
 
 /** Caller supplies an independently trusted issuer fingerprint, never one from the certificate. */

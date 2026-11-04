@@ -4,6 +4,10 @@
   "private": true,
   "description": "Platform-neutral provider runtime; native transport and authorization stay with the host",
   "exports": {
+    "./provider/teams": {
+      "types": "./provider/teams.d.cts",
+      "default": "./provider/teams.cjs"
+    },
     "./provider/ssh-access": {
       "types": "./provider/ssh-access.d.cts",
       "default": "./provider/ssh-access.cjs"
@@ -106,6 +110,7 @@
   },
   "typesVersions": {
     "*": {
+      "provider/teams": ["./provider/teams.d.cts"],
       "provider/ssh-access": ["./provider/ssh-access.d.cts"],
       "provider/codex-voice": [
         "provider/codex-voice.d.cts"
@@ -170,6 +175,7 @@
     }
   },
   "dependencies": {
+    "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/types": "workspace:*"
   },
   "scripts": {

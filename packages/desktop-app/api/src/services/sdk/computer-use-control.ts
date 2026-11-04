@@ -34,7 +34,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
     'models-test': ['connection_id', 'model_id', 'harness'],
-    enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId', 'workspaceId'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
+    enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId', 'workspaceId'], 'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
@@ -73,6 +73,14 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (Object.keys(input).includes('workspaceId') && (typeof input.workspaceId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.workspaceId))) throw new Error('Invalid workspace ID');
   if (Object.hasOwn(input, 'teamId') && (typeof input.teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.teamId)))
     throw new Error('Invalid team ID');
+  if (input.action === 'enroll-team') {
+    if (typeof input.teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.teamId) ||
+      typeof input.codes !== 'string' || input.codes.length > 8192) throw Error('Team and bounded security codes required');
+    const codes = JSON.parse(input.codes);
+    if (!codes || typeof codes !== 'object' || Array.isArray(codes) || Object.keys(codes).length > 1 ||
+      Object.entries(codes).some(([id, code]) => !/^[A-Za-z0-9._:-]{1,128}$/.test(id) || typeof code !== 'string' || !/^\d{6}$/.test(code)))
+      throw Error('Provide one computer security code');
+  }
   if (input.action === 'invite' && (!input.teamId || typeof input.email !== 'string' || input.email.length > 254 || !/^[^\s@*]+@[^\s@*]+\.[^\s@*]+$/.test(input.email)))
     throw new Error('An individual email address and team ID are required');
   return input;

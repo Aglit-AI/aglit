@@ -32,6 +32,7 @@ export type RemoteSurfaceAuthResult = {
 
 type RemoteSurfaceAuthRequestOptions = {
   deviceId?: string | null;
+  timeoutMs?: number;
   pairDevice?: boolean;
   resetChallenge?: boolean;
   includeRemoteSessionToken?: boolean;
@@ -41,7 +42,7 @@ type RemoteSurfaceAuthRequestOptions = {
 
 const REMOTE_SURFACE_AUTH_TIMEOUT_MS = 30_000;
 
-const createRemoteSurfaceAuthSignal = (): {
+const createRemoteSurfaceAuthSignal = (timeoutMs = REMOTE_SURFACE_AUTH_TIMEOUT_MS): {
   signal: AbortSignal | undefined;
   cleanup: () => void;
 } => {
@@ -53,11 +54,11 @@ const createRemoteSurfaceAuthSignal = (): {
     () =>
       controller.abort(
         new DOMException(
-          `Remote authentication timed out after ${REMOTE_SURFACE_AUTH_TIMEOUT_MS}ms.`,
+          `Remote authentication timed out after ${timeoutMs}ms.`,
           'TimeoutError'
         )
       ),
-    REMOTE_SURFACE_AUTH_TIMEOUT_MS
+    timeoutMs
   );
   return {
     signal: controller.signal,
@@ -109,7 +110,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
   endpoint: RuntimeApiEndpointType,
   options: RemoteSurfaceAuthRequestOptions = {}
 ): Promise<RemoteSurfaceAuthResult> => {
-  const authSignal = createRemoteSurfaceAuthSignal();
+  const authSignal = createRemoteSurfaceAuthSignal(options.timeoutMs);
   try {
     const includeRemoteSessionToken =
       options.includeRemoteSessionToken ?? endpoint !== RuntimeApiEndpoint.AUTHENTICATE;

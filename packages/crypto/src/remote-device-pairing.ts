@@ -9,6 +9,7 @@ export type DevicePairingBinding = {
   clientInstanceId: string;
   clientSigningPublicKey: string;
   clientEncryptionPublicKey: string;
+  teamEnrollmentHash?: string;
 };
 export type DevicePairingRequest = {
   version: 1;
@@ -29,7 +30,9 @@ export function devicePairingContext(binding: DevicePairingBinding): string {
   if (fields.some((value, index) => typeof value !== 'string' || !value.trim() || value.length > limits[index]) ||
       fields.slice(4).some(value => !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) ||
       binding.authenticatedEmail !== binding.authenticatedEmail.trim().toLowerCase()) throw invalid();
-  return JSON.stringify(['aglit-device-pairing-v1', ...fields]);
+  if (binding.teamEnrollmentHash !== undefined && !/^[a-f0-9]{64}$/.test(binding.teamEnrollmentHash)) throw invalid();
+  return JSON.stringify(['aglit-device-pairing-v1', ...fields,
+    ...(binding.teamEnrollmentHash ? [binding.teamEnrollmentHash] : [])]);
 }
 const identifiers = (binding: DevicePairingBinding) => ({
   client: devicePairingContext(binding), server: binding.deviceId,

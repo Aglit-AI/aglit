@@ -8,7 +8,8 @@ import { RemoteRequestReplayGuard } from './remote-request-replay-guard';
 
 export type EnrollmentTeam = { teamId: string; computers: Array<{ deviceId: string; publicKey: string }> };
 const der = (pem: string) => {
-  const key = createPublicKey(pem);
+  const key = pem.startsWith('-----BEGIN') ? createPublicKey(pem) :
+    createPublicKey({ key: Buffer.from(pem, 'base64'), type: 'spki', format: 'der' });
   if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048)
     throw new Error('Enrollment identity unavailable');
   return key.export({ type: 'spki', format: 'der' }).toString('base64');
@@ -30,10 +31,12 @@ export async function issueClientEnrollment(input: {
   profile: string; deviceId: string; account: string; team: EnrollmentTeam | null;
   clientInstanceId: string; signingPublicKey: string; signingKeyAlgorithm: 'Ed25519' | 'RSA-SHA256';
   encryptionPublicKey: string;
+  teamRequestId?: string;
 }): Promise<RemoteClientEnrollment | null> {
   const trusted = await trustedComputers(input.profile, input.deviceId, input.team);
-  if (!trusted || trusted.computers.length < 2) return null;
+  if (!trusted || trusted.computers.length < (input.teamRequestId ? 1 : 2)) return null;
   const certificate: RemoteClientEnrollment = { version: 1, teamId: trusted.teamId, issuerDeviceId: input.deviceId,
+    ...(input.teamRequestId ? { teamRequestId: input.teamRequestId } : {}),
     issuerPublicKey: trusted.identity.publicKey, account: input.account,
     clientInstanceId: input.clientInstanceId, signingPublicKey: input.signingPublicKey,
     signingKeyAlgorithm: input.signingKeyAlgorithm, encryptionPublicKey: input.encryptionPublicKey,

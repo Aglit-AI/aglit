@@ -4,11 +4,11 @@ import { accountTeams, teamDefinition, type TeamDefinition } from './team-access
 import { requestTeamPolicy, TeamPolicyError, isIndividualEmail, type TeamAccessEnv, type TeamPolicyView } from './team-access-state';
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
 import { authorizeTeamManagementActor, getTeamManagementActor } from './team-management-access';
-import { teamManagementShell } from './team-management-shell';
-import { renderStandaloneSignIn } from './standalone-site-login';
 import type { GmailSendEnv } from './gmail-send-service';
 import { setupAccountTeam } from './account-team-setup';
 import type { KVNamespace } from '@cloudflare/workers-types';
+import { enrolledComputerIdentity } from './computer-identity';
+import { createPublicKey } from 'node:crypto';
 
 type AccessTeam = components['schemas']['TeamManagementTeam'];
 async function inspect(env: TeamAccessEnv, team: TeamDefinition, email: string): Promise<AccessTeam> {
@@ -64,6 +64,32 @@ teamManagementApp.get('/api/team/access', async c => {
   }
   return c.json({ teams, partial, coverage: 'account_teams' as const });
 });
+teamManagementApp.post('/api/team/enrollment', async c => {
+  if (c.req.header('Origin') !== new URL(c.req.url).origin) return c.json({ error: 'Same-origin enrollment required' }, 403);
+  const text = await c.req.text();
+  if (text.length > 512) return c.json({ error: 'Invalid enrollment selector' }, 400);
+  const body = JSON.parse(text) as { teamId?: unknown };
+  if (!body || Object.keys(body).join(',') !== 'teamId' || typeof body.teamId !== 'string' ||
+    !/^[A-Za-z0-9._:-]{1,128}$/.test(body.teamId)) return c.json({ error: 'Invalid enrollment selector' }, 400);
+  const actor = getTeamManagementActor(c)!;
+  const team = await teamDefinition(c.env, body.teamId);
+  if (!team || !team.deviceIds.length || team.deviceIds.length > 50) return c.json({ error: 'Team unavailable' }, 403);
+  const access = await requestTeamPolicy<{ authorized: boolean }>(c.env, team,
+    { action: 'authorize', email: actor.email, deviceId: team.deviceIds[0] });
+  if (!access.authorized) return c.json({ error: 'Accepted team membership required' }, 403);
+  const computers: { deviceId: string; publicKey: string }[] = [];
+  for (let offset = 0; offset < team.deviceIds.length; offset += 4) {
+    const identities = await Promise.all(team.deviceIds.slice(offset, offset + 4)
+      .map(deviceId => enrolledComputerIdentity(c.env, deviceId, { requireEnabled: true })));
+    for (const identity of identities) {
+      if (!identity || identity.ownerUserId !== team.ownerUserId) return c.json({ error: 'Computer identity unavailable' }, 503);
+      computers.push({ deviceId: identity.deviceId, publicKey: createPublicKey(identity.publicKey)
+        .export({ type: 'spki', format: 'der' }).toString('base64') });
+    }
+  }
+  return c.json({ proposal: { teamId: team.teamId, requestId: crypto.randomUUID(), computers },
+    computerNames: team.deviceNames ?? {} });
+});
 teamManagementApp.post('/api/team/access', async c => {
   if (c.req.header('Origin') !== new URL(c.req.url).origin) return c.json({ error: 'Same-origin access update required' }, 403);
   const text = await c.req.text();
@@ -102,17 +128,4 @@ teamManagementApp.post('/api/team/access', async c => {
     await syncTeamNotificationMembership(c.env, team, (body.email as string).trim().toLowerCase());
   }
   return c.json({ ...await inspect(c.env, team, actor), ...(invitationWarning ? { invitationWarning } : {}) });
-});
-
-function renderTeamManagement(c: import('hono').Context) {
-  const nonce = crypto.randomUUID();
-  c.header('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
-  c.header('Cache-Control', 'private, no-store');
-  return c.html(teamManagementShell(nonce));
-}
-teamManagementApp.get('/team', renderTeamManagement);
-teamManagementApp.get('/team/login', c => renderStandaloneSignIn(c,'Teams','/'));
-teamManagementApp.use('*', async (c, next) => {
-  if (new URL(c.req.url).hostname === 'teams.aglit.ai' && c.req.method === 'GET' && ['/', '/access'].includes(c.req.path)) return renderTeamManagement(c);
-  return next();
 });

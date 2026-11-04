@@ -16,7 +16,6 @@ import { UpgradeToProButton } from './UpgradeToProButton';
 import { DeferredSettingsDialog } from '../chat/dialog/DeferredSettingsDialog';
 
 const loadAgentMemoryDialog = () => import('../chat/dialog/AgentMemoryDialog').then(module => ({ default: module.AgentMemoryDialog }));
-const loadSettingsDialog = () => import('../settings/SettingsDialog').then(module => ({ default: module.SettingsDialog }));
 
 type RemoteWorkspaceHeaderProps = {
   selector: React.ReactNode;
@@ -64,10 +63,6 @@ export function RemoteWorkspaceHeader({
   const agentConfigOpen = useAgentConfigStore(state => state.isOpen);
   const closeAgentConfig = useAgentConfigStore(state => state.close);
   const openSettings = useSettingsStore(state => state.openSettings);
-  const closeSettings = useSettingsStore(state => state.closeSettings);
-  const showSettingsDialog = useSettingsStore(state => state.isOpen && state.defaultTab !== 'menu');
-  const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
-  const onRemoteAccountLogout = useRemoteBootstrapStore(state => state.onRemoteAccountLogout);
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const previewAuthReady = useRemoteBootstrapStore(state => state.remoteRuntimeAuthReady);
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
@@ -247,9 +242,6 @@ export function RemoteWorkspaceHeader({
           </button>
         </div>
       </header>
-      {showSettingsDialog ? <DeferredSettingsDialog title="Settings" onClose={closeSettings} load={loadSettingsDialog} dialogProps={{
-        isOpen: showSettingsDialog, onClose: closeSettings, remoteAccountLabel, onRemoteAccountLogout,
-      }} /> : null}
       {agentConfigTarget && agentConfigOpen ? <DeferredSettingsDialog key={JSON.stringify([agentConfigTarget.agentId, agentConfigTarget.device?.deviceId])} onClose={closeAgentConfig} load={loadAgentMemoryDialog} dialogProps={{
         isOpen: agentConfigOpen, onClose: closeAgentConfig, agentId: agentConfigTarget.agentId,
         targetDeviceId: agentConfigTarget.device?.deviceId,

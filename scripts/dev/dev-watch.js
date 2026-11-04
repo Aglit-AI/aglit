@@ -982,7 +982,6 @@ async function main() {
       for (const [packageName, script] of [
         ['@aglit-ai/shared-ui', 'build:management'],
         ['@aglit-ai/pipeline-app', 'build:ui'],
-        ['@aglit-ai/team-app', 'build:module'],
       ]) {
         await runCommand('pnpm', ['--filter', packageName, 'run', script], ROOT_DIR, 'MANAGEMENT-UI-BUILD');
       }
@@ -1021,7 +1020,6 @@ async function main() {
       for (const [packageName, script] of [
         ['@aglit-ai/shared-ui', 'watch:management'],
         ['@aglit-ai/pipeline-app', 'watch:ui'],
-        ['@aglit-ai/team-app', 'watch'],
       ]) {
         watchers.push(runCommandBackground('pnpm', ['--filter', packageName, 'run', script], ROOT_DIR, 'MANAGEMENT-UI-WATCH'));
       }

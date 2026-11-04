@@ -1,3 +1,4 @@
+import { RemoteAccountSettings } from './components/settings/RemoteAccountSettings';
 import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFailureNotice';
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
@@ -12,6 +13,7 @@ import {
   type TranslationKey,
   isBrowserHostedAppHostname,
 } from '@aglit-ai/types';
+import { RemoteSecurityCodeDialog } from './components/settings/RemoteSecurityCodeDialog';
 import { RemoteSecurityCodeContent } from './components/settings/RemoteSecurityCodeContent';
 
 import type { ScreenOverlayState } from '../../desktop-app/shared/native/screen-overlay';
@@ -270,7 +272,7 @@ export default function App(props: AppProps = {}) {
   const inviteTeamId = typeof window !== 'undefined' ? parseTeamInvitationUrl(window.location.href) : null;
   if (isHostedBrowser && inviteTeamId && /^[a-z0-9-]{1,80}$/.test(inviteTeamId)) return <TeamInvitationPage teamId={inviteTeamId} />;
   if (props.remoteScoped || isRemoteScopedRouteLocation() || isHostedBrowser) {
-    return <RemoteScopedApp />;
+    return <><RemoteScopedApp /><RemoteAccountSettings /></>;
   }
   return <AppShell {...props} />;
 }
@@ -2399,16 +2401,14 @@ function AppShell({
         /></React.Suspense>
       )}
 
-      <Dialog
+      <RemoteSecurityCodeDialog
         isOpen={Boolean(activeChallenge && activeChallenge.code)}
         onClose={handleDismissChallenge}
-        title={t('dialogs.remoteDevice.title')}
-        maxWidth="sm"
       >
         {activeChallenge ? (
-          <RemoteSecurityCodeContent challenge={activeChallenge} onCopy={handleCopyChallengeCode} onHide={handleDismissChallenge} onCancel={handleCancelChallenge} />
+          <RemoteSecurityCodeContent key={activeChallenge.challengeId} challenge={activeChallenge} onCopy={handleCopyChallengeCode} onHide={handleDismissChallenge} onCancel={handleCancelChallenge} />
         ) : null}
-      </Dialog>
+      </RemoteSecurityCodeDialog>
 
       <ConfirmDialog
         isOpen={pendingNavigationView !== null}

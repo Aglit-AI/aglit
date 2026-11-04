@@ -166,7 +166,7 @@ function publicFailure(value,snapshot,notBefore=0,notAfter=Date.now()){
   const urls=new Map([
     ...snapshot.uiAssets.map(asset=>{if(!/^assets\/[A-Za-z0-9_.-]+\.(?:js|css)$/.test(asset.asset))fail();return ['https://console.aglit.ai/remote-access/'+asset.asset,200];}),
     ['https://console.aglit.ai/health',200],['https://3p-api.aglit.ai/health',200],
-    ['https://pipelines.aglit.ai/api/pipeline/package-cd',401],['https://teams.aglit.ai/api/team/access',401],
+    ['https://pipelines.aglit.ai/api/pipeline/package-cd',401],['https://console.aglit.ai/api/team/access',401],
   ]);
   if(value.kind!=='aglit-public-http-status-failure-v1'||typeof value.url!=='string'||value.url.length>2048||urls.get(value.url)!==value.expectedStatus||
       !Number.isInteger(value.status)||value.status<100||value.status>599||value.status===value.expectedStatus||
@@ -194,7 +194,7 @@ async function publicChecks(snapshot,deadline){
   for(const [id,url,key,value]of [['public-api','https://console.aglit.ai/health','status','healthy'],['third-party-api','https://3p-api.aglit.ai/health','worker','3PAPIWorker']]){
     const {response,bytes}=await request(url,200,deadline,65536);if(!/^application\/json(?:;|$)/i.test(response.headers.get('content-type')||'')||JSON.parse(bytes)[key]!==value)fail();probes.push({id,status:200});
   }
-  for(const [id,url]of [['pipeline-auth','https://pipelines.aglit.ai/api/pipeline/package-cd'],['team-auth','https://teams.aglit.ai/api/team/access']]){
+  for(const [id,url]of [['pipeline-auth','https://pipelines.aglit.ai/api/pipeline/package-cd'],['team-auth','https://console.aglit.ai/api/team/access']]){
     const {response,bytes}=await request(url,401,deadline,65536);if(!/^application\/json(?:;|$)/i.test(response.headers.get('content-type')||'')||typeof JSON.parse(bytes).error!=='string'||!/no-store/i.test(response.headers.get('cache-control')||''))fail();probes.push({id,status:401});
   }
   for(const [id,authorization]of [['pipeline-publication-auth',undefined],['pipeline-publication-wrong-bearer','Bearer invalid-publication-proof']]){

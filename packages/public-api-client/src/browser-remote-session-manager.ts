@@ -1,5 +1,5 @@
 import type { ExpectedDeviceIdentity, DeviceIdentityProof } from '@aglit-ai/crypto/device-identity';
-import { prepareRemoteClientEnrollment } from './browser-device-identity';
+import { prepareRemoteClientEnrollment, getRemoteClientEnrollmentKeys, getOrCreateRemoteEnrollmentKeys } from './browser-device-identity';
 import type { RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
 import {
   captureRemoteSessionCrypto,
@@ -162,6 +162,8 @@ export type PublicApiSecurityAuthenticateAndCommitOptions =
     authenticatedEmail?: string | null;
     clearExistingSession?: boolean;
     signingKeyExtractable?: boolean;
+    /** Explicit human code pairing may establish a reusable browser client identity. */
+    useSharedClientIdentity?: boolean;
     signingKeyPreferredAlgorithm?: string;
     externalSigningPublicKey?: string | null;
     externalSigningKeyAlgorithm?: string | null;
@@ -472,19 +474,27 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       await waitForRemoteSessionCredentialUpdate();
       assertCurrentScope();
       const externalSigningPublicKey = readTrimmedString(options.externalSigningPublicKey);
-      const storedSigningKeyInfo = externalSigningPublicKey ? null : await getSigningKeyInfo();
+      const enrollmentDeviceId = runtimeContext?.getDeviceId?.();
+      let enrollmentKeys = !externalSigningPublicKey && enrollmentDeviceId
+        ? await getRemoteClientEnrollmentKeys(enrollmentDeviceId,
+          options.authenticatedEmail ?? runtimeContext?.getAuthenticatedEmail?.(), clientInstanceId) : null;
+      const accountEmail = options.authenticatedEmail ?? runtimeContext?.getAuthenticatedEmail?.();
+      if (!enrollmentKeys && !externalSigningPublicKey && enrollmentDeviceId && accountEmail && options.useSharedClientIdentity === true)
+        enrollmentKeys = await getOrCreateRemoteEnrollmentKeys(accountEmail, clientInstanceId);
       assertCurrentScope();
-      const signingKeyPair =
+      const storedSigningKeyInfo = externalSigningPublicKey || enrollmentKeys ? null : await getSigningKeyInfo();
+      assertCurrentScope();
+      const signingKeyPair = enrollmentKeys?.signing ?? (
         externalSigningPublicKey || storedSigningKeyInfo
           ? null
           : await generateSigningKeyPair(
               options.signingKeyExtractable,
               options.signingKeyPreferredAlgorithm
-            );
+            ));
       assertCurrentScope();
       const storedEncryptionKeyPair = await getReusableEncryptionKeyPair(options.logPrefix);
       assertCurrentScope();
-      const encryptionKeyPair = storedEncryptionKeyPair ?? (await generateEncryptionKeyPair());
+      const encryptionKeyPair = enrollmentKeys?.encryption ?? storedEncryptionKeyPair ?? (await generateEncryptionKeyPair());
       assertCurrentScope();
       // Verify the response against the exact key sent, rather than re-reading
       // browser storage: native-held keys need not exist in that storage.
@@ -504,10 +514,9 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
         encryptionKeyAlgorithm: 'ECDH-P256',
       };
-      const enrollmentDeviceId = runtimeContext?.getDeviceId?.();
       if (enrollmentDeviceId) {
         const enrollment = await prepareRemoteClientEnrollment(enrollmentDeviceId,
-          options.authenticatedEmail ?? runtimeContext?.getAuthenticatedEmail?.(), authBody);
+          options.authenticatedEmail ?? runtimeContext?.getAuthenticatedEmail?.(), authBody, enrollmentKeys?.signing.privateKey);
         if (enrollment) authBody.enrollment = enrollment;
       }
       assertCurrentScope();

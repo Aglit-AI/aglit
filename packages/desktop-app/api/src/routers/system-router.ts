@@ -2063,7 +2063,7 @@ export function createSystemRouter(
         entitlement,
         enableAnywhereAccess: false,
         publicUrl: null,
-        requireTwoFactor: false,
+        requireTwoFactor: await container.resolve(SystemSettingsService).isAnywhereAccessTwoFactorRequired(),
       } as any);
     } catch (error: any) {
       console.error('❌ [SystemSettings] Failed to claim anywhere access social unlock:', error);

@@ -1,48 +1,148 @@
-# Team-scoped enrollment broadcast and local security controls
+# Shared device enrollment
 
-## Required behavior
+## Current flow
 
-- All computers use the normal Teams model. No separate computer category or static private fleet registry grants enrollment authority.
-- Reuse Anywhere Access code pairing and its trusted, key-bound session for team enrollment; do not introduce a second team 2FA mechanism.
-- Use existing signed, end-to-end encrypted team communication for enrollment broadcasts. Deliver only within the approving team.
-- A certificate is bound to the team, account, client public keys and recipient computer identities. Possessing a token without its client signing key never grants access.
-- Offline peers must recover without polling or waking every device; carry signed enrollment with reconnect and use bounded best-effort team delivery.
-- On an employee move, remove its previous peer key from the previous decentralized team. New-team enrollment requires the shared 2FA flow.
-- Existing clients retain independently established device pins and trusted keys across a team move. Trust does not override current access permissions.
-- Show one shared security-code toggle in Anywhere Access and Teams. Change the backend default to enabled only after signing broadcast is supported and verified; preserve explicit user choices.
-- Anywhere Access enable/disable and security-policy changes belong in user Settings, never agent settings or the public API client. Require fresh native OS authentication on the original desktop or original Host acting for its VM.
-- Teams recommends the native macOS/Windows apps and VMs, using the publisher-owned store links. Explain that revocation cannot remove malicious scripts or data already stored on a device.
+An accepted team member starts enrollment. Reachable trusted team computers receive
+their existing local approval challenge automatically; no computer picker is shown.
+The user approves on any one device and enters its Anywhere Access code once.
+Console and CLI use the same runtime-api function. Requests and code-bound PAKE
+verification have at most four concurrent operations, with no background polling.
+The code is never sent in plaintext to the provider. One valid signed approval
+completes enrollment and broadcasts trust to the remaining team computers.
 
-## Acceptance checklist
+Entry reuses OneTimeCodeField. Entry and the existing code generator share the
+same RemoteSecurityCodeDialog and TwoFactorHeader as ordinary 2FA. There is no
+computer selector. The native window renders this surface directly at full height,
+with its header at the top and actions at the bottom, without a nested backdrop. The
+separate synthetic preview route has been removed; the saved screenshots show the
+actual account-settings enrollment UI.
 
-- [x] Inspect current OPAQUE pairing, E2E transport and peer-key boundaries.
-- [x] Remove the special private registry dependency from the new enrollment path.
-- [x] Bind certificates to an explicit team and reuse the local employee-communication key set.
-- [x] Issue only after successful code pairing; verify client possession and reject expired/tampered/replayed grants.
-- [x] Exercise two isolated loopback HTTP peers using production pairing/session code; enroll with the issuer offline and exchange encrypted data.
-- [x] Preserve local client revocation across service restart and session cleanup.
-- [x] Bound code guesses across different client fingerprints and service restarts.
-- [x] Move the control into user Settings → Devices; share its security toggle with Teams settings and add the shared-setting hint.
-- [x] Add the native-app/VM recommendation, canonical store links and script-persistence disclaimer to Teams.
-- [x] Add fresh, body-bound OS approval to native desktop/Host mutations, with short expiry and durable replay protection.
-- [x] Exercise Host-to-guest approval binding and rejection of foreign guests, changed bodies and replay using source primitives.
-- [x] Exercise actual native macOS verifier availability: Touch ID was unavailable; mutation approval failed closed. Temporary app/profile stopped and removed.
-- [ ] Complete signing broadcast through the canonical team transport; reject cross-team recipients.
-- [ ] Ensure team enrollment consumes the existing Anywhere Access 2FA session and local peer trust is updated by that approved flow.
-- [ ] Exercise team move/old-key removal while retaining an already trusted client's independent pin.
-- [ ] Verify native mobile enrollment/signing on the actual app without exporting private keys to the WebView.
-- [ ] Verify full original Host/VM settings mutation with actual Touch ID and Windows Hello/PIN, including cancellation and navigation during approval.
-- [ ] Verify visible UI save/readback and remote/tool denial through the actual product.
-- [ ] After broadcast acceptance, change the shared backend 2FA default to enabled and verify both toggles reflect the same persisted setting.
+OPAQUE pairing binds the account and client signing/encryption keys. The approving
+computer signs the enrollment using its existing decentralized team roster and
+broadcasts it through the existing signed, sealed employee communication channel.
+A provider roster cannot install peer trust. A computer without existing team
+trust fails closed rather than trusting server-supplied keys.
 
-## Evidence and limits
+The broadcast permits four concurrent sends within a 1.5-second total budget.
+Enrollment does not open sessions to every peer or wait for offline computers.
+The client retains its signed certificate and supplies it with a fresh possession
+proof on reconnect. This works with the approving computer offline. No private
+keys transit the relay. Certificates expire after 30 days and bind exact recipient
+computer identities. Native CLI client signing and ECDH private keys persist in
+its original private account/profile; enabling Anywhere Access is not required to
+create a client identity.
 
-Before team scoping, 17 focused pairing/enrollment checks passed, including two local HTTP
-peers, the actual auth handler, E2E round trip, offline issuer, account/key substitution,
-replay, durable revocation and aggregate code-guess limits. Re-run after team changes.
-These are isolated development peers, not production employee devices. Ten selected source
-files passed targeted semantic checks; changed native/router/UI files passed syntax checks.
-No deployment, publication, complete native acceptance or independent security review is claimed.
+A membership check on use/reconnect can only remove locally trusted peer keys.
+It cannot introduce keys from the provider. Checks have a 30-second cache and no
+background polling. New enrollment performs a fresh check. An outage retains the
+last roster. A removed peer cannot mint new grants once removal is learned;
+independently pinned clients and established sessions remain separate. Revocation
+does not remove malicious scripts or data already stored on a computer.
 
-Certificates expire after 30 days. Established sessions and independent client pins are
-separate from pending delegated enrollment. No private keys transit the relay.
+Anywhere Access enablement and the shared Teams security-code toggle belong in
+local user settings, with fresh Touch ID or Windows Hello approval on the original
+computer or Host. They are not public API-client mutations. The shared backend
+2FA default is enabled; explicit existing settings are preserved. Teams includes
+the native store links and shared-VM recommendation. The standalone Teams page
+has been removed.
+
+## Local behavior verified — November 3, 2026
+
+- Real Console Teams dialog: shared 2FA code component, no selector. One code
+  completed enrollment while the second full source Desktop API was stopped.
+  Success: “Approved. Enrollment is shared with your trusted team. Offline
+  computers connect when they return.”
+- Real local Worker and two full source Desktop APIs: one fresh client code
+  approval issued one certificate; the encrypted team relay delivered it to the
+  second computer, which persisted the exact signed grant. Exchange: 843 ms.
+- With the second API stopped, another fresh client completed single-code
+  enrollment in 680 ms. The approver was then stopped and the second API restarted:
+  the second computer accepted the carried certificate and fresh client-key proof
+  without any second code or online issuer.
+- Existing isolated fixture trust was restored from the exact previously approved
+  roster before these checks. This verifies reuse of existing team trust, not
+  establishment of trust from a provider list.
+- Actual source-native CLI: normal Google sign-in in its original isolated profile,
+  normal invitation acceptance through the Teams API, one-code request, one private
+  code-file submission, and `complete: true`. Accepted membership authorizes roster
+  discovery; physical code pairing still authorizes the new client. Unknown teams
+  returned 403. Multiple-code input was rejected before dispatch.
+- Native CLI setup opens Desktop with `requiresLocalApproval: true` instead of
+  calling the removed direct-enable mutation. Access remained disabled, 2FA on.
+- Earlier focused security checks covered PAKE/session binding, proof possession,
+  certificate tampering/expiry/replay, revocation persistence, cross-team relay
+  denial and team-move removal while preserving an established client session.
+- Approve sign-in / Don't allow gates code display. Native private reads mask the
+  code and copying is denied until the owning frame approves the exact challenge.
+  Component checks exercised approval, denial, request replacement and foreign
+  renderer rejection. Account settings stay mounted when the selected employee
+  becomes unavailable.
+- Original physical Iris: actual production Windows Hello helper accepted a real
+  PIN approval and rejected cancellation. Original Mac: Touch ID unavailable and
+  approval failed closed. These are native helper checks, not full Host/VM saves.
+- Focused syntax checks and the canonical isolated JavaScript main compilation
+  passed. The shared Vite CommonJS dependency cache needed explicit
+  `AGLIT_VITE_FORCE_OPTIMIZE_DEPS=1` to rebuild. Its immutable URL also needs a
+  source-content hash: Vite now includes the shared Teams CommonJS hash in its
+  dependency configuration, and actual reload loaded the new module URL correctly.
+
+Evidence is outside Git in `~/.aglit-ai/pipelines/team-enrollment-e2e`:
+`live-second-device-approval.png`,
+`windows-native-auth-result.json`; CLI request/result logs are under `/tmp`.
+No production deployment, employee identity migration or mobile simulator was used.
+
+## Additional shared-component verification
+
+- Both full source APIs received their local approval challenges. One code from
+  the second computer completed enrollment and its signed encrypted broadcast was
+  persisted by the first computer (792 ms). The user did not select a computer.
+- The second/approving API was stopped; the first accepted the carried certificate
+  and a fresh client-key possession proof without another code or online issuer.
+- Real CLI request fanout plus a code from the second computer returned complete.
+- Actual Console, after dependency-cache repair, completed verification through
+  OneTimeCodeField with the second computer offline and showed the final approved state.
+  The final surface reuses the ordinary 2FA header and has no computer picker.
+- This verifies actual local challenge creation on both source APIs. Separate
+  physical native popup acceptance on every platform is not established by those
+  API observations.
+
+## Live viewing acceptance — November 3, 2026
+
+- Cleared both isolated fixtures' prior remote sessions. The second fixture first
+  displayed the ordinary 2FA gate, proving an old session was not granting access.
+- Paired the first fixture through the ordinary RemoteTwoFactorPage with one code.
+  Switched to the second computer through Console's employee picker without
+  entering a second code. A separate cold-opened tab also displayed its live view.
+- The second fixture ran the full native Desktop publisher, not only dev:api.
+  Video rendered at 1920×1080 initially, adapted to 1440×1080, and playback advanced
+  from 9.74 to 79.29 to 212.00 seconds. A second viewer advanced to 124.83 seconds.
+- Used the remote video to click Approve sign-in on a task-owned native test
+  prompt: it revealed its code. Clicked Cancel through the same remote input;
+  the prompt closed, pending layout challenges became zero, and the viewer's
+  authenticated session remained active.
+- Inspected the actual native window through the live stream: it fills its own
+  white window, reuses the ordinary 2FA header, and anchors actions at the bottom.
+- Fixed the real integration gap found by viewing: browser endpoint keys were
+  scoped per computer and could not satisfy another computer's signed grant.
+  Shared enrollment now has an account/client IndexedDB identity containing
+  non-extractable signing and ECDH CryptoKeys. Grants are selected only after
+  issuer-pin/signature verification, proofs use that exact private signing key,
+  and each computer retains its own scoped server key and derived AES channel.
+  Ordinary human-code pairing establishes the same identity; native-vault mobile
+  keys are not exported or replaced by this browser path. Public-client TypeScript
+  compilation passed after the change.
+- These are two isolated development runtime profiles on the original Agle
+  physical host. This verifies full Console transport/publisher/input behavior;
+  it does not claim a cross-physical-host test or close the Host/VM/mobile gates.
+
+## Remaining original acceptance gates
+
+- [ ] Full original Host-to-VM settings save and persisted readback with actual
+  Windows Hello/Touch ID, cancellation and navigation during approval.
+- [ ] Both local settings toggles reflect the same persisted value after a save.
+- [ ] Native mobile signing/enrollment on the actual app without exporting keys
+  into the WebView. Native Teams setup currently directs users to desktop Console.
+- [ ] Positive Mac OS approval on a Mac with configured Touch ID.
+
+These gates remain open; the completed single-code Console/CLI and offline checks
+must not be represented as full native Host/VM/mobile acceptance.

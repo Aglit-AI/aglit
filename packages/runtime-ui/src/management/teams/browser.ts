@@ -1,7 +1,8 @@
+import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
-export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void }) {
+export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string) => void }, createAccessClient?: typeof createTeamAccessClient) {
   type Team = components['schemas']['TeamManagementTeam'];
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
@@ -23,12 +24,14 @@ export async function teamManagementBrowser(management: typeof managementCompone
     if (!response.ok) throw Error(data.error || 'Unable to read team access. Refresh to retry.');
     return data;
   };
+  if (!createAccessClient) throw Error('Teams runtime API unavailable');
+  const access = createAccessClient(request);
   const action = (label: string, run: () => Promise<void>) => actionButton(label, run, {
     before: () => { message.textContent = ''; },
     onError: error => { message.textContent = error instanceof Error ? error.message : 'Team access update failed'; },
   });
   async function load() {
-    const snapshot = await request() as components['schemas']['TeamManagementSnapshot'];
+    const snapshot = await access.list() as components['schemas']['TeamManagementSnapshot'];
     if (!current()) return;
     const query = scope.querySelector<HTMLInputElement>('[aria-label="Find access"]')?.value ?? '';
     let selectedId: string | null = null;
@@ -38,11 +41,10 @@ export async function teamManagementBrowser(management: typeof managementCompone
     scope.querySelector('#team-title')!.textContent = selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : 'All Teams';
     (scope.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
     (scope.querySelector('#team-breadcrumb-separator') as HTMLElement).hidden = selectedId === null;
-    (scope.querySelector('#team-console') as HTMLAnchorElement).hidden = selectedId !== null;
     root.replaceChildren();
     const intro = el('p', 'Manage access to your teams and their computers.');
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find a person, team or agent'; search.setAttribute('aria-label', 'Find access'); search.value = query;
-    const coverage = el('p', 'Set up teams from your computer with aglit team --name "Team name".'); coverage.className = 'muted';
+    const coverage = el('p', 'Set up teams from your computer with aglit teams init --name "Team name".'); coverage.className = 'muted';
     if (selectedId === null) {
       append(root, intro, coverage, search);
       if (snapshot.partial) { const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning); }
@@ -50,7 +52,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const list = el('nav'); list.className = 'team-list'; list.setAttribute('aria-label', 'Teams');
       const rows: { node: HTMLElement; text: string }[] = [];
       for (const team of snapshot.teams) {
-        const link = el('a'); link.className = 'team-list-row'; link.href = '#';
+        const link = el('a'); link.className = 'team-list-row'; link.href = '#team=' + encodeURIComponent(team.teamId);
         if (navigation) link.onclick = event => { event.preventDefault(); navigation.select(team.teamId); };
         const copy = el('span'); copy.className = 'team-list-copy';
         append(copy, el('strong', team.teamName), el('small', team.workspaceName + ' · ' + team.members.filter(member => member.status === 'accepted').length + ' accepted · ' + team.members.filter(member => member.status === 'pending').length + ' pending'));
@@ -78,7 +80,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
       append(heading, el('h2', team.teamName), counts, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
       const agents = el('p', team.workspaceName + ' · Team agents: ' + team.agents.map(agent => agent.name).join(', ')); agents.className = 'muted';
       append(card, heading, agents);
-      const write = async (body: Record<string, unknown>, revision = team.revision) => request({ ...body, teamId: team.teamId, expectedRevision: revision }) as Promise<Team>;
+      if ((team.canManage || team.members.some(member => member.status === 'accepted')) && navigation?.connect) append(card, action('Connect computers', async () => { navigation.connect!(team.teamId); }));
+      const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;
       const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };
       let sending = false;
       const sendInvitation = async (recipient: string, action: 'invite' | 'resend_invitation') => {

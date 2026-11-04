@@ -5,7 +5,7 @@ import type { MobileBillingEnv } from './mobile-subscription-service';
 import { handlePrivateSites, normalizeSitesLoginCookies } from './sites-integration';
 import { isSitesHostname } from './sites-catalog';
 import { teamManagementApp } from './team-management-worker';
-import { isTeamManagementRequest, isTeamManagementPage, authorizeTeamManagementActor } from './team-management-access';
+import { isTeamManagementRequest, authorizeTeamManagementActor } from './team-management-access';
 import { unpackPublicApiHttpConfig } from './public-api-http-config';
 import { requestKvMiddleware } from './request-kv';
 import { authorizePackageCdRunner, packageCdRunnerPrefix } from './pipeline-package-cd-auth';
@@ -495,7 +495,6 @@ const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
 const ALLOWED_ORIGINS = [
   // Production
   'https://console.aglit.ai',
-  'https://teams.aglit.ai',
   'https://app.aglit.ai',
   'https://aglit.ai',
   // Development
@@ -601,10 +600,6 @@ app.use('*', createRemoteRequestMiddleware());
 // before any dev proxy, mounted worker, tunnel, bootstrap, or asset fallback.
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
-  if (['GET', 'HEAD'].includes(c.req.method) && ['/team', '/team/login'].includes(url.pathname))
-    return c.redirect('/?settings=teams', 308);
-  if (['GET', 'HEAD'].includes(c.req.method) && url.hostname === `teams.${c.env.DOMAIN_NAME || 'aglit.ai'}` && ['/', '/team', '/access', '/team/login'].includes(url.pathname))
-    return c.redirect(`https://console.${c.env.DOMAIN_NAME || 'aglit.ai'}/?settings=teams` + url.hash, 308);
   const pipelineRedirect=pipelinePageRedirect(url,c.req.method);
   if(pipelineRedirect){c.header('Cache-Control','private, no-store');return c.redirect(pipelineRedirect,308);}
   // The existing schema-owned email bootstrap is shared by standalone sites.
@@ -619,17 +614,14 @@ app.use('*', async (c, next) => {
   }
   if (isTeamManagementRequest(url, c.req.path)) {
     c.header('Cache-Control', 'private, no-store');
-    if (c.req.path === '/team/login' && c.req.method === 'GET') return next();
-    if (url.hostname === `teams.${c.env.DOMAIN_NAME || 'aglit.ai'}` && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
     ensureUserManagementAuthServices(c as never);
     const result = await requireAuth(c as never, async () => {
       const denial = authorizeTeamManagementActor(c as Context);
       if (denial) { c.res = denial; return; }
-      const known = isTeamManagementPage(url, c.req.path) || ['/api/team/access', '/api/team/setup'].includes(c.req.path);
+      const known = ['/api/team/access', '/api/team/setup', '/api/team/enrollment'].includes(c.req.path);
       if (!known) { c.res = c.json({ error: 'Not found' }, 404); return; }
       await next();
     });
-    if (result instanceof Response && result.status === 401 && isTeamManagementPage(url, c.req.path) && c.req.method === 'GET') return renderStandaloneSignIn(c,'Teams',url.pathname==='/access'?'/access':'/');
     return result;
   }
   if (isPipelineRequest(url,c.req.path)) {
@@ -737,7 +729,7 @@ app.route('/', teamManagementApp);
 app.route('/', pipelineApp);
 app.use('*', async (c,next) => {
   if (new URL(c.req.url).hostname === 'pipelines.aglit.ai' && /^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(c.req.path)) return next();
-  if (['pipelines.aglit.ai', 'teams.aglit.ai'].includes(new URL(c.req.url).hostname) && !isStandaloneEmailLoginRequest(new URL(c.req.url),c.req.method) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
+  if (new URL(c.req.url).hostname === 'pipelines.aglit.ai' && !isStandaloneEmailLoginRequest(new URL(c.req.url),c.req.method) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
   return next();
 });
 

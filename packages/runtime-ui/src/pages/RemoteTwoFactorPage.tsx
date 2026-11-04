@@ -3,9 +3,10 @@ import { useTypedTranslation } from '@/i18n';
 
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 
-import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Loader2 } from 'lucide-react';
 
 import { runtimeAPI } from '../api/runtime-api';
+import { TwoFactorHeader } from '../components/shared/TwoFactorHeader';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { loadRemoteDeviceInventory } from '../stores/remoteDeviceInventory';
 import {
@@ -380,7 +381,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
         if (!deviceId || !account) throw new Error('An authenticated account and target computer are required for pairing.');
         let payload: any = null;
         const authResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
-          clientInstanceId,
+          clientInstanceId, authenticatedEmail: account, useSharedClientIdentity: !useExternalKey,
           logPrefix: '[RemoteTwoFactor]',
           externalSigningPublicKey: useExternalKey ? externalPublicKey : null,
           request: async authBody => {
@@ -516,21 +517,9 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
   return (
     <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950">
       <div className="w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white p-8 shadow-[0_24px_80px_-42px_rgba(15,23,42,0.38)]">
-        <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-neutral-100 text-neutral-700">
-            <ShieldCheck className="h-5 w-5" />
-          </span>
-          <div className="space-y-1">
-            <h1 className="text-xl font-semibold text-neutral-950">
-              {t('security.twoFactor.verifyDevice')}
-            </h1>
-            <p className="text-xs text-neutral-600">
-              {targetName
-                ? t('security.twoFactor.enterCodeForDeviceDescription', { deviceName: targetName })
-                : t('security.twoFactor.enterCodeDescription')}
-            </p>
-          </div>
-        </div>
+        <TwoFactorHeader title={t('security.twoFactor.verifyDevice')} description={targetName
+          ? t('security.twoFactor.enterCodeForDeviceDescription', { deviceName: targetName })
+          : t('security.twoFactor.enterCodeDescription')} />
 
         {twoFactorChallenge ? (
           <form data-aglit-auth-challenge="true" className="space-y-6" onSubmit={handleSubmitTwoFactor}>

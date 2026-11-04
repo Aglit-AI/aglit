@@ -1,10 +1,7 @@
 import type { Context } from 'hono';
 
-export function isTeamManagementRequest(url: URL, path: string): boolean {
-  return url.hostname === 'teams.aglit.ai' || path === '/team' || path === '/team/login' || ['/api/team/access', '/api/team/setup'].includes(path);
-}
-export function isTeamManagementPage(url: URL, path: string): boolean {
-  return path === '/team' || url.hostname === 'teams.aglit.ai' && ['/', '/access'].includes(path);
+export function isTeamManagementRequest(_url: URL, path: string): boolean {
+  return ['/api/team/access', '/api/team/setup', '/api/team/enrollment'].includes(path);
 }
 type TeamManagementActor = { userId: string; email: string };
 /** Reads only server-verified human auth context; request emails, roles and headers are not identities. */

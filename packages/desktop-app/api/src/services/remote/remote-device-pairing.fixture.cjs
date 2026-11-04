@@ -49,7 +49,7 @@ function source(file, overrides = {}, cache = new Map()) {
   };
   vm.runInNewContext(code, { module, exports: module.exports, require: requireSource,
     console, Buffer, URL, process, setInterval, clearInterval, setTimeout, clearTimeout, setImmediate, structuredClone,
-    TextEncoder, TextDecoder, crypto: crypto.webcrypto }, { filename });
+    TextEncoder, TextDecoder, Request, Response, Headers, AbortController, fetch, atob, btoa, crypto: crypto.webcrypto }, { filename });
   return module.exports;
 }
 function fixture(context) {
@@ -128,7 +128,9 @@ function authFixture(f, settings = {}) {
   const handler = source('packages/desktop-app/api/src/routers/remote-access-public-auth.ts', {
     tsyringe: { container },
     '../services/auth/team-email-access': { checkTeamEmailAccess: async (_storage, email) => email === f.binding.authenticatedEmail },
-    '../services/remote/team-enrollment-trust': { currentEnrollmentTeam: async () => settings.team ?? null },
+    '../services/remote/team-enrollment-trust': { currentEnrollmentTeam: async () => settings.useActualEnrollmentState
+      ? await f.storage.get('security/team-enrollment', 'current') ?? null : settings.team ?? null },
+    '../services/remote/team-enrollment-broadcast': { broadcastClientEnrollment: async (...args) => settings.broadcast?.(...args) },
     '../services/package/aglit-reference-api-key-service': {},
     '../services/workspace/workspace-service': {},
     '../services/remote/remote-access-service': {},

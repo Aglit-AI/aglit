@@ -5,7 +5,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 
-const aliases = Object.freeze({ 'pipeline-app': 'public-api', 'team-app': 'public-api' });
+const aliases = Object.freeze({ 'pipeline-app': 'public-api' });
 const owners = new Set(['public-api', 'web-app', 'model-proxy-service', 'mobile-app', 'desktop-app', 'host-app']);
 const commitPattern = /^[a-f0-9]{40}$/;
 const attemptPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;

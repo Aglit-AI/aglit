@@ -61,7 +61,6 @@
         "packages/root-workspace",
         "packages/sdk",
         "packages/shared-ui",
-        "packages/team-app",
         "packages/types",
         "packages/web-app",
         "packages/model-proxy-service/src",

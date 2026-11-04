@@ -14,6 +14,7 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
   let challenge: RemoteSessionSummary['challenges'][number] | undefined;
   let documentUrl = '';
   let loading = false;
+  let approvedChallengeId: string | undefined;
   const hidden = new Set<string>();
   const owns = (event: Electron.IpcMainInvokeEvent) => Boolean(window && !window.isDestroyed() &&
     event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
@@ -21,8 +22,9 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
   const valid = () => challenge?.status === 'pending' && Date.parse(challenge.expiresAt) > Date.now();
   ipcMain.handle('remote-security-window', async (event, action: unknown) => {
     if (!owns(event)) throw Error('Original security window required');
-    if (action === 'get') return valid() ? challenge : null;
-    if (action === 'copy' && valid()) { clipboard.writeText(challenge!.code || ''); return; }
+    if (action === 'get') return valid() ? { ...challenge, code: approvedChallengeId === challenge!.challengeId ? challenge!.code : undefined } : null;
+    if (action === 'approve' && valid()) { approvedChallengeId = challenge!.challengeId; return challenge; }
+    if (action === 'copy' && valid() && approvedChallengeId === challenge!.challengeId) { clipboard.writeText(challenge!.code || ''); return; }
     if (action === 'cancel' && valid()) { await sessions.cancelChallenge(challenge!.userEmail, challenge!.challengeId); return; }
     if (action === 'hide') { if(challenge)hidden.add(challenge.challengeId);window?.close();return; }
     throw Error('Invalid security window action');
@@ -31,6 +33,7 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
   const unsubscribe = sessions.subscribe(summary => {
     const pending = summary.challenges.filter(value => value.status === 'pending' && value.code && Date.parse(value.expiresAt)>Date.now());
     const next = selectRemoteSecurityChallenge(pending, challenge, hidden);
+    if (challenge?.challengeId !== next?.challengeId) approvedChallengeId = undefined;
     challenge = next;
     if (!next) {close();return;}
     if(window && !window.isDestroyed())return;
@@ -42,7 +45,7 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
     // document URL and correctly fail the exact IPC ownership check above.
     target.pathname=process.env.VITE_DEV_SERVER_URL ? `${target.pathname.replace(/\/+$/, '')}/` : '/';
     target.search='?aglitSecurityCodeWindow=1';target.hash='';documentUrl=target.href;
-    const created = new BrowserWindow({width:460,height:450,frame:false,resizable:false,minimizable:false,maximizable:false,
+    const created = new BrowserWindow({width:480,height:520,frame:false,resizable:false,minimizable:false,maximizable:false,
       title:'Approve remote device',show:false,autoHideMenuBar:true,backgroundColor:'#ffffff',
       webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
     window=created;

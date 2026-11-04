@@ -1600,7 +1600,7 @@ const handleSessionSync = async (c: HonoRequestContext) => {
     // handoff still validates the persisted session and CSRF; the receiving
     // page and API independently enforce human and team-admin permission.
     const managementHomepageHandoff = origin === 'https://aglit.ai' &&
-      ['https://pipelines.aglit.ai', 'https://teams.aglit.ai'].includes(new URL(c.req.url).origin);
+      new URL(c.req.url).origin === 'https://pipelines.aglit.ai';
     if (
       !origin ||
       (!managementHomepageHandoff && !sessionSyncOrigins.has(origin))
@@ -2553,7 +2553,7 @@ const serveRemoteAccessPageEntry = async (
   });
   const baseHtml = await loadStaticChatTemplate(env, {
     allowViteDev,
-    useAbsoluteViteDevUrls: allowViteDev && shouldUseAbsoluteViteDevUrls(url.hostname, clientHint),
+    useAbsoluteViteDevUrls: allowViteDev && shouldUseAbsoluteViteDevUrls(url.hostname, clientHint, isLocalDevRequest),
   });
   const basePath = REMOTE_ACCESS_PAGE_PREFIX;
   const apiPath = REMOTE_API_PREFIX;

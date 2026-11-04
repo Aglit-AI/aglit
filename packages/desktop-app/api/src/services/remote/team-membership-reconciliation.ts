@@ -1,0 +1,34 @@
+import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
+import type { FileStorageManager } from '../core/file-storage-manager';
+import { getPublicApiBaseUrl } from '../../config/remote-config';
+import { readRemoteDeviceIdentity } from './remote-device-identity';
+import { approvedEnrollmentTeam, pruneEnrollmentTeam, type ApprovedEnrollmentTeam } from './team-enrollment-state';
+
+const reads = new WeakMap<FileStorageManager, { requestId: string; at: number; pending: Promise<ApprovedEnrollmentTeam | undefined> }>();
+/** Piggyback on actual use/reconnect, never poll. Server membership can only remove
+ * keys approved locally; it cannot introduce keys, replace them, or erase client pins.
+ */
+export function reconcileTeamMembership(storage: FileStorageManager, deviceId: string,
+  team: ApprovedEnrollmentTeam, fresh = false): Promise<ApprovedEnrollmentTeam | undefined> {
+  const last = reads.get(storage);
+  if (last?.requestId === team.requestId && (!fresh && Date.now() - last.at < 30000)) return last.pending;
+  const pending = (async () => {
+    try {
+      const identity = await readRemoteDeviceIdentity(storage.userDataPath);
+      if (!team.computers.some(computer => computer.deviceId === deviceId && computer.publicKey === identity.publicKey)) return team;
+      const result = await signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
+        path: `/remote-access/api/teams/${encodeURIComponent(team.teamId)}/membership`, method: 'GET',
+        deviceId, privateKey: identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(), timeoutMs: 1500 });
+      if (Object.keys(result).join(',') !== 'deviceIds' || !Array.isArray(result.deviceIds) || result.deviceIds.length > 50 ||
+        result.deviceIds.some(id => typeof id !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(id))) return team;
+      return await pruneEnrollmentTeam(storage, team, result.deviceIds);
+    } catch (error) {
+      if ((error as { status?: number })?.status === 403) return await pruneEnrollmentTeam(storage, team, []);
+      // Outages do not manufacture empty rosters. The relay still checks current
+      // membership, and explicit client enrollment performs a fresh read on retry.
+      return await approvedEnrollmentTeam(storage);
+    }
+  })();
+  reads.set(storage, { requestId: team.requestId, at: Date.now(), pending });
+  return pending;
+}

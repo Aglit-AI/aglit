@@ -1,3 +1,8 @@
+import { createTeamEnrollmentClient } from '@aglit-ai/runtime-api/provider/teams';
+import { nodeTeamEnrollmentAdapter } from '../../runtime-api/src/node/teams-enrollment-client';
+import { getPublicApiBaseUrl } from '../api/src/config/remote-config';
+import { generateKeyPairSync } from 'node:crypto';
+import { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { AgentManagementService } from '../api/src/services/agent/agent-management-service';
 import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
 import { randomUUID } from 'node:crypto';
@@ -371,10 +376,10 @@ export function initializeComputerUse(setup: NativeSetup): void {
       }
       case 'open-teams': {
         await account();
-        await shell.openExternal('https://teams.aglit.ai/');
-        return { opened: true, url: 'https://teams.aglit.ai/' };
+        await shell.openExternal('https://console.aglit.ai/?settings=teams');
+        return { opened: true, url: 'https://console.aglit.ai/?settings=teams' };
       }
-      case 'teams': return publicRequest('/team/access', {});
+      case 'teams': return createTeamAccessClient(body => publicRequest('/team/access', body ?? {}, body ? 'POST' : 'GET')).list();
       case 'setup-team': {
         const actor = await account();
         const config = await settings.getSettings();
@@ -398,7 +403,59 @@ export function initializeComputerUse(setup: NativeSetup): void {
         const team = await publicRequest('/team/setup', { ...payload, requestId }, 'POST') as { teamId: string };
         await storage.put('computer-use', 'team', { teamId: team.teamId });
         await storage.delete('computer-use', 'pending-team-setup');
-        return { ...team, managementUrl: 'https://teams.aglit.ai/' };
+        return { ...team, managementUrl: 'https://console.aglit.ai/?settings=teams' };
+      }
+      case 'enroll-team': {
+        const actor = await account();
+        const key = JSON.stringify([actor.userId, input.teamId]);
+        let client = await storage.get<{ clientInstanceId: string; privateKey: string; encryptionPrivateKey: string; encryptionPublicKey: string }>('security/team-client-identities', actor.userId);
+        if (!client) {
+          const encryption = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+          client = { clientInstanceId: randomUUID(),
+            privateKey: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+            encryptionPrivateKey: encryption.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+            encryptionPublicKey: encryption.publicKey.export({ type: 'spki', format: 'der' }).toString('base64') };
+          await storage.put('security/team-client-identities', actor.userId, client);
+        }
+        let workflow = await storage.get<any>('security/team-client-workflows', key);
+        if (workflow?.clientInstanceId !== client.clientInstanceId) workflow = undefined;
+        if (!workflow || Date.now() - workflow.createdAt > 5 * 60000) {
+          const candidate = await publicRequest('/team/enrollment', { teamId: input.teamId }, 'POST') as any;
+          workflow = { ...candidate, createdAt: Date.now(), clientInstanceId: client.clientInstanceId,
+            encryptionPublicKey: client.encryptionPublicKey, progress: { approvals: [], activated: [] } };
+          await storage.put('security/team-client-workflows', key, workflow);
+        }
+        const codes = JSON.parse(input.codes);
+        if (Object.keys(codes).some(id => !workflow.proposal.computers.some((peer: any) => peer.deviceId === id)))
+          throw Error('A code targets a computer outside this team');
+        const adapter = nodeTeamEnrollmentAdapter({ account: actor.email.toLowerCase(),
+          clientInstanceId: workflow.clientInstanceId, encryptionPublicKey: workflow.encryptionPublicKey,
+          privateKey: client.privateKey,
+          request: async (deviceId, body, resetChallenge) => {
+            const url = new URL('/remote-access/api/auth', getPublicApiBaseUrl());
+            url.searchParams.set('deviceId', deviceId);
+            if (!body) url.searchParams.set('pairDevice', '1');
+            if (resetChallenge) url.searchParams.set('resetChallenge', '1');
+            const current = await account();
+            if (current.userId !== actor.userId) throw Error('Account changed during team enrollment');
+            const response = await fetch(url, { method: body ? 'POST' : 'GET', redirect: 'error',
+              headers: { ...current.headers, Origin: url.origin, 'Content-Type': 'application/json',
+                'X-Aglit-Client-Instance': workflow.clientInstanceId },
+              ...(body ? { body: JSON.stringify({ ...body, deviceId }) } : {}), signal: AbortSignal.timeout(body ? 10000 : 2000) });
+            if (!response.ok) throw Error(`Computer unavailable or approval denied (${response.status})`);
+            return response.json();
+          },
+        });
+        const result = await createTeamEnrollmentClient({ ...adapter, save: async progress => {
+          workflow.progress = progress; await storage.put('security/team-client-workflows', key, workflow);
+        } }).enroll(workflow.proposal, codes, workflow.progress);
+        if (result.complete) {
+          await storage.put('security/team-client-grants', key, result.approvals[0]);
+          await storage.delete('security/team-client-workflows', key);
+        }
+        return { complete: result.complete, activated: result.activated,
+          pending: result.pending.map(value => ({ computer: workflow.computerNames[value.deviceId] || value.deviceId, reason: value.reason })),
+          managementUrl: 'https://console.aglit.ai/?settings=teams' };
       }
       case 'pipelines': {
         const current = await account();
@@ -412,9 +469,8 @@ export function initializeComputerUse(setup: NativeSetup): void {
         await shell.openExternal('https://pipelines.aglit.ai/');
         return { opened: true, url: 'https://pipelines.aglit.ai/' };
       }
-      case 'invite': return publicRequest('/companies/teams/:teamId/access', {
-        teamId: input.teamId, action: 'invite', value: input.email.trim().toLowerCase(),
-      }, 'POST');
+      case 'invite': return createTeamAccessClient(body => publicRequest('/team/access', body ?? {}, body ? 'POST' : 'GET'))
+        .invite(input.teamId, input.email);
       case 'uninstall': {
         const config = await settings.getSettings();
         if (config.enableAnywhereAccess)
