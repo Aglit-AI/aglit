@@ -255,22 +255,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
     [codeSent, handleSubmit]
   );
 
-  const startGoogleSignIn = useCallback(async () => {
-    if (!onGoogleSignIn || validating || requestingCode) return;
-    const attempt = ++attemptRef.current;
-    setCodeSent(false);
-    setVerificationCode('');
-    setError(null);
-    setRequestingCode(true);
-    try {
-      await onGoogleSignIn();
-    } catch {
-      if (attempt === attemptRef.current) setError('Unable to start Google sign-in. Please try again.');
-    } finally {
-      if (attempt === attemptRef.current) setRequestingCode(false);
-    }
-  }, [onGoogleSignIn, requestingCode, validating]);
-
   if (!isOpen) {
     return null;
   }
@@ -356,16 +340,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
           </div>
         ) : null}
 
-        {onGoogleSignIn ? (
-          <button
-            type="button"
-            onClick={() => void startGoogleSignIn()}
-            disabled={validating || requestingCode}
-            className="inline-flex w-full items-center justify-center rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-semibold text-black transition hover:bg-neutral-50 disabled:opacity-50"
-          >
-            Continue with Google
-          </button>
-        ) : null}
         {contextPanelNode}
       </form>
     </div>
