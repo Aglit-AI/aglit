@@ -68,6 +68,18 @@ silently presenting stale bundled UI. `AGLIT_PRIVATE_RENDERER_MODE=bundled` is a
 explicit adapter mode for separate bundle acceptance; it requires an available
 bundle and does not start its builder. Native mobile Metro fallback is separate.
 
+For an explicitly authorized simulator on another laptop, keep Metro's native
+bundle on that laptop while using the existing private development endpoints:
+`EXPO_PUBLIC_API_BASE_URL_IOS=https://console.aglit.app/api`,
+`EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_IOS=https://console.aglit.app`, and
+`EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL=https://console.aglit.app`. Verify the actual
+runtime URLs and the served shared source. A missing localhost listener or the
+website's setup fallback is an incomplete simulator setup. Native account deep
+links and direct handler invocation do not verify the user-icon navigation:
+capture the preceding shared screen and use real taps through Account and Google.
+Provider setup, Google-page startup, completed account login and authenticated
+Anywhere Access are separate checks.
+
 ## Native scene lifecycle
 
 The iOS 27 SDK requires scene adoption. The isolated Dev preparer declares a
