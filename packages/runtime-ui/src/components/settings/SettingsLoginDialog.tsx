@@ -46,7 +46,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
       contentScrollable={false}
       contentClassName="p-0 overflow-visible"
     >
-      <div className="relative rounded-2xl bg-white">
+      <div className="aglit-auth-surface relative rounded-2xl bg-white">
         <AuthenticationDialogHeader title="Sign in or sign up" description="Continue with one of your accounts." onClose={onClose} />
         <div className="space-y-3 px-8 pb-8">
         {signInError ? <p role="alert" className="text-sm text-red-700">{signInError}</p> : null}
@@ -56,7 +56,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
             void startSignIn(onGoogleSignIn);
           }}
           disabled={isSigningIn}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
           title={t('auth.providerButtons.signInWithGoogle')}
         >
           {isSigningIn ? (
@@ -90,7 +90,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
             void startSignIn(onAppleSignIn);
           }}
           disabled={isSigningIn}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
           title={t('auth.providerButtons.signInWithApple')}
         >
           {isSigningIn ? (
@@ -113,7 +113,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
               void startSignIn(onMicrosoftSignIn);
             }}
             disabled={isSigningIn}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
             title="Sign in with Microsoft"
           >
             {isSigningIn ? (
@@ -136,7 +136,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
             void startSignIn(onFacebookSignIn);
           }}
           disabled={isSigningIn}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
           title="Sign in with Facebook"
         >
           {isSigningIn ? (
@@ -158,7 +158,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
             void startSignIn(onXSignIn);
           }}
           disabled={isSigningIn}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
           title="Sign in with X"
         >
           {isSigningIn ? (

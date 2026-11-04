@@ -2590,7 +2590,7 @@ paths:
                   message: { type: string }
                   verificationUrl: { type: string, format: uri }
                   ticket: { type: string, description: One-time completion secret retained only by the originating app. }
-                  expiresIn: { type: integer, const: 300 }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:
@@ -2762,7 +2762,7 @@ paths:
                   message: { type: string }
                   verificationUrl: { type: string, format: uri }
                   ticket: { type: string, description: One-time completion secret retained only by the originating app. }
-                  expiresIn: { type: integer, const: 300 }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:
@@ -2838,7 +2838,7 @@ paths:
                   message: { type: string }
                   verificationUrl: { type: string, format: uri }
                   ticket: { type: string, description: One-time completion secret retained only by the originating app. }
-                  expiresIn: { type: integer, const: 300 }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:
@@ -2870,7 +2870,7 @@ paths:
                   message: { type: string }
                   verificationUrl: { type: string, format: uri }
                   ticket: { type: string, description: One-time completion secret retained only by the originating app. }
-                  expiresIn: { type: integer, const: 300 }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:
@@ -3487,7 +3487,7 @@ paths:
                   message: { type: string }
                   verificationUrl: { type: string, format: uri }
                   ticket: { type: string, description: One-time completion secret retained only by the originating app. }
-                  expiresIn: { type: integer, const: 300 }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:
@@ -3579,7 +3579,7 @@ paths:
                   message: { type: string }
                   verificationUrl: { type: string, format: uri }
                   ticket: { type: string, description: One-time completion secret retained only by the originating app. }
-                  expiresIn: { type: integer, const: 300 }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:
@@ -3605,7 +3605,7 @@ paths:
                   message: { type: string }
                   verificationUrl: { type: string, format: uri }
                   ticket: { type: string, description: One-time completion secret retained only by the originating app. }
-                  expiresIn: { type: integer, const: 300 }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:
@@ -4052,7 +4052,7 @@ paths:
                   message: { type: string }
                   verificationUrl: { type: string, format: uri }
                   ticket: { type: string, description: One-time completion secret retained only by the originating app. }
-                  expiresIn: { type: integer, const: 300 }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:

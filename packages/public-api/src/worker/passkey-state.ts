@@ -1,3 +1,4 @@
+import { createAuthorizationService } from '../services/authorization-service';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import {
   generateAuthenticationOptions, generateRegistrationOptions,
@@ -6,15 +7,16 @@ import {
   type WebAuthnCredential,
 } from '@simplewebauthn/server';
 
-const TTL = 5 * 60_000;
+const LOGIN_TTL = 5 * 60_000;
+const ENROLLMENT_TTL = 10 * 60_000;
 const MAX_KEYS = 8;
 const MAX_TICKETS = 12;
 type Credential = Omit<WebAuthnCredential, 'publicKey'> & { publicKey: number[] };
 type Policy = { enabled: boolean; version: string; credentials: Credential[]; enrollmentSessionId?: string };
 type Ticket = {
   browserSecret: string; pollSecret: string; expires: number; attempts: number;
-  mode: 'login' | 'enroll'; origin: string; email: string; sessionId: string;
-  policyVersion: string; payload: Record<string, unknown>; challenge?: string; verified?: boolean;
+  mode: 'login' | 'enroll'; origin: string; email: string; sessionId: string; sessionToken: string;
+  policyVersion: string; payload: Record<string, unknown>; challenge?: string; challengeExpires?: number; verified?: boolean;
 };
 const emptyPolicy = (): Policy => ({ enabled: false, version: '', credentials: [] });
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -22,7 +24,7 @@ const invalid = () => json({ error: 'Passkey request expired or invalid. Start s
 
 /** Account-partitioned authority. Challenges, counters and ticket consumption are serialized. */
 export class PasskeyState {
-  constructor(private readonly ctx: DurableObjectState, private readonly env: { ENVIRONMENT?: string } = {}) {}
+  constructor(private readonly ctx: DurableObjectState, private readonly env: Parameters<typeof createAuthorizationService>[0] & { ENVIRONMENT?: string }) {}
   fetch(request: Request): Promise<Response> {
     return this.ctx.blockConcurrencyWhile(() => this.handle(request));
   }
@@ -41,7 +43,7 @@ export class PasskeyState {
     }
     if (path === '/issue') {
       if (!['login', 'enroll'].includes(body.mode) || typeof body.origin !== 'string' ||
-          typeof body.email !== 'string' || typeof body.sessionId !== 'string' || !body.payload) return invalid();
+          typeof body.email !== 'string' || typeof body.sessionId !== 'string' || typeof body.sessionToken !== 'string' || !body.payload) return invalid();
       if (body.mode === 'enroll' && (policy.credentials.length >= MAX_KEYS ||
           (policy.enabled && body.version !== policy.version && body.sessionId !== policy.enrollmentSessionId))) return invalid();
       const tickets = await this.ctx.storage.list<Ticket>({ prefix: 'ticket:', limit: MAX_TICKETS + 1 });
@@ -51,11 +53,11 @@ export class PasskeyState {
       const nonce = crypto.randomUUID();
       const browserSecret = crypto.randomUUID();
       const pollSecret = crypto.randomUUID();
-      const ticket: Ticket = { browserSecret, pollSecret, expires: Date.now() + TTL, attempts: 0,
-        mode: body.mode, origin: body.origin, email: body.email, sessionId: body.sessionId,
+      const ticket: Ticket = { browserSecret, pollSecret, expires: Date.now() + (body.mode === 'enroll' ? ENROLLMENT_TTL : LOGIN_TTL), attempts: 0,
+        mode: body.mode, origin: body.origin, email: body.email, sessionId: body.sessionId, sessionToken: body.sessionToken,
         policyVersion: policy.version, payload: body.payload };
       await this.ctx.storage.put(`ticket:${nonce}`, ticket);
-      await this.ctx.storage.setAlarm(Date.now() + TTL);
+      await this.ctx.storage.setAlarm(ticket.expires);
       return json({ nonce, browserSecret, pollSecret });
     }
     const { nonce, secret } = body;
@@ -84,18 +86,25 @@ export class PasskeyState {
             allowCredentials: policy.credentials.map(c => ({ id: c.id, transports: c.transports })) });
       if (ticket.mode === 'enroll') await this.ctx.storage.put('webauthn-user', webauthnUserId);
       ticket.challenge = options.challenge;
+      ticket.challengeExpires = Date.now() + 2 * 60_000;
       await this.ctx.storage.put(key, ticket);
       return json({ mode: ticket.mode, options });
     }
-    if (path !== '/verify' || !ticket.challenge || !body.credential || typeof body.credential !== 'object') return invalid();
+    if (path !== '/verify' || !ticket.challenge || !ticket.challengeExpires || ticket.challengeExpires <= Date.now() || !body.credential || typeof body.credential !== 'object') return invalid();
     const challenge = ticket.challenge;
     delete ticket.challenge;
+    delete ticket.challengeExpires;
     // Consume before crypto: failed responses cannot replay the same challenge.
     await this.ctx.storage.put(key, ticket);
     try {
       const expected = { expectedChallenge: challenge, expectedOrigin: ticket.origin,
         expectedRPID: new URL(ticket.origin).hostname, requireUserVerification: true };
       if (ticket.mode === 'enroll') {
+        // Logout or expiry must revoke enrollment grants before a credential is saved.
+        // Policy is checked in this same serialized object; avoid a call back to itself.
+        const session = await createAuthorizationService(this.env).validateSession(ticket.sessionToken,
+          { allowUnverifiedPasskey: true, throwOnUnavailable: true });
+        if (!session || session.sessionId !== ticket.sessionId || session.email !== ticket.email) return invalid();
         if (policy.credentials.length >= MAX_KEYS) return invalid();
         const result = await verifyRegistrationResponse({ ...expected, response: body.credential as RegistrationResponseJSON });
         if (!result.verified || !result.registrationInfo) return invalid();

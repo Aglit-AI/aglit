@@ -30,12 +30,12 @@ async function issue(c: Context, session: AuthSession, payload: Record<string, u
   const accountId = accountPasskeyId(session.email);
   const origin = safeOrigin(c);
   const result = await passkeyRequest(c.env, accountId, '/issue', { mode, origin, email: session.email,
-    sessionId: session.sessionId, version: session.passkeyVersion, payload });
+    sessionId: session.sessionId, sessionToken: auth(c).toSessionCookieValue(session), version: session.passkeyVersion, payload });
   if (!result.ok) return new Response(result.body, { status: result.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   const { nonce, browserSecret, pollSecret } = await result.json() as Record<string, string>;
   return c.json({ code: 'passkey_required', message: 'Verify your passkey to continue.',
     verificationUrl: `${origin}${PREFIX}page?mode=${mode}#${accountId}.${nonce}.${browserSecret}`,
-    ticket: `${accountId}.${nonce}.${pollSecret}`, expiresIn: 300 }, 428);
+    ticket: `${accountId}.${nonce}.${pollSecret}`, expiresIn: mode === 'enroll' ? 600 : 300 }, 428);
 }
 /** Gate every session-producing login response without duplicating provider exchanges. */
 export async function gatePasskeyLogin(c: Context, next: Next) {

@@ -8,8 +8,9 @@ export const openBrowserPasskeyPage: OpenPasskeyPage = async url => {
   dialog.className = 'aglit-auth-dialog';
   const styles = document.createElement('style'); styles.textContent = AUTHENTICATION_DIALOG_CSS; dialog.append(styles);
   const icon = document.createElement('div'); icon.className = 'auth-icon'; icon.innerHTML = AUTHENTICATION_SECURITY_ICON_SVG;
-  const title = document.createElement('h2'); title.textContent = 'Verify your passkey';
-  const text = document.createElement('p'); text.textContent = 'Continue in your browser, then return here.';
+  const enrolling = new URL(url).searchParams.get('mode') === 'enroll';
+  const title = document.createElement('h2'); title.textContent = enrolling ? 'Enable passkey verification' : 'Verify your passkey';
+  const text = document.createElement('p'); text.textContent = enrolling ? 'Create a passkey in your browser, then return here.' : 'Continue in your browser, then return here.';
   const link = document.createElement('a'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Continue';
   link.className = 'auth-primary';
   const cancel = document.createElement('button'); cancel.textContent = 'Cancel';
@@ -36,7 +37,7 @@ export async function completePasskeyLogin(
       (url.protocol !== 'https:' && !['localhost', '127.0.0.1', 'app.localhost'].includes(url.hostname)))
     throw new Error('Invalid passkey verification origin.');
   const cleanup = await openPage(url.href);
-  const deadline = Date.now() + 300_000;
+  const deadline = Date.now() + Math.min(600, Math.max(1, Number(pending.expiresIn) || 300)) * 1000;
   try {
     while (Date.now() < deadline) {
       signal?.throwIfAborted();

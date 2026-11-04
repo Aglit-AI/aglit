@@ -2622,7 +2622,7 @@ function MarketingHomePage() {
 
       {isLoginDialogOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-[400px] overflow-hidden rounded-2xl border border-black/10 bg-white shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)]">
+          <div className="aglit-auth-surface w-full max-w-[400px] overflow-hidden rounded-2xl border border-black/10 bg-white shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)]">
             {isLoginDialogEmailMode ? (
               <CompanyEmailLoginDialog
                 isOpen

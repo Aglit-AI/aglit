@@ -2,8 +2,9 @@
 export const AUTHENTICATION_SECURITY_ICON_SVG = '<svg viewBox="0 0 48 48" width="48" height="48" fill="none" aria-hidden="true"><path d="M24 5 39 11v11c0 10-7 17-15 21C16 39 9 32 9 22V11L24 5Z" fill="#fafafa" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><rect x="17" y="21" width="14" height="11" rx="3" fill="white" stroke="currentColor" stroke-width="1.6"/><path d="M20 21v-4a4 4 0 0 1 8 0v4M24 25v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
 
 export const AUTHENTICATION_DIALOG_CSS = `
-.aglit-auth-page{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;background:#fff;color:#171717;font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color-scheme:light}
-.aglit-auth-dialog{box-sizing:border-box;width:calc(100% - 48px);max-width:400px;padding:32px 20px;text-align:center;background:#fff;color:#171717;font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.aglit-auth-surface{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.aglit-auth-page{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;background:#fff;color:#171717;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color-scheme:light}
+.aglit-auth-dialog{box-sizing:border-box;width:calc(100% - 48px);max-width:400px;padding:32px 20px;text-align:center;background:#fff;color:#171717;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 dialog.aglit-auth-dialog{border:1px solid #e5e5e5;border-radius:16px;margin:auto;padding:32px}
 dialog.aglit-auth-dialog::backdrop{background:rgb(0 0 0 / .25)}
 .aglit-auth-dialog .auth-icon{display:flex;align-items:center;justify-content:center;width:48px;height:48px;margin:0 auto 24px}

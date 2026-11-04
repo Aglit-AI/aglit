@@ -2,7 +2,7 @@ import { AUTHENTICATION_SECURITY_ICON_SVG, AUTHENTICATION_DIALOG_CSS } from '@ag
 /** No account/session secrets enter this document; the browser ticket stays in the fragment. */
 export function passkeyPage(nonce: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit · Passkey verification</title><style nonce="${nonce}">${AUTHENTICATION_DIALOG_CSS}</style></head><body class="aglit-auth-page"><main class="aglit-auth-dialog"><div class="auth-icon">${AUTHENTICATION_SECURITY_ICON_SVG}</div><h1 id="title">Verify your passkey</h1><p id="message">Continue to finish signing in to Aglit.</p><div class="auth-actions"><button id="continue">Continue</button></div></main><script nonce="${nonce}">
-const ticket=location.hash.slice(1),enrolling=new URLSearchParams(location.search).get('mode')==='enroll';history.replaceState(null,'',location.pathname);
+const ticket=location.hash.slice(1),enrolling=new URLSearchParams(location.search).get('mode')==='enroll';history.replaceState(null,'',location.pathname);document.title=(enrolling?'Enable passkey verification':'Verify your passkey')+' · Aglit';
 const button=document.getElementById('continue'),message=document.getElementById('message');
 if(enrolling){document.getElementById('title').textContent='Enable passkey verification';message.textContent='Create a passkey to protect your Aglit account. You will need it after signing in. Add another passkey as a backup in account settings.';}
 const decode=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));

@@ -281,7 +281,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
 
   return (
     <div
-      className={`w-full overflow-hidden rounded-2xl border border-black/10 bg-white text-black shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)] ${className}`.trim()}
+      className={`aglit-auth-surface w-full overflow-hidden rounded-2xl border border-black/10 bg-white text-black shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)] ${className}`.trim()}
     >
       {showHeader && <AuthenticationDialogHeader title={title}
         onClose={showCloseButton ? onClose : undefined} companyLogoSrc={companyLogoSrc}
@@ -317,7 +317,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
                 type={codeSent ? 'button' : 'submit'}
                 onClick={codeSent ? () => void requestCode(email) : undefined}
                 disabled={!email.trim() || validating || requestingCode}
-                className="inline-flex h-10 items-center justify-center rounded-lg border border-black/15 bg-black px-4 text-sm font-semibold text-white transition hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-11 items-center justify-center rounded-lg border border-black/15 bg-black px-4 text-sm font-semibold text-white transition hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {requestingCode ? sendingCodeLabel : codeSent ? resendCodeLabel : requestCodeLabel}
               </button>
@@ -349,7 +349,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
             <button
               type="submit"
               disabled={!email.trim() || validating || !verificationCode.trim()}
-              className="group relative inline-flex items-center justify-center gap-2 rounded-lg border border-black bg-black px-6 py-3 font-bold text-white transition hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-50"
+              className="group relative inline-flex items-center justify-center gap-2 rounded-lg border border-black bg-black px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <span>{validating ? verifyingLabel : verifyLabel}</span>
             </button>
@@ -361,7 +361,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
             type="button"
             onClick={() => void startGoogleSignIn()}
             disabled={validating || requestingCode}
-            className="inline-flex w-full items-center justify-center rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50 disabled:opacity-50"
+            className="inline-flex w-full items-center justify-center rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-semibold text-black transition hover:bg-neutral-50 disabled:opacity-50"
           >
             Continue with Google
           </button>
