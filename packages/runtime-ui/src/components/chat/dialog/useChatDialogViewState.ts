@@ -1,3 +1,4 @@
+import { buildAppChatUrl, navigateWithinApp } from '../../../utils/appNavigation';
 import {
   useCallback,
   useEffect,
@@ -514,7 +515,7 @@ export const useChatDialogViewState = ({
       }
 
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        const chatUrl = `${window.location.origin}/chat?agentId=${encodeURIComponent(agentId)}&sessionId=${encodeURIComponent(trackedSessionId)}`;
+        const chatUrl = buildAppChatUrl(agentId, trackedSessionId);
         const notification = new Notification(notificationTitle, {
           body: notificationBody,
           icon: '/logo.png',
@@ -522,7 +523,7 @@ export const useChatDialogViewState = ({
         });
         notification.onclick = () => {
           window.focus();
-          window.location.href = chatUrl;
+          if (!navigateWithinApp(chatUrl)) window.location.assign(chatUrl);
           notification.close();
         };
       }

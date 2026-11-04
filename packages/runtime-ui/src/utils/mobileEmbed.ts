@@ -1,3 +1,4 @@
+import { navigateWithinApp } from './appNavigation';
 import { closeTopDialog } from '../hooks/useEscapeToClose';
 
 export const detectMobileEmbed = (): boolean => {
@@ -466,7 +467,7 @@ export const navigateToSafeRemoteBackTarget = (): void => {
     (referrerTarget && !isCurrentUrl(referrerTarget) ? referrerTarget : null) ??
     readRemoteBackTarget() ??
     buildDefaultRemoteBackTarget();
-  window.location.assign(target);
+  if (!navigateWithinApp(target)) window.location.assign(target);
 };
 
 export const handleRemoteSurfaceBackNavigation = (): void => {
