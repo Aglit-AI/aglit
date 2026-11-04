@@ -15,6 +15,8 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
+ // Fixed authenticated guest transport shared with the CLI bootstrap.
+ if(relative==='packages/cli/src/control.cjs')return true;
  // Pure provider contracts and their release metadata; native transport stays with the Host.
  if(['response-tools.cjs','codex-model-catalog.cjs','codex-release.json'].some(name=>relative==='packages/runtime-api/provider/'+name))return true;
  if(relative==='packages/host-app/windows-store-identity.json')return true;
