@@ -7,6 +7,7 @@ import {control} from '../../cli/src/control.cjs';
 /** Fixed transport only: no owner adoption, CLI launch or guest account changes. */
 export function customerMacHostTransportCommand():string {
   const program=String.raw`import os,sys,json,hashlib,stat,tarfile,subprocess,re
+os.umask(0o077)
 root=os.path.join(os.path.expanduser('~'),'Library/Application Support/Aglit Customer Guest');uid=os.getuid()
 hardware=subprocess.check_output(['/usr/sbin/ioreg','-rd1','-c','IOPlatformExpertDevice'],timeout=10)
 assert re.search(rb'"model"\s*=\s*<"VirtualMac[0-9]+,[0-9]+">',hardware),'Original virtual Mac required'
