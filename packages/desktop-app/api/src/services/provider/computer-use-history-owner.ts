@@ -1,0 +1,24 @@
+/** Native composition supplies this capability after verifying the installed
+ * executable. A request, saved agent ID or claimed role cannot create it. */
+export type ComputerUseHistoryOwner = Readonly<{
+  profileRoot: string; deviceId: string; agentId: string;
+  ownerId: string; email: string; sessionId: string;
+}>;
+const root = globalThis as typeof globalThis & {
+  __aglitComputerUseHistoryOwnerV1?: { profileRoot: string; read(): Promise<ComputerUseHistoryOwner> };
+};
+export function mountComputerUseHistoryOwner(profileRoot: string, read: () => Promise<ComputerUseHistoryOwner>) {
+  if (root.__aglitComputerUseHistoryOwnerV1) throw Error('Computer Use history owner already mounted');
+  const entry = { profileRoot, read };
+  root.__aglitComputerUseHistoryOwnerV1 = entry;
+  return () => { if (root.__aglitComputerUseHistoryOwnerV1 === entry) delete root.__aglitComputerUseHistoryOwnerV1; };
+}
+export async function readComputerUseHistoryOwner(profileRoot: string, deviceId: string, agentId: string) {
+  const entry = root.__aglitComputerUseHistoryOwnerV1;
+  if (!entry || entry.profileRoot !== profileRoot) return null;
+  const owner = await entry.read();
+  if (root.__aglitComputerUseHistoryOwnerV1 !== entry || owner.profileRoot !== profileRoot ||
+      owner.deviceId !== deviceId || owner.agentId !== agentId || !owner.ownerId || !owner.sessionId || !owner.email)
+    throw Error('Original Computer Use history owner required');
+  return owner;
+}

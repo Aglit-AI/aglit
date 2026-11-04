@@ -3,6 +3,9 @@ import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-ope
 import type { Request, Response } from 'express';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { NativeHistoryAccessError, isNativeHistoryDeliveryTarget, resolveNativeSessionHistory } from '../services/provider/codex-session-history';
+import { readComputerUseHistoryOwner } from '../services/provider/computer-use-history-owner';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import type { RemoteAccessRequest } from './remote-api-access-security-middleware';
 
 type Binding = NonNullable<Awaited<ReturnType<typeof resolveNativeSessionHistory>>>;
 const requests = new WeakMap<object, Map<string, Binding>>();
@@ -13,12 +16,22 @@ export const bindNativeHistoryIpcRequest = (req: Request): void => { nativeIpcRe
 export const nativeHistoryRequestBinding = (request: object, sourceSessionId: string): Binding | undefined => requests.get(request)?.get(sourceSessionId);
 
 /** A user-only legacy history grant does not grant the whole employee catalogue. */
-export async function assertNativeHistoryRequestAccess(req: Request, storage: FileStorageManager): Promise<void> {
+export async function assertNativeHistoryRequestAccess(req: Request, storage: FileStorageManager,
+  scope?: { agentId: string; sourceSessionId?: string }): Promise<void> {
   const admitted = req as Request & { registeredDeviceTarget?: unknown; agentId?: string };
   const local = customerGuestConsoleReceipt(req);
   await local?.assertCurrent();
   if (local || nativeIpcRequests.has(req) || admitted.registeredDeviceTarget && admitted.agentId ||
       req.socket && isSourceDevelopmentSdkOperator(req, storage.userDataPath)) return;
+  const remote = req as RemoteAccessRequest;
+  const admittedScope = remote.authorizedSessionEventScope;
+  if (scope && admittedScope?.deviceId === getLocalSessionDeviceId()) {
+    const owner = await readComputerUseHistoryOwner(storage.userDataPath, admittedScope.deviceId, scope.agentId);
+    if (remote.authorizedSessionEventScope !== admittedScope) throw new NativeHistoryAccessError('Remote history authority changed');
+    if (owner && owner.email === remote.remoteUser?.email?.trim().toLowerCase()) return;
+    if (scope.sourceSessionId && admittedScope.canAccessAttention?.({ agentId: scope.agentId,
+        sessionId: scope.sourceSessionId, recipientEmails: [] })) return;
+  }
   throw new NativeHistoryAccessError('Authorized native employee history access required');
 }
 
@@ -35,7 +48,7 @@ export async function normalizeNativeHistorySelectors(req: Request, storage: Fil
       if (typeof id !== 'string') continue;
       const native = await resolveNativeSessionHistory(storage, id, authorizedAgentId);
       if (!native) continue;
-      await assertNativeHistoryRequestAccess(req, storage);
+      await assertNativeHistoryRequestAccess(req, storage, native.scope);
       await native.scope.assertCurrent();
       if (operationId !== 'getChat' && !isNativeHistoryDeliveryTarget(native.scope, native.binding))
         throw new NativeHistoryAccessError('This native fork is read-only because another thread owns its delivery alias');
