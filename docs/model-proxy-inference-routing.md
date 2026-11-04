@@ -68,6 +68,12 @@ native broker; a public Console bearer is owner authentication, not a provider
 inference credential. Old sessions carrying `public-model-proxy` no longer select a transport. An
 explicit `useModelProxy` setting controls new dispatch; provider identity never selects proxying or an automatic fallback.
 
+Voice negotiation uses the authenticated existing chat’s runtime offer/stop routes,
+so the native conversation retains its selected model connection and account pool.
+New-chat Speak uses the runtime’s transcription-only channel before a chat exists;
+silence and cancellation do not initialize a chat. Mobile voice does not fall back
+to the retired public `/api/models/voice/realtime` allowlist.
+
 The old `https://console.aglit.ai/api/models/v1/responses` route, worker-minted
 model-proxy bearer tokens, signer health probes and automatic public-proxy
 fallback are not the runtime's inference path. Do not repair a chat by copying
