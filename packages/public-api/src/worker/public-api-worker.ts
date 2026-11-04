@@ -346,17 +346,35 @@ const authenticateManagedDeviceApiRequest = async (
     );
   }
 
+  const signedNonce = c.req.header('x-aglit-request-nonce')?.trim() ?? '';
   if (isManagedModelRequest) {
     if (!c.env.AGLIT_ARTIFACTS) {
       return c.json({ error: 'model_replay_protection_unavailable' }, 503);
     }
     const nonceKey = createHash('sha256')
-      .update(JSON.stringify([deviceAuth.deviceId, c.req.header('x-aglit-request-nonce')]))
+      .update(JSON.stringify([deviceAuth.deviceId, signedNonce]))
       .digest('hex');
     const claimed = await c.env.AGLIT_ARTIFACTS.put(`managed-model/nonces/${nonceKey}`, '1', {
       onlyIf: { etagDoesNotMatch: '*' },
     });
     if (!claimed) return c.json({ error: 'device_signature_replayed' }, 409);
+  }
+
+  if (isManagedNotificationDelivery) {
+    if (!c.env.AGLIT_ARTIFACTS) {
+      return c.json({ error: 'notification_replay_protection_unavailable' }, 503);
+    }
+    const nonceKey = createHash('sha256')
+      .update(JSON.stringify([deviceAuth.deviceId, signedNonce]))
+      .digest('hex');
+    try {
+      const claimed = await c.env.AGLIT_ARTIFACTS.put(`managed-notification/nonces/${nonceKey}`, '1', {
+        onlyIf: { etagDoesNotMatch: '*' },
+      });
+      if (!claimed) return c.json({ error: 'device_signature_replayed' }, 409);
+    } catch {
+      return c.json({ error: 'notification_replay_protection_unavailable' }, 503);
+    }
   }
 
   c.set('managedDeviceAuth', deviceAuth);
