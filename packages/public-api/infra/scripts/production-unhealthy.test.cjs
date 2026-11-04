@@ -25,7 +25,17 @@ function fixture(){
  const proxy={...proof,root,snapshot:()=>snapshot,unchanged:()=>{},owner:()=>owner,ownerMatches:v=>proof.equal(v,owner),token:()=> 'fixture-provider-credential',active:async w=>{reads++;if(race)fs.writeFileSync(path.join(store,'selected.json'),'{}\n',{mode:0o600});if(providerFailure)throw Error('provider mismatch');return after[proof.bindings.findIndex(b=>b.name===w.name)];},inspect:async w=>{if(providerFailure)throw Error('provider mismatch');return after[proof.bindings.findIndex(b=>b.name===w.name)];}};
  const m=new Module(filename,module);m.filename=filename;m.paths=module.paths;const originalRequire=m.require.bind(m);m.require=n=>n==='./production-evidence.cjs'?proxy:originalRequire(n);m._compile(sourceCode,filename);
  const options={operationId:id,intentSha256,assertNativeClosure:()=>{nativeCalls++;if(nativeFailure&&nativeCalls>=2)throw Error('cancelled native closure');return {kind:'aglit-public-api-cli-quiescence-v1',operationId:id,sourceCommit:source,operatorSourceCommit:'b'.repeat(40),observerPid:process.pid,observerBirth:'Tue Nov  3 12:00:00 2026',observedAt:Date.now()};}};
- return {root,store,capsule,snapshot,options,api:m.exports,proxy,write,race:()=>race=true,providerFail:()=>providerFailure=true,nativeFail:()=>nativeFailure=true,cleanup:()=>fs.rmSync(root,{recursive:true,force:true})};
+ const interrupt=()=>{
+  for(let i=1;i<=4;i++)for(const suffix of ['intent.json','result.json','ndjson','log']){
+    const file=path.join(capsule,'step-0'+i+'.'+suffix);
+    if(i!==1||suffix==='result.json')fs.unlinkSync(file);
+  }
+  const step=JSON.parse(fs.readFileSync(path.join(capsule,'step-01.intent.json'))),b=snapshot.workers[0];
+  const row={type:'wrangler-session',version:1,wrangler_version:'4.113.0',command_line_args:['deploy',b.bundle.replace('packages/public-api/',''),'--no-bundle','--config',b.config],log_file_path:'/private/fixture/wrangler.log',timestamp:new Date(step.startedAt+1).toISOString()};
+  fs.writeFileSync(path.join(capsule,'step-01.ndjson'),JSON.stringify(row)+'\n',{mode:0o600});
+  proxy.active=async w=>{if(providerFailure)throw Error('provider mismatch');return before[proof.bindings.findIndex(b=>b.name===w.name)];};
+ };
+ return {root,store,capsule,snapshot,options,api:m.exports,proxy,write,interrupt,before,race:()=>race=true,providerFail:()=>providerFailure=true,nativeFail:()=>nativeFailure=true,cleanup:()=>fs.rmSync(root,{recursive:true,force:true})};
 }
 test('only genuine public HTTP observations permit honest unhealthy reconciliation',async()=>{
  const server=http.createServer((req,res)=>{res.statusCode=500;res.end('fixture public failure');});await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -53,4 +63,27 @@ test('only genuine public HTTP observations permit honest unhealthy reconciliati
   }
   mode='http';{const f=fixture();try{let error;try{await proof.publicChecks(f.snapshot,AbortSignal.timeout(5000));}catch(e){error=e;}const value=proof.recoverPublicFailure(error,f.snapshot,0);for(const change of [{url:'https://evil.invalid'},{expectedStatus:401},{status:200},{bodyBytes:65537},{observedAt:Date.now()+10000},{bodySha256:'bad'},{extra:true}])assert.throws(()=>proof.publicFailure({...value,...change},f.snapshot));assert.throws(()=>proof.recoverPublicFailure(Object.assign(Error('fake'),value),f.snapshot,0));}finally{f.cleanup();}}
  }finally{global.fetch=realFetch;await new Promise(r=>server.close(r));}
+});
+
+test('interrupted first upload closes unchanged only with all original live identities and native closure',async()=>{
+ const f=fixture();try{
+  f.interrupt();const preview=await f.api.reconcilePendingPublication(f.options);
+  assert.equal(preview.outcome,'unchanged');assert.equal(preview.completedSteps,0);
+  await f.api.reconcilePendingPublication({...f.options,apply:true});
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.store,'selected.json'))).status,'reconciled-unchanged');
+  const receipt=JSON.parse(fs.readFileSync(path.join(f.capsule,'reconciliation.json')));
+  assert.equal(receipt.steps.length,1);assert.equal(receipt.steps[0].versionId,null);assert.deepEqual(receipt.after,f.before);
+  const next=await f.api.beginPublication();next.close();
+ }finally{f.cleanup();}
+ for(const kind of ['provider','native','activation','laterstep','source']){
+  const f=fixture();try{f.interrupt();
+   if(kind==='provider')f.providerFail();if(kind==='native')f.nativeFail();
+   if(kind==='activation'){const active=f.proxy.active;f.proxy.active=async w=>({...await active(w),versionId:crypto.randomUUID()});}
+   if(kind==='laterstep')f.write('step-02.intent.json',{});
+   if(kind==='source'){const file=path.join(f.capsule,'step-01.intent.json'),v=JSON.parse(fs.readFileSync(file));v.sourceCommit='c'.repeat(40);fs.writeFileSync(file,JSON.stringify(v)+'\n');}
+   await assert.rejects(f.api.reconcilePendingPublication({...f.options,apply:true}),kind);
+   assert.equal(JSON.parse(fs.readFileSync(path.join(f.store,'selected.json'))).status,'pending');
+   assert.equal(fs.existsSync(path.join(f.capsule,'reconciliation.json')),false);
+  }finally{f.cleanup();}
+ }
 });

@@ -47,8 +47,18 @@ function output(file,worker,args){
       !proof.uuid.test(record.version_id||'')||record.worker_name_overridden!==false||record.wrangler_environment!==undefined)proof.fail();
   return {held,record};
 }
-function inactiveOutput(held,args){
+function inactiveOutput(held,args,interruptedAfter){
   const rows=held.bytes.toString('utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
+  // A session-only output is provisional: only first-step reconciliation supplies
+  // its original start time, then proves native closure and all four before IDs.
+  if(rows.length===1&&rows[0].type==='wrangler-session'&&interruptedAfter!==undefined){
+    const row=rows[0],observedAt=Date.parse(row.timestamp);
+    proof.closed(row,['type','version','wrangler_version','command_line_args','log_file_path','timestamp']);
+    if(!Number.isSafeInteger(interruptedAfter)||interruptedAfter<0||row.version!==1||row.wrangler_version!=='4.113.0'||
+        !proof.equal(row.command_line_args,args)||typeof row.log_file_path!=='string'||!path.isAbsolute(row.log_file_path)||row.log_file_path.length>4096||
+        !Number.isFinite(observedAt)||observedAt<interruptedAfter||observedAt>Date.now())proof.fail();
+    return 'unchanged';
+  }
   if(rows.length!==2||rows[0].type!=='wrangler-session'||rows[1].type!=='command-failed')return null;
   // This exact first asset-session failure still requires all four original
   // active Worker identities to remain unchanged in reconciliation.
@@ -110,7 +120,7 @@ function reconciledPublication(prior,expectedAfter){
     if(step.number!==index+1||step.config!==proof.bindings[index].config||['complete','unhealthy'].includes(saved.outcome)&&step.resultSha256===null||[step.intentSha256,step.outputSha256,...(step.resultSha256===null?[]:[step.resultSha256])].some(value=>!/^[a-f0-9]{64}$/.test(value||'')))proof.fail();
     if(inactive){
       const paths=stepFiles(capsule,1),input=required(paths.intent),failed=required(paths.output);
-      if(step.versionId!==null||step.resultSha256!==null||input.sha256!==step.intentSha256||failed.sha256!==step.outputSha256||inactiveOutput(failed,deploymentArgs(intent.snapshot.workers[0]))!==saved.outcome)proof.fail();
+      if(step.versionId!==null||step.resultSha256!==null||input.sha256!==step.intentSha256||failed.sha256!==step.outputSha256||inactiveOutput(failed,deploymentArgs(intent.snapshot.workers[0]),json(input.bytes).startedAt)!==saved.outcome)proof.fail();
     }else if(!proof.uuid.test(step.versionId||'')||step.versionId!==after[index].versionId)proof.fail();
   }
   validateClosure(saved.nativeClosure,prior.id,prior.sourceCommit);
@@ -231,7 +241,7 @@ async function reconcilePendingPublication({operationId,intentSha256,apply=false
       // A closed first upload may have been rejected or lost transport without
       // changing an active Worker. Require exact native output and all four original
       // provider identities; a missing receipt or a dead PID alone is insufficient.
-      if(index===0&&!result&&(inactiveOutcome=inactiveOutput(outputFile,deploymentArgs(worker)))){
+      if(index===0&&!result&&(inactiveOutcome=inactiveOutput(outputFile,deploymentArgs(worker),value.startedAt))){
         const observed=await proof.active(worker,credential,deadline);if(!proof.equal(observed,before))proof.fail();
         enrolled(worker,observed,intent.requireAPNs);after.push(observed);unstarted=true;
         steps.push({number:1,config:worker.config,intentSha256:input.sha256,outputSha256:outputFile.sha256,resultSha256:null,versionId:null});continue;
