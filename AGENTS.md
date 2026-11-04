@@ -14,6 +14,8 @@ Allen explicitly authorized local credential retention on November 4, 2026. On A
 
 ## Shared physical iPhone ownership
 
+- November 04, 2026 15:21 PST: Apple/OAuth chat `01a1a893-fadb-70b2-8970-de46a0fa562a` reacquired QA iPhone `00000000-0000000000000000` after its own 15:18 release. Allen explicitly authorized signing the phone into Apple Account allen@aglit.ai using its saved credentials, then verifying native Apple login. Preserve original production PID3180, chats, pairing, accounts and provider tabs. Serial input reserved until release.
+
 - November 04, 2026 15:18 PST: Apple/OAuth chat `01a1a893-fadb-70b2-8970-de46a0fa562a` RELEASED QA iPhone `00000000-0000000000000000`. Actual installed Dev Account -> Sign in with Apple reached iOS Apple Account required alert; full authentication blocked because no Apple Account is signed into Settings. Alert dismissed and production PID3180 restored to original Repair Console desktop connection chat, verified by native accessibility. No account/credential change, installation or control-service restart. Evidence: ~/.aglit-ai/pipelines/google-login-testflight-01a1a893/apple-account-required.png on Agle. No further phone input owned.
 
 - November 04, 2026 15:10 PST: Apple/OAuth chat `01a1a893-fadb-70b2-8970-de46a0fa562a` acquired QA iPhone `00000000-0000000000000000` after verifying the Codex-resume 15:10 release and live acknowledgement. Scope: Allen-requested real Apple sign-in in Aglit Dev, preserve production chat/accounts/pairing and provider tabs. Serial phone input reserved until release.

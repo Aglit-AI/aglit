@@ -2508,6 +2508,7 @@ paths:
     post:
       operationId: post_api_users_auth_passkeys_options
       summary: Get one-time passkey ceremony options
+      description: Production permits only the aglit.ai, app.aglit.ai and console.aglit.ai web origins. New credentials use RP ID aglit.ai; existing console-scoped credentials retain their original RP ID.
       security: []
       requestBody:
         required: true
@@ -2535,6 +2536,7 @@ paths:
     post:
       operationId: post_api_users_auth_passkeys_verify
       summary: Verify a passkey ceremony
+      description: Requires user verification and a signed origin matching the explicit first-party origin list; tenant and arbitrary subdomain origins are rejected.
       security: []
       requestBody:
         required: true
@@ -2680,6 +2682,7 @@ paths:
     post:
       operationId: post_root_auth_passkeys_options
       summary: Get one-time passkey ceremony options
+      description: Production permits only the aglit.ai, app.aglit.ai and console.aglit.ai web origins. New credentials use RP ID aglit.ai; existing console-scoped credentials retain their original RP ID.
       security: []
       requestBody:
         required: true
@@ -2707,6 +2710,7 @@ paths:
     post:
       operationId: post_root_auth_passkeys_verify
       summary: Verify a passkey ceremony
+      description: Requires user verification and a signed origin matching the explicit first-party origin list; tenant and arbitrary subdomain origins are rejected.
       security: []
       requestBody:
         required: true
