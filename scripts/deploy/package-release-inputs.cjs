@@ -369,6 +369,7 @@ function releaseInputs(packageName,platform,readManifest){
     'packages/pipeline-app/scripts/package-cd-storage.cjs',
     'packages/pipeline-app/scripts/package-cd-windows-runner.cjs',
     'packages/pipeline-app/scripts/package-pipeline-definition.cjs',
+    'packages/pipeline-app/src/pipeline-agent-acceptance.schema.json',
     'packages/pipeline-app/src/device-pipeline-command-entry.cjs',
     'packages/pipeline-app/src/device-pipeline-command.cjs',
     'packages/pipeline-app/src/device-pipeline-execution-context.cjs',
