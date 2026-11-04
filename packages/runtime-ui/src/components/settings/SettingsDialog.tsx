@@ -942,6 +942,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       await signIn();
     } catch (error) {
       console.error('Google sign-in failed:', error);
+      throw error;
     }
   };
 
@@ -951,6 +952,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       await signInWithApple();
     } catch (error) {
       console.error('Apple sign-in failed:', error);
+      throw error;
     }
   };
 
@@ -960,6 +962,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       await signInWithX();
     } catch (error) {
       console.error('X sign-in failed:', error);
+      throw error;
     }
   };
 
@@ -969,6 +972,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       await signInWithFacebook();
     } catch (error) {
       console.error('Facebook sign-in failed:', error);
+      throw error;
     }
   };
 
@@ -978,6 +982,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       await signInWithMicrosoft();
     } catch (error) {
       console.error('Microsoft sign-in failed:', error);
+      throw error;
     }
   };
 

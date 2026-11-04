@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo } from 'react';
+import { memo, useState } from 'react';
 
 import { AnchoredDialog } from '../AnchoredDialog';
 import { Dialog } from '../Dialog';
@@ -28,6 +28,12 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
 }: SettingsLoginDialogProps) {
   const { t } = useTypedTranslation();
   const showMicrosoftSignIn = false;
+  const [signInError, setSignInError] = useState<string | null>(null);
+  const startSignIn = async (action: () => void | Promise<void>) => {
+    setSignInError(null);
+    try { await action(); }
+    catch { setSignInError('Unable to open sign-in. Please try again.'); }
+  };
 
   return (
     <Dialog
@@ -50,10 +56,11 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         headerClassName="px-5"
         uniformSurface
       >
+        {signInError ? <p role="alert" className="text-sm text-red-700">{signInError}</p> : null}
         <button
           type="button"
           onClick={() => {
-            void onGoogleSignIn();
+            void startSignIn(onGoogleSignIn);
           }}
           disabled={isSigningIn}
           className="flex w-full items-center justify-center gap-2 rounded-full border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
@@ -87,7 +94,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         <button
           type="button"
           onClick={() => {
-            void onAppleSignIn();
+            void startSignIn(onAppleSignIn);
           }}
           disabled={isSigningIn}
           className="flex w-full items-center justify-center gap-2 rounded-full border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
@@ -110,7 +117,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
           <button
             type="button"
             onClick={() => {
-              void onMicrosoftSignIn();
+              void startSignIn(onMicrosoftSignIn);
             }}
             disabled={isSigningIn}
             className="flex w-full items-center justify-center gap-2 rounded-full border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
@@ -133,7 +140,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         <button
           type="button"
           onClick={() => {
-            void onFacebookSignIn();
+            void startSignIn(onFacebookSignIn);
           }}
           disabled={isSigningIn}
           className="flex w-full items-center justify-center gap-2 rounded-full border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
@@ -155,7 +162,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         <button
           type="button"
           onClick={() => {
-            void onXSignIn();
+            void startSignIn(onXSignIn);
           }}
           disabled={isSigningIn}
           className="flex w-full items-center justify-center gap-2 rounded-full border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"

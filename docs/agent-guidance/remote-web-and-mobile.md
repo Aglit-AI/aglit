@@ -141,6 +141,14 @@ unavailable employee's runtime content. A selector-only navigation bar loses the
 shared layout and recovery controls. Navigation targets remain subject to the
 existing authenticated bootstrap and chat reads.
 
+Mobile Account navigation stays in the shared WebView settings dialog. Provider
+buttons on the private mobile runtime delegate through the closed
+`signInWithProvider` native bridge to the existing native account handlers;
+browser redirects and desktop OAuth endpoints do not establish native Anywhere
+Access authentication. Native code retains credentials and encryption keys.
+Failed provider startup must clear the busy state and render an error in the
+dialog rather than leave enabled-looking buttons with no visible response.
+
 Normal mobile startup presents the WebView document's loading UI directly.
 `MobileAuthenticatedWebViewPage` must not cover it with a native spinner,
 "Opening chat" label, or sign-in shortcut while waiting for chat readiness.

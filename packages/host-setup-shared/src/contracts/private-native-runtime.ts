@@ -35,6 +35,8 @@ export interface PrivateNativeVoiceGateway {
   stop(callId: string): Promise<void>;
 }
 
+export type MobileAccountAuthProvider = 'google' | 'apple' | 'facebook' | 'x';
+
 export interface PrivateNativeRuntimeBridge {
   version: 1;
   kind: 'mobile';
@@ -49,4 +51,6 @@ export interface PrivateNativeRuntimeBridge {
   openComputer?(): Promise<void>;
   /** Opens the app-owned account flow from the existing shared account control. */
   signIn?(): Promise<void>;
+  /** Native OAuth retains account credentials and encryption keys in native custody. */
+  signInWithProvider?(provider: MobileAccountAuthProvider): Promise<void>;
 }

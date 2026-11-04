@@ -1,3 +1,4 @@
+import { signInToMobileAccount } from './mobileAccountAuth';
 import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { createComputerDocumentBridge } from './computerDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
@@ -80,7 +81,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     function closeStream(id){streams.delete(id);post(id,'close');}
     function call(method,payload){return new Promise(function(resolve,reject){
       if(!alive){reject(new Error('Native runtime disconnected'));return;}
-      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},method==='setupConnect'?${MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS + 240000}:method==='setupSave'?180000:60000);
+      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},method==='signInWithProvider'?300000:method==='setupConnect'?${MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS + 240000}:method==='setupSave'?180000:60000);
       pending.set(id,{resolve:resolve,reject:reject,timer:timer});post(id,method,payload);
     });}
     function invalidate(){if(!alive)return;alive=false;
@@ -113,6 +114,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     };
     var signInAvailable=${JSON.stringify(signIn)};
     Object.defineProperty(bridge,'signIn',{enumerable:true,get:function(){return signInAvailable?function(){return call('signIn');}:undefined;}});
+    Object.defineProperty(bridge,'signInWithProvider',{enumerable:true,get:function(){return signInAvailable?function(provider){return call('signInWithProvider',{provider:provider});}:undefined;}});
     addEventListener('aglitNativeAccountAvailability',function(event){if(event.detail?.token===token)signInAvailable=event.detail.available===true;});
     Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
     post('bootstrap','hello');
@@ -341,7 +343,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
       if (frame.payload !== undefined) return;
       state.requests.delete(frame.id); terminateStream(frame.id); return;
     }
-    if (!['state', 'request', 'openStream', 'openComputer', 'signIn', 'connect', 'setupState', 'setupConnect', 'setupSelectAccount', 'setupSave', 'setupReset', 'setupCancel', 'voiceOffer', 'voiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
+    if (!['state', 'request', 'openStream', 'openComputer', 'signIn', 'signInWithProvider', 'connect', 'setupState', 'setupConnect', 'setupSelectAccount', 'setupSave', 'setupReset', 'setupCancel', 'voiceOffer', 'voiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
     if (['state', 'openComputer', 'signIn', 'connect', 'setupReset', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
     if (frame.method === 'request' || frame.method === 'openStream') {
       const input = frame.payload;
@@ -384,6 +386,10 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
         else result = await nativeRuntime.setup.saveConfiguration(frame.payload as never);
       }
       else if (frame.method === 'connect') { if (!nativeRuntime.connect) throw new Error('Native connection is unavailable'); await nativeRuntime.connect(); }
+      else if (frame.method === 'signInWithProvider') {
+        if (!activeRef.current || !onSignIn) throw new Error('Sign-in is unavailable');
+        await signInToMobileAccount(frame.payload);
+      }
       else if (frame.method === 'signIn') { if (!activeRef.current || !onSignIn) throw new Error('Sign-in is unavailable'); onSignIn(); }
       else if (frame.method === 'openComputer') { if (!onOpenComputer) throw new Error('Computer view is unavailable'); onOpenComputer(); }
       else {
