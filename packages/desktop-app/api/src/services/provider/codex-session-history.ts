@@ -140,12 +140,15 @@ async function admitDeviceNativeExecution(storage: FileStorageManager, agentId: 
   const file = path.join(sessionPath, 'session-config.json');
   const expected = { agentId, deviceId: parent.originalDeviceId, sessionId: threadId,
     nativeHistoryExecutionSourceSessionId: DEVICE_NATIVE_SOURCE, nativeHistoryAccountNamespace: parent.accountNamespace,
-    nativeCodexHistory: binding };
+    nativeCodexHistory: binding, modelConnectionSource: 'device' };
   await ensureSessionConfigFile(file, expected, current => {
     if (current.agentId !== agentId || current.deviceId !== parent.originalDeviceId ||
         current.nativeHistoryExecutionSourceSessionId !== DEVICE_NATIVE_SOURCE ||
         !sameBinding(current.nativeCodexHistory, binding)) throw scopeDenied('Native delivery owner changed');
-    return {};
+    // Native chats without an Aglit model choice inherit the installed device's
+    // configured connection, including its existing model proxy selection.
+    return current.modelConnectionSource === undefined && current.providerSettings === undefined
+      ? { modelConnectionSource: 'device' } : {};
   });
   const scope: NativeSessionHistoryScope = { ...parent, deviceNative: false, nativeExecution: true,
     sourceSessionId: threadId, sessionPath, nativeModelProvider: original.thread.modelProvider, assertCurrent: async () => {
