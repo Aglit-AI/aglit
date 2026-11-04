@@ -8,10 +8,14 @@ export interface CodexVoiceGateway {
   answerOffer(input: { callId: string; sdp: string; voice: string }): Promise<{ sdp: string }>;
   stop(callId: string): Promise<void>;
 }
-export function createCodexVoiceGateway(rpc: CodexVoiceRpc, ready: () => boolean, supportedVoices: readonly string[], thread: { getThreadId(): Promise<string> }): {
+export function createCodexVoiceGateway(rpc: CodexVoiceRpc, ready: () => boolean, supportedVoices: readonly string[], thread: { getThreadId(): Promise<string>; voiceInstructions?: string }): {
   gateway: CodexVoiceGateway;
   close(): void;
 };
 
 export function supportsCodexVoice(provider: string | null | undefined, nativeAvailable?: boolean): boolean;
 export function codexVoicePlanEligible(plan: unknown): boolean;
+export type CodexVoiceTranscript = { id: string; role: 'user' | 'assistant'; text: string; realtimeSessionId: string; source?: 'native_voice_error' };
+export function createCodexVoiceTranscript(threadId: string, callId: string,
+  publish: (message: CodexVoiceTranscript) => Promise<void>
+): (message: { method?: string; params?: any }) => Promise<void> | undefined;

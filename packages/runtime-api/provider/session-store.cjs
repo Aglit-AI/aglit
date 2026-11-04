@@ -489,6 +489,17 @@ class NativeSessionStore {
         owner.tail = operation;
         return operation;
     }
+    async publishNativeVoiceTranscript(sessionId, threadId, transcript) {
+        const owner = this.voiceRunners.get(sessionId);
+        if (!owner || owner.threadId !== threadId || threadId !== this.nativeThreadId(sessionId))
+            throw new Error('Original native voice owner required');
+        await this.publish(sessionId, { type: 'message_added', message: {
+            id: transcript.id, role: transcript.role, content: transcript.text,
+            timestamp: new Date(), messageType: 'message', finalized: true,
+            metadata: { nativeThreadId: threadId, nativeRealtimeSessionId: transcript.realtimeSessionId,
+                nativeItemId: transcript.id, source: transcript.source ?? 'native_voice_transcript' },
+        } });
+    }
     async observeQueuedVoiceTurn(sessionId, owner, turnId) {
         if (this.voiceRunners.get(sessionId) !== owner) return;
         if (this.active.size) throw new Error('Another native turn is already running');
@@ -558,7 +569,7 @@ class NativeSessionStore {
             conversation.lastActivity = new Date();
             if (event.type === 'message_added') {
                 const nativeUser = event.message.role === 'user' && event.message.metadata?.nativeThreadId === entry.threadId &&
-                    typeof event.message.metadata?.nativeTurnId === 'string' && event.message.metadata?.nativeItemId === event.message.id;
+                    (typeof event.message.metadata?.nativeTurnId === 'string' || typeof event.message.metadata?.nativeRealtimeSessionId === 'string') && event.message.metadata?.nativeItemId === event.message.id;
                 if ((!nativeUser && event.message.role !== 'assistant') || !event.message.id || typeof event.message.content !== 'string')
                     throw new Error('Invalid native assistant message');
                 const message = { ...event.message, sessionId };

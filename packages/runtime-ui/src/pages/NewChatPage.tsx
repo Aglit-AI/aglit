@@ -182,7 +182,8 @@ import {
 } from './newChatCompactStreamViewport';
 
 const ChatDialog = React.lazy(() => import('../components/chat/dialog/ChatDialog').then(module => ({ default: module.ChatDialog })));
-const RemoteChatPage = React.lazy(() => import('../pages/RemoteChatPage').then(module => ({ default: module.RemoteChatPage })));
+const loadRemoteChatPage = () => import('../pages/RemoteChatPage').then(module => ({ default: module.RemoteChatPage }));
+const RemoteChatPage = React.lazy(loadRemoteChatPage);
 const TodoListDialog = React.lazy(() => import('../components/chat/shared/TodoListDialog').then(module => ({ default: module.TodoListDialog })));
 
 const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undefined): boolean =>
@@ -2286,6 +2287,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
     resolvedVoiceProvider === null || resolvedVoiceProvider === 'system' ? systemVoiceProvider : resolvedVoiceProvider,
     mobileNativeRuntimeVoiceAvailable()
   );
+  React.useEffect(() => {
+    if (!composerVoiceAvailable || !isMobileNativeRuntimeView()) return;
+    // Load the existing chat and card renderer while the user is on the composer,
+    // instead of starting its module waterfall after the Voice navigation.
+    const timer = setTimeout(() => { void loadRemoteChatPage().catch(() => {}); }, 0);
+    return () => clearTimeout(timer);
+  }, [composerVoiceAvailable]);
   const workspaceLaunchAgentId = React.useMemo(() => {
     const candidates = [sessionLaunchAgentId, primaryAssistantId];
     for (const candidate of candidates) {
@@ -6535,6 +6543,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
         setLaunchingVoice(true);
         try {
+          void loadRemoteChatPage().catch(() => {});
           const voiceSessionId = await createSession();
           if (!voiceSessionId) return;
           const voiceAgentId =

@@ -12,7 +12,7 @@ import { computerStorageBinding, type LocalComputerRef } from './computerRegistr
 import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore';
 import { createMobileNativeRuntime, nativeRuntimeBase64 } from './nativeRuntime';
 import { bindNativeCodexAccount, isMobileCodexAccount, mobileComputerInstructions, mobileCodexVoiceRpc, mobileCodexVoicePlan } from './provider';
-import { createCodexVoiceGateway, codexVoicePlanEligible } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoicePlanEligible } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeVoiceGateway } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -262,21 +262,37 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
         call.owner = createCodexVoiceGateway(mobileCodexVoiceRpc,
           () => voiceReady() && voiceCall === call, OPENAI_CODEX_REALTIME_VOICES, {
+            voiceInstructions: 'You are connected to the user’s Aglit mini computer on this phone. When asked to use its browser, files or terminal, delegate the work to the backing Codex agent in this same chat, which has the mini_computer tools. Wait for its actual results before claiming an action completed. The mini computer browser is separate from other iPhone apps.',
             getThreadId: async () => {
               if (store.nativeThreadId(sessionId) !== threadId) throw new Error('The native chat changed.');
               return threadId;
             },
           });
+        const transcribe = createCodexVoiceTranscript(threadId, call.callId,
+          transcript => store.publishNativeVoiceTranscript(sessionId, threadId, transcript));
+        let failed = false;
+        const failVoice = async () => {
+          if (failed || voiceCall !== call) return;
+          failed = true;
+          try {
+            await store.publishNativeVoiceTranscript(sessionId, threadId, {
+              id: `voice:${call.callId}:error`, role: 'assistant', realtimeSessionId: call.callId, source: 'native_voice_error',
+              text: 'Voice disconnected. Check the saved actions in this chat before trying again.',
+            });
+          } finally { await voiceGateway.stop(call.callId); }
+        };
         call.unsubscribe = mobileCodexVoiceRpc.subscribe(message => {
           if (voiceCall !== call) return;
-          if (message.method === 'bridge/failed') { void voiceGateway.stop(call.callId); return; }
+          if (message.method === 'bridge/failed') { void failVoice().catch(() => {}); return; }
           if (message.params?.threadId !== threadId) return;
+          void transcribe(message)?.catch(() => failVoice()).catch(() => {});
           if (message.method === 'turn/started' && typeof message.params.turn?.id === 'string')
             void store.observeNativeVoiceTurn(sessionId, threadId, message.params.turn.id).catch(() => {
               report?.({ operationId: 'nativeVoiceTurn', status: 503, error: 'The native voice turn could not be completed.' });
-              void voiceGateway.stop(call.callId);
+              void failVoice().catch(() => {});
             });
-          if (call.negotiated && ['thread/realtime/closed', 'thread/realtime/error'].includes(message.method ?? ''))
+          if (message.method === 'thread/realtime/error') void failVoice().catch(() => {});
+          else if (call.negotiated && message.method === 'thread/realtime/closed')
             void voiceGateway.stop(call.callId);
         });
         const answer = await call.owner.gateway.answerOffer({ callId: input.callId, sdp: input.sdp, voice: input.voice });
