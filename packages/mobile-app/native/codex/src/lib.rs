@@ -43,6 +43,12 @@ async fn start(root: PathBuf) -> std::io::Result<InProcessAppServerClient> {
         .cli_overrides(overrides.clone()).loader_overrides(loader.clone())
         .cloud_config_bundle(cloud.clone())
         .harness_overrides(ConfigOverrides { cwd: Some(cwd), ..Default::default() }).build().await?;
+    // The local thread store needs the original home's SQLite handle for
+    // paginated history. Without it, resume fails with unsupported list_turns.
+    // Upstream initializes/backfills this index from the existing rollouts;
+    // never replace a saved thread or synthesize conversation history.
+    let state_db = codex_core::init_state_db(&config).await.ok_or_else(||
+        std::io::Error::other("Could not open saved Codex history. Existing files were preserved."))?;
     // Mobile computer actions use app dynamic tools, without subprocess executors.
     let environment = codex_app_server_client::EnvironmentManager::without_environments(config.http_client_factory());
     InProcessAppServerClient::start(InProcessClientStartArgs {
@@ -50,7 +56,7 @@ async fn start(root: PathBuf) -> std::io::Result<InProcessAppServerClient> {
         loader_overrides: loader, strict_config: true, cloud_config_bundle: cloud,
         embedded_network_policy: Default::default(),
         feedback: codex_feedback::CodexFeedback::new(),
-        log_db: None, state_db: None, environment_manager: std::sync::Arc::new(environment),
+        log_db: None, state_db: Some(state_db), environment_manager: std::sync::Arc::new(environment),
         config_warnings: Vec::new(), session_source: codex_protocol::protocol::SessionSource::Custom("aglit_mobile".into()),
         enable_codex_api_key_env: false, client_name: "aglit_mobile".into(), client_version: "0.1.0".into(),
         experimental_api: true, mcp_server_openai_form_elicitation: false,

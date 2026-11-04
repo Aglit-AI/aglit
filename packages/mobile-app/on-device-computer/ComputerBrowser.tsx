@@ -251,7 +251,7 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
           os_may_end_execution: true,
         },
         available_debug_actions: enabled.has('evaluate') ? ['browser_evaluate', 'browser_debug_console', 'browser_debug_network', 'browser_debug_frames', 'browser_debug_scripts', 'browser_script_source'] : [],
-        javascript: enabled.has('evaluate') ? 'Page expressions and Promises; effects may outlive cancellation' : 'Unavailable in this native build',
+        javascript: enabled.has('evaluate') ? 'One JavaScript expression; use an IIFE for statements. Page timers/Promises can stall in background. Effects may outlive cancellation; never automatically replay an unknown outcome' : 'Unavailable in this native build',
         console: 'Bounded page console/errors from first debugger call; objects summarized, earlier events unavailable',
         network: 'Page fetch/XHR metadata after first debugger call plus resource timing; no bodies/headers/workers/WebSockets',
         scripts: 'DOM scripts; inline text or re-fetched same-origin source, not executed bytecode',
@@ -263,9 +263,18 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
         action.action === 'browser_debug_console' || action.action === 'browser_debug_network' ||
         action.action === 'browser_debug_frames' || action.action === 'browser_debug_scripts') {
       const script = browserDebuggerScript(action);
-      const result = await rpc(tabId, 'tools/call', { name: 'evaluate', arguments: { session: 'browser', script } }, signal, action, script);
+      let result;
+      try {
+        result = await rpc(tabId, 'tools/call', { name: 'evaluate', arguments: { session: 'browser', script } }, signal, action, script);
+        if (result.isError) throw new Error((result.content ?? []).filter((item: { type: string }) => item.type === 'text').map((item: { text: string }) => item.text).join('\n'));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Browser evaluation failed';
+        if (/timed?\s*out|timeout|did not settle|deadline|cancel|interrupt|expir|stopped/i.test(message)) {
+          throw new Error(`${message}. Browser evaluation outcome is unknown: submitted JavaScript may have changed the page or may finish later. Inspect the current page before deciding what to do. Do not automatically repeat the evaluation.`);
+        }
+        throw error;
+      }
       const text = (result.content ?? []).filter((item: { type: string }) => item.type === 'text').map((item: { text: string }) => item.text).join('\n');
-      if (result.isError) throw new Error(text);
       if (text.length > 100000) throw new Error('Debugger output exceeded the response limit; request a smaller page.');
       return { text: `Tab ${tabId} — untrusted privileged debugger result\n${text}` };
     }
