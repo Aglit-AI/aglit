@@ -60,6 +60,7 @@ import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
 import { NewChatPage } from './pages/NewChatPage';
+import { TasksPage } from './pages/TasksPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
@@ -86,7 +87,6 @@ const ProviderSetupDialog = lazy(() => import('./components/setup/ProviderSetupD
 const VisionProviderSetupDialog = lazy(() => import('./components/setup/ProviderSetupDialog').then(module => ({ default: module.VisionProviderSetupDialog })));
 const RemoteTwoFactorPage = lazy(() => import('./pages/RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage })));
 
-const TasksPage = lazy(() => import('./pages/TasksPage').then(module => ({ default: module.TasksPage })));
 const WorkspacePage = lazy(() => import('./pages/aglits/WorkspacePage').then(module => ({ default: module.WorkspacePage })));
 const SkillsPage = lazy(() => import('./pages/skills/SkillsPage').then(module => ({ default: module.SkillsPage })));
 
@@ -520,8 +520,8 @@ function AppShell({
     : (remoteRouteFromLocation?.page ?? currentView);
   const effectiveView = remoteScoped ? effectiveRemoteView : currentView;
   const isTasksSurface = effectiveView === 'tasks';
-  const tasksMounted = useRef(false);
-  if (isTasksSurface) tasksMounted.current = true;
+  // Mount both primary shells together; inactive Tasks pauses its task queries.
+  // A navigation click only changes visibility, never loads or mounts its header.
   const isMockChatSurface =
     effectiveView === 'new-chat' || effectiveView === 'chat' || isTasksSurface;
   const showSharedShell = effectiveShowShell && !isMobileEmbeddedRemote && !isMockChatSurface;
@@ -2319,16 +2319,12 @@ function AppShell({
                   className="relative z-10 h-full w-full"
                   style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 >
-                  {tasksMounted.current ? (
-                    <div
-                      aria-hidden={!isTasksSurface || undefined}
-                      className={`absolute inset-0 ${isTasksSurface ? '' : 'invisible pointer-events-none'}`}
-                    >
-                      <React.Suspense fallback={<div role="status" aria-label="Loading tasks" className="flex h-full items-center justify-center"><div className="aglit-remote-loading-mark" /></div>}>
-                        <TasksPage active={isTasksSurface} />
-                      </React.Suspense>
-                    </div>
-                  ) : null}
+                  <div
+                    aria-hidden={!isTasksSurface || undefined}
+                    className={`absolute inset-0 ${isTasksSurface ? '' : 'invisible pointer-events-none'}`}
+                  >
+                    <TasksPage active={isTasksSurface} />
+                  </div>
                   {(effectiveView === 'new-chat' ||
                     effectiveView === 'home' ||
                     effectiveView === 'chat' ||
