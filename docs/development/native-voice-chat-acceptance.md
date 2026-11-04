@@ -42,6 +42,10 @@ microphone, audio output or device is unavailable, record Blocked rather than Pa
    waits, native turn start and first tool event so slow UI delivery is not confused
    with inference. Record before/after measurements; do not substitute bundle
    preparation time for user-visible latency or invent a performance pass.
+6. End a call while it is still connecting, then start Voice again in that same
+   chat. The cancelled start must not create a late native thread, stop the new
+   call, erase its speech cards or release its tool owner. Verify the second call
+   completes one spoken browser action and that End stops its microphone.
 
 In the existing focused `aglit-canary-acceptance-v2` workflows, apply only the
 corresponding checks and report exactly that workflow's case. Record new-chat and
