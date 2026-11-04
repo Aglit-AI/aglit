@@ -370,7 +370,7 @@ function ReadyComputerBrowser({ browserLink, onBrowserLinkHandled, computer, act
     if (!browserLink || handledBrowserLink.current === browserLink.id) return;
     handledBrowserLink.current = browserLink.id;
     // OS-delivered links are direct user navigation, never model/tool admission.
-    void execute({ action: current.current.tabs.length < MAX_TABS ? 'browser_tab_open' : 'browser_navigate', url: browserLink.url })
+    void execute({ action: 'browser_tab_open', url: browserLink.url })
       .catch(failure => { if (mounted.current) Alert.alert('Couldn’t open website', failure.message); })
       .finally(() => onBrowserLinkHandled?.(browserLink.id));
   }, [browserLink]);
