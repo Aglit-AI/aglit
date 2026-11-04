@@ -24,7 +24,7 @@ Agents discover the connection convention using
 `p1_system {"action":"get_ssh_access"}`. The generated runtime API exposes
 `getSshAccess` (`GET /ssh/access`). Desktop/native CLI discovery (`aglit ssh list`)
 returns only candidates from the current authenticated account's personal-device
-inventory. A candidate is not proof of target opt-in. Obtain the independently
+inventory. A candidate is not proof that Anywhere Access is enabled on the target. Obtain the independently
 verified target fingerprint from `aglit ssh status --json` before connecting.
 Discovery does not change settings, enroll a device or open a shell.
 
@@ -60,7 +60,7 @@ sequenceDiagram
   Target-->>Local: Signed device proof
   Note over Local: Verify independently obtained device fingerprint
   Local->>Target: Signed encrypted open + ephemeral SSH public key
-  Note over Target: Check current owner, opt-in, personal enrollment, viewer session
+  Note over Target: Check current owner, Anywhere Access, personal enrollment, viewer session
   Target->>SSH: Private per-session configuration and loopback socket
   Target-->>Local: Encrypted SSH host key and stream ID
   Local->>Worker: One-use signed WebSocket upgrade
@@ -70,8 +70,10 @@ sequenceDiagram
   CLI->>SSH: Standard SSH through the stream
 ```
 
-The setting is **Allow SSH between your devices**, off by default and bound to the
-explicit current account. A team invitation, employee signature, role, requested
+The single setting is **Anywhere Access**, approved in local user settings with
+OS authentication. It also enables private SSH on supported personal computers;
+disabling it closes SSH sessions. Every connection remains bound to the current
+authenticated owner and personal registration. A team invitation, employee signature, role, requested
 device ID or forwarded email is insufficient. Impersonation cannot open the Worker
 stream. Existing Anywhere Access security-code preferences remain in force.
 
@@ -90,7 +92,7 @@ not used to interpret commands or implement the SSH protocol.
 
 This inherits Aglit's account/authorization trust model. It authorizes an owner's
 authenticated viewer, not independently attested source hardware. A compromised
-owner account remains a risk after opt-in. Host verification and encryption do
+owner account remains a risk after enabling Anywhere Access. Host verification and encryption do
 not remove the need to protect the authorization service and endpoints.
 
 ## Host behavior and revocation
@@ -133,8 +135,7 @@ never SSH keys, security codes or shell contents.
 On both Macs, signed into the same Aglit account:
 
 ```sh
-aglit init                      # includes the SSH setting
-aglit ssh on
+aglit init                      # then approve Anywhere Access in local user settings
 ```
 
 On the destination:
@@ -149,11 +150,10 @@ channel. On the connecting Mac:
 ```sh
 aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256
 aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 --command 'uname -s'
-aglit ssh off
 ```
 
-Unattended setup accepts `aglit init --allow-ssh on|off`; omission preserves the
-choice. Normal `ssh user@public-host` is not introduced. This wrapper prepares the
+SSH has no independent setup flag. Change Anywhere Access in local user settings
+to allow or revoke it. Normal `ssh user@public-host` is not introduced. This wrapper prepares the
 private route and strict host verification before launching the standard client.
 
 Windows SSH hosting/client execution is not qualified or enabled by this source

@@ -38,7 +38,7 @@ export function AgentSystemPromptSettingsPanel({ agentId, systemPrompt, onSaved 
       <textarea aria-label="System prompt" value={draft} maxLength={16000} rows={12}
         disabled={saving || systemPrompt === undefined}
         onChange={event => { setDraft(event.target.value); setSaved(false); }}
-        className="block w-full resize-y rounded-xl border border-neutral-200 bg-white px-3 py-2 text-base leading-6 text-neutral-950" />
+        className="block max-h-[20dvh] sm:max-h-none w-full resize-y rounded-xl border border-neutral-200 bg-white px-3 py-2 text-base leading-6 text-neutral-950" />
     </label>
     {systemPrompt === undefined && <p role="alert" className="text-sm text-red-700">System prompt unavailable. Reopen settings to retry.</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}

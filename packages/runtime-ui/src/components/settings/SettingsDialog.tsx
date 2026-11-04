@@ -2148,7 +2148,6 @@ export const SettingsDialog = memo(function SettingsDialog({
               )}
             </div>
 
-            <AnywhereAccessSettings onChange={setBuilderAccessEnabled} />
             {hasEffectiveAccount && <PasskeySettings openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />}
             <div className="rounded-xl border border-red-200 bg-white p-4 shadow-sm">
               <div className="flex items-start gap-3">

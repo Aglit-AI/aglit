@@ -4,6 +4,7 @@ The separate iOS identity is `ai.aglit.mobile.dev`, displayed as **Aglit (Dev)**
 with a DEV badge. Its signed native shell opens an embedded development UI first,
 then switches to `https://metro.aglit.app` when the private server is reachable.
 Native changes require a new internal TestFlight build.
+The Dev shell automatically connects to its fixed private Metro origin on normal launches; no debugger launch or environment opt-in is required. `AGLIT_DEV_AUTO_CONNECT_METRO=0` is an explicit standalone QA override. The installed bundle is the offline fallback, not evidence that HMR adopted current source. Verify both the actual Metro bundle and WebView Vite document before reporting a source fix available. Changes to this native connection adapter or installed callback schemes require one new signed Dev build.
 Metro watches the existing checkout, including shared UI changes. This is a
 private development environment with its own accounts and storage.
 
@@ -44,6 +45,8 @@ private-web,metro}`. Their logs and generated native outputs live under the
 owning Pipeline directory. Restart only the relevant owned agent after a helper
 change. Ordinary source changes use Vite HMR or Metro Fast Refresh.
 
+Live-development WebViews admit a trusted top-frame reload requested by Vite after a server restart, revoking and re-handshaking only the document capability. Production retained-document navigation stays unchanged; native account/computer state and running work remain owned by the native runtime.
+
 A prepared Metro working directory can still serve live source through symlinks.
 Check the real path of the entry, App and changed module before diagnosing a
 source mismatch. A running packager status does not prove updates compile: inspect
@@ -79,6 +82,13 @@ links and direct handler invocation do not verify the user-icon navigation:
 capture the preceding shared screen and use real taps through Account and Google.
 Provider setup, Google-page startup, completed account login and authenticated
 Anywhere Access are separate checks.
+The configured mini-computer screen's existing user icon is the acceptance
+entry; never add another icon to get around incomplete simulator setup.
+For retained documents, the native host publishes signed-in/out presentation
+availability in place. The existing icon can use the app-owned sign-in route
+when its frozen older runtime object lacks the newer RPC. Native checks the
+current signed-out callback and active trusted document before opening login;
+signed-in clicks retain the existing WebView settings behavior.
 
 ## Native scene lifecycle
 

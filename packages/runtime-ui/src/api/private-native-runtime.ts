@@ -31,6 +31,20 @@ export function mobileNativeRuntimeBridge(): PrivateNativeRuntimeBridge | null {
     ['getConnectionState', 'request', 'openStream', 'onInvalidated'].every(key => typeof bridge[key as keyof PrivateNativeRuntimeBridge] === 'function') ? bridge : null;
 }
 
+/** Native owns signed-out state, including documents retained across Fast Refresh. */
+export function mobileNativeAccountSignIn(): (() => Promise<void>) | undefined {
+  const bridge = mobileNativeRuntimeBridge();
+  if (!bridge) return undefined;
+  const available = document.documentElement?.getAttribute('data-aglit-native-account-sign-in');
+  if (available === 'false') return undefined;
+  if (bridge.signIn) return bridge.signIn;
+  // The old runtime object is frozen. Use its native-owned navigation handoff.
+  if (available === 'true') return async () => {
+    window.location.assign('aglit-mobile://close-chat?action=sign-in');
+  };
+  return undefined;
+}
+
 /** Presentation selection only. The native boundary authorizes every operation. */
 export const isMobileNativeRuntimeView = () => ready && selected !== null && selected === mobileNativeRuntimeBridge();
 export const mobileNativeRuntimeVoiceAvailable = () => isMobileNativeRuntimeView() ? voiceAvailable : undefined;

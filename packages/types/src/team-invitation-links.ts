@@ -3,7 +3,7 @@ export function parseTeamInvitationUrl(value: string): string | null {
   try {
     const url = new URL(value);
     if (url.username || url.password || url.port) return null;
-    const native = url.protocol === 'aglit-ai:' && url.hostname === 'invitations';
+    const native = ['aglit-ai:', 'aglit-ai-dev:'].includes(url.protocol) && url.hostname === 'invitations';
     const web = url.protocol === 'https:' &&
       ['console.aglit.ai', 'console.aglit.app'].includes(url.hostname);
     if (!native && !web) return null;

@@ -1,3 +1,4 @@
+import { isNativeRemoteSessionContext } from './browser-native-bootstrap';
 import type { ExpectedDeviceIdentity, DeviceIdentityProof } from '@aglit-ai/crypto/device-identity';
 import { prepareRemoteClientEnrollment, getRemoteClientEnrollmentKeys, getOrCreateRemoteEnrollmentKeys } from './browser-device-identity';
 import type { RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
@@ -475,11 +476,14 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       assertCurrentScope();
       const externalSigningPublicKey = readTrimmedString(options.externalSigningPublicKey);
       const enrollmentDeviceId = runtimeContext?.getDeviceId?.();
-      let enrollmentKeys = !externalSigningPublicKey && enrollmentDeviceId
+      // A native document must bind its vault public keys, including its first pairing.
+      // Shared browser enrollment must never create a second private identity here.
+      const nativeContext = isNativeRemoteSessionContext();
+      let enrollmentKeys = !nativeContext && !externalSigningPublicKey && enrollmentDeviceId
         ? await getRemoteClientEnrollmentKeys(enrollmentDeviceId,
           options.authenticatedEmail ?? runtimeContext?.getAuthenticatedEmail?.(), clientInstanceId) : null;
       const accountEmail = options.authenticatedEmail ?? runtimeContext?.getAuthenticatedEmail?.();
-      if (!enrollmentKeys && !externalSigningPublicKey && enrollmentDeviceId && accountEmail && options.useSharedClientIdentity === true)
+      if (!nativeContext && !enrollmentKeys && !externalSigningPublicKey && enrollmentDeviceId && accountEmail && options.useSharedClientIdentity === true)
         enrollmentKeys = await getOrCreateRemoteEnrollmentKeys(accountEmail, clientInstanceId);
       assertCurrentScope();
       const storedSigningKeyInfo = externalSigningPublicKey || enrollmentKeys ? null : await getSigningKeyInfo();

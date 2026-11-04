@@ -18,11 +18,11 @@ const help = `Aglit Computer Use
   aglit                         Interactive setup
   aglit init                    Install and register this computer
     [--name "Computer name"] [--provider codex|claude|auto]
-    [--account EMAIL] [--channel latest|canary|embedded] [--allow-ssh on|off]
+    [--account EMAIL] [--channel latest|canary|embedded]
   aglit install                 Install the verified Desktop runtime
     --accept-unsigned-windows   Accept company-published unsigned Windows releases
   aglit ui
-  aglit ssh on|off|status|list
+  aglit ssh status|list
   aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND]
   aglit status [--json]
   aglit rename --name "Computer name"
@@ -91,8 +91,9 @@ async function main() {
     ssh: ['fingerprint', 'command', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
-  if (values['allow-ssh'] !== undefined && !['on','off'].includes(values['allow-ssh'])) throw Error('Choose --allow-ssh on or off.');
-  if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || !/^[a-f0-9]{64}$/.test(values.fingerprint ?? '') || values.json))) throw Error('Use aglit ssh on|off|status|list or aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND].');
+  if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
+  if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
+  if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || !/^[a-f0-9]{64}$/.test(values.fingerprint ?? '') || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND].');
   if (values['two-factor'] !== undefined && values['two-factor'] !== 'on')
     throw Error('Security codes are required and cannot be disabled.');
   if (installation.development && !['ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
@@ -278,7 +279,7 @@ async function main() {
     }
     if (!installation.development) updates.rememberStatus(state);
     if (typeof state.deviceId !== 'string' || !state.deviceId) throw Error('Registration returned no device ID. Check aglit status before retrying.');
-    const ssh = await require('../src/ssh.cjs').setupSsh(control, ui, values['allow-ssh']);
+    const ssh = await require('../src/ssh.cjs').setupSsh(control, ui);
     const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive);
     state = { ...state, ...await control('window', { mode }) };
     state = { ...state, ssh, browser, employeeUrl: new URL(`/employees/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href };

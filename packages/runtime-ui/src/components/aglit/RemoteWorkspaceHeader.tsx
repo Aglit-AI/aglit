@@ -1,7 +1,6 @@
-import { mobileNativeRuntimeBridge } from '@/api/private-native-runtime';
+import { mobileNativeAccountSignIn } from '@/api/private-native-runtime';
 import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
-import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPreload';
@@ -13,9 +12,6 @@ import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 import { AnchoredMenu } from '../AnchoredMenu';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 import { UpgradeToProButton } from './UpgradeToProButton';
-import { DeferredSettingsDialog } from '../chat/dialog/DeferredSettingsDialog';
-
-const loadAgentMemoryDialog = () => import('../chat/dialog/AgentMemoryDialog').then(module => ({ default: module.AgentMemoryDialog }));
 
 type RemoteWorkspaceHeaderProps = {
   selector: React.ReactNode;
@@ -59,9 +55,6 @@ export function RemoteWorkspaceHeader({
   chatMode,
 }: RemoteWorkspaceHeaderProps) {
   useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
-  const agentConfigTarget = useAgentConfigStore(state => state.target);
-  const agentConfigOpen = useAgentConfigStore(state => state.isOpen);
-  const closeAgentConfig = useAgentConfigStore(state => state.close);
   const openSettings = useSettingsStore(state => state.openSettings);
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const previewAuthReady = useRemoteBootstrapStore(state => state.remoteRuntimeAuthReady);
@@ -229,7 +222,7 @@ export function RemoteWorkspaceHeader({
             type="button"
             onClick={() => {
               // Native exposes signIn only while the Aglit account is signed out.
-              const signIn = mobileNativeRuntimeBridge()?.signIn;
+              const signIn = mobileNativeAccountSignIn();
               if (signIn) void signIn().catch(() => openSettings('account'));
               else openSettings('account');
             }}
@@ -243,13 +236,7 @@ export function RemoteWorkspaceHeader({
           </button>
         </div>
       </header>
-      {agentConfigTarget && agentConfigOpen ? <DeferredSettingsDialog key={JSON.stringify([agentConfigTarget.agentId, agentConfigTarget.device?.deviceId])} onClose={closeAgentConfig} load={loadAgentMemoryDialog} dialogProps={{
-        isOpen: agentConfigOpen, onClose: closeAgentConfig, agentId: agentConfigTarget.agentId,
-        targetDeviceId: agentConfigTarget.device?.deviceId,
-        agentName: agentConfigTarget.agentName ?? undefined,
-        initialAgentConfig: agentConfigTarget.initialAgentConfig ?? null,
-        equipmentDevices: agentConfigTarget.device ? [agentConfigTarget.device] : [],
-      }} /> : null}
+
     </>
   );
 }

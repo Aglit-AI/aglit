@@ -181,16 +181,17 @@ a downloaded Desktop runtime.
 
 ## Private SSH (source implementation; native release required)
 
-Setup includes **Allow SSH between your devices**, off by default. Enable it on
-both Macs with `aglit ssh on`. On the target, `aglit ssh status --json` reports
-its device ID and identity fingerprint. Obtain those locally or through a trusted
-channel, then connect with `aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256`.
-`aglit ssh off` closes SSH access. Unattended setup accepts `--allow-ssh on|off`.
+**Anywhere Access** controls private SSH on supported personal Macs. Enable it in
+local user settings on both Macs with the existing OS approval; there is no
+separate SSH prompt or switch. Disabling Anywhere Access closes SSH sessions.
+On the target, `aglit ssh status --json` reports its device ID and identity
+fingerprint. Obtain those locally or through a trusted channel, then connect with
+`aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256`.
 
 Standard OpenSSH runs over the existing authenticated private Cloudflare WebSocket
 route. No public SSH hostname, public tunnel ingress, LAN SSH listener or router
 forwarding is added. The Worker requires private transport and current personal
-ownership; the destination verifies a one-use signed viewer session and opt-in.
+ownership; the destination verifies a one-use signed viewer session and Anywhere Access.
 Host verification stays strict and forwarding is disabled. System Remote Login
 and existing SSH keys/configuration are untouched. Existing Anywhere Access
 security-code preferences still apply.

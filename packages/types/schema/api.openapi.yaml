@@ -811,7 +811,7 @@ paths:
     put:
       operationId: updateAnywhereAccess
       summary: Update Anywhere Access from local user settings
-      description: Requires the original desktop or Host main frame, its active signed-in account, and fresh OS authentication bound to this change. Remote and tool callers cannot change this setting.
+      description: Requires the original desktop or Host main frame, its active signed-in account, and fresh OS authentication bound to this change. Remote and tool callers cannot change this setting. On supported personal computers, Anywhere Access also enables private SSH; disabling it closes private SSH sessions.
       x-aglit-desktop-settings-only: true
       x-aglit-local-sdk-alternative: true
       security:

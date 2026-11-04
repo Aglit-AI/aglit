@@ -6,7 +6,7 @@ import {
   teamsForEmail,
   type TeamDefinition,
   teamDefinition,
-  teamForDevice,
+  teamsForDevice,
 } from './team-access-catalog';
 import {
   type TeamMember,
@@ -29,7 +29,7 @@ type Environment = {
   Bindings: TeamInvitationEnv;
   Variables: {
     authenticatedUser?: Principal;
-    managedDeviceAuth?: { deviceId: string };
+    managedDeviceAuth?: { deviceId: string; ownerUserId?: string; ownerEmail?: string };
     authContext?: { isImpersonating?: boolean };
   };
 };
@@ -113,8 +113,19 @@ app.post('/email-access', async c => {
     body.email.length > 254
   )
     return c.json({ error: 'Invalid or unknown inputs' }, 400);
-  const team = await teamForDevice(c.env, signedDevice.deviceId);
-  if (!team) return c.json({ error: 'Device has no team policy' }, 403);
+  const teams = await teamsForDevice(c.env, signedDevice.deviceId);
+  if (teams.length === 0) {
+    // The consolidated signature verifier binds these owner fields to the
+    // current registered device. A personal computer needs no team enrollment.
+    const actor = c.get('authenticatedUser');
+    if (!signedDevice.ownerUserId || !signedDevice.ownerEmail || !actor ||
+        actor.id !== signedDevice.ownerUserId ||
+        actor.email.trim().toLowerCase() !== signedDevice.ownerEmail.trim().toLowerCase())
+      return c.json({ error: 'Registered device owner required' }, 403);
+    return c.json({ allowed: body.email.trim().toLowerCase() === signedDevice.ownerEmail.trim().toLowerCase() });
+  }
+  if (teams.length !== 1) return c.json({ error: 'Ambiguous device team policy' }, 403);
+  const team = teams[0];
   const result = await requestTeamPolicy<{ authorized: boolean }>(c.env, team, {
     action: 'authorize',
     email: body.email,

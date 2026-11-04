@@ -71,9 +71,7 @@
           "A0000006472F0001"
         ]
       },
-      "associatedDomains": [
-        "applinks:console.aglit.ai"
-      ],
+      "associatedDomains": [],
       "buildNumber": "404",
       "entitlements": {
         "com.apple.developer.usernotifications.communication": true,

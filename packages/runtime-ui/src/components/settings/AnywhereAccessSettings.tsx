@@ -58,7 +58,7 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
   if (!localDesktop) return null;
   return <section className="space-y-3 rounded-xl border border-slate-700/50 bg-slate-900/70 p-4 text-xs text-slate-200">
     <h2 className="text-sm font-semibold text-slate-100">{securityOnly ? 'Team enrollment security' : 'Anywhere Access'}</h2>
-    {!securityOnly && <p className="text-slate-400">Connect to this computer from your other devices. Enable or disable access here on the original desktop or host.</p>}
+    {!securityOnly && <p className="text-slate-400">Connect to this computer from your other devices, including private SSH on supported personal computers. Enable or disable access here on the original desktop or host.</p>}
     <p className="text-slate-400">A one-time access code displayed on this computer is required when connecting a new device. To access a team, use the code displayed on one of that team’s devices. This requirement cannot be disabled.</p>
     {!securityOnly && enabled !== null && <p role="status">{enabled ? 'Enabled' : 'Disabled'}</p>}
     {error && <p role="alert" className="text-red-600">{error}</p>}

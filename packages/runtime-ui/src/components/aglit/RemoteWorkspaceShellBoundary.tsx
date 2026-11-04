@@ -1,8 +1,8 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 
 import type { RemoteBootstrapStatus } from '../../stores/remoteBootstrapStore';
 
-/** Retain account UI during employee bootstrap, without granting runtime readiness. */
+/** Shell lifetime is independent of selected-employee transport readiness. */
 export function RemoteWorkspaceShellBoundary({
   status,
   remoteAuthenticated,
@@ -18,15 +18,25 @@ export function RemoteWorkspaceShellBoundary({
   fallback: ReactNode;
   children: ReactNode;
 }) {
-  // Account navigation can recover a failed employee connection without mounting
-  // that employee's runtime content or treating it as authorized.
-  if (
-    remoteAuthenticated &&
-    deviceUnavailable &&
-    (status === 'error' || status === 'authenticated')
-  ) {
-    return unavailableFallback ?? fallback;
-  }
-  const showShell = status === 'authenticated' || (status === 'booting' && remoteAuthenticated);
-  return showShell ? children : fallback;
+  const admitted = useRef(false);
+  const unavailable = status === 'error' || (remoteAuthenticated && deviceUnavailable);
+  const showShell = !unavailable &&
+    (status === 'authenticated' || (status === 'booting' && remoteAuthenticated));
+  if (showShell) admitted.current = true;
+  // Actual account revocation clears the private subtree. A transient employee
+  // reconnect retains it; bootstrap/API guards still deny the new scope's reads.
+  if (!remoteAuthenticated && status !== 'booting') admitted.current = false;
+  return (
+    <div className="relative h-full w-full">
+      <div
+        className="h-full w-full"
+        hidden={!showShell}
+        inert={!showShell}
+        aria-hidden={!showShell || undefined}
+      >
+        {admitted.current ? children : null}
+      </div>
+      {!showShell ? (unavailable ? unavailableFallback ?? fallback : fallback) : null}
+    </div>
+  );
 }

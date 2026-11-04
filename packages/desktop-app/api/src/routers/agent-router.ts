@@ -434,7 +434,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     Object.keys(req.query).some(key => !['deviceId', 'workspaceId', 'agentId',...extra].includes(key));
 
   const settingsWriteScope = (req: Request) => {
-    const scope = customerGuestConsoleReceipt(req) ?? (req as RemoteAccessRequest).authorizedDeviceSettingsScope;
+    const scope = customerGuestConsoleReceipt(req) ?? (req as RemoteAccessRequest).authorizedAgentSettingsScope ??
+      (req as RemoteAccessRequest).authorizedDeviceSettingsScope;
     const sourceOperator = () => isAuthenticatedLocalSdkRequest(req) &&
       isSourceDevelopmentSdkOperator(req, storageManager.userDataPath);
     if (scope ? scope.agentId !== req.params.agentId : !sourceOperator()) return null;

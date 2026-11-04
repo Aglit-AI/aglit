@@ -1120,7 +1120,7 @@ const run = () => {
     for (const asset of fs.readdirSync(emailAssetsRoot).filter((name: string) => name.endsWith('.html'))) {
       fs.copyFileSync(path.join(emailAssetsRoot, asset), path.join(packagedEmailAssets, asset));
     }
-    for (const filename of ['task-email-template.ts', 'html-templates.ts', 'email-template-substitutions.ts', 'email-template-assets.generated.ts']) {
+    for (const filename of ['task-email-template.ts', 'html-templates.ts', 'authentication-dialog.ts', 'email-template-substitutions.ts', 'email-template-assets.generated.ts']) {
       const canonicalSource = fs.readFileSync(
         path.join(packagesRoot, 'types', 'src', filename), 'utf8'
       );

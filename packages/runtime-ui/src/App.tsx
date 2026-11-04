@@ -1,6 +1,9 @@
+import { NativeAppLinkHandoff } from './components/NativeAppLinkHandoff';
+import { nativeAppRouteLink } from './utils/nativeAppLinks';
+import { detectMobileEmbed } from './utils/mobileEmbed';
 import { installAppNavigationInterceptor } from './utils/appNavigation';
 import { RemoteAccountSettings } from './components/settings/RemoteAccountSettings';
-import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge } from './api/private-native-runtime';
+import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, mobileNativeRuntimeBridge } from './api/private-native-runtime';
 import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFailureNotice';
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
@@ -27,6 +30,7 @@ import { ErrorToastContainer } from './components/ErrorToast';
 import { installEmployeeChatLinkInterceptor } from './components/employeeChatLinkNavigation';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
+import { AgentConfigDialogHost } from './components/aglit/AgentConfigDialogHost';
 import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDock';
 import { RemoteWorkspaceShellBoundary } from './components/aglit/RemoteWorkspaceShellBoundary';
 import { RemoteEmployeeUnavailable } from './components/aglit/RemoteEmployeeUnavailable';
@@ -250,12 +254,16 @@ const isRemoteScopedRouteLocation = (): boolean => {
 };
 
 export default function App(props: AppProps = {}) {
+  const [continueInBrowser, setContinueInBrowser] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('openInBrowser') === '1');
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get('settings');
     if (requested === 'teams' || requested === 'pipelines')
       useSettingsStore.getState().openSettings('account', 'account-' + requested);
   }, []);
-  if (isPrivateNativeRuntimeView()) return <><AppShell {...props} remoteScoped={false} /><RemoteAccountSettings /></>;
+  const [privateNativeSurface] = useState(() =>
+    Boolean(mobileNativeRuntimeBridge()) || isPrivateNativeRuntimeView()
+  );
+  if (privateNativeSurface) return <><AppShell {...props} remoteScoped={false} /><RemoteAccountSettings /></>;
   // Hosted entry pages share employee authentication and never bootstrap a local desktop.
   const isHostedBrowser =
     !isElectronDesktopContext() &&
@@ -272,6 +280,16 @@ export default function App(props: AppProps = {}) {
   }
   const inviteTeamId = typeof window !== 'undefined' ? parseTeamInvitationUrl(window.location.href) : null;
   if (isHostedBrowser && inviteTeamId && /^[a-z0-9-]{1,80}$/.test(inviteTeamId)) return <TeamInvitationPage teamId={inviteTeamId} />;
+  // Browser-entitled iOS apps use an explicit custom-scheme handoff.
+  const externalIOSBrowser = isHostedBrowser && !detectMobileEmbed() &&
+    (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) &&
+    /Safari/.test(navigator.userAgent);
+  const nativeLink = externalIOSBrowser && !continueInBrowser && new URLSearchParams(window.location.search).get('openInBrowser') !== '1' ? nativeAppRouteLink(window.location.href) : null;
+  if (nativeLink) return <NativeAppLinkHandoff href={nativeLink} onContinueInBrowser={() => {
+    const url = new URL(window.location.href); url.searchParams.set('openInBrowser', '1');
+    window.history.replaceState(window.history.state, '', url.href);
+    setContinueInBrowser(true);
+  }} />;
   if (props.remoteScoped || isRemoteScopedRouteLocation() || isHostedBrowser) {
     return <><RemoteScopedApp /><RemoteAccountSettings /></>;
   }
@@ -326,37 +344,14 @@ function RemoteScopedApp() {
     window.location.replace(buildRemoteWorkspaceHomepageLoginUrl(window.location.href));
   }, [shouldRedirectBrowserHostedRemoteLogin]);
 
-  if (remote.status === 'needs_2fa') {
-    return <React.Suspense fallback={<div className="flex h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><RemoteTwoFactorPage
-      onComplete={remote.onTwoFactorComplete}
-      targetDeviceName={remote.remoteHeaderDevices.find(
-        device => device.deviceId === remote.remoteHeaderSelectedDeviceId
-      )?.deviceName}
-    /></React.Suspense>;
-  }
-
-  // Employee connection failures must never replace account navigation. This
-  // recovery surface does not mount or authorize the failed employee's runtime.
-  if (remote.status === 'error') {
-    return (
-      <>
-        <RemoteEmployeeUnavailable
-          devices={remote.remoteHeaderDevices}
-          selectedDeviceId={remote.remoteHeaderSelectedDeviceId}
-          onSelect={remote.onSelectRemoteHeaderDevice}
-          onRefresh={remote.onRefreshRemoteHeaderDevices}
-          onRetry={remote.onRetry}
-          retryLabel={remote.retryLabel}
-          authError={remote.oauthError}
-          error={remote.error}
-          connecting={connectingAfterFailure}
-        />
-        {retainedChatDock}
-      </>
-    );
-  }
-
-  const bootstrapFallback = (
+  const bootstrapFallback = remote.status === 'needs_2fa' ? (
+    <React.Suspense fallback={<div className="flex h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}>
+      <RemoteTwoFactorPage
+        onComplete={remote.onTwoFactorComplete}
+        targetDeviceName={remote.remoteHeaderDevices.find(device => device.deviceId === remote.remoteHeaderSelectedDeviceId)?.deviceName}
+      />
+    </React.Suspense>
+  ) : (
     <>
       <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
         {remote.shouldShowMobileAppHint && !remote.showLoginDialog ? (
@@ -382,13 +377,13 @@ function RemoteScopedApp() {
           </div>
         ) : null}
       </div>
-      {retainedChatDock}
     </>
   );
 
-  // Keep navigation available when employee bootstrap fails. Only the recovery
-  // surface is mounted for an unavailable employee; runtime authorization is unchanged.
+  // Bootstrap changes presentation/readiness, never the mounted shell identity.
+  // The boundary retains an admitted shell inertly while recovery is visible.
   return (
+    <>
     <RemoteWorkspaceShellBoundary
       status={remote.status}
       remoteAuthenticated={remote.remoteAuthenticated}
@@ -409,8 +404,9 @@ function RemoteScopedApp() {
       fallback={bootstrapFallback}
     >
       <AppShell remoteScoped={true} />
-      {retainedChatDock}
     </RemoteWorkspaceShellBoundary>
+    {retainedChatDock}
+    </>
   );
 }
 
@@ -2378,6 +2374,7 @@ function AppShell({
       {!showSharedShell && !remoteScoped && !isPrivateNativeRuntimeView() ? <RemoteAccountSettings /> : null}
 
       {!remoteScoped ? <UniversalChatDock accountScopeKey={dockAccountScopeKey} /> : null}
+      <AgentConfigDialogHost />
 
       {/* Error Toast Container */}
       <ErrorToastContainer errors={errors} onRemoveError={removeError} />

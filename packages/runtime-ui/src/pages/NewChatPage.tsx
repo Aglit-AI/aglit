@@ -1,3 +1,4 @@
+import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumbnail';
 import { useCodexVoiceAvailability } from '../hooks/useCodexVoiceAvailability';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
 import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
@@ -1132,6 +1133,7 @@ const useCompactStreamViewport = (): boolean => {
 };
 
 type NewChatFocusedStreamStageProps = {
+  connectionPending?: boolean;
   primaryStream: LiveStream | null;
   streamControlSessionId: string | null;
   agentId?: string | null;
@@ -1156,6 +1158,7 @@ type NewChatFocusedStreamStageProps = {
 };
 
 const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage({
+  connectionPending = false,
   primaryStream,
   streamControlSessionId,
   agentId,
@@ -1259,11 +1262,11 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
             attachmentSessionId={attachmentSessionId ?? undefined}
             attachmentStorageKey={attachmentStorageKey}
             signalingSessionId={normalizedStreamControlSessionId ?? undefined}
-            deferWebRtc={!normalizedStreamControlSessionId}
+            deferWebRtc={connectionPending || !normalizedStreamControlSessionId}
             variant="full"
-            showControls={true}
+            showControls={!connectionPending}
             borderless={true}
-            interactionBlocked={false}
+            interactionBlocked={connectionPending}
             suppressInteractionBlockedNotice={false}
             onToggleFullscreen={() => {
               onToggleFullscreen(interactivePrimaryStream.streamId);
@@ -1359,6 +1362,7 @@ function areEqualNewChatFocusedStreamStageProps(
     previous.chatOpen === next.chatOpen &&
     previous.attachmentSessionId === next.attachmentSessionId &&
     previous.attachmentStorageKey === next.attachmentStorageKey &&
+    previous.connectionPending === next.connectionPending &&
     previous.fullscreenLiveStreamId === next.fullscreenLiveStreamId &&
     previous.deviceId === next.deviceId &&
     previous.employeeName === next.employeeName &&
@@ -7436,14 +7440,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ref={streamStageElementRef}
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
                 data-stream-count={streamStageStreams.length}
+                inert={employeeConnectionPending}
+                aria-busy={employeeConnectionPending || undefined}
               >
-                {employeeConnectionPending ? (
-                  <div className="flex h-full min-h-0" role="status" aria-live="polite">
-                    <RemoteWorkspaceLoadingState
+                {employeeConnectionPending && (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex h-full min-h-0 w-full bg-white" aria-busy="true" aria-label={`Connecting to ${selectedEmployeeDisplayName}`}>
+                    <EmployeeStreamThumbnail
+                      src={devicePreviewSrcs[headerSelectorSelectedDeviceId]}
+                      platform={headerSelectorDevices.find(device => device.deviceId === headerSelectorSelectedDeviceId)?.platform}
+                      displayName={selectedEmployeeDisplayName}
+                      className="h-full w-full overflow-hidden rounded-none"
                     />
                   </div>
-                ) : (
+                )}
+                <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} aria-hidden={employeeConnectionPending || undefined}>
                   <NewChatFocusedStreamStage
+                    connectionPending={employeeConnectionPending}
                     primaryStream={participantPrimaryStream}
                     agentId={focusedEmployeeDesktop?.agentId ?? agentId}
                     streamControlSessionId={
@@ -7509,7 +7521,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       });
                     }}
                   />
-                )}
+                </div>
                 {participantPrimaryStream ? (
                   <button
                     type="button"
