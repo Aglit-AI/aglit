@@ -2524,6 +2524,19 @@ function MarketingHomePage() {
                 Assign specialized agents to research, operations, support, and recurring
                 work—each with its own machine, permissions, tasks, and audit trail.
               </p>
+              <h3 className="mt-7 text-xl font-semibold tracking-tight">Cross-agent device control</h3>
+              <p>
+                Let agents securely SSH between your enrolled personal Macs through Aglit’s
+                private tunnel. Access stays tied to your account and the destination’s
+                “Allow SSH between your devices” setting.
+              </p>
+              <p className="text-sm">Available in the macOS canary with compatible runtimes.</p>
+              <a
+                href="/blog/private-tunnels-2fa-end-to-end-encryption"
+                className="mt-3 inline-flex font-semibold underline underline-offset-4 hover:text-neutral-600"
+              >
+                How private SSH and device verification work →
+              </a>
             </div>
             <ProductPreview image={COMPUTER_PREVIEW} />
           </div>
