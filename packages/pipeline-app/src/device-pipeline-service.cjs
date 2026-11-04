@@ -789,7 +789,7 @@ function createDevicePipelineService(options = {}) {
     })();
     try{return await ticking;}finally{ticking=undefined;}
   }
-  function controllerOwnerReferences(){
+  function controllerOwnerReferences(retainedOwners){
     const owners=[];for(const value of Object.values(state.pipelines)){
       if(value.preparationHold)owners.push({pipelineId:value.id,attemptId:value.id+'-source',sourceCommit:value.sourceCommit,configRevision:value.configRevision,kind:'source',reference:{heldUnknown:true,reason:value.preparationHold}});
       if(!value.activeRunId)continue;const run=getRunRecord(value.id,value.activeRunId);
@@ -800,6 +800,20 @@ function createDevicePipelineService(options = {}) {
         if(attempt.kind==='command'){
           const directory=attemptDirectory(run,attempt),launchPath=path.join(directory,'launch.json'),receiptPath=path.join(directory,'receipt.json'),receipt=read(receiptPath,null);
           reference={launchPath,receiptPath,token:attempt.token,supervisorPath:supervisorPath(),heldUnknown:attempt.status==='interrupted'};
+          if(retainedOwners){
+            // A handoff resumes the original admission, not this generation's
+            // supervisor. Only the private, hash-bound owner snapshot can select
+            // that path; every other admission field must remain identical.
+            const retained=retainedOwners.find(owner=>owner.pipelineId===base.pipelineId&&owner.runId===base.runId&&owner.attemptId===base.attemptId);
+            const original=retained?.reference,launch=read(launchPath,null);
+            if(!retained||retained.kind!=='command'||retained.sourceCommit!==base.sourceCommit||retained.configRevision!==base.configRevision||
+              !original||typeof original.supervisorPath!=='string'||!path.isAbsolute(original.supervisorPath)||
+              JSON.stringify({...original,supervisorPath:reference.supervisorPath})!==JSON.stringify(reference)||
+              !launch||!receipt||launch.token!==attempt.token||receipt.token!==attempt.token||launch.runId!==run.id||
+              launch.sourceCommit!==run.sourceCommit||launch.configRevision!==run.configRevision)
+              throw Error('Original admitted command handoff binding changed');
+            reference=clone(original);
+          }
         }else if(attempt.kind==='agent')reference=attempt.task?{task:clone(attempt.task)}:{heldUnknown:true,admissionKey:attempt.id};
         else reference=attempt.execution?{execution:clone(attempt.execution)}:{heldUnknown:true,admissionKey:attempt.id};
         owners.push({...base,reference});
@@ -880,9 +894,10 @@ function createDevicePipelineService(options = {}) {
     if(!input||input.version!==1||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.drainId||'')||!/^[a-f0-9]{64}$/.test(input.stateSha256||'')||typeof input.closedAt!=='string'||!Number.isFinite(Date.parse(input.closedAt))||Object.keys(input).some(key=>!['version','drainId','stateSha256','closedAt'].includes(key)))throw Error('Closed controller handoff receipt required');
     const stored=read(path.join(stateRoot,'controller-handoffs',input.drainId+'.json'),null);
     if(!stored||JSON.stringify(input)!==JSON.stringify(stored.receipt)||state.controllerDrain?.drainId!==input.drainId||digest(JSON.stringify(state))!==input.stateSha256)throw Error('Exact private controller handoff receipt and catalog revision required');
-    const owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners));if(ownersSha256!==stored.ownersSha256)throw Error('Frozen admitted controller owners changed before reattachment');
+    if(!Array.isArray(stored.owners)||stored.owners.length>64||digest(JSON.stringify(stored.owners))!==stored.ownersSha256)throw Error('Original private controller owner snapshot changed');
+    const owners=controllerOwnerReferences(stored.owners),ownersSha256=digest(JSON.stringify(owners));if(ownersSha256!==stored.ownersSha256)throw Error('Frozen admitted controller owners changed before reattachment');
     const proof=owners.length?await options.controllerOwnershipTransfer?.({phase:'resume',owners:clone(owners),ownersSha256}):{ownersSha256,proofSha256:digest('closed-empty-owner-set')};
-    if(!proof||proof.ownersSha256!==ownersSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256||'')||digest(JSON.stringify(state))!==input.stateSha256||digest(JSON.stringify(controllerOwnerReferences()))!==ownersSha256)throw Error('Original parent owner custody remains unconfirmed');
+    if(!proof||proof.ownersSha256!==ownersSha256||proof.proofSha256!==stored.transferProofSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256||'')||digest(JSON.stringify(state))!==input.stateSha256||digest(JSON.stringify(controllerOwnerReferences(stored.owners)))!==ownersSha256)throw Error('Original parent owner custody remains unconfirmed');
     external().reattachControllerCustody(proof.custodyHandles||[]);delete state.controllerDrain;controllerTransfer=undefined;if(activation){state.controllerActivation=clone(activation);activationAttached=activation.id;}save();return {stateSha256:digest(JSON.stringify(state)),previousStateSha256:input.stateSha256};
   }
   function closeControllerForHandoff(){
