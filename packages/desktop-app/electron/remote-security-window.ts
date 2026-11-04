@@ -15,13 +15,24 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
   let documentUrl = '';
   let loading = false;
   let approvedChallengeId: string | undefined;
+  let pendingRequests: RemoteSessionSummary['challenges'] = [];
   const hidden = new Set<string>();
   const owns = (event: Electron.IpcMainInvokeEvent) => Boolean(window && !window.isDestroyed() &&
     event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
     event.senderFrame?.url === documentUrl && event.sender.getURL() === documentUrl);
   const valid = () => challenge?.status === 'pending' && Date.parse(challenge.expiresAt) > Date.now();
-  ipcMain.handle('remote-security-window', async (event, action: unknown) => {
+  ipcMain.handle('remote-security-window', async (event, action: unknown, selectedId: unknown) => {
     if (!owns(event)) throw Error('Original security window required');
+    if (action === 'requests') return pendingRequests.filter(value => Date.parse(value.expiresAt) > Date.now()).map(value => ({
+      challengeId: value.challengeId, deviceLabel: value.deviceLabel, createdAt: value.createdAt,
+    }));
+    if (action === 'select' && typeof selectedId === 'string') {
+      const selected = pendingRequests.find(value => value.challengeId === selectedId && Date.parse(value.expiresAt) > Date.now());
+      if (!selected) throw Error('Sign-in request expired');
+      challenge = selected;
+      approvedChallengeId = undefined;
+      return { ...selected, code: undefined };
+    }
     if (action === 'get') return valid() ? { ...challenge, code: approvedChallengeId === challenge!.challengeId ? challenge!.code : undefined } : null;
     if (action === 'approve' && valid()) { approvedChallengeId = challenge!.challengeId; return challenge; }
     if (action === 'copy' && valid() && approvedChallengeId === challenge!.challengeId) { clipboard.writeText(challenge!.code || ''); return; }
@@ -32,6 +43,7 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
   const close = () => { const previous=window;window=undefined;previous?.close(); };
   const unsubscribe = sessions.subscribe(summary => {
     const pending = summary.challenges.filter(value => value.status === 'pending' && value.code && Date.parse(value.expiresAt)>Date.now());
+    pendingRequests = pending;
     const next = selectRemoteSecurityChallenge(pending, challenge, hidden);
     if (challenge?.challengeId !== next?.challengeId) approvedChallengeId = undefined;
     challenge = next;
@@ -49,6 +61,8 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
       title:'Approve remote device',show:false,autoHideMenuBar:true,backgroundColor:'#ffffff',
       webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
     window=created;
+    // Keep an explicit owner approval visible when the main app is revealed.
+    created.setAlwaysOnTop(true);
     if(process.platform==='darwin')created.setWindowButtonVisibility(false);
     created.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     created.webContents.on('will-navigate',(event,url)=>{if(url!==documentUrl)event.preventDefault();});
