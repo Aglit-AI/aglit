@@ -49,6 +49,7 @@ import {
 import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess } from './team-device-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
+import { resolveRemoteRouteInputs } from './request-scope';
 import { isVoiceWebSocketPath, readVoiceWebSocketProtocol, VOICE_WEBSOCKET_PROTOCOL } from './voice-websocket-protocol';
 
 export {
@@ -4134,12 +4135,24 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
   // module graph still comes from the desktop Vite server.
   const createViteProxyHandler = () => async (c: HonoRequestContext) => {
     const env = getRemoteEnv(c);
+    if (env.ENVIRONMENT !== 'development') return c.json({ error: 'Not found' }, 404);
     const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
     if (!viteServerUrl) {
       return c.json({ error: 'Vite dev server not configured' }, 404);
     }
+    ensureRemoteAuthServices(c);
+    const principal = await authenticateRemotePrincipal(c, resolveRemoteRouteInputs(c.req.raw));
+    if (principal instanceof Response) return principal;
+    if (principal.kind !== 'human' || principal.mechanism === 'impersonation')
+      return c.json({ error: 'Human authentication required' }, 403);
     try {
-      const viteUrl = `${viteServerUrl}${c.req.path}`;
+      const viteOrigin = new URL(viteServerUrl);
+      // Filesystem URLs stay under the local Vite server's own strict FS allowlist.
+      if (!isLoopbackHostname(viteOrigin.hostname))
+        return c.json({ error: 'Vite dev server not configured' }, 404);
+      const viteUrl = new URL(c.req.path, viteOrigin);
+      if (viteUrl.origin !== viteOrigin.origin)
+        return c.json({ error: 'Vite asset not found' }, 404);
       const response = await fetch(viteUrl);
       if (!response.ok) {
         return c.json({ error: 'Vite asset not found' }, response.status as ContentfulStatusCode);
