@@ -100,6 +100,7 @@ async function macAppStore({source,nativeAdmission},buildOnly){
   await uploader.admitStore(request,saved.candidate);const observed=await uploader.observeBuild(request,saved.candidate);
   need(observed?.processingState==='VALID'&&observed.buildId===terminal.buildId);
   const cleanup=cleanupUploadedWork(work,saved.candidate,observed);
+  require('../../pipeline-app/src/pipeline-agent-candidate.cjs').writeCandidate({kind:'aglit-release-candidate-v1',sourceCommit:source,packagePath:'packages/host-app',platform:'mac',version:saved.candidate.version,build:String(saved.candidate.build),artifactSha256:saved.candidate.sha256,channel:'mac-app-store'});
   console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,built:true,...observed,reusedUploadedBuild:true,cleanup,submittedForReview:false,released:false}));return;
  }
  const held=await files.holdAssets(path.dirname(saved.candidate.file),[path.basename(saved.candidate.file)],4*1024**3);
@@ -116,6 +117,7 @@ async function macAppStore({source,nativeAdmission},buildOnly){
  files.exclusive(uploadedFile,JSON.stringify({kind:'aglit-mac-store-uploaded-build-v1',candidate:saved.candidate,...uploadedBuild,checkedAt:new Date().toISOString()})+'\n');
  }finally{held.close();}
  const cleanup=cleanupUploadedWork(work,saved.candidate,uploadedBuild);
+ require('../../pipeline-app/src/pipeline-agent-candidate.cjs').writeCandidate({kind:'aglit-release-candidate-v1',sourceCommit:source,packagePath:'packages/host-app',platform:'mac',version:saved.candidate.version,build:String(saved.candidate.build),artifactSha256:saved.candidate.sha256,channel:'mac-app-store'});
  console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,...uploadedBuild,cleanup,submittedForReview:false,released:false}));
 }
 const buildMacAppStore=options=>macAppStore(options,true);

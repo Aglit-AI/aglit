@@ -1,5 +1,6 @@
 import { managementComponents, managementDocument } from '../../../../shared-ui/src/management/index';
 import { pipelineBrowser } from './browser';
+import { readPipelineProof, proofImageReference } from './proof';
 import type { PipelinePageRoute } from './contracts';
 import { appStyle, stageActivityStyle, pipelineRegistrationStyle } from './styles';
 export type { PipelinePageRoute } from './contracts';
@@ -12,6 +13,6 @@ export function pipelineShell(nonce: string, pageRoutes: PipelinePageRoute[]): s
     descriptionHtml: '<span id="pipeline-description" hidden></span>',
     refreshHtml: '<button id="new-pipeline" type="button">New Pipeline</button><button id="refresh" type="button" hidden>Refresh</button>', initialStatus: '', style: appStyle + stageActivityStyle + pipelineRegistrationStyle,
     bodyHtml: '<p id="pipeline-device-status" role="status"></p><div id="pipeline-list"></div><section id="pipeline-detail" aria-label="Pipeline runs" hidden></section>',
-    script: `const __name=(target,value)=>Object.defineProperty(target,'name',{value,configurable:true});window.aglitPipelineBrowserStart=()=>(${pipelineBrowser.toString()})(${JSON.stringify(pageRoutes)},${managementComponents.toString()});const loader=document.createElement('script');loader.src='/pipeline/remote-client.js';loader.nonce=document.currentScript?.nonce||'';loader.onerror=()=>{document.getElementById('pipeline-device-status').textContent='Employee pipeline access is unavailable. Reload to retry.';document.getElementById('new-pipeline').disabled=true;window.aglitPipelineBrowserStart();};document.head.append(loader);`,
+    script: `const __name=(target,value)=>Object.defineProperty(target,'name',{value,configurable:true});window.aglitPipelineBrowserStart=()=>(${pipelineBrowser.toString()})(${JSON.stringify(pageRoutes)},${managementComponents.toString()},document,{readPipelineProof:(${readPipelineProof.toString()}),proofImageReference:(${proofImageReference.toString()})});const loader=document.createElement('script');loader.src='/pipeline/remote-client.js';loader.nonce=document.currentScript?.nonce||'';loader.onerror=()=>{document.getElementById('pipeline-device-status').textContent='Employee pipeline access is unavailable. Reload to retry.';document.getElementById('new-pipeline').disabled=true;window.aglitPipelineBrowserStart();};document.head.append(loader);`,
   });
 }

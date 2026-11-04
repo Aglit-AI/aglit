@@ -3,6 +3,8 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client';
 import { createScopedRemoteTransport } from '../../api/scoped-remote-transport';
 import { compilePipelineConfig } from '../../../dist/management/pipeline-config.js';
+import { proofImageReference, readPipelineProof } from './proof';
+import { parseSessionAssetReference } from '@aglit-ai/types';
 
 type Device = components['schemas']['RemotePipelineDevice'];
 type Catalog = components['schemas']['RemotePipelineCatalog'];
@@ -208,6 +210,7 @@ function taskReference(task: Json) {
   const status = ['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(effectiveStatus)
     ? effectiveStatus : effectiveStatus === 'ready' ? 'queued' : 'unknown';
   return { taskId: task.taskId, runId: task.runId, status, nativeStatus,
+    ...(typeof task.agentId === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(task.agentId) ? { agentId: task.agentId } : {}),
     ...(typeof task.sessionId === 'string' && task.sessionId ? { sessionId: task.sessionId } : {}),
     ...(typeof task.deviceId === 'string' && /^[a-f0-9]{16}$/.test(task.deviceId) ? { deviceId: task.deviceId } : {}) };
 }
@@ -365,6 +368,58 @@ function pageRoutes() {
 async function api(name: string, body?: unknown, query = '', parameters: Record<string, string> = {}, options?: RefreshOptions) {
   if (name === 'pipelines') return { handled: true, value: await aggregate(options) };
   const selection = new URLSearchParams(query), requestEpoch = epoch;
+  if (name === 'proofAsset') {
+    const owner = attempts.get(parameters.attemptId);
+    const attempt = owner?.command.attempts.find((item: Json) => item.id === parameters.attemptId);
+    const reference = parameters.reference;
+    if (!owner || owner.run.id !== parameters.runId || !proofImageReference(reference, attempt?.task?.sessionId, attempt?.task?.agentId))
+      throw Error('Workflow evidence scope could not be confirmed.');
+    const asset = parseSessionAssetReference(reference);
+    if (asset.agentId && asset.agentId !== attempt.task.agentId) throw Error('Workflow evidence owner could not be confirmed.');
+    const assetDeviceId = attempt.task.deviceId || owner.device.deviceId;
+    assertScope(assetDeviceId, requestEpoch);
+    // Re-read the saved return message. The browser cannot authorize arbitrary task files.
+    const log = await read<Json>(owner.device, '/' + encodeURIComponent(owner.pipeline.id) + '/runs/' +
+      encodeURIComponent(owner.run.id) + '/commands/' + encodeURIComponent(owner.command.key) + '/logs',
+      '&attemptId=' + encodeURIComponent(parameters.attemptId));
+    const proof = log.result && readPipelineProof(log.result.message, log.result.truncated);
+    if (proof?.sourceCommit !== owner.run.sourceCommit || !proof?.cases.some(item => item.evidence.includes(reference)))
+      throw Error('Evidence is absent from this run’s saved report.');
+    assertScope(owner.device.deviceId, requestEpoch);
+    const response = await transport.requestScopedRemoteRaw({ deviceId: assetDeviceId },
+      '/remote-access/api/assets/read?deviceId=' + encodeURIComponent(assetDeviceId), {
+        method: 'POST', body: { reference, sessionId: asset.sessionId, agentId: attempt.task.agentId }, timeoutMs: 30000,
+      }).catch(error => {
+        if (epoch === requestEpoch && (error as {status?: number}).status === 403) forgetDevice(assetDeviceId);
+        throw error;
+      });
+    assertScope(assetDeviceId, requestEpoch);
+    if (response.status === 403) forgetDevice(assetDeviceId);
+    if (!response.ok || !/^image\/(png|jpeg|webp|gif|avif)(;|$)/i.test(response.headers.get('content-type') || '')) {
+      await response.body?.cancel();
+      throw Error('Screenshot unavailable.');
+    }
+    const limit = 16 * 1024 * 1024, length = response.headers.get('content-length');
+    if (length && /^\d+$/.test(length) && Number(length) > limit) {
+      await response.body?.cancel(); throw Error('Screenshot exceeds preview size.');
+    }
+    if (!response.body) throw Error('Screenshot body is unavailable.');
+    const reader = response.body.getReader(), chunks: Uint8Array[] = []; let bytes = 0;
+    try {
+      while (true) {
+        assertScope(assetDeviceId, requestEpoch);
+        const chunk = await reader.read();
+        assertScope(assetDeviceId, requestEpoch);
+        if (chunk.done) break;
+        bytes += chunk.value.byteLength;
+        if (bytes > limit) throw Error('Screenshot exceeds preview size.');
+        chunks.push(chunk.value);
+      }
+    } catch (error) { await reader.cancel().catch(() => undefined); throw error; }
+    finally { reader.releaseLock(); }
+    assertScope(assetDeviceId, requestEpoch);
+    return { handled: true, value: new Blob(chunks, { type: response.headers.get('content-type')! }) };
+  }
   if (['deviceRun', 'deviceGate', 'deviceRetry'].includes(name)) {
     const owner = owners.get(parameters.pipelineId);
     if (!owner) throw Error('Pipeline owner is unavailable. Refresh before changing it.');

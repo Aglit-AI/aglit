@@ -1,9 +1,12 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 import type { PipelinePageRoute } from './contracts';
+import { proofImageReference, readPipelineProof } from './proof';
 
 /** Pipelines display native runs and command attempts; controls retain their existing CAS boundary. */
-export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typeof managementComponents, scope: Document | ShadowRoot = document) {
+export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typeof managementComponents, scope: Document | ShadowRoot = document,
+  proof = { readPipelineProof, proofImageReference }) {
+  const { readPipelineProof: readProof, proofImageReference: imageReference } = proof;
   type View = components['schemas']['PipelineView'];
   type RefreshOptions = { signal?: AbortSignal; onProgress?: (value: unknown) => void };
   type Remote = {
@@ -18,7 +21,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const remote = () => (window as unknown as {aglitPipelineRemote?:Remote}).aglitPipelineRemote;
   type ReadModel = components['schemas']['PipelineReadModel'];
   type Run = components['schemas']['PipelineRun'];
-  type Attempt = components['schemas']['PipelineStepAttempt'];
+  type Attempt = Omit<components['schemas']['PipelineStepAttempt'], 'task'> & {
+    task?: NonNullable<components['schemas']['PipelineStepAttempt']['task']> & { agentId?: string };
+  };
   type RunList = components['schemas']['PipelineRunList'];
   type RunDetail = components['schemas']['PipelineRunDetail'];
   type LogRead = components['schemas']['PipelineLogRead'];
@@ -37,6 +42,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   let pipelines: Queue[] = [], readAvailable = false, active = true, pending = false, needsSignIn = false;
   let accessRevision = 0, refreshAfterConnection = false;
   const reads = new Set<AbortController>();
+  const proofUrls = new Set<string>();
+  function clearProofUrls() { for (const url of proofUrls) URL.revokeObjectURL(url); proofUrls.clear(); }
   const visible = () => active && document.visibilityState === 'visible';
   let selectedPage: string | null = null;
   const page = () => pageRoutes.find(route => route.name === selectedPage);
@@ -62,7 +69,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
 
   function statusBadge(status: string, running = false) {
-    const state = ['Ready', 'Succeeded', 'Retry completed'].includes(status) ? 'good' : ['Blocked', 'Failed', 'Needs attention', 'Retry rejected', 'Retry uncertain'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
+    const state = ['Ready', 'Succeeded', 'Passed', 'Retry completed'].includes(status) ? 'good' : ['Blocked', 'Failed', 'Needs attention', 'Retry rejected', 'Retry uncertain'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
     return element('span', status, 'status ' + state + (running ? ' stage-activity' : ''));
   }
   function stageCard(name: string, status: string, text: string, running = false) {
@@ -102,7 +109,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return { queued: 'Waiting', running: 'Running', cancelled: 'Cancelled', unknown: 'Unknown' }[attempt.status];
   }
   type LogState = { chunks: LogRead['chunks']; after: number; next: number | null; available: boolean | null; complete: boolean; truncated: boolean; pending: boolean; attempted: boolean; error: string; result?: LogRead['result']; resultRead?: boolean };
-  const logs = new Map<string, LogState>(), openLogs = new Set<string>(), openResults = new Set<string>(); let panelId = 0;
+  const logs = new Map<string, LogState>(), openLogs = new Set<string>(), openResults = new Set<string>(), openProofs = new Set<string>(); let panelId = 0;
   function renderLogs(attempt: Attempt, deviceId?: string) {
     const key = attempt.runId + ':' + attempt.id, panel = element('div', undefined, 'step-logs');
     if (attempt.historicalOnly) append(panel, element('small',
@@ -137,7 +144,60 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     resultToggle.type = 'button'; resultFull.tabIndex = 0;
     resultFull.id = 'step-result-' + (++panelId); resultToggle.setAttribute('aria-controls', resultFull.id);
     append(resultBox, resultLabel, resultPreview, resultToggle, resultFull, resultStatus); append(panel, resultBox);
+    const proofToggle = element('button', 'View acceptance proof'), proofBox = element('div', undefined, 'pipeline-proof');
+    proofToggle.type = 'button'; proofToggle.hidden = !attempt.task; proofBox.hidden = !openProofs.has(key); proofToggle.setAttribute('aria-expanded', String(!proofBox.hidden)); if (!proofBox.hidden) proofToggle.textContent = 'Hide acceptance proof';
+    append(panel, proofToggle, proofBox);
+    let proofMessage: string | null = null;
+    const paintProof = () => {
+      if (proofBox.hidden || proofMessage === selected.result?.message) return;
+      proofMessage = selected.result?.message ?? null; proofBox.replaceChildren();
+      const report = selected.result && readProof(selected.result.message, selected.result.truncated);
+      if (!report) { append(proofBox, element('p', selected.pending ? 'Reading saved proof…' : selected.error || 'No complete acceptance report was recorded. Inspect the return message and logs.', 'muted')); proofMessage = null; return; }
+      append(proofBox, element('h4', 'Acceptance proof'), element('p',
+        'Target: ' + report.target + ' · Installed: ' + report.installedVersion + ' · Expected: ' + report.expectedVersion),
+        element('small', 'Source: ' + report.sourceCommit + ' · Task device: ' + (attempt.task?.deviceId || deviceId || 'Not reported') + ' · Runner: ' + (deviceId || 'Not reported'), 'muted'));
+      append(proofBox, element('small', 'Recorded observations from this workflow; case status does not establish release approval.', 'muted'));
+      const taskDeviceId = attempt.task?.deviceId ?? deviceId;
+      if (taskDeviceId && /^[a-f0-9]{16}$/.test(taskDeviceId) && attempt.task?.sessionId && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
+        const taskLink = element('a', 'Open original proof task');
+        taskLink.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
+        taskLink.target = '_blank'; taskLink.rel = 'noopener noreferrer'; append(proofBox, taskLink);
+      }
+      let previewQueued = false;
+      for (const item of report.cases) {
+        const row = element('section', undefined, 'proof-case');
+        append(row, element('strong', item.id.replace(/-/g, ' ')), statusBadge(({passed:'Passed',failed:'Failed',blocked:'Blocked','not-verified':'Not verified'})[item.status]));
+        for (const reference of item.evidence) {
+          const evidence = element('div', undefined, 'proof-evidence'); append(evidence, element('small', reference, 'proof-reference'));
+          if (imageReference(reference, attempt.task?.sessionId, attempt.task?.agentId)) {
+            const button = element('button', 'Load screenshot'), feedback = element('small', '', 'muted'); button.type = 'button';
+            button.onclick = async () => {
+              button.disabled = true; feedback.textContent = 'Reading screenshot…';
+              try {
+                const blob = await api('proofAsset', undefined, '', {runId: attempt.runId, attemptId: attempt.id, reference});
+                if (!active || !evidence.isConnected || !(blob instanceof Blob)) return;
+                const url = URL.createObjectURL(blob); proofUrls.add(url);
+                const link = element('a'), image = element('img');
+                link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+                link.setAttribute('aria-label', 'Open original screenshot for ' + item.id);
+                image.src = url; image.alt = item.id + ' evidence'; image.loading = 'lazy';
+                image.onload = () => { feedback.textContent = 'Open screenshot to inspect original.'; };
+                image.onerror = () => { feedback.textContent = 'Screenshot could not be displayed.'; URL.revokeObjectURL(url); proofUrls.delete(url); };
+                append(link, image); append(evidence, link); button.remove();
+              } catch (error) { feedback.textContent = error instanceof Error ? error.message : 'Screenshot unavailable.'; button.disabled = false; }
+            };
+            append(evidence, button, feedback);
+            // One original screenshot loads with the opened panel; further images remain explicit.
+            if (!previewQueued) { previewQueued = true; queueMicrotask(() => { if (button.isConnected) button.click(); }); }
+          }
+          append(row, evidence);
+        }
+        if (!item.evidence.length) append(row, element('small', 'No evidence recorded.', 'muted'));
+        append(proofBox, row);
+      }
+    };
     const paint = () => {
+      paintProof();
       const hasPreview = typeof attempt.resultPreview === 'string', expanded = openResults.has(key);
       resultBox.hidden = !hasPreview && !selected.result;
       resultPreview.textContent = attempt.resultPreview ?? selected.result?.message.slice(0, 500) ?? '';
@@ -195,6 +255,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       paint(); if (openResults.has(key) && !selected.result) void load(true);
     };
     more.onclick = () => { void load(); }; paint();
+    proofToggle.onclick = () => { proofBox.hidden = !proofBox.hidden; if (proofBox.hidden) openProofs.delete(key); else openProofs.add(key); proofToggle.textContent = proofBox.hidden ? 'View acceptance proof' : 'Hide acceptance proof'; proofToggle.setAttribute('aria-expanded', String(!proofBox.hidden)); paintProof(); if (!proofBox.hidden && !selected.resultRead) void load(true); };
     if (openLogs.has(key) && !selected.attempted) queueMicrotask(() => { if (panel.isConnected) void load(); });
     return panel;
   }
@@ -402,6 +463,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function cdBadge(selected: PipelinePageRoute) { const state = pipelineState(selected), badge = element('span', state.label, 'status cd-badge ' + state.style); badge.title = state.blockers.join(' ') || 'All configured command progressions are enabled.'; return badge; }
   const openHistoryPages = new Set<string>();
   function render() {
+    clearProofUrls();
     const selected = page(); list.hidden = Boolean(selected); detail.hidden = !selected;
     title.textContent = selected?.name || 'Pipelines'; back.hidden = !selected; separator.hidden = !selected;
     description.textContent = selected?.description || ''; description.hidden = !selected?.description; refreshButton.hidden = false; badge.hidden = !selected;
@@ -467,7 +529,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   listen('aglit:pipeline-access-revoked', () => {
     accessRevision++; stopReads();
     histories.clear(); runDetails.clear(); logs.clear();
-    openLogs.clear(); openResults.clear(); openSteps.clear(); openHistory.clear(); openRuns.clear();
+    openLogs.clear(); openResults.clear(); openProofs.clear(); openSteps.clear(); openHistory.clear(); openRuns.clear();
     pipelines = []; pageRoutes.splice(0, pageRoutes.length);
     readAvailable = false;
     message.textContent = 'Employee access changed. Refresh to read current pipelines.';
@@ -478,7 +540,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   });
   listen('aglit:pipelines-changed', () => { markReadModelStale(); render(); });
   back.onclick = event => { event.preventDefault(); selectedPage = null; render(); };
-  listen('pagehide', () => { active = false; stopReads(); });
+  listen('pagehide', () => { active = false; stopReads(); clearProofUrls(); });
   listen('pageshow', () => { active = true; }); navigate(); void refresh();
-  return () => { active = false; stopReads(); for (const remove of listeners) remove(); };
+  return () => { active = false; stopReads(); clearProofUrls(); for (const remove of listeners) remove(); };
 }

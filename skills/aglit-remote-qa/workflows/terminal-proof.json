@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "id": "terminal-proof",
+  "title": "Run and reopen terminal proof",
+  "platforms": ["web", "mac", "windows"],
+  "prdReferences": [
+    "PRD.md:Terminal opens, runs a command, and stays interactive on web and mobile."
+  ],
+  "preconditions": [
+    "An authorized signed-in web chat is open.",
+    "The assigned target is available to the current account.",
+    "The current app exposes its terminal tool and saved execution details."
+  ],
+  "prompt": "In this chat, run one harmless terminal command that prints a short unique marker. Inspect the completed terminal output and its tool detail. Leave the chat, reopen the same saved chat, and inspect the same execution detail again. Confirm the command output and execution identity still match.",
+  "passCriteria": [
+    "The product terminal tool completes the command and visibly shows its printed marker.",
+    "The saved chat retains the execution detail after reopening, with matching command output and execution identity."
+  ],
+  "failureCriteria": [
+    "The terminal action fails, remains pending, or shows output without the printed marker.",
+    "After reopening, the execution detail is missing or shows output or identity from another action."
+  ],
+  "requiredEvidence": [
+    "original device tool execution",
+    "same-task screenshot",
+    "observed installed candidate version/build"
+  ],
+  "restoration": "Close only the terminal session opened for this check through the product terminal controls; return to the original chat and preserve its account, settings, and other sessions."
+}

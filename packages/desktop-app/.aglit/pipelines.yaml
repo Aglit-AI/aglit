@@ -3,6 +3,13 @@ name: Desktop
 cache:
   directory: ~/.aglit-ai/pipelines/desktop-app
 inputs:
+  - ../../PRD.md
+  - ../pipeline-app/src/pipeline-qa-workflow.cjs
+  - ../pipeline-app/src/pipeline-qa-workflow.schema.json
+  - ../pipeline-app/src/pipeline-agent-candidate.cjs
+  - ../pipeline-app/src/pipeline-agent-candidate.schema.json
+  - ../pipeline-app/src/pipeline-agent-acceptance.cjs
+  - ../pipeline-app/src/pipeline-agent-acceptance.schema.json
   - ../../skills/aglit-remote-qa
   - ../runtime-ui
   - ../host-setup-shared
@@ -33,22 +40,284 @@ stages:
             - id: verify-canary
               name: Canary verification
               command: deploy:verify-canary
-            - id: canary-journeys
-              name: Installed app regression checks
+            - id: qa-version
+              name: Candidate installation
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
               runner:
                 platform: darwin
               acceptance:
                 target: miki
+                feature: version
+                candidate: verify-canary
               agent: |
-                Read skills/aglit-remote-qa/SKILL.md and its
-                references/pipeline-canary-acceptance.md from this frozen source.
-                Use Miki's submitted TestFlight Host on original miki.tailnet.ts.net; verify the candidate guest through its supported updater.
-                Bind the expected version to this run's successful predecessor
-                release/upload receipt. Exercise the real installed product with
-                original screenshot/tool evidence; preserve accounts, employee
-                identities, hosts and active work. Never build from source on a
-                canary or use a simulator. Follow the runbook's exact final JSON
-                acceptance report; a completed task alone is not a test pass.
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Miki's submitted TestFlight Host on original miki.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only version. Resolve the configured candidate predecessor through this run's original Pipelines command result. Adopt only that exact candidate through the supported release channel, inspect a fresh native screen and read the installed version/build and original source/artifact provenance.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id version. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-cold-launch
+              name: Native cold launch
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: cold-launch
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Miki's submitted TestFlight Host on original miki.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only cold-launch. Quit and reopen only the tested app/profile through supported UI. Inspect the real native window after startup; fail crashes, errors or indefinite loading. Preserve existing accounts and computers.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id cold-launch. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-send-message
+              name: Send message and inspect saved reply
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: send-message
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/send-message.json relative to that skill.
+                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Return one aglit-canary-acceptance-v2 case with id send-message, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+            - id: qa-follow-up
+              name: Follow-up and persistence
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: follow-up
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Miki's submitted TestFlight Host on original miki.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only follow-up. Read the preceding chat workflow's original result and continue that same product chat. Send a harmless follow-up, inspect its useful response, reopen it through Recents and verify both turns persisted.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id follow-up. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-tools
+              name: Visible product tools
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: tools
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Miki's submitted TestFlight Host on original miki.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only tools. Through a visible product chat execute a harmless browser lookup, terminal calculation and disposable file write/read. Inspect original visible results and final file bytes; tool acknowledgements alone fail.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id tools. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-approvals
+              name: Allow and reject approvals
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: approvals
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Miki's submitted TestFlight Host on original miki.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only approvals. Exercise fresh scoped allow and reject paths for harmless disposable actions in the product. Observe allowed execution exactly once and verify the rejected action has no side effect. Preserve unrelated pending approvals.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id approvals. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-clarification
+              name: Clarification response
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: clarification
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Miki's submitted TestFlight Host on original miki.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only clarification. Trigger a real clarification in a visible product chat, answer it through the product, and observe the same turn resume and complete.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id clarification. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-stream-input
+              name: Live stream and input
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: stream-input
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Miki's submitted TestFlight Host on original miki.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only stream-input. Open the actual computer stream, observe advancing live frames, click/type harmless content on that intended computer and inspect its visible effect. A thumbnail, pointer move or acknowledgement is insufficient.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id stream-input. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-reconnect
+              name: Retained-session reconnect
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: reconnect
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Miki's submitted TestFlight Host on original miki.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only reconnect. Reopen/reload or background/foreground the tested app as appropriate. Reconnect the same employee/chat/stream with saved authentication, then observe another real input effect and chat reply. Preserve the original profile and identity.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id reconnect. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-google-oauth
+              name: Desktop Google OAuth
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: google-oauth
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/google-oauth.json relative to that skill.
+                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Return one aglit-canary-acceptance-v2 case with id google-oauth, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+            - id: qa-browser-proof
+              name: Saved browser proof
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: browser-proof
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/browser-proof.json relative to that skill.
+                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Return one aglit-canary-acceptance-v2 case with id browser-proof, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+            - id: qa-terminal-proof
+              name: Saved terminal proof
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: terminal-proof
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/terminal-proof.json relative to that skill.
+                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Return one aglit-canary-acceptance-v2 case with id terminal-proof, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+            - id: qa-two-factor
+              name: Existing two-factor verification
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: two-factor
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/two-factor.json relative to that skill.
+                Require an existing authorized account/destination with two-factor verification already enabled and its existing challenge UI. Do not enable, disable or reset two-factor settings or weaken required owner authentication.
+                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Return one aglit-canary-acceptance-v2 case with id two-factor, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+            - id: qa-agent-settings
+              name: QA agent reasoning setting
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: miki
+                feature: agent-settings
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/agent-settings.json relative to that skill.
+                Use only the manifest's supported desktop Agent Settings surface and an authorized disposable QA agent; preserve the original setting and restore it afterward. Do not edit the user's primary assistant.
+                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Return one aglit-canary-acceptance-v2 case with id agent-settings, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+            - id: canary-journeys
+              name: Pipeline result inspection
+              runner:
+                platform: darwin
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              acceptance:
+                target: miki
+                feature: pipelines
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Miki's submitted TestFlight Host on original miki.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only pipelines. Open the real Pipelines UI, inspect this run and an existing deploy result, expand command/workflow logs, and verify displayed source/status and original results. An empty/error shell or completion claim fails.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id pipelines. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
         - id: default
           name: Production
           command: deploy
@@ -75,22 +344,284 @@ stages:
             - id: verify-canary
               name: Canary verification
               command: deploy:verify-canary
-            - id: canary-journeys
-              name: Installed app regression checks
+            - id: qa-version
+              name: Candidate installation
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
               runner:
                 platform: darwin
               acceptance:
                 target: joe
+                feature: version
+                candidate: verify-canary
               agent: |
-                Read skills/aglit-remote-qa/SKILL.md and its
-                references/pipeline-canary-acceptance.md from this frozen source.
-                Use Joe's released Windows installer on original joe.tailnet.ts.net and its supported candidate update path.
-                Bind the expected version to this run's successful predecessor
-                release/upload receipt. Exercise the real installed product with
-                original screenshot/tool evidence; preserve accounts, employee
-                identities, hosts and active work. Never build from source on a
-                canary or use a simulator. Follow the runbook's exact final JSON
-                acceptance report; a completed task alone is not a test pass.
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Joe's released Windows installer on original joe.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only version. Resolve the configured candidate predecessor through this run's original Pipelines command result. Adopt only that exact candidate through the supported release channel, inspect a fresh native screen and read the installed version/build and original source/artifact provenance.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id version. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-cold-launch
+              name: Native cold launch
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: cold-launch
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Joe's released Windows installer on original joe.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only cold-launch. Quit and reopen only the tested app/profile through supported UI. Inspect the real native window after startup; fail crashes, errors or indefinite loading. Preserve existing accounts and computers.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id cold-launch. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-send-message
+              name: Send message and inspect saved reply
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: send-message
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/send-message.json relative to that skill.
+                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Return one aglit-canary-acceptance-v2 case with id send-message, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+            - id: qa-follow-up
+              name: Follow-up and persistence
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: follow-up
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Joe's released Windows installer on original joe.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only follow-up. Read the preceding chat workflow's original result and continue that same product chat. Send a harmless follow-up, inspect its useful response, reopen it through Recents and verify both turns persisted.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id follow-up. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-tools
+              name: Visible product tools
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: tools
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Joe's released Windows installer on original joe.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only tools. Through a visible product chat execute a harmless browser lookup, terminal calculation and disposable file write/read. Inspect original visible results and final file bytes; tool acknowledgements alone fail.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id tools. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-approvals
+              name: Allow and reject approvals
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: approvals
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Joe's released Windows installer on original joe.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only approvals. Exercise fresh scoped allow and reject paths for harmless disposable actions in the product. Observe allowed execution exactly once and verify the rejected action has no side effect. Preserve unrelated pending approvals.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id approvals. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-clarification
+              name: Clarification response
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: clarification
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Joe's released Windows installer on original joe.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only clarification. Trigger a real clarification in a visible product chat, answer it through the product, and observe the same turn resume and complete.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id clarification. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-stream-input
+              name: Live stream and input
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: stream-input
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Joe's released Windows installer on original joe.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only stream-input. Open the actual computer stream, observe advancing live frames, click/type harmless content on that intended computer and inspect its visible effect. A thumbnail, pointer move or acknowledgement is insufficient.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id stream-input. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-reconnect
+              name: Retained-session reconnect
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: reconnect
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Joe's released Windows installer on original joe.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only reconnect. Reopen/reload or background/foreground the tested app as appropriate. Reconnect the same employee/chat/stream with saved authentication, then observe another real input effect and chat reply. Preserve the original profile and identity.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id reconnect. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+            - id: qa-google-oauth
+              name: Desktop Google OAuth
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: google-oauth
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/google-oauth.json relative to that skill.
+                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Return one aglit-canary-acceptance-v2 case with id google-oauth, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+            - id: qa-browser-proof
+              name: Saved browser proof
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: browser-proof
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/browser-proof.json relative to that skill.
+                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Return one aglit-canary-acceptance-v2 case with id browser-proof, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+            - id: qa-terminal-proof
+              name: Saved terminal proof
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: terminal-proof
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/terminal-proof.json relative to that skill.
+                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Return one aglit-canary-acceptance-v2 case with id terminal-proof, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+            - id: qa-two-factor
+              name: Existing two-factor verification
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: two-factor
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/two-factor.json relative to that skill.
+                Require an existing authorized account/destination with two-factor verification already enabled and its existing challenge UI. Do not enable, disable or reset two-factor settings or weaken required owner authentication.
+                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Return one aglit-canary-acceptance-v2 case with id two-factor, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+            - id: qa-agent-settings
+              name: QA agent reasoning setting
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: joe
+                feature: agent-settings
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/agent-settings.json relative to that skill.
+                Use only the manifest's supported desktop Agent Settings surface and an authorized disposable QA agent; preserve the original setting and restore it afterward. Do not edit the user's primary assistant.
+                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Return one aglit-canary-acceptance-v2 case with id agent-settings, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+            - id: canary-journeys
+              name: Pipeline result inspection
+              runner:
+                platform: darwin
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              acceptance:
+                target: joe
+                feature: pipelines
+                candidate: verify-canary
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
+                Control Joe's released Windows installer on original joe.tailnet.ts.net; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
+                Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
+                Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
+                Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                This workflow tests only pipelines. Open the real Pipelines UI, inspect this run and an existing deploy result, expand command/workflow logs, and verify displayed source/status and original results. An empty/error shell or completion claim fails.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id pipelines. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
         - id: default
           name: Production
           command: deploy
