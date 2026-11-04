@@ -43,10 +43,14 @@ microphone, audio output or device is unavailable, record Blocked rather than Pa
    with inference. Record before/after measurements; do not substitute bundle
    preparation time for user-visible latency or invent a performance pass.
 
-In the existing `aglit-canary-acceptance-v1` report, include the new-chat and voice
-evidence under `chat`, the second spoken turn under `follow-up`, real native
-browser execution under `tools`, and End/reopen/history/text continuation under
-`reconnect`. All other existing required cases still apply. Missing speech cards,
-lost history, absent browser actions, duplicate turns or unacceptable blank/loading
-behavior fail these cases and stop dependent promotion. A blocked device remains
-blocked in the same task; never replace the candidate or weaken the gate.
+In the existing focused `aglit-canary-acceptance-v2` workflows, apply only the
+corresponding checks and report exactly that workflow's case. Record new-chat and
+voice evidence under `send-message`, the second spoken turn under `follow-up`,
+real native browser execution under `browser-proof` (or `tools` where no separate
+browser workflow exists), and End/reopen/history/text continuation under
+`reconnect`. Each workflow owns its own disposable chat and necessary setup; it
+must not depend on a preceding workflow's conversation. All other existing
+required cases still apply. Missing speech cards, lost history, absent browser
+actions, duplicate turns or unacceptable blank/loading behavior fail the
+corresponding case and stop dependent promotion. A blocked device remains blocked
+in the same task; never replace the candidate or weaken the gate.

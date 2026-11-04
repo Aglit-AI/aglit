@@ -181,6 +181,9 @@ async function main() {
       continue;
     }
     const built = builds.get(platform);
+    // Read identity before upload cleanup can retire the original artifact.
+    const identity=platform==='ios'?require('./deploy-ios.js').assertExportedIpaApnsEnvironment(built.artifact):require('./android-package-identity.cjs').readAndroidIdentity(built.artifact);
+    if(identity.version!==version)throw Error('Native candidate marketing version differs');
     const operation = await custody.begin({ action, platform, sourceRoot: root, source, version, outputDirectory: built.directory, artifact: built.artifact, stateFile: state });
     try {
       if (platform === 'ios') await run('ios', ['--upload-only', '--skip-git', '--output-dir', built.directory, '--package-build-receipt', state, ...(action === 'testflight' ? ['--testflight-internal-only'] : []), ...(action === 'production' ? ['--submit-for-review', '--automatic-publication'] : ['--no-submit-for-review']), '--testflight'], operation,source);
@@ -191,6 +194,7 @@ async function main() {
       try { operation.finish(false); } catch { console.error(`Preserve mobile package custody: ${operation.evidence}`); }
       throw error;
     }
+    if(action==='testflight'||action==='internal')require('../../pipeline-app/src/pipeline-agent-candidate.cjs').writeCandidate({kind:'aglit-release-candidate-v1',sourceCommit:source,packagePath:'packages/mobile-app',platform,version:identity.version,build:String(identity.build),artifactSha256:built.sha256,channel:action});
   }
 }
 if (require.main === module) main().catch(error => {

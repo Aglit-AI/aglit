@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "id": "apple-login",
+  "title": "Verify Sign in with Apple on iOS",
+  "platforms": ["ios"],
+  "prdReferences": [
+    "PRD.md:Active Product Quality Program (AGLI-35)"
+  ],
+  "preconditions": [
+    "Use an authorized physical iPhone or iPad with the candidate app installed.",
+    "The candidate is signed with the configured Apple Sign in capability.",
+    "An existing authorized Apple account session is available on the device.",
+    "The device is released for this task and its current app version/build is observable."
+  ],
+  "prompt": "On the authorized iOS device, open the installed candidate and choose Sign in with Apple. Complete the system Apple authorization using the existing account session; do not create an account or change Apple account security settings. Observe the app return from Apple authorization and its resulting signed-in or error state. Capture a screenshot of the resulting app screen and record the installed candidate version/build. If the workflow is routed to a Windows-only runner, mark it inapplicable because native Apple sign-in is supported on iOS only; do not count that route as a pass.",
+  "passCriteria": [
+    "The installed iOS candidate exposes and starts Sign in with Apple.",
+    "Existing Apple authorization returns to the app with an authenticated Aglit session.",
+    "Original device execution, resulting screen, screenshot, and installed version/build are recorded."
+  ],
+  "failureCriteria": [
+    "The iOS candidate omits or cannot start the Apple sign-in action.",
+    "Apple authorization completes but the app does not establish an authenticated session or shows an error.",
+    "Observed app/device execution contradicts the recorded result or required evidence is absent."
+  ],
+  "requiredEvidence": [
+    "original device tool execution",
+    "same-task screenshot",
+    "observed installed candidate version/build"
+  ],
+  "restoration": "Return to the original app screen through supported navigation. Preserve the existing Apple account session, app data, and device settings; do not sign out, reset, or alter account security settings."
+}

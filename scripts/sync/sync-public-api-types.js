@@ -43,7 +43,7 @@ function ensureGeneratedHeader(filePath, header) {
     return;
   }
 
-  const source = fs.readFileSync(filePath, 'utf8');
+  const source = fs.readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n');
   const normalizedHeader = `${header.trimEnd()}\n\n`;
   const withoutExistingHeader = source.replace(
     /^\/\*\*\n \* AUTO-GENERATION NOTICE[\s\S]*?\*\/\n\n?/,

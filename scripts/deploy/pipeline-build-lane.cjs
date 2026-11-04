@@ -214,7 +214,7 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
   await run('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'checkout', '--detach', sha], { cwd: source, env: sourceEnvironment, capture: true });
   if (git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Pipeline checkout revision mismatch');
 }
-async function acquireLane({ config, job, run, authorize, outputs, wait = true }) {
+async function acquireLane({ config, job, run, authorize, outputs, wait = true, readProjectionInputs }) {
   const paths = resolveLanePaths(config, job); await directory(paths.root,authorize);
   const rootStat = fs.lstatSync(paths.root);
   if (process.getuid && (rootStat.uid !== process.getuid() || (rootStat.mode & 0o077))) throw Error('Pipeline build root must be owner-private');
@@ -229,7 +229,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   const start = Date.now();
   for (;;) {
     await authorize();
-    try { fs.mkdirSync(lock, { mode: 0o700 }); break; }
+    try { if(process.platform==='win32')require('./pipeline-windows-private.cjs').createExclusiveDirectory(lock);else fs.mkdirSync(lock, { mode: 0o700 }); break; }
     catch (e) {
       if (e.code !== 'EEXIST') throw e;
       if (!wait) throw Error('Pipeline build area is occupied; retry after its current job finishes');
@@ -245,7 +245,8 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   const owner = path.join(lock, 'owner.json');
   fs.writeFileSync(owner, JSON.stringify({ jobId: job.id, source: job.sha, pid: process.pid }), { flag: 'wx', mode: 0o600 });
   let closed = false;
-  const close = () => { if (closed) return; closed = true; fs.unlinkSync(owner); fs.rmdirSync(lock); };
+  let projectionReader,projectionOwner;
+  const close = () => { if (closed) return; projectionReader?.close(); closed = true; fs.unlinkSync(owner); fs.rmdirSync(lock); };
   try {
     assertFreeSpace(paths.store);
     await require('./pipeline-source-reuse.cjs').assertSourceReusable(config, paths.source, job.id, {job,authorize});
@@ -261,7 +262,12 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
       pnpm_config_cache_dir: path.join(paths.root, 'shared', 'package-metadata'),
       NX_CACHE_DIRECTORY: path.join(paths.cache, 'nx'), NX_WORKSPACE_DATA_DIRECTORY: path.join(paths.cache, 'nx-workspace'),
       NODE_COMPILE_CACHE: path.join(paths.cache, 'node'), NX_SKIP_NX_CACHE: 'false' };
-    return { ...paths, env, close, runnerDependencyRoot:config.runnerDependencyRoot||config.repo };
+    return { ...paths, env, close, runnerDependencyRoot:config.runnerDependencyRoot||config.repo,
+      bindProjection(directory){if(!projectionReader)projectionReader=require('./pipeline-host-projection-lifecycle.cjs').beginReader(paths.source,directory,'lane');},
+      observeProjectionChild(child){projectionReader?.observe(child);},
+      ownProjection(token){projectionOwner=token;},
+      acknowledgeFailedProjection(completed){if(projectionOwner)require('./pipeline-host-projection-lifecycle.cjs').acknowledgeFailed(projectionOwner,completed);},
+      async retireFailedProjection(){return projectionOwner&&readProjectionInputs?require('./pipeline-host-projection-lifecycle.cjs').retireOwned(projectionOwner,readProjectionInputs):{disposition:'preserved',reason:'original-projection-owner-unavailable'};} };
   } catch (e) { close(); throw e; }
 }
 async function installDependencies({ lane, job, run, log = console.log, runtime = false, deployment = false, authorize, stopped }) {
@@ -284,7 +290,7 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   const packageImportMethod = importer.packageImportMethod(packageName);
   const nativeSharing = process.platform === 'darwin' && packageImportMethod === 'clone';
   const hostDependencies = packageName === 'host-app'
-    ? require('./pipeline-host-dependencies.cjs').planHostDependencies(lane.source,job.sha,lane.runnerDependencyRoot) : null;
+    ? require('./pipeline-host-dependencies.cjs').planHostDependencies(lane.source,job.sha,lane.runnerDependencyRoot,lane.lane) : null;
   const pm = nativePackageManager('pnpm');
   const managerVersion = execFileSync(pm.executable, [...pm.args, '--version'], { cwd: lane.source, env: { ...process.env, ...lane.env, CI: 'true' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 4096 }).trim();
   const declaredManager = JSON.parse(fs.readFileSync(path.join(lane.source, 'package.json'), 'utf8')).packageManager;
@@ -299,6 +305,7 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   const fingerprint = hash.digest('hex'), receipt = path.join(path.dirname(lane.source), 'dependencies.json');
   let previous; try { previous = JSON.parse(fs.readFileSync(receipt, 'utf8')); } catch {}
   const modules = hostDependencies?.modules ?? path.join(lane.source, 'node_modules/.modules.yaml');
+  if(hostDependencies&&fs.existsSync(hostDependencies.directory))lane.bindProjection?.(hostDependencies.directory);
   const modulesPresent = fs.existsSync(modules);
   let layoutMatches = !nodeLinker;
   if (nodeLinker && modulesPresent) {
@@ -364,7 +371,10 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
     fs.rmSync(receipt, { force: true });
     if (durableInstall) fs.rmSync(pendingReceipt, { force: true });
     hostDependencies?.prepare();
-    await run(process.execPath, [hostDependencies ? path.join(lane.source,'scripts/dev/low-resource-run.js') : 'scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', '--prefer-offline', '--frozen-lockfile', ...(nodeLinker ? ['--node-linker=' + nodeLinker] : []), ...(packageImportMethod ? [(nativeSharing ? '--config.package-import-method=' : '--package-import-method=') + packageImportMethod] : []), ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...(hostDependencies ? [] : filters.flatMap(filter => ['--filter', filter]))], { cwd: hostDependencies?.directory ?? lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
+    if(hostDependencies)lane.bindProjection?.(hostDependencies.directory);
+    const projectionOwner=hostDependencies?.owner();if(projectionOwner)lane.ownProjection?.(projectionOwner);
+    const dependencyRun=process.platform==='win32'&&projectionOwner?(command,args,options)=>require('./pipeline-host-projection-lifecycle.cjs').runOwned(projectionOwner,command,args,{...options,run,log}):run;
+    await dependencyRun(process.execPath, [hostDependencies ? path.join(lane.source,'scripts/dev/low-resource-run.js') : 'scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', '--prefer-offline', '--frozen-lockfile', ...(nodeLinker ? ['--node-linker=' + nodeLinker] : []), ...(packageImportMethod ? [(nativeSharing ? '--config.package-import-method=' : '--package-import-method=') + packageImportMethod] : []), ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...(hostDependencies ? [] : filters.flatMap(filter => ['--filter', filter]))], { cwd: hostDependencies?.directory ?? lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
     hostDependencies?.verify();hostDependencies?.link();
     // pnpm can report up-to-date after the import method changes. Repair old
     // byte-identical CAS copies in place before admitting the new fingerprint;

@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "id": "company-email",
+  "title": "Company email verification challenge",
+  "platforms": ["web", "mac", "windows", "ios", "android"],
+  "prdReferences": ["PRD.md:Core Feature Detail Matrix: Auth gate row"],
+  "preconditions": [
+    "Use an existing authorized QA account and mailbox.",
+    "Use an existing authorized QA identity and free original device surface.",
+    "Record the observed app version/build before interaction.",
+    "Keep account sign-in and company-email challenge as separate flows."
+  ],
+  "prompt": "On the unauthenticated product surface, capture the auth gate and open the company-email challenge. If the account chooser is shown, observe its available provider sign-in methods and keep that provider-auth flow separate; do not invoke it as company verification. Enter the existing authorized QA company email and request one challenge. Retrieve only its newest Aglit verification message from the authorized mailbox, submit the received code once, and observe the resulting verified/authenticated product state. Submit one clearly wrong six-digit code first as a safe negative case, confirm it is rejected without advancing, then use the received code. Do not treat email entry alone as verification or invent an expiry test. Capture screenshots before and after, and record exact app version/build and original device execution. This is manual current-product evidence, not final native Pipeline candidate acceptance.",
+  "passCriteria": [
+    "The unauthenticated auth gate is visible, and company-email challenge is distinct from provider account sign-in.",
+    "The wrong code is rejected without advancing; the received challenge code reaches the expected verified product state.",
+    "Evidence includes before/after screenshots, original device execution, and observed app version/build."
+  ],
+  "failureCriteria": [
+    "The unauthenticated auth gate is absent, or requesting the company challenge does not present code entry.",
+    "A wrong code advances, or the received code fails to reach the expected product state.",
+    "The account email alone is treated as verified without a successful challenge."
+  ],
+  "requiredEvidence": [
+    "original device tool execution",
+    "same-task screenshot",
+    "observed installed candidate version/build"
+  ],
+  "restoration": "Leave the QA account signed in if that is its original state; if the flow changed its state, use the supported sign-out UI to restore the starting state. Preserve the account, mailbox, browser profile, cookies, and other saved sessions."
+}

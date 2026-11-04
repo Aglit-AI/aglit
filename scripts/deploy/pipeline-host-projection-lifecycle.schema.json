@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "version", "sourceRoot", "projectionRoot", "projectionIdentity", "revision", "lane", "jobId", "producer", "laneOwnerSha256", "inputsSha256", "protocol", "inputs", "helperSha256", "schemaSha256", "createdAt"],
+  "properties": {
+    "kind": {"const": "aglit-host-projection-lifecycle-v1"},
+    "version": {"const": 1},
+    "sourceRoot": {"$ref": "#/$defs/path"},
+    "projectionRoot": {"$ref": "#/$defs/path"},
+    "projectionIdentity": {"type": "array", "maxItems": 6, "items": {"type": "string", "maxLength": 40, "pattern": "^[0-9]+$"}},
+    "revision": {"type": "string", "maxLength": 40, "pattern": "^[a-f0-9]{40}$"},
+    "lane": {"$ref": "#/$defs/path"},
+    "jobId": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9._-]+$"},
+    "producer": {"anyOf": [{"$ref": "#/$defs/macOwner"}, {"$ref": "#/$defs/windowsOwner"}]},
+    "laneOwnerSha256": {"$ref": "#/$defs/digest"},
+    "inputsSha256": {"$ref": "#/$defs/digest"},
+    "protocol": {"enum": ["aglit-host-dependencies-v4-source-workspaces-copy", "aglit-host-dependencies-v6-win-source-workspaces-copy"]},
+    "inputs": {"type": "array", "maxItems": 64, "items": {"type": "array", "maxItems": 2, "items": {"type": "string", "maxLength": 4096}}},
+    "helperSha256": {"$ref": "#/$defs/digest"},
+    "schemaSha256": {"$ref": "#/$defs/digest"},
+    "createdAt": {"type": "integer", "minimum": 1}
+  },
+  "$defs": {
+    "uuid": {"type": "string", "maxLength": 36, "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"},
+    "owner": {"anyOf": [{"$ref": "#/$defs/macOwner"}, {"$ref": "#/$defs/windowsOwner"}]},
+    "reader": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "version", "id", "role", "consumerSha256", "projectionSha256", "owner", "openedAt"],
+      "properties": {"kind": {"const": "aglit-host-projection-reader-v1"}, "version": {"const": 1}, "id": {"$ref": "#/$defs/uuid"}, "role": {"enum": ["lane", "bootstrap"]}, "consumerSha256": {"$ref": "#/$defs/digest"}, "projectionSha256": {"$ref": "#/$defs/digest"}, "owner": {"$ref": "#/$defs/owner"}, "openedAt": {"type": "integer", "minimum": 1}}
+    },
+    "readerClose": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "version", "id", "readerSha256", "projectionSha256", "owner", "closedAt", "finiteCommandsJoined", "nativeDescendantClosureVerified"],
+      "properties": {"kind": {"const": "aglit-host-projection-reader-close-v1"}, "version": {"const": 1}, "id": {"$ref": "#/$defs/uuid"}, "readerSha256": {"$ref": "#/$defs/digest"}, "projectionSha256": {"$ref": "#/$defs/digest"}, "owner": {"$ref": "#/$defs/owner"}, "closedAt": {"type": "integer", "minimum": 1}, "finiteCommandsJoined": {"const": true}, "nativeDescendantClosureVerified": {"const": false}}
+    },
+    "command": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "version", "id", "reader", "startedAt"],
+      "properties": {"kind": {"const": "aglit-host-projection-command-v1"}, "version": {"const": 1}, "id": {"$ref": "#/$defs/uuid"}, "reader": {"$ref": "#/$defs/uuid"}, "startedAt": {"type": "integer", "minimum": 1}}
+    },
+    "commandClose": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "version", "id", "reader", "pid", "status", "signal", "originalChildJoined", "nativeDescendantClosureVerified", "closedAt"],
+      "properties": {"kind": {"const": "aglit-host-projection-command-close-v1"}, "version": {"const": 1}, "id": {"$ref": "#/$defs/uuid"}, "reader": {"$ref": "#/$defs/uuid"}, "pid": {"type": "integer", "minimum": 1}, "status": {"type": "integer", "minimum": -2147483648}, "signal": {"const": null}, "originalChildJoined": {"const": true}, "nativeDescendantClosureVerified": {"const": false}, "closedAt": {"type": "integer", "minimum": 1}}
+    },
+    "path": {"type": "string", "maxLength": 4096},
+    "digest": {"type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$"},
+    "integer": {"type": "integer", "minimum": 0},
+    "macOwner": {
+      "type": "object", "additionalProperties": false,
+      "required": ["pid", "ppid", "pgid", "uid", "startSeconds", "startMicroseconds"],
+      "properties": {"pid": {"$ref": "#/$defs/integer"}, "ppid": {"$ref": "#/$defs/integer"}, "pgid": {"$ref": "#/$defs/integer"}, "uid": {"$ref": "#/$defs/integer"}, "startSeconds": {"type": "string", "maxLength": 20, "pattern": "^[1-9][0-9]*$"}, "startMicroseconds": {"type": "string", "maxLength": 6, "pattern": "^[0-9]+$"}}
+    },
+    "windowsOwner": {
+      "type": "object", "additionalProperties": false,
+      "required": ["pid", "birth", "commandSha256", "occurrenceId", "closed"],
+      "properties": {"pid": {"$ref": "#/$defs/integer"}, "birth": {"type": "string", "maxLength": 128}, "commandSha256": {"$ref": "#/$defs/digest"}, "occurrenceId": {"const": null}, "closed": {"const": false}}
+    }
+  }
+}
