@@ -198,3 +198,51 @@ login behavior. Fresh human approval requires foreground. Screen lock on this
 QA profile is not proof of data-protected lock support. The terminal supplies
 bounded Bash, not native binaries, Python or package installation. Work must
 begin in foreground with the browser initialized and an actual continued grant.
+
+
+## Standalone Dev17 physical acceptance
+
+The canonical signed 1.0.0 (17) app passed on the same physical iPhone without
+Metro (explicit AGLIT_DEV_AUTO_CONNECT_METRO=0). Its current-source snapshot is
+2bc8a64cb00894fd9415f845ef922d6758e41b91. Brian reused the admitted Dev16 native
+archive, built current JavaScript with one Metro worker, and signed both the
+QA and internal TestFlight variants. The selected native fingerprint remains
+2f67404a0fc3185d57c0d45829b325747cf5fbad09c706933e25db7ffec5f099;
+this does not include the later native expiry-reason change.
+
+Artifact bindings:
+
+- QA IPA SHA-256: 1f81623e1c4ec72e4e2f9305e8136906ed7a8380e819c4c0e7fa08ae5189bc30.
+- Internal Store IPA SHA-256: 4032ee4bb0f5b8362ff8d2953a8ddb6e923ac79e7cd2b0f67f95ec41f4e86f0a.
+- Shared embedded Hermes SHA-256: ff00c1fcde39045c7b82edb6c060bf6e71c00bf5f0c0c8394e2fe2ca7cbcc738.
+
+The earlier Dev17 projection from frozen Dev16 JavaScript was superseded before
+upload: its outdated Free-account voice button exposed the source mismatch.
+Only the canonical artifact above qualifies. All 128 transferred signed QA-app
+files matched Brian, and strict deep code-sign verification passed on Agle.
+
+| Condition on November 4 (UTC) | Actual result before return/unlock |
+| --- | --- |
+| Cold launch, saved-chat resume | QA17-READY; existing Bash script ran at 10:47:01 and the retained Selenium tab was inspected. |
+| Calculator opened at 10:50:48, Aglit returned at 10:51:39 | Selenium page timeOrigin 10:50:52.793 proves new navigation; fresh inspection/input QA17-OTHER2; computed Bash sum QA17-OTHER2-CODE:55 at 10:51:07; synchronous DOM result QA17-OTHER2-DONE at 10:51:13.030. |
+| Visible lock-screen screenshot at about 10:52:49, native locked=true at 10:53:11.882, wake/unlock began 10:53:50 | Selenium page timeOrigin 10:52:54.241; fresh input QA17-LOCK; computed Bash sum QA17-LOCK-CODE:55 at 10:53:11; synchronous DOM result QA17-LOCK-DONE at 10:53:15.690. |
+
+The same native Dev PID2322 remained alive. Saved-chat accessibility readback
+retained terminal and DOM outputs. The first multi-statement browser evaluation
+was invalid because browser_evaluate accepts one expression; an explicit
+synchronous IIFE passed. This is not a page-timer/Promise pass. Use a bounded
+expression or IIFE, and never automatically replay a submitted unknown outcome.
+The lock-screen task-failed notification visible in the screenshot predates the
+successful final marker and is not treated as current task status.
+
+Receipts: canonical17-delivery/acceptance.json, dev17-other2-proof.json,
+dev17-other2-complete.json, dev17-lock-proof.json, dev17-lock-complete.json,
+wda-lock-receipts.jsonl and the in-flight screenshots in the Agle evidence folder.
+The original production app PID1282 was restored and its settled screenshot
+verified before releasing phone input. No provider login, account change,
+control-service restart or simulator was part of these checks. The owned QA tab
+is retained as an inspection fixture; unrelated tabs remain preserved.
+
+The grant, protected-data, approval, Bash and viewer-continuity limits above
+still apply. New navigation to the Selenium demo is now a separate observed
+pass; arbitrary sites, credentials and background page timers are not implied.
