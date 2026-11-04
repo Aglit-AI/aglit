@@ -325,6 +325,7 @@ function releaseInputs(packageName,platform,readManifest){
  for(const relative of ['assets/icons','patches'])paths.add(relative);
  if(packageName==='desktop-app'){
   paths.add('packages/cli/src/runtime-download.cjs');
+  paths.add('packages/cli/src/control.cjs');
   // Native runtime/workspace inputs already watched by normal package CD.
   for(const relative of ['packages/public-api/src/worker','packages/host-app/electron','packages/host-app/src/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/pipeline-app/data/managed-device-registry.json','packages/pipeline-app/workspaces','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS,'scripts/build','scripts/dev','scripts/install','scripts/sync','scripts/tools','scripts/vm/mac/customer-vendor-consumer.schema.json','packages/chrome-extension',
