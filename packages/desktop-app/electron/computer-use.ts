@@ -60,6 +60,10 @@ export function initializeComputerUse(setup: NativeSetup): void {
   if (installation.kind !== (development ? 'aglit-computer-use-development-v1' : 'aglit-computer-use-installation-v1') ||
       fs.realpathSync(installation.executable) !== fs.realpathSync(app.getPath('exe')))
     throw new Error('Computer Use installed executable differs');
+  if (!development) {
+    const releaseSchedulerOwner = require('../api/src/services/task/computer-use-scheduler-owner.cjs').mount(profile);
+    app.once('before-quit', releaseSchedulerOwner);
+  }
   let nativeComputerUseHelperAvailable = false;
   if (!development) {
     configureBundledComputerUseHelper(process.resourcesPath);

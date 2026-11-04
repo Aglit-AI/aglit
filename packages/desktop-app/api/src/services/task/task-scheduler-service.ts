@@ -1,4 +1,5 @@
 import { ChatAideAdmissionService } from './chat-aide-admission-service';
+const computerUseSchedulerOwner = require('./computer-use-scheduler-owner.cjs');
 import type { TaskContinuationSender } from '../chat/task-continuation-sender';
 import { adaptNativeControl, unwrapNativeControlResult } from '@aglit-ai/sdk';
 import { cancelOrphanedDurableTaskRun } from './orphaned-task-run-cancellation';
@@ -1709,7 +1710,7 @@ export class TaskSchedulerService {
     if (!rootTask || rootTask.status === 'paused' || rootTask.status === 'completed') return true;
     const leaseMs = Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000);
     if (run.state === 'waiting' || run.ownerId !== this.leaseOwnerId) {
-      if (!(await this.durableRuntime.claim(run.id, this.leaseOwnerId, leaseMs))) return true;
+      if (!(await this.claimDurableRun(run.id, this.leaseOwnerId, leaseMs))) return true;
     }
     if (run.state !== 'running' && !(await this.durableRuntime.markRunning(run.id, this.leaseOwnerId))) return true;
     if (!(await this.durableRuntime.heartbeat(run.id, this.leaseOwnerId, leaseMs))) return true;
@@ -1874,6 +1875,12 @@ export class TaskSchedulerService {
     );
   }
 
+  private async claimDurableRun(runId: string, ownerId: string, leaseMs: number) {
+    if (ownerId !== this.leaseOwnerId ||
+        !(await this.tryOwnSchedulerLease('Claim', { runRecovery: false }))) return null;
+    return this.durableRuntime.claim(runId, ownerId, leaseMs);
+  }
+
   private async tryOwnSchedulerLease(
     source: string,
     options: { runRecovery?: boolean } = {}
@@ -1887,6 +1894,8 @@ export class TaskSchedulerService {
     );
     const hasConfiguredSupervisor =
       Number.isFinite(configuredSupervisorPort) && configuredSupervisorPort > 0;
+    const ownsInstalledComputerUsePrimary = !currentGenerationId && !hasConfiguredSupervisor &&
+      !activeGenerationId && computerUseSchedulerOwner.qualifies(PathManager.getUserDataPath());
     const ownsIsolatedLocalDevState =
       process.env.NODE_ENV !== 'production' &&
       path.basename(PathManager.getUserDataPath()) === 'Aglit AI (Dev)';
@@ -1900,6 +1909,7 @@ export class TaskSchedulerService {
     if (
       !currentGenerationId &&
       !ownsIsolatedLocalDevState &&
+      !ownsInstalledComputerUsePrimary &&
       (hasConfiguredSupervisor ||
         Boolean(activeGenerationId) ||
         process.env.AGLIT_RUNTIME_MODE?.trim().toLowerCase() === 'bundled')
@@ -1960,6 +1970,11 @@ export class TaskSchedulerService {
       this.leaseOwnerId,
       this.leaseStaleMs
     );
+    if (acquired && ownsInstalledComputerUsePrimary &&
+        !computerUseSchedulerOwner.qualifies(PathManager.getUserDataPath())) {
+      await this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId);
+      return false;
+    }
     if (acquired && options.runRecovery !== false) {
       // Device maintenance is requested by Pipeline workflows. Do not recreate
       // deleted daily tasks when a runtime acquires the scheduler lease.
@@ -3276,7 +3291,7 @@ export class TaskSchedulerService {
         // Claim before launching a replacement. The provider startup path attaches its PID to this
         // exact run and owner; launching while the row is still waiting makes that attach fail and
         // immediately terminates the replacement process.
-        const claimed = await this.durableRuntime.claim(
+        const claimed = await this.claimDurableRun(
           run.id,
           this.leaseOwnerId,
           Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
@@ -4477,7 +4492,7 @@ export class TaskSchedulerService {
       } else {
         continuationReservation = admission.reservation;
         try {
-          activeRun = await this.durableRuntime.claim(
+          activeRun = await this.claimDurableRun(
             activeRun.id,
             this.leaseOwnerId,
             Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
@@ -4776,7 +4791,7 @@ export class TaskSchedulerService {
     try {
       // Reopening only puts the row back in queued state. Acquire the actual lease before
       // handing an identity to native resume; an invented owner is rejected at launch.
-      const claimed = await this.durableRuntime.claim(
+      const claimed = await this.claimDurableRun(
         resumedRun.id,
         this.leaseOwnerId,
         Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
@@ -6927,13 +6942,13 @@ export class TaskSchedulerService {
       taskSessionId = durableRun.sessionId ?? taskSessionId;
     }
     const durableLeaseMs = Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000);
-    let claimedRun = await this.durableRuntime.claim(runId, this.leaseOwnerId, durableLeaseMs);
+    let claimedRun = await this.claimDurableRun(runId, this.leaseOwnerId, durableLeaseMs);
     if (!claimedRun) {
       if (durableRun.resourceKey) {
         const reason = `Waiting for exclusive access to ${durableRun.resourceKey}.`;
         const paused = await this.durableRuntime.waitForResource(runId, reason);
         if (!paused) {
-          claimedRun = await this.durableRuntime.claim(runId, this.leaseOwnerId, durableLeaseMs);
+          claimedRun = await this.claimDurableRun(runId, this.leaseOwnerId, durableLeaseMs);
         }
         if (!claimedRun) {
           // Resource admission is automatic waiting, not a user-visible lifecycle pause.
