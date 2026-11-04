@@ -105,7 +105,7 @@ function validateClosure(value,operationId,sourceCommit){
 function reconciledPublication(prior,expectedAfter){
   const capsule=path.join(store,prior.id),file=path.join(capsule,'reconciliation.json'),held=required(file),saved=json(held.bytes);
   proof.closed(saved,['kind','id','sourceCommit','intentSha256','previousSelectionSha256','reconciledAt','outcome','steps','after','nativeClosure',...(saved.outcome==='unhealthy'?['failedPublicEvidence']:[])]);
-  if(held.sha256!==prior.receiptSha256||saved.kind!=='aglit-public-api-production-reconciliation-v1'||saved.id!==prior.id||saved.sourceCommit!==prior.sourceCommit||!['partial','rejected','unchanged','complete','unhealthy'].includes(saved.outcome)||prior.status!==reconciliationStatus(saved.outcome)||expectedAfter!==undefined&&!proof.equal(saved.after,expectedAfter)||!Array.isArray(saved.steps)||saved.steps.length<1||saved.steps.length>4||(['complete','unhealthy'].includes(saved.outcome))!==(saved.steps.length===4))proof.fail();
+  if(held.sha256!==prior.receiptSha256||saved.kind!=='aglit-public-api-production-reconciliation-v1'||saved.id!==prior.id||saved.sourceCommit!==prior.sourceCommit||!['partial','rejected','unchanged','complete','unhealthy'].includes(saved.outcome)||prior.status!==reconciliationStatus(saved.outcome)||expectedAfter!==undefined&&!proof.equal(saved.after,expectedAfter)||!Array.isArray(saved.steps)||saved.steps.length<1||saved.steps.length>4||(['complete','unhealthy'].includes(saved.outcome)&&saved.steps.length!==4)||saved.steps.length===4&&saved.outcome==='partial'&&(saved.steps.slice(0,3).some(step=>step.resultSha256===null)||saved.steps[3].resultSha256!==null))proof.fail();
   // A closed reconciliation proves historical state, not permanent ownership of live versions.
   // Pending recovery still supplies expectedAfter to require exact fresh provider equality.
   const after=saved.after;
@@ -261,14 +261,14 @@ async function reconcilePendingPublication({operationId,intentSha256,apply=false
     if(steps.length<1||steps.length>4)proof.fail();
     let failedPublicEvidence;
     if(steps.length===4){
-      if(steps.some(step=>step.resultSha256===null))proof.fail();
+      if(steps.slice(0,3).some(step=>step.resultSha256===null))proof.fail();
       // Recovery uses the immutable original intent after a reusable build cache advances.
       // Live Worker versions and served UI must still match that exact publication.
-      try{await proof.publicChecks(intent.snapshot,deadline);}catch(error){failedPublicEvidence=proof.recoverPublicFailure(error,intent.snapshot,intent.startedAt);}
+      try{await proof.publicChecks(intent.snapshot,deadline);}catch(error){if(steps[3].resultSha256===null)throw error;failedPublicEvidence=proof.recoverPublicFailure(error,intent.snapshot,intent.startedAt);}
     }
     for(let index=0;index<4;index++)if(!proof.equal(after[index],await proof.active(intent.snapshot.workers[index],credential,deadline)))proof.fail();
     const unchanged=()=>{files.unchanged(selector,selected);for(const [file,item]of held)files.unchanged(file,item);if(!proof.equal(names.sort(),fs.readdirSync(capsule).sort()))proof.fail();};
-    unchanged();const closure=native(),outcome=steps.length===4?(failedPublicEvidence?'unhealthy':'complete'):inactiveOutcome??'partial',status=reconciliationStatus(outcome),summary={operationId:current.id,sourceCommit:current.sourceCommit,outcome,completedSteps:inactiveOutcome||failedPublicEvidence?0:steps.length,...(failedPublicEvidence?{uploadedSteps:4,failedPublicEvidence}:{}),totalSteps:4,transition:orphan?'receipt-prepared':captured?'selection-captured':'not-prepared'};
+    unchanged();const closure=native(),outcome=steps.length===4?(failedPublicEvidence?'unhealthy':steps[3].resultSha256===null?'partial':'complete'):inactiveOutcome??'partial',status=reconciliationStatus(outcome),summary={operationId:current.id,sourceCommit:current.sourceCommit,outcome,completedSteps:inactiveOutcome||failedPublicEvidence?0:steps.filter(step=>step.resultSha256!==null).length,...(steps.length===4?{uploadedSteps:4,...(failedPublicEvidence?{failedPublicEvidence}:{})}:{}),totalSteps:4,transition:orphan?'receipt-prepared':captured?'selection-captured':'not-prepared'};
     if(orphan){
       reconciledPublication({...current,status,receiptSha256:orphan.sha256},after);
       const saved=json(orphan.bytes),{observedAt:oldTime,...oldClosure}=saved.nativeClosure,{observedAt:newTime,...freshClosure}=closure;
