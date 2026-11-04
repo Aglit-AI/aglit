@@ -3119,7 +3119,21 @@ paths:
     get:
       operationId: get_api_users_me_push_devices
       summary: GET /api/users/me/push/devices
-      description: Schema entry for GET /api/users/me/push/devices.
+      description: >-
+        List the caller's push devices. Listing another recipient requires a
+        registered managed-device signature and an assigned source agent; the
+        response omits nonessential recipient device metadata.
+      security:
+        - managedDeviceSignature: []
+        - bearerAuth: []
+        - sessionCookie: []
+      parameters:
+        - in: query
+          name: recipientEmail
+          description: Cross-recipient discovery requires a signed managed device.
+          schema:
+            type: string
+            format: email
       responses:
         '200':
           description: Success
@@ -3366,7 +3380,10 @@ paths:
     post:
       operationId: post_api_users_me_push_send
       summary: POST /api/users/me/push/send
-      description: Schema entry for POST /api/users/me/push/send.
+      description: >-
+        Send only generic per-device ciphertext envelopes. Delivery requires a
+        registered managed-device signature and its assigned source agent.
+      security: [{ managedDeviceSignature: [] }]
       responses:
         '200':
           description: Success
@@ -3785,7 +3802,21 @@ paths:
     get:
       operationId: get_me_push_devices
       summary: GET /me/push/devices
-      description: Schema entry for GET /me/push/devices.
+      description: >-
+        List the caller's push devices. Listing another recipient requires a
+        registered managed-device signature and an assigned source agent; the
+        response omits nonessential recipient device metadata.
+      security:
+        - managedDeviceSignature: []
+        - bearerAuth: []
+        - sessionCookie: []
+      parameters:
+        - in: query
+          name: recipientEmail
+          description: Cross-recipient discovery requires a signed managed device.
+          schema:
+            type: string
+            format: email
       responses:
         '200':
           description: Success
@@ -3943,7 +3974,10 @@ paths:
     post:
       operationId: post_me_push_send
       summary: POST /me/push/send
-      description: Schema entry for POST /me/push/send.
+      description: >-
+        Send only generic per-device ciphertext envelopes. Delivery requires a
+        registered managed-device signature and its assigned source agent.
+      security: [{ managedDeviceSignature: [] }]
       responses:
         '200':
           description: Success
