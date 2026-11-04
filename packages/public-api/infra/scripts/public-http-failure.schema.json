@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sealed public HTTP status failure",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "url", "expectedStatus", "status", "observedAt", "bodySha256", "bodyBytes"],
+  "properties": {
+    "kind": {"const": "aglit-public-http-status-failure-v1"},
+    "url": {"type": "string", "maxLength": 2048},
+    "expectedStatus": {"enum": [200, 401]},
+    "status": {"type": "integer", "minimum": 100, "maximum": 599},
+    "observedAt": {"type": "integer", "minimum": 0},
+    "bodySha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "bodyBytes": {"type": "integer", "minimum": 0, "maximum": 65536}
+  },
+  "$comment": "URL and expected status must additionally equal a fixed public probe or an exact asset URL in the original immutable intent. Only production-evidence's private live-response WeakMap authorizes classification; this serialized shape is not a capability."
+}
