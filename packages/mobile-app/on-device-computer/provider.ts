@@ -67,7 +67,10 @@ export async function completeCodexSignIn(address: string) {
       callback.searchParams.get('state') !== pendingAuthURL?.searchParams.get('state') || !callback.searchParams.get('code')) {
     throw new Error('Paste the redirect URL from this sign-in attempt.');
   }
-  await native!.finishSignIn(address);
+  // Older installed native modules admit the localhost spelling. Validate the
+  // original callback's origin/state above, then reach that same loopback listener.
+  if (callback.hostname === '127.0.0.1') callback.hostname = 'localhost';
+  await native!.finishSignIn(callback.toString());
 }
 
 type NativeCodex = {
@@ -360,7 +363,7 @@ export class MobileCodexAdapter {
       const authURL = new URL(result.authUrl);
       const redirect = new URL(authURL.searchParams.get('redirect_uri') || 'https://invalid.invalid');
       if (authURL.origin !== 'https://auth.openai.com' || authURL.pathname !== '/oauth/authorize' ||
-          redirect.protocol !== 'http:' || redirect.hostname !== 'localhost' || redirect.pathname !== '/auth/callback' ||
+          redirect.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(redirect.hostname) || redirect.username || redirect.password || redirect.pathname !== '/auth/callback' ||
           !['1455', '1457'].includes(redirect.port) || !authURL.searchParams.get('state')) throw new Error('Invalid ChatGPT sign-in URL');
       signInState = authURL.searchParams.get('state');
       pendingAuthURL = authURL;
