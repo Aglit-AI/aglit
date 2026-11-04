@@ -50,3 +50,25 @@ matching platform Kotlin host; do not overwrite newer provider/model fixes with
 an old cohort. Native compilation and actual product acceptance are separate
 requirements; local DOM fixtures and bundled helper checks do not establish
 phone readiness.
+
+## Browser action parity
+
+The mobile agent uses Vitre/WebKit or Android System WebView instead of the desktop
+Chrome extension. Both mobile adapters enable navigation, snapshot, click, text
+entry (including selects), and element-presence waiting. `browser_wait_for`
+accepts a CSS selector from an inspected page or known page contract and a bounded
+`timeout_ms` (1–10000, default 10000). Waiting does not establish visibility or
+clickability. It uses the existing task cancellation and native execution lease;
+no reload or WebView remount is needed.
+
+Browser page actions, including evaluation and debugger inspection, request fresh
+pixels through the same owned-window preview path. Tab inventory and capability
+queries do not request page captures. Native capture availability remains platform
+and build dependent; a preview label alone does not prove a captured frame.
+
+Desktop-only gaps remain: native Chrome/extension APIs, native DevTools protocol,
+breakpoints/stepping, general cross-origin frame access, native uploads/download
+management, and unrestricted operating-system interaction. Mobile JavaScript can
+perform page scrolling and DOM operations with its existing page authority; that
+does not make trusted keyboard events or external-app controls available. Call
+`browser_capabilities` on the installed build before relying on debugger support.

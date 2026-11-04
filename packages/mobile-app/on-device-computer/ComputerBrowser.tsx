@@ -241,7 +241,7 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
       const catalog = await rpc(tabId, 'tools/list', {}, signal);
       const enabled = new Set((catalog.tools ?? []).map((tool: { name: string }) => tool.name));
       return { text: JSON.stringify({ tab_id: tabId, engine: Platform.OS === 'ios' ? 'WebKit' : 'Android System WebView',
-        native_tools: [...enabled], privileged_debugger: enabled.has('evaluate'),
+        native_tools: [...enabled], wait_for: enabled.has('wait_for'), privileged_debugger: enabled.has('evaluate'),
         available_debug_actions: enabled.has('evaluate') ? ['browser_evaluate', 'browser_debug_console', 'browser_debug_network', 'browser_debug_frames', 'browser_debug_scripts', 'browser_script_source'] : [],
         javascript: enabled.has('evaluate') ? 'Page expressions and Promises; effects may outlive cancellation' : 'Unavailable in this native build',
         console: 'Bounded page console/errors from first debugger call; objects summarized, earlier events unavailable',
@@ -267,12 +267,13 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
       else await native!.backForTab(tabId);
       return { text: `Requested back navigation in tab ${tabId}. Inspect after it loads.` };
     }
-    const names = { browser_navigate: 'navigate', browser_tab_open: 'navigate', browser_inspect: 'snapshot', browser_click: 'click', browser_type: 'type' } as const;
+    const names = { browser_navigate: 'navigate', browser_tab_open: 'navigate', browser_inspect: 'snapshot', browser_click: 'click', browser_type: 'type', browser_wait_for: 'wait_for' } as const;
     const args: Record<string, unknown> = { session: 'browser' };
     if (action.action === 'browser_navigate' || action.action === 'browser_tab_open') args.url = computerBrowserUrl(action.url!, computer.browserHome);
     if (action.action === 'browser_click' || action.action === 'browser_type') args.ref = action.ref;
     if (action.action === 'browser_type') args.text = action.text;
     if (action.action === 'browser_inspect') args.max_nodes = 150;
+    if (action.action === 'browser_wait_for') { args.css = action.css; args.timeout_ms = action.timeout_ms ?? 10000; }
     const result = await rpc(tabId, 'tools/call', { name: names[action.action], arguments: args }, signal, action.action === 'browser_click' || action.action === 'browser_type' ? action : undefined);
     const text = (result.content ?? []).filter((item: { type: string }) => item.type === 'text').map((item: { text: string }) => item.text).join('\n');
     if (result.isError) throw new Error(text);

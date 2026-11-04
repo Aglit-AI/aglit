@@ -1,3 +1,4 @@
+import { previewsMobileBrowser } from './browserActions';
 import { AppState } from 'react-native';
 import { NativeTaskStore } from './taskStore';
 import { createNativeTaskNotifications, requestNativeTaskNotificationPermission } from './taskNotifications';
@@ -34,7 +35,6 @@ function rememberMissingSnapshot(key: string, kind: MissingSnapshotKind) {
   kinds.add(kind); missingSnapshots.set(key, kinds);
 }
 
-const browserActions = new Set(['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back', 'browser_tab_open', 'browser_tab_close', 'browser_tab_select']);
 const cacheKey = (computer?: LocalComputerRef) => computer ? computerStorageBinding(computer).cacheKey : 'legacy-compatibility';
 /** No-argument access preserves the old native QA/setup entrypoint. Product callers
  * must pass a ref issued by the authenticated native account registry. */
@@ -217,14 +217,14 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     const tool = record as Record<string, unknown>, args = tool.arguments;
     if (tool.toolName !== 'mini_computer.local_tool' || !args || typeof args !== 'object' || Array.isArray(args)) return;
     const action = (args as Record<string, unknown>).action;
-    if (typeof action !== 'string' || !(browserActions.has(action) || ['terminal_execute', 'files_read', 'files_write', 'files_edit', 'files_delete', 'window_control'].includes(action))) return;
+    if (typeof action !== 'string' || !(previewsMobileBrowser(action) || ['terminal_execute', 'files_read', 'files_write', 'files_edit', 'files_delete', 'window_control'].includes(action))) return;
     // A newer desktop action supersedes any pending older pixels. Keep at most
     // one native snapshot in flight and one latest completion waiting behind it.
     clearPreviewRetry();
     ++previewRevision; queuedPreview = null; pendingPreview = null;
     try {
       store.conversation(event.sessionId); // A real chat, never a stream-only alias or webpage selector.
-      if (event.type === 'tool_complete') requestPreview(event.sessionId, browserActions.has(action));
+      if (event.type === 'tool_complete') requestPreview(event.sessionId, previewsMobileBrowser(action));
       else if (surface) streams.ensureDesktop(event.sessionId);
     } catch (error) {
       report?.({ operationId: 'ensureDesktopLiveStream', status: 503, error: error instanceof Error ? error.message : 'Unable to announce the mini desktop' });
