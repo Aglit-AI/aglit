@@ -105,3 +105,17 @@ script/cookie APIs for other sites, so that is not a general-browser replacement
 
 See [Apple's browser requirements](https://developer.apple.com/documentation/xcode/preparing-your-app-to-be-the-default-browser)
 and [WebKit app-bound domains](https://webkit.org/blog/10882/app-bound-domains/).
+
+## Photo permissions and browser eligibility
+
+iOS omits the broad read/write photo-library usage description. The
+expo-media-library plugin explicitly sets photosPermission to false so native
+regeneration does not restore it. Native photo import uses PHPickerViewController
+(currently one image per selection), and saving an image requests add-only
+permission through NSPhotoLibraryAddUsageDescription. Existing imported copies
+and selected-file grants remain unchanged. This source change requires a new
+native binary; installed builds retain their existing declarations.
+
+Removing this permission alone does not qualify the app for the browser
+entitlement: HTTP/HTTPS URL handling and launch-time browsing controls still
+need implementation and product verification before certifying compliance.
