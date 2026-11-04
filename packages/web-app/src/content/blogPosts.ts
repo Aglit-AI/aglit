@@ -35,6 +35,88 @@ export type BlogTopicEntry = {
 
 export const BLOG_POSTS: BlogPostEntry[] = [
   {
+    slug: 'multi-agent-development-real-devices-hmr-tailscale',
+    title: 'How We Build Aglit with Agents, Real Devices, and Hot Reload',
+    summary: 'Inside our development setup: agents working across Macs, Windows, iPhones, and Android devices, connected through private development routes with fast feedback from Metro, web HMR, and backend reloads.',
+    description: 'How Aglit combines authorized device control, Tailscale development networking, Metro Fast Refresh, web HMR, and guarded backend handoffs for concurrent agent development.',
+    topic: 'secure-computer-agent',
+    targetKeywords: ['multi-agent development', 'real device verification', 'Metro Fast Refresh', 'Tailscale development environment', 'backend hot reload'],
+    relatedSlugs: ['private-tunnels-2fa-end-to-end-encryption', 'secure-computer-agent-guide'],
+    publishedAt: '2026-11-04',
+    updatedAt: '2026-11-04',
+    readTime: '7 min read',
+    sections: [
+      {
+        heading: 'A development environment agents can actually use',
+        paragraphs: [
+          'We develop Aglit using Aglit. Our working environment spans physical MacBooks, Windows computers, iPhones, and Android devices. Agents use authorized terminal, browser, and computer controls to inspect a problem, change its source, and exercise the result on the device where it matters. A person can also open the development app on their phone and follow the same iteration.',
+          'This has been a solid workflow for us because the feedback loop reaches the product. A mobile change can show up through Metro, a shared React view through web hot module replacement, and a backend change through its supported reload path. We spend less of the ordinary JavaScript edit loop rebuilding native applications or setting up replacement environments.'
+        ]
+      },
+      {
+        heading: 'Private routes connect the development fleet',
+        paragraphs: [
+          'We use Tailscale to connect our development computers and provide private routes to development services. Depending on the device and service, a phone reaches the development source through its configured private endpoint or a bridge on its authorized host. The public name of an endpoint does not by itself make the development service publicly reachable.',
+          'There are two separate questions: can this device reach the service, and is this request allowed? Tailscale supplies private connectivity and supports policy-based restrictions between devices and services. Application authentication, device authorization, and operating-system permissions remain separate boundaries. Joining a private network does not grant an agent permission to control every computer.',
+          'Our separate iOS development-client launcher binds Metro to loopback behind its configured private route and checks that it is starting the intended development profile. We keep development configuration separate from production. This article describes our internal development setup; it does not mean customers must install Tailscale to use Aglit.'
+        ],
+        links: [{ label: 'Tailscale access-control documentation', url: 'https://tailscale.com/docs/features/access-control/acls' }]
+      },
+      {
+        heading: 'Many agents can edit; one agent controls a shared phone at a time',
+        paragraphs: [
+          'Concurrency works best when ownership is concrete. One agent can work on a shared React component while another investigates a backend problem and another checks a different platform. We reuse existing checkouts and task branches, give overlapping files an owner, and preserve other agents\' uncommitted work. We do not hide concurrent edits in a stash or reset a shared checkout to make one task easier.',
+          'Physical input needs stronger coordination. A shared iPhone has one interactive owner at a time. An agent checks ownership, takes a bounded verification window, preserves accounts and pending work, and records its release. Other agents can keep editing or use another authorized device while they wait. Two agents tapping the same screen would produce unreliable evidence.',
+          'We also reuse the service that already owns a development profile and its ports. Starting another backend against the same state can create a harder problem than the original bug. Independent machines and package builds can run concurrently, with bounded workers and separate outputs.'
+        ]
+      },
+      {
+        heading: 'Metro puts a JavaScript edit on a real phone',
+        paragraphs: [
+          'For mobile JavaScript and TypeScript changes, we use the separate Aglit development app and its Metro connection. React Native Fast Refresh updates eligible modules without a new native build. Native dependencies, entitlements, Swift, Objective-C, Kotlin, Java, and other compiled configuration changes still require the appropriate native build.',
+          'The development shell includes an installed UI and a connection path to its fixed private Metro origin. When that origin is unavailable, the shell can retain its bundled UI. That fallback is distinct from Fast Refresh error recovery: it is not a promise that every bad live bundle automatically rolls back.',
+          'Before accepting a result, we check the actual app-to-Metro source binding. We check the shared WebView renderer separately, because a current native shell or the right Metro working directory does not prove that the embedded web UI is serving the changed revision. Then we perform the changed action and inspect its visible result and logs.'
+        ]
+      },
+      {
+        heading: 'Broken intermediate edits are recoverable, within limits',
+        paragraphs: [
+          'Agents save intermediate edits, just as people do. Fast Refresh makes many of those interruptions inexpensive: React Native prevents modules with syntax errors from running, shows the error, and lets the session recover after the source is fixed. A module-initialization error can also recover after correction. Component errors may require React to remount the application.',
+          'The precise claim matters. Fast Refresh does not prove that an update works. It reruns dependent modules when needed and can fall back to a full reload for changes outside its refresh boundaries. State preservation depends on the edit. Valid JavaScript can still render the wrong screen, make the wrong request, or change data.',
+          'Our web and desktop React renderers use Vite HMR for the same short edit-and-observe loop. Eligible updates can arrive without a full page reload. Vite transforms TypeScript, but does not itself type-check it. Fast feedback helps us repair broken edits quickly; targeted compilation and actual product checks establish more than a successful transform.'
+        ],
+        links: [
+          { label: 'React Native Fast Refresh: update boundaries and error recovery', url: 'https://reactnative.dev/docs/fast-refresh' },
+          { label: 'Vite HMR and TypeScript behavior', url: 'https://vite.dev/guide/features.html' }
+        ]
+      },
+      {
+        heading: 'Backend reloads use an explicit handoff',
+        paragraphs: [
+          'Backend iteration has several paths. Our standalone source API supports granular router and first-party tool reloads, while service changes rebuild the service graph. The HTTP listening socket can remain stable while the application handler is replaced. During service handoff, the existing task scheduler is retained until the replacement graph is ready, and the still-listening remote gateway is attached to the new services.',
+          'The Electron development watcher uses a different boundary. It coalesces edits and builds replacement JavaScript into an immutable candidate directory while the current generation continues serving. The existing supervisor starts the candidate and checks readiness before selecting it for new requests. A failed build or failed candidate readiness check leaves the current generation selected; existing session owners are retained for draining.',
+          'These protections are specific to their reload paths. In-place service reloads include cleanup and reinitialization, and are not a transaction over every side effect. Candidate readiness does not prove every feature is correct. We still verify the changed API or tool behavior, and do not claim uninterrupted chat, tool, and stream continuity across every failure scenario.'
+        ]
+      },
+      {
+        heading: 'Preserve the expensive environment around the edit',
+        paragraphs: [
+          'On desktop, ordinary renderer and backend JavaScript iteration reuses the existing signed Host, original virtual machine where applicable, native helpers, development account, and profile. Rebuilding the Host or recreating the VM for every React edit would erase much of the benefit of hot reload.',
+          'On mobile, navigation and authentication changes should preserve mounted WebViews and saved accounts wherever the supported bridge allows it. Verification should exercise the action a user would take. Reloading everything until a screen looks right can conceal the lifecycle bug we were supposed to fix.',
+          'We keep installation and release qualification separate from this fast loop. A successful native build proves something useful, but it does not prove that inference, browser control, permissions, or the changed interaction works on the intended device.'
+        ]
+      },
+      {
+        heading: 'Our loop: edit, reach the device, exercise the action',
+        paragraphs: [
+          'Consider a shared chat-rendering fix. An agent identifies the responsible component and edits it. Web HMR updates the browser renderer; Metro delivers the relevant mobile source. The verifier confirms both source bindings and opens the affected conversation on the intended device. A backend collaborator can investigate the corresponding tool result independently, with ownership coordinated where the work overlaps.',
+          'If an intermediate edit fails to compile, the agent repairs it and observes the next update. If the code loads but the behavior is wrong, the visible action and logs drive the next edit. After the focused product check passes, native or packaged acceptance follows where required, and production delivery uses the normal publication pipeline.',
+          'The combination is what makes this useful for agents: private connectivity, explicit device and file ownership, persistent development environments, small reload boundaries, and verification on the actual product. More agents can contribute at once because each has a clear place to work and a short path to seeing whether the change helped.'
+        ]
+      }
+    ]
+  },
+  {
     "slug": "private-tunnels-2fa-end-to-end-encryption",
     "title": "How Aglit Protects Remote Access: Private Tunnels, 2FA, and End-to-End Encryption",
     "summary": "Secure SSH lets authorized agents work across your enrolled personal Macs. Here is how private tunnels, device verification, and encrypted sessions protect that access.",
