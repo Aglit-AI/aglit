@@ -6,7 +6,7 @@
 - Native `toolSurface` URLs can be sanitized to an origin and omit a local port. Prefer the full native `browser_use.url` for unique screenshot binding; never infer it from executable code. In the Agle concurrent experiment, this restored all five correctly scoped proof frames.
 - Use documented `browser.nameSession` for task-ticket/title group labels and verify the native `tabGroup` inventory. Continuous window capture is independent of native control; tabs sharing a Chrome window do not have isolated video. Native app selectors require one verified OS window or remain snapshot-only. Capture-frame progression is not WebRTC viewer acceptance.
 
-When measuring native Codex browser/CUA, inspect the original result's target metadata and image before recapturing through `p1_browser` or `p1_desktop`. Keep the exact tab/app and agent/session binding; never substitute the active tab or treat an app selector as an OS window ID. Native item IDs need a provider-turn namespace. See [the native control result bridge](../../../docs/architecture/codex-native-control-streams.md).
+When measuring native Codex browser/CUA, inspect the original result's target metadata and image before recapturing through `p1_codex_browser` or `p1_codex_computer`. Keep the exact tab/app and agent/session binding; never substitute the active tab or treat an app selector as an OS window ID. Native item IDs need a provider-turn namespace. See [the native control result bridge](../../../docs/architecture/codex-native-control-streams.md).
 
 Measure native action time, proof projection, frame publication, and viewer delivery separately. A fast capture or replay does not establish live-stream continuity or a successful runtime migration.
 

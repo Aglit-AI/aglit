@@ -38,6 +38,15 @@ function shouldUsePackagedDataOwner(env = process.env) {
 
 function resolveDevRemoteAccessOrigin(env = process.env) {
   const shared = shouldUsePackagedDataOwner(env);
+  if (env.AGLIT_DEV_COMPUTER_USE_ROOT) {
+    if (shared) throw new Error('Source Computer Use requires its isolated development profile');
+    const receipt = require('../shared/computer-use-development.cjs').readComputerUseDevelopment(env);
+    const origin = `http://127.0.0.1:${receipt.ports[1]}`;
+    if (env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN && new URL(env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN).origin !== origin ||
+        env.AGLIT_LOCAL_REMOTE_ACCESS_PORT && String(env.AGLIT_LOCAL_REMOTE_ACCESS_PORT) !== String(receipt.ports[1]))
+      throw new Error('Development renderer must use its original Computer Use profile port');
+    return origin;
+  }
   if (env.AGLIT_DEV_SQUAD_CONFIG || env.AGLIT_DEV_SQUAD_API_ORIGIN) {
     if (shared) throw new Error('Development Squad requires isolated development data');
     // Packaged tool terminals may inherit the production origin. Squad mode

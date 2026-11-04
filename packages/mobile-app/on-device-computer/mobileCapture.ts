@@ -14,6 +14,7 @@ type CaptureModule = {
   viewRenderAvailable: boolean;
   start(mode: 'app' | 'diagnostic'): Promise<StreamInfo>;
   startViewCapture(viewTag: number): Promise<StreamInfo>;
+  snapshotDesktopThumbnail?(viewTag: number): Promise<MobileDesktopSnapshot>;
   snapshotDesktopView(viewTag: number): Promise<MobileDesktopSnapshot>;
   stop(streamId: string): Promise<void>;
 };
@@ -73,5 +74,16 @@ export async function snapshotMobileDesktopView(viewTag: number): Promise<Mobile
       typeof snapshot.base64 !== 'string' || !snapshot.base64.length || snapshot.base64.length > 600000) {
     throw new Error('The native desktop snapshot exceeded its bounds.');
   }
+  return snapshot;
+}
+
+/** A small real frame for employee lists, never a full-resolution tool proof. */
+export async function snapshotMobileDesktopThumbnail(viewTag: number): Promise<MobileDesktopSnapshot> {
+  const capture = Platform.OS === 'android' ? NativeModules.MobileBrowserModule?.snapshotDesktopThumbnail : native?.snapshotDesktopThumbnail;
+  if (!capture) throw new Error('Update Aglit to capture employee thumbnails');
+  const snapshot: MobileDesktopSnapshot = await capture(viewTag);
+  if (snapshot.mimeType !== 'image/jpeg' || !Number.isSafeInteger(snapshot.width) || !Number.isSafeInteger(snapshot.height) ||
+      snapshot.width < 1 || snapshot.height < 1 || Math.max(snapshot.width, snapshot.height) > 256 ||
+      typeof snapshot.base64 !== 'string' || !snapshot.base64.length || snapshot.base64.length > 32768) throw new Error('Employee thumbnail exceeded its bounds');
   return snapshot;
 }

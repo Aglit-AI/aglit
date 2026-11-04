@@ -1011,7 +1011,9 @@ export class PushNotificationService {
       envelope: encrypted.envelope,
       authentication: encrypted.authentication,
       mimeType: localSource.mimeType,
-      fileName: localSource.fileName,
+      // The extension selects the attachment type from mimeType. Do not expose
+      // the original local basename to the relay or notification provider.
+      fileName: 'notification-image',
       expiresAt: new Date(expiresAtMs).toISOString(),
     };
 
@@ -1421,7 +1423,14 @@ export class PushNotificationService {
       // private content locally and encrypt only to endpoint-enrolled recipients.
       const prepared = preparePrivatePushPayload(payload, sensitivePayload);
       payload = prepared.outer;
-      sensitivePayload = prepared.sensitive;
+      // OS notification actions sent reply text through a relay capability.
+      // The app's existing verified remote channel owns those actions now.
+      sensitivePayload = { ...prepared.sensitive, actionable: false };
+      for (const key of [
+        'category', 'categoryId', 'notificationActionEndpoint',
+        'notificationActionToken', 'notificationActionIdempotencyKey',
+        'notificationActionExpiresAt', 'notificationActionAllowed',
+      ]) delete sensitivePayload[key];
       let perDevicePayloads: Array<{ deviceId: string; payload: PushNotificationPayload }>;
       const relayEncryptedAssets: Array<{ assetId: string; token: string; blob: EncryptedBlobPayload }> = [];
       let relayEncryptedAssetsBytes = 0;
@@ -2525,7 +2534,7 @@ export class PushNotificationService {
       type: 'session_error',
       title: 'Aglit AI',
       body: 'Something went wrong',
-      data: {},
+      data: { agentId, sessionId },
     };
 
     return this.sendToUser(accessToken, payload, sensitivePayload);

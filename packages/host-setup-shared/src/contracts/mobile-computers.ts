@@ -1,8 +1,10 @@
 /** Installed native UI capability. Public IDs select only within the native account. */
-export type MobileComputerPage = { computers: { id: string; name: string }[]; nextCursor?: string };
+export type MobileComputerPage = { computers: { id: string; name: string; preview?: string; background?: string; canDelete?: boolean; canSelect?: boolean }[]; nextCursor?: string };
 export type MobileRemoteEmployee = { id: string; name: string; team?: string };
 export interface MobileComputersBridge {
   version: 1; kind: 'mobile-computers';
+  create?(): Promise<void>;
+  delete?(input: { id: string }): Promise<void>;
   list(input?: { cursor?: string }): Promise<MobileComputerPage>;
   /** Return to the native account sign-in screen; grants no remote access. */
   signIn?(): Promise<void>;

@@ -85,11 +85,13 @@ function nativeReader(executable, home) {
       return;
     }
     pending.delete(value.id); clearTimeout(item.timer);
-    value.error ? item.reject(Error('Native import verification rejected')) : item.resolve(value.result);
+    value.error ? item.reject(Object.assign(Error('Native import verification rejected'), {
+      code: typeof value.error.code === 'number' ? value.error.code : undefined,
+    })) : item.resolve(value.result);
   });
   const reader = {
     async request(method, params) {
-      if (closed || !['initialize', 'thread/list', 'thread/read', 'thread/resume', 'thread/items/list', 'thread/turns/list'].includes(method)) throw Error('Unsupported native import operation');
+      if (closed || !['initialize', 'thread/list', 'thread/read', 'thread/resume', 'thread/items/list', 'thread/turns/list', 'thread/timeline/list'].includes(method)) throw Error('Unsupported native import operation');
       const id = ++sequence;
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => { pending.delete(id); reject(Error('Native import verification timed out')); }, 15000);

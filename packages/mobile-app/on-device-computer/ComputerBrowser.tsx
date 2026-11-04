@@ -51,7 +51,7 @@ const NativeBrowser = native ? requireMobileNativeComponent<ViewProps & {
   tabId: string; onChange: (event: NativeSyntheticEvent<BrowserChange>) => void;
 }>(Platform.OS === 'android' ? 'MobileBrowserView' : 'MobileVitreView') : null;
 
-const NativeBrowserScope = native ? requireMobileNativeComponent<ViewProps & { profileId: string; linuxHandle?: string; aglitOrigin?: string; aglitCookies?: string }>(Platform.OS === 'android' ? 'MobileBrowserScope' : 'MobileVitreBrowserScope') : null;
+const NativeBrowserScope = native ? requireMobileNativeComponent<ViewProps & { profileId: string; computerId: string; linuxHandle?: string; aglitOrigin?: string; aglitCookies?: string }>(Platform.OS === 'android' ? 'MobileBrowserScope' : 'MobileVitreBrowserScope') : null;
 
 type BrowserProps = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; computer: OnDeviceComputer; active: boolean; onActivate: () => void };
 export function ComputerBrowser(props: BrowserProps) {
@@ -434,7 +434,7 @@ function ReadyComputerBrowser({ browserLink, onBrowserLinkHandled, computer, act
       storageError={storageError} onRetrySave={() => { lastSaved.current = ''; persist(); }}
       empty={!tab.url && !tab.loading && !tab.error} error={tab.error ? browserLoadError(tab.error) : undefined}>
       {startingLocal && <Text accessibilityLiveRegion="polite" style={s.small}>Opening your local page…</Text>}
-      {openedView && NativeBrowser && NativeBrowserScope ? <NativeBrowserScope key={profile.profileId} profileId={profile.profileId}
+      {openedView && NativeBrowser && NativeBrowserScope ? <NativeBrowserScope key={profile.profileId} profileId={profile.profileId} computerId={computer.state().device_id}
         aglitOrigin={account?.origin ? browserAccountOrigin(account.origin) ?? '' : ''} aglitCookies={JSON.stringify(account?.cookies ?? {})} linuxHandle={computer.browserLinuxHandle ?? ''} style={s.flex} collapsable={false}>
         {state.tabs.map(item => <View key={item.id} collapsable={false} style={[s.flex, item.id !== tab.id && { ...StyleSheet.absoluteFillObject, opacity: 0 }]} pointerEvents={item.id === tab.id ? 'auto' : 'none'} accessibilityElementsHidden={item.id !== tab.id} importantForAccessibility={item.id === tab.id ? 'auto' : 'no-hide-descendants'}>
           <NativeBrowser tabId={item.id} style={s.flex} onChange={event => change(item.id, event.nativeEvent)} />

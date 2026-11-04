@@ -489,6 +489,13 @@ class NativeSessionStore {
         owner.tail = operation;
         return operation;
     }
+    async publishNativeVoiceTranscript(sessionId, threadId, transcript) {
+        const owner = this.voiceRunners.get(sessionId);
+        if (!owner || owner.threadId !== threadId || threadId !== this.nativeThreadId(sessionId))
+            throw new Error('Original native voice owner required');
+        await this.publish(sessionId, { type: 'message_added', message:
+            require('./codex-voice.cjs').codexVoiceMessage(threadId, transcript) });
+    }
     async observeQueuedVoiceTurn(sessionId, owner, turnId) {
         if (this.voiceRunners.get(sessionId) !== owner) return;
         if (this.active.size) throw new Error('Another native turn is already running');
@@ -558,7 +565,7 @@ class NativeSessionStore {
             conversation.lastActivity = new Date();
             if (event.type === 'message_added') {
                 const nativeUser = event.message.role === 'user' && event.message.metadata?.nativeThreadId === entry.threadId &&
-                    typeof event.message.metadata?.nativeTurnId === 'string' && event.message.metadata?.nativeItemId === event.message.id;
+                    (typeof event.message.metadata?.nativeTurnId === 'string' || typeof event.message.metadata?.nativeRealtimeSessionId === 'string') && event.message.metadata?.nativeItemId === event.message.id;
                 if ((!nativeUser && event.message.role !== 'assistant') || !event.message.id || typeof event.message.content !== 'string')
                     throw new Error('Invalid native assistant message');
                 const message = { ...event.message, sessionId };
@@ -586,6 +593,7 @@ class NativeSessionStore {
             this.emit(sessionId, event.type, { data: clone(event.tool) });
     }
     assertCanRun(sessionId, text) {
+        if (this.closed) throw new Error('This local computer is closed');
         this.entry(sessionId);
         if (this.voiceRunners.size) throw new Error('End the voice session before sending a typed message.');
         if (!text.trim() || text.length > 16000)
@@ -751,6 +759,16 @@ class NativeSessionStore {
             this.active.delete(sessionId);
             this.emit(sessionId, 'active_chats_changed');
         }
+    }
+    async close() {
+        this.closed = true;
+        for (const id of this.active.keys()) this.stop(id);
+        const deadline = Date.now() + 10000;
+        while (this.active.size) {
+            if (Date.now() >= deadline) throw new Error('Computer work has not stopped; retry deletion');
+            await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        await this.writes;
     }
     stop(sessionId) { this.entry(sessionId); this.active.get(sessionId)?.abort(); }
 }

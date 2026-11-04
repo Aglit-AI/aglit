@@ -6,6 +6,7 @@ import CoreMedia
 import Foundation
 import ScreenCaptureKit
 import Security
+import LocalAuthentication
 
 @_silgen_name("_AXUIElementGetWindow")
 private func _AXUIElementGetWindow(
@@ -3182,6 +3183,34 @@ final class ScreenCaptureHelper {
 struct ScreenCaptureHelperMain {
     static func main() {
         if #available(macOS 13.0, *) {
+            if CommandLine.arguments.dropFirst().first == "--authenticate-owner" {
+                let arguments = CommandLine.arguments
+                guard arguments.count == 3,
+                      arguments[2].range(of: "^(enable|disable) Anywhere Access( and require security codes| without requiring security codes)?$", options: .regularExpression) != nil else {
+                    exit(1)
+                }
+                // A fresh OS-owned prompt supports Macs without enrolled Touch ID.
+                // This process never receives or validates the user's password.
+                _ = NSApplication.shared
+                NSApp.setActivationPolicy(.accessory)
+                let context = LAContext()
+                context.touchIDAuthenticationAllowableReuseDuration = 0
+                var error: NSError?
+                guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { exit(1) }
+                let deadline = DispatchSource.makeTimerSource(queue: .main)
+                deadline.schedule(deadline: .now() + 55)
+                deadline.setEventHandler { context.invalidate(); exit(1) }
+                deadline.resume()
+                context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: arguments[2]) { verified, _ in
+                    DispatchQueue.main.async {
+                        deadline.cancel()
+                        if verified { print("verified") }
+                        exit(verified ? 0 : 1)
+                    }
+                }
+                RunLoop.main.run()
+                exit(1)
+            }
             if CommandLine.arguments.contains("--check-accessibility") {
                 let trusted = AXIsProcessTrusted()
                 print("{\"accessibilityTrusted\":\(trusted ? "true" : "false")}")

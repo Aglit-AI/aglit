@@ -579,14 +579,15 @@ async function startController() {
         const transport=await ensureCustomerDesktopDevelopmentRuntime(staged,guest,signal);macSourceTransports.add(transport);
       },
     });
-    if (isCustomerVendorPackage(process.resourcesPath)) {
+    if (customerMacApp) {
       const original: CustomerMacComputerContext = { setup: originalSetup, connection: () => product,
         assertSelectionIdle: () => originalSetup.assertSelectionIdle(),
+        delete: originalSetup.deleteComputer,
         describe: () => originalSetup.describeComputer(), show: () => showPrimary(!product?.isLive?.()),
         shutdown: () => stopGuest('user-stop').then(() => undefined), dispose: async () => {} };
       computers = createCustomerHostComputers({ profile: app.getPath('userData'), storage, original, assertOwner: assertHostOwner,
         selected: () => { invalidateChat(); nativeSdk.revoke(); },
-        open: async profile => { let context: CustomerMacComputerContext; context = openCustomerMacComputerContext({ profile, origin, accounts: accounts!, window: () => window,
+        open: async profile => { let context: CustomerMacComputerContext; context = openCustomerMacComputerContext({ profile, origin, accounts: accounts!, ...(macStoreRuntime ? { macStoreRuntime } : {}), window: () => window,
           assertRuntime, active: () => !updating&&!closing&&!quitting&&(!standby||standby.active()),
           show: async setupPage => { if (computers?.current() === context) await showPrimary(setupPage); }, changed: () => { invalidateChat(); nativeSdk.invalidateChat(); } }); return context; },
       });
@@ -611,6 +612,8 @@ async function startController() {
       const request = parseCustomerHostComputersRequest(input);
       if(request.action!=='list'&&await downloadObserver.qualification())throw Error('Original public qualification owns the selected computer');
       if (request.action === 'list') return computers!.list();
+      if (request.action === 'create') return computers!.create();
+      if (request.action === 'delete') return computers!.delete(request.computerId);
       if (request.action === 'select') return computers!.select(request.computerId);
       if (request.action === 'shutdown') return computers!.shutdown(request.computerId);
       throw Error('Unknown mini computer action');
@@ -618,8 +621,8 @@ async function startController() {
   const vmControlJournal = createCustomerHostVmControlJournal({ profile: app.getPath('userData'), storage: safeStorage,
     assertOwner: assertHostOwner, prepareWindowsDirectory: ensureCustomerWindowsPrivateDirectory });
   const vmControl = startCustomerHostVmControl({
-    connection: () => (process.platform === 'win32' ? selectedProduct() : product) ?? null,
-    controls: () => process.platform === 'win32' && computers ? computers.current().setup.vmControls : setup?.vmControls,
+    connection: () => selectedProduct() ?? null,
+    controls: () => computers ? computers.current().setup.vmControls : setup?.vmControls,
     active: () => !adopted && !updating && !closing && !quitting && (!standby || standby.active()),
     claim: receipt => vmControlJournal.claim(receipt),
     observe: value => console.info(JSON.stringify({ kind: 'aglit-native-host-vm-control-v1', ...value })),

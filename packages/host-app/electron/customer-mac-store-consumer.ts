@@ -333,5 +333,19 @@ export class CustomerMacStoreConsumer {
   async cancelOwnedSetup(){if(this.diskOperation)throw Error('Wait for disk resizing to finish');this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}if(this.children.size)throw denied();return true}
   assertOwnedClosed(){if(this.diskOperation||this.vm||this.children.size||this.busy||this.pending)throw Error('Original mini computer cleanup has not settled')}
   async markManuallyStopped(){this.assertOwnedClosed();const record=await this.readCurrent(true,true);if(record?.state==='enrolled')await this.save({...record,manuallyStopped:true},true)}
+  async deleteComputer(){
+    this.assertOwnedClosed();
+    const record = await this.readCurrent(true,true);
+    if (!record) return;
+    const directory = this.directory(record);
+    await this.privateDirectory(this.root);
+    if (fs.existsSync(directory)) await this.privateDirectory(directory);
+    await this.scope(record,undefined,true);
+    if (JSON.stringify(await this.readCurrent(false,true)) !== JSON.stringify(record)) throw denied();
+    // The record's native UUID, never a renderer path, identifies the only VM removed.
+    await fs.promises.rm(directory,{recursive:true,force:true});
+    await this.deps.storage.put(namespace,'current',null); this.originalJson=null;
+    this.cancellation=new AbortController();
+  }
   async dispose(){if(this.diskOperation)throw Error('Wait for disk resizing to finish');this.closed=true;this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){const original=this.vm;await original.suspend();await original.closed}if(this.children.size)throw denied()}
 }

@@ -54,7 +54,12 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
     created.webContents.on('will-navigate',(event,url)=>{if(url!==documentUrl)event.preventDefault();});
     created.on('close',()=>{if(window===created&&valid()&&challenge)void sessions.cancelChallenge(challenge.userEmail,challenge.challengeId);});
     created.on('closed',()=>{if(window===created){if(challenge)hidden.add(challenge.challengeId);window=undefined;}});
-    void created.loadURL(documentUrl).then(()=>{if(window===created&&valid()){created.show();created.focus();app.focus({steal:false});}}).catch(()=>close()).finally(()=>{loading=false;});
+    void created.loadURL(documentUrl).then(()=>{if(window===created&&valid()){created.show();created.focus();app.focus({steal:false});}}).catch(error=>{
+      console.error('[RemoteSecurityWindow] Failed to load local approval window', {
+        code: typeof error?.code === 'string' ? error.code : 'unknown',
+      });
+      close();
+    }).finally(()=>{loading=false;});
   });
   // Restore an already-pending challenge after Desktop restarts, even when
   // the remote browser reuses it without emitting another creation event.

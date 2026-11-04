@@ -6,7 +6,7 @@ export function anywhereAccessChange(value: unknown): string {
   const body = value as Record<string, unknown>;
   if (Object.keys(body).some(key => !['enableAnywhereAccess', 'requireTwoFactor'].includes(key)) ||
     typeof body.enableAnywhereAccess !== 'boolean' ||
-    body.requireTwoFactor !== undefined && typeof body.requireTwoFactor !== 'boolean')
+    body.requireTwoFactor !== undefined && body.requireTwoFactor !== true)
     throw Error('Invalid Anywhere Access change');
   return JSON.stringify([body.enableAnywhereAccess, body.requireTwoFactor ?? null]);
 }

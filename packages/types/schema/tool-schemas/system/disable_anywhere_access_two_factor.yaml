@@ -8,7 +8,7 @@ $defs:
       action:
         type: string
         const: disable_anywhere_access_two_factor
-        description: Disable the 2FA security-code requirement for Anywhere Access.
+        description: Legacy action. Always rejected because Anywhere Access security codes are mandatory.
   P1SystemDisableAnywhereAccessTwoFactorOutput:
     type: object
     required:

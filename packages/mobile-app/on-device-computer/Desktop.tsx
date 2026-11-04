@@ -1,3 +1,4 @@
+import { computerAppearance } from './computerAppearance';
 import { Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { useEffect, useState } from 'react';
 import { InputPressable as Pressable } from './DesktopInputSurface';
@@ -7,13 +8,14 @@ const apps: Array<{ id: DesktopApp; name: string }> = [
   { id: 'terminal', name: 'Terminal' }, { id: 'files', name: 'Files' }, { id: 'browser', name: 'Browser' },
 ];
 
-export function DesktopWallpaper() {
+export function DesktopWallpaper({ identity = '', variant }: { identity?: string; variant?: number }) {
+  const colors = computerAppearance(identity, variant);
   return <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-    <View style={d.sky} />
-    <View style={d.sun} />
-    <View style={d.farMountain} />
-    <View style={d.nearMountain} />
-    <View style={d.foreground} />
+    <View style={[d.sky, { backgroundColor: colors.sky }]} />
+    <View style={[d.sun, { backgroundColor: colors.sun }]} />
+    <View style={[d.farMountain, { backgroundColor: colors.far }]} />
+    <View style={[d.nearMountain, { backgroundColor: colors.near }]} />
+    <View style={[d.foreground, { backgroundColor: colors.foreground }]} />
   </View>;
 }
 

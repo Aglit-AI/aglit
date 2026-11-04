@@ -47,6 +47,7 @@ head_sampling_rate = 0.1
 # Publication provenance is checked by the production config.
 
 [vars.AGLIT_PRIVATE_DEVICE_PORTS]
+6455fae0-2616-4cd1-8be2-6b94792a3bb7 = 49128
 f7a52289-a221-4bb9-adaf-c4e79e73c0b0 = 49118
 e0677a88-c13e-4c39-bcd6-0f08628f67eb = 49118
 164113b09bc60bdf = 49118
@@ -144,9 +145,13 @@ tunnel_id = "f56b05f5-5000-4741-9674-df01fd76a19d"
 binding = "DEVICE_VPC_E0677A88_C13E_4C39_BCD6_0F08628F67EB"
 tunnel_id = "9c1baeee-db65-4361-859c-a5d58caea861"
 
-[dev]
-host = "localhost"
-
 [[vpc_networks]]
 binding = "DEVICE_VPC_F7A52289_A221_4BB9_ADAF_C4E79E73C0B0"
 tunnel_id = "908787fa-94ee-4150-a1c0-7ed6eef1b145"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_6455FAE0_2616_4CD1_8BE2_6B94792A3BB7"
+tunnel_id = "0de593c2-d649-44d9-8001-0280681b82c0"
+
+[dev]
+host = "app.localhost"

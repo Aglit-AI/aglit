@@ -192,16 +192,23 @@ export const bindNativeCodexAccount = (namespace?: string, provider?: MobileOAut
 export const isMobileCodexAccount = (namespace?: string) => connection.isBound(namespace);
 
 /** Account metadata stays inside the original native host; no credential export. */
+let voicePlanRead: { generation: number; at: number; pending: Promise<string> } | undefined;
 export async function mobileCodexVoicePlan(namespace?: string): Promise<string> {
   if (!connection.isBound(namespace)) throw new Error('Original ChatGPT account required.');
   await connection.open();
   if (!connection.isBound(namespace)) throw new Error('The ChatGPT account changed.');
   const generation = connection.generation;
-  const result = await connection.request('account/read', { refreshToken: false });
-  if (!connection.isBound(namespace) || connection.generation !== generation || result.account?.type !== 'chatgpt')
-    throw new Error('The ChatGPT account changed.');
-  const plan = result.account.planType;
-  return typeof plan === 'string' && /^[a-z0-9_]{1,48}$/.test(plan) ? plan : 'unknown';
+  if (voicePlanRead?.generation === generation && Date.now() - voicePlanRead.at < 15000)
+    return voicePlanRead.pending;
+  const read = { generation, at: Date.now(), pending: connection.request('account/read', { refreshToken: false }).then(result => {
+    if (!connection.isBound(namespace) || connection.generation !== generation || result.account?.type !== 'chatgpt')
+      throw new Error('The ChatGPT account changed.');
+    const plan = result.account.planType;
+    return typeof plan === 'string' && /^[a-z0-9_]{1,48}$/.test(plan) ? plan : 'unknown';
+  }) };
+  voicePlanRead = read;
+  void read.pending.catch(() => { if (voicePlanRead === read) voicePlanRead = undefined; });
+  return read.pending;
 }
 
 
@@ -513,7 +520,10 @@ export class MobileCodexAdapter {
       subscribe: receive => mode.observeTurnId
         ? connection.subscribeVoiceTurn(threadId, mode.observeTurnId, receive) : connection.subscribe(receive),
       reply: (id, result) => connection.reply(id, result),
-      publish: event => this.session?.publish(event.type === 'user_message' ? { ...event, text: visibleUserMessage(event.text) } : event) ?? Promise.resolve(),
+      // Speech cards come from the realtime transcript. The backing turn's
+      // delegation envelope is internal input, not another spoken user message.
+      publish: event => mode.observeTurnId && event.type === 'user_message' ? Promise.resolve()
+        : this.session?.publish(event.type === 'user_message' ? { ...event, text: visibleUserMessage(event.text) } : event) ?? Promise.resolve(),
       progress: () => execution?.progress(),
       firstResponse: () => timing?.mark('first_response'),
       started: () => timing?.mark('turn_started'),

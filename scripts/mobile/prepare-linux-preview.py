@@ -28,6 +28,9 @@ def main():
     parser.add_argument('--identity', required=True, help='Existing development signing identity on this VM')
     parser.add_argument('--keychain', type=Path, help='Existing keychain containing that identity')
     parser.add_argument('--output', type=Path, required=True, help='New, separate .app path')
+    parser.add_argument('--container-engine', action='store_true', help='Use only with a separately provisioned v2 container image; never reuses an existing preview disk')
+    parser.add_argument('--qa-device-udid', help='Allow a device-bound ad-hoc Aglit Dev profile containing this authorized QA device')
+    parser.add_argument('--linux-image', type=Path, help='Fresh, separately validated guest image to include in this Dev app')
     args = parser.parse_args()
     sign = ['codesign', '--force', '--sign', args.identity]
     if args.keychain:
@@ -35,11 +38,25 @@ def main():
             parser.error('The existing signing keychain is unavailable')
         sign += ['--keychain', str(args.keychain)]
     info = plistlib.loads((args.app / 'Info.plist').read_bytes())
-    if info.get('CFBundleIdentifier') != 'ai.aglit.mobile' or args.output.exists() or args.output.suffix != '.app':
+    if info.get('CFBundleIdentifier') not in ('ai.aglit.mobile', 'ai.aglit.mobile.dev') or args.output.exists() or args.output.suffix != '.app':
         parser.error('Expected the real Aglit mobile app and a new .app output path')
     profile = plistlib.loads(subprocess.check_output(['security', 'cms', '-D', '-i', str(args.app / 'embedded.mobileprovision')]))
-    if profile.get('Entitlements', {}).get('get-task-allow') is not True:
-        parser.error('Only an existing development provisioning profile may stage this preview')
+    device_bound_dev = (info.get('CFBundleIdentifier') == 'ai.aglit.mobile.dev'
+                        and args.qa_device_udid
+                        and args.qa_device_udid in profile.get('ProvisionedDevices', [])
+                        and profile.get('ProvisionsAllDevices') is not True)
+    if profile.get('Entitlements', {}).get('get-task-allow') is not True and not device_bound_dev:
+        parser.error('Use an existing development profile or an explicitly selected, device-bound Aglit Dev QA profile')
+    if args.linux_image:
+        if args.linux_image.is_symlink() or not args.linux_image.is_file():
+            parser.error('Use an original guest image file')
+        with args.linux_image.open('rb') as source:
+            header = source.read(104)
+        if (len(header) != 104 or header[:8] != b'QFI\xfb\0\0\0\3'
+                or any(header[8:20]) or any(header[32:36]) or header[79] & 4):
+            parser.error('Use an unencrypted QCOW2 v3 guest without backing or external data files')
+    elif args.container_engine:
+        parser.error('The container engine requires its separately validated v2 image')
     digest = hashlib.sha256()
     with args.utm_se_ipa.open('rb') as source:
         for chunk in iter(lambda: source.read(8 * 1024 * 1024), b''):
@@ -51,6 +68,11 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     # Keep preview iterations cheap on the signing VM's APFS volume.
     subprocess.run(['cp', '-cR', str(args.app), str(args.output)], check=True)
+    if args.linux_image:
+        bootstrap = args.output / 'LinuxBootstrap'
+        bootstrap.mkdir(exist_ok=False)
+        name = 'debian-containers-v2.qcow2' if args.container_engine else 'debian.qcow2'
+        subprocess.run(['cp', '-c', str(args.linux_image), str(bootstrap / name)], check=True)
     with zipfile.ZipFile(args.utm_se_ipa) as archive:
         for name in FRAMEWORKS:
             prefix = 'Payload/UTM SE.app/Frameworks/' + name + '.framework/'
@@ -74,6 +96,8 @@ def main():
             subprocess.run(sign + [str(destination)], check=True)
         (args.output / 'edk2-aarch64-code.fd').write_bytes(archive.read('Payload/UTM SE.app/qemu/edk2-aarch64-code.fd'))
     info['AGLIT_LINUX_PREVIEW'] = True
+    if args.container_engine:
+        info['AGLIT_LINUX_CONTAINERS_VERSION'] = 2
     (args.output / 'Info.plist').write_bytes(plistlib.dumps(info))
     receipt = args.output.parent / (args.output.stem + '-preview-entitlements.plist')
     receipt.write_bytes(entitlements)

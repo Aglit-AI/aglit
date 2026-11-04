@@ -32,3 +32,34 @@ explicit End stopping microphone/playback activity. Record the installed
 version/build and the original video/audio/native logs. Test lock separately
 from Home backgrounding. Coordinate physical validation and authorized release
 with Agle; source checks alone are not release acceptance.
+
+Native Codex Voice uses its original thread's automatic handoffs for browser,
+file and terminal requests. The mobile voice session supplies that computer's
+tool context as an initial developer item; recognition text never starts a
+second client-side tool turn. Native speech `itemCompleted` transcript segments
+are saved as ordinary user and assistant cards in the same chat. Older native
+clients use `transcriptDone` until canonical realtime items are observed. Each
+publisher belongs to one original thread and call, and the store requires its
+active native voice owner before admitting speech. Transport and tool-turn
+failures leave a visible diagnostic card without replaying the request.
+
+Desktop and mobile use the shared native speech projection and stable Codex item
+IDs. Desktop reopens the native `thread/timeline/list` history, including persisted
+realtime items; only an explicit unsupported-method reply admits the older text
+history API. The original native owner issues this readonly call. Never synthesize
+a second provider turn from a transcript or a second speech conversation.
+
+The composer preloads the chat renderers after its usable shell paints for text
+and voice. Native initialization reuses its existing capability and does not wait
+for public-chat authentication. Local submitted cards remain scoped to that same
+native bridge even without an Aglit account. Voice navigation precedes saving the
+presentation preference.
+Voice preferences are read ahead of the tap and briefly cached for the same
+employee and device; native plan reads are coalesced within one account
+generation. The private Dev client needs both Metro Fast Refresh for native
+JavaScript and Vite HMR for the shared WebView. Verify their served source and
+update streams separately. A TestFlight installation can use this live Dev
+path; its installed version alone does not establish its current source.
+
+The existing Desktop/Mobile Pipeline acceptance workflows require the actual
+[native voice and new-chat journey](development/native-voice-chat-acceptance.md).

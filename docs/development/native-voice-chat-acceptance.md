@@ -1,0 +1,56 @@
+# Native voice and new-chat acceptance
+
+Run this journey in the owning Desktop or Mobile Pipeline's existing installed-app
+workflow, using its exact candidate and original device. Keep the report, timings,
+captures and native receipts on that device in the original workflow task. Do not
+create cloud storage or a second workflow to hold evidence. A source check, HMR
+connection, successful SDP answer or completed agent task is not this acceptance.
+
+For source repair, first verify the actual development binding: both Metro and
+the shared WebView Vite renderer on mobile, and the selected native JavaScript
+generation plus renderer on Desktop. Keep source and installed-candidate results
+separate. Acquire the physical phone before input; preserve its app, accounts,
+mini computer, tabs, original chat IDs and active work. Do not use a simulator.
+
+Record the installed native/Codex versions, served source, original device,
+agent and native thread IDs, and the original screenshots and tool receipts.
+Use an existing authorized voice-capable Codex account. If that account, the
+microphone, audio output or device is unavailable, record Blocked rather than Pass.
+
+1. Start a new text chat through the real button/composer. Record tap-to-composer,
+   send-to-visible-user-card and send-to-first-native-response times. The submitted
+   card must remain visible while initialization and history load. A blank screen
+   or lost draft is a failure. An authenticated local native capability must not
+   wait for an Aglit account login or a second public-chat authentication request.
+2. Start a new voice chat through the real Voice button. Record tap-to-chat and
+   microphone-ready times separately from provider response time. Speak a harmless
+   request to open `https://example.com` in the computer's browser and read its
+   heading. Observe the transcribed user card, native tool invocation, actual
+   browser navigation, tool receipt and audible/visible agent reply. A spoken
+   promise, audio connection, tool discovery or UI animation is not a tool pass.
+3. Speak a follow-up asking for another harmless browser inspection in the same
+   chat. Verify native Codex owns both turns and their MCP/dynamic-tool calls.
+   Each completed utterance appears once; internal realtime delegation envelopes
+   must not appear as user speech or dispatch a duplicate action. Required tool
+   approvals remain in the original approval flow.
+4. End voice. Confirm microphone capture and playback stop. Reopen this original
+   chat from Recents and verify both user transcriptions, agent replies and tool
+   receipts remain, with the same native thread and item identities. Send a text
+   follow-up in this chat and observe one useful native response.
+5. Repeat the affected creation path after returning to New chat. Record warm
+   timings separately from the first uncached load. Capture errors, module/network
+   waits, native turn start and first tool event so slow UI delivery is not confused
+   with inference. Record before/after measurements; do not substitute bundle
+   preparation time for user-visible latency or invent a performance pass.
+
+In the existing focused `aglit-canary-acceptance-v2` workflows, apply only the
+corresponding checks and report exactly that workflow's case. Record new-chat and
+voice evidence under `send-message`, the second spoken turn under `follow-up`,
+real native browser execution under `browser-proof` (or `tools` where no separate
+browser workflow exists), and End/reopen/history/text continuation under
+`reconnect`. Each workflow owns its own disposable chat and necessary setup; it
+must not depend on a preceding workflow's conversation. All other existing
+required cases still apply. Missing speech cards, lost history, absent browser
+actions, duplicate turns or unacceptable blank/loading behavior fail the
+corresponding case and stop dependent promotion. A blocked device remains blocked
+in the same task; never replace the candidate or weaken the gate.
