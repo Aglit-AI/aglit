@@ -13,6 +13,7 @@
     "src/device-pipeline-*.cjs",
     "src/device-pipeline-*.d.cts",
     "src/device-pipeline-local-*.schema.json",
+    "src/device-pipeline-resource-repair.schema.json",
     "src/physical-pipeline-*.cjs",
     "src/physical-pipeline-*.d.cts",
     "src/pipeline-controller-*.cjs",
