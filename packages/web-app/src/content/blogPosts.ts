@@ -2,6 +2,7 @@ export type BlogPostSection = {
   heading: string;
   paragraphs: string[];
   bullets?: string[];
+  links?: { label: string; url: string }[];
 };
 
 export type BlogTopicSlug =
@@ -33,6 +34,110 @@ export type BlogTopicEntry = {
 };
 
 export const BLOG_POSTS: BlogPostEntry[] = [
+  {
+    "slug": "private-tunnels-2fa-end-to-end-encryption",
+    "title": "How Aglit Protects Remote Access: Private Tunnels, 2FA, and End-to-End Encryption",
+    "summary": "How private device routes, account authorization, device security codes, and encrypted sessions work together—and where their protection ends.",
+    "description": "Learn how Aglit protects remote computer access with private Cloudflare tunnels, optional device security-code verification, encrypted payloads, and opt-in OpenSSH.",
+    "topic": "secure-computer-agent",
+    "targetKeywords": [
+      "Aglit security",
+      "private SSH tunnel",
+      "remote access two-factor authentication",
+      "end-to-end encrypted remote access"
+    ],
+    "relatedSlugs": [
+      "secure-computer-agent-guide",
+      "browser-automation-security-checklist"
+    ],
+    "publishedAt": "2026-11-03",
+    "updatedAt": "2026-11-03",
+    "readTime": "6 min read",
+    "sections": [
+      {
+        "heading": "Remote access needs several independent checks",
+        "paragraphs": [
+          "A computer agent can work with your browser, files, and terminal. Access to that computer deserves the same care as access to your own keyboard. A private network route, an account login, and encryption each solve a different part of that problem.",
+          "Aglit combines those layers: a private route to the computer, explicit account and device authorization, optional device security-code verification, and encrypted session payloads. Our new SSH integration reuses that private route and the maintained OpenSSH implementation."
+        ]
+      },
+      {
+        "heading": "A private device route behind a public authenticated API",
+        "paragraphs": [
+          "In production, Aglit routes supported remote-device requests through Cloudflare Workers VPC bindings and the computer's existing private Cloudflare Tunnel. This lets our application reach the device without publishing a raw SSH service or asking you to forward a router port.",
+          "There is still a public HTTPS and WebSocket API. It is the authenticated application entry point. Calling the entire system “no public endpoint” would be inaccurate: the API is reachable, while the device service stays behind the private route. The SSH route fails closed when its required private transport is unavailable.",
+          "Private routing is one boundary, not an access grant. The public API checks authentication and authorization, and the destination runtime independently checks the session and requested operation. A supplied device ID, claimed role, or network location does not by itself authorize a shell. Development uses an explicitly configured private Tailscale route; production does not fall back to that development map."
+        ]
+      },
+      {
+        "heading": "What our device security code adds to account sign-in",
+        "paragraphs": [
+          "Account authentication establishes who is asking. Aglit's optional Anywhere Access security-code setting adds verification at the destination computer: when a challenge is required, the connecting client must complete it using the code shown on that computer before the protected session or key exchange can proceed.",
+          "The product calls this setting two-factor authentication, or 2FA. More precisely, it is a device-verification step in addition to account sign-in. It is separate from the MFA settings on your Google or other identity-provider account. A challenge expires, has a bounded number of attempts, and is consumed when successfully verified.",
+          "An approved session can be reused; this does not mean entering a code for every command. Review and revoke sessions you no longer trust. Codes can also be phished or relayed, so we do not describe this code-based mechanism as phishing-resistant MFA or claim a formal authentication assurance certification."
+        ]
+      },
+      {
+        "heading": "What end-to-end encryption covers",
+        "paragraphs": [
+          "HTTPS protects the connection to Aglit's public API. Application-level encryption adds a separate boundary for the supported remote-session channel: sensitive request and response payloads are encrypted between the authorized client and the destination runtime using authenticated encryption. The implementation uses AES-256-GCM for that payload layer, alongside device identity and signed-request checks.",
+          "For SSH, OpenSSH also performs its own end-to-end key exchange and encryption between the connecting SSH client and the SSH process on the destination. The routing service carries that SSH ciphertext. The CLI requires a device fingerprint obtained through an independently trusted channel, then checks the session's SSH host key rather than silently accepting an unknown host.",
+          "The scope matters. Routing identifiers, account information needed for authorization, timing, and other transport metadata are not all hidden. Cloud-hosted features have their own trust boundaries. If you send content to a model, speech, or other configured provider, that provider receives the content needed to serve the request. “End-to-end” here is not a promise that every feature is invisible to every service.",
+          "Encryption also depends on trustworthy endpoints and client software. A compromised computer, browser, authorized account, or application delivery path can defeat protections at the endpoint. Encryption cannot prevent an already authorized shell from reading files that its operating-system user can access."
+        ]
+      },
+      {
+        "heading": "SSH is explicit, personal, and off by default",
+        "paragraphs": [
+          "The setting is called “Allow SSH between your devices.” It is off by default and bound to the current signed-in account. The initial implementation supports personal macOS Computer Use installations on both ends. Team visibility or employee access does not automatically grant SSH access.",
+          "Aglit uses stock OpenSSH with temporary session keys and strict host verification. The server runs as the installation's operating-system user. It disables password and root login, forwarding, and user SSH rc execution for these sessions. It does not enable system Remote Login or introduce a public port-22 listener.",
+          "The implementation briefly uses a loopback-only socket to hand a connection to OpenSSH, then closes that listener before returning the prepared session. No SSH listener is retained for the live session. This is a shell with the user's normal OS authority, not a sandbox. Disconnecting does not undo commands or detached work that has already started."
+        ]
+      },
+      {
+        "heading": "Access must remain valid while a session is running",
+        "paragraphs": [
+          "An accepted connection is not a permanent grant. The runtime rechecks the current owner, the SSH setting, viewer-session validity, and personal device enrollment during a live session. Turning SSH off on the destination closes its managed sessions and removes their temporary key files.",
+          "Network failures and unavailable enrollment checks fail closed. These checks have intervals and timeouts, so we do not promise instantaneous revocation in every network condition. Keep the destination updated, protect its OS account, and disable SSH whenever you no longer need it."
+        ]
+      },
+      {
+        "heading": "What we verified, and what is still rolling out",
+        "paragraphs": [
+          "On November 3, 2026, we ran a real owner-authenticated CLI SSH connection between two separate Macs through the production private Cloudflare route. We independently checked the destination fingerprint, OS username, and hostname, and verified an exact 64 KiB command output.",
+          "Focused security checks rejected the wrong device fingerprint, unauthenticated and invalid-token API requests, an unauthenticated WebSocket upgrade, and a new connection after the destination opted out. Disabling SSH during a live PTY session closed the client, terminated the managed SSH processes and the test command, and removed session keys. The managed SSH processes had no retained TCP listener.",
+          "These are internal functional and security checks, not an independent penetration audit or a guarantee that no vulnerability exists. The verified SSH runtime is a macOS canary release. Stable paired CLI rollout remains gated; Windows SSH hosting and native SSH execution on mobile are not qualified by these tests. Existing mobile Anywhere Access does not require enabling a new VPN for this architecture."
+        ]
+      },
+      {
+        "heading": "Using remote access carefully",
+        "paragraphs": [
+          "Use the device security-code option when you want that additional verification step. Keep your identity-provider MFA enabled, maintain OS updates, and verify device fingerprints through a channel you already trust. Only enable SSH on devices where you intend to allow an authenticated owner shell.",
+          "Our aim is to make remote access useful while keeping its boundaries explicit: private device routing, checked account and device access, encrypted payloads, and a way to revoke the session. We will keep publishing the scope of what we have verified as the rollout progresses."
+        ]
+      },
+      {
+        "heading": "Further reading",
+        "paragraphs": [
+          "The underlying technologies and authentication guidance are documented by their maintainers:"
+        ],
+        "links": [
+          {
+            "label": "Cloudflare Workers VPC: private network bindings",
+            "url": "https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/"
+          },
+          {
+            "label": "OpenSSH: encryption and authentication features",
+            "url": "https://www.openssh.org/features.html"
+          },
+          {
+            "label": "NIST: authentication methods and phishing resistance",
+            "url": "https://pages.nist.gov/800-63-4/sp800-63b/authenticators/"
+          }
+        ]
+      }
+    ]
+  },
   {
     slug: 'secure-computer-agent-guide',
     title: 'Real Computer Automation Guide: How to Automate Without Losing Control',
@@ -315,7 +420,7 @@ export const BLOG_TOPICS: BlogTopicEntry[] = [
       'Explore real computer automation best practices, platform comparisons, and rollout guidance for controlled automation.',
     keywords:
       'secure computer agent, OpenClaw alternative, AI computer agent security, approval-first automation',
-    featuredSlugs: ['secure-computer-agent-guide', 'openclaw-alternative-secure-agent'],
+    featuredSlugs: ['private-tunnels-2fa-end-to-end-encryption', 'secure-computer-agent-guide', 'openclaw-alternative-secure-agent'],
   },
   {
     slug: 'browser-automation-security',
