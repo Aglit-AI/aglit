@@ -67,8 +67,12 @@ class CodexHistory {
   }
 
   async list(options = {}) {
-    const input = page(options);
+    const { searchTerm, ...pagination } = options;
+    if (searchTerm !== undefined && (typeof searchTerm !== 'string' || !searchTerm.trim() || searchTerm.length > 1024))
+      throw new Error('Invalid native history search');
+    const input = page(pagination);
     const response = await this.adapter.listThreads({ ...input, sortKey: 'updated_at', sortDirection: 'desc',
+      ...(searchTerm !== undefined ? { searchTerm: searchTerm.trim() } : {}),
       sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown'] });
     if (!Array.isArray(response?.data)) throw new Error('Invalid native thread page');
     return {

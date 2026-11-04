@@ -1298,7 +1298,15 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return value.devices;
     };
     return { ...localComputers.computers,
-      async listRemote() { return { employees: roster().map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}) })) }; },
+      async listRemote() {
+        const current = mobileRosterRef.current;
+        if (current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
+        // Retry must refresh the authenticated inventory, not replay its cached error.
+        const devices = current.owner === remoteEmployeeAccount && current.loaded && !current.error
+          ? current.devices : await loadRemoteDevices();
+        if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee list unavailable');
+        return { employees: devices.map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}) })) };
+      },
       async editRemote({ id }: { id: string }) {
         const device = roster().find(device => device.deviceId === id);
         if (!device) throw new Error('Employee unavailable');
@@ -1322,7 +1330,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         localComputers.close();
       },
     };
-  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice]);
+  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice, loadRemoteDevices]);
   useEffect(() => {
     const target = pendingRemoteSettings.current;
     if (target && target.account !== remoteEmployeeAccount) { pendingRemoteSettings.current = null; return; }
