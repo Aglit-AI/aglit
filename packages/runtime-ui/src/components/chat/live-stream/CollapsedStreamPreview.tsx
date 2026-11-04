@@ -34,7 +34,7 @@ import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/Desktop
 import { ToolIcon } from '../shared/ToolIcon';
 import { resolveStreamToolPresentation } from '../shared/streamToolPresentation';
 import { StreamPreviewThumbnailFrame } from './StreamPreviewThumbnailFrame';
-import { TerminalStreamView } from './TerminalStreamView';
+import { TerminalStreamView } from './LazyTerminalStreamView';
 import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
 import { isRenderableVisualFrameSrc } from './frameSrcSelection';
 import { isDesktopLiveStream } from './liveStreamSurfaceEligibility';

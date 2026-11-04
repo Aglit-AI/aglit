@@ -267,10 +267,12 @@ export class MobileCodexAdapter {
     this.bindSelection();
     if (!this.available) return false;
     await connection.open();
+    const generation = connection.generation;
     timing?.mark('runtime_ready');
     const connected = connection.provider !== 'codex'
       ? connection.verifiedProxy && (await mobileProxyModels()).length > 0
       : (await connection.request('account/read', { refreshToken: false })).account?.type === 'chatgpt';
+    if (generation !== connection.generation) throw new Error('Provider account changed');
     timing?.mark('account_ready');
     return connected;
   }

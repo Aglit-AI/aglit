@@ -16,6 +16,7 @@ type RuntimeOptions = {
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
   models?(): Promise<Array<{ id: string; name: string }>>;
   voiceAvailable?(): Promise<boolean>;
+  voiceGeneration?(): number;
   settings?(): { enableAutopilotByDefault: boolean; riskInstructions: string; skillNotes: string };
   updateApprovalSettings?(settings: { enableAutopilotByDefault: boolean; riskInstructions: string }): Promise<void>;
   updateSkillNotes?(text: string): Promise<void>;
@@ -66,6 +67,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
   let invalidated = false;
   const invalidationListeners = new Set<() => void>();
   const openStreams = new Set<() => void>();
+  let voiceCheck: { generation: number; available: boolean; pending: boolean; checkedAt: number } | undefined;
   const agent = () => ({ id: sessions.agentId, name: options.state().assistant_name,
     shortDescription: 'Assistant on this phone',
     systemPrompt: options.state().system_prompt ?? '',
@@ -138,11 +140,21 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
   return {
     version: 1, kind: 'mobile',
     async getConnectionState() {
-      let voiceAvailable = false;
-      if (!invalidated && options.state().configured && options.state().provider === 'codex' && options.state().provider_connected === true) {
-        try { voiceAvailable = await options.voiceAvailable?.() === true; } catch { /* Unverified account capability stays hidden. */ }
+      const state = options.state();
+      const generation = options.voiceGeneration?.() ?? 0;
+      if (!invalidated && state.configured && state.provider === 'codex' && state.provider_connected === true) {
+        if (!voiceCheck || voiceCheck.generation !== generation || (!voiceCheck.pending && Date.now() - voiceCheck.checkedAt >= 30000)) {
+          const check: NonNullable<typeof voiceCheck> = { generation, available: voiceCheck?.generation === generation && voiceCheck.available, pending: true, checkedAt: Date.now() };
+          voiceCheck = check;
+          // Voice discovery cannot hold local chat readiness behind an account RPC.
+          void Promise.resolve().then(() => options.voiceAvailable?.()).then(available => {
+            if (!invalidated && voiceCheck === check && (options.voiceGeneration?.() ?? 0) === generation) check.available = available === true;
+          }).catch(() => { check.available = false; }).finally(() => { check.pending = false; check.checkedAt = Date.now(); });
+        }
+      } else {
+        voiceCheck = undefined;
       }
-      return { version: 1, state: invalidated ? 'disconnected' : options.state().configured ? 'ready' : 'setup', deviceId: sessions.deviceId, voiceAvailable: !invalidated && voiceAvailable };
+      return { version: 1, state: invalidated ? 'disconnected' : state.configured ? 'ready' : 'setup', deviceId: sessions.deviceId, voiceAvailable: !invalidated && voiceCheck?.generation === generation && voiceCheck.available === true };
     },
     onInvalidated(listener) { invalidationListeners.add(listener); return () => { invalidationListeners.delete(listener); }; },
     invalidate() {

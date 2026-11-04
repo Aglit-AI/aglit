@@ -18,7 +18,7 @@ import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { useIsTimelineToolPreview } from '../tool-previews/TimelineToolPreviewContext';
 import { useToolPreviewFocus } from '../tool-previews/preview-focus';
 import { ToolPreviewHeader, useIsToolPreviewBody } from '../tools/components/ToolPreviewHeader';
-import { TerminalStreamView } from './TerminalStreamView';
+import { TerminalStreamView } from './LazyTerminalStreamView';
 import { isTerminalTranscriptPath } from './terminalAssetPath';
 import { capTerminalContentForVariant } from './terminalContentLimits';
 import { hasVisibleTerminalText, resolveTerminalPreviewContent } from './terminalPreviewState';

@@ -55,6 +55,7 @@ export class OnDeviceComputer {
   workspace: ComputerWorkspace;
   private configuration: ConfigureOnDeviceComputerInput | null;
   private providerConnected = false;
+  initialProviderReady: Promise<boolean> = Promise.resolve(false);
   private selectedProvider: MobileOAuthProvider = 'codex';
   private activeTurn: AbortController | null = null;
   private activeTerminal: AbortController | null = null;
@@ -110,8 +111,16 @@ export class OnDeviceComputer {
       computer.terminal = new LinuxTerminal(computer.linux, async url => (await computer.browserAction({ action: 'browser_navigate', url })).text);
       computer.appendTerminal('Starting this computer’s ARM64 Linux guest. Its port 8000 is available at ' + computer.linux.origin + '\n');
     }
-    try { computer.providerConnected = await computer.adapter.connected(); }
-    catch (error) { computer.emit({ role: 'system', text: `Provider is unavailable: ${(error as Error).message}` }); }
+    // Opening saved local work must not wait for provider startup or account RPCs.
+    // Inference and setup still verify the original provider through the adapter.
+    const providerStarted = performance.now();
+    computer.initialProviderReady = computer.providerStatus().catch(error => {
+      computer.emit({ role: 'system', text: `Provider is unavailable: ${(error as Error).message}` });
+      return false;
+    }).then(connected => {
+      console.info('[MobileStartupTiming]', JSON.stringify({ stage: 'provider-ready', ms: Math.round(performance.now() - providerStarted), connected }));
+      return connected;
+    });
     return computer;
   }
 
@@ -166,7 +175,12 @@ export class OnDeviceComputer {
     this.selectedProvider = provider; this.providerConnected = false; this.adapter.clear();
     bindNativeCodexAccount(this.storage.providerNamespace, provider);
   }
-  async providerStatus() { this.providerConnected = await this.adapter.connected(); return this.providerConnected; }
+  async providerStatus() {
+    const provider = this.selectedProvider;
+    const connected = await this.adapter.connected();
+    if (provider !== this.selectedProvider) return false;
+    this.providerConnected = connected; return connected;
+  }
   async updateCodexMemory(input: { name: string; text: string; expectedText: string }) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current operation before editing memories');
     this.providerBusy = true;

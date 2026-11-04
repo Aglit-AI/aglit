@@ -50,6 +50,7 @@ export function getLocalComputer(computerRef?: LocalComputerRef) {
 }
 export type NativeRuntimeDiagnostic = { operationId: string; status: number; error?: string; tool?: string; action?: string };
 export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) => void, computerRef?: LocalComputerRef, employeeTool?: import('./employeeTool').MobileEmployeeTool) {
+  const started = performance.now();
   await requireMobileComputerTerms();
   const key = cacheKey(computerRef);
   if (employeeTool) employeeTools.set(key, employeeTool); else employeeTools.delete(key);
@@ -84,6 +85,8 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   taskStores.set(key, openingTasks);
   const tasks = await openingTasks;
   if (taskStores.get(key) !== openingTasks) { await tasks.close(); throw new Error('Mobile task runtime replaced'); }
+  // Tasks skipped while the provider was warming must resume on this same host.
+  void runtime.initialProviderReady.then(connected => { if (connected && taskStores.get(key) === openingTasks) tasks.wake(); });
   taskTools.set(key, { description: 'Manage tasks saved on this phone. request_json is a JSON object with action: list, get, create, update, delete, run, cancel, list_runs, get_run, get_active_count, or open_project_chat. create requires name; update/get/delete/run/cancel/list_runs/get_run require taskId; get_run also requires runId; open_project_chat requires task_id. create/update accept description, kind (task/project), status (draft/active/paused/completed), priority, parentTaskId, blockedByTaskIds, trigger and sequence. Default sequence sends description or name to this phone assistant. Do not supply sequence overrides, attachments, agent IDs, email/webhook triggers or custom cron. Time triggers only: {type:time,frequency:once|hourly|daily|weekly|monthly,startDate:YYYY-MM-DD,timeOfDay:HH:mm,timezone:IANA,daysOfWeek:[0..6]}. Run saved tasks without overrides. Execution resumes while this computer is open in Aglit; local alerts remind users to open it.', execute: input => tasks.execute(input) });
   const taskForeground = AppState.addEventListener('change', state => { if (state === 'active') tasks.wake(); });
   let surface: DesktopSurface | null = null;
@@ -230,7 +233,9 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       report?.({ operationId: 'ensureDesktopLiveStream', status: 503, error: error instanceof Error ? error.message : 'Unable to announce the mini desktop' });
     }
   });
+  console.info('[MobileStartupTiming]', JSON.stringify({ stage: 'local-host-ready', ms: Math.round(performance.now() - started) }));
   const base = createMobileNativeRuntime({
+    voiceGeneration: () => mobileCodexVoiceRpc.generation,
     employeeTool: employeeTools.get(key), computer: runtime, sessions: store, tasks, voiceAvailable: async () => codexVoicePlanEligible(await mobileCodexVoicePlan(computerRef?.accountNamespace)), memories: () => runtime.codexMemories(), updateMemory: input => runtime.updateCodexMemory(input), updateName: name => runtime.updateName(name), updateSystemPrompt: prompt => runtime.updateSystemPrompt(prompt), settings: () => runtime.agentSettings(), updateApprovalSettings: settings => runtime.updateApprovalSettings(settings), updateSkillNotes: text => runtime.updateSkillNotes(text), models: () => runtime.providerModels(), updateModelSelection: (provider, model) => runtime.updateModelSelection(provider, model), state: () => runtime.state(), validate: validateNativeInput, report });
   type VoiceCall = { callId: string; sessionId: string; preparing: boolean; negotiated?: boolean; accountPlan?: string;
     owner?: ReturnType<typeof createCodexVoiceGateway>; unsubscribe?: () => void };

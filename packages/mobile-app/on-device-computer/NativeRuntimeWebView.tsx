@@ -530,9 +530,9 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     hideKeyboardAccessoryView scalesPageToFit={false}
     contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false}
     allowsInlineMediaPlayback mediaPlaybackRequiresUserAction={false} allowsAirPlayForMediaPlayback={false}
-    // Source dependency fingerprints change during development. Keep those
-    // modules out of the persistent WebKit cache; native account/chat storage is separate.
-    incognito={__DEV__} cacheEnabled={!__DEV__}
+    // Honor source revalidation and versioned dependency URLs instead of
+    // discarding the whole renderer cache on every development launch.
+    cacheEnabled
     sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false} javaScriptCanOpenWindowsAutomatically={false}
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
     mixedContentMode="never" setSupportMultipleWindows={false} allowsBackForwardNavigationGestures={false}

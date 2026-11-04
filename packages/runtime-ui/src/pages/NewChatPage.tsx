@@ -107,7 +107,6 @@ import {
   PENDING_NEW_CHAT_SESSION_KEY,
   normalizeTodos,
 } from '../components/chat/new-chat/newChatUtils';
-import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import {
   p1_livestreamTools,
@@ -184,6 +183,7 @@ import {
 
 const ChatDialog = React.lazy(() => import('../components/chat/dialog/ChatDialog').then(module => ({ default: module.ChatDialog })));
 const RemoteChatPage = React.lazy(() => import('../pages/RemoteChatPage').then(module => ({ default: module.RemoteChatPage })));
+const TodoListDialog = React.lazy(() => import('../components/chat/shared/TodoListDialog').then(module => ({ default: module.TodoListDialog })));
 
 const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undefined): boolean =>
   Boolean(streams && Object.keys(streams).length > 0);
@@ -2786,6 +2786,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     agentId: string;
   } | null>(null);
   const [todoDialogOpen, setTodoDialogOpen] = React.useState(false);
+  const [todoDialogMounted, setTodoDialogMounted] = React.useState(false);
+  React.useEffect(() => { if (todoDialogOpen) setTodoDialogMounted(true); }, [todoDialogOpen]);
   const [queuedMessages, setQueuedMessages] = React.useState<SessionTodoItem[]>([]);
   const queuedPendingCount = React.useMemo(
     () => deriveQueuedTodoPendingCount({ items: queuedMessages }) ?? 0,
@@ -7664,7 +7666,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         </div>
       ) : null}
 
-      <TodoListDialog
+      {todoDialogOpen || todoDialogMounted ? <React.Suspense fallback={null}><TodoListDialog
         isOpen={todoDialogOpen}
         onClose={() => setTodoDialogOpen(false)}
         todos={queuedMessages}
@@ -7678,7 +7680,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         onMarkTodoDone={todoId => {
           void handleMarkTodoDone(todoId);
         }}
-      />
+      /></React.Suspense> : null}
     </div>
   );
 });

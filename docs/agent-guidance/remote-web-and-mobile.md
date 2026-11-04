@@ -10,6 +10,34 @@ After Aglit sign-in, restore the existing account and authorized remote devices.
 
 For setup/auth/runtime refactors, inspect the actual physical phone: cold-open local setup or the existing computer without Aglit login; enter optional sign-in and return with Back; then verify signed-in account reuse and an authorized remote connection. Preserve the existing UI, current-turn chat, tool previews, approvals, tasks and streaming. A successful build or account page is not proof that remote control works.
 
+Opening saved local work must not wait for the provider process or its account
+read. Restore the local host and shared UI while the original provider warms;
+wake that same host's saved tasks after successful provider verification. Setup,
+text inference and voice negotiation retain their existing account checks.
+Readiness polls return local readiness immediately. Voice capability discovery
+runs separately, retains only the same native provider generation, and leaves
+unverified capabilities hidden. Terminal emulation loads when a terminal is
+rendered, rather than during every new-chat startup.
+Closed todo/approval dialogs must not eagerly import the tool-response graph.
+Warm the full conversation timeline after the new-chat shell paints; retain the
+submitted user text in the shared user card while that renderer loads.
+
+The local runtime WebView honors HTTP caching in development as in production.
+Vite source revalidation and fingerprinted dependency URLs own freshness; do not
+use an incognito/no-cache WebView to work around stale dependencies. Ordinary
+chat/task navigation stays within the retained document. An explicit same-origin development
+reload must admit a new document and its fresh native bootstrap so the existing
+Reload recovery can actually repair a failed module load.
+
+There is no separate “Opening your mini computer” page while importing the
+shared product. Keep actual connection/error recovery. Measure native
+`MobileStartupTiming` host/provider phases separately from renderer native
+capability, metadata, UI import and composer-mount reports. Import timing starts
+at the original preload, not when React later consumes its cached promise.
+Aglit (Dev)'s private Vite module requests are separate from production asset
+timing; neither a fast module fetch nor syntax compilation establishes physical
+cold-launch acceptance.
+
 ## Encrypted iOS notification presentation
 
 Private APNs alerts carry a generic outer body and a signed encrypted payload.
