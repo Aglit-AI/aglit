@@ -1,3 +1,5 @@
+import { gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
+import { accountPasskeyPolicy } from '../services/passkey-service';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode } from './email-login-shared';
 import { enrolledComputerIdentity } from './computer-identity';
@@ -138,6 +140,7 @@ type Variables = {
 };
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
+  PASSKEY_STATE?: DurableObjectNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
@@ -2208,7 +2211,7 @@ app.use('*', async (c, next) => {
   ensureMutableResponse(c);
   const preserveExistingSecurityHeaders = c.req.path.startsWith('/remote-access/');
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
-    if (preserveExistingSecurityHeaders && c.res.headers.has(key)) {
+    if ((preserveExistingSecurityHeaders || c.req.path.endsWith('/auth/passkeys/page')) && c.res.headers.has(key)) {
       return;
     }
     c.res.headers.set(key, value);
@@ -2697,6 +2700,9 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
     lastName: googleUserInfo.family_name || '',
     picture: googleUserInfo.picture,
   } satisfies AuthenticatedContextUser;
+  if ((await accountPasskeyPolicy(c.env, authenticatedUser.email)).enabled) {
+    return c.json({ error: 'Passkey verification required. Sign in to Aglit again.', code: 'passkey_required' }, 401);
+  }
   setAuthenticatedContext(c, {
     actor: authenticatedUser,
     subject: authenticatedUser,
@@ -2721,6 +2727,8 @@ const USER_WORKER_ROOT_PUBLIC_ROUTES = [
   buildRouteMatcher('HEAD', /^\/api\/workspace-branding\/logo$/),
   buildRouteMatcher('OPTIONS', /^\/session\/sync$/),
   buildRouteMatcher('POST', /^\/session\/sync$/),
+  buildRouteMatcher('POST', /^\/auth\/passkeys\/(?:options|verify|complete)$/),
+  buildRouteMatcher('GET', /^\/auth\/passkeys\/page$/),
   buildRouteMatcher('POST', /^\/create-with-oauth\/?$/),
   buildRouteMatcher('POST', /^\/auth\/email\/demo-eligibility$/),
   buildRouteMatcher('POST', /^\/auth\/email\/request-code$/),
@@ -2983,6 +2991,14 @@ const deriveEmailLoginNames = (email: string): { firstName: string; lastName: st
 };
 
 app.use('*', createDefaultDenyAuthMiddleware(USER_WORKER_PUBLIC_ROUTES, requireAuth));
+app.use('*', gatePasskeyLogin);
+app.get('/auth/passkeys/page', handlePasskeyPublic);
+app.post('/auth/passkeys/options', handlePasskeyPublic);
+app.post('/auth/passkeys/verify', handlePasskeyPublic);
+app.post('/auth/passkeys/complete', handlePasskeyPublic);
+app.get('/me/passkeys', handlePasskeyAccount);
+app.post('/me/passkeys/enroll', handlePasskeyAccount);
+app.post('/me/passkeys/disable', handlePasskeyAccount);
 
 type TelemetryLogLevel = 'info' | 'warn' | 'error';
 
@@ -4926,6 +4942,12 @@ app.post('/refresh-token', async c => {
       }
     }
 
+    if (user && (await accountPasskeyPolicy(c.env, user.email)).enabled) {
+      const token = authService.extractSessionFromCookie(c.req.header('Cookie') ?? null) || c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER);
+      const verified = token ? await authService.validateSession(token, { throwOnUnavailable: true }) : null;
+      if (!verified || verified.email.toLowerCase() !== user.email.toLowerCase())
+        return c.json({ error: 'Sign in again to verify your passkey.', code: 'passkey_required' }, 401);
+    }
     return c.json({
       accessToken: result.accessToken,
       refreshToken: result.refreshToken, // Return new refresh token if provided

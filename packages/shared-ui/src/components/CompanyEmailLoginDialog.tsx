@@ -10,7 +10,8 @@ import {
   useState,
 } from 'react';
 
-import { AlertTriangle, X } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
+import { AuthenticationDialogHeader } from './AuthenticationDialogHeader';
 
 import { OneTimeCodeField } from './OneTimeCodeField';
 
@@ -96,7 +97,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
   verificationCodeMaxLength = 6,
   contextPanel,
   className = '',
-  contentClassName = 'px-4 pt-4 sm:px-6 sm:pt-5',
+  contentClassName = 'px-8 pb-8',
   headerClassName = '',
   companyLogoSrc = null,
   companyName,
@@ -280,38 +281,11 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
 
   return (
     <div
-      className={`w-full overflow-hidden rounded-[28px] border border-black/10 bg-white text-black shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)] ${className}`.trim()}
+      className={`w-full overflow-hidden rounded-2xl border border-black/10 bg-white text-black shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)] ${className}`.trim()}
     >
-      {showHeader ? (
-        <div
-          className={`flex flex-shrink-0 items-center justify-between border-b border-black/10 px-4 py-4 sm:px-6 sm:py-5 ${headerClassName}`.trim()}
-        >
-          <div className="flex items-center gap-3">
-            {companyLogoSrc ? (
-              <span className="inline-flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded-xl bg-transparent">
-                <img
-                  src={companyLogoSrc}
-                  alt={companyName || 'Company logo'}
-                  className="h-full w-full object-contain"
-                />
-              </span>
-            ) : null}
-            <div className="flex flex-col gap-1">
-              <h2 className="text-sm font-semibold leading-tight text-black sm:text-lg">{title}</h2>
-            </div>
-          </div>
-          {showCloseButton ? (
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-black/10 bg-white text-black/60 transition hover:border-black/25 hover:text-black"
-              aria-label="Close"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      {showHeader && <AuthenticationDialogHeader title={title}
+        onClose={showCloseButton ? onClose : undefined} companyLogoSrc={companyLogoSrc}
+        companyName={companyName} className={headerClassName} />}
 
       <form onSubmit={handleSubmit} className={`space-y-4 ${contentClassName}`.trim()}>
         <p className="text-sm leading-relaxed text-black/65">{emailPromptText}</p>

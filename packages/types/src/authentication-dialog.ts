@@ -1,0 +1,21 @@
+/** Shared visual contract for account authentication prompts and completion pages. */
+export const AUTHENTICATION_SECURITY_ICON_SVG = '<svg viewBox="0 0 48 48" width="48" height="48" fill="none" aria-hidden="true"><path d="M24 5 39 11v11c0 10-7 17-15 21C16 39 9 32 9 22V11L24 5Z" fill="#fafafa" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><rect x="17" y="21" width="14" height="11" rx="3" fill="white" stroke="currentColor" stroke-width="1.6"/><path d="M20 21v-4a4 4 0 0 1 8 0v4M24 25v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+export const AUTHENTICATION_DIALOG_CSS = `
+.aglit-auth-page{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;background:#fff;color:#171717;font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color-scheme:light}
+.aglit-auth-dialog{box-sizing:border-box;width:calc(100% - 48px);max-width:400px;padding:32px 20px;text-align:center;background:#fff;color:#171717;font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+dialog.aglit-auth-dialog{border:1px solid #e5e5e5;border-radius:16px;margin:auto;padding:32px}
+dialog.aglit-auth-dialog::backdrop{background:rgb(0 0 0 / .25)}
+.aglit-auth-dialog .auth-icon{display:flex;align-items:center;justify-content:center;width:48px;height:48px;margin:0 auto 24px}
+.aglit-auth-dialog .auth-icon svg{width:48px;height:48px}
+.aglit-auth-dialog h1,.aglit-auth-dialog h2{margin:0 0 12px;font-size:24px;line-height:1.3;font-weight:600;letter-spacing:-.035em}
+.aglit-auth-dialog p{margin:0;font-size:14px;line-height:1.6;color:#667085;overflow-wrap:anywhere}
+.aglit-auth-dialog .auth-footnote{margin-top:12px}
+.aglit-auth-dialog .auth-actions{display:flex;justify-content:center;align-items:center;gap:12px;margin-top:24px}
+.aglit-auth-dialog button,.aglit-auth-dialog .auth-primary{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 20px;border:1px solid #171717;border-radius:8px;background:#171717;color:#fff;text-decoration:none;font-family:inherit;font-size:14px;font-weight:600;line-height:1.4;cursor:pointer}
+.aglit-auth-dialog button{font-family:inherit;font-size:14px;font-weight:600}
+.aglit-auth-dialog .auth-secondary{background:transparent;color:#667085;border-color:transparent}
+.aglit-auth-dialog button:disabled{opacity:.5;cursor:wait}
+.aglit-auth-dialog button:focus-visible,.aglit-auth-dialog a:focus-visible{outline:2px solid #171717;outline-offset:4px}
+.aglit-auth-dialog button[hidden]{display:none}
+`;

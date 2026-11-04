@@ -129,6 +129,7 @@ export interface RemoteChatEnv extends PrivateDeviceTransportEnv {
   EMAIL_TO_USER_ID: KVNamespace;
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
+  PASSKEY_STATE?: DurableObjectNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
   TEAM_ACCESS_STATE?: DurableObjectNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;

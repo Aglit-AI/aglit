@@ -9,6 +9,11 @@
  * Update the OpenAPI spec first, then regenerate the client/types.
  */
 
+import { completePasskeyLogin } from './passkey-login';
+export { completePasskeyLogin, openBrowserPasskeyPage, type OpenPasskeyPage } from './passkey-login';
+export { AUTHENTICATION_SECURITY_ICON_SVG as PASSKEY_SECURITY_ICON_SVG } from '@aglit-ai/types';
+
+
 export { GENERATED_PUBLIC_API_ROUTE_SPECS } from './generated-routes';
 /**
  * AUTO-GENERATION NOTICE
@@ -451,6 +456,7 @@ export type PublicApiRequestPreparer = <Path extends PublicApiRoutePath>(context
 }) => MaybePromise<PublicApiRequestPreparation | void>;
 
 export type PublicApiClientConfig = {
+  openPasskeyPage?: import('./passkey-login').OpenPasskeyPage;
   baseUrl: string;
   fetch?: typeof fetch;
   credentials?: RequestCredentials;
@@ -993,13 +999,14 @@ export const createPublicApiClient = (config: PublicApiClientConfig) => {
       }
     }
 
-    return await fetchImpl(url, {
+    const response = await fetchImpl(url, {
       method,
       headers,
       body,
       signal: options?.signal,
       credentials: options?.credentials ?? config.credentials,
     });
+    return completePasskeyLogin(response, url, config.openPasskeyPage, fetchImpl, options?.signal);
   };
 
   const invoke = async <Path extends PublicApiRoutePath>(

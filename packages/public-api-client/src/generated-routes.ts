@@ -440,6 +440,29 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['AccountTeamSetup'];
     output: components['schemas']['TeamManagementTeam'];
   };
+  '/users/auth/passkeys/complete': {
+    input: {
+  "ticket": string;
+};
+    output: components['schemas']['GenericObject'];
+  };
+  '/users/auth/passkeys/options': {
+    input: {
+  "ticket": string;
+};
+    output: components['schemas']['GenericObject'];
+  };
+  '/users/auth/passkeys/page': {
+    input: {};
+    output: unknown;
+  };
+  '/users/auth/passkeys/verify': {
+    input: {
+  "ticket": string;
+  "credential": Record<string, unknown>;
+};
+    output: components['schemas']['GenericObject'];
+  };
   '/users/create-with-oauth': {
     input: components['schemas']['PublicApiCreateUserWithOAuthRequest'];
     output: components['schemas']['PublicApiCreateUserWithOAuthResponse'];
@@ -494,6 +517,18 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['PublicApiOpenedChatLayoutResponse'] | {
   "saved": boolean;
 };
+  };
+  '/users/me/passkeys': {
+    input: {};
+    output: components['schemas']['GenericObject'];
+  };
+  '/users/me/passkeys/disable': {
+    input: Record<string, unknown>;
+    output: components['schemas']['GenericObject'];
+  };
+  '/users/me/passkeys/enroll': {
+    input: Record<string, unknown>;
+    output: components['schemas']['GenericObject'];
   };
   '/users/me/push/devices': {
     input: {} | components['schemas']['PublicApiPushDeviceRegistrationRequest'];
@@ -617,6 +652,29 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PublicApiEmailVerifyCodeRequest'];
     output: components['schemas']['PublicApiEmailVerifyCodeResponse'];
   };
+  '/auth/passkeys/complete': {
+    input: {
+  "ticket": string;
+};
+    output: components['schemas']['GenericObject'];
+  };
+  '/auth/passkeys/options': {
+    input: {
+  "ticket": string;
+};
+    output: components['schemas']['GenericObject'];
+  };
+  '/auth/passkeys/page': {
+    input: {};
+    output: unknown;
+  };
+  '/auth/passkeys/verify': {
+    input: {
+  "ticket": string;
+  "credential": Record<string, unknown>;
+};
+    output: components['schemas']['GenericObject'];
+  };
   '/me/delete-account': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -633,6 +691,18 @@ export interface GeneratedPublicApiRoutes {
   };
   '/me/logout': {
     input: {};
+    output: components['schemas']['GenericObject'];
+  };
+  '/me/passkeys': {
+    input: {};
+    output: components['schemas']['GenericObject'];
+  };
+  '/me/passkeys/disable': {
+    input: Record<string, unknown>;
+    output: components['schemas']['GenericObject'];
+  };
+  '/me/passkeys/enroll': {
+    input: Record<string, unknown>;
     output: components['schemas']['GenericObject'];
   };
   '/me/push/devices': {
@@ -1334,6 +1404,38 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["requestId","teamId","companyId","teamName","workspaceId","managerAgentId","managerDeviceId","deviceIds"],
   },
+  '/users/auth/passkeys/complete': {
+    pathTemplate: '/users/auth/passkeys/complete',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["ticket"],
+  },
+  '/users/auth/passkeys/options': {
+    pathTemplate: '/users/auth/passkeys/options',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["ticket"],
+  },
+  '/users/auth/passkeys/page': {
+    pathTemplate: '/users/auth/passkeys/page',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'text',
+    requestBodyKeys: null,
+  },
+  '/users/auth/passkeys/verify': {
+    pathTemplate: '/users/auth/passkeys/verify',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["ticket","credential"],
+  },
   '/users/create-with-oauth': {
     pathTemplate: '/users/create-with-oauth',
     method: 'POST',
@@ -1413,6 +1515,30 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/users/me/passkeys': {
+    pathTemplate: '/users/me/passkeys',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/passkeys/disable': {
+    pathTemplate: '/users/me/passkeys/disable',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: [],
+  },
+  '/users/me/passkeys/enroll': {
+    pathTemplate: '/users/me/passkeys/enroll',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: [],
   },
   '/users/me/push/devices': {
     pathTemplate: '/users/me/push/devices',
@@ -1566,6 +1692,38 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["email","code"],
   },
+  '/auth/passkeys/complete': {
+    pathTemplate: '/auth/passkeys/complete',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: ["ticket"],
+  },
+  '/auth/passkeys/options': {
+    pathTemplate: '/auth/passkeys/options',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: ["ticket"],
+  },
+  '/auth/passkeys/page': {
+    pathTemplate: '/auth/passkeys/page',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'text',
+    requestBodyKeys: null,
+  },
+  '/auth/passkeys/verify': {
+    pathTemplate: '/auth/passkeys/verify',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: ["ticket","credential"],
+  },
   '/me/delete-account': {
     pathTemplate: '/me/delete-account',
     method: 'POST',
@@ -1597,6 +1755,30 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/me/passkeys': {
+    pathTemplate: '/me/passkeys',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/me/passkeys/disable': {
+    pathTemplate: '/me/passkeys/disable',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: [],
+  },
+  '/me/passkeys/enroll': {
+    pathTemplate: '/me/passkeys/enroll',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: [],
   },
   '/me/push/devices': {
     pathTemplate: '/me/push/devices',
