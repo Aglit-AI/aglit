@@ -254,6 +254,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   let voiceCall: VoiceCall | undefined;
   const voiceReady = () => alive && runtime.state().configured && runtime.state().provider_connected &&
     isMobileCodexAccount(computerRef?.accountNamespace);
+  if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 2 }));
   const voiceGateway: PrivateNativeVoiceGateway = {
     async answerOffer(input) {
       if (!input || typeof input !== 'object' || Array.isArray(input) ||
@@ -266,13 +267,24 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       if (voiceCall) throw new Error('Stop the current voice call before starting another.');
       const call: VoiceCall = { callId: input.callId, sessionId, preparing: true };
       voiceCall = call;
+      const started = performance.now();
+      const observed = new Set<string>();
+      const mark = (stage: string) => {
+        if (__DEV__ && observed.size < 16 && !observed.has(stage)) {
+          observed.add(stage);
+          console.info('[NativeVoiceTiming]', JSON.stringify({ stage, ms: Math.round(performance.now() - started) }));
+        }
+      };
+      mark('offer');
       try {
         call.accountPlan = await mobileCodexVoicePlan(computerRef?.accountNamespace);
         if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
         if (!codexVoicePlanEligible(call.accountPlan)) throw new Error('Codex voice requires an eligible paid ChatGPT account or a configured voice-capable proxy.');
+        mark('account-ready');
         const threadId = await store.prepareNativeVoiceThread(sessionId);
         call.preparing = false;
         if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
+        mark('thread-ready');
         call.owner = createCodexVoiceGateway(mobileCodexVoiceRpc,
           () => voiceReady() && voiceCall === call, OPENAI_CODEX_REALTIME_VOICES, {
             voiceInstructions: 'You are connected to the user’s Aglit mini computer on this phone. When asked to use its browser, files or terminal, delegate the work to the backing Codex agent in this same chat, which has the mini_computer tools. Wait for its actual results before claiming an action completed. The mini computer browser is separate from other iPhone apps.',
@@ -298,6 +310,10 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
           if (voiceCall !== call) return;
           if (message.method === 'bridge/failed') { void failVoice().catch(() => {}); return; }
           if (message.params?.threadId !== threadId) return;
+          // Development receipts contain stages only, never speech, SDP or IDs.
+          if (['thread/realtime/started', 'thread/realtime/sdp', 'thread/realtime/transcriptDone',
+            'thread/realtime/itemCompleted', 'thread/realtime/error', 'thread/realtime/closed',
+            'turn/started', 'item/tool/call'].includes(message.method ?? '')) mark(message.method!);
           void transcribe(message)?.catch(() => failVoice()).catch(() => {});
           if (message.method === 'turn/started' && typeof message.params.turn?.id === 'string')
             void store.observeNativeVoiceTurn(sessionId, threadId, message.params.turn.id).catch(() => {
@@ -310,8 +326,10 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         });
         const answer = await call.owner.gateway.answerOffer({ callId: input.callId, sdp: input.sdp, voice: input.voice });
         call.negotiated = true;
+        mark('negotiated');
         return answer;
       } catch (error) {
+        mark('failed');
         call.unsubscribe?.();
         // A cancelled start may finish after a newer call acquired this chat.
         // Only the current call may release the store's native voice owner.

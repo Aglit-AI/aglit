@@ -70,7 +70,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
   const surfaceSize = useRef({ width: 0, height: 0 });
   const hostLifetime = useRef<{
     epoch: number;
-    binding?: { attempt: number; authorized: boolean; computerRef?: LocalComputerRef; employeeTool?: Props['employeeTool'] };
+    binding?: { attempt: number; authorized: boolean; computerRef?: LocalComputerRef; employeeTool?: Props['employeeTool']; open: typeof openLocalHost };
     dispose?: () => void;
   }>({ epoch: 0 });
   useEffect(() => {
@@ -82,9 +82,12 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     });
     const binding = lifetime.binding;
     if (lifetime.dispose && binding?.attempt === attempt && binding.authorized === authorized &&
-      binding.computerRef === computerRef && binding.employeeTool === currentEmployeeTool) return cleanup;
+      binding.computerRef === computerRef && binding.employeeTool === currentEmployeeTool &&
+      binding.open === openLocalHost) return cleanup;
     lifetime.dispose?.(); lifetime.dispose = undefined;
-    lifetime.binding = { attempt, authorized, computerRef, employeeTool: currentEmployeeTool };
+    // Fast Refresh preserves this component's refs. Reuse the host only while
+    // its implementation is still current; otherwise it retains old voice/tools.
+    lifetime.binding = { attempt, authorized, computerRef, employeeTool: currentEmployeeTool, open: openLocalHost };
     if (!authorized) return cleanup;
     let cancelled = false, opened: Host | undefined, disposeSetup: (() => void) | undefined;
     setError(''); setStorageNotice(''); setConfigured(false);
@@ -116,6 +119,15 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
         return result;
       };
       Object.assign(value.bridge, { setup: setup.adapter });
+      // A retained native View need not emit onLayout when its host changes.
+      // Reattach its measured surface so the replacement can publish/control it.
+      const tag = findNodeHandle(desktopView.current);
+      const { width, height } = surfaceSize.current;
+      if (tag && width > 0 && height > 0) {
+        inputSurface.current?.invalidateGeometry();
+        value.setDesktopSurface({ tag, width, height,
+          input: (input, signal) => inputSurface.current?.dispatch(input, undefined, signal) ?? Promise.resolve(false) });
+      }
       setConfigured(value.computer.state().configured);
       setStorageNotice(value.storageRecoveryNotice ?? '');
       setHostComputer(computerRef);
@@ -123,7 +135,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     }).catch(failure => { linuxPreviewDiagnostic('host-open-failed'); if (!cancelled) setError(failure.message); });
     lifetime.dispose = () => { linuxPreviewDiagnostic('host-disposed'); cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
     return cleanup;
-  }, [attempt, authorized, computerRef, currentEmployeeTool]);
+  }, [attempt, authorized, computerRef, currentEmployeeTool, openLocalHost]);
   useEffect(() => { if (browserLink && active && runtimeReady) setDesktop(true); }, [browserLink, active, runtimeReady]);
   useEffect(() => {
     if (!host || !runtimeReady || !computerRef || !active) return;

@@ -11,6 +11,12 @@ the shared WebView Vite renderer on mobile, and the selected native JavaScript
 generation plus renderer on Desktop. Keep source and installed-candidate results
 separate. Acquire the physical phone before input; preserve its app, accounts,
 mini computer, tabs, original chat IDs and active work. Do not use a simulator.
+For Metro repairs, also verify native-host adoption: unchanged screen updates
+retain the host, while a changed host implementation replaces the stale binding.
+Then exercise speech and its actual tool receipt in that adopted host. Receiving
+updated JavaScript without replacing an outdated runtime closure is not a pass.
+After that replacement, verify the retained desktop/browser surface still has
+valid geometry and can be controlled without reopening or resizing its view.
 
 Record the installed native/Codex versions, served source, original device,
 agent and native thread IDs, and the original screenshots and tool receipts.
