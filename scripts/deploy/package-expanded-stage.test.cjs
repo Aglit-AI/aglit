@@ -1,0 +1,46 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),Module=require('node:module');
+const files=require('./package-receipt-files.cjs'),filename=path.join(__dirname,'package-expanded-stage.cjs'),code=fs.readFileSync(filename,'utf8');
+function fixture(mode){
+ const root=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'owned-expanded-'));fs.chmodSync(root,0o700);const capsule=path.join(root,'capsule'),out=path.join(root,'output'),stage=path.join(out,'mac-arm64'),app=path.join(stage,'Aglit AI.app'),parallel=path.join(root,'parallel/Aglit AI.app');for(const p of [capsule,app,parallel])fs.mkdirSync(p,{recursive:true,mode:0o700});
+ fs.writeFileSync(path.join(app,'binary'),'signed fixture bytes');fs.writeFileSync(path.join(parallel,'binary'),'parallel must survive');fs.writeFileSync(path.join(out,'immutable.zip'),'archive');fs.writeFileSync(path.join(out,'immutable.dmg'),'disk image');fs.writeFileSync(path.join(root,'authored.txt'),'authored');
+ const assets=['immutable.zip','immutable.dmg'].map(name=>({name,size:fs.statSync(path.join(out,name)).size,sha256:files.hash(fs.readFileSync(path.join(out,name)))}));
+ const built={source:'a'.repeat(40),directory:out,platform:'mac',version:'1.0.1',assets};const write=(name,value)=>{const raw=JSON.stringify(value)+'\n';fs.writeFileSync(path.join(capsule,name),raw,{mode:0o600});return files.hash(raw);};
+ const builtReceiptSha256=write('built-package-receipt.json',built),allocation={id:'fixture',sourceRoot:root,artifactRoot:root,outputs:{outputDirectory:out}},operation={kind:'aglit-native-package-build-operation-v1',state:'built',owner:{pid:mode==='owner'?process.pid+1:process.pid},packageName:'desktop-app',platform:'mac',id:'fixture',sourceRoot:root,source:built.source,plannedOutputs:allocation.outputs,builtReceiptSha256};write('operation.json',operation);
+ let refs=0;
+ const modules={
+ './package-build-receipt.cjs':{sourceHead:()=>built.source},
+ './package-output-allocation.cjs':{original:()=>allocation,unchanged:()=>{if(mode==='source')throw Error('source changed');}},
+ './package-output-lifecycle.cjs':{frozenContext:()=>({}),inspectGroups:()=>({closed:mode!=='groups'})},
+ './package-output-use.cjs':{inspectUses:()=>({complete:mode!=='unknown',active:mode==='reader'?[{}]:[],unknownReaders:[]}),lock:()=>({assertHeld(){},close(){}})},
+ './pipeline-disk-budget.cjs':{assertBuildCapacity(){if(mode==='disk')throw Error('insufficient inspection reserve');}},
+ './github-package-release.cjs':{inspect(){if(mode==='signature')throw Error('signature failed');return {assets};}},
+ './package-output-references.cjs':{snapshot:()=>({complete:mode!=='unknown-reference',matches:['current','rollback','pending'].includes(mode)?[{}]:[]}),assertUnchanged(){refs++;if(mode==='reference-race')throw Error('reference changed');if(mode==='bytes'&&refs===1)fs.appendFileSync(path.join(app,'binary'),'changed');return {complete:true,matches:[]};}},
+ 'node:child_process':mode==='real-native'?require('node:child_process'):{spawnSync(program){return {status:0,stdout:program.endsWith('lsof')?(mode==='native-reader'?'p999999\nn'+path.join(app,'binary')+'\n':'p999999\nn/unrelated\n'):'',stderr:''};}},
+ };
+ const m=new Module(filename,module);m.filename=filename;m.paths=module.paths;const normal=m.require.bind(m);m.require=n=>modules[n]??normal(n);m._compile(code,filename);
+ return {api:m.exports,root,capsule,out,stage,parallel,assets,cleanup:()=>fs.rmSync(root,{recursive:true,force:true})};
+}
+test('own closed expanded staging is removed; archives, source, receipts and parallel output survive',async()=>{
+ const f=fixture('ok');try{const result=await f.api.finish(f.capsule);assert.equal(result.disposition,'removed');assert.equal(fs.existsSync(f.stage),false);for(const a of f.assets)assert.equal(files.hash(fs.readFileSync(path.join(f.out,a.name))),a.sha256);assert.equal(fs.readFileSync(path.join(f.parallel,'binary'),'utf8'),'parallel must survive');assert.equal(fs.readFileSync(path.join(f.root,'authored.txt'),'utf8'),'authored');assert.equal(fs.existsSync(path.join(f.capsule,'built-package-receipt.json')),true);assert.equal(JSON.parse(fs.readFileSync(path.join(f.capsule,'expanded-stage-disposal.json'))).historicalCustodyClaim,false);const repeat=await f.api.finish(f.capsule);assert.equal(repeat.disposition,'preserved');}finally{f.cleanup();}
+});
+test('signature, source, capacity, native closure, current/rollback/pending and changed bytes preserve staging without changing release admission',async()=>{
+ for(const mode of ['signature','source','disk','owner','groups','unknown','reader','current','rollback','pending','unknown-reference','reference-race','native-reader','bytes']){const f=fixture(mode);try{const result=await f.api.finish(f.capsule);assert.equal(result.disposition,'preserved',mode);assert.equal(result.releaseAdmissionChanged,false,mode);assert.equal(fs.existsSync(f.stage),true,mode);assert.equal(fs.existsSync(path.join(f.capsule,'expanded-stage-disposal.json')),false,mode);for(const a of f.assets)assert.equal(files.hash(fs.readFileSync(path.join(f.out,a.name))),a.sha256);}finally{f.cleanup();}}
+});
+
+test('actual OS process and targeted open-file guard permits an unused owned staging tree',async()=>{
+ const f=fixture('real-native');try{const result=await f.api.finish(f.capsule);assert.equal(result.disposition,'removed',JSON.stringify(result));assert.equal(fs.existsSync(f.stage),false);}finally{f.cleanup();}
+});
+
+test('actual OS open-file guard preserves staging held by an original native child',async()=>{
+ const f=fixture('real-native'),{spawn}=require('node:child_process');let child;try{child=spawn(process.execPath,['-e',"require('fs').openSync(process.env.OWNED_STAGE_FILE,'r');process.stdout.write('ready');process.stdin.resume()"],{env:{...process.env,OWNED_STAGE_FILE:path.join(f.stage,'Aglit AI.app/binary')},stdio:['pipe','pipe','pipe']});await new Promise((resolve,reject)=>{child.stdout.once('data',resolve);child.once('error',reject);});const result=await f.api.finish(f.capsule);assert.equal(result.disposition,'preserved');assert.equal(fs.existsSync(f.stage),true);assert.match(result.reason,/native (reader|inventory)/);}finally{if(child){child.stdin.end();await new Promise(resolve=>child.once('close',resolve));}f.cleanup();}
+});
+test('actual begin/publish/finish producer invokes disposal once only after successful receipt selection',async()=>{
+ const cp=require('node:child_process'),root=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'producer-close-')),home=path.join(root,'home'),repo=path.join(root,'source');fs.mkdirSync(home,{mode:0o700});fs.mkdirSync(repo,{mode:0o700});fs.writeFileSync(path.join(repo,'authored'),'source');
+ const git=args=>cp.execFileSync('git',args,{cwd:repo,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}}).toString().trim();git(['init','-q']);git(['add','authored']);git(['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture']);const source=git(['rev-parse','HEAD']);let invoked=0;
+ const entry=path.join(__dirname,'package-build-receipt.cjs'),m=new Module(entry,module);m.filename=entry;m.paths=module.paths;const normal=m.require.bind(m);m.require=n=>n==='./package-source-policy.cjs'?{buildAdmission:()=>null}:n==='./package-output-allocation.cjs'?{plan(o){return {version:1,outputSuffix:o.outputSuffix,sourceRoot:repo,packageName:'desktop-app',platform:'mac',outputs:{workspace:path.join(root,o.id,'logs'),outputDirectory:path.join(root,o.id,'artifacts'),customerOutput:null,controllerOutput:null}};}}:n==='./package-expanded-stage.cjs'?{async finish(capsule){const o=JSON.parse(fs.readFileSync(path.join(capsule,'operation.json')));assert.equal(o.state,'built');assert.equal(o.selectedReceiptPublished,true);assert.equal(JSON.parse(fs.readFileSync(o.stateFile)).source,source);invoked++;return {disposition:'preserved',releaseAdmissionChanged:false};}}:normal(n);m._compile(fs.readFileSync(entry,'utf8'),entry);
+ try{const options={packageName:'desktop-app',platform:'mac',sourceRoot:repo,source,version:'1.0.1',stateFile:path.join(repo,'.deploy-state/desktop-app-package.json'),home};const build=await m.exports.begin(options),out=build.plannedOutputs.outputDirectory;fs.mkdirSync(out,{recursive:true,mode:0o700});const names=require('./github-package-contract.cjs').assetNames('1.0.1','mac','desktop-app');for(const name of names)fs.writeFileSync(path.join(out,name),'immutable '+name);await build.publish({source,version:'1.0.1',platform:'mac',directory:out,continuous:false,windowsSigningPolicy:'signed',assets:await m.exports.assets(out,'1.0.1','desktop-app','mac')});assert.equal(invoked,0);await build.finish(true);assert.equal(invoked,1);const failed=await m.exports.begin(options);await failed.finish(false);assert.equal(invoked,1);}finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('actual committed Mac source-input scope includes the new producer finalizer',()=>{
+ const scope=require('./package-release-inputs.cjs'),inputs=scope.releaseInputs('desktop-app','mac',relative=>JSON.parse(fs.readFileSync(path.join(__dirname,'../..',relative),'utf8')));scope.assertReleaseInputCoverage(inputs,['scripts/deploy/package-expanded-stage.cjs']);
+});

@@ -93,6 +93,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/package-native-build-receipt.schema.json',
  'scripts/deploy/package-native-publication.schema.json',
  'scripts/deploy/package-output-allocation.cjs',
+ 'scripts/deploy/package-expanded-stage.cjs',
  'scripts/deploy/package-output-build-capacity.cjs',
  'scripts/deploy/package-output-lifecycle.cjs',
  'scripts/deploy/package-output-reader-policy.cjs',
