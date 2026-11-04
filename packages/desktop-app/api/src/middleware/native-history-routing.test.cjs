@@ -36,7 +36,7 @@ test('the admitted original installation owner can list its own employee history
   try {
     await routing.assertNativeHistoryRequestAccess(request(), storage, { agentId: 'employee' });
     current = false;
-    await assert.rejects(routing.assertNativeHistoryRequestAccess(request(), storage, scope), /revoked/);
+    await assert.rejects(routing.assertNativeHistoryRequestAccess(request(), storage, scope), { status: 403 });
   } finally { release(); }
 });
 

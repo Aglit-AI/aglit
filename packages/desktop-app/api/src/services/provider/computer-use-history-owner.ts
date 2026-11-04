@@ -16,9 +16,11 @@ export function mountComputerUseHistoryOwner(profileRoot: string, read: () => Pr
 export async function readComputerUseHistoryOwner(profileRoot: string, deviceId: string, agentId: string) {
   const entry = root.__aglitComputerUseHistoryOwnerV1;
   if (!entry || entry.profileRoot !== profileRoot) return null;
-  const owner = await entry.read();
-  if (root.__aglitComputerUseHistoryOwnerV1 !== entry || owner.profileRoot !== profileRoot ||
+  const denied = () => Object.assign(Error('Original Computer Use history owner required'), { status: 403 });
+  let owner: ComputerUseHistoryOwner;
+  try { owner = await entry.read(); } catch { throw denied(); }
+  if (!owner || root.__aglitComputerUseHistoryOwnerV1 !== entry || owner.profileRoot !== profileRoot ||
       owner.deviceId !== deviceId || owner.agentId !== agentId || !owner.ownerId || !owner.sessionId || !owner.email)
-    throw Error('Original Computer Use history owner required');
+    throw denied();
   return owner;
 }
