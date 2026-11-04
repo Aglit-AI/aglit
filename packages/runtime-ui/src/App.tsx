@@ -30,6 +30,7 @@ import { ErrorToastContainer } from './components/ErrorToast';
 import { installEmployeeChatLinkInterceptor } from './components/employeeChatLinkNavigation';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
+import { AgentConfigDialogHost } from './components/aglit/AgentConfigDialogHost';
 import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDock';
 import { RemoteWorkspaceShellBoundary } from './components/aglit/RemoteWorkspaceShellBoundary';
 import { RemoteEmployeeUnavailable } from './components/aglit/RemoteEmployeeUnavailable';
@@ -2371,6 +2372,7 @@ function AppShell({
       </div>
 
       {!remoteScoped ? <UniversalChatDock accountScopeKey={dockAccountScopeKey} /> : null}
+      <AgentConfigDialogHost />
 
       {/* Error Toast Container */}
       <ErrorToastContainer errors={errors} onRemoveError={removeError} />

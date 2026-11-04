@@ -500,10 +500,15 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       }
       // Only user-clicked external pages may leave the trusted runtime document.
       if (request.isTopFrame !== false && request.navigationType === 'click' && openLegalDocument(request.url)) return false;
-      // Explicit recovery (including stale development chunks) needs a new
-      // document. Normal links and task/chat routing retain the existing one.
-      if (request.isTopFrame !== false && request.navigationType === 'reload' && isTrustedMobileWebUrl(request.url, origin)) {
+      // Vite reloads after a dev-server restart or an unaccepted HMR update.
+      // Admit that real reload only in live development, revoking the old document
+      // while retaining the native computer, its account and running work.
+      if (__DEV__ && request.isTopFrame !== false && request.navigationType === 'reload' &&
+          isTrustedMobileWebUrl(request.url, origin)) {
+        diagnostic('development-reload');
         retainedDocumentReady.current = false;
+        settingsDocumentLoaded.current = false;
+        reset();
         return true;
       }
       const decision = retainedMobileWebNavigationDecision(request, origin, retainedDocumentReady.current);

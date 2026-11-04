@@ -45,6 +45,8 @@ private-web,metro}`. Their logs and generated native outputs live under the
 owning Pipeline directory. Restart only the relevant owned agent after a helper
 change. Ordinary source changes use Vite HMR or Metro Fast Refresh.
 
+Live-development WebViews admit a trusted top-frame reload requested by Vite after a server restart, revoking and re-handshaking only the document capability. Production retained-document navigation stays unchanged; native account/computer state and running work remain owned by the native runtime.
+
 A prepared Metro working directory can still serve live source through symlinks.
 Check the real path of the entry, App and changed module before diagnosing a
 source mismatch. A running packager status does not prove updates compile: inspect
