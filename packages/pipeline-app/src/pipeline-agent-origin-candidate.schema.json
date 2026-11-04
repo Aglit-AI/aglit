@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Authenticated origin release QA candidate",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "workflow", "candidate"],
+  "properties": {
+    "kind": {"const": "aglit-agent-origin-candidate-v1"},
+    "workflow": {"$ref": "./pipeline-cli-origin-acceptance.schema.json#/$defs/request"},
+    "candidate": {"$ref": "./pipeline-agent-candidate.schema.json"}
+  }
+}

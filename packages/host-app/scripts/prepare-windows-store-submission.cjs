@@ -41,5 +41,5 @@ function prepare(){
  need(receipts.sourceHead(root)===source&&custody.heldPrivateWindowsBytes(selected,65536).equals(selectedBytes)&&custody.heldPrivateWindowsBytes(storeSelected,65536).equals(storeSelectedBytes),'Original source or package selection changed');
  return {kind:'aglit-windows-store-submission-preparation-v1',source,version:built.version,productId:identity.productId,originalHostReceiptSha256:hash(selectedBytes),record:file,recordSha256:hash(bytes),appx:record.file,upload:record.upload.file,uploadBytes:proofs[1].bytes,uploadSha256:proofs[1].sha256,prepared:true,behavioralAcceptanceVerified:false,uploaded:false,submittedForReview:false,published:false};
 }
-if(require.main===module){try{console.log(JSON.stringify(prepare()));}catch(error){console.error(error.message);process.exitCode=1;}}
+if(require.main===module){try{const result=prepare();require('../../pipeline-app/src/pipeline-agent-candidate.cjs').writeCandidate({kind:'aglit-release-candidate-v1',sourceCommit:result.source,packagePath:'packages/host-app',platform:'win',version:result.version,build:result.version,artifactSha256:result.uploadSha256,channel:'windows-store'},process.env,result);console.log(JSON.stringify(result));}catch(error){console.error(error.message);process.exitCode=1;}}
 module.exports={prepare};

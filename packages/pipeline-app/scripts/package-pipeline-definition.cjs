@@ -26,19 +26,35 @@ function parsePipelineConfig(value) {
           !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(input) || input.split('/').some(part => part === '.' || part === '..'))) throw Error('Invalid pipeline watch paths');
   }
   let commands = 0, branches = 0;
-  const keys = new Set();
+  const keys = new Set(),candidateCommands=new Set();
   function command(item, workflow, scope) {
-    object(item, workflow ? ['id','name','command','agent','runner','retry','acceptance'] : ['id','name','command','runner','url','text','metadata','workflows','retry','enabledByDefault','needs'], workflow ? 'workflow' : 'stage');
+    object(item, workflow ? ['id','name','command','agent','agentModel','runner','retry','acceptance'] : ['id','name','command','runner','url','text','metadata','workflows','retry','enabledByDefault','needs'], workflow ? 'workflow' : 'stage');
     if (!id.test(item.id || '') || (workflow ? Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1 : !Object.hasOwn(item,'command'))) throw Error('Pipeline commands require an id and exactly one execution kind');
     if (item.command !== undefined && !script.test(item.command)) throw Error('Invalid pipeline package script');
     if (item.agent !== undefined && (typeof item.agent !== 'string' || !item.agent.trim() || item.agent.length > 16000 || item.agent.includes('\0'))) throw Error('Invalid pipeline agent instruction');
-    if(item.acceptance!==undefined){object(item.acceptance,['target'],'agent acceptance');if(!workflow||!item.agent||!['miki','joe','ios','android','iris'].includes(item.acceptance.target))throw Error('Invalid pipeline agent acceptance');}
+    if(item.agentModel!==undefined){
+      object(item.agentModel,['provider','model','reasoningEffort'],'workflow model');
+      const selected=item.agentModel;
+      if(!workflow||!item.agent||!['aglit','claude','codex','gemini','grok','qwen','copilot','ollama','custom'].includes(selected.provider)||
+        typeof selected.model!=='string'||selected.model.length>160||!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(selected.model)||
+        !['low','medium','high','xhigh'].includes(selected.reasoningEffort))throw Error('Invalid pipeline workflow model');
+    }
+    if(item.acceptance!==undefined){
+      const policy=item.acceptance;
+      object(policy,policy?.target==='iris'?['target']:['target','feature','candidate'],'agent acceptance');
+      if(!workflow||!item.agent||!['miki','joe','ios','android','iris'].includes(policy.target))throw Error('Invalid pipeline agent acceptance');
+      if(policy.target!=='iris'){
+        if(!require('../src/pipeline-agent-acceptance.schema.json').properties.cases.items.properties.id.enum.includes(policy.feature)||typeof policy.candidate!=='string'||!id.test(policy.candidate)||!candidateCommands.has(scope+'/'+policy.candidate))throw Error('Acceptance requires one feature and an earlier native candidate command in the same branch');
+        if(policy.feature==='apple-login'&&policy.target!=='ios'||policy.feature==='agent-settings'&&!['miki','joe'].includes(policy.target))throw Error('QA feature is unsupported on this native target');
+      }
+    }
     if (item.retry !== undefined && !['manual','automatic'].includes(item.retry)) throw Error('Invalid pipeline retry policy');
     if (item.enabledByDefault !== undefined && typeof item.enabledByDefault !== 'boolean') throw Error('Invalid pipeline initial gate');
     const key = scope + '/' + item.id;
     if(item.needs!==undefined&&(!Array.isArray(item.needs)||!item.needs.length||item.needs.length>32||new Set(item.needs).size!==item.needs.length||item.needs.some(dependency=>typeof dependency!=='string'||!id.test(dependency)||!keys.has(scope+'/'+dependency))||item.enabledByDefault!==false||item.workflows?.length))throw Error('Optional terminal stage requires only earlier dependencies in the same branch and an initially disabled gate');
     if (keys.has(key) || ++commands > 128) throw Error('Duplicate or oversized pipeline command plan');
     keys.add(key);
+    if(item.command)candidateCommands.add(key);
     if (item.name !== undefined) text(item.name, 160, 'stage name');
     if (item.text !== undefined) text(item.text, 2048, 'stage text');
     if (item.url !== undefined) {
@@ -110,7 +126,7 @@ function compilePipelineConfig(input) {
           const workflowKey = (scope ? scope + '/' : '') + workflow.id;
           const workflowPlatform=workflow.runner?.platform ?? platform, workflowEmployee=workflow.runner ? workflow.runner.employeeId : employeeId;
           nodes.push({key:workflowKey, branch:scope, stageId:item.id, workflow:true,
-            ...(workflow.command ? {command:workflow.command} : {agent:workflow.agent}), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[...tail], ...(workflowPlatform ? {platform:workflowPlatform} : {}), ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
+            ...(workflow.command ? {command:workflow.command} : {agent:workflow.agent}), ...(workflow.agentModel?{agentModel:{...workflow.agentModel}}:{}), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[...tail], ...(workflowPlatform ? {platform:workflowPlatform} : {}), ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
           tail = [workflowKey];
         }
       }

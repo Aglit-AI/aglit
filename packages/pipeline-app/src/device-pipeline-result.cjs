@@ -1,6 +1,5 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
-const {commandLog}=require('../scripts/package-cd-command-log.cjs');
 const stamp=stat=>[stat.dev,stat.ino,stat.uid,stat.mode,stat.nlink,stat.size,stat.mtimeMs,stat.ctimeMs].join(':');
 function readCommandState(file,environment){
  let before;try{before=fs.lstatSync(file);}catch(error){if(error.code==='ENOENT')return null;throw error;}
@@ -11,6 +10,31 @@ function readCommandState(file,environment){
  return {pending:value.pending===true,result:redactPipelineResult({message:value.message,truncated:false},environment)};
 }
 function readCommandResult(file,environment){return readCommandState(file,environment)?.result||null;}
-function validatePipelineResult(value){if(!value||typeof value.message!=='string'||value.message.length>49152||typeof value.truncated!=='boolean'||Object.keys(value).some(key=>!['message','truncated'].includes(key)))throw Error('Invalid pipeline return message');return {message:value.message,truncated:value.truncated};}
-function redactPipelineResult(input,environment){const value=validatePipelineResult(input),logger=commandLog({environment});logger.feed('stdout',Buffer.from(value.message));logger.finish(true);const snapshot=logger.snapshot();return {message:snapshot.chunks.map(chunk=>chunk.text).join(''),truncated:value.truncated||snapshot.truncated};}
+function validatePipelineResult(value){if(!value||typeof value.message!=='string'||Buffer.byteLength(value.message)>32768||typeof value.truncated!=='boolean'||Object.keys(value).some(key=>!['message','truncated'].includes(key)))throw Error('Invalid pipeline return message');return {message:value.message,truncated:value.truncated};}
+function redactPipelineResult(input,environment=process.env){
+ const value=validatePipelineResult(input);
+ // Match package-cd-command-log's credential policy without its per-line log
+ // budget or injected newlines: the bounded return message is structured data.
+ const secrets=[...new Set(Object.entries(environment)
+  .filter(([name])=>/(?:TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|API_KEY|ACCESS_KEY)/i.test(name))
+  .flatMap(([,item])=>String(item).split(/\r?\n/))
+  .filter(item=>item.length>=4&&item.length<=8192))].sort((a,b)=>b.length-a.length);
+ let privateBlock=false;
+ const message=value.message.split(/(\r\n|\r|\n)/).map((line,index)=>{
+  if(index%2)return line;
+  let text=line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');
+  if(secrets.length>256)return '[Output omitted: credential redaction limit exceeded]';
+  if(privateBlock){if(/-----END (?:[A-Z ]+ )?PRIVATE KEY-----/.test(text))privateBlock=false;return '[redacted private key output]';}
+  if(/-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/.test(text)){privateBlock=true;return '[redacted private key output]';}
+  for(const secret of secrets)text=text.split(secret).join('[REDACTED]');
+  if(/(?:authorization\s*[:=]|(?:["']?(?:token|secret|access[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|private[_-]?key|password|credential)["']?)\s*[:=])/i.test(text))return '[redacted credential output]';
+  return text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|pcd_[A-Za-z0-9_-]{20,})\b/g,'[REDACTED]')
+   .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,'[REDACTED]')
+   .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9_.+/=-]{8,}/gi,'[REDACTED]')
+   .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi,'$1[REDACTED]@')
+   .replace(/([?&](?:token|key|signature|x-amz-signature|x-goog-signature)=)[^&\s]+/gi,'$1[REDACTED]');
+ }).join('');
+ if(Buffer.byteLength(message)>32768)return {message:'[Output omitted: redacted result exceeds limit]',truncated:true};
+ return {message,truncated:value.truncated};
+}
 module.exports={readCommandState,readCommandResult,validatePipelineResult,redactPipelineResult};

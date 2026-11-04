@@ -241,6 +241,47 @@ flowchart LR
 
 ## Migration and acceptance
 
+### Feature-sized release QA
+
+Installed-app acceptance belongs to the candidate being released. Each agent
+workflow names one `acceptance.feature`, its original `acceptance.target`, and
+an earlier native `acceptance.candidate` command in the same branch. Workflows
+run sequentially; promotion follows their successful closure. Existing operator
+holds and Store approval remain authoritative.
+
+The native predecessor saves a closed candidate descriptor containing source,
+package, platform, channel, version/build and artifact SHA-256. The backend
+resolves that descriptor before dispatch and checks it again against the final
+single-case report. An agent cannot select a candidate by reporting two matching
+versions. Remote dispatch uses the authenticated origin read bound to this run,
+configuration, native attempt and receipt; missing capability blocks admission.
+
+For newly admitted non-Iris QA tasks, the native adapter also checks the bound
+task session after provider closure. Each passed case must cite an original
+session screenshot in a successful device tool's native capture fields, within
+that task run's timestamps. Prose, a URL in a tool title, another session's image
+and a successful agent task alone are insufficient. This establishes capture
+provenance; the feature action and visible result still need actual device QA.
+Iris retains its separate native CLI lifecycle acceptance contract.
+
+An agent workflow can select `agentModel: {provider: codex, model: gpt-6-luna,
+reasoningEffort: low}` for that workflow alone. All three fields are required
+when the override is present; unknown fields, a command workflow override and
+unsupported effort values are rejected before admission. Omission inherits the
+executing device's configured provider, model and reasoning effort. The override
+travels in the frozen configuration to the native task; it does not rewrite
+device or agent defaults. Confirm the actual run's recorded provider settings
+and token usage before judging model cost or reliability.
+
+In Console or the standalone Pipelines viewer, open a workflow's acceptance
+proof to inspect its feature status, candidate/installed build, source, task and
+screenshot. Screenshot reads revalidate the saved report and use the original
+device's encrypted asset transport. Failed and blocked observations remain
+visible alongside the command logs; displaying a report does not approve a
+release. Syntax checks or a locally rendered panel do not establish that the
+installed controller adopted these changes or that a candidate passed on a
+physical device.
+
 The migration must retain old native lane IDs, source custody, active jobs, user gates and historical logs. A new registration begins held while a legacy execution owner still admits that package; active work is not moved or cancelled. Imported historical success requires its original exit/task evidence and source, never a newly fabricated attempt or success for the new config revision.
 
 The launcher originally installed at controller-entry/b6bc9c14f91f0246f826a801338e7df65e6baab5 still requires automatic launcher-source adoption. PR #2204's child-controller policy and PR #2199's UI changes being merged does not establish installation. The separately prepared e114d0422bc93b2a3996a9bc504f89c538156490 refresh helper must not be replayed or run against changed bindings.

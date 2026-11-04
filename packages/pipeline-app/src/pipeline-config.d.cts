@@ -3,7 +3,9 @@ export type PipelinePackageConfig = components['schemas']['PipelinePackageConfig
 export type ParsedPipelinePackageConfig = PipelinePackageConfig & {selfUpdate:boolean};
 export type PipelineNode = {
   key:string; branch:string; stageId:string; name:string; needs:string[];
-  command?:string; agent?:string; platform?:'darwin'|'win32'|'linux';
+  command?:string; agent?:string; platform?:'darwin'|'win32'|'linux'; employeeId?:string;
+  agentModel?:import('./device-pipeline-service.cjs').PipelineAgentModel;
+  acceptance?:import('./device-pipeline-service.cjs').PipelineAgentAcceptance;
   workflow?:boolean; retry:'manual'|'automatic'; enabledByDefault?:boolean;
 };
 export function parsePipelineConfig(value:unknown):ParsedPipelinePackageConfig;

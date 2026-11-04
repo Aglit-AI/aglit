@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "id": "send-message",
+  "title": "Send a message and verify the saved reply",
+  "platforms": [
+    "web",
+    "mac",
+    "windows",
+    "ios",
+    "android"
+  ],
+  "prdReferences": [
+    "PRD.md: Active Product Quality Program (AGLI-35) — Chat continuity"
+  ],
+  "preconditions": [
+    "Use an existing authorized signed-in QA account and assigned surface.",
+    "Confirm the target chat is visible and record its title or identifier.",
+    "Preserve any existing draft, account, and chat state; use a new harmless message."
+  ],
+  "prompt": "First confirm Send is disabled while the composer is empty. Then, in the visible chat, send one harmless message containing a unique marker. Observe that the user turn appears once and that one assistant reply streams in the same chat through completion. Capture the visible chat and reply. Reopen that same chat using its visible recent-chat entry, then verify the marker and completed reply remain present exactly once. Do not send follow-ups, invoke tools, change accounts, or alter existing drafts.",
+  "passCriteria": [
+    "The unique user message appears exactly once in the selected chat.",
+    "One real assistant reply streams in that chat and reaches its completed state.",
+    "After reopening the same chat, the user message and completed reply remain visible exactly once."
+  ],
+  "failureCriteria": [
+    "The send action fails, the user turn is missing or duplicated, or an error is shown.",
+    "No assistant reply appears, it is duplicated, errors, or does not reach completion.",
+    "Reopening the same chat loses or duplicates the user turn or completed reply."
+  ],
+  "requiredEvidence": [
+    "Original device or product tool execution for this task",
+    "Same-task screenshot showing the sent marker and completed reply",
+    "Observed installed candidate version/build"
+  ],
+  "restoration": "Leave the original account, settings, chat, and drafts unchanged. Do not delete the QA conversation or its evidence; no cleanup is needed."
+}
