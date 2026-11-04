@@ -1223,3 +1223,5 @@ export { MusicJobState } from './music-job-state';
 export { PipelineDeviceState, PipelineDeviceState as PipelineState } from './pipeline-device-state';
 
 export { MobileSubscriptionExpiryState } from './mobile-subscription-expiry-state';
+
+export { PasskeyState } from './passkey-state';

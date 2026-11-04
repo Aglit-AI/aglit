@@ -3,11 +3,21 @@ import {
   type PublicApiRouteInput,
   type PublicApiRoutePath,
 } from '@aglit-ai/public-api-client';
+import { spawn } from 'node:child_process';
 import { getPublicApiBaseUrl } from '../config/remote-config';
 
 export const createDesktopPublicApiClient = (baseUrl = getPublicApiBaseUrl()) =>
   createPublicApiClient({
     baseUrl,
+    openPasskeyPage: async url => {
+      const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'rundll32' : 'xdg-open';
+      const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url];
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(command, args, { stdio: 'ignore', windowsHide: true });
+        child.once('error', reject);
+        child.once('exit', code => code === 0 ? resolve() : reject(new Error('Unable to open passkey verification.')));
+      });
+    },
   });
 
 export const resolveDesktopPublicApiUrl = <Path extends PublicApiRoutePath>(

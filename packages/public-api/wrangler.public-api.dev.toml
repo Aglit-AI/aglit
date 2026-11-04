@@ -368,3 +368,12 @@ host = "localhost"
 [[vpc_networks]]
 binding = "DEVICE_VPC_F7A52289_A221_4BB9_ADAF_C4E79E73C0B0"
 tunnel_id = "908787fa-94ee-4150-a1c0-7ed6eef1b145"
+
+# Account login MFA, one-time challenge consumption and credential counters.
+[[durable_objects.bindings]]
+name = "PASSKEY_STATE"
+class_name = "PasskeyState"
+
+[[migrations]]
+tag = "account-passkeys-v1"
+new_sqlite_classes = ["PasskeyState"]
