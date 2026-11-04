@@ -72,3 +72,36 @@ management, and unrestricted operating-system interaction. Mobile JavaScript can
 perform page scrolling and DOM operations with its existing page authority; that
 does not make trusted keyboard events or external-app controls available. Call
 `browser_capabilities` on the installed build before relying on debugger support.
+
+
+## CRD on iOS without service workers
+
+An authenticated iPhone Simulator WKWebView reproduced an empty remote-device
+area while the same Google account in Chrome showed eight named online hosts.
+The production JavaScript debugger captured CRD's notification-service
+constructor failing on `navigator.serviceWorker.addEventListener`. WebKit omits
+this API from ordinary iOS WKWebViews without the relevant managed entitlement.
+
+The native document-start compatibility script runs only on
+`https://remotedesktop.google.com` when no native service-worker container exists.
+It provides an inert event target for CRD's unconditional notification listeners.
+Registration and readiness reject with NotSupportedError; there is no worker,
+offline cache, push delivery, notification permission, or invented host status.
+Native service-worker implementations and other origins are untouched.
+
+With the exact script, the authenticated simulator's real directory RPC returned
+eight hosts with names and online status; the actual DOM rendered eight names,
+eight Online labels, and no Offline labels. Selecting Agle reached its Enter PIN
+screen. CRD still reports the explicitly unsupported worker registration as a
+nonfatal console error. This qualifies the device-list compatibility fix in
+WebKit, not full native-app MCP, physical-iPhone, or connected-desktop acceptance.
+
+Real iOS service workers require Apple's managed browser capability (or a
+restricted app-bound-domain configuration). The inspected current Dev ad-hoc
+profile includes neither `com.apple.developer.web-browser` nor
+`com.apple.developer.WebKit.ServiceWorkers`. Adding the managed key to source
+does not confer provisioning approval. App-bound domains restrict navigation and
+script/cookie APIs for other sites, so that is not a general-browser replacement.
+
+See [Apple's browser requirements](https://developer.apple.com/documentation/xcode/preparing-your-app-to-be-the-default-browser)
+and [WebKit app-bound domains](https://webkit.org/blog/10882/app-bound-domains/).

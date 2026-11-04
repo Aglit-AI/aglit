@@ -2,7 +2,7 @@ import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { usePageStore } from '../../stores/pageStore';
 import { CustomerMobileAgentSetup } from '../../../../host-setup-shared/src/ui/CustomerMobileAgentSetup';
 import { reportStartupTiming } from '../../utils/startupTiming';
-import { mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
+import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
 import {useAgentConfigStore} from '../../stores/agentConfigStore';
 import {CustomerHostConnectionRecovery} from '../../../../host-setup-shared/src/ui/CustomerHostConnectionRecovery';
 import type {CustomerHostConnectionState} from '../../../../host-setup-shared/src/contracts/customer-host-sdk';
@@ -80,6 +80,11 @@ export function NativeRuntimeConsolePage(){
    setNativeAgent(null);setConnectionState('unavailable');
   });
   async function poll(){
+   // The retained mobile document is an observer, not a background work owner.
+   // Do not manufacture a disconnect while iOS suspends delivery to this page.
+   if(mobileNativeRuntimeBridge()===host&&(document.visibilityState==='hidden'||['inactive','background'].includes((window as Window & {__AGLIT_MOBILE_APP_STATE__?:string}).__AGLIT_MOBILE_APP_STATE__??'active'))){
+    if(!cancelled)timer=setTimeout(()=>void poll(),2000);return;
+   }
    try{const state=host?await readPrivateNativeRuntimeState():'unavailable';if(cancelled)return;
     if(state==='ready'&&!wasReady){
      // Load the shared renderer alongside metadata, after native capability admission.
@@ -92,7 +97,13 @@ export function NativeRuntimeConsolePage(){
      setNativeAgent(agent);
     }else if(state!=='ready')setNativeAgent(null);
     wasReady=state==='ready';setConnectionState(state);
-   }catch{if(!cancelled){wasReady=false;leavePrivateNativeRuntimeView();setNativeAgent(null);setConnectionState('unavailable');}}
+   }catch{if(!cancelled){
+    // A transport timeout cannot revoke the same still-admitted mobile scope.
+    // Invalid state/account changes already invalidate it and clear wasReady.
+    if(!(wasReady&&mobileNativeRuntimeBridge()===host&&isMobileNativeRuntimeView())){
+     wasReady=false;leavePrivateNativeRuntimeView();setNativeAgent(null);setConnectionState('unavailable');
+    }
+   }}
    if(!cancelled)timer=setTimeout(()=>void poll(),2000);
   }
   if(host)void poll();

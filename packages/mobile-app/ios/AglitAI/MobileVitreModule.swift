@@ -21,6 +21,34 @@ private func mobileSubframeDocument(_ url: URL?, isMainFrame: Bool?) -> Bool {
   }
 }
 
+// WebKit omits service workers without a managed browser entitlement.
+// CRD's notification service assumes its event container exists and otherwise
+// aborts the device-list dependency graph. This site-only fallback exposes
+// unavailable registration explicitly; it never supplies a worker or grants
+// notification permission. Other origins and native implementations stay intact.
+private let mobileBrowserCompatibilityScript = #"""
+;(() => {
+  if (location.origin !== 'https://remotedesktop.google.com' || navigator.serviceWorker) return;
+  // CRD instantiates its notification listener even when notifications and
+  // workers are unavailable. Keep that optional listener from aborting startup.
+  // This provides no worker, registration, offline cache or notification grant.
+  const unavailable = () => new DOMException('Service workers are unavailable in this embedded browser.', 'NotSupportedError');
+  const container = new EventTarget();
+  Object.defineProperties(container, {
+    controller: { value: null },
+    ready: { get: () => Promise.reject(unavailable()) },
+    register: { value: () => Promise.reject(unavailable()) },
+    getRegistration: { value: () => Promise.resolve(undefined) },
+    getRegistrations: { value: () => Promise.resolve([]) },
+    startMessages: { value: () => {} },
+    oncontrollerchange: { value: null, writable: true },
+    onmessage: { value: null, writable: true },
+    onmessageerror: { value: null, writable: true }
+  });
+  Object.defineProperty(navigator, 'serviceWorker', { value: container });
+})();
+"""#
+
 // Page observations are untrusted, just like the DOM snapshot. Never persist
 // headers, raw bodies, query strings, fragments, console text or credential values.
 // CRD directory replies are read transiently only for bounded, anonymous counts.
@@ -463,6 +491,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
     configuration.websiteDataStore = dataStore
     configuration.allowsInlineMediaPlayback = true
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+    configuration.userContentController.addUserScript(WKUserScript(source: mobileBrowserCompatibilityScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     configuration.userContentController.addUserScript(WKUserScript(source: mobileBrowserNetworkScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     if let telemetry = CRDDevTelemetry(snapshot: { [weak self] reply in
       guard let self else { reply(nil); return }
