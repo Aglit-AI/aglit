@@ -1,4 +1,5 @@
 import { useRealtimeVoiceTranscription } from '@/hooks/useRealtimeVoiceTranscription';
+import { reportStartupTiming } from '../../../utils/startupTiming';
 import { useToast } from '@/hooks/useToast';
 import { normalizePendingAttachments, useAttachmentStore } from '@/stores/attachmentStore';
 
@@ -63,6 +64,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   autoFocus = false,
 }: NewChatComposerProps) {
   useMobileChatViewport();
+  React.useEffect(() => { reportStartupTiming('Mini computer composer mounted'); }, []);
   const inputRef = React.useRef<HTMLDivElement | null>(null);
   const isSubmitAwaitingDraftClearRef = React.useRef(false);
   const { error: showError } = useToast();

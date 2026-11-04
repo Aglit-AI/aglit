@@ -1,7 +1,7 @@
 import { projectCodexResponse } from '@aglit-ai/runtime-api/provider/codex-response-stream';
-import { formatUntrustedToolData, visibleUserMessage } from '@aglit-ai/runtime-api/provider/prompt';
+import { formatUntrustedToolData } from '@aglit-ai/runtime-api/provider/prompt';
 import { holdClosingCodexHistoryHome, releaseCodexHistoryHomeLaunch } from './codex-history-home-custody';
-import { createCodexVoiceGateway } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoiceMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
 import type { CodexHistoryOwner } from '@aglit-ai/runtime-api/provider/codex-history';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import type { CodexRuntimeTools } from './codex-runtime-tools';
@@ -125,7 +125,7 @@ export async function acquireOwnedCodexHistoryLease(options: {
   await assertCurrent();
   return Object.freeze({ ...scope, assertCurrent,
     request: async (method: string, params: Record<string, unknown>) => {
-      if (!['thread/list', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(method))
+      if (!['thread/list', 'thread/read', 'thread/turns/list', 'thread/items/list', 'thread/timeline/list'].includes(method))
         throw new Error('Native history lease is readonly');
       await assertCurrent();
       const result = await owner.readHistory(method, params);
@@ -262,6 +262,7 @@ export class CodexNativeConversation {
   private voice: ReturnType<typeof createCodexVoiceGateway> | undefined;
   private voiceLease = false;
   private voiceCallId: string | undefined;
+  private voiceTranscript: ReturnType<typeof createCodexVoiceTranscript> | undefined;
   private voiceTurn = false;
   private voiceBroker: typeof import('../chat/chat-orchestrator-service') | undefined;
   private voiceAuthorityTimer: NodeJS.Timeout | undefined;
@@ -393,6 +394,17 @@ export class CodexNativeConversation {
             throw new Error('Pending native user input belongs to a different thread');
           this.reconciled.set(entry.idempotencyKey!, entry.message);
         }
+      // Original device threads retain their persisted dynamic catalogue. Their
+      // current schema/control path is the private Aglit MCP, never a fork or replay.
+      if (this.options.input.nativeModelProvider) {
+        const status = await this.request('mcpServerStatus/list', { threadId: this.threadId, serverName: 'aglit' }, 120_000);
+        const server = status?.data?.find((entry: any) => entry?.name === 'aglit');
+        const tools = server?.tools && typeof server.tools === 'object' && !Array.isArray(server.tools)
+          ? Object.values(server.tools) as Array<{ inputSchema?: unknown }> : [];
+        if (!server || server.error || server.toolsError || server.runtimeStatus && server.runtimeStatus !== 'connected' || !tools.length || tools.some(tool =>
+          !tool?.inputSchema || typeof tool.inputSchema !== 'object' || Array.isArray(tool.inputSchema)))
+          throw new Error('Aglit MCP tools are unavailable for the original Codex thread. Resume again after restoring the local tool connection.');
+      }
       await this.startInputTurn(resumed);
     } catch (error) {
       this.fail(error);
@@ -414,7 +426,7 @@ export class CodexNativeConversation {
     // The original native log remains authoritative. Publish its live projection
     // through the existing scoped stream, without restarting the request engine.
     const events: Record<string, unknown>[] = [];
-    const message = event.message, params = message?.params, item = params?.item;
+    const message = event.message, params = message?.params;
     if (event.type === 'turn.started') events.push({ type: 'message_stream_start' });
     else if (event.type === 'native.response') {
       for (const response of projectCodexResponse(message)) {
@@ -428,13 +440,8 @@ export class CodexNativeConversation {
           messageType: reasoning ? 'thought' : 'message', ...(reasoning ? { isReasoning: true } : {}),
           metadata: { nativeThreadId: params.threadId, nativeTurnId: params.turnId, nativeItemId: response.id } } });
       }
-      if (message?.method === 'item/completed' && item?.type === 'userMessage' && typeof item.id === 'string') {
-        const content = (item.content ?? []).filter((part: any) => part.type === 'text' && typeof part.text === 'string')
-          .map((part: any) => part.text).join('\n');
-        if (content) events.push({ type: 'message_added', message: { id: item.id, role: 'user', content: visibleUserMessage(content),
-          sessionId: this.options.sessionId, timestamp: new Date().toISOString(),
-          metadata: { nativeThreadId: params.threadId, nativeTurnId: params.turnId, nativeItemId: item.id } } });
-      }
+      // User speech is projected from native realtime items. The backing turn's
+      // delegation envelope is internal input, not a second user card.
     }
     else if (event.type === 'turn.completed') {
       this.voiceBroker!.setOwnedNativeVoiceTurnState(this.options.sessionId, this.options.agentId, this.nativeChild!.childPid, false);
@@ -824,13 +831,19 @@ export class CodexNativeConversation {
 
   receive(message: RpcMessage): void {
     if (this.stopped) return;
+    if (this.voiceLease) void this.voiceTranscript?.(message)?.catch(() => {
+      this.voiceBroker?.emitEventToSession(this.options.sessionId,
+        { type: 'provider_error', message: 'Unable to display the native voice transcript.' }, this.options.agentId);
+    });
     for (const listener of this.nativeVoiceListeners) {
       try { listener(message); } catch { /* Voice presentation cannot change tool authorization. */ }
     }
     if (message.params?.threadId === this.threadId &&
         ['thread/realtime/closed', 'thread/realtime/error'].includes(message.method ?? '')) {
       clearInterval(this.voiceAuthorityTimer); this.voiceAuthorityTimer = undefined;
-      this.voiceLease = false; this.voiceCallId = undefined;
+      if (message.method === 'thread/realtime/error') this.voiceBroker?.emitEventToSession(this.options.sessionId,
+        { type: 'provider_error', message: 'Native voice disconnected. Check the saved actions before retrying.' }, this.options.agentId);
+      this.voiceLease = false; this.voiceCallId = undefined; this.voiceTranscript = undefined;
       this.voice?.close();
       this.voice = undefined;
     }
@@ -1056,6 +1069,13 @@ export class CodexNativeConversation {
       this.voiceBroker = await import('../chat/chat-orchestrator-service');
       if (this.stopped || !this.voiceLease || this.voiceCallId !== input.callId)
         throw new Error('Voice start was cancelled');
+      const threadId = this.threadId;
+      this.voiceTranscript = createCodexVoiceTranscript(threadId, input.callId, async transcript => {
+        if (this.stopped || this.voiceCallId !== input.callId || this.threadId !== threadId ||
+            activeNativeConversations.get(this.options.sessionId) !== this) return;
+        this.voiceBroker!.emitEventToSession(this.options.sessionId, { type: 'message_added',
+          message: { ...codexVoiceMessage(threadId, transcript), sessionId: this.options.sessionId } }, this.options.agentId);
+      });
       const answer = await this.voice.gateway.answerOffer(input);
       if (this.stopped || !this.voiceLease || this.voiceCallId !== input.callId)
         throw new Error('Voice start was cancelled');
@@ -1069,7 +1089,7 @@ export class CodexNativeConversation {
       return answer;
     }
     catch (error) {
-      if (this.voiceCallId === input.callId) { this.voiceLease = false; this.voiceCallId = undefined; }
+      if (this.voiceCallId === input.callId) { this.voiceLease = false; this.voiceCallId = undefined; this.voiceTranscript = undefined; }
       throw error;
     }
   }
@@ -1079,7 +1099,7 @@ export class CodexNativeConversation {
     if (this.voiceCallId !== callId) return;
     clearInterval(this.voiceAuthorityTimer); this.voiceAuthorityTimer = undefined;
     await this.voice?.gateway.stop(callId);
-    if (this.voiceCallId === callId) { this.voiceLease = false; this.voiceCallId = undefined; }
+    if (this.voiceCallId === callId) { this.voiceLease = false; this.voiceCallId = undefined; this.voiceTranscript = undefined; }
   }
 
   private async completeTurn(): Promise<void> {
@@ -1196,7 +1216,7 @@ export class CodexNativeConversation {
   }
 
   readHistory(method: string, params: Record<string, unknown>): Promise<any> {
-    if (!['thread/list', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(method))
+    if (!['thread/list', 'thread/read', 'thread/turns/list', 'thread/items/list', 'thread/timeline/list'].includes(method))
       throw new Error('Native history lease is readonly');
     return this.request(method, params);
   }
@@ -1231,7 +1251,7 @@ export class CodexNativeConversation {
     this.toolsAbort.abort();
     this.voice?.close();
     clearInterval(this.voiceAuthorityTimer); this.voiceAuthorityTimer = undefined;
-    this.voice = undefined; this.voiceLease = false; this.voiceCallId = undefined;
+    this.voice = undefined; this.voiceLease = false; this.voiceCallId = undefined; this.voiceTranscript = undefined;
     this.nativeVoiceListeners.clear();
     this.nativeQuestions.clear();
     if (this.poll) clearInterval(this.poll);

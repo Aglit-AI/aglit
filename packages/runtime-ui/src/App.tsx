@@ -2375,6 +2375,8 @@ function AppShell({
         </main>
       </div>
 
+      {!showSharedShell && !remoteScoped && !isPrivateNativeRuntimeView() ? <RemoteAccountSettings /> : null}
+
       {!remoteScoped ? <UniversalChatDock accountScopeKey={dockAccountScopeKey} /> : null}
 
       {/* Error Toast Container */}

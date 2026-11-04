@@ -2158,6 +2158,17 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           setShowTwoFactorPage(canPromptForRemoteLogin);
           return;
         }
+        // Root entry points must adopt the verified device route before mounting
+        // the desktop: its transport is scoped by the route, not the selector.
+        if (targetDeviceId && !hasExplicitScopedRoute) {
+          const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
+          replaceRoute({
+            deviceId: targetDeviceId,
+            view: routeTarget.view,
+            sessionId: routeTarget.sessionId,
+          });
+          return;
+        }
         setHasAuthorizedWorkspaceShell(true);
         const validatedScope = {
           deviceId: payloadDeviceId || effectiveDeviceId || null,

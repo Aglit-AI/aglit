@@ -1,6 +1,7 @@
 'use strict';
 const { CodexAdapter } = require('./codex-adapter.cjs');
 const { visibleUserMessage } = require('./prompt.cjs');
+const { createCodexVoiceTranscript, codexVoiceMessage } = require('./codex-voice.cjs');
 
 /** Scope is supplied by the admitted runtime, never by HTTP input or the saved pointer itself. */
 function validateCodexHistoryBinding(binding, scope) {
@@ -67,8 +68,12 @@ class CodexHistory {
   }
 
   async list(options = {}) {
-    const input = page(options);
+    const { searchTerm, ...pagination } = options;
+    if (searchTerm !== undefined && (typeof searchTerm !== 'string' || !searchTerm.trim() || searchTerm.length > 1024))
+      throw new Error('Invalid native history search');
+    const input = page(pagination);
     const response = await this.adapter.listThreads({ ...input, sortKey: 'updated_at', sortDirection: 'desc',
+      ...(searchTerm !== undefined ? { searchTerm: searchTerm.trim() } : {}),
       sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown'] });
     if (!Array.isArray(response?.data)) throw new Error('Invalid native thread page');
     return {
@@ -82,23 +87,43 @@ class CodexHistory {
     const input = page(options);
     let { thread } = await this.adapter.readThread(threadId);
     let items;
-    if (!thread.historyMode || thread.historyMode === 'legacy') {
+    let nativeTimeline = false;
+    try {
+      items = await this.adapter.listTimeline(threadId, { limit: input.limit,
+        ...(input.cursor ? { cursor: input.cursor } : {}) });
+      nativeTimeline = true;
+    } catch (error) {
+      // Only a native unsupported-method reply admits the older text-only API.
+      // Authorization, history and transport failures must remain visible.
+      if (error?.code !== -32601) throw error;
+    }
+    if (!nativeTimeline && (!thread.historyMode || thread.historyMode === 'legacy')) {
       // Legacy native rollouts do not implement items/list. The native reader is
       // still authoritative; never relabel the writer or fabricate item pages.
       if (input.cursor) throw new Error('Native legacy history does not support item cursors');
       ({ thread } = await this.adapter.readThread(threadId, { includeTurns: true }));
       items = { data: (thread.turns ?? []).flatMap(turn =>
         (turn.items ?? []).map(item => ({ item, turnId: turn.id }))), nextCursor: null };
-    } else {
+    } else if (!nativeTimeline) {
       items = await this.adapter.listItems(threadId, {
         limit: input.limit, ...(input.cursor ? { cursor: input.cursor } : {}), sortDirection: 'desc',
       });
     }
-    if (thread.historyMode && thread.historyMode !== 'legacy' && Array.isArray(items?.data)) items.data.reverse();
+    if (!nativeTimeline && thread.historyMode && thread.historyMode !== 'legacy' && Array.isArray(items?.data)) items.data.reverse();
     if (!Array.isArray(items?.data)) throw new Error('Invalid native item page');
+    if (nativeTimeline) items.data.sort((a, b) => a.position - b.position);
     const messages = [];
+    let speechTimestamp = date(thread.createdAt);
+    const transcribe = createCodexVoiceTranscript(threadId, 'history', async transcript => {
+      messages.push(codexVoiceMessage(threadId, transcript, speechTimestamp));
+    });
     for (const entry of items.data) {
       const item = entry?.item;
+      if (nativeTimeline && entry.type === 'realtime') {
+        speechTimestamp = typeof item?.startedAtMs === 'number' ? new Date(item.startedAtMs).toISOString() : date(thread.createdAt);
+        await transcribe({ method: 'thread/realtime/itemCompleted', params: { threadId, item } });
+        continue;
+      }
       if (item?.type !== 'userMessage' && item?.type !== 'agentMessage') continue;
       const id = string(item.id, 'item ID');
       const content = item.type === 'agentMessage' ? item.text :
@@ -106,7 +131,8 @@ class CodexHistory {
       if (typeof content !== 'string') throw new Error('Invalid native message');
       messages.push({ id, role: item.type === 'userMessage' ? 'user' : 'assistant',
         content: item.type === 'userMessage' ? visibleUserMessage(content) : content,
-        timestamp: typeof entry.startedAtMs === 'number' ? new Date(entry.startedAtMs).toISOString() : date(thread.createdAt),
+        timestamp: typeof (entry.startedAtMs ?? item.startedAtMs) === 'number'
+          ? new Date(entry.startedAtMs ?? item.startedAtMs).toISOString() : date(thread.createdAt),
         finalized: true, messageType: 'message',
         ...(item.clientId ? { clientMessageId: item.clientId } : {}),
         metadata: { nativeThreadId: threadId, nativeTurnId: entry.turnId, nativeItemId: id },

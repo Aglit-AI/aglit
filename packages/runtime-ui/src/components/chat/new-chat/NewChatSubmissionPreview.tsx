@@ -1,11 +1,15 @@
 import type { SessionConversation } from "@aglit-ai/types";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ActiveChatIndicator } from "../multi-chat/ActiveChatIndicator";
 import { useMobileChatViewport } from "../shared/useMobileChatViewport";
-import { TextChatTimeline } from "../text/TextChatTimeline";
+import { UserCard, getChatCardBubbleClass } from "../text/ChatCard";
+import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../../../api/private-native-runtime';
+
+const loadTimeline = () => import("../text/TextChatTimeline");
+const TextChatTimeline = lazy(() => loadTimeline().then(module => ({ default: module.TextChatTimeline })));
 
 export type SubmissionPreview = {
   message: string;
@@ -28,9 +32,10 @@ export function useNewChatSubmissionHandoff() {
   const [handoff, setHandoff] = useState<{
     scope: SubmissionScope;
     submission: SubmissionPreview;
+    native: ReturnType<typeof privateNativeRuntimeBridge>;
   } | null>(null);
   const retain = useCallback((scope: SubmissionScope, submission: SubmissionPreview) => {
-    setHandoff({ scope, submission });
+    setHandoff({ scope, submission, native: isPrivateNativeRuntimeView() ? privateNativeRuntimeBridge() : null });
   }, []);
   const release = useCallback((submission: SubmissionPreview) => {
     setHandoff(current => current?.submission === submission ? null : current);
@@ -38,8 +43,10 @@ export function useNewChatSubmissionHandoff() {
   const clear = useCallback(() => {
     setHandoff(null);
   }, []);
+  useEffect(() => subscribePrivateNativeRuntimeInvalidation(clear), [clear]);
   const select = (scope: SubmissionScope): SubmissionPreview | null => {
-    if (!handoff || !scope.account || !scope.deviceId || !scope.agentId || !scope.sessionId)
+    const native = handoff?.native && isPrivateNativeRuntimeView() && handoff.native === privateNativeRuntimeBridge();
+    if (!handoff || (!native && (!scope.account || !scope.deviceId)) || !scope.agentId || !scope.sessionId)
       return null;
     const retained = handoff.scope;
     return scope.account === retained.account &&
@@ -56,6 +63,14 @@ export function useNewChatSubmissionHandoff() {
 
 /** Keep the submitted turn visible while its canonical session is being created. */
 export function useNewChatSubmissionPreview() {
+  // Warm the full conversation renderer after the usable new-chat shell paints.
+  // Its Markdown/tool-detail graph must not gate opening an empty composer.
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => { void loadTimeline().catch(() => {}); });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const [pendingSubmission, setPendingSubmission] =
     useState<SubmissionPreview | null>(null);
   const inFlight = useRef(false);
@@ -107,7 +122,9 @@ export function NewChatSubmissionPreview({
       role="log"
       aria-label="Chat messages"
     >
-      <TextChatTimeline
+      <Suspense fallback={<div className="flex justify-end px-1 sm:px-3">
+        <UserCard className={getChatCardBubbleClass('user')}><div className="whitespace-pre-wrap">{session.messages[0]?.content}</div></UserCard>
+      </div>}><TextChatTimeline
         sessionId=""
         agentId=""
         sessionProp={session}
@@ -116,7 +133,7 @@ export function NewChatSubmissionPreview({
         localUserMessagePending={session.messages.length > 0}
         showExampleChipsInEmptyState={false}
         compactSizing={submission.windowed === true}
-      />
+      /></Suspense>
     </div>
   );
 }
