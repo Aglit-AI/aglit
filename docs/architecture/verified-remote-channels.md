@@ -52,6 +52,8 @@ Browser voice WebSocket upgrades offer a fixed `aglit-voice-v1` subprotocol foll
 
 Push notifications are generic wakeups on every platform. The allowlisted outer envelope contains routing identifiers and the existing authorization audience, but no task names, messages, arguments, screenshots, proof URLs, or approval controls. The application loads details and actions through its verified channel. Relay-provided notification encryption keys are not trusted to authorize private push content.
 
+Direct OS notification actions were retired because their reply text and action choices crossed the public relay outside the endpoint channel. The public capability route returns `410`; native notifications open the app, where replies and approvals use the verified encrypted channel. Existing installed clients and previously delivered notifications require coordinated rollout. The public account/device catalog, first-pairing bootstrap, static assets, health, and external webhooks remain separate control-plane or integration surfaces; they are not E2EE device-content routes.
+
 ## Account and key restoration
 
 The authenticated public/native account must be available before account-scoped key lookup and device verification. The shared remote shell reads `/api/users/me` on employee/chat routes as well as the root route; public login publishes that principal before consumers run. A device bootstrap response cannot select the account.
