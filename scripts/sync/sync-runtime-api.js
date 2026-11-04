@@ -140,7 +140,7 @@ const buildType = (schema, schemas, allSpecs = {}) => {
         .map(([key, value]) => {
           const desc = value.description ? `  /** ${value.description.split('\n')[0]} */\n` : '';
           const suffix = optional(key, schema) ? '?' : '';
-          return `${desc}  ${key}${suffix}: ${buildType(value, schemas, allSpecs)};`;
+          return `${desc}  ${JSON.stringify(key)}${suffix}: ${buildType(value, schemas, allSpecs)};`;
         })
         .join('\n');
 
@@ -205,7 +205,7 @@ const buildInterface = (name, schema, schemas, allSpecs = {}) => {
       lines.push(`  /** ${value.description.split('\n')[0]} */`);
     }
     lines.push(
-      `  ${key}${optional(key, schema) ? '?' : ''}: ${buildType(value, schemas, allSpecs)};`
+      `  ${JSON.stringify(key)}${optional(key, schema) ? '?' : ''}: ${buildType(value, schemas, allSpecs)};`
     );
   });
   lines.push('}');
@@ -340,7 +340,7 @@ const buildOperationTypes = (operations, schemas, allSpecs) => {
           if (seenInputPropNames.has(key)) continue;
           seenInputPropNames.add(key);
           const required = (bodySchema.required || []).includes(key) ? '' : '?';
-          inputProps.push(`  ${key}${required}: ${buildType(value, schemas, allSpecs)};`);
+          inputProps.push(`  ${JSON.stringify(key)}${required}: ${buildType(value, schemas, allSpecs)};`);
         }
       }
     }
