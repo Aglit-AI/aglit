@@ -1,5 +1,26 @@
 # Codex native session lifecycle
 
+## Resuming original device Codex sessions from Aglit
+
+Remote and mobile Aglit surfaces dispatch through the original device's admitted
+native history binding. Resume keeps the original thread ID, rollout and SQLite
+history. The private execution home supplies the current Aglit MCP configuration;
+it does not migrate, fork or replay the conversation or rewrite its persisted
+dynamic tool catalogue. Before submitting input, native device execution checks
+the resumed thread's `aglit` MCP inventory and rejects missing or failed tool
+discovery. The existing MCP server supplies generated action schemas and retains
+the normal tool authorization and approval boundary.
+
+Recent Chats search (`p1_chat` search) and `/chats/search` also query Codex's native
+title filter, scoped to the authorized employee, before pagination. This finds
+original threads without an Aglit timeline. Existing indexed transcript matches
+remain available; native title search does not provide full-text search over
+uncached Codex messages. A filtered singleton must never select a delivery thread.
+
+November 4 source verification used the pinned Codex 0.166.0 protocol and a real
+read-only native title search, preserving the returned thread identity. It did not
+submit a turn, exercise remote/mobile control, or establish deployment adoption.
+
 ## Pending MCP approvals in code mode
 
 Codex 0.159.2 routes MCP calls through code-mode `functions.exec` by default. Its executor may yield a running cell while the inner MCP request still awaits approval. `mcp_servers.<id>.tool_timeout_sec` controls the inner request and does not control this executor yield. Keep code mode enabled and wait on the yielded cell until the actual result arrives.

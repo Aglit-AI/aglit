@@ -1,5 +1,7 @@
 # Provider runtime configuration
 
+Current workflow and tool replacements: [runtime tools and chat continuity](agent-guidance/current-runtime-tools.md). Common follow-up discovery and reuse guidance is composed by `runtime-api/provider/prompt`; platform adapters expose the available tools.
+
 Native provider adapters are the only employee invocation path. The Hermes and
 LongHorizon runtime integrations have been removed; agent and session configuration
 no longer expose a `harness` selector.

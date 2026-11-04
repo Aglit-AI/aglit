@@ -48,6 +48,8 @@ File bodies use bounded authenticated frames with index/length binding and a man
 
 Remote screen media uses direct peer WebRTC with TURN fallback and signaling through the verified encrypted channel. The cloud-terminated SFU/WHIP/WHEP path is retired; its public operations return an unavailable response, and persistent publishers cannot start that path. DTLS-SRTP terminates at the endpoints, including when TURN relays packets.
 
+Browser voice WebSocket upgrades offer a fixed `aglit-voice-v1` subprotocol followed by encoded session and user credentials. The public worker uses the session credential for device routing, then removes credential subprotocols and forwards scoped headers to the endpoint. The endpoint still checks the active session, one-use signed URL proof, and voice E2EE key. Updated native mobile voice sends those credentials in request headers. Older installed mobile clients may continue sending them in the WebSocket URL until their bridge is updated; the endpoint retains this legacy path for compatibility. Never log upgrade URLs or protocol headers containing credentials.
+
 Push notifications are generic wakeups on every platform. The allowlisted outer envelope contains routing identifiers and the existing authorization audience, but no task names, messages, arguments, screenshots, proof URLs, or approval controls. The application loads details and actions through its verified channel. Relay-provided notification encryption keys are not trusted to authorize private push content.
 
 ## Account and key restoration
