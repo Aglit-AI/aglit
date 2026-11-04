@@ -34,7 +34,7 @@ async function finish(capsule){
   const allocations=require('./package-output-allocation.cjs'),a=allocations.original(capsule,o.allocationSha256);
   files.need(a.id===o.id&&a.sourceRoot===o.sourceRoot&&a.outputs.outputDirectory===o.plannedOutputs.outputDirectory,'Original expanded allocation differs');allocations.unchanged(a);files.need(require('./package-build-receipt.cjs').sourceHead(o.sourceRoot)===o.source,'Original producer source advanced');
   const lifecycle=require('./package-output-lifecycle.cjs'),context=lifecycle.frozenContext(capsule,o.sourceRoot);
-  const closed=()=>{files.need(lifecycle.inspectGroups(context).closed===true,'Native producer groups remain open');const uses=require('./package-output-use.cjs').inspectUses(capsule);files.need(uses.complete===true&&uses.active.length===0&&uses.unknownReaders.length===0,'Expanded staging input custody unresolved');};
+  const closed=()=>{const native=JSON.parse(files.read(path.join(context.execution,'root.json')).bytes);files.need(native.state==='closed'&&native.nativeRecordedProcessGroupsClosedVerified===true&&native.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(context).closed===true,'Native producer groups remain open');const uses=require('./package-output-use.cjs').inspectUses(capsule);files.need(uses.complete===true&&uses.active.length===0&&uses.unknownReaders.length===0,'Expanded staging input custody unresolved');};
   closed();
   const built=read('built-package-receipt.json');files.need(built.held.sha256===o.builtReceiptSha256,'Original archive receipt changed');
   const b=built.value;files.need(b.source===o.source&&b.directory===a.outputs.outputDirectory&&b.platform==='mac','Original signed archive required');
