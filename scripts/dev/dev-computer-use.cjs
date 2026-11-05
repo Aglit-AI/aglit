@@ -4,7 +4,7 @@
 // Reuse the canonical Computer Use source launcher and its private receipt.
 // This entry never enrolls a device, copies authentication, or creates a VM.
 const fs = require('node:fs'), path = require('node:path'), net = require('node:net');
-const {spawn} = require('node:child_process');
+const {spawn, execFileSync} = require('node:child_process');
 const sourceRoot = path.resolve(__dirname, '../..');
 const {control} = require('../../packages/cli/src/control.cjs');
 const children = new Set();
@@ -42,6 +42,14 @@ async function main() {
   process.env.AGLIT_DEV_SOURCE_ROOT = sourceRoot;
   const receipt = require('../../packages/desktop-app/shared/computer-use-development.cjs').readComputerUseDevelopment();
   const publicOrigin = require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentPublicOrigin();
+  // A fresh synced source has no generated management browser compiler.
+  // Prepare it through its existing typed build before Vite resolves settings.
+  const pipelineCompiler = path.join(sourceRoot,'packages/runtime-ui/dist/management/pipeline-config.js');
+  if (!fs.existsSync(pipelineCompiler)) {
+    execFileSync(process.execPath,[path.join(sourceRoot,'packages/runtime-ui/scripts/build-management.cjs')],
+      {cwd:sourceRoot,env:process.env,stdio:'inherit',windowsHide:true});
+    if (!fs.existsSync(pipelineCompiler)) throw Error('Management build did not produce the Pipeline browser compiler');
+  }
   const config = path.join(receipt.profile,'ipc/sdk-ipc.json');
   const rendererPort = Number(process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || process.env.VITE_DESKTOP_APP_PORT || 5174);
   if (!Number.isSafeInteger(rendererPort) || rendererPort<1024 || rendererPort>65535 || receipt.ports.includes(rendererPort))
