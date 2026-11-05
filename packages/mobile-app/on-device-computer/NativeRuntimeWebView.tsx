@@ -56,7 +56,7 @@ function record(value: unknown): value is Record<string, unknown> { return value
 function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean, voice: boolean, signIn: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;
-    if(location.hostname==='console.aglit.app')window.__AGLIT_NATIVE_VOICE_HOST_REVISION__=4;
+    if(location.hostname==='console.aglit.app')window.__AGLIT_NATIVE_VOICE_HOST_REVISION__=5;
     if(window.aglitNativeRuntime){dispatchEvent(new CustomEvent('aglitNativeRuntimeBootstrap',{detail:${JSON.stringify(secret)}}));return;}
     function mobileViewport(){if(!document.documentElement)return;document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
     function mobilePresentation(){

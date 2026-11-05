@@ -76,6 +76,13 @@ Verify native wire event names against the pinned app-server's actual receipts:
 `thread/realtime/item/completed`. A lifecycle item alone does not disable the
 legacy transcript path. A synthetic audio/native-tool probe can isolate this
 protocol; label it separately from physical microphone and browser acceptance.
+Check the installed native RPC allowlist as well as the upstream CLI protocol.
+Mobile title persistence uses `thread/name/set` and typed follow-up steering uses
+`turn/steer`; the signed candidate must admit both. On older bridges, only a
+method-not-found response (`-32601`) makes voice's initial title save optional.
+Keep the original live runner; surface all other persistence failures and never
+replace an unsaved thread just because its bridge cannot repair that rollout.
+This compatibility path is not a durable-history pass for that older binary.
 
 In the existing focused `aglit-canary-acceptance-v2` workflows, apply only the
 corresponding checks and report exactly that workflow's case. Record new-chat and

@@ -8,6 +8,7 @@ import { selectCodexAccountModel } from '@aglit-ai/runtime-api/provider/account-
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { validateNativeInput } from './schemaValidation';
 import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
+import { reportMobileDevVoice } from '../voice/devVoiceDiagnostics';
 import { formatMobileToolData, mobileToolRiskScore, MOBILE_TOOL_APPROVAL_TIMEOUT_MS } from './toolTrust';
 import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS, parseMobileProviderAccounts, type MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
@@ -180,7 +181,13 @@ class MobileCodexConnection {
     const bindingEpoch = this.bindingEpoch;
     await this.open();
     if (bindingEpoch !== this.bindingEpoch) throw new Error('Provider account changed');
-    return this.rpc.request(method, params, { timeoutMs: 60000, onLateResult });
+    try { return await this.rpc.request(method, params, { timeoutMs: 60000, onLateResult }); }
+    catch (error) {
+      reportMobileDevVoice('native-rpc-error', { method,
+        code: error instanceof Error && typeof (error as Error & { code?: number }).code === 'number'
+          ? (error as Error & { code: number }).code : null });
+      throw error;
+    }
   }
 
   async reply(id: string | number, result?: unknown) {
@@ -188,6 +195,7 @@ class MobileCodexConnection {
   }
 }
 const connection = new MobileCodexConnection();
+let threadNamingUnavailableGeneration: number | undefined;
 export const bindNativeCodexAccount = (namespace?: string, provider?: MobileOAuthProvider) => connection.bind(namespace, provider);
 export const isMobileCodexAccount = (namespace?: string) => connection.isBound(namespace);
 
@@ -429,16 +437,36 @@ export class MobileCodexAdapter {
     if (!this.session || !await this.connected() || connection.provider !== 'codex')
       throw new Error('Connect this computer’s ChatGPT account before starting voice.');
     await this.prepareThread(model, assistant, signal, true, systemPrompt);
+    const thread = this.thread!;
     // Native Codex delays an empty thread's rollout until a durable operation.
     // Saving its existing chat title flushes it without inventing a model turn.
-    await this.harness.renameThread(this.thread!.id, this.voiceChatTitle(assistant));
+    await this.persistVoiceThread(thread.id, assistant);
+    if (signal.aborted || this.thread !== thread || thread.generation !== connection.generation)
+      throw new Error('Voice start was cancelled.');
     this.releaseVoice();
-    this.releaseVoiceEvents = connection.watchVoiceThread(this.thread!.id);
-    return this.thread!.id;
+    this.releaseVoiceEvents = connection.watchVoiceThread(thread.id);
+    return thread.id;
   }
 
   private voiceChatTitle(assistant: string) {
     return (this.session?.getChatTitle?.().trim() || 'Chat with ' + assistant).slice(0, 100);
+  }
+
+  private async persistVoiceThread(threadId: string, assistant: string): Promise<boolean> {
+    const generation = connection.generation;
+    if (threadNamingUnavailableGeneration === generation) return false;
+    try {
+      await this.harness.renameThread(threadId, this.voiceChatTitle(assistant));
+      return true;
+    } catch (error) {
+      // Older signed bridges reject this method before reaching Codex. Keep
+      // their original live runner usable; no other persistence error is optional.
+      if (!(error instanceof Error) || (error as Error & { code?: number }).code !== -32601) throw error;
+      if (generation !== connection.generation) throw new Error('Provider account changed');
+      threadNamingUnavailableGeneration = generation;
+      reportMobileDevVoice('thread-title-unsupported', { method: 'thread/name/set', code: -32601 });
+      return false;
+    }
   }
 
   private async prepareThread(model: string, assistant: string, signal: AbortSignal, visible: boolean, systemPrompt = '', timing?: MobileTurnTiming) {
@@ -498,7 +526,7 @@ export class MobileCodexAdapter {
         if (!opening.threadId || !(error instanceof Error) || !/no rollout found for thread/i.test(error.message)) throw error;
         // Repair an earlier live, unsaved voice thread using that exact ID.
         // If it is no longer loaded, native rename fails; never fork or replace it.
-        await this.harness.renameThread(opening.threadId, this.voiceChatTitle(assistant));
+        if (!await this.persistVoiceThread(opening.threadId, assistant)) throw error;
         result = await this.harness.openThread(opening);
       }
       if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');

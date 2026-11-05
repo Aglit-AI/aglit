@@ -257,8 +257,8 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   let voiceStop: Promise<void> = Promise.resolve();
   const voiceReady = () => alive && runtime.state().configured && runtime.state().provider_connected &&
     isMobileCodexAccount(computerRef?.accountNamespace);
-  if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 4 }));
-  reportMobileDevVoice('host-bound', { revision: 4 });
+  if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 5 }));
+  reportMobileDevVoice('host-bound', { revision: 5 });
   const voiceGateway: PrivateNativeVoiceGateway = {
     async answerOffer(input) {
       if (!input || typeof input !== 'object' || Array.isArray(input) ||

@@ -71,7 +71,7 @@ and account. A changed host implementation must be adopted through its owned
 cleanup/rebind; retaining the old closure can leave voice negotiation working
 while newly delivered transcript and tool handling code is never used. Verify
 the changed action after adoption; an HMR update receipt alone is insufficient.
-`[NativeVoiceTiming]` provides Dev-only bounded receipts: `host-bound` revision 4,
+`[NativeVoiceTiming]` provides Dev-only bounded receipts: `host-bound` revision 5,
 offer, account/thread readiness, negotiation and the first native transcript,
 turn and tool-request event types. These contain no conversation IDs, speech,
 SDP or credentials. Require a current host receipt and actual speech/tool results
