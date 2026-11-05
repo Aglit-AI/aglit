@@ -1,3 +1,4 @@
+import { AccountFolderSync } from './account-folder-sync';
 import { container } from 'tsyringe';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -17,8 +18,9 @@ const registryKey = Symbol.for('aglit.folder-sync.supervisors.v1');
 const registry = globalThis as typeof globalThis & { [registryKey]?: Map<string, FolderSyncService> };
 
 export class FolderSyncService {
-  readonly engineVersion = 'automerge-v1';
+  readonly engineVersion = 'automerge-account-disk-v3';
   readonly engine: FolderSyncCore;
+  readonly account: AccountFolderSync;
   private inventory?: { ownerId: string; sessionId: string; expires: number; devices: Set<string> };
   constructor(private readonly storage: FileStorageManager) {
     this.engine = new FolderSyncCore({ profile: storage.userDataPath,
@@ -26,6 +28,7 @@ export class FolderSyncService {
       connection: async (scope, folderId) => ({ device_id: scope.deviceId, agent_id: scope.agentId, folder_id: folderId,
         identity_fingerprint: (await readRemoteDeviceIdentity(storage.userDataPath)).fingerprint, ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}) }),
       request: async (record, _operation, input, authentication) => {
+        if(record.folder.account_group_id)return this.account.request(record,input);
         const source = record.folder.source;
         if (!source) throw Error('Source connection is missing');
         const response = await requestPrivateDevice({
@@ -69,7 +72,9 @@ export class FolderSyncService {
         return result;
       },
     });
+    this.account = new AccountFolderSync(storage,this.engine,()=>this.scope('root-agent',getLocalSessionDeviceId()));
     this.engine.start();
+    this.account.start();
   }
   async authorize(scope: FolderSyncScope) {
     const owner = await currentModelOwner(this.storage);
@@ -95,10 +100,17 @@ export class FolderSyncService {
     const scope = { employeeId, agentId, deviceId, ownerId: owner.ownerId, ...(workspaceId ? { workspaceId } : {}) };
     await this.authorize(scope); return scope;
   }
+  async configure(scope: FolderSyncScope, folders: RuntimeApi.FolderSyncFolder[]) {
+    await this.account.configure(scope,folders);
+  }
   async list(scope: FolderSyncScope): Promise<RuntimeApi.FolderSyncSettings> {
     const folders = await this.engine.list(scope);
+    const foreign = (await this.engine.records()).filter(r => r.scope.ownerId === scope.ownerId && r.scope.agentId === scope.agentId &&
+      r.employeeId !== scope.employeeId && r.folder.account_group_id);
+    const seen = new Set<string>();
+    for(const record of foreign)if(!seen.has(record.employeeId)){seen.add(record.employeeId);folders.push(...await this.engine.list(record.scope));}
     const fingerprint = folders.length > 0 ? (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint : undefined;
-    return { employee_id: scope.employeeId, folders: folders.map(folder => ({ ...folder,
+    return { employee_id: scope.employeeId, ...(this.account.error ? { account_error: this.account.error.slice(0,512) } : {}), folders: folders.map(folder => ({ ...folder,
       ...(fingerprint ? { connection: { device_id: scope.deviceId, agent_id: scope.agentId, folder_id: folder.id, identity_fingerprint: fingerprint,
         ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}),
       } } : {}),
@@ -109,7 +121,7 @@ export class FolderSyncService {
 export function folderSync(storage: FileStorageManager) {
   const services = registry[registryKey] ??= new Map();
   let service = services.get(storage.userDataPath);
-  if (service && service.engineVersion !== 'automerge-v1') { service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
+  if (service && service.engineVersion !== 'automerge-account-disk-v3') { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
   if (!service) { service = new FolderSyncService(storage); services.set(storage.userDataPath, service); }
   return service;
 }

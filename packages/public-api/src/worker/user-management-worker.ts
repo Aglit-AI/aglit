@@ -1,3 +1,4 @@
+import { accountFolderDeviceIds, listAccountFolders, saveAccountFolder } from './account-folder-sync-registry';
 import { gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
 import { accountPasskeyPolicy } from '../services/passkey-service';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
@@ -5849,6 +5850,19 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
  * GET /me/devices
  * List all registered devices for the user.
  */
+// Account folder metadata never stores absolute paths or file contents.
+const accountFolderHandler = (save: boolean) => async (c: WorkerContext) => {
+  const user=c.get('authenticatedUser') as AuthenticatedContextUser|undefined;
+  if(!user?.id||!extractBearerCredential(c.req.raw.headers))return c.json({error:'auth_required'},401);
+  const auth=c.get('authContext') as AuthContext|undefined;
+  if(auth?.actor&&auth?.subject&&auth.actor.id!==auth.subject.id)return c.json({error:'account_owner_required'},403);
+  const record=await c.env.USER_TUNNELS.get(user.id,'json') as UserTunnelRecord|null;
+  const ids=await accountFolderDeviceIds(c.env,user.id,user.email,record?getEnabledDevices(record).map(d=>d.deviceId):[]);
+  return save?saveAccountFolder(c,user.id,ids):listAccountFolders(c,user.id,ids);
+};
+app.get('/me/folder-sync/groups', requireAuth, accountFolderHandler(false));
+app.put('/me/folder-sync/groups/:groupId', requireAuth, accountFolderHandler(true));
+
 app.get('/me/devices', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;

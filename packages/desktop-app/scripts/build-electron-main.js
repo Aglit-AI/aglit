@@ -282,6 +282,9 @@ async function build() {
         {
           name: 'authoritative-types-source',
           setup(build) {
+            build.onResolve({ filter: /^@aglit-ai\/crypto\/managed-device-request$/ }, () => ({
+              path: path.resolve(packageDir, '../crypto/src/managed-device-request.ts'),
+            }));
             build.onResolve({ filter: /^@aglit-ai\/types$/ }, () => ({
               path: path.resolve(packageDir, '../types/src/index.ts'),
             }));

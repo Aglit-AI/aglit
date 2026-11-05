@@ -510,6 +510,16 @@ export interface GeneratedPublicApiRoutes {
   "success": boolean;
 };
   };
+  '/users/me/folder-sync/groups': {
+    input: {};
+    output: components['schemas']['AccountFolderSyncRegistry'];
+  };
+  '/users/me/folder-sync/groups/:groupId': {
+    input: {
+  "groupId": string;
+} & components['schemas']['AccountFolderSyncGroupInput'];
+    output: components['schemas']['AccountFolderSyncGroup'];
+  };
   '/users/me/logout': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -706,6 +716,16 @@ export interface GeneratedPublicApiRoutes {
   "deviceId": string;
 };
     output: components['schemas']['GenericObject'];
+  };
+  '/me/folder-sync/groups': {
+    input: {};
+    output: components['schemas']['AccountFolderSyncRegistry'];
+  };
+  '/me/folder-sync/groups/:groupId': {
+    input: {
+  "groupId": string;
+} & components['schemas']['AccountFolderSyncGroupInput'];
+    output: components['schemas']['AccountFolderSyncGroup'];
   };
   '/me/logout': {
     input: {};
@@ -1539,6 +1559,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["platform","specs"],
   },
+  '/users/me/folder-sync/groups': {
+    pathTemplate: '/users/me/folder-sync/groups',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/folder-sync/groups/:groupId': {
+    pathTemplate: '/users/me/folder-sync/groups/:groupId',
+    method: 'PUT',
+    methods: ["PUT"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["name","employee_id","enabled","deleted","source","excludes"],
+  },
   '/users/me/logout': {
     pathTemplate: '/users/me/logout',
     method: 'POST',
@@ -1794,6 +1830,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/me/folder-sync/groups': {
+    pathTemplate: '/me/folder-sync/groups',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/me/folder-sync/groups/:groupId': {
+    pathTemplate: '/me/folder-sync/groups/:groupId',
+    method: 'PUT',
+    methods: ["PUT"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: ["name","employee_id","enabled","deleted","source","excludes"],
   },
   '/me/logout': {
     pathTemplate: '/me/logout',

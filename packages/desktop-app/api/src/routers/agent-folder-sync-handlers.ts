@@ -37,7 +37,7 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
   return {
     get: handler(undefined, (service, scope) => service.list(scope)),
     configure: handler('configureAgentFolderSync', async (service, scope, body: RuntimeApi.ConfigureAgentFolderSyncInput) => {
-      await service.engine.configure(scope, body.folders); return service.list(scope);
+      await service.configure(scope, body.folders); return service.list(scope);
     }),
     run: handler('runAgentFolderSync', async (service, scope, body: RuntimeApi.RunAgentFolderSyncInput) => {
       await service.engine.run(scope, body.folder_id, body.source_authentication, body.resolve_paths); return service.list(scope);

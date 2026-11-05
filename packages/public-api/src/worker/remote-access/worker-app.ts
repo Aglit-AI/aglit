@@ -1,3 +1,4 @@
+import { proxyAccountFolderExchange } from './account-folder-sync-proxy';
 import { isPrivateFolderSyncOperation } from './private-folder-sync-policy';
 import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './private-ssh-policy';
 import { permitsPrivateSshTransport } from './private-device-transport';
@@ -1145,6 +1146,8 @@ const ensureRemoteAuthServices = (c: HonoRequestContext): void => {
 /** The only remote identity/target boundary. Every consumer receives approved records. */
 export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuthorizedRemoteMiddleware({
   authenticate: async (c, inputs) => {
+    const folderExchange = await proxyAccountFolderExchange(c);
+    if (folderExchange) return folderExchange;
     let decodedPath: string;
     try { decodedPath = decodeURIComponent(inputs.pathname).replace(/\/+$/, '').toLowerCase(); }
     catch { return c.json({ error: 'invalid_remote_path' }, 400); }
