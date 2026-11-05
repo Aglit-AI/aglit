@@ -51,7 +51,6 @@ export class OnDeviceComputer {
     }
     return profile;
   }
-  get appearance() { return this.storage.appearance; }
   readonly client;
   terminal: MobileTerminal | LinuxTerminal;
   private linux: LinuxComputer | null = null;
@@ -89,8 +88,6 @@ export class OnDeviceComputer {
   private events: ComputerEvent[] = [];
   private browser: ((action: BrowserAction, signal?: AbortSignal) => Promise<OnDeviceComputerToolResult>) | null = null;
 
-  private ssh?: import('./employeeTool').MobileEmployeeTool['ssh'];
-  setSsh(ssh?: import('./employeeTool').MobileEmployeeTool['ssh']) { this.ssh = ssh; }
   private constructor(private readonly storage: ComputerPersistence, saved: unknown, configuration: ConfigureOnDeviceComputerInput | null) {
     this.configuration = configuration; this.selectedProvider = configuration?.provider ?? 'codex';
     this.workspace = new MobileWorkspace(saved, snapshot => storage.saveWorkspace(snapshot), () => this.workspaceListeners.forEach(listener => listener()));
