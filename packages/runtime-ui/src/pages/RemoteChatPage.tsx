@@ -1,3 +1,4 @@
+import { getPublicAppOrigin } from '../config/service-endpoints';
 import { navigateWithinApp } from '../utils/appNavigation';
 import { closeTopDialog } from '../hooks/useEscapeToClose';
 import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
@@ -2410,9 +2411,7 @@ function ResolvedRemoteChatPage({
       window.parent.postMessage({ type: 'chatDeleted' }, '*');
     }
     const appBaseUrl =
-      (window as any).__AGLIT_APP_BASE_URL__ ??
-      (window as any).__PUBLIC_CHAT_APP_URL__ ??
-      'https://console.aglit.ai';
+      getPublicAppOrigin();
     if (!navigateWithinApp(appBaseUrl)) window.location.assign(appBaseUrl);
   }, [trackRemoteEvent]);
 

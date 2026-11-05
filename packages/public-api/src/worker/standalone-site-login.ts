@@ -1,3 +1,4 @@
+import { getAppBaseUrl } from './remote-access/http-security';
 import type { Context } from 'hono';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/generated-routes';
 import { managementSignInDocument } from '@aglit-ai/shared-ui/management';
@@ -20,7 +21,7 @@ export function renderStandaloneSignIn(c: Context, title: 'Pipelines' | 'Sites',
   // Reuse the registered Google callback and validated management session handoff.
   // The destination was selected by the page router and checked above. Keep
   // the same destination for Google and email sign-in.
-  const googleSignIn = new URL('https://console.aglit.ai/');
+  const googleSignIn = new URL(getAppBaseUrl(c.env));
   googleSignIn.search = new URLSearchParams({login:'1',provider:'google',redirectTo:target.href}).toString();
   return c.html(managementSignInDocument(nonce,{title,returnPath:target.pathname+target.search, favicon: title === 'Pipelines' ? 'pipelines' : 'teams',
     ...(title==='Sites'?{}:{googleSignInUrl:googleSignIn.href}),requestCodePath:route('/auth/email/request-code'),verifyCodePath:route('/auth/email/verify-code')}),200);

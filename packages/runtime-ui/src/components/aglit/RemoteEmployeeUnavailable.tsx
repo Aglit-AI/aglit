@@ -1,3 +1,4 @@
+import { getPublicAppOrigin } from '../../config/service-endpoints';
 import { isRemoteClientUpdateRequired } from '@/utils/remoteClientCompatibility';
 import { buildRemoteAccessViewPath } from '@/config/api';
 import { useWorkspace } from '@/hooks/useWorkspace';
@@ -124,7 +125,7 @@ export function RemoteEmployeeUnavailable({
           </p>
           {updateRequired && selectedDeviceId ? (
             <a className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700"
-              href={`https://console.aglit.ai/employees/${encodeURIComponent(selectedDeviceId)}/chats`}
+              href={`${getPublicAppOrigin()}/employees/${encodeURIComponent(selectedDeviceId)}/chats`}
               target="_blank" rel="noopener noreferrer">Open web app</a>
           ) : null}
           <button

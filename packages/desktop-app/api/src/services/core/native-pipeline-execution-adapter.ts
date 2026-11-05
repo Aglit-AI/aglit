@@ -1,3 +1,4 @@
+import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { createHash, createPublicKey } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
@@ -55,7 +56,7 @@ export function createNativePipelineExecutionAdapter(options: {
           identity.keyFingerprint !== binding.sourceKeyFingerprint ||
           createHash('sha256').update(createPublicKey(owner.keys.get(sourceDeviceId)!).export({ type: 'spki', format: 'der' })).digest('hex') !== identity.keyFingerprint)
         throw Error('Native pipeline personal source registration changed');
-      return signedManagedDeviceRequest({ baseUrl: 'https://console.aglit.ai', method: 'POST',
+      return signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(), method: 'POST',
         path: '/remote-access/api/pipelines/native/' + operation, body: body as Record<string, unknown>,
         deviceId: sourceDeviceId, privateKey: identity.privateKey, targetDeviceId: binding.targetDeviceId,
         targetPublicKey: owner.keys.get(binding.targetDeviceId)!, targetAgentId: ownerPipelineAgentId(binding.targetDeviceId),
@@ -75,7 +76,7 @@ export function createNativePipelineExecutionAdapter(options: {
         createHash('sha256').update(createPublicKey(keys.get(sourceDeviceId)!).export({ type: 'spki', format: 'der' })).digest('hex') !== identity.keyFingerprint)
       throw Error('Native pipeline endpoint binding is unavailable. Its owner must authorize the current enrolled source.');
     return signedManagedDeviceRequest({
-      baseUrl: 'https://console.aglit.ai', method: 'POST',
+      baseUrl: getPublicApiBaseUrl(), method: 'POST',
       path: '/remote-access/api/pipelines/native/' + operation, body: body as Record<string, unknown>,
       deviceId: sourceDeviceId, privateKey: identity.privateKey,
       targetDeviceId: binding.targetDeviceId, targetPublicKey: targetKey, targetAgentId: targets[0].agentId,

@@ -2,6 +2,7 @@
  * User OAuth Router - OAuth authentication for user management.
  */
 
+import { getAppBaseUrl } from '../config/remote-config';
 import { SuccessTemplates } from '@aglit-ai/types';
 import { createDesktopOAuthState } from '../../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
 import type { PublicApiRouteInput } from '@aglit-ai/public-api-client';
@@ -33,9 +34,9 @@ let cachedAccessToken: { token: string; validatedAt: number } | null = null;
 
 // Apple OAuth configuration
 const APPLE_CLIENT_ID = process.env.APPLE_CLIENT_ID || 'ai.aglit.signin'; // Services ID from Apple Developer Portal
-const APPLE_OAUTH_REDIRECT_URI = 'https://console.aglit.ai/auth/apple/callback';
+const APPLE_OAUTH_REDIRECT_URI = process.env.AGLIT_APPLE_OAUTH_REDIRECT_URI || `${getAppBaseUrl()}/auth/apple/callback`;
 const FACEBOOK_OAUTH_REDIRECT_URI =
-  process.env.AGLIT_FACEBOOK_OAUTH_REDIRECT_URI || 'https://console.aglit.ai/oauth/callback';
+  process.env.AGLIT_FACEBOOK_OAUTH_REDIRECT_URI || `${getAppBaseUrl()}/oauth/callback`;
 const GOOGLE_LOGIN_SCOPES = [
   'openid',
   'https://www.googleapis.com/auth/userinfo.profile',
@@ -353,7 +354,7 @@ export class UserOAuthRouter {
   /** Google registers the hosted callback once; the existing console relay
    * returns the code/state to the originating runtime's loopback callback. */
   public static get DEFAULT_REDIRECT_URI(): string {
-    return 'https://console.aglit.ai/oauth/callback';
+    return process.env.AGLIT_GOOGLE_OAUTH_REDIRECT_URI || `${getAppBaseUrl()}/oauth/callback`;
   }
 
   public static get FACEBOOK_REDIRECT_URI(): string {

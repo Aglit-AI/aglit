@@ -1,3 +1,4 @@
+import { getPublicAppOrigin } from '../../config/service-endpoints';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
@@ -1257,7 +1258,7 @@ export function WorkspacePage() {
     const runtimeOrigin =
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
-        : 'https://console.aglit.ai';
+        : getPublicAppOrigin();
     let runtimeUrl: URL | null = null;
     try {
       runtimeUrl = new URL(runtimeOrigin);
@@ -1275,9 +1276,9 @@ export function WorkspacePage() {
 
     if (isProductionBuild) {
       if (demoAccountHash) {
-        return `https://${demoAccountHash}.aglit.ai`;
+        return `${new URL(getPublicAppOrigin()).protocol}//${demoAccountHash}.${new URL(getPublicAppOrigin()).hostname.replace(/^console\./, '')}`;
       }
-      return 'https://demo.aglit.ai';
+      return `${new URL(getPublicAppOrigin()).protocol}//demo.${new URL(getPublicAppOrigin()).hostname.replace(/^console\./, '')}`;
     }
 
     if (isLocalhostOrigin && runtimeUrl) {
@@ -1297,7 +1298,7 @@ export function WorkspacePage() {
       return runtimeOrigin;
     }
 
-    return 'https://console.aglit.ai';
+    return getPublicAppOrigin();
   }, [demoAccountHash, isProductionBuild]);
 
   const buildDemoUrlForReference = useCallback(
