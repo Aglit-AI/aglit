@@ -65,6 +65,13 @@ async function start() {
     dev: {host: 'console.aglit.app'},
   };
   const configFile = path.join(state, 'wrangler.json');
+  if (fs.existsSync(configFile)) {
+    const previous = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+    if (previous.name !== config.name || previous.vars?.AGLIT_APP_ORIGIN !== config.vars.AGLIT_APP_ORIGIN) throw Error('Original private Dev configuration required');
+    for (const key of ['DEV_REMOTE_ACCESS_DEVICE_ID', 'AGLIT_PRIVATE_DEVICE_PORTS', 'AGLIT_DEV_TAILSCALE_ORIGINS']) {
+      if (Object.hasOwn(previous.vars, key)) config.vars[key] = previous.vars[key];
+    }
+  }
   fs.writeFileSync(configFile, JSON.stringify(config, null, 2), {mode: 0o600});
   const cli = path.join(path.dirname(require.resolve('wrangler/package.json', {paths: [packageRoot]})), 'bin/wrangler.js');
   const originalEnv = fs.readFileSync(envFile, 'utf8');
