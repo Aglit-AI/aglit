@@ -4,7 +4,7 @@ import { exec, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { VisualFrame, LiveStreamController, WindowIdentitySeed } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
@@ -2429,7 +2429,6 @@ export class DesktopService {
     }
     try {
       const streamIdStr = String(params.streamId ?? '');
-      const sanitizedStreamId = this.sanitizeFilenameSegment(streamIdStr, 'stream');
       const resourceId = streamIdStr.split(':').pop();
       if (!resourceId) {
         return false;
@@ -2440,15 +2439,46 @@ export class DesktopService {
           : ['sessions', params.sessionId, 'app', resourceId];
 
       const framesDir = this.storageManager.getFullFilePath(
-        [...baseSegments, 'live-stream', params.streamType, sanitizedStreamId],
+        [...baseSegments, 'cached-frames'],
         { ensureDirectory: true }
       );
 
+      // Seeds are immutable session/resource assets: restarting a stream must not
+      // allocate another copy of identical bytes or overwrite historical evidence.
+      const buffer = Buffer.from(cached.buffer);
+      const matchesFormat =
+        (cached.format === 'png' && buffer.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) ||
+        (cached.format === 'jpeg' && buffer.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))) ||
+        (cached.format === 'webp' && buffer.subarray(0, 4).toString() === 'RIFF' &&
+          buffer.subarray(8, 12).toString() === 'WEBP');
+      if (!matchesFormat) return false;
       const extension =
         cached.format === 'png' ? '.png' : cached.format === 'jpeg' ? '.jpg' : '.webp';
-      const filename = `cache-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${extension}`;
+      const digest = createHash('sha256').update(buffer).digest('hex');
+      const filename = `${digest}${extension}`;
       const hostPath = path.join(framesDir, filename);
-      await fs.promises.writeFile(hostPath, cached.buffer);
+      await fs.promises.writeFile(hostPath, buffer, { flag: 'wx', mode: 0o600 }).catch(error => {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      });
+      const before = await fs.promises.lstat(hostPath);
+      if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 ||
+          before.size !== buffer.length ||
+          (typeof process.getuid === 'function' && before.uid !== process.getuid())) return false;
+      const handle = await fs.promises.open(
+        hostPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
+      );
+      try {
+        const opened = await handle.stat();
+        if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) return false;
+        const existing = await handle.readFile();
+        const after = await fs.promises.lstat(hostPath);
+        if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino ||
+            after.size !== before.size || after.mtimeMs !== before.mtimeMs ||
+            after.ctimeMs !== before.ctimeMs || !existing.equals(buffer) ||
+            createHash('sha256').update(existing).digest('hex') !== digest) return false;
+      } finally {
+        await handle.close();
+      }
 
       await this.publishDesktopFrame({
         agentId: params.agentId,

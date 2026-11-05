@@ -1,4 +1,5 @@
 import type { ActiveChatTarget } from '../types/mobileApp';
+import { ACCOUNT_SESSION_SYNC_PATH } from '@aglit-ai/types';
 
 const normalizeNonEmptyString = (value: string | null | undefined): string | null => {
   const trimmed = typeof value === 'string' ? value.trim() : '';
@@ -75,7 +76,7 @@ export const reconcileNotificationChatTargetForUrl = (
       if (
         parsed.href === 'about:blank' ||
         parsed.pathname === '/' ||
-        parsed.pathname === '/remote-access/api/session/sync'
+        parsed.pathname === ACCOUNT_SESSION_SYNC_PATH
       ) {
         return target;
       }

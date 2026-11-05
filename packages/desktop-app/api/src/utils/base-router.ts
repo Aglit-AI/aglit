@@ -360,7 +360,9 @@ export class BaseRouter {
                 const window = require('electron').BrowserWindow.fromWebContents(event.sender);
                 if (!window) throw Error('Original desktop window required');
                 const { authenticateAnywhereAccessChange } = await import('../../../../host-setup-shared/src/native/anywhere-access-authentication');
-                await authenticateAnywhereAccessChange(window, request.body);
+                const macAuthenticationHelper = process.platform === 'darwin'
+                  ? (await import('./path-manager')).PathManager.getScreenCaptureHelperPath() : undefined;
+                await authenticateAnywhereAccessChange(window, request.body, macAuthenticationHelper);
                 if (!ownsSettingsFrame?.(event.sender, event.senderFrame) || anywhereAccessChange(request.body) !== snapshot)
                   throw Error('Desktop settings changed during OS authentication');
                 osApprovedSettingsRequests.add(request);

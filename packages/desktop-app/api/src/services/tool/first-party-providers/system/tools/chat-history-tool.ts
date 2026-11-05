@@ -642,7 +642,7 @@ export class ChatHistoryTool extends BaseTool {
       case 'get':
         return this.getSession(args);
       case 'search':
-        return this.searchSessions(args);
+        return this.searchSessions(args, _context);
       case 'rename':
         return this.renameSession(args);
       case 'add_participant':
@@ -940,7 +940,7 @@ export class ChatHistoryTool extends BaseTool {
     );
   }
 
-  private async searchSessions(args: ChatSearchInput): Promise<CallToolResult> {
+  private async searchSessions(args: ChatSearchInput, context?: ToolExecutionContext): Promise<CallToolResult> {
     const query = typeof args.query === 'string' ? args.query.trim() : '';
     if (!query) {
       return this.createErrorResult('query is required for search.');
@@ -950,7 +950,9 @@ export class ChatHistoryTool extends BaseTool {
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 100)
         : 20;
 
-    const results = await this.conversationSearchService.search(query, limit);
+    const agentId = context?.agentId?.trim();
+    if (!agentId) return this.createErrorResult('The authorized employee is required for search.');
+    const results = await this.conversationSearchService.searchForAgent(query, limit, agentId);
     const normalized = results.map(result => ({
       sessionId: result.sessionId,
       agentId: result.agentId,

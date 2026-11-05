@@ -68,8 +68,12 @@ class CodexHistory {
   }
 
   async list(options = {}) {
-    const input = page(options);
+    const { searchTerm, ...pagination } = options;
+    if (searchTerm !== undefined && (typeof searchTerm !== 'string' || !searchTerm.trim() || searchTerm.length > 1024))
+      throw new Error('Invalid native history search');
+    const input = page(pagination);
     const response = await this.adapter.listThreads({ ...input, sortKey: 'updated_at', sortDirection: 'desc',
+      ...(searchTerm !== undefined ? { searchTerm: searchTerm.trim() } : {}),
       sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown'] });
     if (!Array.isArray(response?.data)) throw new Error('Invalid native thread page');
     return {
@@ -117,7 +121,7 @@ class CodexHistory {
       const item = entry?.item;
       if (nativeTimeline && entry.type === 'realtime') {
         speechTimestamp = typeof item?.startedAtMs === 'number' ? new Date(item.startedAtMs).toISOString() : date(thread.createdAt);
-        await transcribe({ method: 'thread/realtime/itemCompleted', params: { threadId, item } });
+        await transcribe({ method: 'thread/realtime/item/completed', params: { threadId, item } });
         continue;
       }
       if (item?.type !== 'userMessage' && item?.type !== 'agentMessage') continue;

@@ -173,10 +173,13 @@ if($r.operation -ceq 'file'){
 }
 `;
 const sourcePreparationMethods=String.raw`
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("advapi32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] static extern bool SetKernelObjectSecurity(SafeFileHandle handle,uint information,byte[] descriptor);
  // Only cold source preparation can read a multi-link inode. Ordinary
  // Metadata/Read admission remains single-link and is mandatory after replace.
  static Info LinkedSourceMetadata(SafeFileHandle handle){Info value;if(handle.IsInvalid||!GetFileInformationByHandle(handle,out value)||value.Links<2||(value.Attributes&0x410)!=0)throw new InvalidOperationException();return value;}
- static byte[] OwnerDacl(SafeFileHandle handle,string sid){IntPtr owner,group,dacl,sacl,descriptor;if(GetSecurityInfo(handle,1,7,out owner,out group,out dacl,out sacl,out descriptor)!=0||descriptor==IntPtr.Zero)throw new InvalidOperationException();try{uint length=GetSecurityDescriptorLength(descriptor);if(length<20||length>65536)throw new InvalidOperationException();byte[] bytes=new byte[length];Marshal.Copy(descriptor,bytes,0,(int)length);var acl=new RawSecurityDescriptor(bytes,0);if(acl.Owner==null||acl.Owner.Value!=sid)throw new InvalidOperationException();return bytes;}finally{LocalFree(descriptor);}}
+ // Access already admits these same trusted source owners. Preserve the exact
+ // original descriptor; administrator-owned sources also need owner restoration.
+ static byte[] OwnerDacl(SafeFileHandle handle,string sid){IntPtr owner,group,dacl,sacl,descriptor;if(GetSecurityInfo(handle,1,7,out owner,out group,out dacl,out sacl,out descriptor)!=0||descriptor==IntPtr.Zero)throw new InvalidOperationException();try{uint length=GetSecurityDescriptorLength(descriptor);if(length<20||length>65536)throw new InvalidOperationException();byte[] bytes=new byte[length];Marshal.Copy(descriptor,bytes,0,(int)length);var acl=new RawSecurityDescriptor(bytes,0);if(acl.Owner==null||(acl.Owner.Value!=sid&&acl.Owner.Value!="S-1-5-32-544"&&acl.Owner.Value!="S-1-5-18"))throw new InvalidOperationException();return bytes;}finally{LocalFree(descriptor);}}
  static bool EqualBytes(byte[] a,byte[] b){if(a.Length!=b.Length)return false;for(int i=0;i<a.Length;i++)if(a[i]!=b[i])return false;return true;}
  // ReplaceFile can mark the preserved DACL auto-inherited without changing
  // its owner, protection or any ACE. Compare every substantive field exactly.
@@ -201,7 +204,9 @@ const sourcePreparationMethods=String.raw`
     Info before=LinkedSourceMetadata(original);long size=((long)before.HighSize<<32)|before.LowSize;
     if(size<0||size>maximum||!String.Equals(NativePath(original),file,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();
     Access(original,sid,false);byte[] security=OwnerDacl(original,sid),digest;
-    IntPtr descriptor;uint length;if(!ConvertStringSecurityDescriptorToSecurityDescriptor("O:"+sid+"D:P(A;OICI;FA;;;"+sid+")(A;OICI;FA;;;SY)",1,out descriptor,out length))throw new InvalidOperationException();
+    // ReplaceFile preserves owner/DACL, but retains the replacement's group.
+    var sourceGroup=new RawSecurityDescriptor(security,0).Group;if(sourceGroup==null)throw new InvalidOperationException();
+    IntPtr descriptor;uint length;if(!ConvertStringSecurityDescriptorToSecurityDescriptor("O:"+sid+"G:"+sourceGroup.Value+"D:P(A;OICI;FA;;;"+sid+")(A;OICI;FA;;;SY)",1,out descriptor,out length))throw new InvalidOperationException();
     try{SecurityAttributes attributes=new SecurityAttributes{Length=(uint)Marshal.SizeOf(typeof(SecurityAttributes)),Descriptor=descriptor,Inherit=false};output=CreatePrivateFile(temporary,0xc0020000,ReadAndDeleteShare,ref attributes,1,0x2200000,IntPtr.Zero);outputIdentity=Metadata(output);created=true;}finally{LocalFree(descriptor);}
     target=new FileStream(output,FileAccess.ReadWrite,65536,false);output=null;
     using(var source=new FileStream(original,FileAccess.Read,65536,false)){
@@ -217,10 +222,13 @@ const sourcePreparationMethods=String.raw`
      target.Dispose();target=null;
      // Metadata-only custody avoids conflicting with ReplaceFile's exclusive
      // replacement open; retain the handle and deny data writes throughout.
-     using(var staged=CreateFile(temporary,0x20080,ReadAndDeleteShare,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){
+     using(var staged=CreateFile(temporary,0xa0080,ReadAndDeleteShare,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){
       Info value=Metadata(staged);if(value.Volume!=outputIdentity.Volume||value.HighIndex!=outputIdentity.HighIndex||value.LowIndex!=outputIdentity.LowIndex||!String.Equals(NativePath(staged),temporary,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();Access(staged,sid,true);
       if(!Same(before,LinkedSourceMetadata(original)))throw new InvalidOperationException();
       File.Replace(temporary,file,null);
+      // ReplaceFile retains the replacement's owner. Restore only the held
+      // original owner, using existing native authority, before exact readback.
+      if(!SetKernelObjectSecurity(staged,1,security))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
       Info installed=Metadata(staged);if(!String.Equals(NativePath(staged),file,StringComparison.OrdinalIgnoreCase)||!EqualReplacedOwnerDacl(security,OwnerDacl(staged,sid)))throw new InvalidOperationException();Access(staged,sid,false);
      }
     }

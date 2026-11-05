@@ -11,6 +11,17 @@ the shared WebView Vite renderer on mobile, and the selected native JavaScript
 generation plus renderer on Desktop. Keep source and installed-candidate results
 separate. Acquire the physical phone before input; preserve its app, accounts,
 mini computer, tabs, original chat IDs and active work. Do not use a simulator.
+For Metro repairs, also verify native-host adoption: unchanged screen updates
+retain the host, while a changed host implementation replaces the stale binding.
+Then exercise speech and its actual tool receipt in that adopted host. Receiving
+updated JavaScript without replacing an outdated runtime closure is not a pass.
+After that replacement, verify the retained desktop/browser surface still has
+valid geometry and can be controlled without reopening or resizing its view.
+For a Dev startup failure, capture the module/Metro error on the device and verify
+that its error panel clears if loading recovers. A cached warm launch does not
+establish that the original uncached startup failure is fixed. After SDP succeeds,
+continue observing native realtime errors: negotiation followed by disconnection
+before speech or tool events fails the voice case.
 
 Record the installed native/Codex versions, served source, original device,
 agent and native thread IDs, and the original screenshots and tool receipts.
@@ -42,11 +53,19 @@ microphone, audio output or device is unavailable, record Blocked rather than Pa
    waits, native turn start and first tool event so slow UI delivery is not confused
    with inference. Record before/after measurements; do not substitute bundle
    preparation time for user-visible latency or invent a performance pass.
+6. End a call while it is still connecting, then start Voice again in that same
+   chat. The cancelled start must not create a late native thread, stop the new
+   call, erase its speech cards or release its tool owner. Verify the second call
+   completes one spoken browser action and that End stops its microphone.
 
-In the existing `aglit-canary-acceptance-v1` report, include the new-chat and voice
-evidence under `chat`, the second spoken turn under `follow-up`, real native
-browser execution under `tools`, and End/reopen/history/text continuation under
-`reconnect`. All other existing required cases still apply. Missing speech cards,
-lost history, absent browser actions, duplicate turns or unacceptable blank/loading
-behavior fail these cases and stop dependent promotion. A blocked device remains
-blocked in the same task; never replace the candidate or weaken the gate.
+In the existing focused `aglit-canary-acceptance-v2` workflows, apply only the
+corresponding checks and report exactly that workflow's case. Record new-chat and
+voice evidence under `send-message`, the second spoken turn under `follow-up`,
+real native browser execution under `browser-proof` (or `tools` where no separate
+browser workflow exists), and End/reopen/history/text continuation under
+`reconnect`. Each workflow owns its own disposable chat and necessary setup; it
+must not depend on a preceding workflow's conversation. All other existing
+required cases still apply. Missing speech cards, lost history, absent browser
+actions, duplicate turns or unacceptable blank/loading behavior fail the
+corresponding case and stop dependent promotion. A blocked device remains blocked
+in the same task; never replace the candidate or weaken the gate.

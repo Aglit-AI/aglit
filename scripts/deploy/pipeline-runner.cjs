@@ -110,6 +110,7 @@ function run(exe,args,options={}){
   const outputArtifact=options.outputArtifact===undefined?null:require('./pipeline-host-artifact-stream.cjs').createArtifactOutput(options.outputArtifact);
   if(options.superviseLease)env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID=String(process.pid);else delete env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID;
   let child;try{child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe',...(options.superviseLease?['ipc']:[])],shell:false,detached:(executingBuild||diskWatchActive)&&process.platform!=='win32'});}catch(error){outputArtifact?.abort();return reject(error);}ownedChildren.add(child);
+  try{pipelineLane?.observeProjectionChild?.(child);}catch{logger.error('Projection command receipt deferred; original reader remains protected');}
   const leaseSupervisor=options.superviseLease?require('./pipeline-build-lease-supervisor.cjs').superviseBuildLease({child,job:options.superviseLease,api,completeNative:body=>completeNativeDownload(options.superviseLease,body),config,onCapacityPressure:error=>logger.error(error.message)}):null;
   const hostCustody=hostNativeCustody,hostClosures=hostCustody?.closures;
   if(hostClosures){
@@ -561,7 +562,7 @@ async function execute(job,supervision=null){
   const result=download?await supervision?.completeNative({success:body.success,...(body.resourceReceipt?{resourceReceipt:body.resourceReceipt}:{}),...(body.reconciliation?{reconciliation:body.reconciliation}:{}),...(body.error?{error:body.error}:{})}):await api(body);
   if(download&&!result)throw Error('Original native completion supervisor required');
   if(supervision&&body.action==='complete'&&result.job?.id===job.id&&result.job.sha===job.sha&&['succeeded','failed','uncertain'].includes(result.job.state))supervision.completed();
-  if(hostBuild&&body.success===false&&result.job?.id===job.id&&result.job.sha===job.sha&&result.job.action==='build'&&result.job.deploymentTarget==='host-controller'&&result.job.state==='failed')failedHostAcknowledged=true;
+  if(hostBuild&&body.success===false&&result.job?.id===job.id&&result.job.sha===job.sha&&result.job.action==='build'&&result.job.deploymentTarget==='host-controller'&&result.job.state==='failed'){failedHostAcknowledged=true;pipelineLane?.acknowledgeFailedProjection?.(result.job);}
   if(activeResource&&typeof body.success==='boolean'){
    try{acknowledgeResourceCompletion(activeResource.workspace,{success:body.success,resourceReceipt:body.resourceReceipt,completion:result,publicationSettlement:body.success===true?(download?require('./pipeline-customer-download-release.cjs').publicationSettlement({workspace:activeResource.workspace,job,completion:result,resourceReceipt:body.resourceReceipt}):publicationSettlement({workspace:activeResource.workspace,sourceRoot:activeResource.sourceRoot,job,completion:result,resourceReceipt:body.resourceReceipt})):null});}
    catch{activeResource.trackingFailed=true;logger.error('Resource completion evidence unconfirmed; original artifacts preserved');}
@@ -717,7 +718,7 @@ async function execute(job,supervision=null){
     const workspace=buildWorkspace(config,job.id);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
     fs.writeFileSync(workspace.manifest,JSON.stringify({version:2,jobId:job.id,source:job.sha,state:'preparing',buildMode:'host-controller',outputs:workspace.outputs,createdAt:Date.now(),ownerPid:process.pid,children:[],finished:false})+'\n',{flag:'wx',mode:0o600});
     activeBuild=workspace;
-    pipelineLane=await acquireLane({config,job:{...job,resourceId:'host-app'},run,authorize,outputs:workspace.outputs});
+    pipelineLane=await acquireLane({config,job:{...job,resourceId:'host-app'},run,authorize,outputs:workspace.outputs,readProjectionInputs:()=>api({action:'retention-inputs'})});
     await enableLaneCache(job);
     const source=pipelineLane.source;
     if(admission)admission.assertSource(job,source);
@@ -908,7 +909,8 @@ async function execute(job,supervision=null){
     logger.error('Resource native child close unresolved; source lane and original custody retained, further claims fenced');
    }
   }
-  if(resourceSettled&&hostSettled&&pipelineLane){const lane=pipelineLane;pipelineLane=undefined;lane.close();}
+  let closedProjectionLane;
+  if(resourceSettled&&hostSettled&&pipelineLane){const lane=pipelineLane;pipelineLane=undefined;lane.close();closedProjectionLane=lane;}
   if(resourceSettled&&activeResource){
    const resource=activeResource;activeResource=undefined;
    try{if(resource.trackingFailed)throw Error('Resource lifecycle custody incomplete');finishResourceLifecycle(resource.workspace);}
@@ -934,6 +936,9 @@ async function execute(job,supervision=null){
   }catch{logger.error('Artifact finalization deferred; preserve unknown owners');}
   if(hostInputScope&&hostSettled&&hostNativeCustody?.uncertain===false&&hostNativeCustody.closures.size===0&&hostInputPublicationRecorded){
    try{await hostInputScope.close();}catch{logger.error('Host input reader terminal evidence deferred; original inputs preserved');}
+  }
+  if(hostBuild&&hostSettled&&!lostLease&&failedHostAcknowledged&&finishedHostManifest&&closedProjectionLane){
+   try{logger.log(JSON.stringify({hostProjectionRetirement:await closedProjectionLane.retireFailedProjection()}));}catch{logger.error('Original failed projection preserved; retirement admission deferred');}
   }
   // Failed host compilation is terminal only after authenticated backend failure,
   // native ChildProcess close and the original finished manifest all agree.

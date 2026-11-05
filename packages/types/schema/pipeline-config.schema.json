@@ -168,6 +168,17 @@
               "minLength": 1,
               "maxLength": 16000
             },
+            "agentModel": {
+              "description": "Explicit model for this workflow only. Omission inherits the executing device's provider settings.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["provider", "model", "reasoningEffort"],
+              "properties": {
+                "provider": {"enum": ["aglit", "claude", "codex", "gemini", "grok", "qwen", "copilot", "ollama", "custom"]},
+                "model": {"type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$"},
+                "reasoningEffort": {"enum": ["low", "medium", "high", "xhigh"]}
+              }
+            },
             "retry": {
               "enum": [
                 "manual",
@@ -179,21 +190,109 @@
               "$ref": "#/$defs/runner"
             },
             "acceptance": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "target"
-              ],
-              "properties": {
-                "target": {
-                  "enum": [
-                    "miki",
-                    "joe",
-                    "ios",
-                    "android"
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "target"
+                  ],
+                  "properties": {
+                    "target": {
+                      "const": "iris"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "target",
+                    "feature",
+                    "candidate"
+                  ],
+                  "properties": {
+                    "target": {
+                      "enum": [
+                        "miki",
+                        "joe",
+                        "ios",
+                        "android"
+                      ]
+                    },
+                    "feature": {
+                      "enum": [
+                        "version",
+                        "cold-launch",
+                        "chat",
+                        "follow-up",
+                        "tools",
+                        "approvals",
+                        "clarification",
+                        "stream-input",
+                        "reconnect",
+                        "pipelines",
+                        "google-oauth",
+                        "company-email",
+                        "apple-login",
+                        "two-factor",
+                        "send-message",
+                        "browser-proof",
+                        "terminal-proof",
+                        "agent-settings"
+                      ]
+                    },
+                    "candidate": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+                      "description": "Earlier native candidate command in the same branch; resolved from this run, never agent output."
+                    }
+                  },
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "feature": {
+                            "const": "apple-login"
+                          }
+                        },
+                        "required": [
+                          "feature"
+                        ]
+                      },
+                      "then": {
+                        "properties": {
+                          "target": {
+                            "const": "ios"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "feature": {
+                            "const": "agent-settings"
+                          }
+                        },
+                        "required": [
+                          "feature"
+                        ]
+                      },
+                      "then": {
+                        "properties": {
+                          "target": {
+                            "enum": [
+                              "miki",
+                              "joe"
+                            ]
+                          }
+                        }
+                      }
+                    }
                   ]
                 }
-              }
+              ]
             }
           }
         }

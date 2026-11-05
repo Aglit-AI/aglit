@@ -8,6 +8,10 @@ const path = require('node:path');
 const root = fs.realpathSync(process.argv[2] || '/home/mobile/aglit-web/dist-app');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 const allowedHosts = new Set(['127.0.0.1:18976', 'localhost:18976', '127.0.0.1:8000', 'localhost:8000']);
+for (let slot = 1; slot < 32; slot++) {
+  allowedHosts.add(`127.0.0.1:${18976 + slot}`);
+  allowedHosts.add(`localhost:${18976 + slot}`);
+}
 http.createServer((req, res) => {
   if (!allowedHosts.has(req.headers.host)) { res.writeHead(403).end(); return; }
   if (req.url.startsWith('/__aglit-prod/') || req.url === '/__aglit-prod') {

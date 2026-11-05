@@ -154,4 +154,4 @@ binding = "DEVICE_VPC_6455FAE0_2616_4CD1_8BE2_6B94792A3BB7"
 tunnel_id = "0de593c2-d649-44d9-8001-0280681b82c0"
 
 [dev]
-host = "localhost"
+host = "app.localhost"

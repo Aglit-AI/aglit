@@ -1,7 +1,10 @@
 import { isNativeRemoteSessionContext } from './browser-native-bootstrap';
 import type { ExpectedDeviceIdentity, DeviceIdentityProof } from '@aglit-ai/crypto/device-identity';
-import { prepareRemoteClientEnrollment, getRemoteClientEnrollmentKeys, getOrCreateRemoteEnrollmentKeys } from './browser-device-identity';
+import { prepareRemoteClientEnrollment, getRemoteClientEnrollmentKeys, getOrCreateRemoteEnrollmentKeys, transferPairedBootstrapAssociation } from './browser-device-identity';
 import type { RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
+import { openRemoteBootstrapEnvelope, isRemoteBootstrapEnvelope, type RemoteBootstrapBinding } from '@aglit-ai/crypto/remote-bootstrap-envelope';
+import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
+import { decryptRemoteSessionPayload, remoteSessionBase64ToBytes, remoteSessionBytesToBase64, type RemoteSessionEncryptedPayloadEnvelope } from '@aglit-ai/crypto/remote-session-crypto';
 import {
   captureRemoteSessionCrypto,
   clearDerivedKeyCache,
@@ -169,8 +172,9 @@ export type PublicApiSecurityAuthenticateAndCommitOptions =
     externalSigningPublicKey?: string | null;
     externalSigningKeyAlgorithm?: string | null;
     request: (
-      body: PublicApiSecurityAuthenticationBody
-    ) => Promise<PublicApiSecurityBootstrapPayload | null | undefined>;
+      body: PublicApiSecurityAuthenticationBody,
+      bootstrap: { requestNonce: string }
+    ) => Promise<unknown>;
   };
 
 export type PublicApiSecurityAuthenticationResult = {
@@ -188,6 +192,8 @@ export type PublicApiSecurityRuntimeContext = {
   isRemoteUserChat?: () => boolean;
 };
 
+const verifiedBootstrapPayloads = new WeakSet<object>();
+
 const readTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
@@ -200,6 +206,69 @@ const normalizeEmail = (...values: Array<unknown>): string | null => {
   }
   return null;
 };
+
+export const createRemoteBootstrapNonce = (): string =>
+  remoteSessionBytesToBase64(crypto.getRandomValues(new Uint8Array(32)))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+const decryptFirstBootstrap = async (
+  envelope: RemoteSessionEncryptedPayloadEnvelope,
+  serverPublicKey: string,
+  encryptionKeyPair: PublicApiSecurityEncryptionKeyPair
+): Promise<unknown> => {
+  if (!encryptionKeyPair.privateKey) {
+    if (!isNativeRemoteSessionContext() || typeof window === 'undefined')
+      throw new Error('Remote bootstrap private key is unavailable.');
+    const bridge = (window as Window & { __AGLIT_MOBILE_CRYPTO_REQUEST__?: (request: unknown) => Promise<unknown> })
+      .__AGLIT_MOBILE_CRYPTO_REQUEST__;
+    if (typeof bridge !== 'function') throw new Error('Native bootstrap decryption is unavailable.');
+    return bridge({ operation: 'decryptBootstrap', envelope,
+      serverPublicKeyBase64: serverPublicKey,
+      clientEncryptionPublicKeyBase64: encryptionKeyPair.publicKeyBase64 });
+  }
+  const serverKeyBytes = remoteSessionBase64ToBytes(serverPublicKey);
+  const serverKey = await crypto.subtle.importKey('spki',
+    serverKeyBytes.buffer.slice(serverKeyBytes.byteOffset, serverKeyBytes.byteOffset + serverKeyBytes.byteLength) as ArrayBuffer,
+    { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const sharedSecret = await crypto.subtle.deriveBits(
+    { name: 'ECDH', public: serverKey }, encryptionKeyPair.privateKey, 256);
+  const aesKey = await crypto.subtle.digest('SHA-256', sharedSecret);
+  return decryptRemoteSessionPayload(new Uint8Array(aesKey), envelope);
+};
+
+export async function openPublicApiSecurityBootstrapResponse(
+  outer: unknown,
+  binding: RemoteBootstrapBinding,
+  encryptionKeyPair: PublicApiSecurityEncryptionKeyPair
+): Promise<PublicApiSecurityBootstrapPayload> {
+  const opened = await openRemoteBootstrapEnvelope<Record<string, unknown>>(outer, binding,
+    (envelope: RemoteSessionEncryptedPayloadEnvelope, serverPublicKey: string) =>
+      decryptFirstBootstrap(envelope, serverPublicKey, encryptionKeyPair));
+  const payload = opened as PublicApiSecurityBootstrapPayload;
+  if (outer && typeof outer === 'object') transferPairedBootstrapAssociation(outer, payload);
+  verifiedBootstrapPayloads.add(payload);
+  return payload;
+}
+
+/** Decode and admit only a response authenticated by the current endpoint session. */
+export async function decodeVerifiedEstablishedBootstrapResponse(
+  response: Response,
+  requestNonce: string,
+  aesKeyBase64: string
+): Promise<{ response: Response; payload: PublicApiSecurityBootstrapPayload }> {
+  if (!response.ok || !aesKeyBase64) throw new Error('Verified established remote session required.');
+  const decoded = await decodeRemoteHttpResponse(response, {
+    requestNonce,
+    binaryRepresentation: 'json',
+    isEnvelope: isEncryptedEnvelope,
+    decrypt: envelope => decryptPayloadWithAesKeyBase64(envelope, aesKeyBase64),
+  });
+  const payload: unknown = await decoded.clone().json();
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload))
+    throw new Error('Verified established remote session required.');
+  verifiedBootstrapPayloads.add(payload);
+  return { response: decoded, payload: payload as PublicApiSecurityBootstrapPayload };
+}
 
 export function readPublicApiSecurityBootstrapPayload(
   payload: PublicApiSecurityBootstrapPayload | null | undefined
@@ -347,6 +416,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     if (!payload) return bootstrap;
     // A failed public auth check may carry diagnostics, but never publishes credentials.
     if (!bootstrap.sessionToken && !bootstrap.sessionId && !bootstrap.serverEncryptionPublicKey && !bootstrap.authSessionId && !bootstrap.sessionOwnerToken) return bootstrap;
+    if (!verifiedBootstrapPayloads.has(payload)) throw new Error('Verified remote bootstrap required.');
     bootstrap.sessionToken ??= runtimeContext?.getRemoteSessionToken?.() ?? null;
     bootstrap.authenticatedEmail ??= normalizeEmail(runtimeContext?.getAuthenticatedEmail?.());
     if (!hasRequiredAuthenticatedBootstrapMaterial(bootstrap)) throw new Error('Remote session bootstrap is missing authenticated key material.');
@@ -524,11 +594,30 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         if (enrollment) authBody.enrollment = enrollment;
       }
       assertCurrentScope();
-      const payload = await options.request(authBody);
+      const requestNonce = createRemoteBootstrapNonce();
+      const outer = await options.request(authBody, { requestNonce });
       assertCurrentScope();
-      if (!payload || (payload as { authenticated?: unknown }).authenticated !== true) {
+      if (!outer) {
         return null;
       }
+      if (!isRemoteBootstrapEnvelope(outer)) {
+        const unsealed = typeof outer === 'object' ? outer as Record<string, unknown> : null;
+        if (unsealed && (unsealed.authenticated === true ||
+            unsealed.bootstrapVersion !== undefined || unsealed.envelope !== undefined ||
+            unsealed.sessionToken !== undefined || unsealed.sessionId !== undefined ||
+            unsealed.serverEncryptionPublicKey !== undefined))
+          throw new Error('Encrypted remote bootstrap required.');
+        return null;
+      }
+      const deviceId = runtimeContext?.getDeviceId?.();
+      const authenticatedEmail = normalizeEmail(runtimeContext?.getAuthenticatedEmail?.(), options.authenticatedEmail);
+      if (!deviceId || !authenticatedEmail) throw new Error('Remote bootstrap scope is unavailable.');
+      const payload = await openPublicApiSecurityBootstrapResponse(outer, {
+        requestNonce, httpStatus: 200, path: '/remote-access/api/auth', deviceId,
+        authenticatedEmail, clientEncryptionPublicKey: encryptionKeyPair.publicKeyBase64,
+        clientSigningPublicKey,
+      }, encryptionKeyPair);
+      assertCurrentScope();
 
       const requestedBootstrap = readPublicApiSecurityBootstrapPayload(payload);
       if (!hasRequiredAuthenticatedBootstrapMaterial(requestedBootstrap)) {

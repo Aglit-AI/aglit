@@ -139,6 +139,7 @@ export declare class NativeSessionStore {
     private followUp;
     assertCanRun(sessionId: string, text: string): void;
     run(sessionId: string, text: string, clientMessageId?: string, accepted?: () => void): Promise<void>;
+    close(): Promise<void>;
     stop(sessionId: string): void;
 }
 

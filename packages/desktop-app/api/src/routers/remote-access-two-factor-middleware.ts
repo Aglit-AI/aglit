@@ -230,7 +230,11 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         return { seal: payload => seal(encoder.encode(payload)), close: () => seal(encoder.close()) };
       },
     });
-    if (source === 'header') RemoteAccessAssetsServer.setRemoteSessionCookie(res, token, req.get('Host') ?? undefined);
+    // Reading the established auth session must not refresh or emit a session cookie.
+    const isEstablishedAuthRead = req.baseUrl === '/remote-access/api' &&
+      /^\/auth\/session\/?$/.test(req.path);
+    if (source === 'header' && !isEstablishedAuthRead)
+      RemoteAccessAssetsServer.setRemoteSessionCookie(res, token, req.get('Host') ?? undefined);
     const encrypted = service.isEncryptedEnvelope(req.body);
     if (!['GET', 'OPTIONS'].includes(req.method.toUpperCase()) && !encrypted) {
       res.status(400).json({ authenticated: false, reason: 'encryption_required' });

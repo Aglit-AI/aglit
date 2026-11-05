@@ -1,5 +1,41 @@
 # Package-owned pipelines
 
+## Device-only persistence
+
+Allen requires all Pipeline state to remain on authorized devices. Cloudflare
+serves the existing authenticated, encrypted Remote Access transport; it must not
+store Pipeline queues, gates, leases, definitions, logs, history, publication locks
+or reporting mirrors. The current management UI uses the authenticated
+`/users/me/remote-pipeline-devices` account route to discover authorized devices,
+then `/remote-access/api/pipelines?deviceId=…` to read each device's encrypted controller.
+Legacy `/api/pipeline` operations return terminal `410` responses without KV or
+Durable Object access. Current Desktop publication uses npm with native custody;
+Host and Mobile use their existing store pipelines. A missing legacy cloud lock
+never authorizes a retained GitHub writer to publish.
+
+Historical migration readers use only the private local archive at
+`~/.aglit-ai/pipelines/legacy-cloud-archive/kv.json`. Missing or inconsistent
+archives remain unavailable; they never fall back to Cloudflare. Importing history
+does not start execution, release a gate or replace an uncertain original owner.
+The original application KV values are included in the private retirement
+archive. After export, the temporary `/api/pipeline/retirement-archive` download
+returns `410` alongside the other legacy cloud endpoints.
+Use `scripts/deploy/retire-cloud-pipeline-storage.cjs` to archive the Pipeline SQL
+tables and allowlisted KV records. Delete Pipeline records only after verifying
+their local archive and removing the original Durable Object binding/namespace.
+The shared KV namespace and unrelated remote-access resources remain intact.
+
+```mermaid
+flowchart LR
+  UI[Authenticated Pipelines UI] --> Proxy[Existing encrypted Remote Access proxy]
+  Proxy --> Device[Authorized device controller]
+  Device --> State[Device-local queues, gates, runs and logs]
+```
+
+No new or expanded Cloudflare resource, including free-tier resources or bindings
+that create a resource during deployment, is authorized without explicit human
+approval for that resource and purpose. See the root `AGENTS.md` rule.
+
 Each independently deployed package owns one `.aglit/pipelines.yaml`. The version-one JSON Schema is `packages/types/schema/pipeline-config.schema.json`. The public OpenAPI config types are generated from it by `scripts/sync/sync-pipeline-config-schema.cjs`; the dependency-free parser/compiler is `packages/pipeline-app/src/pipeline-config.cjs`.
 
 Self-update defaults to true for every version-one config: omitting `selfUpdate` enables automatic runs when the registered Git branch changes this package or its config. The parser persists the normalized boolean, so no package needs an explicit opt-in. An admitted run keeps its frozen source/config; later observations coalesce to the latest pending source for that package while independent packages continue. Setting it false disables automatic new runs, while the current definition remains visible and an explicit New build can request it. Device controller software comes from the verified installed Desktop generation and its signed updater. The legacy PackageCD service runs its configured installed entry. Pipeline never creates controller source generations or Git worktrees; registering another repository never changes controller authority.
@@ -207,6 +243,47 @@ flowchart LR
 
 ## Migration and acceptance
 
+### Feature-sized release QA
+
+Installed-app acceptance belongs to the candidate being released. Each agent
+workflow names one `acceptance.feature`, its original `acceptance.target`, and
+an earlier native `acceptance.candidate` command in the same branch. Workflows
+run sequentially; promotion follows their successful closure. Existing operator
+holds and Store approval remain authoritative.
+
+The native predecessor saves a closed candidate descriptor containing source,
+package, platform, channel, version/build and artifact SHA-256. The backend
+resolves that descriptor before dispatch and checks it again against the final
+single-case report. An agent cannot select a candidate by reporting two matching
+versions. Remote dispatch uses the authenticated origin read bound to this run,
+configuration, native attempt and receipt; missing capability blocks admission.
+
+For newly admitted non-Iris QA tasks, the native adapter also checks the bound
+task session after provider closure. Each passed case must cite an original
+session screenshot in a successful device tool's native capture fields, within
+that task run's timestamps. Prose, a URL in a tool title, another session's image
+and a successful agent task alone are insufficient. This establishes capture
+provenance; the feature action and visible result still need actual device QA.
+Iris retains its separate native CLI lifecycle acceptance contract.
+
+An agent workflow can select `agentModel: {provider: codex, model: gpt-6-luna,
+reasoningEffort: low}` for that workflow alone. All three fields are required
+when the override is present; unknown fields, a command workflow override and
+unsupported effort values are rejected before admission. Omission inherits the
+executing device's configured provider, model and reasoning effort. The override
+travels in the frozen configuration to the native task; it does not rewrite
+device or agent defaults. Confirm the actual run's recorded provider settings
+and token usage before judging model cost or reliability.
+
+In Console or the standalone Pipelines viewer, open a workflow's acceptance
+proof to inspect its feature status, candidate/installed build, source, task and
+screenshot. Screenshot reads revalidate the saved report and use the original
+device's encrypted asset transport. Failed and blocked observations remain
+visible alongside the command logs; displaying a report does not approve a
+release. Syntax checks or a locally rendered panel do not establish that the
+installed controller adopted these changes or that a candidate passed on a
+physical device.
+
 The migration must retain old native lane IDs, source custody, active jobs, user gates and historical logs. A new registration begins held while a legacy execution owner still admits that package; active work is not moved or cancelled. Imported historical success requires its original exit/task evidence and source, never a newly fabricated attempt or success for the new config revision.
 
 The launcher originally installed at controller-entry/b6bc9c14f91f0246f826a801338e7df65e6baab5 still requires automatic launcher-source adoption. PR #2204's child-controller policy and PR #2199's UI changes being merged does not establish installation. The separately prepared e114d0422bc93b2a3996a9bc504f89c538156490 refresh helper must not be replayed or run against changed bindings.
@@ -219,7 +296,7 @@ At initial implementation review, live native Public API, Desktop and Host worke
 
 The New Pipeline dialog selects an authorized employee device and a Git repository URL (SSH preferred), with an optional tracked branch. The device uses its existing SSH identity and host verification; the browser does not collect Git credentials.
 
-The dedicated `GET /remote-access/api/pipelines` aggregate endpoint returns only freshly authorized device destinations and the authenticated account. The browser uses the shared scoped Remote Access transport to authenticate each destination, verify its enrolled identity, and decrypt its pipeline catalog. Supplying `deviceId` routes the protected encrypted catalog read to that exact device. Runtime definitions, run records, agent references, and terminal logs never become Worker-readable plaintext. Offline and unreadable devices remain explicitly unavailable.
+The dedicated `GET /users/me/remote-pipeline-devices` account endpoint returns only freshly authorized device destinations and the authenticated account. The browser uses the shared scoped Remote Access transport to authenticate each destination, verify its enrolled identity, and decrypt its pipeline catalog. `GET /remote-access/api/pipelines?deviceId=…` routes the protected encrypted catalog read to that exact device; the old unscoped remote route returns `410`. Runtime definitions, run records, agent references, and terminal logs never become Worker-readable plaintext. Offline and unreadable devices remain explicitly unavailable.
 
 The consolidated device middleware separately mints a pipeline management capability from the authenticated human and the device's canonical key-bound owner. Device viewing permission alone cannot register repositories, request new runs, or change deployment authority. Legacy Aglit release APIs retain their existing operator policy.
 

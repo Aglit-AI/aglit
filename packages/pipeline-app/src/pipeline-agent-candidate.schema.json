@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pipeline native release candidate",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "sourceCommit",
+    "packagePath",
+    "platform",
+    "version",
+    "build",
+    "artifactSha256",
+    "channel"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-release-candidate-v1"
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "packagePath": {
+      "enum": [
+        "packages/desktop-app",
+        "packages/host-app",
+        "packages/mobile-app"
+      ]
+    },
+    "platform": {
+      "enum": [
+        "mac",
+        "win",
+        "ios",
+        "android"
+      ]
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "\\S"
+    },
+    "build": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "\\S"
+    },
+    "artifactSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "channel": {
+      "enum": [
+        "canary",
+        "testflight",
+        "internal",
+        "mac-app-store",
+        "windows-store"
+      ]
+    }
+  }
+}

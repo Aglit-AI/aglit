@@ -1,6 +1,10 @@
 package ai.aglit.mobile
 
 import android.annotation.SuppressLint
+import android.graphics.Canvas
+import android.util.Base64
+import java.io.ByteArrayOutputStream
+import com.facebook.react.uimanager.UIManagerHelper
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
@@ -9,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
 import android.widget.FrameLayout
+import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.webkit.ScriptHandler
@@ -44,10 +49,17 @@ private fun browserAccountOrigin(raw: String?): String? = runCatching {
 
 /** Native storage selector only. The app still owns tool admission and live tab refs. */
 class MobileBrowserScope(context: ThemedReactContext) : ReactViewGroup(context) {
+  var computerId = ""
+    set(value) { field = value; bindOwner(); prepareChildren(this) }
+  private fun bindOwner() {
+    if (!profileUUID(profileId) || !computerId.matches(Regex("^mobile-[a-f0-9-]{36}$"))) return
+    val owners = profileOwners(context)
+    if (!owners.contains(profileId)) owners.edit().putString(profileId, computerId).commit()
+  }
   var profileId = ""
-    set(value) { field = value; if (boundProfile == null && profileUUID(value)) boundProfile = value; prepareChildren(this) }
+    set(value) { field = value; if (boundProfile == null && profileUUID(value)) boundProfile = value; bindOwner(); prepareChildren(this) }
   private var boundProfile: String? = null
-  val profileReady get() = boundProfile != null && profileId == boundProfile
+  val profileReady get() = boundProfile != null && profileId == boundProfile && profileOwners(context).getString(profileId, null) == computerId
   var aglitCookies = "{}"
     set(value) { field = value; prepareChildren(this) }
   var aglitOrigin = ""
@@ -73,6 +85,11 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
       return view
     }
     fun accountBridgeSupported() = supported() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+    private val deletedProfiles = mutableSetOf<String>()
+    fun deleteProfiles(ids: Set<String>) {
+      deletedProfiles.addAll(ids)
+      tabs.values.mapNotNull { it.get() }.filter { it.boundScope?.profileId in ids }.forEach { it.dispose() }
+    }
     fun supported() = Build.VERSION.SDK_INT >= 26 && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
   }
   var tabId = ""
@@ -185,7 +202,7 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
     tabs[tabId] = WeakReference(this); changed()
   }
   fun prepareBrowser() {
-    val owner = scope()?.takeIf { it.profileReady } ?: return
+    val owner = scope()?.takeIf { it.profileReady && it.profileId !in deletedProfiles } ?: return
     if (disposed) return
     if (web != null) {
       if (boundScope !== owner) { if (tabs[tabId]?.get() === this) tabs.remove(tabId); error = "Browser tab scope changed"; changed() }
@@ -344,6 +361,7 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
 class MobileBrowserScopeManager : ViewGroupManager<MobileBrowserScope>() {
   override fun getName() = "MobileBrowserScope"
   override fun createViewInstance(context: ThemedReactContext) = MobileBrowserScope(context)
+  @ReactProp(name = "computerId") fun computer(view: MobileBrowserScope, value: String?) { view.computerId = value.orEmpty() }
   @ReactProp(name = "profileId") fun profile(view: MobileBrowserScope, value: String?) { view.profileId = value.orEmpty() }
   @ReactProp(name = "aglitCookies") fun cookies(view: MobileBrowserScope, value: String?) { view.aglitCookies = value ?: "{}" }
   @ReactProp(name = "aglitOrigin") fun origin(view: MobileBrowserScope, value: String?) { view.aglitOrigin = value.orEmpty() }
@@ -367,6 +385,50 @@ class MobileBrowserModule(context: ReactApplicationContext) : ReactContextBaseJa
   }
   @ReactMethod fun replyAccountForTab(id: String, scopeId: String, viewId: String, generation: Double,
     document: String, script: String, promise: Promise) = action(id, promise) { it.replyAccount(scopeId, viewId, generation, document, script, promise) }
+  @ReactMethod fun snapshotDesktopThumbnail(viewTag: Int, promise: Promise) {
+    UiThreadUtil.runOnUiThread {
+      var bitmap: Bitmap? = null
+      try {
+        check(reactApplicationContext.lifecycleState == com.facebook.react.common.LifecycleState.RESUMED) { "Return to Aglit to capture this desktop" }
+        val view = UIManagerHelper.getUIManagerForReactTag(reactApplicationContext, viewTag)?.resolveView(viewTag)
+        check(view != null && view.isAttachedToWindow && view.width > 1 && view.height > 1) { "A laid-out native desktop is required" }
+        val scale = minOf(1f, 256f / maxOf(view.width, view.height))
+        val width = maxOf(1, (view.width * scale).toInt())
+        val height = maxOf(1, (view.height * scale).toInt())
+        val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888); bitmap = image
+        val canvas = Canvas(image); canvas.scale(scale, scale); view.draw(canvas)
+        val bytes = ByteArrayOutputStream()
+        image.compress(Bitmap.CompressFormat.JPEG, 70, bytes)
+        if (bytes.size() > 24576) { bytes.reset(); image.compress(Bitmap.CompressFormat.JPEG, 40, bytes) }
+        check(bytes.size() in 1..24576) { "Employee thumbnail exceeded its bounds" }
+        promise.resolve(Arguments.createMap().apply {
+          putString("base64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
+          putString("mimeType", "image/jpeg"); putInt("width", width); putInt("height", height)
+        })
+      } catch (failure: Exception) { promise.reject("snapshot", failure.message, failure) }
+      finally { bitmap?.recycle() }
+    }
+  }
+  @ReactMethod fun deleteProfiles(computer: String, identifiers: ReadableArray, promise: Promise) {
+    UiThreadUtil.runOnUiThread {
+      try {
+        check(identifiers.size() <= 64) { "Owned browser profiles required" }
+        val ids = (0 until identifiers.size()).map { identifiers.getString(it) ?: "" }.toSet()
+        check(computer.matches(Regex("^mobile-[a-f0-9-]{36}$")) && ids.all { profileUUID(it) && (profileOwners(reactApplicationContext).getString(it, null) == null || profileOwners(reactApplicationContext).getString(it, null) == computer) } && MobileBrowserView.supported()) { "Owned browser profiles required" }
+        MobileBrowserView.deleteProfiles(ids)
+        val store = ProfileStore.getInstance()
+        ids.forEach { id ->
+          val name = "aglit-" + id
+          if (store.allProfileNames.contains(name)) {
+            check(profileOwners(reactApplicationContext).getString(id, null) == computer) { "Open this employee's browser once to verify its profile before deletion" }
+            check(store.deleteProfile(name)) { "Browser profile deletion did not finish" }
+          }
+          profileOwners(reactApplicationContext).edit().remove(id).commit()
+        }
+        promise.resolve(null)
+      } catch (failure: Exception) { promise.reject("browser", failure.message, failure) }
+    }
+  }
   @ReactMethod fun navigateForTab(id: String, address: String, promise: Promise) = action(id, promise) { it.navigate(address, promise) }
   @ReactMethod fun navigationForTab(id: String, operation: String, promise: Promise) = action(id, promise) { it.navigation(operation); promise.resolve(null) }
   @ReactMethod fun backForTab(id: String, promise: Promise) = action(id, promise) { it.navigation("back"); promise.resolve(null) }

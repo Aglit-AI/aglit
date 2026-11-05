@@ -53,6 +53,21 @@ source mismatch. A running packager status does not prove updates compile: inspe
 the current bundle response and HMR update stream. Keep source mappings for shared
 crypto exports in Metro. Do not add `@refresh reset` to the computer registry hook
 or dispose an unchanged native binding when Fast Refresh reapplies its effects.
+The binding includes the `openLocalHost` implementation, not just the computer
+and account. A changed host implementation must be adopted through its owned
+cleanup/rebind; retaining the old closure can leave voice negotiation working
+while newly delivered transcript and tool handling code is never used. Verify
+the changed action after adoption; an HMR update receipt alone is insufficient.
+`[NativeVoiceTiming]` provides Dev-only bounded receipts: `host-bound` revision 2,
+offer, account/thread readiness, negotiation and the first native transcript,
+turn and tool-request event types. These contain no conversation IDs, speech,
+SDP or credentials. Require a current host receipt and actual speech/tool results
+before attributing a user's call to the edited source.
+Dev renderer startup errors appear before React loads, with the failed module or
+exception and a retry button. A 15-second startup timeout also exposes this panel;
+it clears when React mounts after a slow load. Native realtime failures after SDP
+have a separate bounded `[NativeVoiceError]` receipt, with URLs, email addresses
+and long token-like values removed. Neither receipt is an acceptance pass.
 
 
 The console renderer's HTML adapter (`serve-private-dev-renderer.cjs`, port

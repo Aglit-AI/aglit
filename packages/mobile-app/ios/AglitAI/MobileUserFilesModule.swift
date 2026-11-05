@@ -20,6 +20,7 @@ final class MobileUserFilesModule: RCTEventEmitter, UIDocumentPickerDelegate, PH
   private func fail(_ message: String) -> NSError { NSError(domain: "AglitSelectedFiles", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
   private func checkScope(_ scope: String) throws {
     guard scope.range(of: "^[A-Za-z0-9._-]{1,128}$", options: .regularExpression) != nil else { throw fail("Invalid computer scope") }
+    if UserDefaults.standard.bool(forKey: "aglit.selected-files.deleted." + scope) { throw fail("This employee was permanently deleted") }
   }
   private func records() throws -> [String: [Grant]] {
     guard let data = UserDefaults.standard.data(forKey: storageKey) else { return [:] }
@@ -66,6 +67,25 @@ final class MobileUserFilesModule: RCTEventEmitter, UIDocumentPickerDelegate, PH
   private func work(_ reject: @escaping RCTPromiseRejectBlock, _ action: @escaping () throws -> Void) {
     io.async { do { try action() } catch { reject("selected_file", error.localizedDescription, error) } }
   }
+  @objc func deleteScope(_ scope: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    if pending?.scope == scope { reject("selected_file", "Finish importing files before deleting this employee", nil); return }
+    work(reject) {
+      guard scope.range(of: "^[A-Za-z0-9._-]{1,128}$", options: .regularExpression) != nil else { throw self.fail("Invalid computer scope") }
+      UserDefaults.standard.set(true, forKey: "aglit.selected-files.deleted." + scope)
+      var all = try self.records()
+      for grant in all[scope] ?? [] {
+        if let photo = grant.photo {
+          guard photo == (photo as NSString).lastPathComponent else { throw self.fail("Invalid photo grant") }
+          let file = try self.photoRoot().appendingPathComponent(photo)
+          if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        }
+      }
+      // Remove this employee's grants, never the user's original document or Photos asset.
+      all.removeValue(forKey: scope)
+      UserDefaults.standard.set(try JSONEncoder().encode(all), forKey: self.storageKey)
+      resolve(nil)
+    }
+  }
   @objc func list(_ scope: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     work(reject) { try self.checkScope(scope); resolve(try (self.records()[scope] ?? []).map(self.entry)) }
   }
@@ -110,6 +130,7 @@ final class MobileUserFilesModule: RCTEventEmitter, UIDocumentPickerDelegate, PH
       // The provider's temporary URL is valid only during this callback.
       self.io.sync {
         do {
+          try self.checkScope(selection.scope)
           guard try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max <= self.imageLimit else { throw self.fail("Choose a photo smaller than 20 MB") }
           guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 0,
                 let imageType = CGImageSourceGetType(source) else { throw self.fail("Selected photo is unavailable") }

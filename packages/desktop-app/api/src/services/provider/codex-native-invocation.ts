@@ -394,6 +394,17 @@ export class CodexNativeConversation {
             throw new Error('Pending native user input belongs to a different thread');
           this.reconciled.set(entry.idempotencyKey!, entry.message);
         }
+      // Original device threads retain their persisted dynamic catalogue. Their
+      // current schema/control path is the private Aglit MCP, never a fork or replay.
+      if (this.options.input.nativeModelProvider) {
+        const status = await this.request('mcpServerStatus/list', { threadId: this.threadId, serverName: 'aglit' }, 120_000);
+        const server = status?.data?.find((entry: any) => entry?.name === 'aglit');
+        const tools = server?.tools && typeof server.tools === 'object' && !Array.isArray(server.tools)
+          ? Object.values(server.tools) as Array<{ inputSchema?: unknown }> : [];
+        if (!server || server.error || server.toolsError || server.runtimeStatus && server.runtimeStatus !== 'connected' || !tools.length || tools.some(tool =>
+          !tool?.inputSchema || typeof tool.inputSchema !== 'object' || Array.isArray(tool.inputSchema)))
+          throw new Error('Aglit MCP tools are unavailable for the original Codex thread. Resume again after restoring the local tool connection.');
+      }
       await this.startInputTurn(resumed);
     } catch (error) {
       this.fail(error);

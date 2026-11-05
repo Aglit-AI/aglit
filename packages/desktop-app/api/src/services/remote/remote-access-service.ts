@@ -1196,7 +1196,7 @@ export class RemoteAccessService extends EventEmitter {
 
   private buildWebhookUrl(baseUrl: string): string {
     const normalized = baseUrl.replace(/\/$/, '');
-    return `${normalized}/remote-access/webhooks/{eventType}`;
+    return `${normalized}/integrations/webhooks/{eventType}`;
   }
 
   private resolveWebhookBaseUrl(mapping: RemoteAccessMapping): string | null {
@@ -2941,6 +2941,8 @@ export class RemoteAccessService extends EventEmitter {
     mapping.publicAllowedEmailPatterns =
       effectiveAuthMode === 'email' ? normalizedEmailPatterns : [];
     mapping.webhookEnabled = mapping.webhookEnabled === true;
+    const webhookBaseUrl = mapping.webhookEnabled ? this.resolveWebhookBaseUrl(mapping) : null;
+    mapping.webhookUrl = webhookBaseUrl ? this.buildWebhookUrl(webhookBaseUrl) : null;
     mapping.initialMessage =
       typeof mapping.initialMessage === 'string'
         ? mapping.initialMessage

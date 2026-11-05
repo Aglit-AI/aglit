@@ -54,8 +54,6 @@ run_worker_first = true
 AGLIT_DEVICE_TRANSPORT = "private"
 # Retired standalone Mac record: historical purchase refresh only. New Mac purchases share mobile.
 APP_STORE_MAC_APP_ID = "6826745396"
-# Enabled only with the stored-namespace rename after this wrapper is live.
-PIPELINE_DEVICE_SERVICE_READY = "1"
 ENVIRONMENT = "production"
 # Optional dedicated HMAC key for signed session cookies. If unset, production
 # falls back to AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY. Set with:
@@ -228,11 +226,6 @@ new_sqlite_classes = ["VmRestartState"]
 tag = "music-jobs-v1"
 new_sqlite_classes = ["MusicJobState"]
 
-# Allen-only release control. Secrets: PIPELINE_GITHUB_TOKEN, PIPELINE_RUNNER_TOKEN, PIPELINE_BUILD_TOKEN.
-[[durable_objects.bindings]]
-name = "PIPELINE_STATE"
-class_name = "PipelineDeviceState"
-
 [[migrations]]
 tag = "pipeline-state-v1"
 new_sqlite_classes = ["PipelineState"]
@@ -368,4 +361,18 @@ binding = "DEVICE_VPC_6455FAE0_2616_4CD1_8BE2_6B94792A3BB7"
 tunnel_id = "0de593c2-d649-44d9-8001-0280681b82c0"
 
 [dev]
-host = "localhost"
+host = "app.localhost"
+
+# Account login MFA, one-time challenge consumption and credential counters.
+[[durable_objects.bindings]]
+name = "PASSKEY_STATE"
+class_name = "PasskeyState"
+
+[[migrations]]
+tag = "account-passkeys-v1"
+new_sqlite_classes = ["PasskeyState"]
+
+# Allen explicitly authorized retiring the archived cloud Pipeline database.
+[[migrations]]
+tag = "retire-cloud-pipeline-storage-v1"
+deleted_classes = ["PipelineDeviceState"]

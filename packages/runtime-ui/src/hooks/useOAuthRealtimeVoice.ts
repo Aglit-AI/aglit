@@ -198,6 +198,7 @@ export function useOAuthRealtimeVoice(
           await next.start(callbacks.current.deviceId);
         }
       } catch (cause) {
+        reportDevVoice('start-error', { message: cause instanceof Error ? cause.message : 'Unable to start voice' });
         if (call.current === next) {
           stop();
           setError(cause instanceof Error ? cause.message : 'Unable to start voice.');

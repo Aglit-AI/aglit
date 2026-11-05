@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "two-factor",
+  "title": "Verify one Anywhere Access two-factor challenge",
+  "platforms": [
+    "web",
+    "mac",
+    "windows",
+    "ios",
+    "android"
+  ],
+  "prdReferences": [
+    "PRD.md:AGLI-35 child draft — Account, Settings and Security-dialog QA",
+    "docs/agent-guidance/remote-device-auth.md:Anywhere Access authentication",
+    "docs/development/remote-device-pairing.md:Remote device pairing"
+  ],
+  "preconditions": [
+    "Use an existing authorized account and destination whose normal remote-access flow currently requires a verification challenge; confirm that through the product, not saved registry metadata.",
+    "An existing authorized client can open that destination's normal remote-access verification page.",
+    "The destination shows the current challenge code through its supported UI; do not read secrets from source or logs."
+  ],
+  "prompt": "On one authorized existing client and destination, verify a single current Anywhere Access two-factor challenge. Observe the challenge identity through the product UI; an optional settings toggle need not be visible. Submit one deliberately incorrect six-digit code and confirm the product denies it without authenticating or changing the pending challenge identity. Then submit the correct current code using the destination's supported approval path. Confirm the same challenge is accepted and the authorized remote session completes. Do not resend or replay the challenge, change security settings, revoke sessions, or alter accounts or grants. If the correct code is not available through the existing supported UI, stop and report Blocked.",
+  "passCriteria": [
+    "The incorrect code is denied and does not authenticate the client.",
+    "The correct scoped code verifies the same challenge and the authorized remote session completes.",
+    "The required verification challenge remains enforced and the original account, security settings, unrelated sessions, and grants are preserved."
+  ],
+  "failureCriteria": [
+    "An incorrect code authenticates or changes the challenge identity.",
+    "The correct code is rejected, or pairing/session completion fails after verification.",
+    "The workflow changes the enabled setting, account, existing session, or grant."
+  ],
+  "requiredEvidence": [
+    "Original device tool execution for both code submissions and the resulting authentication outcome",
+    "Same-task screenshots of the pending challenge, denial, and verified completion",
+    "Observed installed candidate version/build on the client and destination"
+  ],
+  "restoration": "Do not disable two-factor or revoke sessions. Preserve the account, existing grants, and challenge context; allow the successfully verified challenge/session to remain under normal product lifecycle."
+}

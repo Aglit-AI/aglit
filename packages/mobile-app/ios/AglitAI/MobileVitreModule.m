@@ -2,6 +2,7 @@
 #import <React/RCTEventEmitter.h>
 #import <React/RCTViewManager.h>
 @interface RCT_EXTERN_MODULE(MobileVitreModule, RCTEventEmitter)
+RCT_EXTERN_METHOD(deleteProfiles:(NSString *)computer identifiers:(NSArray *)identifiers resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(getInitialBrowserURL:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(replyAccountForTab:(NSString *)tabId scopeId:(NSString *)scopeId viewId:(NSString *)viewId generation:(nonnull NSNumber *)generation document:(NSString *)document script:(NSString *)script resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(navigateForTab:(NSString *)tabId address:(NSString *)address resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
@@ -30,6 +31,7 @@ RCT_EXPORT_VIEW_PROPERTY(tabId, NSString)
 
 @interface RCT_EXTERN_REMAP_MODULE(MobileVitreBrowserScope, MobileVitreBrowserScopeManager, RCTViewManager)
 RCT_EXPORT_VIEW_PROPERTY(profileId, NSString)
+RCT_EXPORT_VIEW_PROPERTY(computerId, NSString)
 RCT_EXPORT_VIEW_PROPERTY(linuxHandle, NSString)
 RCT_EXPORT_VIEW_PROPERTY(aglitCookies, NSString)
 RCT_EXPORT_VIEW_PROPERTY(aglitOrigin, NSString)

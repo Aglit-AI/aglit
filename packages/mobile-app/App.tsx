@@ -42,7 +42,7 @@ import {
   signRaw as signRawWithKey,
   signRequest as signRequestWithKey,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
-import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
+import { ACCOUNT_SESSION_SYNC_PATH, RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 import * as ExpoCrypto from 'expo-crypto';
 import { useFonts } from 'expo-font';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -296,7 +296,7 @@ function buildMobileWebSessionSyncSource(params: {
   }
 
   return buildWebSessionSyncFormSource(
-    `${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/remote-access/api/session/sync`,
+    `${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}${ACCOUNT_SESSION_SYNC_PATH}`,
     body
   );
 }
@@ -1736,29 +1736,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       clientInstanceIdRef.current = clientInstanceId;
       void SecureStore.setItemAsync(CLIENT_INSTANCE_STORAGE_KEY, clientInstanceId).catch(() => {});
 
-      const body = {
-        deviceLabel: 'Mobile Device',
-        clientInstanceId,
-        signingPublicKey: signingKeys.publicKeyBase64,
-        signingKeyAlgorithm,
-        encryptionPublicKey: encryptionKeys.publicKeyBase64,
-      };
       const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-        'Cache-Control': 'no-cache',
-        'X-Aglit-Client-Instance': clientInstanceId,
         'X-Aglit-Device-Label': 'Mobile Device',
         ...buildAuthHeaders(),
       };
-      delete headers['X-Aglit-Remote-Session'];
-      delete headers['x-aglit-remote-session'];
-      delete headers['x-aglit-request-nonce'];
-      delete headers['X-Aglit-Request-Nonce'];
-      delete headers['x-aglit-request-signature'];
-      delete headers['X-Aglit-Request-Signature'];
-      delete headers['X-Aglit-Encrypted'];
-      delete headers['x-aglit-encrypted'];
 
       try {
         console.log('[mobile-web-shell] Repairing remote session auth', {
@@ -1767,94 +1748,36 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           hadExistingSession: Boolean(existingSession?.sessionId && existingSession?.sessionToken),
           reusingKeys: canReuseKeys,
         });
-        let response = await requestRemoteAuthenticate(deviceId, {
+        const accountId = nativeSessionScopeRef.current.accountId?.trim().toLowerCase();
+        if (!accountId) return false;
+        const bootstrap = () => bootstrapVerifiedMobileDeviceSession({
+          accountId, deviceId, clientInstanceId,
+          signing: { privateKeyBase64: signingKeys.privateKeyBase64,
+            publicKeyBase64: signingKeys.publicKeyBase64, algorithm: signingKeyAlgorithm },
+          encryption: { privateKeyBase64: encryptionKeys.privateKeyBase64,
+            publicKeyBase64: encryptionKeys.publicKeyBase64 },
           headers,
-          body,
-          credentials: 'include',
+          isCurrent: () => scopeIsCurrent() && deviceId === activeRemoteDeviceIdRef.current,
+          authenticate: requestRemoteAuthenticate,
         });
-        let payload = await response.json().catch(() => null);
-
-        if (response.status === 401 && typeof refreshAccessTokenSafely === 'function') {
-          await refreshAccessTokenSafely().catch(error => {
-            console.warn('[mobile-web-shell] Public auth refresh before remote repair failed', {
-              deviceId,
-              error,
-            });
-          });
-          response = await requestRemoteAuthenticate(deviceId, {
-            headers: {
-              ...headers,
-              ...buildAuthHeaders(),
-            },
-            body,
-            credentials: 'include',
-          });
-          payload = await response.json().catch(() => null);
+        let verifiedSession: Awaited<ReturnType<typeof bootstrapVerifiedMobileDeviceSession>>;
+        try {
+          verifiedSession = await bootstrap();
+        } catch (error) {
+          if ((error as { status?: number })?.status !== 401 ||
+              typeof refreshAccessTokenSafely !== 'function') throw error;
+          await refreshAccessTokenSafely();
+          verifiedSession = await bootstrap();
         }
-
-        if (
-          !response.ok ||
-          !payload?.authenticated ||
-          !payload?.sessionId ||
-          !payload?.sessionToken ||
-          !payload?.serverEncryptionPublicKey
-        ) {
-          console.warn('[mobile-web-shell] Remote session repair failed', {
-            deviceId,
-            status: response.status,
-            payloadCode: payload?.code,
-            payloadReason: payload?.reason,
-            payloadMessage: payload?.message,
-            requiresTwoFactor: payload?.requiresTwoFactor,
-          });
-          return false;
-        }
-
-        if (
-          !scopeIsCurrent() ||
-          deviceId !== activeRemoteDeviceIdRef.current ||
-          typeof payload.authenticatedEmail !== 'string' ||
-          payload.authenticatedEmail.trim().toLowerCase() !==
-            nativeSessionScopeRef.current.accountId
-        )
-          return false;
-        const session = {
-          sessionId: String(payload.sessionId),
-          sessionToken: String(payload.sessionToken),
-          serverPublicKey: String(payload.serverEncryptionPublicKey),
-        };
+        if (!scopeIsCurrent() || deviceId !== activeRemoteDeviceIdRef.current) return false;
+        if (!verifiedSession.serverPublicKey || !verifiedSession.verifiedIdentityFingerprint) return false;
+        const session = { sessionId: verifiedSession.sessionId,
+          sessionToken: verifiedSession.sessionToken,
+          serverPublicKey: verifiedSession.serverPublicKey };
         const signingPrivateKey = signingKeys.privateKeyBase64;
         const signingPublicKey = signingKeys.publicKeyBase64;
         const encryptionPrivateKey = encryptionKeys.privateKeyBase64;
         const encryptionPublicKey = encryptionKeys.publicKeyBase64;
-        if (
-          !signingPrivateKey ||
-          !signingPublicKey ||
-          !encryptionPrivateKey ||
-          !encryptionPublicKey
-        ) {
-          console.warn('[mobile-web-shell] Remote session repair produced incomplete local keys', {
-            deviceId,
-            reason,
-          });
-          return false;
-        }
-        const verifiedIdentityFingerprint = await verifyMobileDeviceIdentity({
-          accountId: nativeSessionScopeRef.current.accountId!,
-          expected: {
-            deviceId, sessionId: session.sessionId, sessionToken: session.sessionToken,
-            authenticatedEmail: nativeSessionScopeRef.current.accountId!,
-            clientEncryptionPublicKey: encryptionPublicKey, clientSigningPublicKey: signingPublicKey,
-            serverEncryptionPublicKey: session.serverPublicKey,
-          },
-          proof: payload.deviceIdentityProof,
-          isScopeCurrent: () => scopeIsCurrent() && deviceId === activeRemoteDeviceIdRef.current,
-        });
-        if (!scopeIsCurrent() || deviceId !== activeRemoteDeviceIdRef.current) return false;
-        // Notification enrollment must not gate or restart this verified connection.
-        const verifiedSession = { ...session, verifiedIdentityFingerprint,
-          verifiedIdentityPublicKey: payload.deviceIdentityProof.identityPublicKey,
-          verifiedAccountId: nativeSessionScopeRef.current.accountId! };
         signingKeysRef.current = {
           privateKeyBase64: signingPrivateKey,
           publicKeyBase64: signingPublicKey,

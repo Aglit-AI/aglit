@@ -1210,15 +1210,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const limit =
         Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20;
 
+      const localScope = customerGuestConsoleReceipt(req);
+      await localScope?.assertCurrent();
+      const authenticatedRequest = req as RemoteAccessRequest;
+      const agentId = localScope?.agentId ?? authenticatedRequest.agentId ??
+        (await agentManagementService.getInstalledEmployee()).id;
+      await assertNativeHistoryRequestAccess(req, storageManager, { agentId });
       const searchService = container.resolve(ConversationSearchService);
-      const stats = await searchService.getStats();
-      console.log('🔍 [ChatsRouter] Search request:', {
-        query,
-        limit,
-        indexedCount: stats.totalIndexed,
-      });
-
-      const results = await searchService.search(query, limit);
+      const results = await searchService.searchForAgent(query, limit, agentId);
       console.log('🔍 [ChatsRouter] Search results:', results.length);
 
       res.json({

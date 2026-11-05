@@ -2699,15 +2699,12 @@ export const useWebRtcLiveStreamViewer = ({
                 payload?.code === 'viewer-microphone-unavailable' ||
                 payload?.code === 'speaker-audio-unavailable'
               ) {
-                const kind = payload.code === 'viewer-microphone-unavailable'
-                  ? 'microphone'
-                  : 'speaker';
-                if (kind === 'microphone') {
+                if (payload.code === 'viewer-microphone-unavailable') {
                   viewerMicrophoneStreamRef.current?.getTracks().forEach(track => track.stop());
                   viewerMicrophoneStreamRef.current = null;
                   onViewerMicrophoneCaptureFailed?.();
+                  onAudioWarning?.('microphone', message);
                 }
-                onAudioWarning?.(kind, message);
                 // Audio capability failures do not invalidate desktop video/input.
                 continue;
               }

@@ -335,6 +335,16 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async physicalCapacity(){this.live();const enrollment=await this.current();if(enrollment.state!=='enrolled'||!enrollment.vmId)throw denied();
     const original=await this.resolve(enrollment.vmId);await this.assertLive(original);const value=await this.consumer.physicalCapacity();await this.assertLive(original);return value}
   async queueDiskGrowth(diskGB:number,operationId:string){this.live();return this.consumer.queueDiskGrowth(diskGB,operationId)}
+  async deleteComputer(){
+    this.live();
+    if(this.creating||this.issuing||this.diskOperationPending)throw Error('Finish the current computer action first');
+    await this.cancelFactorySetup();
+    for(const item of this.subscriptions)item.revoke();this.subscriptions.clear();
+    for(const transport of this.transports.values())await transport.close();this.transports.clear();
+    await this.consumer.deleteComputer();
+    this.issued=undefined;this.developmentGuest=undefined;this.configurations.clear();this.artifactStamp=undefined;this.artifactReference=undefined;
+    await this.deps.storage.put('customer-mac-store-guest-v1','guest-artifact',null);
+  }
   async dispose(){if(this.closed)return;this.closed=true;this.developmentGuest=undefined;this.cancellation.abort();for(const item of this.subscriptions)item.revoke();this.subscriptions.clear();
     await this.issuing?.catch(()=>undefined);
     for(const transport of this.transports.values())await transport.close();this.transports.clear();await this.consumer.dispose()}

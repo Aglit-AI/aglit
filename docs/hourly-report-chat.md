@@ -1,5 +1,7 @@
 # Hourly report tasks
 
+> Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with [current runtime tools and chat continuity](agent-guidance/current-runtime-tools.md). Use native commentary/final answers and current advertised controls; retired tools must not be invoked. Preserve recorded evidence without treating it as current operational guidance.
+
 An hourly task can opt in to `reportHandoffPolicy: hourly_persistent_chat` in its task definition. Admission requires a workspace, an hourly time trigger, and a `p1_chat.send_message` entry point. Ordinary scheduled tasks retain the usual unresolved-todo completion gate.
 
 For an opt-in task, TaskService provisions a canonical chat under the configured agent and managed device before the task is persisted or admitted for execution. It stores the resulting `chatSessionId` on the task (or in the managed task's runtime overlay). The provisioning index is scoped by workspace, device, agent, and task, so a retry selects the same chat. A supplied existing binding is preserved after its persisted identity is checked. The scheduler refuses a missing or shared binding and routes each new occurrence to that chat, including its first empty timeline.

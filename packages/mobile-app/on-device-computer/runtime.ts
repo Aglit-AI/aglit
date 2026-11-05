@@ -51,6 +51,7 @@ export class OnDeviceComputer {
     }
     return profile;
   }
+  get appearance() { return this.storage.appearance; }
   readonly client;
   terminal: MobileTerminal | LinuxTerminal;
   private linux: LinuxComputer | null = null;

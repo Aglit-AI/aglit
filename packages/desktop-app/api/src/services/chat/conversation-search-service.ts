@@ -176,6 +176,25 @@ export class ConversationSearchService {
     return this.backfill;
   }
 
+  /** Native title search runs before pagination and needs no copied transcript. */
+  async searchForAgent(query: string, limit: number, agentId: string): Promise<SearchResult[]> {
+    const { listNativeEmployeeConversations } = await import('../provider/codex-session-history');
+    const native = await listNativeEmployeeConversations(this.storageManager, agentId, {
+      limit, offset: 0, searchTerm: query,
+    });
+    const profiles = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<{ name: string } | null> }>('AgentManagementService');
+    const profile = await profiles.getAgent(agentId, { skipProviderHydration: true });
+    if (!profile?.name?.trim()) throw new Error('Employee profile name unavailable');
+    const nativeResults: SearchResult[] = native.conversations.map(conversation => ({
+      sessionId: conversation.id, agentId, agentName: profile.name.trim(),
+      title: conversation.title, snippet: conversation.preview,
+      lastActivity: new Date(conversation.lastActivity), score: 0,
+    }));
+    const indexed = (await this.search(query, limit)).filter(result => result.agentId === agentId);
+    return [...new Map([...indexed, ...nativeResults].map(result => [result.sessionId, result])).values()]
+      .sort((a, b) => b.lastActivity.getTime() - a.lastActivity.getTime()).slice(0, limit);
+  }
+
   async removeSession(sessionId: string): Promise<void> {
     this.searches.clear();
     await this.request('removeSession', [sessionId]);

@@ -976,6 +976,16 @@ export function useMobileChatWebViewBridge(props: any) {
           const nativeVoiceKey = nativeCryptoRef.current!.resolveNativeVoiceKey({
             scopeId: parsed.scopeId, deviceId: parsed.deviceId, sessionId: parsed.remoteSessionId,
           }, payload.aesKeyBase64);
+          const scopedVoice = nativeCryptoContextRef.current();
+          if (!scopedVoice.sessionToken || scopedVoice.deviceId !== parsed.deviceId ||
+              scopedVoice.sessionId !== parsed.remoteSessionId) {
+            throw new Error('native_voice_session_mismatch');
+          }
+          nativeVoiceHeaders['x-aglit-remote-session'] = scopedVoice.sessionToken;
+          const nativeBearer = nativeVoiceHeaders.Authorization ?? nativeVoiceHeaders.authorization;
+          if (typeof nativeBearer === 'string' && /^Bearer\s+\S+$/i.test(nativeBearer.trim())) {
+            nativeVoiceHeaders['x-aglit-user-token'] = nativeBearer.trim().replace(/^Bearer\s+/i, '');
+          }
           const result = await MobileVoiceSessionModule.startVoiceTransport({
             wsUrl: typeof payload.wsUrl === 'string' ? payload.wsUrl : '',
             configJson: typeof payload.configJson === 'string' ? payload.configJson : '{}',

@@ -413,7 +413,8 @@
           hideStartupScreen();
         };
 
-        // Clear a slow-load diagnostic when a route mounts React directly.
+        // Some entry routes hide their splash directly. Clear a slow-load
+        // diagnostic as soon as React actually mounts on those routes too.
         var startupRoot = document.getElementById('root');
         var startupObserver = new MutationObserver(function() {
           if (startupRoot && startupRoot.hasChildNodes()) {

@@ -595,6 +595,7 @@ class NativeSessionStore {
             this.emit(sessionId, event.type, { data: clone(event.tool) });
     }
     assertCanRun(sessionId, text) {
+        if (this.closed) throw new Error('This local computer is closed');
         this.entry(sessionId);
         if (this.voiceRunners.size) throw new Error('End the voice session before sending a typed message.');
         if (!text.trim() || text.length > 16000)
@@ -760,6 +761,16 @@ class NativeSessionStore {
             this.active.delete(sessionId);
             this.emit(sessionId, 'active_chats_changed');
         }
+    }
+    async close() {
+        this.closed = true;
+        for (const id of this.active.keys()) this.stop(id);
+        const deadline = Date.now() + 10000;
+        while (this.active.size) {
+            if (Date.now() >= deadline) throw new Error('Computer work has not stopped; retry deletion');
+            await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        await this.writes;
     }
     stop(sessionId) { this.entry(sessionId); this.active.get(sessionId)?.abort(); }
 }

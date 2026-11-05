@@ -255,6 +255,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   type VoiceCall = { callId: string; sessionId: string; preparing: boolean; negotiated?: boolean; accountPlan?: string;
     owner?: ReturnType<typeof createCodexVoiceGateway>; unsubscribe?: () => void };
   let voiceCall: VoiceCall | undefined;
+  let voiceStop: Promise<void> = Promise.resolve();
   const voiceReady = () => alive && runtime.state().configured && runtime.state().provider_connected &&
     isMobileCodexAccount(computerRef?.accountNamespace);
   if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 2 }));
@@ -282,6 +283,10 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       };
       mark('offer');
       try {
+        // End is synchronous in the UI, while native stop is asynchronous.
+        // Finish that stop before starting another call on the same thread.
+        await voiceStop;
+        if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
         call.accountPlan = await mobileCodexVoicePlan(computerRef?.accountNamespace);
         if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
         if (!codexVoicePlanEligible(call.accountPlan)) throw new Error('Codex voice requires an eligible paid ChatGPT account or a configured voice-capable proxy.');
@@ -316,8 +321,8 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
           if (message.method === 'bridge/failed') { void failVoice().catch(() => {}); return; }
           if (message.params?.threadId !== threadId) return;
           // Development receipts contain stages only, never speech, SDP or IDs.
-          if (['thread/realtime/started', 'thread/realtime/sdp', 'thread/realtime/transcriptDone',
-            'thread/realtime/itemCompleted', 'thread/realtime/error', 'thread/realtime/closed',
+          if (['thread/realtime/started', 'thread/realtime/sdp', 'thread/realtime/transcript/done',
+            'thread/realtime/item/completed', 'thread/realtime/error', 'thread/realtime/closed',
             'turn/started', 'item/tool/call'].includes(message.method ?? '')) mark(message.method!);
           void transcribe(message)?.catch(() => failVoice()).catch(() => {});
           if (message.method === 'turn/started' && typeof message.params.turn?.id === 'string')
@@ -358,8 +363,12 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       voiceCall = undefined;
       call.unsubscribe?.(); store.releaseNativeVoiceThread(call.sessionId);
       if (call.preparing) store.stop(call.sessionId);
-      await call.owner?.gateway.stop(callId);
-      call.owner?.close();
+      const stopping = voiceStop.then(async () => {
+        try { await call.owner?.gateway.stop(callId); }
+        finally { call.owner?.close(); }
+      });
+      voiceStop = stopping.catch(() => {});
+      await stopping;
       if (voiceCall === call) voiceCall = undefined;
     },
   };

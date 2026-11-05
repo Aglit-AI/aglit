@@ -53,9 +53,11 @@ import {
 } from '../services/workspace/workspace-service';
 import {
   handleCreatePublicRouteAuthSession,
+  handleGetEstablishedRemoteAuthSession,
   handleGetPublicRouteAuthState,
 } from './remote-access-public-auth';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
+import { parsePublicBundledAssetPath } from '../utils/public-bundled-asset-path';
 import { buildDesktopLiveStreamStartTimeoutResult } from './remote-access-timeouts';
 import {
   isApprovalInRequestedScope,
@@ -989,6 +991,8 @@ const createSurfaceApiRouter = (): Router => {
   const sharedChatsRouter = lazyMount(() => createChatsRouter());
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
   router.use(requireAuthenticatedRemoteChannel);
+  router.get('/auth/session', (req, res) =>
+    handleGetEstablishedRemoteAuthSession(req as RemoteAccessRequest, res));
   // Custom remote tool/voice/approval routes also need the native-thread binding;
   // canonical BaseRouter routes alone do not cover this authenticated surface.
   const admitNativeHistoryRoute: RequestHandler = async (req, res, next) => {
@@ -1344,11 +1348,27 @@ export function createRemoteAccessRouter(options: { renderBootstrapShell: Reques
 
   staticRouter.use('/assets', async (req, res, next) => {
     try {
-      const targetUrl = `${getMainServerUrl()}/assets${req.url}`;
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.status(405).json({ error: 'method_not_allowed' });
+        return;
+      }
+      const assetPath = parsePublicBundledAssetPath((req.url || '/').split('?')[0]);
+      if (!assetPath) {
+        res.status(404).json({ error: 'asset_not_found' });
+        return;
+      }
+      const targetUrl = `${getMainServerUrl()}/assets/${assetPath.urlPath}`;
       const upstream = await fetch(targetUrl, {
         method: req.method,
-        headers: buildProxyHeaders(req),
+        headers: {
+          Accept: typeof req.headers.accept === 'string' ? req.headers.accept : '*/*',
+          'x-aglit-public-bundle-only': '1',
+        },
       });
+      if (upstream.headers.get('x-aglit-public-bundle') !== '1') {
+        res.status(404).json({ error: 'asset_not_found' });
+        return;
+      }
       await forwardProxyResponse(upstream, res);
     } catch (error) {
       next(error);

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private native Linux container envelope v2",
+  "description": "Only the native app writes this envelope to its virtio channel. Scope and preview credentials never come from an employee tool or web page.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "id",
+    "scope",
+    "slot",
+    "secret",
+    "request"
+  ],
+  "properties": {
+    "version": {
+      "const": 2
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9-]{1,64}$"
+    },
+    "scope": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}/mobile-[a-f0-9-]{36}$"
+    },
+    "slot": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 31
+    },
+    "secret": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "writeOnly": true
+    },
+    "request": {
+      "oneOf": [
+        {
+          "$ref": "protocol.json"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "id",
+            "action"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9-]{1,64}$"
+            },
+            "action": {
+              "const": "delete"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

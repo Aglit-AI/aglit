@@ -129,6 +129,7 @@ const TASK_RUN_MAX_TEXT_BYTES = 8 * 1024;
 const TASK_RUN_MAX_CONTENT_BLOCKS = 20;
 const TASK_RUN_MAX_METADATA_KEYS = 64;
 const TASK_DEBUG_LOG_BUFFER_LIMIT = 200;
+const TASK_DEBUG_LOG_MAX_BYTES = 8 * 1024 * 1024;
 const taskDebugLogBuffer: string[] = [];
 let taskDebugLogFlushScheduled = false;
 
@@ -143,15 +144,37 @@ function scheduleTaskServiceDebugLogFlush(): void {
       return;
     }
     const logsDir = path.join(userDataPath, 'logs');
+    const logFilePath = path.join(logsDir, 'task-service-debug.jsonl');
+    // Keep the newest complete diagnostic lines within one segment. An oversized
+    // optional diagnostic must not bypass the disk bound (or split JSON/UTF-8).
+    const lines: string[] = [];
+    let batchBytes = 0;
+    for (let index = batch.length - 1; index >= 0; index -= 1) {
+      const lineBytes = Buffer.byteLength(batch[index]);
+      if (lineBytes > TASK_DEBUG_LOG_MAX_BYTES) continue;
+      if (batchBytes + lineBytes > TASK_DEBUG_LOG_MAX_BYTES) break;
+      lines.unshift(batch[index]);
+      batchBytes += lineBytes;
+    }
     void fs.promises
       .mkdir(logsDir, { recursive: true })
-      .then(() =>
-        fs.promises.appendFile(
-          path.join(logsDir, 'task-service-debug.jsonl'),
-          batch.join(''),
-          'utf8'
-        )
-      )
+      .then(async () => {
+        if (batchBytes === 0) return;
+        const currentBytes = await fs.promises
+          .stat(logFilePath)
+          .then(result => result.size)
+          .catch(error => {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+            throw error;
+          });
+        if (currentBytes + batchBytes > TASK_DEBUG_LOG_MAX_BYTES) {
+          await fs.promises.rm(`${logFilePath}.1`, { force: true });
+          await fs.promises.rename(logFilePath, `${logFilePath}.1`).catch(error => {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          });
+        }
+        await fs.promises.appendFile(logFilePath, lines.join(''), 'utf8');
+      })
       .catch(() => {
         // Best-effort diagnostics only.
       })

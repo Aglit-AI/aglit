@@ -95,6 +95,11 @@ export function createCustomerWindowsSetupStorage(deps: {
   const read = async (): Promise<CustomerLocalDraft | null> => (await readStatus())?.draft ?? null;
   return {
     catalogStorage,
+    async deleteChoices() {
+      if(saving)throw Error('Finish saving setup first');
+      await live(); await read();
+      await fs.promises.rm(file,{force:true});
+    },
     read,
     readStatus,
     async readReady() {

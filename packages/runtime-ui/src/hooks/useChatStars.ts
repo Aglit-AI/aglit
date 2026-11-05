@@ -136,6 +136,7 @@ export function useChatStars(
       const detail = (event as CustomEvent<{ accountKey: string; choice: Choice }>).detail;
       if (!detail || detail.accountKey !== accountKey) return;
       ++generation.current;
+      setLoadingAccountKey(null);
       acknowledged.current.set(chatStarIdentity(detail.choice), {
         choice: detail.choice,
         at: Date.now(),

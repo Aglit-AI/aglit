@@ -1,3 +1,4 @@
+import { ACCOUNT_PASSKEY_WEB_ORIGINS } from '@aglit-ai/types';
 import type { Context, Next } from 'hono';
 import { accountPasskeyId, accountPasskeyPolicy, passkeyRequest } from '../services/passkey-service';
 import type { AuthorizationService, AuthSession } from '../services/authorization-service';
@@ -79,8 +80,13 @@ export async function handlePasskeyPublic(c: Context) {
     return c.html(passkeyPage(nonce));
   }
   if (c.req.method !== 'POST' || !['options', 'verify', 'complete'].includes(action || '')) return c.json({ error: 'Not found' }, 404);
-  // Only the actual ceremony page may ask the browser for or submit a credential.
-  if (action !== 'complete' && c.req.header('Origin') !== safeOrigin(c)) return c.json({ error: 'Same-origin passkey verification required' }, 403);
+  // Production shares one RP across the three first-party apps, never tenant sites.
+  const apiOrigin = safeOrigin(c);
+  const callerOrigin = c.req.header('Origin');
+  const allowedOrigin = c.env.ENVIRONMENT === 'production'
+    ? ACCOUNT_PASSKEY_WEB_ORIGINS.some(origin => origin === callerOrigin)
+    : callerOrigin === apiOrigin;
+  if (action !== 'complete' && !allowedOrigin) return c.json({ error: 'Trusted-origin passkey verification required' }, 403);
   const body = await parse(c, action === 'verify' ? ['ticket', 'credential'] : ['ticket']);
   const match = typeof body?.ticket === 'string' ? ticketPattern.exec(body.ticket) : null;
   if (!match) return c.json({ error: 'Invalid passkey request' }, 400);
