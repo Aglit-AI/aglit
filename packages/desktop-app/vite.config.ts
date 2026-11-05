@@ -750,6 +750,10 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           __dirname,
           '../public-api-client/src/mobile-remote-session-client.ts'
         ),
+        '@aglit-ai/public-api-client/browser-remote-session-manager': path.resolve(
+          __dirname,
+          '../public-api-client/src/browser-remote-session-manager.ts'
+        ),
         '@aglit-ai/public-api-client/browser-native-bootstrap': path.resolve(
           __dirname,
           '../public-api-client/src/browser-native-bootstrap.ts'

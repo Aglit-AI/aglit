@@ -1,3 +1,4 @@
+import { mobileAppBoundDomains } from '../config/mobileBrowserPolicy';
 import { signInToMobileAccount } from './mobileAccountAuth';
 import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { createComputerDocumentBridge } from './computerDocumentBridge';
@@ -60,7 +61,7 @@ function record(value: unknown): value is Record<string, unknown> { return value
 function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean, voice: boolean, signIn: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;
-    if(location.hostname==='console.aglit.app')window.__AGLIT_NATIVE_VOICE_HOST_REVISION__=6;
+    if(location.hostname==='console.aglit.app')window.__AGLIT_NATIVE_VOICE_HOST_REVISION__=7;
     if(window.aglitNativeRuntime){dispatchEvent(new CustomEvent('aglitNativeRuntimeBootstrap',{detail:${JSON.stringify(secret)}}));return;}
     function mobileViewport(){if(!document.documentElement)return;document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
     function mobilePresentation(){
@@ -523,7 +524,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
 
   const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn)) +
     computerBootstrap;
-  return <WebView ref={ref} style={styles.webview} source={documentSource.current} webviewDebuggingEnabled={__DEV__}
+  return <WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={styles.webview} source={documentSource.current} webviewDebuggingEnabled={__DEV__}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
     onLoadEnd={() => { diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); ref.current?.injectJavaScript(accountAvailabilityScript); settingsDocumentLoaded.current = true; requestAgentSettings(); applyPendingRoute(); }}
@@ -558,6 +559,12 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
         retainedDocumentReady.current = false;
         settingsDocumentLoaded.current = false;
         reset();
+        return true;
+      }
+      // Explicit recovery (including stale development chunks) needs a new
+      // document. Normal links and task/chat routing retain the existing one.
+      if (request.isTopFrame !== false && request.navigationType === 'reload' && isTrustedMobileWebUrl(request.url, origin)) {
+        retainedDocumentReady.current = false;
         return true;
       }
       const decision = retainedMobileWebNavigationDecision(request, origin, retainedDocumentReady.current);

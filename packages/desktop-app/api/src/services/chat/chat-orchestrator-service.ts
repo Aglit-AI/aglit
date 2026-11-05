@@ -1,6 +1,7 @@
 import { prepareNativeHistoryExecutionHome, prepareNativeSessionHistory, persistNativeSessionHistory } from '../provider/codex-session-history';
 import { usesResidentCodexOwner } from '../provider/codex-resident-policy';
 import { SessionEventStream } from '@aglit-ai/runtime-api/provider/session-store';
+import { resolveNativeModelConnection } from '@aglit-ai/runtime-api/provider/model-connections';
 import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
 import { isOwnedResidentCodexProcess, idleResidentCodexHookGeneration } from '../provider/codex-native-invocation';
 import { resolveSessionPath } from './session-path-resolver';
@@ -4766,15 +4767,9 @@ export class ChatOrchestratorService {
     if (request.provider === 'codex' && usesCustomerDevelopmentCodexAccount()) {
       removeDevelopmentCodexProxyEnvironment(baseEnv);
     } else if (request.provider === 'codex') {
-      if (
-        !baseEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() &&
-        !baseEnv.AGLIT_PROXY_DUMMY_TOKEN?.trim()
-      ) {
-        throw new Error(
-          'Codex model proxy configuration is unavailable; personal authentication is not a fallback.'
-        );
-      }
-      baseEnv.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER = '1';
+      // Both direct accounts and proxy selections use the admitted native broker.
+      // A public API bearer must never authorize provider inference.
+      resolveNativeModelConnection(baseEnv);
     }
     if (process.env.AGLIT_DEBUG_CLI === '1') {
       baseEnv.RUST_BACKTRACE = baseEnv.RUST_BACKTRACE || '1';
@@ -5207,6 +5202,7 @@ invocationEnv.OPENAI_MODEL = requestedModel;
       'AGLIT_PUBLIC_API_ACCESS_TOKEN',
       'AGLIT_PROXY_DUMMY_TOKEN',
       'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
+      'AGLIT_MODEL_CONNECTION_ID',
       'AGLIT_PREFER_LOCAL_MODEL_PROXY',
       'AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER',
     ]) {

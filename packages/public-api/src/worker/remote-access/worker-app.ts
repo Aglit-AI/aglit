@@ -2589,6 +2589,11 @@ const proxyEmployeeRequest = async (
     transportStage = 'fetch';
     const result = await fetchDeviceRequest(env, request.targetDeviceId, upstreamRequest);
     transportStage = 'response';
+    if (result.headers.get('x-aglit-encrypted') !== '1' ||
+        !result.headers.get('content-type')?.includes('application/json')) {
+      await result.body?.cancel();
+      return c.json({ error: 'encrypted_channel_required' }, 502);
+    }
     const resultHeaders = new Headers({ 'cache-control': 'no-store' });
     const contentType = result.headers.get('content-type');
     if (contentType) resultHeaders.set('content-type', contentType);
@@ -3482,6 +3487,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         }
       }
 
+      if (isAuthRequest) return normalizeAuthProxyResponse(response);
+
       // Handle 304 Not Modified - pass through directly without body
       // HTTP 304 responses must not have a body per the spec
       if (response.status === 304) {
@@ -3492,8 +3499,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         setAgentContextCookie(headers, agentId, hasDevOrigins(parseAllowedOrigins(env)));
         return new Response(null, { status: 304, headers });
       }
-
-      if (isAuthRequest) return normalizeAuthProxyResponse(response);
 
       const mutableHeaders = normalizeProxiedResponseHeaders(response.headers);
       if (currentAgentBaseUrl) {
@@ -3748,7 +3753,6 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
   }
 
   routeApp.get(WORKSPACE_BRANDING_LOGO_PATH, handleWorkspaceBrandingLogoRequest);
-  routeApp.get('/remote-access/api/workspace-branding/logo', handleWorkspaceBrandingLogoRequest);
   // Account-level discovery stays outside the encrypted remote-access namespace.
   // Pipeline contents remain on each device's encrypted transport.
   routeApp.get(REMOTE_PIPELINE_DEVICE_CATALOG_PATH, async c => {

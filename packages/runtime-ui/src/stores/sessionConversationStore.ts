@@ -766,7 +766,18 @@ const preferMessageForDuplicate = (
   candidate: SessionMessage
 ): SessionMessage => {
   let preferred = existing;
-  if (existing.status === 'queued' && candidate.status !== 'queued') {
+  const sameSpeechItem = existing.metadata?.source === 'native_voice_transcript' &&
+    candidate.metadata?.source === 'native_voice_transcript' &&
+    existing.metadata.nativeThreadId === candidate.metadata.nativeThreadId &&
+    getExplicitMessageId(existing) === getExplicitMessageId(candidate);
+  if (sameSpeechItem && existing.metadata?.nativeVoicePartial === true &&
+      (candidate.metadata?.nativeVoicePartial !== true ||
+        typeof candidate.content === 'string' && typeof existing.content === 'string' &&
+        candidate.content.length >= existing.content.length)) {
+    // Transcript items retain their identity while growing, then accept the
+    // authoritative completed text, including recognition corrections.
+    preferred = candidate;
+  } else if (existing.status === 'queued' && candidate.status !== 'queued') {
     preferred = candidate;
   } else if (getExplicitMessageId(candidate) && !getExplicitMessageId(existing)) {
     preferred = candidate;

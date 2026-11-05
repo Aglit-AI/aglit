@@ -1,0 +1,293 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "scope_id",
+    "document_id",
+    "message"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "scope_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "document_id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "message": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "browserAccountHello"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "deviceId"
+          ],
+          "properties": {
+            "type": {
+              "const": "requestRemoteSessionMaterial"
+            },
+            "deviceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._:-]+$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id",
+            "scopeId",
+            "deviceId",
+            "bodyJson",
+            "nonce",
+            "dataToSign"
+          ],
+          "properties": {
+            "type": {
+              "const": "signRequest"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,100}$"
+            },
+            "scopeId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "deviceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "bodyJson": {
+              "type": "string",
+              "maxLength": 8388608
+            },
+            "nonce": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "dataToSign": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16384
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id",
+            "operation",
+            "scopeId",
+            "deviceId",
+            "sessionId"
+          ],
+          "properties": {
+            "type": {
+              "const": "remoteSessionCrypto"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,100}$"
+            },
+            "operation": {
+              "enum": [
+                "encrypt",
+                "decrypt",
+                "encryptBinary",
+                "decryptBinary",
+                "isReady",
+                "getKeyHandle",
+                "getKeyInfo",
+                "getServerPublicKey"
+              ]
+            },
+            "scopeId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "deviceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "sessionId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 256
+            },
+            "payload": true,
+            "envelope": true,
+            "dataBase64": {
+              "type": "string",
+              "maxLength": 12582912
+            },
+            "keyHandle": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 256
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id",
+            "operation",
+            "scopeId",
+            "deviceId",
+            "sessionId",
+            "payload"
+          ],
+          "properties": {
+            "type": {
+              "const": "remoteSessionCrypto"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,100}$"
+            },
+            "operation": {
+              "const": "commitBootstrap"
+            },
+            "scopeId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "deviceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "sessionId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 256
+            },
+            "payload": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "version",
+                "scopeId",
+                "deviceId",
+                "authenticatedEmail",
+                "sessionId",
+                "sessionToken",
+                "serverPublicKey",
+                "clientEncryptionPublicKey",
+                "deviceIdentityProof"
+              ],
+              "properties": {
+                "type": {
+                  "const": "remoteSessionCommitted"
+                },
+                "version": {
+                  "const": 1
+                },
+                "scopeId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "deviceId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "authenticatedEmail": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 254
+                },
+                "sessionId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "sessionToken": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 8192
+                },
+                "serverPublicKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 16384
+                },
+                "clientEncryptionPublicKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 16384
+                },
+                "deviceIdentityProof": {
+                  "$ref": "#/components/schemas/DeviceIdentityProof"
+                },
+                "clientEnrollment": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RemoteClientEnrollment"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "verifiedIdentityFingerprint": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "identityVerifiedByUser": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

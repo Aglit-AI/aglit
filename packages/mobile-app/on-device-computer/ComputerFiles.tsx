@@ -1,3 +1,4 @@
+import { mobileAppBoundDomains } from '../config/mobileBrowserPolicy';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import WebView from 'react-native-webview';
@@ -77,7 +78,7 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
         </View>
         {previewContent !== null && <View collapsable={false} style={[StyleSheet.absoluteFill, !preview && { opacity: 0 }]} pointerEvents={preview ? 'auto' : 'none'} accessibilityElementsHidden={!preview} importantForAccessibility={preview ? 'auto' : 'no-hide-descendants'}>
           {Platform.OS === 'web' ? createElement('iframe', { title: 'Workspace HTML preview', srcDoc: previewContent, sandbox: 'allow-scripts', style: { flex: 1, width: '100%', minHeight: 300, border: 0 } }) :
-          <WebView source={{ html: previewContent, baseUrl: 'https://workspace.aglit.invalid/' }} style={s.flex} incognito
+          <WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} source={{ html: previewContent, baseUrl: 'https://workspace.aglit.invalid/' }} style={s.flex} incognito
             originWhitelist={['*']} allowFileAccess={false} allowFileAccessFromFileURLs={false}
             allowUniversalAccessFromFileURLs={false} mixedContentMode="never" sharedCookiesEnabled={false}
             onShouldStartLoadWithRequest={request => request.url === 'about:blank' || request.url.startsWith('https://workspace.aglit.invalid/')}

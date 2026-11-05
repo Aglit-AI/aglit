@@ -198,6 +198,7 @@ export interface PublicAuthRequestBody {
   challengeId?: string;
   pairing?: DevicePairingRequest;
   enrollment?: RemoteClientEnrollmentRequest;
+  resume?: { sessionToken: string; nonce: string; timestamp: string; signature: string };
   teamEnrollment?: TeamEnrollmentProposal;
   teamApprovals?: RemoteClientEnrollment[];
   deviceId?: string;
@@ -948,6 +949,62 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
 
   if (body?.pairing !== undefined && await handleRemoteDevicePairing(req, res, body,
     trustedOAuthEmail, await resolveWorkspaceAuthAgentId(req), await resolveReferenceAccessForRequest(req, body))) return true;
+
+  if (body?.resume !== undefined) {
+    let stage = 'scope';
+    try {
+      const { resume, ...signedBody } = body;
+      if (!resume || Object.keys(resume).sort().join(',') !== 'nonce,sessionToken,signature,timestamp' ||
+          Object.keys(signedBody).some(key => !['deviceId', 'clientInstanceId', 'deviceLabel',
+            'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'encryptionKeyAlgorithm'].includes(key)) ||
+          ![resume.sessionToken, resume.nonce, resume.signature, resume.timestamp].every(value => typeof value === 'string' && value.length > 0) ||
+          req.remoteUser?.email?.trim().toLowerCase() !== trustedOAuthEmail)
+        throw new Error('Session resume scope denied');
+      stage = 'destination';
+      const deviceId = await getRemoteAccessService().getRegisteredDeviceId();
+      if (!deviceId || extractExpectedDeviceId(req, body) !== deviceId) throw new Error('Session resume destination mismatch');
+      const service = getRemoteSessionService();
+      stage = 'session';
+      const validation = await service.validateSessionToken({ userEmail: trustedOAuthEmail,
+        sessionToken: resume.sessionToken, userAgent: req.get('user-agent'), ipAddress: getClientIpAddress(req) });
+      const session = validation.session;
+      if (!session) throw new Error('Session resume grant unavailable');
+      stage = 'missing_server_key';
+      if (!session.encryptionServerPublicKey) throw new Error('Session resume server key unavailable');
+      stage = 'signing_key';
+      if (body.signingPublicKey !== session.signingPublicKey) throw new Error('Session resume signing key changed');
+      stage = 'signing_algorithm';
+      if (body.signingKeyAlgorithm !== session.signingKeyAlgorithm) throw new Error('Session resume signing algorithm changed');
+      stage = 'encryption_key';
+      if (body.encryptionPublicKey !== session.encryptionPublicKey) throw new Error('Session resume encryption key changed');
+      stage = 'encryption_algorithm';
+      if (body.encryptionKeyAlgorithm !== 'ECDH-P256') throw new Error('Session resume encryption algorithm changed');
+      stage = 'possession';
+      const proof = await service.verifyRequestSignature(session.sessionId,
+        { ...signedBody, bootstrapNonce: readRemoteBootstrapNonce(req) }, resume.nonce, resume.signature,
+        { version: '2', timestamp: resume.timestamp, method: 'POST', path: '/auth/resume', sessionToken: resume.sessionToken });
+      if (!proof.valid) {
+        if (['invalid_signature', 'signature_expired', 'nonce_reused'].includes(proof.reason ?? '')) stage = 'possession_' + proof.reason;
+        throw new Error('Session resume possession proof failed');
+      }
+      stage = 'account';
+      const referenceAccess = await resolveReferenceAccessForRequest(req, body);
+      if (!(await isCurrentEmailAllowed(req, trustedOAuthEmail, normalizeAllowedEmailPatterns({
+        allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
+      })))) throw new Error('Session resume account denied');
+      stage = 'context';
+      // Reuse the completed 2FA grant; never mint a session or replace its keys.
+      res.json({ ...buildRemoteSessionAuthSuccessPayload(session, resume.sessionToken,
+        await resolveScopedOwnerSessionPayload(req)),
+        ...(await buildRemoteResolvedContextPayload({ authenticatedEmail: trustedOAuthEmail, deviceId,
+          resolvedAgentId: await resolveWorkspaceAuthAgentId(req), referenceAccess })), aglitAccess: referenceAccess });
+    } catch {
+      // Closed stage identifiers only: no accounts, tokens, keys or exception text.
+      console.warn('[RemoteAccessAuth] session_resume_denied:' + stage);
+      res.status(401).json({ authenticated: false, reason: 'session_resume_denied_' + stage });
+    }
+    return true;
+  }
 
   if (body?.enrollment !== undefined) {
     try {

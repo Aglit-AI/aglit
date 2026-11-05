@@ -1,3 +1,4 @@
+import { readMobileModelSelection, type MobileModelSelection } from './mobileModelSelection';
 import { writeComputerRecord } from './computerStorage';
 import { NativeModules, Platform, Share } from 'react-native';
 import * as Crypto from 'expo-crypto';
@@ -124,9 +125,35 @@ export async function openComputerPersistence(computer?: LocalComputerRef, onMis
     saveLinuxMigration: () => writeValue(NativeModules.MobileLinuxModule?.containerEngineVersion === 2 ? 'linux_workspace_imported_v2' : 'linux_workspace_imported_v1', 'yes'),
     async loadConfiguration() {
       const saved = await readValue('configuration');
-      return saved === null ? null : JSON.parse(saved) as ConfigureOnDeviceComputerInput;
+      if (saved === null) return null;
+      const record = JSON.parse(saved);
+      if (record?.version === 2) {
+        if (Object.keys(record).some(key => !['version', 'configuration', 'modelSelection'].includes(key))) throw new Error('Invalid saved model selection');
+        const selection = readMobileModelSelection(record.modelSelection);
+        if (selection.provider !== (record.configuration?.provider ?? 'codex') || selection.model !== record.configuration?.model)
+          throw new Error('Saved model selection does not match this computer');
+        return record.configuration as ConfigureOnDeviceComputerInput;
+      }
+      return record as ConfigureOnDeviceComputerInput;
     },
-    saveConfiguration: configuration => writeValue('configuration', JSON.stringify(configuration)),
+    async loadModelSelection() {
+      const saved = await readValue('configuration');
+      const record = saved === null ? null : JSON.parse(saved);
+      return record?.version === 2 ? readMobileModelSelection(record.modelSelection) : null;
+    },
+    async saveModelSelection(configuration: ConfigureOnDeviceComputerInput, selection: MobileModelSelection) {
+      readMobileModelSelection(selection);
+      if (selection.provider !== (configuration.provider ?? 'codex') || selection.model !== configuration.model) throw new Error('Model selection changed');
+      await writeValue('configuration', JSON.stringify({ version: 2, configuration, modelSelection: selection }));
+    },
+    async saveConfiguration(configuration) {
+      const saved = await readValue('configuration');
+      const record = saved === null ? null : JSON.parse(saved);
+      if (record?.version === 2 && record.configuration?.model === configuration.model &&
+          (record.configuration?.provider ?? 'codex') === (configuration.provider ?? 'codex')) {
+        await writeValue('configuration', JSON.stringify({ version: 2, configuration, modelSelection: readMobileModelSelection(record.modelSelection) }));
+      } else await writeValue('configuration', JSON.stringify(configuration));
+    },
   };
 }
 

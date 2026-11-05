@@ -1,3 +1,4 @@
+import { mobileAppBoundDomains } from '../config/mobileBrowserPolicy';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import { StyleSheet } from 'react-native';
 import * as Crypto from 'expo-crypto';
@@ -44,7 +45,7 @@ export const IsolatedRenderer = forwardRef<RendererHandle, Props>(function Isola
     if (message.type === 'ready') { ready.current = true; onReady(); }
     else if (ready.current && (message.type === 'change' || message.type === 'value')) onMessage(message);
   };
-  return <WebView ref={view} style={styles.renderer} source={{ html, baseUrl: ORIGIN }} incognito
+  return <WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={view} style={styles.renderer} source={{ html, baseUrl: ORIGIN }} incognito
     originWhitelist={['*']} onMessage={receive} onLoadStart={unavailable} onError={event => { unavailable(); console.warn('[local-renderer] load failed', event.nativeEvent.code, event.nativeEvent.description.slice(0, 160)); }}
     onShouldStartLoadWithRequest={request => localDocument(request.url)}
     onContentProcessDidTerminate={() => { unavailable(); view.current?.reload(); }}

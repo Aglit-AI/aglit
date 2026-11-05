@@ -6,7 +6,7 @@ import type { LocalComputerRef } from './computerRegistry';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { createMobileAgentSetup } from './mobileSetup';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, findNodeHandle, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, findNodeHandle, Keyboard, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { ComputerDesktop } from './OnDeviceComputerPage';
 import { computerStorageBinding } from './computerRegistry';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -38,10 +38,16 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       return current.ssh(input, signal);
     },
     get description() { return employeeToolRef.current?.description ?? ''; },
-    execute(input, signal) {
+    get sharedModels() { return employeeToolRef.current?.sharedModels; },
+    ensureSession(deviceId, signal) {
       const current = employeeToolRef.current;
       if (!current) throw new Error('Employee account unavailable');
-      return current.execute(input, signal);
+      return current.ensureSession(deviceId, signal);
+    },
+    execute(input, signal, metadata) {
+      const current = employeeToolRef.current;
+      if (!current) throw new Error('Employee account unavailable');
+      return current.execute(input, signal, metadata);
     },
   };
   const currentEmployeeTool = employeeTool ? employeeToolProxy.current : undefined;
@@ -121,7 +127,10 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       const readState = value.bridge.getConnectionState;
       value.bridge.getConnectionState = async () => {
         const state = await readState();
-        const result = state.state === 'ready' && (editing.current || !value.computer.state().provider_connected) ? { ...state, state: 'setup' as const } : state;
+        // A configured computer keeps its chat/history while an account or
+        // shared-model discovery reconnects. Invocation still verifies the
+        // selected provider; only an explicit setup edit reopens onboarding.
+        const result = state.state === 'ready' && editing.current ? { ...state, state: 'setup' as const } : state;
         return result;
       };
       Object.assign(value.bridge, { setup: setup.adapter });
@@ -193,10 +202,10 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
         </DesktopInputSurface>
       </View>
       <MobileSshConsole employeeTool={employeeTool} />
-      {!configured && onSignIn && <Pressable accessibilityRole="button" style={[s.link, { backgroundColor: '#fff', alignItems: 'center' }]} onPress={onSignIn}><Text style={s.linkText}>Sign in to Aglit for shared models</Text></Pressable>}
+      {!configured && <Pressable accessibilityRole="button" style={[s.link, { backgroundColor: '#fff', alignItems: 'center' }]} onPress={onSignIn ?? onClose}><Text style={s.linkText}>{onSignIn ? 'Sign in to Aglit for shared models' : 'Your computers'}</Text></Pressable>}
       {/* Preserve the chat viewport as well as its document while the desktop is open. */}
       {<View collapsable={false} style={[s.flex, { backgroundColor: '#fff' }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
-        <NativeRuntimeWebView authorized={runtimeReady} onSignIn={onSignIn} agentSettingsRequest={configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
+        <NativeRuntimeWebView authorized={runtimeReady} onSignIn={onSignIn} agentSettingsRequest={configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); Keyboard.dismiss(); setDesktop(true); }} />
       </View>}
     </> : <View style={[s.content, { flex: 1, justifyContent: 'center', alignItems: 'center' }]}>
       {!error && <ActivityIndicator color="#171717" accessibilityLabel="Opening computer" />}

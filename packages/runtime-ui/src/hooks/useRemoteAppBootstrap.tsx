@@ -1,3 +1,4 @@
+import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { desktopOAuthCallbackTarget } from '@aglit-ai/host-setup-shared/desktop-oauth-callback';
@@ -411,6 +412,8 @@ const resolveCanonicalPublicAppOrigin = (): string => {
     return getProductionAppOrigin();
   }
 
+  const nativeAccountOrigin = resolvePublicAccountOrigin('');
+  if (nativeAccountOrigin) return nativeAccountOrigin;
   const configuredOrigin = getConfiguredPublicApiOriginOverride();
   if (configuredOrigin) {
     return configuredOrigin;

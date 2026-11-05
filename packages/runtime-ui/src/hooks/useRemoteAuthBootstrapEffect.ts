@@ -81,6 +81,14 @@ export function useRemoteAuthBootstrapEffect(options: {
     runAuthCheckRef,
   } = options;
   useEffect(() => {
+    const recover = () => {
+      if (deviceId && (window as any).__AGLIT_NATIVE_REVERIFICATION_DEVICE__ === deviceId)
+        void runAuthCheckRef.current();
+    };
+    window.addEventListener('aglitNativeDeviceVerificationRequired', recover);
+    return () => window.removeEventListener('aglitNativeDeviceVerificationRequired', recover);
+  }, [deviceId, runAuthCheckRef]);
+  useEffect(() => {
     if (isOAuthCallbackPending || hasOAuthCallbackFailed) {
       return;
     }

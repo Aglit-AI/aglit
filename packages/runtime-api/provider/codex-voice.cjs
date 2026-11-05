@@ -102,28 +102,60 @@ function codexVoicePlanEligible(plan) {
 module.exports = { createCodexVoiceGateway, supportsCodexVoice, codexVoicePlanEligible };
 
 /** Project speech from the native sideband; never dispatch tools from recognition text. */
-function createCodexVoiceTranscript(threadId, callId, publish) {
+function createCodexVoiceTranscript(threadId, callId, publish, options = {}) {
   let canonical = false, sequence = 0;
-  const seen = new Set();
+  const seen = new Set(), live = new Map(), legacyLive = new Map();
+  const valid = item => item && ['user', 'assistant'].includes(item.role) &&
+    typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 256;
+  const partial = item => {
+    if (!options.stream || !item.text.trim() || Date.now() - item.publishedAt < 60) return;
+    item.publishedAt = Date.now();
+    return publish({ id: item.id, role: item.role, text: item.text,
+      realtimeSessionId: item.realtimeSessionId, finalized: false });
+  };
   return message => {
     if (message.params?.threadId !== threadId) return;
     const { method, params } = message;
     const completed = method === 'thread/realtime/item/completed' || method === 'thread/realtime/itemCompleted';
     const started = method === 'thread/realtime/item/started' || method === 'thread/realtime/itemStarted';
-    if ((started || completed) &&
-        params.item?.type === 'transcriptSegment') canonical = true;
+    if ((started || completed) && params.item?.type === 'transcriptSegment') canonical = true;
+    if (started && options.stream && params.item?.type === 'transcriptSegment' && valid(params.item)) {
+      const item = params.item;
+      if (live.size >= 256) live.delete(live.keys().next().value);
+      live.set(item.id, { id: item.id, role: item.role,
+        text: typeof item.text === 'string' ? item.text.slice(0, 32000) : '',
+        realtimeSessionId: typeof item.realtimeSessionId === 'string' ? item.realtimeSessionId : callId, publishedAt: 0 });
+      return partial(live.get(item.id));
+    }
+    if (options.stream && ['thread/realtime/item/transcript/delta', 'thread/realtime/itemTranscriptDelta'].includes(method)) {
+      const item = live.get(params.itemId);
+      if (!item || seen.has(item.id) || typeof params.delta !== 'string' || item.text.length + params.delta.length > 32000) return;
+      item.text += params.delta;
+      return partial(item);
+    }
+    if (options.stream && !canonical && ['thread/realtime/transcript/delta', 'thread/realtime/transcriptDelta'].includes(method)) {
+      if (!['user', 'assistant'].includes(params.role) || typeof params.delta !== 'string') return;
+      let item = legacyLive.get(params.role);
+      if (!item) {
+        item = { id: 'voice:' + callId + ':' + ++sequence, role: params.role, text: '', realtimeSessionId: callId, publishedAt: 0 };
+        legacyLive.set(params.role, item);
+      }
+      if (item.text.length + params.delta.length > 32000) return;
+      item.text += params.delta;
+      return partial(item);
+    }
     const item = completed ? params.item : null;
     const legacy = !canonical && (method === 'thread/realtime/transcript/done' || method === 'thread/realtime/transcriptDone');
     if (!(item?.type === 'transcriptSegment' || legacy)) return;
     const { role, text } = item ?? params;
     if (!['user', 'assistant'].includes(role) || typeof text !== 'string' || !text.trim() || text.length > 32000) return;
-    if (item && (typeof item.id !== 'string' || !item.id || item.id.length > 256)) return;
-    const id = item ? item.id : `voice:${callId}:${++sequence}`;
+    if (item && !valid(item)) return;
+    const id = item ? item.id : legacyLive.get(role)?.id ?? 'voice:' + callId + ':' + ++sequence;
     if (seen.has(id)) return;
-    seen.add(id);
+    seen.add(id); live.delete(id); legacyLive.delete(role);
     if (seen.size > 256) seen.delete(seen.values().next().value);
     const realtimeSessionId = typeof item?.realtimeSessionId === 'string' ? item.realtimeSessionId : callId;
-    return publish({ id, role, text, realtimeSessionId });
+    return publish({ id, role, text, realtimeSessionId, finalized: true });
   };
 }
 module.exports.createCodexVoiceTranscript = createCodexVoiceTranscript;
@@ -131,9 +163,9 @@ module.exports.createCodexVoiceTranscript = createCodexVoiceTranscript;
 /** The same native item identity is used by live cards and reopened history. */
 function codexVoiceMessage(threadId, transcript, timestamp = new Date()) {
   return { id: transcript.id, role: transcript.role, content: transcript.text,
-    timestamp, messageType: 'message', finalized: true,
+    timestamp, messageType: 'message', finalized: transcript.finalized !== false,
     metadata: { nativeThreadId: threadId, nativeRealtimeSessionId: transcript.realtimeSessionId,
-      nativeItemId: transcript.id, source: transcript.source ?? 'native_voice_transcript' } };
+      nativeItemId: transcript.id, nativeVoicePartial: transcript.finalized === false, source: transcript.source ?? 'native_voice_transcript' } };
 }
 module.exports.codexVoiceMessage = codexVoiceMessage;
 

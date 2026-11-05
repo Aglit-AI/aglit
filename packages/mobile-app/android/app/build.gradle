@@ -110,6 +110,7 @@ android {
         externalNativeBuild { cmake { arguments "-DAGLIT_CODEX_ROOT=${codexRoot.absolutePath}" } }
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
+        buildConfigField "String", "AGLIT_QA_NATIVE_RUNTIME_UI_URL", '""'
     }
     externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt') } }
     sourceSets { main { assets.srcDir new File(codexRoot, 'licenses') } }
@@ -171,6 +172,17 @@ android {
             debuggable false
             signingConfig signingConfigs.debug
             matchingFallbacks = ['release']
+            // A trusted native composition input, independent of Metro/devtools.
+            def rendererOrigin = (findProperty('AGLIT_QA_NATIVE_RUNTIME_UI_URL') ?: '').toString().trim()
+            if (rendererOrigin) {
+                def rendererUri = new URI(rendererOrigin)
+                if (rendererUri.scheme != 'https' || !rendererUri.host || rendererUri.rawUserInfo ||
+                    rendererUri.rawQuery != null || rendererUri.rawFragment != null ||
+                    !(rendererUri.rawPath in [null, '', '/'])) {
+                    throw new GradleException('QA native runtime UI requires an HTTPS origin without credentials, path, query or fragment')
+                }
+            }
+            buildConfigField "String", "AGLIT_QA_NATIVE_RUNTIME_UI_URL", groovy.json.JsonOutput.toJson(rendererOrigin)
         }
     }
     packagingOptions {
