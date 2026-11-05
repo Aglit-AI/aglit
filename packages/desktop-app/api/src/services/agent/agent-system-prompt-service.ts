@@ -1,3 +1,4 @@
+import { getAppBaseUrl, getPublicApiBaseUrl } from '../../config/remote-config';
 import { buildEmployeeSystemPrompt } from '@aglit-ai/runtime-api/provider/prompt';
 import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
 ﻿import type {
@@ -710,7 +711,7 @@ function buildSystemPromptWithAssetsInternal(
     workspaceStreams, workspaceTaskPrefix,
   } = options ?? {};
 
-  let basePrompt = buildEmployeeSystemPrompt({systemPrompt:agent.systemPrompt ?? ''});
+  let basePrompt = buildEmployeeSystemPrompt({systemPrompt:agent.systemPrompt ?? '', platformInstructions: `Aglit service endpoints for this runtime: console ${getAppBaseUrl()}; public API origin ${new URL(getPublicApiBaseUrl()).origin}. Use these configured endpoints for Aglit links and requests; do not substitute another environment.`});
   const delegationAgentsContent = formatDelegationAgentsForSystemPrompt(delegationAgents) || null;
   const workspaceStreamsContent = formatWorkspaceStreamsForSystemPrompt(workspaceStreams) || null;
   const hasSpeechTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_system');
@@ -819,9 +820,9 @@ function buildSystemPromptWithAssetsInternal(
     agent.orgRole === 'manager'
       ? 'Give new chats a useful title. Delegation and routine coordination alone stay chats. Follow manager role guidance when tracking substantive own work as a Task, and name it for that actual work. Preserve the existing linked task without duplicates.'
       : 'Give new chats a useful title, reuse the existing linked task, and track substantial work without duplicate tasks. Manager oversight stays in its existing chat; hourly standup reconciles the board.';
-  const appToolDiscoveryGuidance = 'App tools appear only when installed.';
+  const appToolDiscoveryGuidance = 'Use only tools advertised by the current harness; saved tool selections and historical schemas do not establish availability.';
   const customToolRoutingGuidance =
-    'For app/site work, prefer the matching custom tool; use the browser when none exists.';
+    'For app/site work, prefer an available API-backed integration when it supports the action; otherwise use native browser/computer controls. Retired website wrappers, the code launcher and legacy VM tools must not be recreated or retried under aliases. Use the current chat for code and Host controls for VM lifecycle.';
   const agentModeGuidance =
     autoApproveTools === true
       ? 'AUTOPILOT: On. Continue recoverable work autonomously; request clarification only for unavailable human input.'

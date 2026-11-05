@@ -11,13 +11,14 @@ inputs:
   - ../pipeline-app/src/pipeline-agent-acceptance.cjs
   - ../pipeline-app/src/pipeline-agent-acceptance.schema.json
   - ../../skills/aglit-remote-qa
+  - ../../docs/development/native-voice-chat-acceptance.md
   - ../runtime-ui
   - ../host-setup-shared
   - ../../assets/icons
   - ../../patches
   - ../../scripts
   - ../host-app/electron
-  - ../cli/src/mini-computer-installation.cjs
+  - ../cli/src
   - ../model-proxy-service/src
   - ../pipeline-app/data/managed-device-registry.json
   - ../public-api/src/worker
@@ -94,8 +95,9 @@ stages:
                 candidate: verify-canary
               agent: |
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/send-message.json relative to that skill.
-                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Execute that manifest and the corresponding native voice checks on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id send-message, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+                Also apply the corresponding send-message checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
             - id: qa-follow-up
               name: Follow-up and persistence
               agentModel:
@@ -116,6 +118,7 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only follow-up continuity in its own task-owned chat. Start one harmless setup turn, wait for its reply, then send one related follow-up in that same visible chat. Inspect the useful contextual reply, reopen that exact chat through Recents and verify both turns persisted once. Do not depend on a preceding workflow or touch existing drafts.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id follow-up. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+                Also apply the corresponding follow-up checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
             - id: qa-tools
               name: Disposable file tool proof
               agentModel:
@@ -136,6 +139,7 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only a disposable file tool action. In one visible product chat, use the product file tool to create one task-owned text file with a unique harmless marker, then read that same file and inspect its exact contents. Verify the original saved tool detail shows that path and marker. Preserve user files; only the file created by this task may be removed. A tool acknowledgement without the returned contents fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id tools. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+                Also apply the corresponding tools checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
             - id: qa-approvals
               name: Allow and reject approvals
               agentModel:
@@ -216,6 +220,7 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only reconnect. Reopen/reload or background/foreground the tested app as appropriate. Reconnect the same employee/chat/stream with saved authentication, then observe another real input effect and chat reply. Preserve the original profile and identity.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id reconnect. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+                Also apply the corresponding reconnect checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
             - id: qa-google-oauth
               name: Desktop Google OAuth
               agentModel:
@@ -246,8 +251,9 @@ stages:
                 candidate: verify-canary
               agent: |
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/browser-proof.json relative to that skill.
-                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Execute that manifest and the corresponding native voice checks on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id browser-proof, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+                Also apply the corresponding browser-proof checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
             - id: qa-terminal-proof
               name: Saved terminal proof
               agentModel:
@@ -398,8 +404,9 @@ stages:
                 candidate: verify-canary
               agent: |
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/send-message.json relative to that skill.
-                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Execute that manifest and the corresponding native voice checks on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id send-message, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+                Also apply the corresponding send-message checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
             - id: qa-follow-up
               name: Follow-up and persistence
               agentModel:
@@ -420,6 +427,7 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only follow-up continuity in its own task-owned chat. Start one harmless setup turn, wait for its reply, then send one related follow-up in that same visible chat. Inspect the useful contextual reply, reopen that exact chat through Recents and verify both turns persisted once. Do not depend on a preceding workflow or touch existing drafts.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id follow-up. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+                Also apply the corresponding follow-up checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
             - id: qa-tools
               name: Disposable file tool proof
               agentModel:
@@ -440,6 +448,7 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only a disposable file tool action. In one visible product chat, use the product file tool to create one task-owned text file with a unique harmless marker, then read that same file and inspect its exact contents. Verify the original saved tool detail shows that path and marker. Preserve user files; only the file created by this task may be removed. A tool acknowledgement without the returned contents fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id tools. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+                Also apply the corresponding tools checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
             - id: qa-approvals
               name: Allow and reject approvals
               agentModel:
@@ -520,6 +529,7 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only reconnect. Reopen/reload or background/foreground the tested app as appropriate. Reconnect the same employee/chat/stream with saved authentication, then observe another real input effect and chat reply. Preserve the original profile and identity.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id reconnect. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+                Also apply the corresponding reconnect checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
             - id: qa-google-oauth
               name: Desktop Google OAuth
               agentModel:
@@ -550,8 +560,9 @@ stages:
                 candidate: verify-canary
               agent: |
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/browser-proof.json relative to that skill.
-                Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
+                Execute that manifest and the corresponding native voice checks on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id browser-proof, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+                Also apply the corresponding browser-proof checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
             - id: qa-terminal-proof
               name: Saved terminal proof
               agentModel:

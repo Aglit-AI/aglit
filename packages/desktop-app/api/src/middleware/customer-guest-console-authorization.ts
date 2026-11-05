@@ -147,7 +147,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
        !req.body || Array.isArray(req.body) ||
        Object.keys(req.body).some(key=>!['enableAnywhereAccess','requireTwoFactor'].includes(key)) ||
        typeof req.body.enableAnywhereAccess!=='boolean' ||
-       req.body.requireTwoFactor!==undefined&&typeof req.body.requireTwoFactor!=='boolean') throw Error('Closed native settings input required');
+       req.body.requireTwoFactor!==undefined&&req.body.requireTwoFactor!==true) throw Error('Closed native settings input required');
   }
   if(operationId==='getUserSettings'||operationId==='getSystemSettings'||operationId==='updateUserSettings'){
     if(Object.keys(params).length||Object.keys(req.query).length)throw Error('Closed native settings scope required');

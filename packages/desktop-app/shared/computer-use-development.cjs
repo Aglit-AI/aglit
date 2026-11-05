@@ -26,4 +26,11 @@ function readComputerUseDevelopment(env = process.env) {
     throw Error('Source profile receipt differs');
   return receipt;
 }
-module.exports = { readComputerUseDevelopment };
+function resolveComputerUseDevelopmentPublicOrigin(env = process.env) {
+  const url = new URL(env.AGLIT_DEV_PUBLIC_API_BASE_URL || 'https://console.aglit.app');
+  if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) ||
+      url.username || url.password || url.search || url.hash || !['/', '/api', '/api/'].includes(url.pathname))
+    throw Error('Development Public API must be an HTTPS origin or loopback HTTP origin');
+  return url.origin;
+}
+module.exports = { readComputerUseDevelopment, resolveComputerUseDevelopmentPublicOrigin };

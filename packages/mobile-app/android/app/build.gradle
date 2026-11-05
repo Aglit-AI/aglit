@@ -110,6 +110,7 @@ android {
         externalNativeBuild { cmake { arguments "-DAGLIT_CODEX_ROOT=${codexRoot.absolutePath}" } }
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
+        buildConfigField "String", "AGLIT_QA_NATIVE_RUNTIME_UI_URL", '""'
     }
     externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt') } }
     sourceSets { main { assets.srcDir new File(codexRoot, 'licenses') } }
@@ -171,6 +172,17 @@ android {
             debuggable false
             signingConfig signingConfigs.debug
             matchingFallbacks = ['release']
+            // A trusted native composition input, independent of Metro/devtools.
+            def rendererOrigin = (findProperty('AGLIT_QA_NATIVE_RUNTIME_UI_URL') ?: '').toString().trim()
+            if (rendererOrigin) {
+                def rendererUri = new URI(rendererOrigin)
+                if (rendererUri.scheme != 'https' || !rendererUri.host || rendererUri.rawUserInfo ||
+                    rendererUri.rawQuery != null || rendererUri.rawFragment != null ||
+                    !(rendererUri.rawPath in [null, '', '/'])) {
+                    throw new GradleException('QA native runtime UI requires an HTTPS origin without credentials, path, query or fragment')
+                }
+            }
+            buildConfigField "String", "AGLIT_QA_NATIVE_RUNTIME_UI_URL", groovy.json.JsonOutput.toJson(rendererOrigin)
         }
     }
     packagingOptions {
@@ -237,6 +249,8 @@ tasks.matching { task ->
 }
 
 dependencies {
+    implementation("com.github.mwiede:jsch:2.28.8")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.86")
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
@@ -289,3 +303,6 @@ def prepareMobileCodex = tasks.register('prepareMobileCodex', Exec) {
 tasks.configureEach { task ->
     if (task.name.startsWith('configureCMake') || task.name == 'preBuild') task.dependsOn(prepareMobileCodex)
 }
+
+// Multi-release JVM OSGi manifests are not Android runtime resources.
+android.packagingOptions.resources.excludes += ["META-INF/versions/**/OSGI-INF/MANIFEST.MF"]

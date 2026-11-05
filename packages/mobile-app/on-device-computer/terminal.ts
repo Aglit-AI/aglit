@@ -4,7 +4,8 @@ import { MobileWorkspace, type WorkspaceSnapshot } from './workspace';
 export const TERMINAL_HELP = `Aglit mobile shell · just-bash
 Use Bash commands, pipes, redirection and small scripts in /home/mobile or /tmp.
 Files are shared with the editor. Try: echo "Hello" > Documents/hello.txt
-codex exec "request" uses Lucas and your ChatGPT account.
+codex exec "request" uses your selected AI account.
+ssh DEVICE_ID --command "command" runs native SSH on a paired personal Mac.
 open <https-url> opens the browser. Native binaries and package installation are unavailable.`;
 
 /** Deliberately small shell grammar. Never evaluate user or model text as JavaScript. */

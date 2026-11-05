@@ -8,10 +8,12 @@ class SharedKeychainPackage : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext) =
     listOf(
       SharedKeychainModule(reactContext),
+      MobileRuntimeUiSourceModule(reactContext),
       MobileVoiceSessionModule(reactContext),
       MobileComputerExecutionModule(reactContext),
       MobileKeyboardModule(reactContext),
       MobileCodexModule(reactContext),
+      MobileSshModule(reactContext),
       MobileProviderProxyModule(reactContext),
       MobileBrowserModule(reactContext),
       MobileWebAuthnModule(reactContext)

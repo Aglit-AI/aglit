@@ -84,6 +84,21 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
               return <CustomerSetupProviderButton key={provider} id={provider} label={customerProviderLabels[provider]} selected={provider === selectedProvider} connected={provider === selectedProvider && Boolean(connected)} unsupported={unavailable} accountSetupRequired={provider === selectedProvider && state?.account.issue === 'provider-setup-required'} disabled={busyNow || unavailable} unavailableLabel={unavailable ? 'Unavailable on mobile' : undefined} onSelect={() => { if (mobileOAuthProviders.some(item => item === provider)) void run('Checking account…', async () => { const value = await adapter.getState({ provider: provider as MobileOAuthProvider }); if (generation.current === currentGeneration) apply(value); }); }} />;
             })}
           </div>
+          {adapter.selectAccount && Boolean(state?.accounts?.length) && <label className="mx-auto block max-w-sm text-left text-sm text-neutral-700">
+            AI account
+            <select className="mt-2 block min-h-11 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base" value={state?.accounts?.find(account => account.selected)?.id ?? ''} disabled={busyNow} onChange={event => {
+              const accountId = event.target.value;
+              if (!accountId) return;
+              void run('Switching account…', async () => {
+                await adapter.selectAccount!({ provider: selectedProvider, accountId });
+                const value = await adapter.getState({ provider: selectedProvider });
+                if (generation.current === currentGeneration) apply(value);
+              });
+            }}>
+              <option value="" disabled>Choose an account</option>
+              {state?.accounts?.map(account => <option key={account.id} value={account.id}>{account.label}</option>)}
+            </select>
+          </label>}
           {!connected && <button type="button" className={customerSetupButton} disabled={busyNow || !state || !supportsProvider(selectedProvider) || state.account.status === 'unavailable'} onClick={() => void run(`Connecting ${customerProviderLabels[selectedProvider]}…`, async () => {
             await adapter.connectProvider({ provider: selectedProvider, source: 'new-login' });
             const value = await adapter.getState({ provider: selectedProvider }); if (generation.current === currentGeneration) apply(value);

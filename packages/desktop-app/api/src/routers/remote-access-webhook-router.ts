@@ -29,6 +29,12 @@ export function createRemoteAccessWebhookRouter(): express.Router {
   const taskSchedulerService = container.resolve(TaskSchedulerService);
   const taskWebhookService = container.resolve(TaskWebhookService);
 
+  // An old integration URL must never process plaintext under the remote-access namespace.
+  router.use('/remote-access/webhooks', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(410).json({ error: 'webhook_url_retired' });
+  });
+
   const requireWebhookApiKey = async (req: any, res: Response, next: NextFunction) => {
     const config = await taskWebhookService.getConfig();
     if (!config.enabled) {
@@ -69,7 +75,7 @@ export function createRemoteAccessWebhookRouter(): express.Router {
     return next();
   };
 
-  router.post('/remote-access/webhooks/:eventType', requireWebhookApiKey, async (req, res) => {
+  router.post('/integrations/webhooks/:eventType', requireWebhookApiKey, async (req, res) => {
     const eventType = typeof req.params.eventType === 'string' ? req.params.eventType.trim() : '';
     if (!eventType) {
       return res.status(400).json({

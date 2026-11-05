@@ -14,6 +14,7 @@ import { acquireCustomerCodexSession, type CustomerCodexSession } from './custom
 import type { CustomerGrokSession } from './customer-grok-session';
 import { nativeInferenceBinding } from './native-inference-binding';
 import { getVenvPythonPath } from '../api/src/utils/python-env';
+import { ensureModelPythonRuntime } from '../api/src/utils/model-python-runtime';
 
 /** The enrolled guest transport admits callers. Inference uses the shared SDK
  * directly, without a second HTTP listener, RSA identity or model-grant layer. */
@@ -71,7 +72,7 @@ export async function createCustomerLocalInference(deps: {
       }
     };
     if(deps.provider!=='antigravity')sdk=createLiteLLMAccountTransport({ownerId:deps.ownerId,accountId:deps.accountId,
-      provider:({codex:'codex',grok:'xai',claude:'anthropic',muse:'meta'} as const)[deps.provider],python:getVenvPythonPath('litellm'),signal:lifetime.signal,assertOwner:live,
+      provider:({codex:'codex',grok:'xai',claude:'anthropic',muse:'meta'} as const)[deps.provider],python:getVenvPythonPath('litellm'),prepare:ensureModelPythonRuntime,signal:lifetime.signal,assertOwner:live,
       readBinding:binding});
     else throw unavailable();
     const models=async()=>admittedModels=(await catalog()).models;

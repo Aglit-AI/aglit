@@ -6,7 +6,6 @@ import { fetchDeviceRequest } from './private-device-transport';
 import { mobileSubscriptionStatus, type MobileBillingEnv } from '../mobile-subscription-service';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { requestKvMiddleware } from '../request-kv';
-import { persistRemoteSessionMapping } from './remote-session-mapping';
 import {
   assertInvitationProxyTarget,
   invitationProxyCapability as invitationCapability,
@@ -44,12 +43,11 @@ import {
   createAuthorizationService,
 } from '../../services/authorization-service';
 import { infoLog, initializeInfoLogging } from '../../core/info-logging';
-import {
-  normalizeEmailAddress,
-} from '../email-login-shared';
 import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess } from './team-device-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
+import { REMOTE_PIPELINE_DEVICE_CATALOG_PATH, resolveRemoteRouteInputs } from './request-scope';
+import { isVoiceWebSocketPath, readVoiceWebSocketProtocol, VOICE_WEBSOCKET_PROTOCOL } from './voice-websocket-protocol';
 
 export {
   isDeviceViewerAuthorizedByTeam,
@@ -61,7 +59,6 @@ import type { AuthenticatedEmployeeRequest } from './employee-task-delegation-au
 import {
   REMOTE_ACCESS_REQUEST_HEADER,
   delay,
-  shouldRetryAuthProxyFailure,
 } from './proxy-transport';
 import {
   buildDeterministicDeviceApiOrigin,
@@ -85,7 +82,6 @@ import {
 } from './static-shell';
 import {
   REMOTE_SESSION_COOKIE_NAMES,
-  clearRemoteSessionCookies,
   normalizeRemoteSessionResponseCookies,
 } from './auth-session';
 import { registerRemoteDesktopRealtimeRoutes } from './realtime-handlers';
@@ -93,7 +89,6 @@ import { isLongLivedRemoteChatProxyRequest } from './long-lived-proxy-request';
 import { createRemoteDesktopRealtimeHandlers } from './realtime-service';
 import {
   emailDomainForLog,
-  hasRuntimeAuthBootstrapMaterial,
   maskEmailForLog,
   trimOptionalString,
 } from './email-access-policy';
@@ -133,8 +128,6 @@ type HonoRequestContext = Context;
 
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
 const REMOTE_API_PREFIX = '/remote-access/api';
-const REMOTE_USER_API_PREFIX = '/remote-access/user/api';
-const REMOTE_PUBLIC_API_PREFIX = '/remote-access/public/api';
 const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
 const REMOTE_ACCESS_AUTH_PATH = `${REMOTE_API_PREFIX}/auth`;
 
@@ -159,89 +152,12 @@ const REMOTE_ACCESS_PROXY_ROUTE_PATTERNS = [
 const isHiddenHostRuntimeTarget = (value: unknown): boolean =>
   Boolean(value && typeof value === 'object' && (value as { runtimeTarget?: string }).runtimeTarget === 'host');
 
-const isLoginSafeMetadataString = (
-  value: unknown,
-  hiddenIds: Array<string | null | undefined>
-): value is string => {
-  if (typeof value !== 'string') {
-    return false;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return false;
-  }
-  if (/[?&](?:workspaceId|deviceId)=/i.test(trimmed)) {
-    return false;
-  }
-  return !hiddenIds.some(id => {
-    const normalizedId = typeof id === 'string' ? id.trim() : '';
-    return normalizedId.length > 0 && trimmed === normalizedId;
-  });
-};
-
-// A company domain or a particular email address never grants device access.
-
-const buildPublicLoginHintPayload = (
-  accessPayload: Record<string, unknown> | null | undefined,
-  hiddenIds: Array<string | null | undefined> = []
-): Record<string, unknown> | null => {
-  if (!isRecord(accessPayload)) {
-    return null;
-  }
-  const hint: Record<string, unknown> = {};
-  const rawCompanyLogoUrl = accessPayload.companyLogoUrl;
-  if (isLoginSafeMetadataString(rawCompanyLogoUrl, hiddenIds)) {
-    hint.companyLogoUrl = rawCompanyLogoUrl.trim();
-  }
-  return Object.keys(hint).length > 0 ? hint : null;
-};
-
-const stripLoginDeviceMetadata = (payload: Record<string, unknown>): Record<string, unknown> => {
-  const sanitized: Record<string, unknown> = { ...payload };
-  delete sanitized.availableDevices;
-  delete sanitized.selectedDeviceId;
-  delete sanitized.selectedDeviceName;
-  delete sanitized.deviceId;
-  delete sanitized.deviceName;
-  delete sanitized._challengeDeviceId;
-  const rawError = typeof sanitized.error === 'string' ? sanitized.error.trim().toLowerCase() : '';
-  if (rawError === 'tunnel_unreachable' || rawError === 'device_not_found') {
-    delete sanitized.error;
-    delete sanitized.message;
-    delete sanitized.hint;
-    delete sanitized.title;
-    delete sanitized.code;
-  }
-  const rawAccess = isRecord(sanitized.aglitAccess) ? sanitized.aglitAccess : null;
-  if (rawAccess) {
-    const hiddenIds = [
-      rawAccess.workspaceId,
-      rawAccess.deviceId,
-      sanitized.workspaceId,
-      sanitized.deviceId,
-    ].filter((value): value is string => typeof value === 'string');
-    const loginHint = buildPublicLoginHintPayload(rawAccess, hiddenIds);
-    if (loginHint) {
-      sanitized.aglitAccess = loginHint;
-    } else {
-      delete sanitized.aglitAccess;
-    }
-  }
-  return sanitized;
-};
-
 const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration | null => {
   if (!devices.length) {
     return null;
   }
   return orderDevicesByHealthAndRecency(devices)[0] ?? null;
 };
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-
 
 type Variables = {
   authService: AuthorizationService;
@@ -461,87 +377,6 @@ const REMOTE_WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
 const REMOTE_WORKER_IDENTITY_VERSION = 'v1';
 let remoteWorkerIdentityPrivateKeyPromise: Promise<CryptoKey> | null = null;
 let remoteWorkerIdentityPublicKeyFingerprintPromise: Promise<string | null> | null = null;
-const CHALLENGE_DEVICE_PREFIX = 'challenge-device:';
-const CHALLENGE_DEVICE_TTL_SECONDS = 10 * 60;
-const REMOTE_SESSION_DEVICE_PREFIX = 'remote-session-device:';
-const REMOTE_SESSION_DEVICE_TTL_SECONDS = 7 * 24 * 60 * 60;
-const DEVICE_SESSION_TOKEN_PREFIX = 'device-session-token:';
-const DEVICE_SESSION_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
-
-const toHex = (bytes: ArrayBuffer): string =>
-  Array.from(new Uint8Array(bytes))
-    .map(byte => byte.toString(16).padStart(2, '0'))
-    .join('');
-
-const hashRemoteSessionToken = async (token: string): Promise<string | null> => {
-  const trimmed = token.trim();
-  if (!trimmed) {
-    return null;
-  }
-  try {
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(trimmed));
-    return toHex(digest);
-  } catch (error) {
-    console.warn('[RemoteChatProxy] Failed to hash remote session token', error);
-    return null;
-  }
-};
-
-const buildRemoteSessionDeviceKey = (userId: string, tokenHash: string): string =>
-  `${REMOTE_SESSION_DEVICE_PREFIX}${userId}:${tokenHash}`;
-
-const buildDeviceSessionTokenKey = (userId: string, deviceId: string): string =>
-  `${DEVICE_SESSION_TOKEN_PREFIX}${userId}:${deviceId}`;
-
-const buildChallengeDeviceKey = (userId: string, challengeId: string): string =>
-  `${CHALLENGE_DEVICE_PREFIX}${userId}:${challengeId}`;
-
-const storeChallengeDeviceMapping = async (
-  env: RemoteChatEnv,
-  userId: string,
-  challengeId: string,
-  deviceId: string
-): Promise<void> => {
-  if (!env.USER_SESSIONS) {
-    return;
-  }
-  try {
-    await env.USER_SESSIONS.put(
-      buildChallengeDeviceKey(userId, challengeId),
-      JSON.stringify({
-        deviceId,
-        storedAt: new Date().toISOString(),
-      }),
-      { expirationTtl: CHALLENGE_DEVICE_TTL_SECONDS }
-    );
-  } catch (error) {
-    console.warn('[RemoteChatProxy] Failed to persist challenge->device mapping', error);
-  }
-};
-
-const loadChallengeDeviceMapping = async (
-  env: RemoteChatEnv,
-  userId: string,
-  challengeId: string
-): Promise<string | null> => {
-  if (!env.USER_SESSIONS) {
-    return null;
-  }
-  try {
-    const stored = await env.USER_SESSIONS.get(
-      buildChallengeDeviceKey(userId, challengeId),
-      'json'
-    );
-    const storedRecord = asRecord(stored);
-    if (typeof storedRecord?.deviceId === 'string') {
-      return storedRecord.deviceId;
-    }
-  } catch (error) {
-    console.warn('[RemoteChatProxy] Failed to load challenge->device mapping', error);
-  }
-  return null;
-};
-
 const base64urlEncode = (input: Uint8Array): string => {
   let binary = '';
   for (let index = 0; index < input.length; index += 1) {
@@ -694,101 +529,6 @@ const shouldAttachRemoteWorkerIdentity = (targetUrl: string): boolean => {
   } catch {
     return false;
   }
-};
-
-const storeRemoteSessionDeviceMapping = async (
-  env: RemoteChatEnv,
-  userId: string,
-  sessionToken: string,
-  deviceId: string
-): Promise<void> => {
-  if (!env.USER_SESSIONS) {
-    return;
-  }
-  const tokenHash = await hashRemoteSessionToken(sessionToken);
-  if (!tokenHash) {
-    return;
-  }
-  try {
-    await persistRemoteSessionMapping(
-      env.USER_SESSIONS,
-      buildRemoteSessionDeviceKey(userId, tokenHash),
-      { deviceId },
-      REMOTE_SESSION_DEVICE_TTL_SECONDS
-    );
-  } catch (error) {
-    console.warn('[RemoteChatProxy] Failed to persist remote-session->device mapping', error);
-  }
-};
-
-const storeDeviceSessionTokenMapping = async (
-  env: RemoteChatEnv,
-  userId: string,
-  deviceId: string,
-  sessionToken: string
-): Promise<void> => {
-  if (!env.USER_SESSIONS) {
-    return;
-  }
-  const normalizedDeviceId = deviceId.trim();
-  const normalizedToken = sessionToken.trim();
-  if (!normalizedDeviceId || !normalizedToken) {
-    return;
-  }
-  try {
-    await persistRemoteSessionMapping(
-      env.USER_SESSIONS,
-      buildDeviceSessionTokenKey(userId, normalizedDeviceId),
-      { sessionToken: normalizedToken },
-      DEVICE_SESSION_TOKEN_TTL_SECONDS
-    );
-  } catch (error) {
-    console.warn('[RemoteChatProxy] Failed to persist device->session mapping', error);
-  }
-};
-
-const loadRemoteSessionDeviceMapping = async (
-  env: RemoteChatEnv,
-  userId: string,
-  sessionToken: string
-): Promise<string | null> => {
-  if (!env.USER_SESSIONS) {
-    return null;
-  }
-  const tokenHash = await hashRemoteSessionToken(sessionToken);
-  if (!tokenHash) {
-    return null;
-  }
-  try {
-    const stored = await env.USER_SESSIONS.get(
-      buildRemoteSessionDeviceKey(userId, tokenHash),
-      'json'
-    );
-    const storedRecord = asRecord(stored);
-    if (typeof storedRecord?.deviceId === 'string') {
-      return storedRecord.deviceId;
-    }
-  } catch (error) {
-    console.warn('[RemoteChatProxy] Failed to load remote-session->device mapping', error);
-  }
-  return null;
-};
-
-const extractChallengeIdFromAuthPayload = (payload: unknown): string | null => {
-  if (!isRecord(payload)) {
-    return null;
-  }
-  if (typeof payload.challengeId === 'string' && payload.challengeId.trim().length > 0) {
-    return payload.challengeId.trim();
-  }
-  if (
-    isRecord(payload.challenge) &&
-    typeof payload.challenge.challengeId === 'string' &&
-    payload.challenge.challengeId.trim().length > 0
-  ) {
-    return payload.challenge.challengeId.trim();
-  }
-  return null;
 };
 
 const buildLatestDesktopFrameUrl = (deviceId: string, workspaceId?: string | null): string => {
@@ -1012,12 +752,12 @@ const buildSessionSyncOrigins = (env: RemoteChatEnv): Set<string> => {
   return new Set([...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins]);
 };
 
-const SESSION_SYNC_CANONICAL_PATH = `${REMOTE_API_PREFIX}/session/sync`;
-const SESSION_SYNC_PATHS = [
-  SESSION_SYNC_CANONICAL_PATH,
-  `${REMOTE_USER_API_PREFIX}/session/sync`,
-  `${REMOTE_PUBLIC_API_PREFIX}/session/sync`,
-];
+const SESSION_SYNC_CANONICAL_PATH = '/auth/session/sync';
+export const RETIRED_SESSION_SYNC_PATHS = [
+  `${REMOTE_API_PREFIX}/session/sync`,
+  '/remote-access/user/api/session/sync',
+  '/remote-access/public/api/session/sync',
+] as const;
 
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
@@ -1200,11 +940,6 @@ const getWorkspaceTunnelUnreachableMessage = (
   requestedDeviceId
     ? 'The selected desktop device is offline or unreachable right now.'
     : 'No online desktop devices are available right now.';
-
-const getWorkspaceTunnelUnreachableHint = (requestedDeviceId: string | null | undefined): string =>
-  requestedDeviceId
-    ? 'Open Aglit on that computer and confirm Anywhere Access is enabled, then retry.'
-    : 'Open Aglit on one of your desktops and confirm Anywhere Access is enabled, then retry.';
 
 const buildErrorHtml = (
   content: ErrorPageContent,
@@ -1410,11 +1145,25 @@ const ensureRemoteAuthServices = (c: HonoRequestContext): void => {
 /** The only remote identity/target boundary. Every consumer receives approved records. */
 export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuthorizedRemoteMiddleware({
   authenticate: async (c, inputs) => {
+    let decodedPath: string;
+    try { decodedPath = decodeURIComponent(inputs.pathname).replace(/\/+$/, '').toLowerCase(); }
+    catch { return c.json({ error: 'invalid_remote_path' }, 400); }
+    if ((decodedPath === REMOTE_ACCESS_AUTH_PATH ||
+         decodedPath.startsWith(`${REMOTE_ACCESS_AUTH_PATH}/`)) &&
+        inputs.pathname !== REMOTE_ACCESS_AUTH_PATH &&
+        inputs.pathname !== `${REMOTE_ACCESS_AUTH_PATH}/session`) {
+      return c.json({ error: 'route_not_found' }, 404);
+    }
+    if (inputs.isAuth && c.req.method === 'POST' &&
+        c.req.header('x-aglit-bootstrap-version') !== '2') {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ authenticated: false, reason: 'encrypted_bootstrap_required' }, 426);
+    }
     ensureRemoteAuthServices(c);
     return authenticateRemotePrincipal(c, inputs);
   },
   authorize: async (c, inputs, principal) => {
-    const empty = { deviceId: null, workspaceId: null, selectedDevice: null, selectedRecord: null, visibleDevices: [], allowedDeviceIds: [], remoteSessionDeviceId: null };
+    const empty = { deviceId: null, workspaceId: null, selectedDevice: null, selectedRecord: null, visibleDevices: [], allowedDeviceIds: [] };
     const env = getRemoteEnv(c);
     const ownerOnlySsh = isPrivateSshOperation(inputs.pathname) || isPrivateFolderSyncOperation(inputs.pathname);
     if (ownerOnlySsh) {
@@ -1424,7 +1173,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         return c.json({ error: 'private_ssh_owner_required' }, 403);
     }
     if (principal.kind === 'public' || principal.kind === 'handler-capability') return empty;
-    const pipelineCatalog = inputs.pathname === '/remote-access/api/pipelines' && !inputs.target.explicitDevice;
+    const pipelineCatalog = inputs.pathname === REMOTE_PIPELINE_DEVICE_CATALOG_PATH ||
+      (inputs.pathname === '/remote-access/api/pipelines' && !inputs.target.explicitDevice);
     const suppliedDevices = [...inputs.claims.deviceIds];
     const workspaceIds = [...inputs.claims.workspaceIds];
     if (principal.kind !== 'human') {
@@ -1470,14 +1220,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         return allowed;
       };
       let deviceId = inputs.target.deviceId;
-      let remoteSessionDeviceId: string | null = null;
-      if (!pipelineCatalog && inputs.credentials.remoteSessionToken) remoteSessionDeviceId = await loadRemoteSessionDeviceMapping(env, userId, inputs.credentials.remoteSessionToken);
-      if (!deviceId && remoteSessionDeviceId) { deviceId = remoteSessionDeviceId; suppliedDevices.push(deviceId); }
-      if (!deviceId && inputs.isAuth && c.req.method === 'POST') {
-        const body = await c.req.raw.clone().json().catch(() => null);
-        const challenge = extractChallengeIdFromAuthPayload(body);
-        if (challenge) { deviceId = await loadChallengeDeviceMapping(env, userId, challenge); if (deviceId) suppliedDevices.push(deviceId); }
-      }
+      const sealedAuthPost = inputs.isAuth && c.req.method === 'POST' &&
+        c.req.header('x-aglit-bootstrap-version') === '2';
       for (const id of suppliedDevices) if (!await authorizeDevice(id)) return c.json({ error: 'device_forbidden' }, 403);
       // All aliases/headers are scope claims. Contradictions never choose a target.
       if (suppliedDevices.some(id => deviceId && !remoteDeviceIdsMatch(id, deviceId))) return c.json({ error: 'invalid_device_scope' }, 400);
@@ -1490,7 +1234,11 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         isLightweightRemoteAuthRequest(new URL(c.req.url), c.req.header('x-aglit-auth-lightweight'));
       // Lightweight auth still authorizes the selected device above. It must not
       // discover and authorize unrelated devices merely to trim them later.
-      const needsDeviceCatalog = inputs.isDocument || (inputs.isAuth && !lightweightAuth) || !deviceId;
+      // Sealed bootstrap cannot carry the Worker's device picker. Authorize its
+      // selected target above without reading every other team device.
+      const needsDeviceCatalog = inputs.isDocument ||
+        (inputs.isAuth && !lightweightAuth && !sealedAuthPost &&
+          !(c.req.method === 'GET' && deviceId)) || !deviceId;
       let visible: DeviceRegistration[] = [];
       if (needsDeviceCatalog) {
         const owned = await loadOwned();
@@ -1523,19 +1271,12 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         } catch { return c.json({ error: 'subscription_verification_unavailable' }, 503); }
       }
       const selectedRecord = deviceId ? [...records.entries()].find(([id]) => remoteDeviceIdsMatch(id, deviceId))?.[1] ?? null : null;
-      return { deviceId, workspaceId, selectedDevice, selectedRecord, visibleDevices: visible, allowedDeviceIds: visible.map(device => device.deviceId), remoteSessionDeviceId };
+      return { deviceId, workspaceId, selectedDevice, selectedRecord, visibleDevices: visible, allowedDeviceIds: visible.map(device => device.deviceId) };
     } catch {
       return c.json({ error: 'authorization_unavailable' }, 503);
     }
   },
 });
-const buildRuntimeAuthFallback = (c: HonoRequestContext) => {
-  const principal = getAuthorizedRemoteContext(c).principal;
-  // Account authorization never fabricates a runtime's encrypted session.
-  return { authenticated: false, viewerAuthorized: principal.kind === 'human', requiresApiKey: false,
-    requiresEmail: principal.kind !== 'human', authMode: principal.kind === 'human' ? 'user' : 'email',
-    authenticatedEmail: principal.kind === 'human' ? principal.user.email : null };
-};
 const createScopedServiceMiddleware = createRemoteRequestMiddleware;
 
 const handleSessionSyncOptions = (c: HonoRequestContext) => {
@@ -2156,16 +1897,27 @@ const createProxiedRequest = async (
   user: AuthenticatedUser | null,
   _agentId: string | null,
   bodyBuffer: ArrayBuffer | null = null,
-  options?: ProxiedRequestOptions & { invitationCapability?: symbol }
+  options?: ProxiedRequestOptions & { invitationCapability?: symbol; verifiedVoiceUserToken?: string | null }
 ): Promise<Request> => {
   assertInvitationProxyTarget(targetUrl, options?.invitationCapability);
   const headers = new Headers(original.headers);
   const targetUrlObj = new URL(targetUrl);
   const originalUrl = new URL(original.url);
+  const isVoiceUpgrade = original.headers.get('upgrade')?.toLowerCase() === 'websocket' &&
+    isVoiceWebSocketPath(normalizeScopedPrefix(targetUrlObj.pathname));
+  const voiceProtocol = isVoiceUpgrade
+    ? readVoiceWebSocketProtocol(original.headers.get('sec-websocket-protocol'))
+    : null;
+  const voiceUserToken = isVoiceUpgrade ? options?.verifiedVoiceUserToken?.trim() || null : null;
   const isBootstrapAuthRequest =
     targetUrlObj.pathname === `${REMOTE_API_PREFIX}/auth` ||
+    targetUrlObj.pathname === `${REMOTE_API_PREFIX}/auth/bootstrap` ||
     targetUrlObj.pathname.endsWith('/sessions/auth') ||
     targetUrlObj.pathname === `${REMOTE_API_PREFIX}/sessions`;
+  const isSealedBootstrap = isBootstrapAuthRequest &&
+    original.headers.get('x-aglit-bootstrap-version') === '2';
+  const isPairingChallengeRequest = isBootstrapAuthRequest && original.method === 'GET' &&
+    targetUrlObj.searchParams.get('pairDevice') === '1';
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
   const originalAcceptHeader = headers.get('accept') ?? headers.get('Accept') ?? '';
   const remoteSessionCookie =
@@ -2186,7 +1938,8 @@ const createProxiedRequest = async (
         typeof body.challengeId !== 'string' && typeof body.code !== 'string' && body.requestCode !== true;
     } catch { /* Opaque/encrypted request bodies are forwarded unchanged. */ }
   }
-  const stripRemoteSessionHeader = options?.stripRemoteSessionHeader === true || initialKeyEnrollment;
+  const stripRemoteSessionHeader = options?.stripRemoteSessionHeader === true ||
+    initialKeyEnrollment || isSealedBootstrap || isPairingChallengeRequest;
 
   // Remove sensitive headers so we never leak end-user credentials or cookies
   headers.delete('authorization');
@@ -2200,6 +1953,10 @@ const createProxiedRequest = async (
   headers.delete('x-aglit-auth-mode');
   headers.delete(AGLIT_PROXY_TARGET_HOST_HEADER);
   headers.delete('x-aglit-remote-session');
+  if (voiceProtocol?.hasCredentialProtocols) {
+    // Never forward or echo the offered credential protocols at the endpoint.
+    headers.set('sec-websocket-protocol', VOICE_WEBSOCKET_PROTOCOL);
+  }
   // The desktop records these as session IP metadata. Do not let a viewer
   // supply them through the authenticated worker hop.
   headers.delete('x-aglit-remote-ip');
@@ -2260,6 +2017,9 @@ const createProxiedRequest = async (
   } else {
     headers.delete('x-aglit-user-token');
   }
+  if (isVoiceUpgrade && !stripRemoteSessionHeader && voiceUserToken && user) {
+    headers.set('x-aglit-user-token', voiceUserToken);
+  }
   headers.delete('x-aglit-model-proxy-token');
   if (forwardedCookies) {
     headers.set('Cookie', forwardedCookies);
@@ -2267,6 +2027,7 @@ const createProxiedRequest = async (
   // Forward remote session token for user-authenticated remote chat (required for SSE/streams)
   // unless explicitly disabled by caller for device-scoped auth requests.
   const effectiveRemoteSession =
+    voiceProtocol?.sessionToken ||
     (remoteSessionHeaderExplicitlyBlank ? null : remoteSessionHeader) ||
     (remoteSessionHeaderExplicitlyBlank ? null : remoteSessionCookie);
   if (!stripRemoteSessionHeader) {
@@ -2829,6 +2590,11 @@ const proxyEmployeeRequest = async (
     transportStage = 'fetch';
     const result = await fetchDeviceRequest(env, request.targetDeviceId, upstreamRequest);
     transportStage = 'response';
+    if (result.headers.get('x-aglit-encrypted') !== '1' ||
+        !result.headers.get('content-type')?.includes('application/json')) {
+      await result.body?.cancel();
+      return c.json({ error: 'encrypted_channel_required' }, 502);
+    }
     const resultHeaders = new Headers({ 'cache-control': 'no-store' });
     const contentType = result.headers.get('content-type');
     if (contentType) resultHeaders.set('content-type', contentType);
@@ -2848,9 +2614,45 @@ const proxyEmployeeRequest = async (
 
 const handleChatRequest = async (c: HonoRequestContext) => {
   const context = getAuthorizedRemoteContext(c);
+  let requestNonce: string | null = null;
+  const nonceForResponse = (): string => requestNonce ??= generateNonce();
+  const authControlResponse = (body: Record<string, unknown>, status: number): Response => {
+    const env = getRemoteEnv(c);
+    const headers = new Headers({ 'content-type': 'application/json', 'cache-control': 'no-store' });
+    applySecurityHeaders(headers, nonceForResponse(), parseAllowedOrigins(env));
+    applyCorsHeaders(headers, context.inputs.credentials.origin ?? undefined, env);
+    return new Response(JSON.stringify(body), { status, headers });
+  };
+  if (context.inputs.isAuth && c.req.method === 'POST' &&
+      c.req.header('x-aglit-bootstrap-version') !== '2') {
+    return authControlResponse({ authenticated: false, reason: 'encrypted_bootstrap_required' }, 426);
+  }
+  if (context.inputs.isAuth && c.req.method === 'GET') {
+    const pairDevice = new URL(context.inputs.canonicalUrl).searchParams.get('pairDevice') === '1';
+    if (context.principal.kind !== 'human') {
+      return authControlResponse({ authenticated: false, requiresEmail: true, authMode: 'email' }, 401);
+    }
+    if (pairDevice && !context.inputs.target.explicitDevice) {
+      return authControlResponse({ authenticated: false, reason: 'explicit_device_required' }, 400);
+    }
+    if (!pairDevice) {
+      const selectedDeviceId = context.selectedDevice?.deviceId;
+      return authControlResponse({
+        authenticated: false,
+        viewerAuthorized: Boolean(selectedDeviceId),
+        requiresKeyEnrollment: Boolean(selectedDeviceId),
+        requiresApiKey: false,
+        requiresEmail: false,
+        requiresTwoFactor: false,
+        authMode: 'email',
+        reason: selectedDeviceId ? 'key_enrollment_required' : 'device_not_found',
+        ...(selectedDeviceId ? { selectedDeviceId } : {}),
+      }, 200);
+    }
+  }
   if (context.principal.kind === 'employee') return proxyEmployeeRequest(c, context.principal.proof);
   if (context.principal.kind === 'handler-capability') return c.json({ error: 'capability_route_unavailable' }, 403);
-  const nonce = generateNonce();
+  const nonce = nonceForResponse();
   const url = new URL(context.inputs.canonicalUrl);
   const env = getRemoteEnv(c);
   const earlyNormalizedPathname = context.inputs.pathname;
@@ -2891,10 +2693,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
   const isAuthRequest = context.inputs.isAuth;
   const allowViteDev = isLocalDevHostname(url.hostname) || (env.ENVIRONMENT === 'development' && url.hostname === 'console.aglit.app');
-  const remoteSessionToken = context.inputs.credentials.remoteSessionToken;
   const compositeAgentId = context.inputs.target.agentId;
   const requestedDeviceId = context.deviceId;
-  const requestedDeviceIsExplicit = context.inputs.target.explicitDevice;
   const agentId = compositeAgentId;
   const requestOrigin = context.inputs.credentials.origin ?? undefined;
   const normalizedPathname = normalizeScopedPrefix(url.pathname || '/');
@@ -3005,8 +2805,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   const proxiedAuthenticatedUser: AuthenticatedUser | null = authenticatedUser;
   const buildWorkspaceTunnelFallbackResponse = async (
-    forwardedPath: string,
-    status: number
+    forwardedPath: string
   ): Promise<Response | null> => {
     const normalizedForwardedPath = forwardedPath.split('?')[0] ?? forwardedPath;
     // Only the auth/bootstrap contract may describe an unavailable tunnel. Returning
@@ -3017,29 +2816,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       return null;
     }
 
-    const { authenticatedEmail, ...auth } = buildRuntimeAuthFallback(c);
-    const response = c.json({
-      ...auth,
-      ...(authenticatedEmail ? { authenticatedEmail } : {}),
-      ...buildPublicRemoteBootstrapPayload({
-        requestedDeviceId,
-        selectedDevice: context.selectedDevice,
-        devices: context.visibleDevices,
-        authModeHint: 'email',
-        workspaceId: context.workspaceId,
-      }),
+    return authControlResponse({
       authenticated: false,
-      tunnelState: 'offline',
+      reason: 'tunnel_unreachable',
       error: 'tunnel_unreachable',
       message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
-      hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
-      retryable: true,
-      fallback: 'workspace_bootstrap',
-      tunnelStatus: status,
     }, 502);
-    applySecurityHeaders(response.headers, nonce, parseAllowedOrigins(env));
-    applyCorsHeaders(response.headers, requestOrigin, env);
-    return response;
   };
   const canUseWorkspaceTunnelFallback = (forwardedPath: string): boolean => {
     if (!hasScopedAccessContext) {
@@ -3089,207 +2871,73 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
-  const remoteSessionMappedDeviceId = context.remoteSessionDeviceId;
-  const shouldStripCrossDeviceRemoteSession = Boolean(requestedDeviceIsExplicit && remoteSessionToken && requestedDeviceId && remoteSessionMappedDeviceId && !remoteDeviceIdsMatch(requestedDeviceId, remoteSessionMappedDeviceId));
-
-  const normalizeAuthProxyResponse = async (
-    response: Response,
-    device: DeviceRegistration | null,
-    userId: string | null,
-    _availableDevices?: readonly DeviceRegistration[] | null
-  ): Promise<Response> => {
-    device ??= context.selectedDevice;
+  const normalizeAuthProxyResponse = async (response: Response): Promise<Response> => {
     const allowedOrigins = parseAllowedOrigins(getRemoteEnv(c));
-    const isDevCookie = hasDevOrigins(allowedOrigins);
-    const contentType = response.headers.get('content-type') ?? '';
-    const isJson = contentType.toLowerCase().includes('application/json');
-    const bodyText = await response.text().catch(() => '');
-
-    if (isJson) {
-      let parsed: unknown = null;
-      try {
-        parsed = bodyText && bodyText.trim().length > 0 ? JSON.parse(bodyText) : null;
-      } catch (error) {
-        console.warn('[RemoteChatProxy] /auth JSON parse failed', {
-          status: response.status,
-          contentType,
-          bodyPreview: bodyText.slice(0, 200),
-        });
-        return respondWithError(
-          c,
-          {
-            status: response.status || 502,
-            code: 'verification_failed',
-            title: 'Unable to start verification',
-            message: 'Unable to parse verification response. Please try again.',
-            hint: 'Ensure the desktop app is running and Anywhere Access is enabled, then retry.',
-            actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-          },
-          nonce
-        );
-      }
-
-      let enriched = isRecord(parsed)
-        ? attachAvailableDevicesToAuthPayload(
-            attachDeviceInfoToAuthPayload({ ...parsed, viewerAuthorized: context.principal.kind === 'human' }, device),
-            context.visibleDevices,
-            { workspaceId: context.workspaceId, ...(response.ok ? { reachableDeviceId: device?.deviceId ?? requestedDeviceId } : {}) }
-          )
-        : parsed;
-      const parsedAuthenticated =
-        isRecord(parsed) && typeof parsed.authenticated === 'boolean'
-          ? parsed.authenticated
-          : undefined;
-      if (
-        isAuthRequest &&
-        response.ok &&
-        isRecord(enriched) &&
-        parsedAuthenticated === true &&
-        !hasRuntimeAuthBootstrapMaterial(enriched,
-          c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD'
-            ? { sessionToken: context.inputs.credentials.remoteSessionToken, authenticatedEmail: authenticatedUser?.email }
-            : undefined)
-      ) {
-        const readOnlyAuthProbe = c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD';
-        const metadataOnlyRuntimeResponse = !trimOptionalString(enriched.sessionToken) &&
-          !trimOptionalString(enriched.remoteSessionId) && !trimOptionalString(enriched.sessionId) &&
-          !trimOptionalString(enriched.serverEncryptionPublicKey);
-        if (readOnlyAuthProbe && metadataOnlyRuntimeResponse && enriched.requiresTwoFactor !== true) {
-          // Older runtimes reported account approval as auth success. Recover
-          // by enrolling client keys; never mark the encrypted session ready.
-          return c.json({ ...enriched, authenticated: false, viewerAuthorized: true,
-            requiresKeyEnrollment: true, requiresTwoFactor: false, reason: 'key_enrollment_required' }, 200);
-        }
-        console.warn(
-          '[RemoteChatProxy] /auth returned authenticated response without runtime bootstrap material',
-          {
-            deviceId: device?.deviceId ?? requestedDeviceId ?? null,
-            status: response.status,
-            hasSessionToken: Boolean(trimOptionalString(enriched.sessionToken)),
-            hasSessionId: Boolean(
-              trimOptionalString(enriched.remoteSessionId) ?? trimOptionalString(enriched.sessionId)
-            ),
-            hasAuthenticatedEmail: Boolean(trimOptionalString(enriched.authenticatedEmail)),
-            hasServerEncryptionPublicKey: Boolean(
-              trimOptionalString(enriched.serverEncryptionPublicKey)
-            ),
-          }
-        );
-        const headers = normalizeProxiedResponseHeaders(response.headers);
-        normalizeRemoteSessionResponseCookies(headers, c.req.url);
-        clearRemoteSessionCookies(headers, c.req.url);
-        applySecurityHeaders(headers, nonce, allowedOrigins);
-        applyCorsHeaders(headers, requestOrigin, getRemoteEnv(c));
-        headers.set('content-type', 'application/json; charset=UTF-8');
-        headers.delete('content-length');
-        return new Response(
-          JSON.stringify({
-            ...enriched,
-            authenticated: false,
-            requiresTwoFactor: true,
-            requiresEmail: false,
-            reason: 'no_encryption_key',
-            error: 'missing_runtime_bootstrap',
-            message:
-              'The selected device authenticated but did not return the session key material required for remote streams.',
-            hint: 'Update or restart the desktop app on that device, then try again.',
-            retryable: true,
-          }),
-          {
-            status: 502,
-            headers,
-          }
-        );
-      }
-      const shouldStripLoginMetadata =
-        response.status === 401 ||
-        parsedAuthenticated === false ||
-        (!parsedAuthenticated && !userId);
-      if (isRecord(enriched) && shouldStripLoginMetadata) {
-        enriched = stripLoginDeviceMetadata(enriched);
-      }
-      if (userId && device?.deviceId && isRecord(parsed)) {
-        const challengeId = extractChallengeIdFromAuthPayload(parsed) ?? '';
-        if (challengeId) {
-          await storeChallengeDeviceMapping(getRemoteEnv(c), userId, challengeId, device.deviceId);
-        }
-        const sessionToken =
-          typeof parsed.sessionToken === 'string' ? parsed.sessionToken.trim() : '';
-        if (sessionToken) {
-          // Independent hints must both be published before returning the token,
-          // but need not add two sequential KV round trips to authentication.
-          await Promise.all([
-            storeRemoteSessionDeviceMapping(getRemoteEnv(c), userId, sessionToken, device.deviceId),
-            storeDeviceSessionTokenMapping(getRemoteEnv(c), userId, device.deviceId, sessionToken),
-          ]);
-        }
-      }
-      const headers = normalizeProxiedResponseHeaders(response.headers);
-      normalizeRemoteSessionResponseCookies(headers, c.req.url);
-      if (shouldStripCrossDeviceRemoteSession) {
-        clearRemoteSessionCookies(headers, c.req.url);
-      }
-      const authenticatedEmail =
-        !shouldStripLoginMetadata && isRecord(enriched)
-          ? normalizeEmailAddress(enriched.authenticatedEmail)
-          : null;
-      if (authenticatedEmail && isRecord(enriched)) {
-        // Device bootstrap must not create or rotate the public login. The
-        // consolidated boundary already authenticated this request; reuse its
-        // session when present and leave the host session/CSRF cookie pair alone.
-        if (
-          authenticatedUser?.sessionId &&
-          normalizeEmailAddress(authenticatedUser.email) === authenticatedEmail
-        ) {
-          enriched = { ...enriched, authSessionId: authenticatedUser.sessionId };
-        }
-      }
-      headers.set('content-type', 'application/json; charset=UTF-8');
-      headers.delete('content-length');
-      if (!shouldStripLoginMetadata) {
-        setDeviceContextCookie(headers, device?.deviceId ?? null, isDevCookie);
-      }
-      return new Response(JSON.stringify(enriched ?? {}), {
-        status: response.status,
-        headers,
+    const authHeaders = (encrypted: boolean): Headers => {
+      const headers = new Headers({
+        'content-type': 'application/json; charset=UTF-8',
+        'cache-control': 'no-store',
       });
+      if (encrypted) headers.set('x-aglit-encrypted', '1');
+      applySecurityHeaders(headers, nonce, allowedOrigins);
+      applyCorsHeaders(headers, requestOrigin, getRemoteEnv(c));
+      return headers;
+    };
+    const reject = (): Response => new Response(
+      JSON.stringify({ authenticated: false, reason: 'encrypted_bootstrap_required' }),
+      { status: 502, headers: authHeaders(false) }
+    );
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!contentType.toLowerCase().includes('application/json') ||
+        [204, 205, 304].includes(response.status)) return reject();
+    const bodyText = await response.text().catch(() => '');
+    let parsed: unknown;
+    try { parsed = JSON.parse(bodyText); } catch { return reject(); }
+
+    const v2AuthPost = c.req.method === 'POST' && response.ok &&
+      c.req.header('x-aglit-bootstrap-version') === '2';
+    if (v2AuthPost && response.headers.get('x-aglit-encrypted') === '1') {
+      if (!isRecord(parsed) || Object.keys(parsed).length !== 3 ||
+          parsed.bootstrapVersion !== 2 ||
+          typeof parsed.serverEncryptionPublicKey !== 'string' || !parsed.serverEncryptionPublicKey ||
+          !isRecord(parsed.envelope) || Object.keys(parsed.envelope).length !== 4 ||
+          parsed.envelope._aglitEncrypted !== true ||
+          parsed.envelope.algorithm !== 'AES-256-GCM' ||
+          typeof parsed.envelope.nonce !== 'string' ||
+          typeof parsed.envelope.ciphertext !== 'string') return reject();
+      return new Response(bodyText, { status: response.status, headers: authHeaders(true) });
     }
 
-    console.warn('[RemoteChatProxy] /auth returned non-JSON response', {
-      status: response.status,
-      contentType,
-      bodyPreview: bodyText.slice(0, 200),
-    });
-    if (shouldRetryAuthProxyFailure(response.status, bodyText)) {
-      return respondWithError(
-        c,
-        {
-          status: 502,
-          code: 'tunnel_unreachable',
-          title: 'Connecting to desktop agent…',
-          message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
-          hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
-          actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-        },
-        nonce
-      );
-    }
-    const message =
-      bodyText && bodyText.trim().length > 0
-        ? bodyText.slice(0, 300)
-        : 'Unable to start verification. Please try again.';
-    return respondWithError(
-      c,
-      {
-        status: response.status || 502,
-        code: 'verification_failed',
-        title: 'Unable to start verification',
-        message,
-        hint: 'Ensure the desktop app is running and Anywhere Access is enabled, then retry.',
-        actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-      },
-      nonce
-    );
+    // GET is a preflight, and unsealed POSTs may carry only pairing metadata.
+    // Never forward legacy session material, arbitrary nested fields, or cookies.
+    if (!isRecord(parsed) || parsed.authenticated !== false ||
+        !Object.keys(parsed).every(key => [
+          'authenticated', 'viewerAuthorized', 'requiresKeyEnrollment', 'authMode',
+          'requiresTwoFactor', 'requiresApiKey', 'requiresEmail',
+          'challenge', 'pairing', 'reason', 'message', 'error',
+        ].includes(key))) return reject();
+    const challenge = parsed.challenge;
+    const pairing = parsed.pairing;
+    const metadataOnly =
+      ['viewerAuthorized', 'requiresKeyEnrollment', 'requiresTwoFactor',
+        'requiresApiKey', 'requiresEmail'].every(key =>
+        parsed[key] === undefined || typeof parsed[key] === 'boolean') &&
+      (parsed.authMode === undefined || parsed.authMode === 'email') &&
+      ['reason', 'message', 'error'].every(key =>
+        parsed[key] === undefined || typeof parsed[key] === 'string') &&
+      (challenge === undefined || isRecord(challenge) &&
+        Object.keys(challenge).length === 5 &&
+        Object.keys(challenge).every(key => [
+          'challengeId', 'deviceLabel', 'userAgentSummary', 'createdAt', 'expiresAt',
+        ].includes(key)) &&
+        ['challengeId', 'deviceLabel', 'createdAt', 'expiresAt'].every(key =>
+          typeof challenge[key] === 'string') &&
+        (challenge.userAgentSummary === null || typeof challenge.userAgentSummary === 'string')) &&
+      (pairing === undefined || isRecord(pairing) &&
+        Object.keys(pairing).length === 3 && pairing.version === 1 &&
+        typeof pairing.exchangeId === 'string' && typeof pairing.message === 'string');
+    if (!metadataOnly) return reject();
+    return new Response(bodyText, { status: response.status, headers: authHeaders(false) });
   };
 
   infoLog('[RemoteChatProxy] Resolving tunnel base URL:', {
@@ -3444,14 +3092,33 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         return trimmed;
       }
     })();
-    const upstreamForwardedPath = resolveUpstreamForwardedPath(forwardedPath);
+    const upstreamForwardedPath = isAuthRequest && c.req.method === 'POST'
+      ? `${REMOTE_API_PREFIX}/auth/bootstrap`
+      : resolveUpstreamForwardedPath(forwardedPath);
     const target = new URL(`${proxyAgentOrigin}${upstreamForwardedPath}${forwardedSearch}`);
-    if (shouldStripCrossDeviceRemoteSession) {
-      target.searchParams.delete('remoteSession');
-    }
+    target.searchParams.delete('remoteSession');
     const targetUrl = target.toString();
 
     infoLog('[RemoteChatProxy]   Target URL for fetch:', urlForLog(targetUrl));
+
+    let verifiedVoiceUserToken: string | null = null;
+    if (isVoiceWebSocketPath(normalizeScopedPrefix(target.pathname))) {
+      if (['session', 'remoteSession', 'token', 'email'].some(name => url.searchParams.has(name)))
+        return c.json({ error: 'voice_url_credentials_retired' }, 401);
+      const offered = readVoiceWebSocketProtocol(c.req.header('sec-websocket-protocol') ?? null);
+      const tokens = [
+        offered.userToken,
+        c.req.header('x-aglit-user-token'),
+      ].map(value => value?.trim()).filter((value): value is string => Boolean(value));
+      if (new Set(tokens).size === 1 &&
+          tokens[0] && tokens[0].length <= 4096 && !/[\x00-\x20\x7f]/.test(tokens[0])) {
+        const authService = c.get('authService') as AuthorizationService;
+        const tokenUser = await authService.verifyGoogleApiAccessToken(tokens[0]);
+        if (authenticatedUser?.email &&
+            tokenUser?.email?.trim().toLowerCase() === authenticatedUser.email.trim().toLowerCase())
+          verifiedVoiceUserToken = tokens[0];
+      }
+    }
 
     // WebSocket upgrades use the same signed identity and registered-device transport as HTTP.
     // A model token alone cannot authenticate the desktop publisher presence channel.
@@ -3464,13 +3131,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         agentId,
         null,
         {
-          stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
           workerIdentity: {
             email: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
             userId: authenticatedUser?.id ?? null,
             deviceId: requestedDeviceId,
             authMode: 'email',
           },
+          verifiedVoiceUserToken,
         }
       );
       infoLog(
@@ -3579,7 +3246,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     // the browser's existing retry reconnect after the single desktop runtime is listening again.
     let allowTunnelRefreshRetry = canRetryRequest && !tunnelRefreshAttempted && !localDevRemoteProxyBaseUrl;
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
-    const upstreamForwardedPath = resolveUpstreamForwardedPath(forwardedPath);
+    const upstreamForwardedPath = isAuthRequest && c.req.method === 'POST'
+      ? `${REMOTE_API_PREFIX}/auth/bootstrap`
+      : resolveUpstreamForwardedPath(forwardedPath);
     const target = new URL(`${proxyAgentOrigin}${upstreamForwardedPath}${forwardedSearch}`);
     const targetUrl = target.toString();
     if (!localDevRemoteProxyBaseUrl)
@@ -3608,7 +3277,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           agentId,
           bodyBuffer,
           {
-            stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
             workerIdentity: {
               email: proxiedAuthenticatedUser?.email ?? null,
               userId: authenticatedUser?.id ?? null,
@@ -3630,7 +3298,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                 agentId,
                 bodyBuffer,
                 {
-                  stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
                   workerIdentity: {
                     email: proxiedAuthenticatedUser?.email ?? null,
                     userId: authenticatedUser?.id ?? null,
@@ -3741,10 +3408,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           break;
         }
         if (canUseWorkspaceTunnelFallback(forwardedPath)) {
-          const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
-            forwardedPath,
-            response.status
-          );
+          const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(forwardedPath);
           if (workspaceTunnelFallback) {
             await response.body?.cancel();
             return workspaceTunnelFallback;
@@ -3805,6 +3469,27 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         throw lastFetchError ?? new Error('Remote tunnel fetch failed before receiving a response');
       }
 
+      const isRemoteApiResponse = isRemoteRuntimeApiPath(url.pathname) && !isAuthRequest;
+      const isPublicHealthResponse = url.pathname === `${REMOTE_API_PREFIX}/health`;
+      const isEncryptedNotificationAsset =
+        /^\/remote-access\/api\/notification-assets\/[^/]+$/.test(url.pathname);
+      if (isRemoteApiResponse && !isPublicHealthResponse) {
+        const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+        const encryptedHeader = isEncryptedNotificationAsset
+          ? response.headers.get('x-aglit-encrypted-blob') === '1'
+          : response.headers.get('x-aglit-encrypted') === '1';
+        if (!encryptedHeader || !contentType.includes('application/json') &&
+            !(contentType.includes('text/event-stream') && !isEncryptedNotificationAsset) ||
+            [204, 205, 304].includes(response.status)) {
+          await response.body?.cancel();
+          const status = response.status === 401 || response.status === 403
+            ? response.status : 502;
+          return authControlResponse({ error: 'encrypted_channel_required' }, status);
+        }
+      }
+
+      if (isAuthRequest) return normalizeAuthProxyResponse(response);
+
       // Handle 304 Not Modified - pass through directly without body
       // HTTP 304 responses must not have a body per the spec
       if (response.status === 304) {
@@ -3816,8 +3501,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         return new Response(null, { status: 304, headers });
       }
 
-      if (isAuthRequest) return normalizeAuthProxyResponse(response, context.selectedDevice, user?.id ?? null);
-
       const mutableHeaders = normalizeProxiedResponseHeaders(response.headers);
       if (currentAgentBaseUrl) {
         mutableHeaders.set('x-aglit-proxied-origin', currentAgentBaseUrl);
@@ -3826,9 +3509,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       // Keep remote-session cookies scoped under /remote-access so they don't bleed into
       // /api/users/me/* device-management calls.
       normalizeRemoteSessionResponseCookies(mutableHeaders, c.req.url);
-      if (shouldStripCrossDeviceRemoteSession) {
-        clearRemoteSessionCookies(mutableHeaders, c.req.url);
-      }
 
       infoLog('[RemoteChatProxy] Upstream response', {
         status: response.status,
@@ -4001,10 +3681,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
 
       if (hasScopedAccessContext) {
-        const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
-          forwardedPath,
-          502
-        );
+        const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(forwardedPath);
         if (workspaceTunnelFallback) {
           return workspaceTunnelFallback;
         }
@@ -4050,18 +3727,26 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
     routeApp.use(pattern, scopedServiceMiddleware);
   };
 
+  const retireSessionSyncRoute = (c: HonoRequestContext) => {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: 'session_sync_route_retired' }, 410);
+  };
+  for (const path of RETIRED_SESSION_SYNC_PATHS) {
+    routeApp.all(path, retireSessionSyncRoute);
+    routeApp.all(`${path}/*`, retireSessionSyncRoute);
+  }
+
   if (standalone) {
     routeApp.use('*', scopedServiceMiddleware);
   } else {
     const scopedPatterns = [...REMOTE_ACCESS_PROXY_ROUTE_PATTERNS];
-    scopedPatterns.push(...SESSION_SYNC_PATHS);
+    scopedPatterns.push(SESSION_SYNC_CANONICAL_PATH);
+    scopedPatterns.push(REMOTE_PIPELINE_DEVICE_CATALOG_PATH);
     scopedPatterns.forEach(registerScopedMiddleware);
   }
 
-  for (const path of SESSION_SYNC_PATHS) {
-    routeApp.options(path, handleSessionSyncOptions);
-    routeApp.post(path, handleSessionSync);
-  }
+  routeApp.options(SESSION_SYNC_CANONICAL_PATH, handleSessionSyncOptions);
+  routeApp.post(SESSION_SYNC_CANONICAL_PATH, handleSessionSync);
 
   // CORS preflight handlers for remote-access API routes (must be registered before .all())
   for (const routePattern of REMOTE_ACCESS_PROXY_ROUTE_PATTERNS) {
@@ -4069,12 +3754,10 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
   }
 
   routeApp.get(WORKSPACE_BRANDING_LOGO_PATH, handleWorkspaceBrandingLogoRequest);
-  routeApp.get('/remote-access/api/workspace-branding/logo', handleWorkspaceBrandingLogoRequest);
-  // This aggregate returns authorized transport destinations only. Pipeline contents
-  // stay encrypted between each runtime and the viewer; the Worker never decrypts.
-  routeApp.get('/remote-access/api/pipelines', async (c, next) => {
+  // Account-level discovery stays outside the encrypted remote-access namespace.
+  // Pipeline contents remain on each device's encrypted transport.
+  routeApp.get(REMOTE_PIPELINE_DEVICE_CATALOG_PATH, async c => {
     const context = getAuthorizedRemoteContext(c);
-    if (context.inputs.target.explicitDevice) return next();
     if (context.principal.kind !== 'human') return c.json({ error: 'Human authentication required' }, 403);
     if (new URL(c.req.url).search) return c.json({ error: 'Invalid pipeline catalog query' }, 400);
     c.header('Cache-Control', 'private, no-store');
@@ -4091,6 +3774,11 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
       })) };
     return c.json(catalog);
   });
+  routeApp.get('/remote-access/api/pipelines', (c, next) => {
+    if (getAuthorizedRemoteContext(c).inputs.target.explicitDevice) return next();
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ error: 'encrypted_device_route_required' }, 410);
+  });
   registerRemoteDesktopRealtimeRoutes(routeApp, remoteDesktopRealtimeHandlers);
   for (const routePattern of REMOTE_ACCESS_PROXY_ROUTE_PATTERNS) {
     routeApp.all(routePattern, handleChatRequest);
@@ -4101,12 +3789,36 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
   // module graph still comes from the desktop Vite server.
   const createViteProxyHandler = () => async (c: HonoRequestContext) => {
     const env = getRemoteEnv(c);
+    if (env.ENVIRONMENT !== 'development') return c.json({ error: 'Not found' }, 404);
     const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
     if (!viteServerUrl) {
       return c.json({ error: 'Vite dev server not configured' }, 404);
     }
+    ensureRemoteAuthServices(c);
+    const principal = await authenticateRemotePrincipal(c, resolveRemoteRouteInputs(c.req.raw));
+    if (principal instanceof Response) return principal;
+    if (principal.kind !== 'human' || principal.mechanism === 'impersonation')
+      return c.json({ error: 'Human authentication required' }, 403);
+    const devDeviceId = env.DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
+    if (!devDeviceId) return c.json({ error: 'Vite dev device not configured' }, 404);
+    let identity;
     try {
-      const viteUrl = `${viteServerUrl}${c.req.path}`;
+      identity = await enrolledComputerIdentity(env, devDeviceId, { requireEnabled: true });
+    } catch {
+      return c.json({ error: 'Dev device authorization unavailable' }, 503);
+    }
+    if (!identity || identity.ownerUserId !== (principal.user.registeredUserId || principal.user.id))
+      return c.json({ error: 'Dev device access denied' }, 403);
+    try {
+      const viteOrigin = new URL(viteServerUrl);
+      // Filesystem URLs stay under the local Vite server's own strict FS allowlist.
+      if (!['http:', 'https:'].includes(viteOrigin.protocol) ||
+          !isLoopbackHostname(viteOrigin.hostname) || viteOrigin.username || viteOrigin.password ||
+          viteOrigin.pathname !== '/' || viteOrigin.search || viteOrigin.hash)
+        return c.json({ error: 'Vite dev server not configured' }, 404);
+      const viteUrl = new URL(c.req.path, viteOrigin);
+      if (viteUrl.origin !== viteOrigin.origin)
+        return c.json({ error: 'Vite asset not found' }, 404);
       const response = await fetch(viteUrl);
       if (!response.ok) {
         return c.json({ error: 'Vite asset not found' }, response.status as ContentfulStatusCode);

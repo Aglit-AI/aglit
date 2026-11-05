@@ -23,6 +23,15 @@
 @implementation AglitLinuxGuest
 @end
 static AglitLinuxGuest *Guest;
+static NSMutableDictionary<NSString *, NSMutableDictionary *> *Computers;
+static BOOL ContainerEngine(void) { return [NSBundle.mainBundle.infoDictionary[@"AGLIT_LINUX_CONTAINERS_VERSION"] integerValue] == 2; }
+static NSMutableDictionary *ComputerForHandle(NSString *handle) {
+  for (NSMutableDictionary *computer in Computers.allValues) if ([computer[@"handle"] isEqual:handle]) return computer;
+  return nil;
+}
+static NSDictionary *ComputerResult(NSMutableDictionary *computer) {
+  return @{@"handle": computer[@"handle"], @"origin": [NSString stringWithFormat:@"http://127.0.0.1:%ld", 18976 + [computer[@"slot"] integerValue]]};
+}
 // Development-preview lifecycle only. No account, provider, command or URL data.
 static void AglitLinuxDiagnostic(NSString *stage) {
   @synchronized (AglitLinuxGuest.class) {
@@ -36,7 +45,19 @@ static void AglitLinuxDiagnostic(NSString *stage) {
 }
 NSString *AglitLinuxOriginForHandle(NSString *handle) {
   @synchronized (AglitLinuxGuest.class) {
+    if (ContainerEngine()) {
+      NSMutableDictionary *computer=ComputerForHandle(handle);
+      return computer && ![computer[@"deleted"] boolValue] && Guest.forwardReady && !Guest.failure ? ComputerResult(computer)[@"origin"] : nil;
+    }
     return handle.length && [Guest.handle isEqual:handle] && Guest.forwardReady && !Guest.failure ? Guest.origin : nil;
+  }
+}
+
+NSDictionary *AglitLinuxPreviewCookieForHandle(NSString *handle) {
+  @synchronized (AglitLinuxGuest.class) {
+    NSMutableDictionary *computer=ComputerForHandle(handle);
+    if (!computer || [computer[@"deleted"] boolValue] || !ContainerEngine()) return nil;
+    return @{@"name": [NSString stringWithFormat:@"aglit_container_%@",computer[@"slot"]], @"value":computer[@"secret"]};
   }
 }
 
@@ -49,7 +70,7 @@ RCT_EXPORT_MODULE()
   NSString *framework = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/qemu-aarch64-softmmu.framework/qemu-aarch64-softmmu"];
   return [NSBundle.mainBundle.infoDictionary[@"AGLIT_LINUX_PREVIEW"] boolValue] && [NSFileManager.defaultManager fileExistsAtPath:framework];
 }
-- (NSDictionary *)constantsToExport { return @{@"available": @([self available])}; }
+- (NSDictionary *)constantsToExport { return @{@"available": @([self available]), @"containerEngineVersion": @(ContainerEngine()?2:1)}; }
 RCT_EXPORT_METHOD(recordDiagnostic:(NSString *)stage) {
   if (![self available] || stage.length > 160) return;
   NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789-=;_"];
@@ -63,10 +84,28 @@ RCT_REMAP_METHOD(open, openNamespace:(NSString *)namespace computer:(NSString *)
     reject(@"unavailable", @"An admitted native Linux build and authenticated computer are required", nil); return;
   }
   @synchronized (AglitLinuxGuest.class) {
-    NSString *owner = [NSString stringWithFormat:@"%@/%@",namespace,computer];
+    NSString *logicalOwner = [NSString stringWithFormat:@"%@/%@",namespace,computer];
+    NSString *owner = ContainerEngine() ? @"container-engine-v2" : logicalOwner;
+    NSMutableDictionary *logical;
+    if (ContainerEngine()) {
+      NSString *support=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject.path;
+      NSString *legacy=[[[support stringByAppendingPathComponent:@"OnDeviceLinux"] stringByAppendingPathComponent:logicalOwner] stringByAppendingPathComponent:@"debian.qcow2"];
+      if([NSFileManager.defaultManager fileExistsAtPath:legacy]){reject(@"migration",@"This existing Linux computer needs container migration. Its original files are preserved.",nil);return;}
+      if (!Computers) Computers=[NSMutableDictionary new];
+      logical=Computers[logicalOwner];
+      if ([logical[@"deleted"] boolValue]) { reject(@"deleted",@"This employee was permanently deleted",nil);return; }
+      if (!logical) {
+        NSMutableSet *used=[NSMutableSet new]; for(NSDictionary *value in Computers.allValues) [used addObject:value[@"slot"]];
+        NSInteger slot=0;while([used containsObject:@(slot)])slot++;
+        if(slot>=32){reject(@"limit",@"Employee limit reached",nil);return;}
+        NSString *secret=[[[NSUUID.UUID.UUIDString stringByAppendingString:NSUUID.UUID.UUIDString] stringByReplacingOccurrencesOfString:@"-" withString:@""] lowercaseString];
+        logical=[@{@"handle":NSUUID.UUID.UUIDString,@"scope":logicalOwner,@"slot":@(slot),@"secret":secret} mutableCopy];
+        Computers[logicalOwner]=logical;
+      }
+    }
     if (Guest) {
       if (![Guest.owner isEqual:owner] || Guest.failure) { reject(@"busy", Guest.failure ?: @"Close the active Linux computer before changing computers", nil); return; }
-      resolve(@{@"handle":Guest.handle,@"origin":Guest.origin}); return;
+      resolve(logical ? ComputerResult(logical) : @{@"handle":Guest.handle,@"origin":Guest.origin}); return;
     }
     NSError *error;
     NSFileManager *fs = NSFileManager.defaultManager;
@@ -76,7 +115,10 @@ RCT_REMAP_METHOD(open, openNamespace:(NSString *)namespace computer:(NSString *)
     NSURL *rootURL = [NSURL fileURLWithPath:root]; [rootURL setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
     NSString *disk = [root stringByAppendingPathComponent:@"debian.qcow2"];
     NSString *documents = [fs URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject.path;
-    NSString *seed = [documents stringByAppendingPathComponent:@"LinuxBootstrap/debian.qcow2"];
+    NSString *seedName = ContainerEngine() ? @"debian-containers-v2.qcow2" : @"debian.qcow2";
+    NSString *seedRelative = [@"LinuxBootstrap" stringByAppendingPathComponent:seedName];
+    NSString *seed = [documents stringByAppendingPathComponent:seedRelative];
+    if (![fs fileExistsAtPath:seed]) seed = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:seedRelative];
     if (![fs fileExistsAtPath:disk] && ![fs copyItemAtPath:seed toPath:disk error:&error]) { reject(@"image", @"Install the local Linux image before starting this computer",error); return; }
     NSFileHandle *imageFile=[NSFileHandle fileHandleForReadingAtPath:disk];
     NSData *header=[imageFile readDataOfLength:104]; [imageFile closeFile];
@@ -111,7 +153,9 @@ RCT_REMAP_METHOD(open, openNamespace:(NSString *)namespace computer:(NSString *)
       void (*loop)(void)=image?dlsym(image,"qemu_main_loop"):NULL;
       void (*cleanup)(void)=image?dlsym(image,"qemu_cleanup"):NULL;
       if (!initialize || !loop || !cleanup) { guest.failure=@"Linux emulator entry points are unavailable"; return; }
-      NSArray<NSString *> *arguments=@[@"qemu-system-aarch64",@"-nodefaults",@"-machine",@"virt",@"-cpu",@"max,sve=off",@"-accel",@"tcg,thread=single,tb-size=32",@"-m",@"768",@"-smp",@"1",@"-bios",firmware,@"-drive",[NSString stringWithFormat:@"file=%@,format=qcow2,if=virtio",disk],@"-display",@"none",@"-serial",[@"file:" stringByAppendingString:bootLog],@"-monitor",@"none",@"-netdev",@"user,id=net0,hostfwd=tcp:127.0.0.1:18976-:8000",@"-device",@"virtio-net-pci,netdev=net0,romfile=",@"-device",@"virtio-rng-pci",@"-device",@"virtio-serial-pci",@"-chardev",[NSString stringWithFormat:@"socket,id=control,path=%@,server=on,wait=off",guest.controlPath],@"-device",@"virtserialport,chardev=control,name=ai.aglit.control"];
+      NSMutableString *network=[@"user,id=net0" mutableCopy];
+      for(NSInteger slot=0;slot<(ContainerEngine()?32:1);slot++)[network appendFormat:@",hostfwd=tcp:127.0.0.1:%ld-:%ld",18976+slot,8000+slot];
+      NSArray<NSString *> *arguments=@[@"qemu-system-aarch64",@"-nodefaults",@"-machine",@"virt",@"-cpu",@"max,sve=off",@"-accel",@"tcg,thread=single,tb-size=32",@"-m",@"768",@"-smp",@"1",@"-bios",firmware,@"-drive",[NSString stringWithFormat:@"file=%@,format=qcow2,if=virtio",disk],@"-display",@"none",@"-serial",[@"file:" stringByAppendingString:bootLog],@"-monitor",@"none",@"-netdev",network,@"-device",@"virtio-net-pci,netdev=net0,romfile=",@"-device",@"virtio-rng-pci",@"-device",@"virtio-serial-pci",@"-chardev",[NSString stringWithFormat:@"socket,id=control,path=%@,server=on,wait=off",guest.controlPath],@"-device",@"virtserialport,chardev=control,name=ai.aglit.control"];
       const char **argv=calloc(arguments.count+1,sizeof(char *)); for (NSUInteger i=0;i<arguments.count;i++) argv[i]=strdup(arguments[i].UTF8String);
       const char *env[]={NULL}; int result=initialize((int)arguments.count,argv,env);
       AglitLinuxDiagnostic([NSString stringWithFormat:@"native-initialized=%d",result]);
@@ -120,10 +164,37 @@ RCT_REMAP_METHOD(open, openNamespace:(NSString *)namespace computer:(NSString *)
       if (guest.control>=0) shutdown(guest.control,SHUT_RDWR);
       for (NSUInteger i=0;i<arguments.count;i++) free((void *)argv[i]); free(argv);
     }}]; guest.thread.stackSize=16*1024*1024; [guest.thread start];
-    resolve(@{@"handle":guest.handle,@"origin":guest.origin});
+    resolve(logical ? ComputerResult(logical) : @{@"handle":guest.handle,@"origin":guest.origin});
+  }
+}
+RCT_REMAP_METHOD(deleteComputerAssets, deleteAssetsNamespace:(NSString *)namespace computer:(NSString *)computer resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  NSRegularExpression *scope=[NSRegularExpression regularExpressionWithPattern:@"^[a-f0-9]{64}$" options:0 error:nil];
+  NSRegularExpression *identity=[NSRegularExpression regularExpressionWithPattern:@"^mobile-[a-f0-9-]{36}$" options:0 error:nil];
+  if(![scope numberOfMatchesInString:namespace ?: @"" options:0 range:NSMakeRange(0,namespace.length)]||![identity numberOfMatchesInString:computer ?: @"" options:0 range:NSMakeRange(0,computer.length)]){reject(@"scope",@"Native computer scope required",nil);return;}
+  @synchronized(AglitLinuxGuest.class){
+    NSString *owner=[NSString stringWithFormat:@"%@/%@",namespace,computer];
+    if(Guest&&[Guest.owner isEqual:owner]){reject(@"busy",@"Stop the original Linux guest before deleting its files",nil);return;}
+    NSFileManager *fs=NSFileManager.defaultManager;
+    NSString *support=[fs URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject.path;
+    NSString *root=[support stringByAppendingPathComponent:@"OnDeviceLinux"];
+    NSString *account=[root stringByAppendingPathComponent:namespace],*directory=[account stringByAppendingPathComponent:computer];
+    for(NSString *path in @[root,account,directory]){
+      if(![fs fileExistsAtPath:path])continue;
+      if(![[fs attributesOfItemAtPath:path error:nil][NSFileType] isEqual:NSFileTypeDirectory]){reject(@"storage",@"Original private Linux directory required",nil);return;}
+    }
+    NSError *error;
+    if([fs fileExistsAtPath:directory]&&![fs removeItemAtPath:directory error:&error]){reject(@"storage",@"Linux computer files could not be removed",error);return;}
+    resolve(nil);
   }
 }
 RCT_REMAP_METHOD(waitForPreview, waitForPreviewHandle:(NSString *)handle resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  if(ContainerEngine()) {
+    @synchronized(AglitLinuxGuest.class) {
+      NSMutableDictionary *computer=ComputerForHandle(handle);
+      if(!computer||[computer[@"deleted"] boolValue]){reject(@"scope",@"Invalid Linux computer capability",nil);return;}
+      resolve(nil);return;
+    }
+  }
   AglitLinuxGuest *guest=Guest;
   if (!handle.length || ![guest.handle isEqual:handle] || guest.failure) { reject(@"scope",@"Invalid or expired Linux computer capability",nil); return; }
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
@@ -154,9 +225,19 @@ RCT_REMAP_METHOD(waitForPreview, waitForPreviewHandle:(NSString *)handle resolve
 }
 RCT_REMAP_METHOD(exchange, exchangeHandle:(NSString *)handle message:(NSString *)message resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
   AglitLinuxGuest *guest=Guest;
-  if (!handle.length || ![guest.handle isEqual:handle] || guest.failure || message.length>8*1024*1024 || [message containsString:@"\n"]) { reject(@"scope",@"Invalid or expired Linux computer capability",nil); return; }
+  NSMutableDictionary *logical;
+  @synchronized(AglitLinuxGuest.class){logical=ComputerForHandle(handle);}
+  if (!handle.length || (ContainerEngine() ? !logical || [logical[@"deleted"] boolValue] : ![guest.handle isEqual:handle]) || guest.failure || message.length>8*1024*1024 || [message containsString:@"\n"]) { reject(@"scope",@"Invalid or expired Linux computer capability",nil); return; }
   dispatch_async(guest.queue,^{
-    if (guest.failure) { reject(@"linux",guest.failure,nil); return; }
+    if (guest.failure || [logical[@"deleted"] boolValue]) { reject(@"linux",guest.failure ?: @"Employee deleted",nil); return; }
+    NSString *wireMessage=message;
+    if(ContainerEngine()) {
+      NSData *data=[message dataUsingEncoding:NSUTF8StringEncoding];
+      NSDictionary *request=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+      if(![request isKindOfClass:NSDictionary.class]||![request[@"id"] isKindOfClass:NSString.class]){reject(@"input",@"Closed Linux request required",nil);return;}
+      NSDictionary *envelope=@{@"version":@2,@"id":request[@"id"],@"scope":logical[@"scope"],@"slot":logical[@"slot"],@"secret":logical[@"secret"],@"request":request};
+      wireMessage=[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:envelope options:0 error:nil] encoding:NSUTF8StringEncoding];
+    }
     if (guest.control<0) {
       NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:180];
       while (!guest.failure && deadline.timeIntervalSinceNow>0) {
@@ -166,7 +247,7 @@ RCT_REMAP_METHOD(exchange, exchangeHandle:(NSString *)handle message:(NSString *
       }
     }
     if (guest.control<0) { reject(@"boot",guest.failure ?: @"Linux did not open its private control channel",nil); return; }
-    NSData *request=[[message stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]; const uint8_t *bytes=request.bytes; NSUInteger sent=0;
+    NSData *request=[[wireMessage stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]; const uint8_t *bytes=request.bytes; NSUInteger sent=0;
     while (sent<request.length) { ssize_t count=send(guest.control,bytes+sent,request.length-sent,0); if (count<=0) break; sent+=(NSUInteger)count; }
     NSMutableData *reply=[NSMutableData data]; BOOL complete=NO;
     while (sent==request.length && reply.length<=8*1024*1024) {

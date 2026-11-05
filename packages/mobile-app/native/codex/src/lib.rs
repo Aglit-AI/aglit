@@ -21,6 +21,10 @@ fn emit(callback: Callback, context: u64, value: Value) {
 async fn start(root: PathBuf) -> std::io::Result<InProcessAppServerClient> {
     let home = root.join("codex");
     let cwd = root.join("runtime");
+    // Shared access tokens are process-memory only. Clear the previous engine's
+    // ephemeral entry before binding, without touching file/keyring OAuth.
+    codex_login::auth::logout(&home, codex_config::types::AuthCredentialsStoreMode::Ephemeral,
+        codex_login::auth::AuthKeyringBackendKind::default())?;
     std::fs::create_dir_all(&home)?;
     std::fs::create_dir_all(&cwd)?;
     // The native app owns this home. Never load the development host's config/auth.
@@ -67,7 +71,20 @@ async fn start(root: PathBuf) -> std::io::Result<InProcessAppServerClient> {
 fn allowed(value: &Value) -> bool {
     // This capability is only given to the native React bridge, never a WebView.
     match value.get("method").and_then(Value::as_str) {
-        Some("account/login/start") => value["params"]["type"] == "chatgpt",
+        Some("account/login/start") => {
+            let params = &value["params"];
+            if params["type"] == "chatgpt" { true }
+            else if params["type"] == "chatgptAuthTokens" {
+                params.as_object().is_some_and(|fields| fields.keys().all(|key|
+                    ["type", "accessToken", "chatgptAccountId", "chatgptPlanType"].contains(&key.as_str())))
+                && params["accessToken"].as_str().is_some_and(|token|
+                    !token.is_empty() && token.len() <= 65536 && !token.chars().any(char::is_control))
+                && params["chatgptAccountId"].as_str().is_some_and(|id|
+                    !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control))
+                && (params.get("chatgptPlanType").is_none_or(|plan|
+                    plan.as_str().is_some_and(|value| value.len() <= 64 && !value.chars().any(char::is_control))))
+            } else { false }
+        },
         Some("account/read" | "account/login/cancel" | "account/logout" | "model/list" |
              "thread/start" | "thread/resume" | "turn/start" | "turn/interrupt" |
              "thread/realtime/start" | "thread/realtime/stop") => true,

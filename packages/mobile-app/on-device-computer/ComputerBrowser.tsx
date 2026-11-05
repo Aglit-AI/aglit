@@ -1,3 +1,4 @@
+import type { BrowserAccountNativeEvent } from './browserNativeSessionBridge';
 import type { MobileBrowserLinkRequest } from './browserLinks';
 import { browserDebuggerScript } from './browserDebugging';
 import { requireMobileNativeComponent } from '../components/common/mobileNativeComponent';
@@ -37,6 +38,8 @@ type BrowserChange = { tabId: string; ready: boolean; url: string; title: string
 const nativeModule = Platform.OS === 'android' ? NativeModules.MobileBrowserModule : NativeModules.MobileVitreModule;
 const native = nativeModule as undefined | {
   available: boolean; renderAvailable?: boolean; mcpAvailable?: boolean; persistentProfiles?: boolean;
+  accountSessionBridgeAvailable?: boolean;
+  replyAccountForTab?(tabId: string, scopeId: string, viewId: string, generation: number, documentId: string, script: string): Promise<void>;
   exchangeForTab?(tabId: string, id: string, message: string): Promise<string>; cancelForTab(tabId: string, id: string): void;
   exchangeForTabWithLease?(tabId: string, id: string, message: string, lease: string): Promise<string>;
   approveForTab(tabId: string, id: number, allow: boolean): void; backForTab(tabId: string): Promise<void>;
@@ -49,9 +52,31 @@ const native = nativeModule as undefined | {
 };
 const NativeBrowser = native ? requireMobileNativeComponent<ViewProps & {
   tabId: string; onChange: (event: NativeSyntheticEvent<BrowserChange>) => void;
+  accountBridge?: string; onAccountMessage?: (event: NativeSyntheticEvent<BrowserAccountNativeEvent>) => void;
 }>(Platform.OS === 'android' ? 'MobileBrowserView' : 'MobileVitreView') : null;
 
-const NativeBrowserScope = native ? requireMobileNativeComponent<ViewProps & { profileId: string; linuxHandle?: string; aglitOrigin?: string; aglitCookies?: string }>(Platform.OS === 'android' ? 'MobileBrowserScope' : 'MobileVitreBrowserScope') : null;
+const NativeBrowserScope = native ? requireMobileNativeComponent<ViewProps & { profileId: string; computerId: string; linuxHandle?: string; aglitOrigin?: string; aglitCookies?: string }>(Platform.OS === 'android' ? 'MobileBrowserScope' : 'MobileVitreBrowserScope') : null;
+
+function AccountBrowserView(props: ViewProps & { tabId: string; onChange(event: NativeSyntheticEvent<BrowserChange>): void }) {
+  const account = useContext(BrowserAccount);
+  const tab = useMemo(() => native?.accountSessionBridgeAvailable === true && native.replyAccountForTab
+    ? account?.sessionBridge?.forTab(props.tabId) : undefined, [account?.sessionBridge, props.tabId]);
+  useEffect(() => tab?.retain(), [tab]);
+  const configuration = tab?.configuration();
+  const onAccountMessage = async (event: NativeSyntheticEvent<BrowserAccountNativeEvent>) => {
+    if (!tab || !configuration || !native?.replyAccountForTab) return;
+    const message = event.nativeEvent;
+    try {
+      const script = await tab.handle(message);
+      if (script) {
+        const scope = JSON.parse(configuration).scope_id;
+        const documentId = JSON.parse(message.data).document_id;
+        await native.replyAccountForTab(props.tabId, scope, message.view_id, message.page_generation, documentId, script);
+      }
+    } catch { /* Navigation/account replacement invalidates the original reply destination. */ }
+  };
+  return NativeBrowser ? <NativeBrowser {...props} accountBridge={configuration} onAccountMessage={onAccountMessage} /> : null;
+}
 
 type BrowserProps = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; computer: OnDeviceComputer; active: boolean; onActivate: () => void };
 export function ComputerBrowser(props: BrowserProps) {
@@ -434,10 +459,10 @@ function ReadyComputerBrowser({ browserLink, onBrowserLinkHandled, computer, act
       storageError={storageError} onRetrySave={() => { lastSaved.current = ''; persist(); }}
       empty={!tab.url && !tab.loading && !tab.error} error={tab.error ? browserLoadError(tab.error) : undefined}>
       {startingLocal && <Text accessibilityLiveRegion="polite" style={s.small}>Opening your local page…</Text>}
-      {openedView && NativeBrowser && NativeBrowserScope ? <NativeBrowserScope key={profile.profileId} profileId={profile.profileId}
+      {openedView && NativeBrowser && NativeBrowserScope ? <NativeBrowserScope key={profile.profileId} profileId={profile.profileId} computerId={computer.state().device_id}
         aglitOrigin={account?.origin ? browserAccountOrigin(account.origin) ?? '' : ''} aglitCookies={JSON.stringify(account?.cookies ?? {})} linuxHandle={computer.browserLinuxHandle ?? ''} style={s.flex} collapsable={false}>
         {state.tabs.map(item => <View key={item.id} collapsable={false} style={[s.flex, item.id !== tab.id && { ...StyleSheet.absoluteFillObject, opacity: 0 }]} pointerEvents={item.id === tab.id ? 'auto' : 'none'} accessibilityElementsHidden={item.id !== tab.id} importantForAccessibility={item.id === tab.id ? 'auto' : 'no-hide-descendants'}>
-          <NativeBrowser tabId={item.id} style={s.flex} onChange={event => change(item.id, event.nativeEvent)} />
+          <AccountBrowserView tabId={item.id} style={s.flex} onChange={event => change(item.id, event.nativeEvent)} />
         </View>)}
       </NativeBrowserScope> : openedView ? <Text style={s.body}>Update Aglit to open websites in this browser.</Text> : null}
     </BrowserChrome>

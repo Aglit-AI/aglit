@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { ActiveChatIndicator } from "../multi-chat/ActiveChatIndicator";
 import { useMobileChatViewport } from "../shared/useMobileChatViewport";
 import { UserCard, getChatCardBubbleClass } from "../text/ChatCard";
+import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../../../api/private-native-runtime';
 
 const loadTimeline = () => import("../text/TextChatTimeline");
 const TextChatTimeline = lazy(() => loadTimeline().then(module => ({ default: module.TextChatTimeline })));
@@ -31,9 +32,10 @@ export function useNewChatSubmissionHandoff() {
   const [handoff, setHandoff] = useState<{
     scope: SubmissionScope;
     submission: SubmissionPreview;
+    native: ReturnType<typeof privateNativeRuntimeBridge>;
   } | null>(null);
   const retain = useCallback((scope: SubmissionScope, submission: SubmissionPreview) => {
-    setHandoff({ scope, submission });
+    setHandoff({ scope, submission, native: isPrivateNativeRuntimeView() ? privateNativeRuntimeBridge() : null });
   }, []);
   const release = useCallback((submission: SubmissionPreview) => {
     setHandoff(current => current?.submission === submission ? null : current);
@@ -41,8 +43,10 @@ export function useNewChatSubmissionHandoff() {
   const clear = useCallback(() => {
     setHandoff(null);
   }, []);
+  useEffect(() => subscribePrivateNativeRuntimeInvalidation(clear), [clear]);
   const select = (scope: SubmissionScope): SubmissionPreview | null => {
-    if (!handoff || !scope.account || !scope.deviceId || !scope.agentId || !scope.sessionId)
+    const native = handoff?.native && isPrivateNativeRuntimeView() && handoff.native === privateNativeRuntimeBridge();
+    if (!handoff || (!native && (!scope.account || !scope.deviceId)) || !scope.agentId || !scope.sessionId)
       return null;
     const retained = handoff.scope;
     return scope.account === retained.account &&

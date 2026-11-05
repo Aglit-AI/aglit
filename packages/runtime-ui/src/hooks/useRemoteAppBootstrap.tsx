@@ -1,3 +1,4 @@
+import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { desktopOAuthCallbackTarget } from '@aglit-ai/host-setup-shared/desktop-oauth-callback';
@@ -411,6 +412,8 @@ const resolveCanonicalPublicAppOrigin = (): string => {
     return getProductionAppOrigin();
   }
 
+  const nativeAccountOrigin = resolvePublicAccountOrigin('');
+  if (nativeAccountOrigin) return nativeAccountOrigin;
   const configuredOrigin = getConfiguredPublicApiOriginOverride();
   if (configuredOrigin) {
     return configuredOrigin;
@@ -2158,6 +2161,17 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           setShowTwoFactorPage(canPromptForRemoteLogin);
           return;
         }
+        // Root entry points must adopt the verified device route before mounting
+        // the desktop: its transport is scoped by the route, not the selector.
+        if (targetDeviceId && !hasExplicitScopedRoute) {
+          const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
+          replaceRoute({
+            deviceId: targetDeviceId,
+            view: routeTarget.view,
+            sessionId: routeTarget.sessionId,
+          });
+          return;
+        }
         setHasAuthorizedWorkspaceShell(true);
         const validatedScope = {
           deviceId: payloadDeviceId || effectiveDeviceId || null,
@@ -2240,10 +2254,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
               clientInstanceId: authenticateClientInstanceId,
               logPrefix: '[RemoteSurface]',
               authenticatedEmail: fallbackAuthenticatedEmail,
-              request: async authBody => {
+              request: async (authBody, { requestNonce }) => {
                 if (!isCurrentAuthCheck()) return null;
                 const authenticateResult = await authenticateRemoteSurface({
                   deviceId: payloadDeviceId || effectiveDeviceId || undefined,
+                  bootstrapNonce: requestNonce,
                   body: {
                     ...authBody,
                     ...(payloadDeviceId || effectiveDeviceId
@@ -2253,9 +2268,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
                 });
                 if (!isCurrentAuthCheck()) return null;
                 freshAuthenticationPayload = authenticateResult.payload;
-                return authenticateResult.ok && authenticateResult.payload?.authenticated === true
-                  ? authenticateResult.payload
-                  : null;
+                return authenticateResult.ok ? authenticateResult.payload : null;
               },
             });
             const authenticatePayload = result?.payload ?? null;
@@ -2421,6 +2434,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           setShowLoginDialog(canPromptForRemoteLogin && requiresEmail && !requiresTwoFactor);
           setShowTwoFactorPage(canPromptForRemoteLogin && requiresTwoFactor);
           return;
+        }
+
+        // The plaintext auth probe carries only enrollment status. Adopt workspace
+        // context after the fresh bootstrap has been verified and committed.
+        const verifiedFreshPayload = freshAuthenticationPayload as RemoteSurfaceAuthPayload | null;
+        if (verifiedFreshPayload?.authenticated === true) {
+          applyRemoteResolvedContextPayload(verifiedFreshPayload);
+          if (verifiedFreshPayload.aglitAccess) {
+            applyWorkspaceAccessPayload(verifiedFreshPayload.aglitAccess);
+          }
         }
 
         const initialAccountState = buildRemoteAuthenticatedAccountState({

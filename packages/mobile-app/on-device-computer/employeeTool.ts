@@ -1,10 +1,58 @@
+import { createMobileSsh, mobileSshDescription } from './mobileSsh';
+import { createMobileSharedCodexModels, type MobileSharedCodexModels } from './mobileSharedCodexModels';
+import { createMobileRemoteManagerTasks } from './remoteManagerTasks';
+import { createMobileRemoteManagerTerminal } from './remoteManagerTerminal';
 import schema from '@aglit-ai/types/schema/mobile-native-employee-tool.schema.json';
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
 import { validateNativeInput } from './schemaValidation';
 
-type Employee = { id: string; name: string; team?: string };
-export type MobileEmployeeTool = { description: string; execute(input: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> };
+import type { MobileEmployee as Employee } from './personalTeamTasks';
+type ChatSummary = Record<string, unknown> & { id: string; agentId: string; title?: string };
+
+function chatPage(result: Record<string, unknown>, offset: number, limit: number) {
+  if (result.success !== true || result.historySource !== undefined && result.historySource !== 'codex')
+    throw new Error('Employee chat history unavailable');
+  const raw = Array.isArray(result.summaries) ? result.summaries : result.historySource === undefined && Array.isArray(result.sessions) ? result.sessions : null;
+  if (!raw || raw.length > limit) throw new Error('Invalid employee chat page');
+  const summaries: ChatSummary[] = raw.map((item: unknown) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('Invalid employee chat identity');
+    const entry = item as Record<string, unknown>;
+    const id = typeof entry.id === 'string' ? entry.id : entry.sessionId;
+    if (typeof id !== 'string' || !id || typeof entry.agentId !== 'string' || !entry.agentId)
+      throw new Error('Invalid employee chat identity');
+    return { ...entry, id, agentId: entry.agentId, ...(typeof entry.title === 'string' ? { title: entry.title } : {}) };
+  });
+  const reportedCount = Number.isSafeInteger(result.totalCount) ? result.totalCount as number : Number.isSafeInteger(result.total) ? result.total as number : null;
+  if (reportedCount !== null && reportedCount < 0) throw new Error('Invalid employee chat count');
+  const pageEnd = offset + summaries.length;
+  const hasMore = typeof result.hasMore === 'boolean' ? result.hasMore : reportedCount !== null && pageEnd < reportedCount;
+  const paginationConsistent = typeof result.hasMore === 'boolean' &&
+    !(hasMore && !summaries.length) &&
+    !(result.totalCountExact === false && !hasMore) &&
+    (hasMore || reportedCount === null || reportedCount === pageEnd || !summaries.length && reportedCount <= offset);
+  // Older scoped endpoints can report an unfiltered total with hasMore=false.
+  // Preserve the page but explicitly mark it incomplete instead of claiming exhaustion.
+  const totalCount = result.totalCountExact === true || paginationConsistent && !hasMore ? reportedCount : null;
+  return { summaries, totalCount, hasMore, paginationConsistent,
+    historySource: result.historySource === 'codex' ? 'codex' : 'unspecified' };
+}
+
+function scopedConversation(result: Record<string, unknown>, row: ChatSummary) {
+  const conversation = result.conversation;
+  if (result.success !== true || !conversation || typeof conversation !== 'object' || Array.isArray(conversation))
+    throw new Error('Employee chat unavailable');
+  const record = conversation as Record<string, unknown>;
+  const chat = result.chat && typeof result.chat === 'object' && !Array.isArray(result.chat) ? result.chat as Record<string, unknown> : {};
+  const id = record.id ?? record.sessionId ?? result.sessionId;
+  const agentId = record.agentId ?? chat.agentId;
+  if (id !== row.id || agentId !== row.agentId) throw new Error('Chat identity mismatch');
+  return conversation as { id?: string; agentId?: string; sessionContext?: { hasOlderMessages?: boolean; nextMessageOffset?: number; nextMessageCursor?: string | null } };
+}
+
+export type MobileEmployeeExecutionMetadata = Readonly<{ riskScore?: number; toolReason?: string }>;
+
+export type MobileEmployeeTool = { sharedModels?: MobileSharedCodexModels; ssh: ReturnType<typeof createMobileSsh>; description: string; ensureSession(deviceId: string, signal?: AbortSignal): Promise<void>; execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata): Promise<Record<string, unknown>> };
 
 /** Uses the signed-in account's existing employee grants and pinned device sessions. */
 export function createMobileEmployeeTool(
@@ -12,37 +60,158 @@ export function createMobileEmployeeTool(
   roster: () => Employee[],
   ensureSession: (deviceId: string, signal?: AbortSignal) => Promise<void>
 ): MobileEmployeeTool {
+  const managerTasks = createMobileRemoteManagerTasks(getContext, ensureSession, roster);
+  const managerTerminal = createMobileRemoteManagerTerminal(getContext, ensureSession);
+  const ssh = createMobileSsh(getContext, ensureSession);
   return {
-    description: 'Communicate with employees authorized by the signed-in account. request_json actions: list; list_chats with employee_id and optional limit; get_chat with employee_id, agentId, sessionId; continue with those selectors and message. Only send follow-ups authorized by the current user task. A successful send is an acknowledgement, not proof the employee completed the work. After a send timeout, inspect the target chat before retrying. No employee creation, account changes or role overrides.',
-    async execute(input, signal) {
+    ssh,
+    sharedModels: createMobileSharedCodexModels(getContext, roster, ensureSession),
+    ensureSession,
+    description: 'Coordinate ICs authorized by the signed-in account. list returns all available employee computers; list_agents discovers the explicit agent_id for a target. list_chats pages authorized chat history with offset/limit; paginationConsistent=false means the page cannot establish exhaustion. search_chats searches one employee page, including message content by default; iterate every listed employee and every next_offset to cover all accessible history, and report failed/truncated pages. search_chat searches a chat message window; follow next_message_cursor with next_message_offset for older messages, reducing message_limit if text is truncated. get_chat reads original evidence with message_offset/message_cursor/message_limit. create_chat initializes an empty chat on an explicit employee_id/agent_id; continue sends an ordinary chat follow-up. Use create_task/continue_task below for durable delegated implementation tasks. Initialization/send timeouts have unknown outcomes: inspect chats before retrying. An acknowledgement is not completion. Roles grant no access; no account, employee or permission changes. ' + mobileSshDescription + ' ' + managerTasks.description + ' ' + managerTerminal.description + ' Other request_json actions must match: ' + JSON.stringify(schema),
+    async execute(input, signal, metadata) {
+      if (metadata?.riskScore !== undefined && (!Number.isInteger(metadata.riskScore) || metadata.riskScore < 0 || metadata.riskScore > 100)) throw new Error('Invalid employee risk classification');
       if (signal?.aborted) throw new Error('Employee action stopped');
+      if (input && typeof input === 'object' && !Array.isArray(input)) {
+        const action = String((input as Record<string, unknown>).action);
+        if (action === 'ssh_execute') return ssh(input, signal);
+        if (['list_roster', 'list_tasks', 'get_task', 'get_run', 'create_task', 'continue_task', 'run_task'].includes(action))
+          return managerTasks.execute(input, signal, metadata);
+        if (['open_terminal', 'execute_command', 'read_terminal', 'close_terminal'].includes(action))
+          return managerTerminal.execute(input, signal, metadata);
+      }
       validateNativeInput(schema, input);
-      const value = input as { action: string; employee_id?: string; agentId?: string; sessionId?: string; limit?: number; message?: string };
+      const value = input as { action: string; employee_id?: string; agentId?: string; sessionId?: string; limit?: number; offset?: number; message?: string; agent_id?: string; query?: string; search_content?: boolean; session_id?: string; message_offset?: number; message_limit?: number; message_cursor?: string };
       const context = getContext();
       if (!context.accountId) throw new Error('Sign in to communicate with other employees');
       const employees = roster();
-      if (value.action === 'list') return { success: true, employees };
+      if (value.action === 'list') return { success: true, coordination_role: 'manager', employees: employees.map(entry => ({ ...entry, coordination_role: 'ic' })) };
       const employee = employees.find(entry => entry.id === value.employee_id);
       if (!employee || !context.deviceIds.includes(employee.id)) throw new Error('Employee unavailable');
       const client = createRuntimeApiClient({ baseUrl: context.runtimeBaseUrl, context: 'remote' });
+      const assertOriginalScope = () => {
+        const current = getContext();
+        if (current.accountId !== context.accountId || current.scopeId !== context.scopeId ||
+            !current.deviceIds.includes(employee.id) || !roster().some(entry => entry.id === employee.id))
+          throw new Error('Employee account scope changed');
+        if (signal?.aborted) throw new Error('Employee action stopped');
+      };
+      await ensureSession(employee.id, signal);
+      assertOriginalScope();
+      const read = async (path: string) => {
+        assertOriginalScope();
+        const result = await performVerifiedMobileDeviceRequest(context.scopeId, employee.id, { method: 'GET', path },
+          () => ({ ...getContext(), ...(signal ? { signal } : {}) }));
+        assertOriginalScope(); return result;
+      };
+      const chatPageRequest = (limit: number, offset: number) => read(client.url(RuntimeApiEndpoint.LIST_CHATS, {},
+        { query: { deviceId: employee.id, limit, offset } }));
+      if (value.action === 'list_agents' || value.action === 'create_chat') {
+        const result = await read(client.url(RuntimeApiEndpoint.LIST_AGENTS, {}, { query: { deviceId: employee.id } }));
+        if (result.success !== true || !Array.isArray(result.agents)) throw new Error('Employee agent catalogue unavailable');
+        const agents = result.agents.filter((entry: any) => typeof entry?.id === 'string').map((entry: any) => ({ agent_id: entry.id, name: entry.name }));
+        if (value.action === 'list_agents') return { success: true, employee_id: employee.id, agents };
+        if (!agents.some(entry => entry.agent_id === value.agent_id)) throw new Error('Select an agent returned by list_agents');
+        assertOriginalScope();
+        const created = await performVerifiedMobileDeviceRequest(context.scopeId, employee.id, {
+          method: 'POST', path: client.url(RuntimeApiEndpoint.INIT_SESSION, {}, { query: { deviceId: employee.id } }),
+          body: { agentId: value.agent_id, remotelyInitiated: true, userInitiated: false, focus: false },
+        }, () => ({ ...getContext(), ...(signal ? { signal } : {}) }));
+        assertOriginalScope();
+        if (created.success !== true || typeof created.sessionId !== 'string') throw new Error('Chat initialization did not return a session; inspect history before retrying');
+        return { success: true, employee_id: employee.id, agent_id: value.agent_id, session_id: created.sessionId, state: 'initialized', work_started: false };
+      }
+      const searchChat = async (row: ChatSummary, messageOffset = 0) => {
+        const detail = await read(client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId: row.id },
+          { query: { deviceId: employee.id, agentId: row.agentId, messageOffset, ...(value.message_cursor ? { messageCursor: value.message_cursor } : {}), messageLimit: value.message_limit ?? 100 } }));
+        const conversation = scopedConversation(detail, row);
+        const extracted = employeeConversationText(conversation), pagination = conversation.sessionContext;
+        const hasMore = typeof pagination?.hasOlderMessages === 'boolean' ? pagination.hasOlderMessages : null;
+        const next = pagination?.nextMessageOffset;
+        const cursor = pagination?.nextMessageCursor;
+        if (hasMore === true && (!Number.isSafeInteger(next) || next! < messageOffset ||
+          (!(typeof cursor === 'string' && cursor.length > 0 && cursor !== value.message_cursor) && next! <= messageOffset))) throw new Error('Invalid chat message page');
+        return { ...extracted, has_more: hasMore, next_message_offset: hasMore === true ? next : null,
+          next_message_cursor: hasMore === true && typeof cursor === 'string' ? cursor : null };
+      };
+      if (value.action === 'search_chat') {
+        const query = value.query!.trim().toLocaleLowerCase();
+        if (!query) throw new Error('Enter a search query');
+        const found = await searchChat({ id: value.session_id!, agentId: value.agent_id! }, value.message_offset ?? 0);
+        const at = found.text.toLocaleLowerCase().indexOf(query);
+        return { success: true, employee_id: employee.id, agent_id: value.agent_id, session_id: value.session_id,
+          matched: at >= 0, excerpt: at >= 0 ? found.text.slice(Math.max(0, at - 120), at + query.length + 240) : null,
+          has_more: found.has_more, next_message_offset: found.next_message_offset, next_message_cursor: found.next_message_cursor, text_truncated: found.truncated,
+          message_offset: value.message_offset ?? 0, message_limit: value.message_limit ?? 100, snapshot_consistent: false };
+      }
+      if (value.action === 'search_chats') {
+        const limit = value.limit ?? 5, offset = value.offset ?? 0;
+        const page = chatPage(await chatPageRequest(limit, offset), offset, limit);
+        const rows = page.summaries, query = value.query!.trim().toLocaleLowerCase();
+        if (!query) throw new Error('Enter a search query');
+        if (rows.length > limit || (page.hasMore === true && rows.length === 0)) throw new Error('Invalid native chat page');
+        const matches: Record<string, unknown>[] = [], incomplete: Record<string, unknown>[] = [];
+        if (!page.paginationConsistent) incomplete.push({ reason: 'chat_pagination_inconsistent', offset });
+        for (const row of rows.slice(0, limit)) {
+          assertOriginalScope();
+          if (typeof row?.id !== 'string' || typeof row.agentId !== 'string') throw new Error('Invalid native chat identity');
+          let text = row.title ?? '', truncated = false;
+          if (!text.toLocaleLowerCase().includes(query) && value.search_content !== false) {
+            try {
+              const extracted = await searchChat(row);
+              text += '\n' + extracted.text; truncated = extracted.truncated;
+              if (extracted.has_more === true) incomplete.push({ session_id: row.id, agent_id: row.agentId, reason: 'chat_history_window', next_message_offset: extracted.next_message_offset, next_message_cursor: extracted.next_message_cursor });
+              else if (extracted.has_more === null) incomplete.push({ session_id: row.id, agent_id: row.agentId, reason: 'chat_pagination_unavailable' });
+            } catch {
+              assertOriginalScope();
+              incomplete.push({ session_id: row.id, reason: 'chat_read_failed' }); continue;
+            }
+          }
+          if (truncated) incomplete.push({ session_id: row.id, agent_id: row.agentId, reason: 'chat_text_limit', message_offset: 0 });
+          const at = text.toLocaleLowerCase().indexOf(query);
+          if (at >= 0) matches.push({ employee_id: employee.id, agent_id: row.agentId, session_id: row.id,
+            title: row.title, excerpt: text.slice(Math.max(0, at - 120), at + query.length + 240) });
+        }
+        assertOriginalScope();
+        return { success: true, employee_id: employee.id, matches, incomplete, scanned: rows.length,
+          has_more: page.hasMore === true, next_offset: page.hasMore === true ? offset + rows.length : null,
+          total_count: page.totalCount, search_content: value.search_content !== false, snapshot_consistent: false };
+      }
       let request: { method: 'GET' | 'POST'; path: string; body?: unknown };
       if (value.action === 'list_chats') {
-        request = { method: 'GET', path: client.url(RuntimeApiEndpoint.LIST_CHATS, {}, { query: { deviceId: employee.id, limit: value.limit ?? 20 } }) };
+        const limit = value.limit ?? 20, offset = value.offset ?? 0;
+        const page = chatPage(await chatPageRequest(limit, offset), offset, limit);
+        return { success: true, employee_id: employee.id, ...page, next_offset: page.hasMore ? offset + page.summaries.length : null };
       } else if (value.action === 'get_chat') {
-        request = { method: 'GET', path: client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId: value.sessionId! }, { query: { deviceId: employee.id, agentId: value.agentId! } }) };
+        request = { method: 'GET', path: client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId: value.sessionId! }, { query: { deviceId: employee.id, agentId: value.agentId!, ...(value.message_offset !== undefined ? { messageOffset: value.message_offset } : {}), ...(value.message_limit !== undefined ? { messageLimit: value.message_limit } : {}), ...(value.message_cursor ? { messageCursor: value.message_cursor } : {}) } }) };
       } else {
         request = { method: 'POST', path: client.url(RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC, {}, { query: { deviceId: employee.id } }), body: { agentId: value.agentId, sessionId: value.sessionId, query: value.message, message: value.message } };
       }
-      await ensureSession(employee.id, signal);
       const currentContext = () => ({ ...getContext(), ...(signal ? { signal } : {}) });
       if (value.action === 'continue') {
         const existing = await performVerifiedMobileDeviceRequest(context.scopeId, employee.id, {
           method: 'GET', path: client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId: value.sessionId! }, { query: { deviceId: employee.id, agentId: value.agentId! } }),
         }, currentContext);
-        const conversation = existing.conversation as { id?: string; agentId?: string } | undefined;
-        if (existing.success !== true || conversation?.id !== value.sessionId || conversation.agentId !== value.agentId) throw new Error('Existing employee chat required');
+        scopedConversation(existing, { id: value.sessionId!, agentId: value.agentId! });
       }
-      return performVerifiedMobileDeviceRequest(context.scopeId, employee.id, request, currentContext);
+      assertOriginalScope();
+      const result = await performVerifiedMobileDeviceRequest(context.scopeId, employee.id, request, currentContext);
+      assertOriginalScope();
+      if (value.action === 'get_chat') scopedConversation(result, { id: value.sessionId!, agentId: value.agentId! });
+      return result;
     },
   };
+}
+
+
+function employeeConversationText(conversation: unknown): { text: string; truncated: boolean } {
+  const parts: string[] = [], stack: unknown[] = [conversation];
+  const fields = ['title', 'text', 'content', 'messages', 'conversationHistory', 'history', 'turns', 'entries', 'items', 'message'];
+  let length = 0, nodes = 0, omitted = false;
+  while (stack.length && length < 262144 && nodes++ < 10000) {
+    const item = stack.pop();
+    if (typeof item === 'string') { const text = item.slice(0, 262144 - length); if (text.length < item.length) omitted = true; parts.push(text); length += text.length; }
+    else if (Array.isArray(item)) { if (item.length > 1000) omitted = true; stack.push(...item.slice(0, 1000).reverse()); }
+    else if (item && typeof item === 'object') for (const key of fields) if (key in item) stack.push((item as Record<string, unknown>)[key]);
+  }
+  return { text: parts.join('\n'), truncated: omitted || stack.length > 0 || length >= 262144 || nodes >= 10000 };
 }

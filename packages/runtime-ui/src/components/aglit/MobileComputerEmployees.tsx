@@ -16,10 +16,12 @@ export function MobileComputerEmployees({ onClose }: { onClose(): void }) {
       async list(cursor) {
         const page: MobileComputerPage = await bridge.list(cursor ? { cursor } : undefined);
         if (!page || Object.keys(page).some(key => !['computers', 'nextCursor'].includes(key)) || !Array.isArray(page.computers) || page.computers.length > 100 ||
-            page.computers.some(item => !item || Object.keys(item).sort().join(',') !== 'id,name' || typeof item.id !== 'string' || !/^(legacy|[a-f0-9-]{36})$/.test(item.id) || typeof item.name !== 'string' || item.name.length > 120) ||
+            page.computers.some(item => !item || Object.keys(item).some(key => !['id', 'name', 'preview', 'background', 'canDelete', 'canSelect'].includes(key)) || (item.preview !== undefined && (typeof item.preview !== 'string' || item.preview.length > 32792 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(item.preview))) || (item.background !== undefined && (typeof item.background !== 'string' || !/^#[a-f0-9]{6}$/i.test(item.background))) || (item.canDelete !== undefined && typeof item.canDelete !== 'boolean') || (item.canSelect !== undefined && typeof item.canSelect !== 'boolean') || typeof item.id !== 'string' || !/^(legacy|[a-f0-9-]{36})$/.test(item.id) || typeof item.name !== 'string' || item.name.length > 120) ||
             (page.nextCursor !== undefined && (typeof page.nextCursor !== 'string' || !/^(legacy|[a-f0-9-]{36})$/.test(page.nextCursor)))) throw new Error('Mobile employee list unavailable');
         return { ...page, computers: page.computers.map(computer => ({ ...computer, name: computer.id === 'legacy' && computer.name === 'This phone' ? 'Lucas' : computer.name })) };
       },
+      ...(bridge.create ? { create: () => bridge.create!() } : {}),
+      ...(bridge.delete ? { delete: (id: string) => bridge.delete!({ id }) } : {}),
       select: id => bridge.select({ id }),
       ...(bridge.edit ? { edit: (id: string) => bridge.edit!({ id }) } : {}),
     };
@@ -65,4 +67,20 @@ export function MobileEmployeeLoginFooter({ onClose }: { onClose(): void }) {
     <button type="button" disabled={signingIn} onClick={() => void signIn()} className="min-h-12 w-full rounded-xl bg-neutral-900 px-4 text-sm font-semibold text-white disabled:opacity-50">Login to view other employees</button>
     {signInError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{signInError}</p>}
   </footer>;
+}
+
+/** Pairing must not trap the native app on a previously selected computer. */
+export function MobilePairingComputerSelector() {
+  const [bridge, setBridge] = useState(getMobileComputersBridge);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const update = () => setBridge(getMobileComputersBridge());
+    window.addEventListener('aglit-mobile-computers-changed', update); update();
+    return () => window.removeEventListener('aglit-mobile-computers-changed', update);
+  }, []);
+  if (!bridge) return null;
+  return <div className="space-y-2">
+    <button type="button" className="min-h-11 text-sm font-semibold underline" aria-expanded={open} onClick={() => setOpen(value => !value)}>Choose another computer</button>
+    {open && <MobileComputerEmployees onClose={() => setOpen(false)} />}
+  </div>;
 }

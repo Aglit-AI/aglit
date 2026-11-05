@@ -1,3 +1,6 @@
+import { REMOTE_SESSION_TOKEN_STORAGE_KEY, REMOTE_SESSION_ID_STORAGE_KEY, SIGNING_KEYS_STORAGE_KEY, ENCRYPTION_KEYS_STORAGE_KEY } from '../config/mobileStorageKeys';
+import { buildMobileSessionMaterialScript } from '../utils/mobileSessionMaterialScript';
+import { signVerifiedMobileDeviceRequest } from '../utils/signVerifiedMobileDeviceRequest';
 import { assertMobileRequestProof } from '../utils/mobileRequestProof';
 import { verifyNativeClientEnrollment } from '../utils/mobileDeviceIdentity';
 import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
@@ -30,10 +33,6 @@ import {
   shouldRecoverMobileWebViewHydration,
 } from '../utils/mobileWebViewRuntimeRecovery';
 
-const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
-const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
-const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
-const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
 const MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX = 'aglit_mobile_composer_draft_';
 
 type MobileComposerDraftWriteState = {
@@ -874,36 +873,7 @@ export function useMobileChatWebViewBridge(props: any) {
         injectSafeMobileJavaScript(
           responseWebViewRef.current,
           'remote-session-material-response',
-          `
-            (function() {
-              var material = ${JSON.stringify(material)};
-              if (material.remoteDeviceId) {
-                window.__AGLIT_REMOTE_SESSION_DEVICE_ID__ = material.remoteDeviceId;
-                try { window.localStorage.setItem('aglit.remoteSession.deviceId', material.remoteDeviceId); } catch (error) {}
-              }
-              if (material.remoteSessionId) {
-                window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = material.remoteSessionId;
-                window.__AGLIT_REMOTE_SESSION_ID__ = material.remoteSessionId;
-                try { window.localStorage.setItem('aglit.remoteSession.sessionId', material.remoteSessionId); } catch (error) {}
-              }
-              if (material.remoteSessionToken) {
-                window.__AGLIT_REMOTE_SESSION_TOKEN__ = material.remoteSessionToken;
-                try { window.localStorage.setItem('aglit.remoteSession.token', material.remoteSessionToken); } catch (error) {}
-                document.cookie = 'aglit_remote_session=' + encodeURIComponent(material.remoteSessionToken) + '; path=/; SameSite=Lax';
-                document.cookie = 'aglit_remote_session_token=' + encodeURIComponent(material.remoteSessionToken) + '; path=/; SameSite=Lax';
-              }
-              if (material.clientInstanceId) {
-                window.__AGLIT_REMOTE_CLIENT_ID__ = material.clientInstanceId;
-                try { window.localStorage.setItem('aglit.remoteSession.clientId', material.clientInstanceId); } catch (error) {}
-              }
-              if (material.signingKeys) {
-                window.__AGLIT_RESTORED_SIGNING_KEYS__ = material.signingKeys;
-              }
-              window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = material.encryptionKeys;
-              window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', { detail: { source: 'requestRemoteSessionMaterial' } }));
-            })();
-            true;
-          `
+          buildMobileSessionMaterialScript(material)
         );
         return;
       }
@@ -1003,6 +973,16 @@ export function useMobileChatWebViewBridge(props: any) {
           const nativeVoiceKey = nativeCryptoRef.current!.resolveNativeVoiceKey({
             scopeId: parsed.scopeId, deviceId: parsed.deviceId, sessionId: parsed.remoteSessionId,
           }, payload.aesKeyBase64);
+          const scopedVoice = nativeCryptoContextRef.current();
+          if (!scopedVoice.sessionToken || scopedVoice.deviceId !== parsed.deviceId ||
+              scopedVoice.sessionId !== parsed.remoteSessionId) {
+            throw new Error('native_voice_session_mismatch');
+          }
+          nativeVoiceHeaders['x-aglit-remote-session'] = scopedVoice.sessionToken;
+          const nativeBearer = nativeVoiceHeaders.Authorization ?? nativeVoiceHeaders.authorization;
+          if (typeof nativeBearer === 'string' && /^Bearer\s+\S+$/i.test(nativeBearer.trim())) {
+            nativeVoiceHeaders['x-aglit-user-token'] = nativeBearer.trim().replace(/^Bearer\s+/i, '');
+          }
           const result = await MobileVoiceSessionModule.startVoiceTransport({
             wsUrl: typeof payload.wsUrl === 'string' ? payload.wsUrl : '',
             configJson: typeof payload.configJson === 'string' ? payload.configJson : '{}',
@@ -1362,12 +1342,12 @@ export function useMobileChatWebViewBridge(props: any) {
                 signingKeysRef.current?.publicKeyBase64 !== signingKeys.publicKeyBase64)
                 throw Error('Native enrollment scope changed');
             } else {
-            if (!dataToSign || !nonce || !currentSession?.sessionToken ||
-                currentSession.verifiedAccountId !== signingScope.accountId ||
-                !/^[0-9a-f]{64}$/.test(currentSession.verifiedIdentityFingerprint ?? '')) throw new Error('native_request_proof_required');
-            assertMobileRequestProof(dataToSign, nonce, currentSession.sessionToken, signingScope.deviceId, bodyJson);
+            signature = signVerifiedMobileDeviceRequest({
+              accountId: signingScope.accountId, deviceId: signingScope.deviceId, session: currentSession,
+              signing: signingKeys, dataToSign: dataToSign ?? '', nonce: nonce ?? '', bodyJson,
+            }, signRawWithKey);
             }
-            signature = signRawWithKey(signingKeys.privateKeyBase64, dataToSign, signingKeys.algorithm ?? 'Ed25519');
+            if (signature === null) signature = signRawWithKey(signingKeys.privateKeyBase64, dataToSign, signingKeys.algorithm ?? 'Ed25519');
           } catch (error) {
             errorMessage = String(error);
           }

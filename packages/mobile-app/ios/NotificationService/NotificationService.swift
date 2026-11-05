@@ -148,7 +148,8 @@ class NotificationService: UNNotificationServiceExtension {
         recordStage("verified")
         if let title = decryptedData["title"] as? String { bestAttemptContent.title = title }
         if let body = notificationBody(from: decryptedData) { bestAttemptContent.body = body }
-        if let category = decryptedData["category"] as? String { bestAttemptContent.categoryIdentifier = category }
+        // Direct notification actions used an unencrypted capability endpoint.
+        // Keep the category blank; Open Chat uses the verified app route instead.
         if let subtitle = decryptedData["subtitle"] as? String { bestAttemptContent.subtitle = subtitle }
         bestAttemptContent.sound = .default
         bestAttemptContent.userInfo = Dictionary(uniqueKeysWithValues: decryptedData.map { (AnyHashable($0.key), $0.value) })

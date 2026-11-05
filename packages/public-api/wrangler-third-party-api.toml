@@ -17,5 +17,10 @@ MESHY_API_BASE_URL = "https://api.meshy.ai"
 binding = "SCOPED_REMOTE_DEVICES"
 id = "99aecf1a9c394b069baf7342883406de"
 
+[[r2_buckets]]
+binding = "AGLIT_ARTIFACTS"
+bucket_name = "aglit-package-artifacts"
+preview_bucket_name = "aglit-package-artifacts-preview"
+
 [observability]
 enabled = true

@@ -181,8 +181,10 @@ import {
   shouldUseCompactStreamThumbnails,
 } from './newChatCompactStreamViewport';
 
-const ChatDialog = React.lazy(() => import('../components/chat/dialog/ChatDialog').then(module => ({ default: module.ChatDialog })));
-const RemoteChatPage = React.lazy(() => import('../pages/RemoteChatPage').then(module => ({ default: module.RemoteChatPage })));
+const loadChatDialog = () => import('../components/chat/dialog/ChatDialog').then(module => ({ default: module.ChatDialog }));
+const ChatDialog = React.lazy(loadChatDialog);
+const loadRemoteChatPage = () => import('../pages/RemoteChatPage').then(module => ({ default: module.RemoteChatPage }));
+const RemoteChatPage = React.lazy(loadRemoteChatPage);
 const TodoListDialog = React.lazy(() => import('../components/chat/shared/TodoListDialog').then(module => ({ default: module.TodoListDialog })));
 
 const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undefined): boolean =>
@@ -2286,6 +2288,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
     resolvedVoiceProvider === null || resolvedVoiceProvider === 'system' ? systemVoiceProvider : resolvedVoiceProvider,
     mobileNativeRuntimeVoiceAvailable()
   );
+  React.useEffect(() => {
+    // Load the existing chat and card renderer while the user is on the composer,
+    // instead of starting its module waterfall after text or Voice navigation.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        void Promise.all([loadChatDialog(), loadRemoteChatPage()]).catch(() => {});
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const workspaceLaunchAgentId = React.useMemo(() => {
     const candidates = [sessionLaunchAgentId, primaryAssistantId];
     for (const candidate of candidates) {
@@ -4372,16 +4384,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
       clientInstanceId,
       logPrefix: '[NewChatPage]',
-      request: async authBody => {
+      request: async (authBody, { requestNonce }) => {
         const { ok, payload } = await authenticateRemoteSurface({
           deviceId,
+          bootstrapNonce: requestNonce,
           headers: deviceId ? { 'X-Aglit-Device-Label': `remote-device:${deviceId}` } : undefined,
           body: {
             ...authBody,
             ...(deviceId ? { deviceId } : {}),
           },
         });
-        if (!ok || payload?.authenticated !== true) {
+        if (!ok || !payload) {
           throw new Error(
             payload && typeof payload.message === 'string'
               ? payload.message
@@ -4419,7 +4432,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         chatContext: runtimeAPI.getContext(),
         remoteScoped: isRemoteScopedLocation(),
       });
-      if (isRemoteScopedLocation()) {
+      if (isRemoteScopedLocation() && !isPrivateNativeRuntimeView()) {
         await ensureRemoteScopedSession();
       }
       const resolvedAutoApproveTools =
@@ -6535,10 +6548,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
         setLaunchingVoice(true);
         try {
+          void loadRemoteChatPage().catch(() => {});
           const voiceSessionId = await createSession();
           if (!voiceSessionId) return;
           const voiceAgentId =
             getCreatedSessionAgentId(voiceSessionId, sessionLaunchAgentId || agentId) || agentId;
+          markOptimisticRemoteSessionActive(voiceSessionId, voiceAgentId, agentDisplayName);
+          openChatViewForSession(voiceSessionId, { mode: 'voice', agentId: voiceAgentId });
           const voiceModeResult = await runtimeAPI.updateVoiceMode(
             voiceAgentId,
             voiceSessionId,
@@ -6546,8 +6562,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
           );
           if (!voiceModeResult.success)
             throw new Error(voiceModeResult.error || 'Failed to enable voice mode');
-          markOptimisticRemoteSessionActive(voiceSessionId, voiceAgentId, agentDisplayName);
-          openChatViewForSession(voiceSessionId, { mode: 'voice', agentId: voiceAgentId });
           if (transcript.trim()) {
             await queuePendingRemoteNewChatLaunch({
               message: transcript.trim(),
@@ -6699,7 +6713,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           deviceId: effectiveRemoteDeviceId,
         })
       : activeChatSessionId;
-  const localSubmittedTurn = remoteScopeAuthReady
+  const localSubmittedTurn = (isPrivateNativeRuntimeView() || remoteScopeAuthReady)
     ? selectSubmissionHandoff({
         account: submissionAccount,
         workspace: selectedWorkspace.id,

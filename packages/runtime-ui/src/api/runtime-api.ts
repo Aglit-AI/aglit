@@ -1,3 +1,4 @@
+import { getPublicAppOrigin } from '../config/service-endpoints';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, revokeWarmChatRead, warmChatReadInvalidation } from '../utils/warmChatRead';
 import {isCustomerHostGuestView,customerHostResponse,customerHostChatReceipt} from './customer-host-transport';
@@ -8,6 +9,7 @@ import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './
 import { getRemoteUserEmail } from '../config/api-auth-storage';
 import { isLocalDesktopRoute } from '../config/remote-route-paths';
 import { commitNativeRemoteBootstrap, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import { decodeVerifiedEstablishedBootstrapResponse } from '@aglit-ai/public-api-client/browser-remote-session-manager';
 import type { RemoteRequestProofContext } from '@aglit-ai/crypto/request-signing';
 /* eslint-disable max-lines */
 /**
@@ -278,7 +280,6 @@ const normalizeRuntimeAgentId = (value: string | null | undefined): string | nul
 import {
   getApiBaseUrl,
   getDesktopLocalApiBaseUrl,
-  getApiUrl,
   clearPublicChatAuthSessionId,
   clearRemoteSessionId,
   clearRemoteSessionToken,
@@ -294,7 +295,6 @@ import {
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
   REMOTE_SESSION_TOKEN_STORAGE_KEY,
   REMOTE_API_PREFIX,
-  getRemoteUserAuthHeaders,
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
   setRemoteSessionId,
@@ -315,9 +315,7 @@ export type RuntimeEncryptedPayloadEnvelope = EncryptedPayloadEnvelope;
 
 const runtimePublicApiClient = publicApiClient.createPublicApiClient({
   baseUrl:
-    typeof window !== 'undefined' && typeof window.location?.origin === 'string'
-      ? window.location.origin
-      : 'https://console.aglit.ai',
+    getPublicAppOrigin(),
   credentials: 'include',
   security: {
     verifyDeviceIdentity: verifyRemoteBootstrapIdentity,
@@ -1261,6 +1259,14 @@ const normalizeRequestPath = (path: string): string => {
   return path.split('?')[0] ?? path;
 };
 
+const isEstablishedRemoteAuthPath = (path: string): boolean => {
+  const pathname = normalizeRequestPath(path);
+  return pathname === '/auth/session' ||
+    /^\/remote-access\/(?:user\/|public\/)?api\/auth\/session$/.test(pathname);
+};
+
+const verifiedEstablishedAuthPayloadByResponse = new WeakMap<Response, publicApiClient.PublicApiSecurityBootstrapPayload>();
+
 const extractSessionIdFromPath = (path: string): string | null => {
   if (!path) {
     return null;
@@ -1299,7 +1305,6 @@ const isPublicAuthPath = (path: string): boolean => {
   const normalizedPath = normalizeRequestPath(path);
   return (
     normalizedPath === '/auth' ||
-    normalizedPath.endsWith('/auth') ||
     normalizedPath === `${REMOTE_API_PREFIX}/auth`
   );
 };
@@ -1657,18 +1662,22 @@ const repairRemoteSessionAuth = async (
       externalSigningKeyAlgorithm: isMobileRemoteEmbedContext()
         ? (window as any).__AGLIT_RESTORED_SIGNING_KEYS__?.algorithm
         : null,
-      request: async authBody => {
+      request: async (authBody, { requestNonce }) => {
         const response = await fetch(buildUrlForContext(context, authPath), {
           method: 'POST',
           credentials: 'include',
-          headers,
+          headers: {
+            ...headers,
+            'X-Aglit-Bootstrap-Version': '2',
+            'X-Aglit-Bootstrap-Nonce': requestNonce,
+          },
           body: JSON.stringify({
             ...authBody,
             ...(deviceId ? { deviceId } : {}),
           }),
         });
         const payload = await readRemoteAuthPayload(response);
-        if (!response.ok || payload?.authenticated !== true) {
+        if (!response.ok) {
           authFailureReason =
             payload?.reason ?? payload?.error ?? payload?.message ?? `http_${response.status}`;
           console.warn('[RuntimeAPI] Remote session auth repair failed', {
@@ -2369,7 +2378,11 @@ const makeRequest = async <T>(
 
   let parsedBody: any;
   try {
-    parsedBody = isRemoteSessionContext && !isPublicAuthPath(path)
+    parsedBody = isRemoteSessionContext && response.ok && method === 'GET' && isEstablishedRemoteAuthPath(path)
+      ? (await decodeVerifiedEstablishedBootstrapResponse(response,
+          headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
+          remoteSessionAesKeyBase64 ?? '')).payload
+      : isRemoteSessionContext && !isPublicAuthPath(path)
       ? await (await decodeRemoteHttpResponse(response, {
           requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
           binaryRepresentation: 'json',
@@ -3090,12 +3103,18 @@ const makeRawRequest = async (
   }
 
   assertRequestScope();
-  const decodedResponse = isRemoteSessionContext && !isPublicAuthPath(path)
+  const verifiedEstablished = isRemoteSessionContext && response.ok && method === 'GET' && isEstablishedRemoteAuthPath(path)
+    ? await decodeVerifiedEstablishedBootstrapResponse(response,
+        headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
+        responseKeySnapshot ?? '')
+    : null;
+  const decodedResponse = verifiedEstablished?.response ?? (isRemoteSessionContext && !isPublicAuthPath(path)
     ? await decodeRemoteHttpResponse(response, {
       requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
       isEnvelope: isEncryptedEnvelope,
       decrypt: envelope => decryptInRemoteScope(assertRequestScope, envelope, responseKeySnapshot),
-    }) : response;
+    }) : response);
+  if (verifiedEstablished) verifiedEstablishedAuthPayloadByResponse.set(decodedResponse, verifiedEstablished.payload);
   assertRequestScope();
   return decodedResponse;
 };
@@ -3408,7 +3427,7 @@ export class RuntimeAPI {
       if (this.isSharedRemoteContext() && response.sessionOwnerToken) {
         setPublicChatSessionOwnerToken(response.sessionId, response.sessionOwnerToken);
       }
-      if (this.isSharedRemoteContext() && !hasRemoteAccessContext()) {
+      if (this.isSharedRemoteContext() && !hasRemoteAccessContext() && !isPrivateNativeRuntimeView()) {
         try {
           await this.checkAuth(response.sessionId);
         } catch (error) {
@@ -3945,7 +3964,9 @@ export class RuntimeAPI {
       // route creates an error/toast loop that can saturate the renderer.
       return { authenticated: true };
     }
-    const routePath = this.getRoutePath(RuntimeApiEndpoint.CHECK_AUTH);
+    const routePath = effectiveContext === 'remote' && getRemoteSessionToken()
+      ? this.getRoutePath(RuntimeApiEndpoint.CHECK_ESTABLISHED_REMOTE_AUTH)
+      : this.getRoutePath(RuntimeApiEndpoint.CHECK_AUTH);
     const path = routePath;
     const pathWithSession = (() => {
       if (typeof window === 'undefined') {
@@ -4152,24 +4173,12 @@ export class RuntimeAPI {
           throw new Error('Remote account or device changed during identity verification');
         }
       };
-      const authUrl = getApiUrl('/auth');
-      const headers: Record<string, string> = {
-        ...getRemoteUserAuthHeaders(),
-        'X-Requested-With': 'XMLHttpRequest',
-        'Cache-Control': 'no-cache',
-      };
-      if (sessionToken) {
-        headers['X-Aglit-Remote-Session'] = sessionToken;
-      }
-
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000);
       let payload: any = null;
       try {
-        const response = await fetch(authUrl, {
-          method: 'GET',
-          credentials: 'include',
-          headers,
+        const response = await this.fetchRaw('GET', '/auth/session', undefined, {
+          cache: 'no-store',
           signal: controller.signal,
         });
         if (!response.ok) {
@@ -5068,6 +5077,12 @@ export const runtimeAPI = {
     options: publicApiClient.ApplyPublicApiSecurityBootstrapOptions
   ): Promise<publicApiClient.PublicApiSecurityBootstrapResult> {
     return requireRuntimePublicApiSecurity().applyBootstrapPayload(payload, options);
+  },
+
+  readVerifiedEstablishedAuthPayload(response: Response): publicApiClient.PublicApiSecurityBootstrapPayload {
+    const payload = verifiedEstablishedAuthPayloadByResponse.get(response);
+    if (!payload) throw new Error('Verified established remote auth response required.');
+    return payload;
   },
 
   authenticateAndCommitSecurityBootstrap(

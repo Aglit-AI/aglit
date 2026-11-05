@@ -2,7 +2,9 @@
 #import <React/RCTEventEmitter.h>
 #import <React/RCTViewManager.h>
 @interface RCT_EXTERN_MODULE(MobileVitreModule, RCTEventEmitter)
+RCT_EXTERN_METHOD(deleteProfiles:(NSString *)computer identifiers:(NSArray *)identifiers resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(getInitialBrowserURL:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(replyAccountForTab:(NSString *)tabId scopeId:(NSString *)scopeId viewId:(NSString *)viewId generation:(nonnull NSNumber *)generation document:(NSString *)document script:(NSString *)script resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(navigateForTab:(NSString *)tabId address:(NSString *)address resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(navigationForTab:(NSString *)tabId operation:(NSString *)operation resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(exchangeForTab:(NSString *)tabId identifier:(NSString *)identifier message:(NSString *)message resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
@@ -22,11 +24,14 @@ RCT_EXTERN_METHOD(preview:(NSString *)message resolver:(RCTPromiseResolveBlock)r
 @end
 @interface RCT_EXTERN_REMAP_MODULE(MobileVitreView, MobileVitreViewManager, RCTViewManager)
 RCT_EXPORT_VIEW_PROPERTY(onChange, RCTBubblingEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(onAccountMessage, RCTBubblingEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(accountBridge, NSString)
 RCT_EXPORT_VIEW_PROPERTY(tabId, NSString)
 @end
 
 @interface RCT_EXTERN_REMAP_MODULE(MobileVitreBrowserScope, MobileVitreBrowserScopeManager, RCTViewManager)
 RCT_EXPORT_VIEW_PROPERTY(profileId, NSString)
+RCT_EXPORT_VIEW_PROPERTY(computerId, NSString)
 RCT_EXPORT_VIEW_PROPERTY(linuxHandle, NSString)
 RCT_EXPORT_VIEW_PROPERTY(aglitCookies, NSString)
 RCT_EXPORT_VIEW_PROPERTY(aglitOrigin, NSString)

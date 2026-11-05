@@ -1,3 +1,4 @@
+import { getAppBaseUrl } from '../../../config/remote-config';
 import { AuthProvider, OAuthConfig, TokenData } from '@aglit-ai/types';
 import fs from 'fs';
 import path from 'path';
@@ -23,7 +24,7 @@ const DEFAULT_SCOPES = [
   'instagram_business_manage_messages',
 ];
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
-const DEFAULT_PUBLIC_REDIRECT_URI = 'https://console.aglit.ai/oauth/callback';
+const defaultPublicRedirectUri = () => `${getAppBaseUrl()}/oauth/callback`;
 const DEFAULT_DESKTOP_CALLBACK_PATH = '/user/oauth/facebook/callback';
 
 const parseDotenv = (filePath: string): Map<string, string> => {
@@ -95,7 +96,7 @@ const resolveDesktopCallbackPath = (): string => {
 const resolveRedirectUri = (): string =>
   (
     resolveFromEnvAndDotenv('AGLIT_FACEBOOK_OAUTH_REDIRECT_URI', 'AGLIT_FACEBOOK_REDIRECT_URI') ||
-    DEFAULT_PUBLIC_REDIRECT_URI
+    defaultPublicRedirectUri()
   ).trim();
 
 const decorateStateForDesktopBridge = (state: string): string => {

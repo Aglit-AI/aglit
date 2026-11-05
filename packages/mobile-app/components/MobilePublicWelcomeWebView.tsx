@@ -1,3 +1,4 @@
+import { mobileAppBoundDomains } from '../config/mobileBrowserPolicy';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import * as Crypto from 'expo-crypto';
@@ -37,7 +38,7 @@ export function MobilePublicWelcomeWebView({ active, onViewPlans, children }: { 
   };
   const fail = () => { if (currentDocument.current === documentId) setFailed(true); };
   return <View style={s.surface}>
-    {!failed ? <WebView key={attempt} ref={web}
+    {!failed ? <WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} key={attempt} ref={web}
       source={source} style={[s.web, !ready && s.hidden]}
       pointerEvents={active && ready ? 'auto' : 'none'}
       accessibilityElementsHidden={!active || !ready} importantForAccessibility={active && ready ? 'auto' : 'no-hide-descendants'}

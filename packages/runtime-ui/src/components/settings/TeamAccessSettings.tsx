@@ -1,3 +1,4 @@
+import { getPublicAppOrigin } from '../../config/service-endpoints';
 import { useCallback, useEffect, useState } from 'react';
 
 import type { components } from '@aglit-ai/types/generated/public-api-types';
@@ -155,7 +156,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
           </form>
           <p className="text-neutral-500">
             {policy.canManage
-              ? 'The manager sends a welcome email. New invitees gain access after clicking Accept. Delivery failures appear below.'
+              ? 'The manager sends a welcome email. New invitees must accept and enter a one-time access code displayed on one of this team’s devices to connect. Delivery failures appear below.'
               : 'Your manager reviews your reason before a welcome invitation is sent or access is granted.'}
           </p>
           <p className="text-neutral-500">Pending requests and recent decisions appear below.</p>
@@ -251,7 +252,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
           {policy.canManage && (
             <p className="text-neutral-500">
               Manage team membership and retire old email rules in{' '}
-              <a href="https://console.aglit.ai/?settings=teams" target="_blank" rel="noopener noreferrer"
+              <a href={`${getPublicAppOrigin()}/?settings=teams`} target="_blank" rel="noopener noreferrer"
                 className="font-medium text-neutral-900 underline underline-offset-4">Team management</a>.
               New team members require an explicit invitation.
             </p>

@@ -1,5 +1,7 @@
 # Provider generation handoff lifecycle
 
+> Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with [current runtime tools and chat continuity](agent-guidance/current-runtime-tools.md). Use native commentary/final answers and current advertised controls; retired tools must not be invoked. Preserve recorded evidence without treating it as current operational guidance.
+
 Provider handoff and cleanup have separate owners:
 
 - `respond_to_user` is the canonical terminal handoff. It finalizes the current task turn.

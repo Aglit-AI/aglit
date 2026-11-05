@@ -27,10 +27,11 @@ import { Readable } from 'stream';
 import { container } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './config/app-scheme';
 import { PathManager } from './utils/path-manager';
+import { parsePublicBundledAssetPath } from './utils/public-bundled-asset-path';
 import { copyLoopbackAuthorizationHeaders } from './utils/loopback-authorization-headers';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware';
 import { runtimeApiAuthorization } from './middleware/local-sdk-http-authorization';
-import { remoteAccessSecurity, type RemoteAccessRequest } from './middleware/remote-api-access-security-middleware';
+import { remoteAccessSecurity, verifyGoogleAccessToken, type RemoteAccessRequest } from './middleware/remote-api-access-security-middleware';
 import { mountRemoteChannelBoundary } from './middleware/remote-channel-boundary';
 import {
   isRemoteAccessAuthPath,
@@ -95,11 +96,6 @@ import { configureRemoteAccessServerTimeouts } from './utils/remote-access-serve
 import { isLoopbackRequestHost } from './utils/loopback-request-host';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
-import {
-  PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE,
-  PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
-  PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM,
-} from '@aglit-ai/public-api-client';
 
 const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 const REMOTE_ACCESS_SHELL_PREFIX = '/remote-access';
@@ -266,47 +262,6 @@ const captureLatestDeviceFrameCached = async (): Promise<Buffer> => {
       latestDeviceFrameInFlight = null;
     });
   return withLatestFrameTimeout(latestDeviceFrameInFlight);
-};
-
-const getFirstTrimmedString = (...values: unknown[]): string | null => {
-  for (const value of values) {
-    if (typeof value === 'string') {
-      const trimmed = value.trim();
-      if (trimmed.length > 0) {
-        return trimmed;
-      }
-      continue;
-    }
-    if (Array.isArray(value)) {
-      for (const entry of value) {
-        if (typeof entry !== 'string') {
-          continue;
-        }
-        const trimmed = entry.trim();
-        if (trimmed.length > 0) {
-          return trimmed;
-        }
-      }
-    }
-  }
-  return null;
-};
-
-const extractPublicChatSessionId = (req: any): string | null =>
-  getFirstTrimmedString(
-    req.headers[PUBLIC_API_REMOTE_AUTH_SESSION_HEADER],
-    (req.query as Record<string, unknown> | undefined)?.[
-      PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM
-    ],
-    (req as any).cookies?.[PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE]
-  );
-
-type LoopbackHostRemoteContext = {
-  workspaceId: string;
-  deviceId: string | null;
-  apiKey: string | null;
-  remoteOrigin: string;
-  updatedAt: number;
 };
 
 type LiveStreamStateFrame = {
@@ -811,253 +766,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     } catch {
       return readPathAgentId(originalUrl);
     }
-  };
-
-  let latestLoopbackHostRemoteContext: LoopbackHostRemoteContext | null = null;
-
-  const extractRequestedDeviceId = (req: any): string | null => {
-    const readValue = (raw: unknown): string | null => {
-      const value = Array.isArray(raw) ? raw[0] : raw;
-      if (typeof value !== 'string') {
-        return null;
-      }
-      const trimmed = value.trim();
-      return trimmed.length > 0 ? trimmed : null;
-    };
-
-    return (
-      readValue(req?.query?.deviceId) ||
-      readValue(req?.params?.deviceId) ||
-      (req?.body && typeof req.body === 'object' && !Array.isArray(req.body)
-        ? readValue((req.body as { deviceId?: unknown }).deviceId)
-        : null) ||
-      (() => {
-        const refererRaw = req?.headers?.referer;
-        const refererValue =
-          typeof refererRaw === 'string'
-            ? refererRaw
-            : Array.isArray(refererRaw) && typeof refererRaw[0] === 'string'
-              ? refererRaw[0]
-              : null;
-        if (!refererValue) {
-          return null;
-        }
-        try {
-          return readValue(new URL(refererValue).searchParams.get('deviceId'));
-        } catch {
-          return null;
-        }
-      })() ||
-      null
-    );
-  };
-
-  const extractLoopbackApiKey = (req: any): string | null => {
-    const readValue = (raw: unknown): string | null => {
-      const value = Array.isArray(raw) ? raw[0] : raw;
-      if (typeof value !== 'string') {
-        return null;
-      }
-      const trimmed = value.trim();
-      return trimmed.length > 0 ? trimmed : null;
-    };
-
-    return (
-      readValue(req?.query?.apiKey) ||
-      readValue(req?.headers?.['x-api-key']) ||
-      readValue(req?.headers?.authorization)
-        ?.replace(/^Bearer\s+/i, '')
-        .trim() ||
-      (() => {
-        const refererRaw = req?.headers?.referer;
-        const refererValue =
-          typeof refererRaw === 'string'
-            ? refererRaw
-            : Array.isArray(refererRaw) && typeof refererRaw[0] === 'string'
-              ? refererRaw[0]
-              : null;
-        if (!refererValue) {
-          return null;
-        }
-        try {
-          return readValue(new URL(refererValue).searchParams.get('apiKey'));
-        } catch {
-          return null;
-        }
-      })() ||
-      null
-    );
-  };
-
-  const isNonLoopbackOrigin = (raw: string | null | undefined): raw is string => {
-    if (!raw) {
-      return false;
-    }
-    try {
-      const parsed = new URL(raw);
-      const hostname = parsed.hostname.trim().toLowerCase();
-      return !(
-        hostname === 'localhost' ||
-        hostname === '127.0.0.1' ||
-        hostname === '::1' ||
-        hostname.endsWith('.localhost')
-      );
-    } catch {
-      return false;
-    }
-  };
-
-  const extractRemoteWorkspaceOrigin = (req: any): string | null => {
-    const queryOrigin =
-      typeof req?.query?.remoteOrigin === 'string'
-        ? req.query.remoteOrigin.trim()
-        : Array.isArray(req?.query?.remoteOrigin) && typeof req.query.remoteOrigin[0] === 'string'
-          ? req.query.remoteOrigin[0].trim()
-          : '';
-    if (queryOrigin) {
-      try {
-        return new URL(queryOrigin).origin;
-      } catch {
-        return null;
-      }
-    }
-
-    const originHeader =
-      typeof req?.headers?.origin === 'string'
-        ? req.headers.origin.trim()
-        : Array.isArray(req?.headers?.origin) && typeof req.headers.origin[0] === 'string'
-          ? req.headers.origin[0].trim()
-          : '';
-    if (isNonLoopbackOrigin(originHeader)) {
-      return new URL(originHeader).origin;
-    }
-
-    const refererHeader =
-      typeof req?.headers?.referer === 'string'
-        ? req.headers.referer.trim()
-        : Array.isArray(req?.headers?.referer) && typeof req.headers.referer[0] === 'string'
-          ? req.headers.referer[0].trim()
-          : '';
-    if (isNonLoopbackOrigin(refererHeader)) {
-      return new URL(refererHeader).origin;
-    }
-
-    const forwardedHostCandidates = [
-      req?.headers?.['x-aglit-original-host'],
-      req?.headers?.['x-forwarded-host'],
-      req?.headers?.host,
-    ];
-    for (const candidate of forwardedHostCandidates) {
-      const raw =
-        typeof candidate === 'string'
-          ? candidate
-          : Array.isArray(candidate) && typeof candidate[0] === 'string'
-            ? candidate[0]
-            : null;
-      if (!raw) {
-        continue;
-      }
-      const host = raw
-        .split(',')
-        .map((entry: string) => entry.trim())
-        .find(Boolean);
-      if (!host) {
-        continue;
-      }
-      const hostname = host.split(':')[0]?.trim().toLowerCase() || '';
-      if (
-        !hostname ||
-        hostname === 'localhost' ||
-        hostname === '127.0.0.1' ||
-        hostname === '::1' ||
-        hostname.endsWith('.localhost')
-      ) {
-        continue;
-      }
-      return `https://${host}`;
-    }
-
-    const loopbackHost =
-      typeof req?.headers?.host === 'string'
-        ? req.headers.host.trim()
-        : Array.isArray(req?.headers?.host) && typeof req.headers.host[0] === 'string'
-          ? req.headers.host[0].trim()
-          : '';
-    if (loopbackHost) {
-      const protocol =
-        typeof req?.protocol === 'string' && req.protocol.trim().length > 0 ? req.protocol : 'http';
-      return `${protocol}://${loopbackHost}`;
-    }
-
-    return null;
-  };
-
-  const rememberLoopbackHostRemoteContext = (req: any, apiKey: string | null | undefined): void => {
-    const workspaceId = extractExpectedAglitReferenceId(req)?.trim();
-    const trimmedApiKey = typeof apiKey === 'string' ? apiKey.trim() : '';
-    const remoteOrigin = extractRemoteWorkspaceOrigin(req);
-    if (!workspaceId || !remoteOrigin) {
-      return;
-    }
-
-    latestLoopbackHostRemoteContext = {
-      workspaceId,
-      deviceId: extractRequestedDeviceId(req),
-      apiKey: trimmedApiKey || null,
-      remoteOrigin,
-      updatedAt: Date.now(),
-    };
-  };
-
-  const getLoopbackHostRemoteContext = (): LoopbackHostRemoteContext | null => {
-    if (!latestLoopbackHostRemoteContext) {
-      return null;
-    }
-    if (Date.now() - latestLoopbackHostRemoteContext.updatedAt > 30 * 60 * 1000) {
-      latestLoopbackHostRemoteContext = null;
-      return null;
-    }
-    return latestLoopbackHostRemoteContext;
-  };
-
-  const resolveLoopbackHostRemoteContext = (req: any): LoopbackHostRemoteContext | null => {
-    const rememberedContext = getLoopbackHostRemoteContext();
-    if (rememberedContext) {
-      return rememberedContext;
-    }
-
-    const workspaceId = extractExpectedAglitReferenceId(req)?.trim();
-    const apiKey = extractLoopbackApiKey(req)?.trim();
-    const remoteOrigin = extractRemoteWorkspaceOrigin(req);
-    if (!workspaceId || !remoteOrigin) {
-      return null;
-    }
-
-    return {
-      workspaceId,
-      deviceId: extractRequestedDeviceId(req),
-      apiKey: apiKey || null,
-      remoteOrigin,
-      updatedAt: Date.now(),
-    };
-  };
-
-  const buildLoopbackWorkspaceProxyUrl = (
-    context: LoopbackHostRemoteContext,
-    pathname: string,
-    extraQuery?: Record<string, string | null | undefined>
-  ): URL => {
-    const url = new URL(pathname, context.remoteOrigin);
-    url.searchParams.set('workspaceId', context.workspaceId);
-    if (context.deviceId) {
-      url.searchParams.set('deviceId', context.deviceId);
-    }
-    for (const [key, value] of Object.entries(extraQuery ?? {})) {
-      if (typeof value === 'string' && value.trim().length > 0) {
-        url.searchParams.set(key, value.trim());
-      }
-    }
-    return url;
   };
 
   const resolveWorkspaceReferenceAgentId = async (workspaceId: string): Promise<string | null> => {
@@ -1601,9 +1309,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       req.aglitAccess = authState.aglitAccess ?? null;
-      if (authState.authMode === 'api_key' && authState.apiKey) {
-        rememberLoopbackHostRemoteContext(req, authState.apiKey);
-      }
       if (isChatsInitRequest) {
         logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:next', {
           agentId,
@@ -2084,31 +1789,32 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const resolveDesktopAssetPath = (relativePath: string): string | null => {
     const attempted = new Set<string>();
-    const candidates: string[] = [];
-    const addCandidate = (candidate: string | null | undefined) => {
-      if (!candidate) {
-        return;
-      }
-      const resolved = path.resolve(candidate);
-      if (attempted.has(resolved)) {
-        return;
-      }
-      attempted.add(resolved);
-      candidates.push(resolved);
+    const candidates: Array<{ root: string; file: string }> = [];
+    const addCandidate = (assetsDirectory: string) => {
+      const root = path.resolve(assetsDirectory);
+      const file = path.resolve(root, relativePath);
+      if (!file.startsWith(`${root}${path.sep}`) || attempted.has(file)) return;
+      attempted.add(file);
+      candidates.push({ root, file });
     };
 
     const currentDistDir = resolveDesktopDistDir();
-    addCandidate(path.join(currentDistDir, 'assets', relativePath));
+    addCandidate(path.join(currentDistDir, 'assets'));
 
     const workspaceRoot = PathManager.findWorkspaceRoot?.() ?? process.cwd();
-    addCandidate(path.join(workspaceRoot, 'packages/desktop-app/dist-dev/assets', relativePath));
-    addCandidate(path.join(workspaceRoot, 'packages/desktop-app/dist/assets', relativePath));
-    addCandidate(path.join(process.cwd(), 'packages/desktop-app/dist-dev/assets', relativePath));
-    addCandidate(path.join(process.cwd(), 'packages/desktop-app/dist/assets', relativePath));
+    addCandidate(path.join(workspaceRoot, 'packages/desktop-app/dist-dev/assets'));
+    addCandidate(path.join(workspaceRoot, 'packages/desktop-app/dist/assets'));
+    addCandidate(path.join(process.cwd(), 'packages/desktop-app/dist-dev/assets'));
+    addCandidate(path.join(process.cwd(), 'packages/desktop-app/dist/assets'));
 
-    for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) {
-        return candidate;
+    for (const { root, file } of candidates) {
+      try {
+        const realRoot = fs.realpathSync(root);
+        const realFile = fs.realpathSync(file);
+        if (realFile.startsWith(`${realRoot}${path.sep}`) && fs.statSync(realFile).isFile())
+          return file;
+      } catch {
+        // A missing bundle asset must fall through, never escape its assets root.
       }
     }
 
@@ -2118,17 +1824,19 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   const serveDesktopAssetFromMainServer = async (
     req: Parameters<RequestHandler>[0],
     res: Parameters<RequestHandler>[1],
-    relativePath: string
+    assetPath: NonNullable<ReturnType<typeof parsePublicBundledAssetPath>>
   ): Promise<boolean> => {
-    const upstream = await fetch(`${getMainServerUrl()}/assets/${relativePath}`, {
+    const upstream = await fetch(`${getMainServerUrl()}/assets/${assetPath.urlPath}`, {
       method: req.method === 'HEAD' ? 'HEAD' : 'GET',
       headers: {
         Accept: typeof req.headers.accept === 'string' ? req.headers.accept : '*/*',
+        'x-aglit-public-bundle-only': '1',
       },
     });
     if (upstream.status === 404) {
       return false;
     }
+    if (upstream.headers.get('x-aglit-public-bundle') !== '1') return false;
     if (!upstream.ok) {
       throw new Error(`Main server asset request failed with HTTP ${upstream.status}`);
     }
@@ -2139,7 +1847,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         res.set(headerName, headerValue);
       }
     }
-    applyRemoteAssetHeaders(res, relativePath);
+    applyRemoteAssetHeaders(res, assetPath.relativePath);
     res.status(upstream.status);
     if (req.method === 'HEAD') {
       res.end();
@@ -2153,31 +1861,36 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const normalizedMountPoint = mountPoint.replace(/\/+$/, '');
     return async (req, res, next) => {
       try {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          if (normalizedMountPoint === '/assets') return next();
+          return res.status(405).json({ error: 'method_not_allowed' });
+        }
         // Express removes the matched mount point from req.url while this middleware runs. Using
         // originalUrl here can retain (or duplicate) /assets when nested routers rewrite a public
         // shell request, producing a sibling request for /assets/assets/<hash>.
         const mountedRequestPath = (req.url || req.path || '/').split('?')[0] || '/';
-        const relativePath = mountedRequestPath.replace(/^\/+/, '');
-        if (!relativePath) {
+        if (mountedRequestPath === '/') {
           next();
           return;
         }
+        const assetPath = parsePublicBundledAssetPath(mountedRequestPath);
+        if (!assetPath) return res.status(404).json({ error: 'asset_not_found' });
 
         // The main server owns the promoted generation's UI bundle. Prefer it over filesystem
         // resolution because Electron's ASAR shim can report a stale archived asset as existing
         // even though Express cannot stream that virtual path from the remote gateway.
-        if (await serveDesktopAssetFromMainServer(req, res, relativePath)) {
+        if (await serveDesktopAssetFromMainServer(req, res, assetPath)) {
           return;
         }
 
-        const assetPath = resolveDesktopAssetPath(relativePath);
-        if (!assetPath) {
+        const localAssetPath = resolveDesktopAssetPath(assetPath.relativePath);
+        if (!localAssetPath) {
           next();
           return;
         }
 
-        applyRemoteAssetHeaders(res, relativePath);
-        res.sendFile(assetPath, error => {
+        applyRemoteAssetHeaders(res, assetPath.relativePath);
+        res.sendFile(localAssetPath, error => {
           if (error) {
             next(error);
           }
@@ -3058,6 +2771,45 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
  * Start the remote access server
  * The Cloudflare tunnel points directly to this server.
  */
+const VOICE_WEBSOCKET_PROTOCOL = 'aglit-voice-v1';
+const REMOTE_VOICE_WEBSOCKET_PATHS = new Set([
+  '/remote-access/api/voice/ws',
+  '/remote-access/user/api/voice/ws',
+  '/remote-access/public/api/voice/ws',
+]);
+
+function readVoiceUpgradeProtocols(header: string | string[] | undefined): {
+  sessionToken: string | null;
+  userToken: string | null;
+  hasCredentials: boolean;
+} {
+  if (header === undefined) return { sessionToken: null, userToken: null, hasCredentials: false };
+  if (typeof header !== 'string' || header.length > 12000) throw new Error('Invalid voice protocols');
+  const protocols = header.split(',').map(value => value.trim());
+  const sessionPrefix = 'aglit-voice-session-v1.';
+  const userPrefix = 'aglit-voice-user-v1.';
+  const sessions = protocols.filter(value => value.startsWith(sessionPrefix));
+  const users = protocols.filter(value => value.startsWith(userPrefix));
+  if (sessions.length === 0 && users.length === 0)
+    return { sessionToken: null, userToken: null, hasCredentials: false };
+  if (protocols[0] !== VOICE_WEBSOCKET_PROTOCOL || sessions.length > 1 || users.length > 1)
+    throw new Error('Invalid voice credential protocols');
+  const decode = (encoded: string): string => {
+    if (!/^[A-Za-z0-9_-]{1,5462}$/.test(encoded)) throw new Error('Invalid voice credential');
+    const bytes = Buffer.from(encoded, 'base64url');
+    if (bytes.toString('base64url') !== encoded || bytes.length > 4096)
+      throw new Error('Invalid voice credential');
+    const value = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (!value || /[\x00-\x20\x7f]/.test(value)) throw new Error('Invalid voice credential');
+    return value;
+  };
+  return {
+    sessionToken: sessions[0] ? decode(sessions[0].slice(sessionPrefix.length)) : null,
+    userToken: users[0] ? decode(users[0].slice(userPrefix.length)) : null,
+    hasCredentials: true,
+  };
+}
+
 export async function startRemoteAccessServer(config: RemoteAccessServerConfig = {}): Promise<any> {
   const port = config.port || parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
   // Keep startup permissions minimal by defaulting to loopback.
@@ -3103,15 +2855,32 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
         }
 
         // Voice WebSocket endpoint
-        if (pathname === REMOTE_ACCESS_API_PREFIX + '/voice/ws') {
+        if (REMOTE_VOICE_WEBSOCKET_PATHS.has(pathname)) {
           // For remote access paths, validate the remote session token
           const isRemotePath = pathname.startsWith('/remote-access/');
           if (isRemotePath) {
-            // Check header first (from worker proxy), then query params (direct connection in local dev)
-            const remoteSessionToken =
-              (request.headers['x-aglit-remote-session'] as string | undefined)?.trim() ||
-              url.searchParams.get('session')?.trim() ||
-              '';
+            if (['session', 'remoteSession', 'token', 'email'].some(name => url.searchParams.has(name))) {
+              socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+              socket.destroy();
+              return;
+            }
+            let voiceProtocols: ReturnType<typeof readVoiceUpgradeProtocols>;
+            try {
+              voiceProtocols = readVoiceUpgradeProtocols(request.headers['sec-websocket-protocol']);
+            } catch {
+              socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+              socket.destroy();
+              return;
+            }
+            const headerSession = typeof request.headers['x-aglit-remote-session'] === 'string'
+              ? request.headers['x-aglit-remote-session'].trim() : '';
+            if (voiceProtocols.sessionToken &&
+                headerSession && headerSession !== voiceProtocols.sessionToken) {
+              socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+              socket.destroy();
+              return;
+            }
+            const remoteSessionToken = voiceProtocols.sessionToken || headerSession;
             const signature = url.searchParams.get('_sig')?.trim();
             const nonce = url.searchParams.get('_nonce')?.trim();
             const timestamp = url.searchParams.get('_ts')?.trim();
@@ -3121,11 +2890,8 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
             // Bind the encrypted voice handshake to a valid endpoint token and device proof.
             try {
               const remoteSessionService = container.resolve(RemoteSessionService);
-              // Get user email from headers (forwarded by worker) or query param (local dev WebSocket)
-              const userEmail =
-                (request.headers['x-aglit-user-email'] as string | undefined)?.trim() ||
-                url.searchParams.get('email')?.trim() ||
-                'websocket-session@local.invalid';
+              const userEmail = typeof request.headers['x-aglit-user-email'] === 'string'
+                ? request.headers['x-aglit-user-email'].trim() : '';
               const clientInstanceId =
                 (request.headers['x-aglit-client-instance'] as string | undefined)?.trim() ||
                 url.searchParams.get('clientInstanceId')?.trim() ||
@@ -3134,7 +2900,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
               let session: RemoteClientSession | null = null;
               let tokenReason: string | undefined;
 
-              if (remoteSessionToken) {
+              if (remoteSessionToken && userEmail) {
                 const tokenResult = await remoteSessionService.validateSessionToken({
                   sessionToken: remoteSessionToken,
                   userEmail,
@@ -3181,12 +2947,26 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 socket.destroy();
                 return;
               }
+              const userTokens = [
+                typeof request.headers['x-aglit-user-token'] === 'string'
+                  ? request.headers['x-aglit-user-token'].trim() : '',
+                voiceProtocols.userToken ?? '',
+              ].filter(Boolean);
+              if (new Set(userTokens).size === 1 && userTokens[0] &&
+                  userTokens[0].length <= 4096 && !/[\x00-\x20\x7f]/.test(userTokens[0])) {
+                const verifiedUser = await verifyGoogleAccessToken(userTokens[0]);
+                if (verifiedUser?.email?.toLowerCase() === session.userEmail.toLowerCase())
+                  (request as any).__verifiedVoiceUserToken = userTokens[0];
+              }
               const { key, peerSigningFingerprint } = await remoteSessionService.getEncryptionContext(session.sessionId);
               // Principal comes from the validated session, never URL/header claims.
               (request as any).userEmail = session.userEmail;
               (request as any).__e2eEncryptionKey = key;
               (request as any).__e2eRequestNonce = nonce;
               (request as any).__e2ePeerSigningFingerprint = peerSigningFingerprint;
+              (request as any).__verifiedRemoteVoiceSessionId = session.sessionId;
+              if (voiceProtocols.hasCredentials)
+                request.headers['sec-websocket-protocol'] = VOICE_WEBSOCKET_PROTOCOL;
             } catch (error) {
               console.error(`❌ [VoiceWS] Session validation error:`, error);
               socket.write('HTTP/1.1 500 Internal Server Error\r\n\r\n');

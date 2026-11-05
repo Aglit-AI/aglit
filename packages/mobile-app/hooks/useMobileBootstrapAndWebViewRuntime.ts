@@ -1,3 +1,4 @@
+import { PUBLIC_SESSION_ID_STORAGE_KEY } from '../config/mobileStorageKeys';
 import { mobileDeviceIdentityStorageKey } from '../utils/mobileDeviceIdentity';
 import { publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
 import { AppState, Platform } from 'react-native';
@@ -470,6 +471,7 @@ true;
             refreshToken: refreshTokenStorageKey,
             userEmail: userEmailStorageKey,
             oauthProvider: oauthProviderStorageKey,
+            publicSessionId: PUBLIC_SESSION_ID_STORAGE_KEY,
             csrfToken: csrfTokenStorageKey,
             remoteSessionToken: remoteSessionTokenStorageKey,
             remoteSessionId: remoteSessionIdStorageKey,
@@ -792,7 +794,7 @@ true;
           const csrfToken = payload.csrfToken.trim();
           publicSessionIdRef.current = sessionId;
           csrfTokenRef.current = csrfToken;
-          await SecureStore.setItemAsync('aglit_public_session_id', sessionId);
+          await SecureStore.setItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY, sessionId);
           await SecureStore.setItemAsync(csrfTokenStorageKey, csrfToken);
           if (typeof payload.accessToken === 'string' && payload.accessToken.trim().length > 0) {
             accessTokenRef.current = payload.accessToken.trim();
@@ -845,7 +847,7 @@ true;
                 );
                 publicSessionIdRef.current = null;
                 csrfTokenRef.current = null;
-                await SecureStore.deleteItemAsync('aglit_public_session_id');
+                await SecureStore.deleteItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY);
                 await SecureStore.deleteItemAsync(csrfTokenStorageKey);
                 if (await restoreWithStoredRefreshToken()) {
                   console.warn(

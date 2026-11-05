@@ -50,6 +50,8 @@ export function customerMiniComputerMenu(deps:Parameters<typeof customerMiniComp
   const {collection,open}=customerMiniComputerLauncher(deps);
   const menu=new Menu();
   const failed = () => dialog.showErrorBox('Mini computer unavailable', 'The mini computer could not be opened. Existing computers and their setup data are preserved.');
+  const create = new MenuItem({ label: 'New employee', click: () => { void collection.create().then(open).catch(failed); } });
+  menu.append(create); menu.append(new MenuItem({type:'separator'}));
   const slots: MenuItem[] = [];
   for (let number = 1; number <= customerMiniComputerSchema.maximum; number++) {
     const item = new MenuItem({ label: `Mini computer ${number}`, type: 'checkbox', visible: false,
@@ -65,6 +67,7 @@ export function customerMiniComputerMenu(deps:Parameters<typeof customerMiniComp
   }
   const refresh = () => {
     const profiles = collection.list();
+    create.enabled = profiles.filter(profile => profile.id).length < customerMiniComputerSchema.maximum - 1;
     for (const [index, item] of slots.entries()) {
       const profile = profiles.find(profile => profile.number === index + 1);
       item.visible = Boolean(profile); item.checked = Boolean(profile && profile.id === deps.current);

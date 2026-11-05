@@ -25,7 +25,7 @@ submitted user text in the shared user card while that renderer loads.
 The local runtime WebView honors HTTP caching in development as in production.
 Vite source revalidation and fingerprinted dependency URLs own freshness; do not
 use an incognito/no-cache WebView to work around stale dependencies. Ordinary
-chat/task navigation stays within the retained document. An explicit same-origin development
+chat/task navigation stays within the retained document. An explicit same-origin
 reload must admit a new document and its fresh native bootstrap so the existing
 Reload recovery can actually repair a failed module load.
 

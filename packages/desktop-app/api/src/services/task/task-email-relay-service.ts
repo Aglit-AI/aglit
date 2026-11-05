@@ -1,3 +1,4 @@
+import { getAppBaseUrl, getRemoteInfraConfig } from '../../config/remote-config';
 import type { NativeUserInputRequest } from '@aglit-ai/types';
 import { checkTeamEmailAccess } from '../auth/team-email-access';
 import {
@@ -53,9 +54,9 @@ const GMAIL_MONITORED_MAILBOX_REQUIRED_SCOPES = [
 ];
 const GMAIL_SEND_REQUIRED_SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
 const LOGIN_LINK_QUERY_PARAM = 'loginToken';
-const APP_BASE_URL = 'https://console.aglit.ai';
+const appBaseUrl = () => getAppBaseUrl();
 const MOBILE_OPEN_PATH = '/mobile/open';
-const UPGRADE_PLAN_URL = 'https://aglit.ai/#upgrade-plan';
+const upgradePlanUrl = () => process.env.AGLIT_UPGRADE_PLAN_URL || `https://${getRemoteInfraConfig().domainRoot}/#upgrade-plan`;
 
 type WebhookEvent = {
   eventType: string;
@@ -615,9 +616,9 @@ function buildTeamLink(
       ? buildRemoteBrowserRoutePath('deviceChat', { employeeId: trimmedDeviceId })
       : '/remote-access';
   if (subdomain) {
-    return `https://${subdomain}.aglit.ai${targetPath}?${query}`;
+    return `https://${subdomain}.${getRemoteInfraConfig().domainRoot}${targetPath}?${query}`;
   }
-  return `${APP_BASE_URL}${targetPath}${query ? `?${query}` : ''}`;
+  return `${appBaseUrl()}${targetPath}${query ? `?${query}` : ''}`;
 }
 
 function readUrlContext(value: string | null | undefined): {
@@ -655,7 +656,7 @@ function buildMobileNativeDashboardDeepLink(context?: {
 }
 
 function buildMobileOpenUrl(nativeTarget: string, fallbackUrl: string | null): string {
-  const url = new URL(MOBILE_OPEN_PATH, APP_BASE_URL);
+  const url = new URL(MOBILE_OPEN_PATH, appBaseUrl());
   url.searchParams.set('target', nativeTarget);
   const fallback = toNonEmptyString(fallbackUrl);
   if (fallback) {
@@ -1215,7 +1216,7 @@ function appendOutboundEmailTextSections(
       useDemoAccountNotice
         ? 'This response came from a shared demo account. Do not send passwords, secrets, regulated data, or other sensitive information to this inbox.'
         : 'Do not send passwords, secrets, regulated data, or other sensitive information to this inbox.',
-      `Upgrade your plan for company-grade security and private deployments: ${UPGRADE_PLAN_URL}`,
+      `Upgrade your plan for company-grade security and private deployments: ${upgradePlanUrl()}`,
     ].join('\n')
   );
 
@@ -3230,7 +3231,7 @@ export class TaskEmailRelayService {
       chatConfig && typeof chatConfig.remotePublicChatUrl === 'string'
         ? chatConfig.remotePublicChatUrl.trim()
         : '';
-    const fallbackPublicChatUrl = `${APP_BASE_URL}/agents/${encodeURIComponent(trimmedAgentId)}/chats/${encodeURIComponent(trimmedSessionId)}`;
+    const fallbackPublicChatUrl = `${appBaseUrl()}/agents/${encodeURIComponent(trimmedAgentId)}/chats/${encodeURIComponent(trimmedSessionId)}`;
     const effectivePublicChatUrl = workspaceUrl || publicChatUrl || fallbackPublicChatUrl;
 
     const { token: loginToken, expiresAt: expiresAtMs } =

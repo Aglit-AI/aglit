@@ -44,6 +44,7 @@ import {
   FlaskConical,
   Globe,
   Loader2,
+  Lock,
   Mic,
   Monitor,
   Users,
@@ -284,6 +285,7 @@ const NOTIFICATION_AUDIT_OUTCOME_LABELS: Record<PushNotificationAuditRecord['out
 };
 
 const PUSH_NOTIFICATION_TYPES = new Set<PushNotificationType>([
+  'sign_in_requested',
   'tool_approval_required',
   'task_clarification_required',
   'task_created',
@@ -1258,6 +1260,11 @@ export const SettingsDialog = memo(function SettingsDialog({
             Icon: Crown,
             status: hasEffectiveAccount ? 'Signed in' : 'Signed out',
           },
+          ...(!getRemoteRuntime().enabled && typeof window.electronAPI?.invoke === 'function' ? [{
+            id: 'devices-overview', label: 'This computer',
+            description: 'Anywhere Access and this computer’s device identity.', Icon: Monitor,
+          }] : []),
+          { id: 'account-security', label: 'Security', description: 'Optional passkey verification for account sign-in.', Icon: Lock },
           { id: 'account-teams', label: 'Teams', description: 'People, workspaces and employee access.', Icon: Users },
           { id: 'account-pipelines', label: 'Pipelines', description: 'Pipelines on your authorized computers.', Icon: Monitor },
           {
@@ -2106,6 +2113,12 @@ export const SettingsDialog = memo(function SettingsDialog({
         return <ManagementSettings view="teams" />;
       case 'account-pipelines':
         return <ManagementSettings view="pipelines" />;
+      case 'account-security':
+        return hasEffectiveAccount ? (
+          <PasskeySettings openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />
+        ) : (
+          <p className="text-sm text-neutral-600">Sign in to manage your account security.</p>
+        );
       case 'account-management-profile':
         return (
           <div className="space-y-4">

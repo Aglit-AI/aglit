@@ -1,4 +1,5 @@
-import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
+import { MobilePairingComputerSelector } from '../components/aglit/MobileComputerEmployees';
+import { authenticateRemoteDevicePairing, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
 import { useTypedTranslation } from '@/i18n';
 
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -176,7 +177,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
         }).catch(() => {});
         let { ok, payload } = await checkRemoteSurfaceAuth({
           deviceId,
-          pairDevice: Boolean(deviceId && requiresRemoteDevicePairing(deviceId, account)),
+          pairDevice: Boolean(deviceId),
           resetChallenge: options?.resetChallenge === true,
           headers,
         });
@@ -186,10 +187,10 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
             clientInstanceId: clientInstanceIdRef.current, authenticatedEmail: account,
             logPrefix: '[RemoteTwoFactor enrollment]',
             externalSigningPublicKey: externalPublicKey || null,
-            request: async authBody => {
+            request: async (authBody, { requestNonce }) => {
               if (!authBody.enrollment) return null;
-              const result = await authenticateRemoteSurface({ deviceId, body: { ...authBody, deviceId } });
-              return result.ok && result.payload?.authenticated === true ? result.payload : null;
+              const result = await authenticateRemoteSurface({ deviceId, body: { ...authBody, deviceId }, bootstrapNonce: requestNonce });
+              return result.ok ? result.payload : null;
             },
           });
           if (enrolled) { payload = enrolled.payload as typeof payload; ok = true; }
@@ -237,18 +238,17 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
             clientInstanceId: clientInstanceIdRef.current,
             logPrefix: '[RemoteTwoFactor]',
             externalSigningPublicKey: useExternalKey ? externalPublicKey : null,
-            request: async authBody => {
+            request: async (authBody, { requestNonce }) => {
               const authResponse = await authenticateRemoteSurface({
                 deviceId,
+                bootstrapNonce: requestNonce,
                 body: {
                   ...authBody,
                   ...(deviceId ? { deviceId } : {}),
                 },
               });
               challengePayload = authResponse.payload;
-              return authResponse.ok && authResponse.payload?.authenticated
-                ? authResponse.payload
-                : null;
+              return authResponse.ok ? authResponse.payload : null;
             },
           });
           const bootstrapSessionToken = authResult?.bootstrap?.sessionToken ?? null;
@@ -384,7 +384,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
           clientInstanceId, authenticatedEmail: account, useSharedClientIdentity: !useExternalKey,
           logPrefix: '[RemoteTwoFactor]',
           externalSigningPublicKey: useExternalKey ? externalPublicKey : null,
-          request: async authBody => {
+          request: async (authBody, { requestNonce }) => {
             return authenticateRemoteDevicePairing({
               code: digits,
               binding: { deviceId, authenticatedEmail: account, challengeId: twoFactorChallenge.challengeId,
@@ -393,6 +393,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
               request: async pairing => {
                 const authResponse = await authenticateRemoteSurface({
                   deviceId,
+                  bootstrapNonce: requestNonce,
                   headers: { 'X-Aglit-Device-Label': resolvedLabel },
                   body: { ...authBody, signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? 'Ed25519', challengeId: twoFactorChallenge.challengeId,
                     deviceLabel: resolvedLabel, deviceId, pairing },
@@ -520,6 +521,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
         <TwoFactorHeader title={t('security.twoFactor.verifyDevice')} description={targetName
           ? t('security.twoFactor.enterCodeForDeviceDescription', { deviceName: targetName })
           : t('security.twoFactor.enterCodeDescription')} />
+        <MobilePairingComputerSelector />
 
         {twoFactorChallenge ? (
           <form data-aglit-auth-challenge="true" className="space-y-6" onSubmit={handleSubmitTwoFactor}>

@@ -1,7 +1,9 @@
 import { createECDH, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { verifyDeviceIdentityProof } from '@aglit-ai/crypto/device-identity';
+import { startDevicePairingClient, verifyDevicePairingConfirmation } from '@aglit-ai/crypto/remote-device-pairing';
 import { prepareEncryptedRemoteSessionRequest, deriveRemoteSessionAesKeyFromEcdh, decryptRemoteSessionPayload, isRemoteSessionEncryptedPayload } from '@aglit-ai/crypto/remote-session-crypto';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
+import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 import { buildRuntimeApiPath } from '@aglit-ai/types/generated/runtime-api-types';
 import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
 import { remoteRequestProofData } from '@aglit-ai/crypto/request-proof';
@@ -59,17 +61,51 @@ export async function requestPrivateDevice(deps: {
   if (!held.auth) {
     if (held.challenge && !authentication) throw held.challenge;
     held.pending ??= (async () => {
-      const bootstrap = await fetch(url('/auth'), { method: 'POST', redirect: 'error', signal: AbortSignal.any([lifetime,AbortSignal.timeout(15000)]),
-        headers: { authorization:'Bearer '+owner.token,'content-type':'application/json','x-aglit-user-email':owner.email },
-        body: JSON.stringify({cryptoEnabled:true,clientInstanceId:held.clientId,signingPublicKey,signingKeyAlgorithm:'Ed25519',encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256',
-          ...(authentication?.challenge_id ? { challengeId:authentication.challenge_id,code:authentication.code } : {})}) });
-      if (!bootstrap.ok || Number(bootstrap.headers.get('content-length') ?? 0)>65536) { await bootstrap.body?.cancel(); throw Error('Model endpoint authentication denied'); }
-      const reader=bootstrap.body?.getReader(); if(!reader)throw Error('Invalid model authentication response');
-      const chunks:Uint8Array[]=[];let size=0;
-      try { for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>65536)throw Error('Invalid model authentication response');chunks.push(next.value)} }
-      finally {await reader.cancel().catch(()=>undefined);reader.releaseLock()}
-      const text=Buffer.concat(chunks).toString('utf8');
-      const auth=JSON.parse(text),sessionId=auth.remoteSessionId??auth.sessionId;
+      const postBootstrap = async (verification?: Record<string, unknown>): Promise<any> => {
+        const requestNonce = randomBytes(32).toString('base64url');
+        const bootstrap = await fetch(url('/auth'), { method: 'POST', redirect: 'error', signal: AbortSignal.any([lifetime,AbortSignal.timeout(15000)]),
+          headers: { authorization:'Bearer '+owner.token,'content-type':'application/json','x-aglit-user-email':owner.email,
+            'x-aglit-bootstrap-version':'2','x-aglit-bootstrap-nonce':requestNonce },
+          body: JSON.stringify({cryptoEnabled:true,clientInstanceId:held.clientId,signingPublicKey,signingKeyAlgorithm:'Ed25519',encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256',...verification}) });
+        if (!bootstrap.ok || Number(bootstrap.headers.get('content-length') ?? 0)>65536) { await bootstrap.body?.cancel(); throw Error('Model endpoint authentication denied'); }
+        const reader=bootstrap.body?.getReader(); if(!reader)throw Error('Invalid model authentication response');
+        const chunks:Uint8Array[]=[];let size=0;
+        try { for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>65536)throw Error('Invalid model authentication response');chunks.push(next.value)} }
+        finally {await reader.cancel().catch(()=>undefined);reader.releaseLock()}
+        const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (raw?.authenticated === false) return raw;
+        return openRemoteBootstrapEnvelope(raw, {
+          requestNonce, httpStatus: bootstrap.status, path: '/remote-access/api/auth',
+          deviceId: deps.endpoint.device_id, authenticatedEmail: owner.email.trim().toLowerCase(),
+          clientEncryptionPublicKey: encryptionPublicKey, clientSigningPublicKey: signingPublicKey,
+        }, (envelope, serverPublicKey) => decryptRemoteSessionPayload(
+          deriveRemoteSessionAesKeyFromEcdh({
+            privateKeyBase64: ecdh.getPrivateKey().toString('base64'),
+            serverPublicKeyBase64: serverPublicKey,
+          }), envelope));
+      };
+      const challengeId = authentication?.challenge_id, code = authentication?.code;
+      if (Boolean(challengeId) !== Boolean(code)) throw Error('Model endpoint verification code and challenge are required together');
+      if (challengeId && held.challenge?.challengeId && held.challenge.challengeId !== challengeId)
+        throw Error('Model endpoint challenge changed; reconnect the endpoint');
+      let auth: any;
+      if (challengeId && code) {
+        const pairing = await startDevicePairingClient(code, { deviceId:deps.endpoint.device_id,
+          authenticatedEmail:owner.email.trim().toLowerCase(), challengeId, clientInstanceId:held.clientId,
+          clientSigningPublicKey:signingPublicKey, clientEncryptionPublicKey:encryptionPublicKey });
+        const started = await postBootstrap({ challengeId, pairing:{ version:1, stage:'start', message:pairing.message } });
+        const exchange = started.pairing;
+        if (started.authenticated === true || exchange?.version !== 1 ||
+            typeof exchange.exchangeId !== 'string' || !/^[a-f0-9-]{36}$/.test(exchange.exchangeId) ||
+            typeof exchange.message !== 'string') throw Error('Model endpoint pairing response is invalid');
+        const proof = pairing.finish(exchange.message);
+        auth = await postBootstrap({ challengeId, pairing:{ version:1, stage:'finish', exchangeId:exchange.exchangeId, message:proof.message } });
+        if (auth.devicePairingProof?.version !== 1 || auth.devicePairingProof.exchangeId !== exchange.exchangeId)
+          throw Error('Model endpoint pairing confirmation is invalid');
+        verifyDevicePairingConfirmation(proof.sessionKey, exchange.exchangeId,
+          auth.deviceIdentityProof, auth.devicePairingProof.confirmation);
+      } else auth = await postBootstrap();
+      const sessionId=auth.remoteSessionId??auth.sessionId;
       if(auth.requiresTwoFactor===true) {
         const challengeId = typeof auth.challenge?.challengeId==='string' ? auth.challenge.challengeId : typeof auth.challenge?.id==='string' ? auth.challenge.id : undefined;
         held.challenge = new RemoteModelAuthenticationRequired(challengeId, consoleUrl);

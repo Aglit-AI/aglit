@@ -62,7 +62,11 @@ local:ACCOUNT_A,local:ACCOUNT_B`. Provider credentials never appear in connectio
 snapshots or catalogs. Custom endpoints remain separate from account pools.
 
 A direct provider selection resolves that provider’s local account independently
-of the model-proxy preference. Enabling Use model proxy selects that saved
+of the model-proxy preference. Task launches and continuations use the same
+native broker dispatch as interactive chats, including when Use model proxy is
+disabled. The selected connection ID is carried into both the native process
+environment and Codex provider headers; a public API bearer cannot replace the
+native broker connection. Enabling Use model proxy selects that saved
 proxy connection or pool. Both run through the
 native broker; a public Console bearer is owner authentication, not a provider
 inference credential. Old sessions carrying `public-model-proxy` no longer select a transport. An

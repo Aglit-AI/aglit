@@ -8,12 +8,9 @@ import {
   getLocalPublicApiOrigin,
   LOCAL_APP_HOSTNAME,
   LOCAL_PUBLIC_API_PORT,
-  REMOTE_ACCESS_SESSION_SYNC_PATH,
 } from '@aglit-ai/types';
 import {
-  DEFAULT_PUBLIC_API_APPLE_OAUTH_CALLBACK_URL,
   DEFAULT_PUBLIC_API_BASE_URL,
-  DEFAULT_PUBLIC_API_OAUTH_CALLBACK_URL,
   DEFAULT_PUBLIC_API_REMOTE_ACCESS_API_URL,
   DEFAULT_PUBLIC_API_ROOT_URL,
 } from '@aglit-ai/public-api-client';
@@ -159,7 +156,6 @@ resolvedAppHostUrl = stripTrailingSlashes(resolvedAppHostUrl);
 export const API_BASE_URL = resolvedApiBaseUrl;
 export const APP_HOST_URL = resolvedAppHostUrl;
 export const APP_DOMAIN = resolvePlatformEnv('DOMAIN', 'aglit.ai');
-export const REMOTE_ACCESS_SESSION_SYNC_ENDPOINT = REMOTE_ACCESS_SESSION_SYNC_PATH;
 export const LOCAL_PUBLIC_API_DEFAULT_PORT = LOCAL_PUBLIC_API_PORT;
 export const LOCAL_APP_DEFAULT_HOSTNAME = LOCAL_APP_HOSTNAME;
 const resolvePublicApiOrigin = (apiBaseUrl: string, appHostUrl: string): string => {
@@ -335,15 +331,15 @@ export const FACEBOOK_APP_ID =
   DEFAULT_FACEBOOK_APP_ID;
 export const GOOGLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'GOOGLE_OAUTH_REDIRECT_URI',
-  DEFAULT_PUBLIC_API_OAUTH_CALLBACK_URL
+  new URL('/oauth/callback', APP_HOST_URL).href
 );
 export const FACEBOOK_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'FACEBOOK_OAUTH_REDIRECT_URI',
-  DEFAULT_PUBLIC_API_OAUTH_CALLBACK_URL
+  new URL('/oauth/callback', APP_HOST_URL).href
 );
 export const APPLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'APPLE_OAUTH_REDIRECT_URI',
-  DEFAULT_PUBLIC_API_APPLE_OAUTH_CALLBACK_URL
+  new URL('/auth/apple/callback', APP_HOST_URL).href
 );
 export const X_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'X_OAUTH_REDIRECT_URI',

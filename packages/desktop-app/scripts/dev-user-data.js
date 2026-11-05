@@ -38,6 +38,15 @@ function shouldUsePackagedDataOwner(env = process.env) {
 
 function resolveDevRemoteAccessOrigin(env = process.env) {
   const shared = shouldUsePackagedDataOwner(env);
+  if (env.AGLIT_DEV_COMPUTER_USE_ROOT) {
+    if (shared) throw new Error('Source Computer Use requires its isolated development profile');
+    const receipt = require('../shared/computer-use-development.cjs').readComputerUseDevelopment(env);
+    const origin = `http://127.0.0.1:${receipt.ports[1]}`;
+    if (env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN && new URL(env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN).origin !== origin ||
+        env.AGLIT_LOCAL_REMOTE_ACCESS_PORT && String(env.AGLIT_LOCAL_REMOTE_ACCESS_PORT) !== String(receipt.ports[1]))
+      throw new Error('Development renderer must use its original Computer Use profile port');
+    return origin;
+  }
   if (env.AGLIT_DEV_SQUAD_CONFIG || env.AGLIT_DEV_SQUAD_API_ORIGIN) {
     if (shared) throw new Error('Development Squad requires isolated development data');
     // Packaged tool terminals may inherit the production origin. Squad mode
@@ -131,7 +140,9 @@ function applyDevUserDataIsolation(env = process.env, options = {}) {
   const expandPath = value =>
     value.startsWith('~/') ? path.join(options.homeDir || os.homedir(), value.slice(2)) : value;
   for (const value of [userDataPath, electronUserDataPath]) {
-    assertIsolatedDevUserDataPath(expandPath(value), packagedUserDataPath);
+    for (const name of ['Aglit AI', 'Aglit Computer Use']) {
+      assertIsolatedDevUserDataPath(expandPath(value), path.join(path.dirname(packagedUserDataPath), name));
+    }
   }
   const remoteAccessOrigin = resolveDevRemoteAccessOrigin(env);
   if (
@@ -152,6 +163,11 @@ function applyDevUserDataIsolation(env = process.env, options = {}) {
   delete env.AGLIT_MANAGED_DEVICE;
   delete env.AGLIT_IS_PACKAGED;
   env.AGLIT_RUNTIME_MODE = 'development';
+  const devScheme = String(env.AGLIT_DEV_APP_SCHEME || 'aglit-ai-dev').trim();
+  if (!/^[a-z][a-z0-9+.-]*$/.test(devScheme) || devScheme === 'aglit-ai') {
+    throw new Error('Development must use its own application URL scheme');
+  }
+  env.AGLIT_APP_SCHEME = devScheme;
 
   if (env.AGLIT_DEV_SQUAD_CONFIG || env.AGLIT_DEV_SQUAD_API_ORIGIN) {
     if (shouldUsePackagedDataOwner(env)) {
@@ -179,6 +195,11 @@ function applyDevUserDataIsolation(env = process.env, options = {}) {
 
   env.AGLIT_USER_DATA_PATH = userDataPath;
   env.AGLIT_ELECTRON_USER_DATA_PATH = electronUserDataPath;
+  // Tool servers must never reuse an IPC endpoint inherited from production.
+  env.AGLIT_SDK_IPC_DIR = path.join(expandPath(userDataPath), 'ipc');
+  env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(env.AGLIT_SDK_IPC_DIR, 'sdk-ipc.json');
+  delete env.AGLIT_PRODUCTION_RUNTIME_RELEASE;
+  env.AGLIT_RUNTIME_CHANNEL = 'dev';
   const managedDeviceId = resolveDevManagedDeviceId(expandPath(userDataPath));
   delete env.AGLIT_MANAGED_DEVICE_ID;
   delete env.AGLIT_REMOTE_ACCESS_DEVICE_ID;

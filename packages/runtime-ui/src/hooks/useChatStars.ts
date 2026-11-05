@@ -1,3 +1,4 @@
+import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
@@ -35,7 +36,7 @@ export const isChatStarred = (
 };
 
 const client = createPublicApiClient({
-  baseUrl: typeof window === 'undefined' ? '' : window.location.origin,
+  baseUrl: typeof window === 'undefined' ? '' : resolvePublicAccountOrigin(window.location.origin),
   credentials: 'include',
   resolveHeaders: () => getRemotePublicApiAuthHeaders(),
 });

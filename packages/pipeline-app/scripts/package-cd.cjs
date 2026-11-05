@@ -284,35 +284,10 @@ function runnerAuthorization(report) {
     const authorization='Bearer '+token;runnerCredentials.set(report,authorization);return authorization;
   } finally {fs.closeSync(fd);}
 }
-function runnerRequest(report, suffix, options={}) {
-  return fetch(packageCdRunner.origin+'/api/pipeline/package-cd/runners/'+packageCdRunner.id+'/'+suffix,{...options,headers:{Authorization:runnerAuthorization(report),'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(3000)});
-}
+function runnerRequest(report, suffix, options={}) { throw Error('Legacy cloud Pipeline requests are retired; use the device Remote Access Pipeline API'); }
 const executionTokens=new WeakMap();
-async function publishExecutionValue(config,key,value,metadata) {
-  if(!config.report)return;
-  let token=executionTokens.get(config.report);
-  if(!token){token=controllerDeployToken();executionTokens.set(config.report,token);}
-  const {accountId,namespaceId}=config.report;
-  let body=JSON.stringify(value),headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
-  if(metadata){const form=new FormData();form.set('value',body);form.set('metadata',JSON.stringify(metadata));body=form;headers={Authorization:'Bearer '+token};}
-  const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/storage/kv/namespaces/'+namespaceId+'/values/'+encodeURIComponent(key),{method:'PUT',headers,body,signal:AbortSignal.timeout(3000)});
-  await response.body?.cancel();if(!response.ok)throw Error('Pipeline execution publication unavailable');
-}
-function executionPublisher(config) {
-  const post=async(suffix,value)=>{if(!config.report)return;const response=await runnerRequest(config.report,suffix,{method:'POST',body:JSON.stringify(value)});await response.body?.cancel();if(!response.ok)throw Error('Pipeline execution publication unavailable');};
-  return {
-    async publishRun(packet){
-      if(!config.report)return;
-      if(config.report.runner)return post('execution',packet);
-      const run=packet.execution.run,index=parsePipelineRunIndex({version:1,pipelineId:run.pipelineId,runId:run.id,sourceCommit:run.sourceCommit,createdAt:run.createdAt,startedAt:run.startedAt,updatedAt:packet.updatedAt});
-      const current=parsePipelineCurrent({version:1,runnerId:packet.runnerId,targetId:packet.targetId,runId:run.id,createdAt:run.createdAt,updatedAt:packet.updatedAt});
-      await publishExecutionValue(config,pipelineRunKey(run.id),packet);
-      await publishExecutionValue(config,pipelineRunIndexKey(run),index,index);
-      await publishExecutionValue(config,pipelineCurrentKey(run.pipelineId),current);
-    },
-    async publishLog(packet){if(config.report?.runner)return post('logs',packet);await publishExecutionValue(config,pipelineLogKey(packet.runId,packet.stepAttemptId),packet);},
-  };
-}
+async function publishExecutionValue(config,key,value,metadata) { /* Execution journals remain on the original device; cloud mirrors are retired. */ }
+function executionPublisher(config) { return { async publishRun() {}, async publishLog() {} }; }
 let reportPending;
 function publishReport(config) {
   if (workerMode || !config.report) return Promise.resolve();
@@ -334,105 +309,13 @@ function deployedReaderIncludes(config,readerCommit,journal=buildJournal) {
     return true;
   }catch{return false;}
 }
-async function writeReport(config) {
-  if (!config.report) return;
-  // Reporting is best effort: no reporting error may alter or replay a release.
-  let reportJournal;
-  try {
-    reportJournal=buildJournal || (process.platform==='darwin' ? freshBuild.createBuildJournal(config.stateDirectory,true) : undefined);
-    const reportContext=target=>freshBuild.context(config,target,reportJournal);
-    const mobileReaderReady=deployedReaderIncludes(config,'74fb272023a5ae725dc2b93a8664474c7bdab38b',reportJournal);
-    const mobileCandidateReaderReady=deployedReaderIncludes(config,'63b15a29d39f19c0d88d247f8fda3543ce72c804',reportJournal);
-    // The scoped Windows ingress uses the shared closed runner report contract.
-    // This runner has no public-api target from which to infer Mac reader adoption.
-    const recordedRecoveryReaderReady=config.report.runner===packageCdRunner.id||deployedReaderIncludes(config,'ff76c1c7f6d925e5c4c1bb678808a5a0749ebb72',reportJournal);
-    const mobileStores=await storeObservations(config,deployedReaderIncludes(config,'3078e71a437607bb3e1e29c74316ba0ad58b8629',reportJournal));
-    const targets = await Promise.all(config.targets.filter(target => !target.platform || target.platform === process.platform).map(async target => {
-      // A sibling worker also reports this target, without a local source map.
-      // Finish its read-only fallback before capturing occurrence/state/owners:
-      // native work may advance while the branch observation is pending.
-      const observed=reportContext(target);
-      const source=currentBuildSources.get(target.id) || ((!observed.record || observed.record.status==='blocked'&&observed.record.reason==='stale-state') ? await freshBuild.observeMaster(config,target) : undefined);
-      let current = reportContext(target), file = current.stateFile;
-      let bytes = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}', state = JSON.parse(bytes);
-      let candidate;
-      if(mobileReaderReady && mobileCandidateReaderReady && reportingMobileReleaseCapability(current.target,state.sha,state)) {
-        candidate=await readMobileCandidate(current.target,state.sha,state);
-        // Artifact hashing may overlap a new occurrence, including another
-        // build at the same source. Project its latest state without borrowing
-        // the older occurrence's candidate identity.
-        const latest=reportContext(target), latestBytes=fs.existsSync(latest.stateFile)?fs.readFileSync(latest.stateFile,'utf8'):'{}';
-        if(latest.stateFile!==file || latestBytes!==bytes) {
-          current=latest;file=current.stateFile;bytes=latestBytes;state=JSON.parse(bytes);candidate=undefined;
-        }
-      }
-      const projection=admittedReportTarget(config,current.target,state),cachedGates=gateReports.get(target.id);
-      const observations=cachedGates?.directory===projection.directory&&cachedGates.source===state.sha&&cachedGates.signature===state.signature?cachedGates.observations:state.gateObservations||[];
-      const gates=await Promise.all(['build',...projection.stages].map(stage=>observations.find(value=>value.stage===stage)||readGate(config,projection,stage)));
-      const value = { id: target.id, packageName: reportPackageName(target, state), phase: state.phase || 'not-run', stages: projection.stages, gateObservations:gates, completedStages: state.completedStages || [] };
-      const ownership=dispatchJournal?.snapshot(dispatch.canonicalPackageOwner(target)).active;
-      if(ownership && ['held','interrupted'].includes(ownership.status)) {
-        value.phase='attention';
-        value.stage=state.stage||'build';
-      }
-      if (!current.record || current.record.status==='blocked'&&current.record.reason==='stale-state') {
-        if(source)value.buildCurrentSource=source;
-      }
-      if (current.buildCurrent) { value.buildCurrent = current.buildCurrent; value.retainedFailure = current.retainedFailure; }
-      // Capability belongs to this runner version, not an in-flight intent read.
-      value.recoverySupported = true; value.recoveryVersion = 2;
-      if (state.recovery !== undefined) value.recovery = state.recovery;
-      if (recordedRecoveryReaderReady) {
-        try { const recorded=readRecordedRecovery(config.stateDirectory,target.id); if(recorded)value.recordedRecovery=recorded; }
-        catch { console.error('Package retry history unavailable; original retry guards remain in force.'); }
-      }
-      if(mobileReaderReady) {
-        const capability=reportingMobileReleaseCapability(current.target,state.sha,state);
-        if(capability)value.mobileRelease={...capability,...(candidate?.sourceCommit===state.sha?{candidate}:{})};
-      }
-      for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
-      if(state.queuedSource!==undefined)value.queuedSourceCommit=state.queuedSource;
-      return value;
-    }));
-    const body = JSON.stringify(parsePackageCdReport(JSON.stringify({ reportedAt: new Date().toISOString(), intervalSeconds: config.intervalSeconds, targets,...(mobileStores===undefined?{}:{mobileStores}) })));
-    if(config.report.runner){
-      parsePackageCdRunnerReport(body);
-      const response=await runnerRequest(config.report,'report',{method:'POST',body});
-      await response.body?.cancel();
-      if(!response.ok)throw Error('Report rejected');
-      return;
-    }
-    const token = controllerDeployToken();
-    const { accountId, namespaceId, key } = config.report;
-    const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/values/' + encodeURIComponent(key), {method:'PUT',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},body,signal:AbortSignal.timeout(3000)});
-    await response.body?.cancel();
-    if (!response.ok) throw Error('Report rejected');
-  } catch { console.error('Package CD status report unavailable; release progress is unchanged.'); }
-  finally { if(reportJournal!==buildJournal)reportJournal?.close(); }
-}
+async function writeReport(config) { /* Device Remote Access reads the canonical local controller directly. */ }
 async function readGate(config, target, stage) {
   const observation = { stage, observedAt: new Date().toISOString() };
-  const initial=target.pipelinePlan?.stages.find(value=>value.id===stage)?.enabledByDefault!==false;
-  if (!config.report) return { ...observation, revision: 0, enabled: initial };
-  try {
-    if(config.report.runner){
-      if(!Object.hasOwn(packageCdRunner.targets,target.id)||!packageCdRunner.stages.includes(stage))throw Error('Invalid gate scope');
-      const response=await runnerRequest(config.report,'gates?'+new URLSearchParams({targetId:target.id,stage}));
-      if(!response.ok){await response.body?.cancel();throw Error('Gate unavailable');}
-      const text=await response.text();
-      const gate=parsePackageCdRunnerGate(text);
-      return {...observation,revision:gate.revision,enabled:gate.enabled};
-    }
-    const { accountId, namespaceId, key } = config.report, gateKey = packageCdGateKey(key, target.id, stage);
-    const token = controllerDeployToken();
-    const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/bulk/get', {method:'POST',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},body:JSON.stringify({keys:[gateKey],type:'text'}),signal:AbortSignal.timeout(3000)});
-    if (!response.ok) throw Error('Gate unavailable');
-    const result = await response.json();
-    if (result.success !== true || !Object.hasOwn(result.result?.values || {}, gateKey)) throw Error('Gate unavailable');
-    const gate = parsePackageCdGate(result.result.values[gateKey]);
-    if(gate.revision===0)gate.enabled=initial;
-    return { ...observation, revision: gate.revision, enabled: gate.enabled };
-  } catch { return observation; }
+  // A retained cloud-controlled watcher must never infer permission from a
+  // missing cloud gate. Its successor uses the existing device-owned controls.
+  if (config.report) return observation;
+  return { ...observation, revision: 0, enabled: target.pipelinePlan?.stages.find(value => value.id === stage)?.enabledByDefault !== false };
 }
 async function boundedResponse(response, maximum) {
   if (!response.ok || !response.body) { await response.body?.cancel(); throw Error('Recovery unavailable'); }
@@ -449,48 +332,8 @@ async function boundedResponse(response, maximum) {
   } finally { await reader.cancel(); }
   return Buffer.concat(chunks).toString('utf8');
 }
-async function readRecovery(config, target) {
-  if (!config.report) return { available: false };
-  try {
-    let text;
-    if (config.report.runner) {
-      if (!Object.hasOwn(packageCdRunner.targets, target.id)) throw Error('Invalid recovery scope');
-      text = await boundedResponse(await runnerRequest(config.report, 'recovery?' + new URLSearchParams({ targetId: target.id })), 4096);
-    } else {
-      const { accountId, namespaceId, key } = config.report;
-      const recoveryKey = packageCdRecoveryKey(key, target.id);
-      const token = controllerDeployToken();
-      const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/bulk/get', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: [recoveryKey], type: 'text' }), signal: AbortSignal.timeout(3000) });
-      const result = JSON.parse(await boundedResponse(response, 16384));
-      if (result.success !== true || !Object.hasOwn(result.result?.values || {}, recoveryKey)) throw Error('Recovery unavailable');
-      const value = result.result.values[recoveryKey];
-      if (value !== null && typeof value !== 'string') throw Error('Recovery unavailable');
-      text = value === null ? 'null' : value;
-    }
-    const request = parsePackageCdRecoveryRequest(text);
-    if (request && request.targetId !== target.id) throw Error('Invalid recovery scope');
-    return { available: true, request };
-  } catch { return { available: false }; }
-}
-async function readBuildCurrent(config, target) {
-  if (!freshBuild.supported(config,target)) {currentBuildSources.delete(target.id);return undefined;}
-  try {
-    const {accountId,namespaceId,key}=config.report, recordKey=packageCdBuildKey(key,target.id);
-    const token=controllerDeployToken();
-    const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/storage/kv/namespaces/'+namespaceId+'/bulk/get',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({keys:[recordKey],type:'text'}),signal:AbortSignal.timeout(3000)});
-    const result=JSON.parse(await boundedResponse(response,16384));
-    if(result.success!==true||!Object.hasOwn(result.result?.values||{},recordKey))throw Error('Build intent unavailable');
-    const value=result.result.values[recordKey];
-    if(value!==null&&typeof value!=='string')throw Error('Build intent unavailable');
-    const request=parsePackageCdBuildRequest(value===null?'null':value);
-    if(request&&request.targetId!==target.id)throw Error('Invalid build scope');
-    const source=await freshBuild.observeMaster(config,target);
-    // Reports may publish while these reads are pending. Replace or revoke the
-    // last complete observation only after the whole lookup has settled.
-    if(source)currentBuildSources.set(target.id,source);else currentBuildSources.delete(target.id);
-    return request;
-  } catch { currentBuildSources.delete(target.id);return undefined; }
-}
+async function readRecovery(config, target) { return { available: false }; }
+async function readBuildCurrent(config, target) { currentBuildSources.delete(target.id); return undefined; }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
   return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(config.sourceReadTransport===undefined?[]:[{sourceReadTransport:config.sourceReadTransport}]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.macNotaryProfile===undefined?[]:[{macNotaryProfile:target.macNotaryProfile}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[]),...(target.pipelinePlan?.dependencies?[{pipelineDependencies:target.pipelinePlan.dependencies}]:[])]);

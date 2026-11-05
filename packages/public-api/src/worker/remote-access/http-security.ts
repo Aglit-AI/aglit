@@ -5,6 +5,7 @@ import {
 import type { Context } from 'hono';
 
 import type { RemoteChatEnv } from './contracts';
+import { VOICE_WEBSOCKET_PATHS } from './voice-websocket-protocol';
 
 type HonoRequestContext = Context;
 
@@ -16,7 +17,7 @@ export const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * Allowed WebSocket paths for remote access.
  * WebSocket upgrades to paths not in this list will be rejected.
  */
-export const ALLOWED_WEBSOCKET_PATHS = new Set(['/voice/ws', '/remote-access/api/voice/ws', '/ssh/stream', '/remote-access/api/ssh/stream']);
+export const ALLOWED_WEBSOCKET_PATHS = new Set([...VOICE_WEBSOCKET_PATHS, '/ssh/stream', '/remote-access/api/ssh/stream']);
 
 /**
  * Check if a WebSocket path is allowed.
@@ -80,7 +81,15 @@ export const isLocalDevHostname = (hostname: string): boolean => isSharedLocalDe
  * In dev mode, redirect to the web-app dev server (port 6173).
  * In production, use the production app URL.
  */
-export const getAppBaseUrl = (env: Pick<RemoteChatEnv, 'DEV_ALLOWED_ORIGINS' | 'DOMAIN_NAME'>): string => {
+export const getAppBaseUrl = (env: Pick<RemoteChatEnv, 'DEV_ALLOWED_ORIGINS' | 'DOMAIN_NAME'> & { AGLIT_APP_ORIGIN?: string; ENVIRONMENT?: string }): string => {
+  if (env.AGLIT_APP_ORIGIN) {
+    const configured = new URL(env.AGLIT_APP_ORIGIN);
+    const loopbackDevelopment = env.ENVIRONMENT === 'development' && configured.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(configured.hostname);
+    if ((configured.protocol !== 'https:' && !loopbackDevelopment) || configured.username || configured.password || configured.search || configured.hash || configured.pathname !== '/')
+      throw new Error('AGLIT_APP_ORIGIN must be an HTTPS origin (or loopback HTTP in development)');
+    return configured.origin;
+  }
   const isDev = hasDevOrigins(parseAllowedOrigins(env));
   if (isDev) {
     // Keep browser auth and scoped app routes on the canonical local Public API surface.
@@ -93,7 +102,7 @@ export const getAppBaseUrl = (env: Pick<RemoteChatEnv, 'DEV_ALLOWED_ORIGINS' | '
       allowedOrigins.find(o => o.includes(':6173'));
     return webAppOrigin || getLocalAppPublicOrigin();
   }
-  return `https://console.${env.DOMAIN_NAME || 'aglit.ai'}`;
+  return `https://console.${env.DOMAIN_NAME || (env.ENVIRONMENT === 'development' ? 'aglit.app' : 'aglit.ai')}`;
 };
 
 export const buildSecurityHeaders = (

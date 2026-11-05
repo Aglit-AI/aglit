@@ -495,9 +495,10 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
           clientInstanceId,
           logPrefix: '[CompanyEmailLoginDialog]',
-          request: async authBody => {
+          request: async (authBody, { requestNonce }) => {
             const authenticateResult = await authenticateRemoteSurface({
               deviceId,
+              bootstrapNonce: requestNonce,
               includeRemoteSessionToken: false,
               headers: deviceId
                 ? {
@@ -510,8 +511,8 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
                 ...(deviceId ? { deviceId } : {}),
               },
             });
-            if (!authenticateResult.ok || authenticateResult.payload?.authenticated !== true) {
-              payload = authenticateResult.payload;
+            payload = authenticateResult.payload;
+            if (!authenticateResult.ok) {
               return null;
             }
             return authenticateResult.payload;
@@ -529,11 +530,10 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       }
 
       if (payload?.authenticated !== true) {
-        const message =
-          payload && typeof payload.message === 'string'
-            ? payload.message
-            : 'Invalid or expired verification code.';
-        return { ok: false, message };
+        // The account code was already verified by the public API. A device
+        // challenge is a separate step and must not be reported as a bad code.
+        // The caller rechecks this device and opens its existing pairing flow.
+        return { ok: true, payload: { authenticated: false, authenticatedEmail: normalizedEmail } };
       }
 
       setRemoteUserEmail(normalizedEmail);

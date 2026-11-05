@@ -37,7 +37,7 @@ channel; never trust a fingerprint learned only from the unverified relay.
 Existing Remote Access two-factor protection remains in force. Interactive
 registration accepts the existing challenge's code; unattended registration can
 supply `--challenge ID --code CODE`. Neither code nor provider credentials are
-stored in connection records. The existing Anywhere Access 2FA toggle controls
+stored in connection records. Mandatory Anywhere Access code verification controls
 this challenge. The hosting device uses its normal security-code dialog; CLI
 registration shows a console link and asks for that code. Authorization or worker
 identity failures are reported as failures, never as code challenges.

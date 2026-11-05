@@ -1,3 +1,4 @@
+import { REFRESH_TOKEN_STORAGE_KEY, USER_EMAIL_STORAGE_KEY, OAUTH_PROVIDER_STORAGE_KEY, PUBLIC_SESSION_ID_STORAGE_KEY, CSRF_TOKEN_STORAGE_KEY, REMOTE_SESSION_TOKEN_STORAGE_KEY, REMOTE_SESSION_ID_STORAGE_KEY, REMOTE_SESSION_MAP_STORAGE_KEY, ACTIVE_REMOTE_DEVICE_STORAGE_KEY, SIGNING_KEYS_STORAGE_KEY, ENCRYPTION_KEYS_STORAGE_KEY, CLIENT_INSTANCE_STORAGE_KEY, X_OAUTH_REQUEST_STORAGE_KEY } from '../../config/mobileStorageKeys';
 import { injectMobileWebViewBridgeRepair } from '../../utils/mobileWebViewBridgeRepair';
 import { useCallback, useEffect, useRef } from 'react';
 import { Alert, Platform } from 'react-native';
@@ -5,7 +6,7 @@ import { Alert, Platform } from 'react-native';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as SecureStore from 'expo-secure-store';
-import { ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY } from '../../config/mobileAppConstants';
+import { ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY } from '../../config/mobileStorageKeys';
 
 import {
   buildNativeFacebookOAuthAuthorizeUrl,
@@ -35,19 +36,6 @@ import { useMobileAuthSignIn } from '../useMobileAuthSignIn';
 import { useMobileBootstrapAndWebViewRuntime } from '../useMobileBootstrapAndWebViewRuntime';
 import { createMobilePublicApiClient } from '../../lib/publicApiClient';
 
-const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
-const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
-const OAUTH_PROVIDER_STORAGE_KEY = 'aglit_oauth_provider';
-const PUBLIC_SESSION_ID_STORAGE_KEY = 'aglit_public_session_id';
-const CSRF_TOKEN_STORAGE_KEY = 'aglit_csrf_token';
-const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
-const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
-const REMOTE_SESSION_MAP_STORAGE_KEY = 'aglit_remote_session_by_device';
-const ACTIVE_REMOTE_DEVICE_STORAGE_KEY = 'aglit_active_remote_device_id';
-const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
-const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
-const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
-const X_OAUTH_REQUEST_STORAGE_KEY = 'aglit_x_oauth_request';
 
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000;
 const REFRESH_MARGIN_MS = 60 * 1000;

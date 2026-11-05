@@ -1269,7 +1269,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         (await agentManagementService.getInstalledEmployee()).id;
       if (!nativeAgentId) throw new NativeHistoryAccessError('The installed employee is unavailable for native history');
       await assertNativeHistoryRequestAccess(req, storageManager, { agentId: nativeAgentId });
-      const result = await listNativeEmployeeConversations(storageManager, nativeAgentId, { limit, offset, signal: cancellation.signal });
+      const result = await listNativeEmployeeConversations(storageManager, nativeAgentId, {
+        limit, offset, signal: cancellation.signal,
+        ...(localScope ? { canReadSession: (sessionId: string, agentId: string) => localScope.canReadSession(sessionId, agentId) } : {}),
+      });
 
       const employee = await agentManagementService.getAgent(nativeAgentId, { skipProviderHydration: true });
       if (employee?.name) for (const conversation of result.conversations) conversation.agentName = employee.name;
@@ -1293,8 +1296,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         success: true,
         messageAcceptanceVersion: 1,
         historySource: 'codex',
-        summaries:localScope?summaries.filter(entry=>localScope.canReadSession(entry.id,entry.agentId)):summaries,
-        totalCount: localScope?summaries.filter(entry=>localScope.canReadSession(entry.id,entry.agentId)).length:result.totalCount,
+        summaries,
+        totalCount: result.totalCount,
+        totalCountExact: result.totalCountExact,
         defaultSummaries: serializeRecentConversationSummaries([], activeSessionMap).filter(entry=>!localScope||localScope.canReadSession(entry.id,entry.agentId)),
         lastScanTime: result.lastScanTime?.toISOString(),
         hasMore: result.hasMore,

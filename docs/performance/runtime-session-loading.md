@@ -1,5 +1,7 @@
 # Runtime and session loading performance
 
+> Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with [current runtime tools and chat continuity](../agent-guidance/current-runtime-tools.md). Use native commentary/final answers and current advertised controls; retired tools must not be invoked. Preserve recorded evidence without treating it as current operational guidance.
+
 Remote chat availability depends on keeping the Electron main event loop responsive. Health,
 bootstrap, and recent-chat requests therefore use bounded projections rather than full runtime or
 session state.

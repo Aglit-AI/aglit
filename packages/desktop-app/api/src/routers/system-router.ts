@@ -1865,8 +1865,8 @@ export function createSystemRouter(
             Object.keys(req.body).some(key => key !== 'enableAnywhereAccess' && key !== 'requireTwoFactor'))
           return res.status(400).json({ success: false, error: 'Unknown Anywhere Access setting' });
         const { enableAnywhereAccess, requireTwoFactor } = req.body;
-        if (requireTwoFactor !== undefined && typeof requireTwoFactor !== 'boolean')
-          return res.status(400).json({ success: false, error: 'Invalid requireTwoFactor. Must be a boolean' });
+        if (requireTwoFactor !== undefined && requireTwoFactor !== true)
+          return res.status(400).json({ success: false, error: 'Security codes are required and cannot be disabled' });
 
         if (typeof enableAnywhereAccess !== 'boolean') {
           return res.status(400).json({

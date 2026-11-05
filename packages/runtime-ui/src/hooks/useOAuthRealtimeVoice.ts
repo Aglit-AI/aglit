@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OAuthRealtimeVoice } from '../utils/oauthRealtimeVoice';
 import { MobileNativeRealtimeVoice } from '../utils/mobileNativeRealtimeVoice';
+import { reportDevVoice } from '../utils/devVoiceDiagnostics';
 import type {
   UseVoiceServiceOptions,
   UseVoiceServiceResult,
@@ -39,9 +40,31 @@ export function useOAuthRealtimeVoice(
   const scope = useRef<string | null>(null);
   const preferenceRequest = useRef(0);
   const resolvingPreference = useRef(false);
+  const preference = useRef<{
+    resolve: NonNullable<UseOAuthRealtimeVoiceOptions['resolveProviderSettings']>;
+    agentId: string; deviceId?: string | null; at: number;
+    pending: Promise<ProviderModelSettings | null | undefined>;
+  } | null>(null);
+  const readPreference = useCallback((starting: UseOAuthRealtimeVoiceOptions) => {
+    const resolve = starting.resolveProviderSettings!;
+    const cached = preference.current;
+    if (cached?.resolve === resolve && cached.agentId === starting.agentId &&
+      cached.deviceId === starting.runtimeDeviceId && Date.now() - cached.at < 30000)
+      return cached.pending;
+    const entry = { resolve, agentId: starting.agentId, deviceId: starting.runtimeDeviceId,
+      at: Date.now(), pending: Promise.resolve().then(resolve) };
+    preference.current = entry;
+    void entry.pending.catch(() => { if (preference.current === entry) preference.current = null; });
+    return entry.pending;
+  }, []);
+  useEffect(() => {
+    if (!options.disabled && options.resolveProviderSettings)
+      void readPreference(options).catch(() => {});
+  }, [options.disabled, options.agentId, options.runtimeDeviceId, options.resolveProviderSettings, readPreference]);
   const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
   const activeSessionId = useVoiceServiceStore(state => state.activeSessionId);
   const stop = useCallback(() => {
+    if (call.current) reportDevVoice('stop');
     preferenceRequest.current += 1;
     resolvingPreference.current = false;
     const ownedScope = scope.current;
@@ -59,11 +82,18 @@ export function useOAuthRealtimeVoice(
   const startRecording = useCallback(
     async (overrideSessionId?: string) => {
       if (callbacks.current.disabled || call.current || resolvingPreference.current) return;
+      const privateWindow = window as unknown as { aglitNativeRuntime?: { voice?: unknown }; __AGLIT_NATIVE_VOICE_HOST_REVISION__?: number };
+      reportDevVoice('start', { nativeRuntime: Boolean(privateWindow.aglitNativeRuntime),
+        nativeVoice: Boolean(privateWindow.aglitNativeRuntime?.voice),
+        nativeAudio: Boolean(window.__AGLIT_NATIVE_REALTIME_VOICE__),
+        hostRevision: privateWindow.__AGLIT_NATIVE_VOICE_HOST_REVISION__ ?? null });
       const starting = callbacks.current;
       const sessionId = overrideSessionId ?? starting.sessionId;
       if (!sessionId || !starting.agentId)
         throw new Error('Select a chat before starting voice.');
       const request = ++preferenceRequest.current;
+      setError(null);
+      setRecordingState('connecting');
       const preferenceIsCurrent = () =>
         request === preferenceRequest.current && !callbacks.current.disabled && !call.current &&
         callbacks.current.agentId === starting.agentId &&
@@ -74,31 +104,51 @@ export function useOAuthRealtimeVoice(
       if (starting.resolveProviderSettings) {
         resolvingPreference.current = true;
         try {
-          providerSettings = await starting.resolveProviderSettings();
+          providerSettings = await readPreference(starting);
         } catch (cause) {
-          if (!preferenceIsCurrent()) return;
+          if (!preferenceIsCurrent()) {
+            if (request === preferenceRequest.current) stop();
+            return;
+          }
           setError(cause instanceof Error ? cause.message : 'Unable to read team voice.');
           setRecordingState('error');
           throw cause;
         } finally {
           if (request === preferenceRequest.current) resolvingPreference.current = false;
         }
-        if (!preferenceIsCurrent()) return;
+        if (!preferenceIsCurrent()) {
+          if (request === preferenceRequest.current) stop();
+          return;
+        }
       }
       const voiceSettings = {
         ...providerSettings,
         ttsVoice: starting.ttsVoiceOverride ?? providerSettings?.ttsVoice,
       };
       // Reject unsupported preferences before acquiring microphone ownership.
-      const voice = selectEmployeeRealtimeVoice(voiceSettings, OPENAI_CODEX_REALTIME_VOICE_CATALOG).voice;
+      let voice: ReturnType<typeof selectEmployeeRealtimeVoice>['voice'];
+      try {
+        voice = selectEmployeeRealtimeVoice(voiceSettings, OPENAI_CODEX_REALTIME_VOICE_CATALOG).voice;
+      } catch (cause) {
+        stop();
+        setError(cause instanceof Error ? cause.message : 'Unable to read team voice.');
+        setRecordingState('error');
+        throw cause;
+      }
       claimVoiceCapture(stop);
       setError(null);
       setRecordingState('connecting');
       scope.current = `${callbacks.current.agentId}:${sessionId}`;
       useVoiceServiceStore.getState().setActiveAgent(callbacks.current.agentId, sessionId);
       const nativeBridge = window.__AGLIT_NATIVE_REALTIME_VOICE__;
+      const observed = new Set<string>();
       const receive = (event: import('@aglit-ai/types').RealtimeVoiceEvent) => {
         if (call.current !== next) return;
+        if (['ready', 'partial', 'request', 'error'].includes(event.type) && !observed.has(event.type)) {
+          observed.add(event.type);
+          reportDevVoice(event.type, event.type === 'error' ? { message: event.message }
+            : event.type === 'partial' || event.type === 'request' ? { hasText: Boolean(event.text.trim()) } : {});
+        }
         switch (event.type) {
           case 'ready':
             setRecordingState('recording');
@@ -145,6 +195,7 @@ export function useOAuthRealtimeVoice(
           await next.start(callbacks.current.deviceId);
         }
       } catch (cause) {
+        reportDevVoice('start-error', { message: cause instanceof Error ? cause.message : 'Unable to start voice' });
         if (call.current === next) {
           stop();
           setError(cause instanceof Error ? cause.message : 'Unable to start voice.');
@@ -153,7 +204,7 @@ export function useOAuthRealtimeVoice(
         throw cause;
       }
     },
-    [stop]
+    [stop, readPreference]
   );
   useEffect(() => {
     return stop;

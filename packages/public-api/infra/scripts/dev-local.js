@@ -575,7 +575,7 @@ const LOCAL_PUBLIC_API_PREFIXES = [
   '/workspace-branding',
 ];
 const LOCAL_PUBLIC_API_EXACT_PATHS = new Set([
-  '/remote-access/api/session/sync',
+  '/auth/session/sync',
   '/users/me/devices',
   '/companies/me/roles',
   '/company/roles',
@@ -951,7 +951,8 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
     normalizedPathname === '/remote-access' ||
     normalizedPathname.startsWith('/remote-access/') ||
     normalizedPathname === '/employees' ||
-    normalizedPathname.startsWith('/employees/')
+    normalizedPathname.startsWith('/employees/') ||
+    normalizedPathname.startsWith('/invitations/')
   ) {
     // Page entry must cross the same authentication/scope boundary as production.
     // The worker serves the local Vite shell only after authorizing the request;

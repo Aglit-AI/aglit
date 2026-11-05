@@ -1,3 +1,4 @@
+import { scopedMobileStorageKey } from '../config/mobileStorageKeys';
 import { Platform } from 'react-native';
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from '../on-device-computer/browserLinks';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -6,7 +7,7 @@ import * as SecureStore from 'expo-secure-store';
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { parseDeepLink } from '../links/mobileDeepLinks';
 
-const STORAGE_KEY = 'aglit.pendingTeamInvitation';
+const STORAGE_KEY = scopedMobileStorageKey('aglit.pendingTeamInvitation');
 const nativeInvitationTarget = (address: string): string | null => {
   try { return Platform.OS !== 'ios' || ['aglit-ai:', 'aglit-ai-dev:'].includes(new URL(address).protocol) ? parseTeamInvitationUrl(address) : null; }
   catch { return null; }

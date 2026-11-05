@@ -1,3 +1,4 @@
+import { getPublicAppOrigin } from '../config/service-endpoints';
 import { navigateWithinApp } from '../utils/appNavigation';
 import { closeTopDialog } from '../hooks/useEscapeToClose';
 import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
@@ -2410,9 +2411,7 @@ function ResolvedRemoteChatPage({
       window.parent.postMessage({ type: 'chatDeleted' }, '*');
     }
     const appBaseUrl =
-      (window as any).__AGLIT_APP_BASE_URL__ ??
-      (window as any).__PUBLIC_CHAT_APP_URL__ ??
-      'https://console.aglit.ai';
+      getPublicAppOrigin();
     if (!navigateWithinApp(appBaseUrl)) window.location.assign(appBaseUrl);
   }, [trackRemoteEvent]);
 
@@ -2553,7 +2552,10 @@ function ResolvedRemoteChatPage({
     }
     const url = new URL(window.location.href);
     let mutated = false;
-    for (const key of ['sessionId', 'session', 'sessionOwnerToken']) {
+    for (const key of [
+      'sessionId', 'session', 'sessionOwnerToken', 'remoteSession',
+      'accessToken', 'apiKey', 'api_key', 'email',
+    ]) {
       if (url.searchParams.has(key)) {
         url.searchParams.delete(key);
         mutated = true;
@@ -2704,14 +2706,14 @@ function ResolvedRemoteChatPage({
         didRewriteWorkspaceQuery = true;
       }
       console.log('[RemoteChatPage] applyUrlParams:scoped-route', {
-        href: window.location.href,
+        pathname: window.location.pathname,
         didRewriteWorkspaceQuery,
       });
       if (didRewriteWorkspaceQuery) {
         rewriteCurrentRemoteUrl(params);
       }
     }
-    if (resolveChatMode() === 'public') {
+    if (resolveChatMode() === 'public' && !isRemoteAccessPagePath(window.location.pathname)) {
       const canonicalApiKey = params.get('apiKey')?.trim() || null;
       const legacyApiKey = params.get('api_key')?.trim() || null;
       const storedApiKey = getPublicRuntimeApiKey();
@@ -2752,7 +2754,7 @@ function ResolvedRemoteChatPage({
     }
     setSessionIdParam(normalizedSessionParam);
     console.log('[RemoteChatPage] applyUrlParams:resolved', {
-      href: window.location.href,
+      pathname: window.location.pathname,
       pathAgentId: pathParams.agentId,
       routeSessionId,
       normalizedSessionParam,
@@ -3258,11 +3260,20 @@ function ResolvedRemoteChatPage({
             ? `${remoteChatAuthPath}${remoteChatAuthPath.includes('?') ? '&' : '?'}resetChallenge=1`
             : remoteChatAuthPath;
         const identityDeviceId = remoteRouteDeviceId || getRemoteDeviceId();
-        if (identityDeviceId && requiresRemoteDevicePairing(identityDeviceId, getRemoteUserEmail())) {
+        const needsDevicePairing = Boolean(
+          identityDeviceId && requiresRemoteDevicePairing(identityDeviceId, getRemoteUserEmail())
+        );
+        if (needsDevicePairing) {
           authUrl += `${authUrl.includes('?') ? '&' : '?'}pairDevice=1`;
         }
+        const useEstablishedSessionRead =
+          !isPublicChat && Boolean(existingToken) &&
+          options?.forceChallengeReset !== true && !needsDevicePairing;
+        const establishedAuthPath = `${remoteRuntimeApiBasePath}/auth/session${
+          identityDeviceId ? `?deviceId=${encodeURIComponent(identityDeviceId)}` : ''
+        }`;
 
-        if (!isPublicChat && existingToken) {
+        if (!isPublicChat && existingToken && !useEstablishedSessionRead) {
           try {
             const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({}, {
               method: 'GET', path: authUrl, sessionToken: existingToken,
@@ -3281,26 +3292,36 @@ function ResolvedRemoteChatPage({
 
         let response: Response;
         try {
-          response = await fetch(authUrl, {
-            method: 'GET',
-            credentials: 'include',
-            headers,
-            signal: controller.signal,
-          });
+          response = useEstablishedSessionRead
+            ? await runtimeAPI.fetchRaw(
+                'GET', establishedAuthPath, undefined,
+                { signal: controller.signal, cache: 'no-store' }
+              )
+            : await fetch(authUrl, {
+                method: 'GET',
+                credentials: 'include',
+                headers,
+                signal: controller.signal,
+              });
         } finally {
           clearTimeout(timeoutId);
         }
 
         let payload: any = null;
         let responseBodyText: string | null = null;
-        try {
-          responseBodyText = await response.text();
-          const trimmedBody = responseBodyText.trim();
-          if (trimmedBody.length > 0) {
-            payload = JSON.parse(trimmedBody);
+        if (useEstablishedSessionRead && response.ok) {
+          payload = runtimeAPI.readVerifiedEstablishedAuthPayload(response);
+          responseBodyText = JSON.stringify(payload);
+        } else {
+          try {
+            responseBodyText = await response.text();
+            const trimmedBody = responseBodyText.trim();
+            if (trimmedBody.length > 0) {
+              payload = JSON.parse(trimmedBody);
+            }
+          } catch {
+            payload = null;
           }
-        } catch {
-          payload = null;
         }
         const trimmedBody = typeof responseBodyText === 'string' ? responseBodyText.trim() : '';
         const receivedHtmlDocument = isHtmlDocumentPayload(trimmedBody);
@@ -3544,18 +3565,13 @@ function ResolvedRemoteChatPage({
             }
             delete headers['x-aglit-request-nonce'];
             delete headers['x-aglit-request-signature'];
-            const enrollmentSigningHeaders = await runtimeAPI.getSecuritySigningHeaders({}, {
-              method: 'GET', path: authUrl, sessionToken: enrolledToken ?? '',
-            });
-            if (enrollmentSigningHeaders) {
-              Object.assign(headers, enrollmentSigningHeaders);
-            }
-            response = await fetch(authUrl, {
-              credentials: 'include',
-              headers,
-              signal: AbortSignal.timeout(15000),
-            });
-            payload = await response.json();
+            response = await runtimeAPI.fetchRaw(
+              'GET', establishedAuthPath, undefined,
+              { signal: AbortSignal.timeout(15000), cache: 'no-store' }
+            );
+            payload = response.ok
+              ? runtimeAPI.readVerifiedEstablishedAuthPayload(response)
+              : await response.json();
           } else {
             const pendingPairingPayload = payload;
             const pendingPairingResponse = response;
@@ -3579,11 +3595,12 @@ function ResolvedRemoteChatPage({
             const enrolled = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
               clientInstanceId: enrollmentClientId,
               logPrefix: '[RemoteChat enrollment]',
-              request: async authBody => {
+              request: async (authBody, { requestNonce }) => {
                 response = await fetch(remoteChatAuthPath, {
                   method: 'POST',
                   credentials: 'include',
-                  headers: enrollmentHeaders,
+                  headers: { ...enrollmentHeaders,
+                    'X-Aglit-Bootstrap-Version': '2', 'X-Aglit-Bootstrap-Nonce': requestNonce },
                   signal: AbortSignal.timeout(15000),
                   body: JSON.stringify({
                     clientInstanceId: enrollmentClientId ?? undefined,
@@ -3596,9 +3613,10 @@ function ResolvedRemoteChatPage({
                   }),
                 });
                 payload = await response.json();
-                return response.ok && payload?.authenticated === true ? payload : null;
+                return response.ok ? payload : null;
               },
             });
+            if (enrolled) payload = enrolled.payload;
             if (payload?.authenticated === true && !enrolled) {
               throw new Error('Device identity verification did not complete');
             }
@@ -3712,24 +3730,24 @@ function ResolvedRemoteChatPage({
                   externalSigningKeyAlgorithm: usingRestoredSigningKeys
                     ? restoredSigningKeys?.algorithm
                     : null,
-                  request: async authBody => {
+                  request: async (authBody, { requestNonce }) => {
                     const repairResponse = await fetch(remoteChatAuthPath, {
                       method: 'POST',
                       credentials: 'include',
-                      headers: repairHeaders,
+                      headers: { ...repairHeaders,
+                        'X-Aglit-Bootstrap-Version': '2', 'X-Aglit-Bootstrap-Nonce': requestNonce },
                       body: JSON.stringify({
                         clientInstanceId: repairClientInstanceId ?? undefined,
                         deviceLabel: resolvedLabel,
                         signingPublicKey: authBody.signingPublicKey,
                         signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined,
                         encryptionPublicKey: authBody.encryptionPublicKey,
+                        ...(authBody.enrollment ? { enrollment: authBody.enrollment } : {}),
                       }),
                     });
                     try {
                       const repairedPayload = await repairResponse.json();
-                      return repairResponse.ok && repairedPayload?.authenticated === true
-                        ? repairedPayload
-                        : null;
+                      return repairResponse.ok ? repairedPayload : null;
                     } catch {
                       return null;
                     }
@@ -4287,6 +4305,7 @@ function ResolvedRemoteChatPage({
     },
     [
       remoteChatAuthPath,
+      remoteRuntimeApiBasePath,
       remoteRouteDeviceId,
       isPublicChat,
       canShowEmailLoginDialog,
@@ -4653,7 +4672,7 @@ function ResolvedRemoteChatPage({
             externalSigningKeyAlgorithm: usingRestoredSigningKeys
               ? restoredSigningKeys?.algorithm
               : null,
-            request: async authBody => {
+            request: async (authBody, { requestNonce }) => {
               return authenticateRemoteDevicePairing({ code: digits,
                 binding: { deviceId, authenticatedEmail: account, challengeId: twoFactorChallenge.challengeId,
                   clientInstanceId, clientSigningPublicKey: authBody.signingPublicKey,
@@ -4664,7 +4683,9 @@ function ResolvedRemoteChatPage({
                   let response: Response;
                   try {
                     response = await fetch(remoteChatAuthPath, {
-                      method: 'POST', credentials: 'include', headers,
+                      method: 'POST', credentials: 'include',
+                      headers: { ...headers,
+                        'X-Aglit-Bootstrap-Version': '2', 'X-Aglit-Bootstrap-Nonce': requestNonce },
                       body: JSON.stringify({ ...authBody, challengeId: twoFactorChallenge.challengeId,
                         deviceLabel: resolvedLabel, deviceId, pairing }), signal: controller.signal,
                     });
@@ -5489,18 +5510,6 @@ function ResolvedRemoteChatPage({
     };
   }, [persistedSnapshotConfig?.customThemeCss]);
 
-  // Allow local debugging: seed remote user token from query string (?accessToken=...)
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    const params = new URLSearchParams(window.location.search);
-    const token = params.get('accessToken')?.trim();
-    if (token) {
-      (window as any).__AGLIT_REMOTE_USER_TOKEN__ = token;
-    }
-  }, []);
-
   useEffect(() => {
     auditRefreshTriggeredRef.current = false;
   }, [sessionIdParam]);
@@ -6126,6 +6135,12 @@ function ResolvedRemoteChatPage({
 
   const handleLoginSuccess = (payload?: CompanyEmailLoginSuccessPayload) => {
     if (payload?.authenticated !== true) {
+      if (payload?.authenticated === false && payload.authenticatedEmail) {
+        setShowLoginDialog(false);
+        setIsAuthenticated(false);
+        setError(null);
+        void runSessionValidation({ bypassInFlightGuard: true });
+      }
       return;
     }
     setShowLoginDialog(false);
@@ -6336,7 +6351,7 @@ function ResolvedRemoteChatPage({
   );
   useEffect(() => {
     console.log('[RemoteChatPage] render loading gate', {
-      href: typeof window !== 'undefined' ? window.location.href : null,
+      pathname: typeof window !== 'undefined' ? window.location.pathname : null,
       isAuthenticated,
       agentId,
       resolvedAgentId,

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseCustomerHostComputerCatalog, parseCustomerHostComputerSelection } from '../../host-setup-shared/src/contracts/customer-host-computers';
@@ -8,6 +9,7 @@ export interface CustomerHostComputerContext {
   assertSelectionIdle?(): void | Promise<void>;
   describe(): Promise<Omit<CustomerHostComputerOption, 'id' | 'selected'>>;
   show(): Promise<void>;
+  delete?(): Promise<void>;
   shutdown(): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -37,6 +39,21 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
     if (!value) return [];
     return parseCustomerHostComputerCatalog(value).ids;
   }
+  async function finishDeletions() {
+    const pending = await deps.storage.get<unknown>(namespace, 'deletions');
+    if (!pending) return;
+    const ids = parseCustomerHostComputerCatalog(pending).ids;
+    if (!ids.length) return;
+    await deps.assertOwner(); await privateDirectory(root);
+    for (const id of ids) {
+      const profile = path.join(root, id);
+      try { await privateDirectory(profile); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; continue; }
+      await fs.promises.rm(profile, { recursive: true });
+    }
+    await deps.storage.put(namespace, 'catalog', { version: 1, ids: (await catalog()).filter(id => !ids.includes(id)) });
+    await deps.storage.put(namespace, 'deletions', { version: 1, ids: [] });
+  }
   async function resolve(id: string): Promise<T> {
     const ids = await catalog();
     if (id !== 'original' && !ids.includes(id)) throw Error('Original native computer required');
@@ -57,6 +74,7 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
   return {
     current: () => contexts.get(selectedId)!,
     restore: () => exclusive(async () => {
+      await finishDeletions();
       const saved = await deps.storage.get<unknown>(namespace, 'selection');
       if (saved == null) return; // Existing installations keep their original default.
       const { id } = parseCustomerHostComputerSelection(saved);
@@ -65,12 +83,54 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
     }),
     hasAdditionalComputers: () => contexts.size > 1,
     async list(): Promise<CustomerHostComputerOption[]> {
+      if (busy) throw Error('Finish the current computer action first');
+      await exclusive(finishDeletions);
       const options = [];
       for (const id of ['original', ...await catalog()]) {
-        const context = await resolve(id); options.push({ id, selected: id === selectedId, ...await context.describe() });
+        const context = await resolve(id), description = await context.describe();
+        if (id === 'original' && 'vmId' in description && description.vmId === null && description.name === 'New employee') continue;
+        options.push({ id, selected: id === selectedId, ...description, canDelete: id === selectedId && Boolean(context.delete) });
       }
       return options;
     },
+    create: () => exclusive(async () => {
+      await contexts.get(selectedId)!.assertSelectionIdle?.();
+      const ids = await catalog();
+      if (ids.length >= 31) throw Error('Employee limit reached');
+      try { await privateDirectory(root); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; await privateDirectory(root, true); }
+      const id = randomUUID();
+      const profile = path.join(root, id);
+      await privateDirectory(profile, true);
+      try {
+        const context = await deps.open(profile);
+        contexts.set(id, context);
+        await deps.storage.put(namespace, 'catalog', { version: 1, ids: [...ids, id] });
+      } catch (error) {
+        const context = contexts.get(id);
+        if (context) await context.dispose();
+        contexts.delete(id);
+        await fs.promises.rm(profile, { recursive: true });
+        throw error;
+      }
+      const context = await selectContext(id, true);
+      await context.show();
+    }),
+    delete: (id: string) => exclusive(async () => {
+      if (id !== selectedId) throw Error('Open this employee in its managing Host window before deleting it');
+      const context = await resolve(id);
+      await context.assertSelectionIdle?.();
+      if (!context.delete) throw Error('Deletion is not available for this computer');
+      await context.delete();
+      if (id === 'original') { await context.show(); return; }
+      if (selectedId === id) await selectContext('original', true);
+      await context.dispose(); contexts.delete(id);
+      const pending = await deps.storage.get<unknown>(namespace, 'deletions');
+      const ids = pending ? parseCustomerHostComputerCatalog(pending).ids : [];
+      await deps.storage.put(namespace, 'deletions', { version: 1, ids: [...new Set([...ids, id])] });
+      await finishDeletions();
+      await contexts.get(selectedId)!.show();
+    }),
     select: (id: string) => exclusive(async () => {
       await contexts.get(selectedId)!.assertSelectionIdle?.();
       const context = await selectContext(id, true); await context.show();
