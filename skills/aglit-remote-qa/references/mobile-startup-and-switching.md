@@ -16,7 +16,7 @@ Cover the reported failure with an account whose default local computer is absen
 
 Keep local setup as a separate control: signed-out native startup can open its device-local computer, and an explicit signed-in local-computer selection can open that computer's existing setup. Do not connect an AI provider, accept new terms, reset credentials, uninstall, or create a replacement computer merely to make the account-login check pass. Use existing authorized QA accounts and devices; unavailable login authority, candidate adoption or exclusive phone ownership is Blocked.
 
-Record before-login and settled after-login screenshots, original device actions, account/target identity, installed build and hosted revision. Run `node --test packages/mobile-app/on-device-computer/mobileLoginReturn.test.cjs` for the source regression; it exercises App's startup admission and the real computer hook. That test is separate from installed-app acceptance. Stop at a wrong destination and retain the failure evidence before restoring the original screen through supported navigation.
+Record before-login and settled after-login screenshots, original device actions, account/target identity, installed build and hosted revision. For simulator QA, first qualify the matching native client with `python3 scripts/mobile/verify-ios-simulator-client.py <built.app>`, then exercise the actual account-login return sequence. The artifact check verifies packaging, not authentication or page continuity. Stop at a wrong destination and retain the failure evidence before restoring the original screen through supported navigation.
 
 ## Opening and reopening
 

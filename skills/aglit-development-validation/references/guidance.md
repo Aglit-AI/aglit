@@ -15,6 +15,14 @@ the emitted ESM import before publishing the public Worker. Consume another
 package's compiled module and declaration boundary when the consumer has a
 restricted `rootDir`; a broad focused check can miss cross-package TS6059 errors.
 
+## Simulator Keychain entitlement diagnosis
+
+For an iOS simulator's `errSecMissingEntitlement` / `-34018`, inspect the actual executable: simulator entitlement XML and DER belong in `__TEXT,__entitlements` and `__TEXT,__ents_der`. An empty `codesign --entitlements` result alone does not establish that a simulator app lacks entitlements. Adding iOS-only entitlements to its host ad-hoc signature can instead prevent launch. Do not disable secure storage, inject authentication, or borrow another app/account's keys to make this pass.
+
+Build the matching current native simulator client with the installed Xcode, `-sdk iphonesimulator`, the selected runtime's exact destination, `CODE_SIGNING_ALLOWED=YES` and `CODE_SIGN_IDENTITY=-`. Xcode's simulator signing uses no private development/distribution key. Preserve the generated simulated entitlements and existing configured app/Keychain groups; `CODE_SIGNING_ALLOWED=NO` can omit the sections needed by Keychain. Keep builds in one task-owned output directory under the existing resource budget.
+
+Run `python3 scripts/mobile/verify-ios-simulator-client.py <built.app>` before installing a candidate. This inspects the real arm64/x86_64 simulator executable, both entitlement sections, the application identifier and Keychain groups. It rejects a device artifact or structurally incomplete simulator client. A successful guard is only artifact qualification: require the actual login-return screen sequence and secure session persistence before reporting product acceptance. Do not replace a matching native build with an old frozen debug library plus a scene/window shim; that can launch yet fail loading current JavaScript/native modules.
+
 ## Development Commands
 
 ### Browser availability and evidence
