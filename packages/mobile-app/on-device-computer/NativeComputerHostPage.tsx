@@ -171,6 +171,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     {active && <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />}
     <View style={[s.flex, { overflow: 'hidden' }]}>
     {host ? <>
+      {!configured && onSignIn && <Pressable accessibilityRole="button" style={s.link} onPress={onSignIn}><Text style={s.linkText}>Sign in to Aglit for shared models</Text></Pressable>}
       {!!storageNotice && <View style={{ paddingHorizontal: 16, paddingVertical: 10, backgroundColor: '#f3f4f6', flexDirection: 'row', gap: 12, alignItems: 'center' }}>
         <Text accessibilityRole="alert" style={{ flex: 1, color: '#525252', fontSize: 14, lineHeight: 20 }}>{storageNotice}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Dismiss missing saved data notice" onPress={() => { host.dismissStorageRecoveryNotice(); setStorageNotice(''); }}><Text style={{ color: '#171717', fontSize: 14 }}>Dismiss</Text></Pressable>
