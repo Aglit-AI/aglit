@@ -139,6 +139,7 @@ export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
     'POST /auth/apple/callback',
     'GET /health',
     'GET /remote-access/api/pipelines',
+    'GET /users/me/remote-pipeline-devices',
     'POST /remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions',
     'DELETE /remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId',
     'POST /remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks',

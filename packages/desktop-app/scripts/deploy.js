@@ -8084,9 +8084,8 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   }
 
   if (platform === 'darwin' && !noSign) {
-    // Public Desktop releases use signing only and require the local inference runtime.
-    // Keep external Python delivery for the separate notarized release path.
-    env.AGLIT_BUNDLE_RUNTIME_PYTHON = githubRelease ? '1' : '0';
+    // Local inference provisions its private Python environment from pinned public packages.
+    env.AGLIT_BUNDLE_RUNTIME_PYTHON = '0';
     if (githubRelease) {
       // Public prebuild signs native helpers before electron-builder runs. Give
       // those children the same existing keychain as the final bundle signer.

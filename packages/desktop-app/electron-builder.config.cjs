@@ -418,6 +418,19 @@ if (!shouldBundleRuntimePython && Array.isArray(config.extraResources)) {
   );
 }
 
+// Provision model dependencies on the user's computer from pinned public
+// packages. Windows retains its independently proved public Python runtime;
+// macOS provisions Python too instead of copying a build-machine runtime cache.
+if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+  config.extraResources = (config.extraResources || []).filter(entry => ![
+    'resources/python-venvs', ...(process.platform === 'darwin' ? ['resources/python-standalone-packaged'] : []),
+  ].includes(typeof entry?.from === 'string' ? entry.from : ''));
+}
+config.extraResources = [...(config.extraResources || []), {
+  from: path.resolve(__dirname, '../runtime-api/python/requirements.txt'),
+  to: 'model-python-requirements.txt',
+}];
+
 if (!shouldBundleDistModels) {
   if (!Array.isArray(config.files)) {
     config.files = [];

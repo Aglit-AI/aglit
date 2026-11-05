@@ -1762,6 +1762,7 @@ paths:
     get:
       operationId: checkAuth
       summary: Check remote auth/bootstrap status
+      description: Bootstrap and pairing status only. Established sessions must use signed, encrypted GET /auth/session. Older clients polling this route with any session token receive a generic no-store 409 and must upgrade or pair again; successful established-session reads are no longer supported here.
       tags:
         - Auth
       parameters:
@@ -1805,6 +1806,8 @@ paths:
                   keyHint:
                     type: string
                     description: Hint for the encryption key (when crypto is enabled)
+        '409':
+          description: Existing-token bootstrap poll requires a client upgrade to the encrypted session endpoint.
         '503':
           description: Authentication verification is temporarily unavailable; retry without clearing the public session.
           headers:
@@ -1843,6 +1846,7 @@ paths:
                   type: string
                 code:
                   type: string
+                  description: Public-chat email verification only. Remote device and workspace bootstrap reject this property; use device pairing instead.
                 teamEnrollment:
                   $ref: '#/components/schemas/TeamEnrollmentProposal'
                 teamApprovals:
@@ -1965,6 +1969,32 @@ paths:
                     additionalProperties: true
                   authSessionId:
                     type: string
+  /auth/session:
+    get:
+      operationId: checkEstablishedRemoteAuth
+      summary: Read an established device session over its authenticated E2E channel
+      description: Requires the existing session token, a signed request, and the bound encryption key. The complete response is encrypted to that session; this read never rotates the token or sets a session cookie.
+      tags: [Auth]
+      security: [{oauth: [], twoFactor: [], requestSigning: []}]
+      parameters:
+        - $ref: '#/components/parameters/RemoteDeviceIdQuery'
+      responses:
+        '200':
+          description: Encrypted, device-verified session state
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                required: [authenticated, sessionId, sessionToken, serverEncryptionPublicKey, deviceIdentityProof]
+                properties:
+                  authenticated: {const: true}
+                  sessionId: {type: string}
+                  sessionToken: {type: string}
+                  serverEncryptionPublicKey: {type: string}
+                  deviceIdentityProof: {type: object, additionalProperties: true}
+        '401': {description: Signed encrypted session required}
+        '403': {description: Device or account access denied}
   /desktop-sessions: {}
   /desktop-sessions/capture-window: {}
   /desktop-sessions/running-applications: {}

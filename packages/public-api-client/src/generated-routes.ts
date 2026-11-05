@@ -845,6 +845,17 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['RemoteDesktopRealtimeTracksResponse'];
   };
   '/remote-access/api/pipelines': {
+    input: {
+  "deviceId": string;
+};
+    output: {
+  "_aglitEncrypted": true;
+  "algorithm": "AES-256-GCM";
+  "nonce": string;
+  "ciphertext": string;
+};
+  };
+  '/users/me/remote-pipeline-devices': {
     input: {};
     output: components['schemas']['RemotePipelineCatalog'];
   };
@@ -1958,6 +1969,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   },
   '/remote-access/api/pipelines': {
     pathTemplate: '/remote-access/api/pipelines',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/remote-pipeline-devices': {
+    pathTemplate: '/users/me/remote-pipeline-devices',
     method: 'GET',
     methods: ["GET"],
     target: 'root',

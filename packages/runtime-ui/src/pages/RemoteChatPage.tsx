@@ -3258,11 +3258,20 @@ function ResolvedRemoteChatPage({
             ? `${remoteChatAuthPath}${remoteChatAuthPath.includes('?') ? '&' : '?'}resetChallenge=1`
             : remoteChatAuthPath;
         const identityDeviceId = remoteRouteDeviceId || getRemoteDeviceId();
-        if (identityDeviceId && requiresRemoteDevicePairing(identityDeviceId, getRemoteUserEmail())) {
+        const needsDevicePairing = Boolean(
+          identityDeviceId && requiresRemoteDevicePairing(identityDeviceId, getRemoteUserEmail())
+        );
+        if (needsDevicePairing) {
           authUrl += `${authUrl.includes('?') ? '&' : '?'}pairDevice=1`;
         }
+        const useEstablishedSessionRead =
+          !isPublicChat && Boolean(existingToken) &&
+          options?.forceChallengeReset !== true && !needsDevicePairing;
+        const establishedAuthPath = `${remoteRuntimeApiBasePath}/auth/session${
+          identityDeviceId ? `?deviceId=${encodeURIComponent(identityDeviceId)}` : ''
+        }`;
 
-        if (!isPublicChat && existingToken) {
+        if (!isPublicChat && existingToken && !useEstablishedSessionRead) {
           try {
             const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({}, {
               method: 'GET', path: authUrl, sessionToken: existingToken,
@@ -3281,12 +3290,17 @@ function ResolvedRemoteChatPage({
 
         let response: Response;
         try {
-          response = await fetch(authUrl, {
-            method: 'GET',
-            credentials: 'include',
-            headers,
-            signal: controller.signal,
-          });
+          response = useEstablishedSessionRead
+            ? await runtimeAPI.fetchRaw(
+                'GET', establishedAuthPath, undefined,
+                { signal: controller.signal, cache: 'no-store' }
+              )
+            : await fetch(authUrl, {
+                method: 'GET',
+                credentials: 'include',
+                headers,
+                signal: controller.signal,
+              });
         } finally {
           clearTimeout(timeoutId);
         }
@@ -3544,17 +3558,10 @@ function ResolvedRemoteChatPage({
             }
             delete headers['x-aglit-request-nonce'];
             delete headers['x-aglit-request-signature'];
-            const enrollmentSigningHeaders = await runtimeAPI.getSecuritySigningHeaders({}, {
-              method: 'GET', path: authUrl, sessionToken: enrolledToken ?? '',
-            });
-            if (enrollmentSigningHeaders) {
-              Object.assign(headers, enrollmentSigningHeaders);
-            }
-            response = await fetch(authUrl, {
-              credentials: 'include',
-              headers,
-              signal: AbortSignal.timeout(15000),
-            });
+            response = await runtimeAPI.fetchRaw(
+              'GET', establishedAuthPath, undefined,
+              { signal: AbortSignal.timeout(15000), cache: 'no-store' }
+            );
             payload = await response.json();
           } else {
             const pendingPairingPayload = payload;
@@ -4287,6 +4294,7 @@ function ResolvedRemoteChatPage({
     },
     [
       remoteChatAuthPath,
+      remoteRuntimeApiBasePath,
       remoteRouteDeviceId,
       isPublicChat,
       canShowEmailLoginDialog,

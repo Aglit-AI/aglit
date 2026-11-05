@@ -11610,6 +11610,12 @@ if (shouldRunRuntimeSupervisor) {
             }
 
             const result = await extractVenvs.main();
+            // Prepare the pinned model runtime while onboarding is visible, so
+            // the first conversation does not own its download/install delay.
+            if (!PathManager.isDevMode()) {
+              const { ensureModelPythonRuntime } = await import('../api/src/utils/model-python-runtime');
+              await ensureModelPythonRuntime();
+            }
             appendStartupProfile('extractBundledVenvs_end', {
               durationMs: Date.now() - extractStart,
               extracted: result?.extracted ?? null,

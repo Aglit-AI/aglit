@@ -43,7 +43,7 @@ export async function resolveOwnerPipelineEndpoints(storage: FileStorageManager,
   }));
   const [membership, catalog] = await Promise.all([
     request(client.resolveUrl('/users/me/devices', {})),
-    request(new URL('/remote-access/api/pipelines', getAppBaseUrl()).toString()),
+    request(new URL('/users/me/remote-pipeline-devices', getAppBaseUrl()).toString()),
   ]);
   const keys = ownerPipelineKeys(membership, catalog, owner.email, deviceIds);
   const current = await currentModelOwner(storage);
