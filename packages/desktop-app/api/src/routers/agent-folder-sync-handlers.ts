@@ -1,0 +1,47 @@
+import Ajv from 'ajv';
+import type { Request, RequestHandler } from 'express';
+import type { RuntimeApi } from '@aglit-ai/types';
+import { RUNTIME_API_ROUTE_DEFS, RUNTIME_API_COMPONENT_SCHEMAS } from '@aglit-ai/types/generated/runtime-api-types';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import type { FileStorageManager } from '../services/core/file-storage-manager';
+import { folderSync } from '../services/devices/folder-sync-service';
+
+const ajv = new Ajv({ strict: false });
+const validators = Object.fromEntries(['configureAgentFolderSync', 'runAgentFolderSync', 'exchangeFolderSync'].map(operation => [operation,
+  ajv.compile({ ...RUNTIME_API_ROUTE_DEFS[operation as keyof typeof RUNTIME_API_ROUTE_DEFS].requestBodySchema, components: { schemas: RUNTIME_API_COMPONENT_SCHEMAS } }),
+]));
+
+export function createAgentFolderSyncHandlers(storage: FileStorageManager, authorize: (req: Request) => (() => Promise<void>) | null): Record<'get' | 'configure' | 'run' | 'exchange', RequestHandler> {
+  const handler = (operation: string | undefined, action: (service: ReturnType<typeof folderSync>, scope: Awaited<ReturnType<ReturnType<typeof folderSync>['scope']>>, body: any) => Promise<unknown>): RequestHandler =>
+    async (req, res) => {
+      const assertCurrent = authorize(req);
+      if (!assertCurrent) { res.status(403).json({ error: 'Original employee owner required' }); return; }
+      if (Object.keys(req.query).some(key => !['agentId', 'deviceId', 'workspaceId'].includes(key)) ||
+          (operation ? !validators[operation](req.body) : req.body && Object.keys(req.body).length)) {
+        res.status(400).json({ error: 'Invalid or unknown folder synchronization input' }); return;
+      }
+      try {
+        await assertCurrent();
+        const remote = req as RemoteAccessRequest;
+        const admitted = customerGuestConsoleReceipt(req) ?? remote.authorizedDeviceSettingsScope ?? remote.authorizedAgentSettingsScope;
+        const service = folderSync(storage);
+        const workspaceId = admitted && 'workspaceId' in admitted && typeof admitted.workspaceId === 'string' ? admitted.workspaceId : undefined;
+        const deviceId = admitted && 'primaryLaptopDeviceId' in admitted && typeof admitted.primaryLaptopDeviceId === 'string' ? admitted.primaryLaptopDeviceId : getLocalSessionDeviceId();
+        const scope = await service.scope(req.params.agentId, deviceId, workspaceId);
+        const result = await action(service, scope, req.body);
+        await assertCurrent(); res.setHeader('Cache-Control', 'no-store'); res.json(result);
+      } catch (error) { res.status(409).json({ error: error instanceof Error ? error.message : 'Folder synchronization unavailable' }); }
+    };
+  return {
+    get: handler(undefined, (service, scope) => service.list(scope)),
+    configure: handler('configureAgentFolderSync', async (service, scope, body: RuntimeApi.ConfigureAgentFolderSyncInput) => {
+      await service.engine.configure(scope, body.folders); return service.list(scope);
+    }),
+    run: handler('runAgentFolderSync', async (service, scope, body: RuntimeApi.RunAgentFolderSyncInput) => {
+      await service.engine.run(scope, body.folder_id, body.source_authentication, body.resolve_paths); return service.list(scope);
+    }),
+    exchange: handler('exchangeFolderSync', (service, scope, body: RuntimeApi.FolderSyncExchangeInput) => service.engine.exchange(scope, body)),
+  };
+}

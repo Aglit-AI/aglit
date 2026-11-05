@@ -1624,7 +1624,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             <div
               className={`pointer-events-auto flex items-center bg-black px-1 py-1 ${
                 useDesktopBottomActionRail
-                  ? 'h-full w-full flex-row border-t border-white/25'
+                  ? 'h-full w-full flex-row border-t border-white/25 [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-h-full [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-x-auto [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-y-hidden'
                   : 'max-h-[inherit] w-14 flex-col overflow-visible rounded-2xl'
               }`}
               style={{

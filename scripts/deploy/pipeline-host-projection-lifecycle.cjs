@@ -86,7 +86,10 @@ async function runOwned(token,command,args,options){
  files.exclusiveDirectory(payload);files.exclusiveDirectory(writer);state.writer={state:'pending'};
  const result=await require('./pipeline-host-projection-native.cjs').invoke(state.original,'run',{...options,command,args});
  need(result.jobEmptyVerified===true&&result.assignedBeforeResume===true&&result.forcedHelpers===false&&['natural','command-failure'].includes(result.reason),'Original native writer closure unconfirmed');
- state.writer={state:'closed',exitCode:result.exitCode,reason:result.reason,sealed:result.payloadSealed===true};
+ const receipt=files.read(path.join(state.original.capsule,'original-writer','complete.json'));need(receipt,'Original writer completion receipt required');
+ const completed=JSON.parse(receipt.bytes),keys='assignedBeforeResume,childSha256,exitCode,forcedHelpers,jobEmptyVerified,kind,owner,payloadSealSha256,projectionIdentity,projectionSecuritySha256,projectionSha256,reason,sourceFiles';
+ need(Object.keys(completed).sort().join(',')===keys&&completed.kind==='aglit-host-projection-owned-writer-v1'&&completed.exitCode===result.exitCode&&completed.reason===result.reason&&completed.projectionSha256===state.original.original.sha256,'Original writer completion differs');
+ state.writer={state:'closed',exitCode:result.exitCode,reason:result.reason,sealed:result.payloadSealed===true,receipt};
  const stdout=Buffer.from(result.stdout,'base64').toString('utf8'),stderr=Buffer.from(result.stderr,'base64').toString('utf8');options.log?.(stdout+stderr);
  if(result.exitCode!==0)throw Error('Original Host dependency installation failed ('+result.exitCode+'); closed writer retained');
 }
@@ -108,7 +111,8 @@ async function retireOwned(token,readInputs){
  return withRetirementLane(state.original,laneToken=>withAdmission(state.original,async()=>{
   const local=plan(state.original.value.sourceRoot,state.original.value.projectionRoot,laneToken);if(local.disposition!=='closed-recorded-readers')return {disposition:'preserved',reason:'selected-pending-or-open-reader',plan:local};
   if(!emptyInputs(await readInputs()))return {disposition:'preserved',reason:'consumer-authority-changed'};
-  owned(token);const writer=files.read(path.join(state.original.capsule,'original-writer','complete.json'));need(writer,'Original native writer receipt required');
+  owned(token);const writerFile=path.join(state.original.capsule,'original-writer','complete.json');
+  try{files.unchanged(writerFile,state.writer.receipt);}catch{return {disposition:'preserved',reason:'original-writer-receipt-changed'};}const writer=state.writer.receipt;
   const file=path.join(state.original.capsule,'retirement-intent.json');
   files.exclusive(file,JSON.stringify({kind:'aglit-host-projection-retirement-intent-v1',projectionSha256:state.original.original.sha256,owner:nativeOwner(),writerSha256:writer.sha256,completion:state.acknowledged,createdAt:Date.now()})+'\n');
   const result=await require('./pipeline-host-projection-native.cjs').invoke(state.original,'retire',{intentSha256:files.read(file).sha256});

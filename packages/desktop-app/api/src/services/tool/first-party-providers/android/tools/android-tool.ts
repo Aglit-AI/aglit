@@ -10,6 +10,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { discoverGuestDefaultGateway, isTartVmnetGateway } from '../../common/tart-guest-gateway';
 import { openAndroidVideoStream } from './android-video-source';
 import { Readable } from 'node:stream';
+import { admitRegisteredDevice } from '../../../../devices/registered-device-admission';
 
 type AdbDevice = {
   serial: string;
@@ -94,18 +95,46 @@ export class AndroidTool extends BaseTool {
   }
 
   /** Private discovery on the provisioned original host; never use the default ADB server. */
-  async listRegisteredDevices(connection: { host: string; port: number }): Promise<AdbDevice[]> {
+  async listRegisteredDevices(connection: { host: string; port: number }, signal?: AbortSignal): Promise<AdbDevice[]> {
     const result = await this.runAdb(['-H', connection.host, '-P', String(connection.port), 'devices', '-l'],
-      { timeoutMs: 15000, maxBuffer: 65536 });
+      { timeoutMs: 15000, maxBuffer: 65536, signal });
     return parseAdbDevices(result.stdout.toString('utf8'));
+  }
+
+  /** Read identity from the selected existing runtime; never starts an emulator. */
+  async isRegisteredEmulator(connection: { host: string; port: number; serial: string }, signal?: AbortSignal): Promise<boolean> {
+    const result = await this.runAdb(['-H', connection.host, '-P', String(connection.port),
+      '-s', connection.serial, 'shell', 'getprop', 'ro.kernel.qemu'],
+    { timeoutMs: 15000, maxBuffer: 1024, signal });
+    return result.stdout.toString('utf8').trim() === '1';
+  }
+
+  async registeredEmulatorName(connection: { host: string; port: number; serial: string }, signal?: AbortSignal): Promise<string> {
+    const result = await this.runAdb(['-H', connection.host, '-P', String(connection.port),
+      '-s', connection.serial, 'emu', 'avd', 'name'], { timeoutMs: 15000, maxBuffer: 1024, signal });
+    const lines = result.stdout.toString('utf8').trim().split(/\r?\n/);
+    if (lines.length !== 2 || lines[1] !== 'OK' || !/^[A-Za-z0-9._-]{1,128}$/.test(lines[0]))
+      throw Error('Unable to identify the existing Android emulator');
+    return lines[0];
+  }
+
+  private async assertRegisteredRuntime(connection: { host: string; port: number; serial: string; avdName?: string }) {
+    if (connection.avdName) {
+      if (!/^emulator-[0-9]+$/.test(connection.serial) || !await this.isRegisteredEmulator(connection) ||
+          await this.registeredEmulatorName(connection) !== connection.avdName)
+        throw Error('Reconnect the registered Android emulator on its original host');
+    } else if (connection.serial.startsWith('emulator-')) {
+      throw Error('Android emulator requires an explicit runtime registration');
+    }
   }
 
   async executeRegisteredAction(
     action: string,
     args: Record<string, unknown>,
-    connection: { host: string; port: number; serial: string },
+    connection: { host: string; port: number; serial: string; avdName?: string },
     context?: ToolExecutionContext
   ): Promise<void> {
+    await this.assertRegisteredRuntime(connection);
     // Each dispatch owns its adapter configuration; concurrent devices cannot
     // overwrite a singleton's ADB host or fall back to the default serial.
     const registered = new AndroidTool();
@@ -115,9 +144,10 @@ export class AndroidTool extends BaseTool {
 
   /** Internal continuous source; authorize the registration before calling. */
   async openRegisteredVideo(
-    connection: { host: string; port: number; serial: string },
+    connection: { host: string; port: number; serial: string; avdName?: string },
     signal?: AbortSignal
   ): Promise<ReadableStream<Uint8Array>> {
+    await this.assertRegisteredRuntime(connection);
     const serverPath = process.env.AGLIT_ANDROID_SCRCPY_SERVER_PATH?.trim();
     const serverVersion = process.env.AGLIT_ANDROID_SCRCPY_SERVER_VERSION?.trim();
     if (!serverPath || !serverVersion || !fs.existsSync(serverPath)) {
@@ -141,7 +171,9 @@ export class AndroidTool extends BaseTool {
     host: string;
     port: number;
     serial: string;
+    avdName?: string;
   }): Promise<Buffer> {
+    await this.assertRegisteredRuntime(connection);
     const capture = await this.runAdb(
       [
         '-H',
@@ -170,10 +202,35 @@ export class AndroidTool extends BaseTool {
     if (!action) return this.createErrorResult('Missing Android action.');
 
     try {
+      let result: Record<string, unknown>;
+      if (action === 'list' || action === 'status') {
+        result = await this.executeAction(action, args, context);
+      } else {
+        if (!context?.sessionId || !context.agentId)
+          throw Error('An admitted employee session is required for Android control');
+        if (action === 'stream' || action === 'install')
+          throw Error('Android install and persistent streams require a separately admitted lifecycle');
+        const capability = action === 'screenshot' || action === 'source' ? 'screen_view' :
+          action === 'type' ? 'text_input' :
+            action === 'tap' || action === 'swipe' || (action === 'press' && (args.x !== undefined || args.y !== undefined))
+              ? 'pointer_input' : ['press', 'lock', 'wake', 'unlock', 'launch'].includes(action) ? 'hardware_buttons' : null;
+        if (!capability) throw Error(`Unsupported Android action: ${action}`);
+        const serial = this.requiredString(args.serial, 'serial');
+        const admitted = await admitRegisteredDevice(context.agentId, { androidSerial: serial }, capability);
+        if (admitted.connection.transport !== 'adb') throw Error('Registered Android connection required');
+        const connection = admitted.connection;
+        const binding = JSON.stringify(admitted);
+        const registered = new AndroidTool();
+        registered.hostAdbPrefix = ['-H', connection.host, '-P', String(connection.port)];
+        if (JSON.stringify(await admitRegisteredDevice(context.agentId, { androidSerial: serial }, capability)) !== binding)
+          throw Error('Registered Android ownership or routing changed');
+        await registered.assertRegisteredRuntime(connection);
+        result = await registered.executeAction(action, { ...args, serial: connection.serial }, context);
+      }
       const payload: Record<string, unknown> = {
         action,
         success: true,
-        ...(await this.executeAction(action, args, context)),
+        ...result,
       };
       const windowId =
         typeof payload.serial === 'string' ? `android:${payload.serial}` : 'android:devices';
@@ -536,7 +593,7 @@ export class AndroidTool extends BaseTool {
 
   private runAdb(
     args: string[],
-    options: { timeoutMs?: number; maxBuffer?: number } = {}
+    options: { timeoutMs?: number; maxBuffer?: number; signal?: AbortSignal } = {}
   ): Promise<ProcessResult> {
     const prefix = args[0] === '-H' ? [] : this.resolveAdbHostPrefix();
     return this.runExecutable(this.adbPath(), [...prefix, ...args], options);
@@ -545,7 +602,7 @@ export class AndroidTool extends BaseTool {
   private runExecutable(
     executable: string,
     args: string[],
-    options: { timeoutMs?: number; maxBuffer?: number } = {}
+    options: { timeoutMs?: number; maxBuffer?: number; signal?: AbortSignal } = {}
   ): Promise<ProcessResult> {
     return new Promise((resolve, reject) => {
       execFile(
@@ -556,6 +613,7 @@ export class AndroidTool extends BaseTool {
           timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
           maxBuffer: options.maxBuffer ?? 4 * 1024 * 1024,
           windowsHide: true,
+          signal: options.signal,
         },
         (error, stdout, stderr) => {
           const output = {

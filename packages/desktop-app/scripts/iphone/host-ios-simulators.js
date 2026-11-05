@@ -1,0 +1,135 @@
+'use strict';
+
+// Runs only behind the existing authenticated original-host bridge. Inventory
+// never boots, creates, installs or erases a runtime. Input addresses an existing
+// companion explicitly, avoiding idb's implicit companion startup by UDID.
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const fs = require('node:fs/promises');
+const { existsSync } = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const runFile = promisify(execFile);
+const uuid = /^[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}$/i;
+const runtimePattern = /^com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+$/;
+const run = (file, args, options = {}) => runFile(file, args, {
+  timeout: 5000, maxBuffer: 2 * 1024 * 1024, ...options,
+});
+
+function companion(udid) {
+  const file = process.env.AGLIT_IOS_SIMULATOR_IDB_PATH;
+  const configured = JSON.parse(process.env.AGLIT_IOS_SIMULATOR_COMPANIONS || '{}');
+  if (!configured || typeof configured !== 'object' || Array.isArray(configured))
+    throw Error('Invalid original-host simulator companion configuration');
+  const endpoint = configured[udid];
+  if (!file || !path.isAbsolute(file) || !existsSync(file) || typeof endpoint !== 'string' ||
+      !/^127\.0\.0\.1:[0-9]{1,5}$/.test(endpoint) ||
+      Number(endpoint.split(':')[1]) < 1 || Number(endpoint.split(':')[1]) > 65535) return null;
+  return { file, endpoint };
+}
+
+async function listSimulators() {
+  if (process.platform !== 'darwin') return { ok: true, devices: [] };
+  const { stdout } = await run('/usr/bin/xcrun', ['simctl', 'list', 'devices', 'available', '--json']);
+  const inventory = JSON.parse(stdout);
+  if (!inventory.devices || typeof inventory.devices !== 'object') throw Error('Invalid simulator inventory');
+  const devices = [];
+  for (const [runtimeId, entries] of Object.entries(inventory.devices)) {
+    if (!runtimePattern.test(runtimeId) || !Array.isArray(entries)) continue;
+    for (const device of entries) {
+      if (!uuid.test(device.udid) || device.isAvailable !== true ||
+          typeof device.name !== 'string' || !['Booted', 'Shutdown'].includes(device.state)) continue;
+      devices.push({ udid: device.udid.toUpperCase(), runtimeId,
+        name: device.name.slice(0, 100), state: device.state,
+        kind: /iPad/i.test(device.deviceTypeIdentifier || '') ? 'tablet' : 'phone',
+        capabilities: ['screen_view', ...(companion(device.udid.toUpperCase())
+          ? ['pointer_input', 'text_input', 'hardware_buttons'] : [])] });
+    }
+  }
+  if (devices.length > 128 || new Set(devices.map(device => device.udid)).size !== devices.length)
+    throw Error('Ambiguous simulator inventory');
+  return { ok: true, devices };
+}
+
+function validate(payload, fields) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+      Object.keys(payload).some(key => !fields.includes(key)) ||
+      typeof payload.udid !== 'string' || !uuid.test(payload.udid) ||
+      typeof payload.runtimeId !== 'string' || !runtimePattern.test(payload.runtimeId))
+    throw Error('Invalid simulator request');
+  for (const key of ['x', 'y', 'startX', 'startY', 'endX', 'endY', 'duration',
+    'coordinateSpaceWidth', 'coordinateSpaceHeight']) {
+    if (payload[key] !== undefined && (typeof payload[key] !== 'number' || !Number.isFinite(payload[key]) ||
+        payload[key] < 0 || (key === 'duration' && payload[key] > 5))) throw Error('Invalid simulator geometry');
+  }
+  if (fields.includes('action') && !['tap', 'swipe', 'type', 'press'].includes(payload.action))
+    throw Error('Unsupported simulator action');
+  if (payload.text !== undefined && (typeof payload.text !== 'string' || payload.text.length > 10000))
+    throw Error('Invalid simulator text');
+}
+
+async function target(payload) {
+  const device = (await listSimulators()).devices.find(device =>
+    device.udid === payload.udid && device.runtimeId === payload.runtimeId);
+  if (!device || device.state !== 'Booted') throw Error('Start the registered simulator on its original host first');
+  return device;
+}
+
+async function screenshot(payload) {
+  validate(payload, ['udid', 'runtimeId']);
+  await target(payload);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-simulator-frame-'));
+  const file = path.join(directory, 'frame.png');
+  try {
+    await run('/usr/bin/xcrun', ['simctl', 'io', payload.udid, 'screenshot', '--type=png', file]);
+    const frame = await fs.readFile(file);
+    if (frame.length > 16 * 1024 * 1024 || frame.length < 24 ||
+        frame.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw Error('Invalid simulator frame');
+    await target(payload);
+    return { ok: true, pngBase64: frame.toString('base64') };
+  } finally {
+    await fs.rm(file, { force: true });
+    await fs.rmdir(directory);
+  }
+}
+
+async function action(payload) {
+  validate(payload, ['udid', 'runtimeId', 'action', 'text', 'x', 'y', 'startX', 'startY', 'endX', 'endY',
+    'duration', 'button', 'coordinateSpaceWidth', 'coordinateSpaceHeight']);
+  await target(payload);
+  const configured = companion(payload.udid);
+  if (!configured) throw Error('Simulator input requires its existing original-host companion');
+  const invoke = args => run(configured.file, ['--companion', configured.endpoint, ...args]);
+  const description = JSON.parse((await invoke(['describe', '--json'])).stdout);
+  if (String(description.udid).toUpperCase() !== payload.udid ||
+      String(description.type ?? description.target_type).toLowerCase() !== 'simulator' ||
+      String(description.state).toLowerCase() !== 'booted') throw Error('Simulator companion identity changed');
+  const width = Number(description.screen_dimensions?.width_points);
+  const height = Number(description.screen_dimensions?.height_points);
+  const point = (x, y) => {
+    const sourceWidth = Number(payload.coordinateSpaceWidth), sourceHeight = Number(payload.coordinateSpaceHeight);
+    if (![x, y, width, height, sourceWidth, sourceHeight].every(Number.isFinite) ||
+        Math.min(width, height, sourceWidth, sourceHeight) <= 0 || x < 0 || y < 0 || x > sourceWidth || y > sourceHeight ||
+        Math.abs(sourceWidth / sourceHeight - width / height) > 0.01)
+      throw Error('Simulator input requires current screen geometry');
+    return [String(Math.min(width - 1, Math.round(x * width / sourceWidth))),
+      String(Math.min(height - 1, Math.round(y * height / sourceHeight)))];
+  };
+  let args;
+  if (payload.action === 'tap') args = ['ui', 'tap', ...point(payload.x, payload.y)];
+  else if (payload.action === 'swipe') args = ['ui', 'swipe', ...point(payload.startX, payload.startY),
+    ...point(payload.endX, payload.endY)];
+  else if (payload.action === 'type' && typeof payload.text === 'string' && payload.text.length <= 10000) {
+    const keys = { '\n': '40', '\t': '43', '\uE003': '42' };
+    args = keys[payload.text] ? ['ui', 'key', keys[payload.text]] : ['ui', 'text', '--', payload.text];
+  } else if (payload.action === 'press') {
+    const buttons = { home: 'HOME', lock: 'LOCK', 'volume-up': 'VOLUME_UP', 'volume-down': 'VOLUME_DOWN' };
+    if (!buttons[payload.button]) throw Error('Unsupported simulator button');
+    args = ['ui', 'button', buttons[payload.button]];
+  } else throw Error('Unsupported simulator action');
+  await target(payload);
+  await invoke(args);
+  return { ok: true };
+}
+
+module.exports = { listSimulators, screenshot, action };

@@ -4523,6 +4523,7 @@ function mcpManifest() {
   };
 }
 
+const simulatorBridge = require('./host-ios-simulators');
 const server = http.createServer(async (req, res) => {
   // A tool soft-timeout may close its socket while a bounded physical-device
   // operation is still finishing. Never let that expected disconnect crash the
@@ -4547,6 +4548,18 @@ const server = http.createServer(async (req, res) => {
     }
 
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    if (req.method === 'GET' && url.pathname === '/simulators') {
+      sendJson(res, 200, await simulatorBridge.listSimulators());
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/simulator/screenshot') {
+      sendJson(res, 200, await simulatorBridge.screenshot(await readJson(req)));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/simulator/action') {
+      sendJson(res, 200, await simulatorBridge.action(await readJson(req)));
+      return;
+    }
     if (req.method === 'GET' && url.pathname === '/health') {
       sendJson(res, 200, { ok: true });
       return;

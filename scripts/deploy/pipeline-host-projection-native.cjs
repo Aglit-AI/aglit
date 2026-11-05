@@ -40,6 +40,7 @@ async function invoke(context,mode,options={}){
  for(const row of inputs.rows)need(hash(fs.readFileSync(row.sourcePath))===row.sha256&&files.read(row.path)?.sha256===row.sha256,'Original native helper changed');
  const result=JSON.parse(output);need(result.kind==='aglit-host-projection-native-result-v1'&&result.mode===mode&&result.projectionSha256===context.original.sha256,'Native projection result differs');
  need(Object.keys(result).sort().join(',')===(mode==='run'?'assignedBeforeResume,exitCode,forcedHelpers,jobEmptyVerified,kind,mode,payloadSealed,projectionSha256,reason,stderr,stdout':'assignedBeforeResume,disposition,freeBytesAfter,freeBytesBefore,jobEmptyVerified,kernelDispositionVerified,kind,mode,netFreeBytes,payloadBytes,projectionSha256'),'Closed native projection result required');
+ if(mode==='retire')need(['payloadBytes','freeBytesBefore','freeBytesAfter','netFreeBytes'].every(key=>Number.isSafeInteger(result[key]))&&result.payloadBytes>=0&&result.freeBytesBefore>=0&&result.freeBytesAfter>=0&&result.netFreeBytes===result.freeBytesAfter-result.freeBytesBefore,'Measured native byte counters required');
  return result;
 }
 module.exports={invoke};

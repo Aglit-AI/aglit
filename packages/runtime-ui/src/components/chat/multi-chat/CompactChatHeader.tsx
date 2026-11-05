@@ -15,7 +15,7 @@ import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
-import { useSettingsStore } from '../../../stores/settingsStore';
+import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 
 function ParticipantStack({
   participants,
@@ -80,7 +80,7 @@ export function CompactChatHeader({
   onRestore,
   onClose,
 }: CompactChatHeaderProps) {
-  const openSettings = useSettingsStore(state => state.openSettings);
+  const openSettings = useChatSettingsStore(state => state.openSettings);
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
     taskId: chat.taskId,
     sessionId: chat.sessionId,
@@ -185,7 +185,7 @@ export function CompactChatHeader({
                 <HoverScrollTitle>{title}</HoverScrollTitle>
               </span>
             ) : (
-              <button type="button" onClick={() => openSettings()}
+              <button type="button" onClick={() => openSettings(chat.sessionId)}
                 className={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold text-neutral-950 hover:underline ${isMini ? 'text-sm leading-tight' : 'text-sm'}`}>
                 {project?.isSelf ? (
                   <ProjectHeaderIcon project={project} />
@@ -230,7 +230,7 @@ export function CompactChatHeader({
       {!isMinimizedBar ? (
         <button
           type="button"
-          onClick={() => openSettings()}
+          onClick={() => openSettings(chat.sessionId)}
           className={buttonClassName}
           aria-label="Open settings"
           title="Settings"

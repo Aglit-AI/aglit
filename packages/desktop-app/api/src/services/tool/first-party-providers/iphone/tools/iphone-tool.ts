@@ -70,9 +70,16 @@ export class IphoneTool extends BaseTool {
   async executeRegisteredAction(
     action: string,
     args: Record<string, unknown>,
-    connection: { bridgeUrl: string; udid: string },
+    connection: { bridgeUrl: string; udid: string; simulatorRuntimeId?: string },
     context?: ToolExecutionContext
   ): Promise<void> {
+    if (connection.simulatorRuntimeId) {
+      const result = await this.request(rewriteTartGuestBridgeUrl(normalizeBridgeUrl(connection.bridgeUrl)),
+        'POST', '/simulator/action', { ...args, action, udid: connection.udid,
+          runtimeId: connection.simulatorRuntimeId }, { timeoutMs: INTERACTIVE_REQUEST_TIMEOUT_MS });
+      if (result.ok !== true) throw Error('Registered simulator input was rejected');
+      return;
+    }
     const result = await this.executeAction(
       action,
       { ...args, udid: connection.udid },
@@ -86,9 +93,10 @@ export class IphoneTool extends BaseTool {
 
   /** Continuous native video for an already authorized registration. */
   async openRegisteredVideo(
-    connection: { udid: string; bridgeUrl: string },
+    connection: { udid: string; bridgeUrl: string; simulatorRuntimeId?: string },
     signal: AbortSignal
   ): Promise<ReadableStream<Uint8Array>> {
+    if (connection.simulatorRuntimeId) throw Error('Simulator viewing uses registered screen capture');
     const bridgeUrl = rewriteTartGuestBridgeUrl(normalizeBridgeUrl(connection.bridgeUrl));
     const url = buildHostIphoneVideoUrl(bridgeUrl, connection.udid);
     const token = getBridgeToken();
@@ -119,12 +127,13 @@ export class IphoneTool extends BaseTool {
   }
 
   /** Private runtime capture for an already authorized registered target. No fallback device selection. */
-  async captureRegisteredScreen(connection: { bridgeUrl: string; udid: string }): Promise<Buffer> {
+  async captureRegisteredScreen(connection: { bridgeUrl: string; udid: string; simulatorRuntimeId?: string }): Promise<Buffer> {
     const payload = await this.request(
       rewriteTartGuestBridgeUrl(normalizeBridgeUrl(connection.bridgeUrl)),
       'POST',
-      '/screenshot',
-      { udid: connection.udid, allowWda: false, systemUi: false },
+      connection.simulatorRuntimeId ? '/simulator/screenshot' : '/screenshot',
+      connection.simulatorRuntimeId ? { udid: connection.udid, runtimeId: connection.simulatorRuntimeId }
+        : { udid: connection.udid, allowWda: false, systemUi: false },
       { timeoutMs: WATCH_REQUEST_TIMEOUT_MS }
     );
     if (payload.ok === false || typeof payload.pngBase64 !== 'string') {
@@ -762,7 +771,7 @@ export class IphoneTool extends BaseTool {
     const registry = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
     return registry.runtimeRegistrations.flatMap(runtime => {
       const connection = runtime.connection;
-      if (connection.transport !== 'ios_bridge' || connection.hostDeviceId !== hostDeviceId)
+      if (connection.transport !== 'ios_bridge' || connection.simulatorRuntimeId || connection.hostDeviceId !== hostDeviceId)
         return [];
       const device = registry.devices.find(
         entry => entry.descriptor.deviceId === runtime.deviceId

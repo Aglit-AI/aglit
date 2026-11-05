@@ -53,6 +53,7 @@ const supportDir = path.join(
 const launchAgentsDir = path.join(homeDir, 'Library', 'LaunchAgents');
 const logsDir = path.join(homeDir, 'Library', 'Logs', 'Aglit AI');
 const bridgeSource = path.join(__dirname, 'host-ios-device-bridge.js');
+const simulatorSource = path.join(__dirname, 'host-ios-simulators.js');
 const watchdogSource = path.join(__dirname, 'host-ios-device-watchdog.js');
 const reliabilitySource = path.join(__dirname, 'iphone-bridge-reliability.js');
 const appiumClientSource = path.join(__dirname, 'appium-mcp-client.js');
@@ -113,6 +114,7 @@ function launchctl(args, options = {}) {
 function requiredRuntimeSources() {
   return [
     bridgeSource,
+    simulatorSource,
     watchdogSource,
     reliabilitySource,
     appiumClientSource,
@@ -477,6 +479,7 @@ function installRuntimeFiles({ preserveVideoRuntime = false } = {}) {
   }
   fs.copyFileSync(videoContractSource, path.join(supportDir, 'host-ios-bridge-contract.js'));
   fs.copyFileSync(bridgeSource, bridgeTarget);
+  fs.copyFileSync(simulatorSource, path.join(supportDir, 'host-ios-simulators.js'));
   fs.chmodSync(bridgeTarget, 0o755);
   fs.copyFileSync(watchdogSource, watchdogTarget);
   fs.chmodSync(watchdogTarget, 0o755);
@@ -747,6 +750,8 @@ function main() {
     <key>AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK</key>
     <string>1</string>`
     : '';
+  const simulatorEntries = ['AGLIT_IOS_SIMULATOR_IDB_PATH', 'AGLIT_IOS_SIMULATOR_COMPANIONS', 'DEVELOPER_DIR']
+    .filter(key => process.env[key]).map(key => `\n    <key>${key}</key>\n    <string>${xmlEscape(process.env[key])}</string>`).join('');
   const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -791,7 +796,7 @@ function main() {
     <key>AGLIT_IOS_HID_TIMEOUT_MS</key>
     <string>${xmlEscape(iosHidTimeoutMs)}</string>
     <key>AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS</key>
-    <string>${xmlEscape(iosFallbackInstallTimeoutMs)}</string>${tokenEntry}${passcodeEntry}${installFallbackEntry}${videoBindingsEntry}
+    <string>${xmlEscape(iosFallbackInstallTimeoutMs)}</string>${tokenEntry}${passcodeEntry}${installFallbackEntry}${videoBindingsEntry}${simulatorEntries}
   </dict>
   <key>StandardOutPath</key>
   <string>${xmlEscape(path.join(logsDir, `host-ios-bridge-${port}.log`))}</string>

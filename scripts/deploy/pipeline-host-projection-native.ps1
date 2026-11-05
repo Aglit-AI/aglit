@@ -17,6 +17,7 @@ public static class AglitHostProjectionStamp {
 }
 '@
 function Need($v){[AglitPublicationRetirement]::Need([bool]$v)}
+function Closed($v,[string]$keys){Need ($null-ne$v-and(@($v.PSObject.Properties.Name|Sort-Object)-join',')-ceq$keys)}
 $env:PSModulePath=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\Modules';Import-Module (Join-Path $env:PSModulePath 'CimCmdlets\CimCmdlets.psd1') -ErrorAction Stop
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$self=Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID) -OperationTimeoutSec 5
 $parent=Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.requesterPid) -OperationTimeoutSec 5
@@ -69,11 +70,15 @@ try{
   @{kind='aglit-host-projection-native-result-v1';mode='run';projectionSha256=$r.projectionSha256;exitCode=[long]$result.ExitCode;reason=$result.CompletionReason;jobEmptyVerified=$true;assignedBeforeResume=$true;forcedHelpers=$result.HelpersTerminationRequested;payloadSealed=($null-ne$payloadSealSha256);stdout=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $writer 'windows-build.stdout')));stderr=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $writer 'windows-build.stderr')))}|ConvertTo-Json -Depth 10 -Compress
  }else{
   $stage='retirement-admission';$completionBytes=Read (Join-Path $writer 'complete.json');$completion=[Text.Encoding]::UTF8.GetString($completionBytes)|ConvertFrom-Json
+  Closed $completion 'assignedBeforeResume,childSha256,exitCode,forcedHelpers,jobEmptyVerified,kind,owner,payloadSealSha256,projectionIdentity,projectionSecuritySha256,projectionSha256,reason,sourceFiles'
+  Need ($completion.kind-ceq'aglit-host-projection-owned-writer-v1')
   Need ($completion.projectionSha256-ceq$r.projectionSha256-and$completion.projectionIdentity-ceq$projection.Identity-and$completion.projectionSecuritySha256-ceq$projection.SecuritySha256-and$completion.owner.pid-eq$owner.pid-and$completion.owner.birth-ceq$owner.birth-and$completion.jobEmptyVerified-eq$true-and$completion.assignedBeforeResume-eq$true-and$completion.reason-ceq'command-failure'-and$completion.exitCode-gt0-and$completion.forcedHelpers-eq$false)
   Need (($completion.sourceFiles|ConvertTo-Json -Depth 10 -Compress)-ceq($r.sourceFiles|ConvertTo-Json -Depth 10 -Compress))
   $sealBytes=Read (Join-Path $writer 'payload-seal.json');Need ([AglitPublicationRetirement]::Hash($sealBytes)-ceq$completion.payloadSealSha256);$seal=[Text.Encoding]::UTF8.GetString($sealBytes)|ConvertFrom-Json
+  Closed $seal 'bytes,kind,nodes,projectionSha256';Need ($seal.kind-ceq'aglit-host-projection-writer-payload-v1')
   $intent=Read (Join-Path $r.capsule 'retirement-intent.json');Need ([AglitPublicationRetirement]::Hash($intent)-ceq$r.intentSha256)
   $claim=[Text.Encoding]::UTF8.GetString($intent)|ConvertFrom-Json;Need ($claim.projectionSha256-ceq$r.projectionSha256-and$claim.owner.pid-eq$r.requesterPid-and$claim.owner.birth-ceq$r.owner.birth-and$claim.writerSha256-ceq[AglitPublicationRetirement]::Hash($completionBytes))
+  Closed $claim 'completion,createdAt,kind,owner,projectionSha256,writerSha256';Need ($claim.kind-ceq'aglit-host-projection-retirement-intent-v1')
   $paths=@($seal.nodes|Where-Object{-not$_.directory}|ForEach-Object{$p=$payload+$_.relative;Need ($_.relative.StartsWith('\')-and-not$_.relative.Contains('..'));$p})
   for($i=0;$i-lt$paths.Count;$i+=5){$last=[Math]::Min($i+4,$paths.Count-1);[AglitPublicationRetirement]::ObserveRestartManagerUse([string[]]@($paths[$i..$last]),$r.requesterPid,[long]$owner.birth)}
   $stage='retirement-claim';$tree=CaptureTree $payload;$nodes=$tree.nodes

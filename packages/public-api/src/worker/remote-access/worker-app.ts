@@ -1,3 +1,4 @@
+import { isPrivateFolderSyncOperation } from './private-folder-sync-policy';
 import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './private-ssh-policy';
 import { permitsPrivateSshTransport } from './private-device-transport';
 import { enrolledComputerIdentity } from '../computer-identity';
@@ -1415,7 +1416,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
   authorize: async (c, inputs, principal) => {
     const empty = { deviceId: null, workspaceId: null, selectedDevice: null, selectedRecord: null, visibleDevices: [], allowedDeviceIds: [], remoteSessionDeviceId: null };
     const env = getRemoteEnv(c);
-    const ownerOnlySsh = isPrivateSshOperation(inputs.pathname);
+    const ownerOnlySsh = isPrivateSshOperation(inputs.pathname) || isPrivateFolderSyncOperation(inputs.pathname);
     if (ownerOnlySsh) {
       let privateTransport = false;
       try { privateTransport = permitsPrivateSshTransport(env, inputs.target.deviceId || ''); } catch { /* Invalid transport stays denied. */ }

@@ -1,0 +1,34 @@
+$defs:
+  P1EmployeeListDevicesInput:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action: {type: string, const: list_devices}
+      employee_id:
+        type: string
+        minLength: 1
+        description: Optional employee from the authenticated roster. Omit to list the visible team and self.
+  P1EmployeeListDevicesOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, employees]
+    properties:
+      success: {type: boolean, const: true}
+      action: {type: string, const: list_devices}
+      employees:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [employee_id, agent_id, device_id, name, devices]
+          properties:
+            employee_id: {type: string}
+            agent_id: {type: string}
+            device_id: {type: string, description: Original primary employee computer}
+            name: {type: string}
+            devices:
+              type: array
+              description: Assigned physical devices and registered existing virtual runtimes. Metadata and capabilities confer no access; availability may be unknown. Discovery never boots a simulator.
+              items:
+                $ref: ../../runtime-api.openapi.yaml#/components/schemas/RegisteredDeviceDescriptor
