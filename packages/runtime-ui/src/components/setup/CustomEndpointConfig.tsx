@@ -46,8 +46,6 @@ interface CustomEndpointConfigProps {
   onChange: (state: CustomEndpointState) => void;
   onTest?: () => Promise<boolean>;
   className?: string;
-  apiKeyInput?: boolean;
-  defaultEndpoint?: string;
 }
 
 // =============================================================================
@@ -97,11 +95,8 @@ export function CustomEndpointConfig({
   state,
   onChange,
   className = '',
-  apiKeyInput = false,
-  defaultEndpoint,
 }: CustomEndpointConfigProps) {
   const { t } = useTypedTranslation();
-  const [endpointOverride, setEndpointOverride] = useState(false);
   const [showHeaders, setShowHeaders] = useState(state.headers.length > 0);
 
   // Fetch models from the endpoint
@@ -215,10 +210,34 @@ export function CustomEndpointConfig({
   const selectedModel = state.models.find(m => m.id === state.selectedModelId);
   const voices = selectedModel?.voices ?? [];
 
-  const connectButton = <button
-            type="button"
+  return (
+    <div className={`space-y-4 ${className}`}>
+      {/* Header */}
+      <div className="flex items-start justify-between">
+        <div>
+          <h3 className="text-sm font-medium text-white flex items-center gap-2">
+            <Globe size={16} className="text-purple-400" />
+            Custom {getCapabilityLabel(capability)} Endpoint
+          </h3>
+          <p className="text-xs text-slate-400 mt-1">{getCapabilityDescription(capability)}</p>
+        </div>
+        {state.isConnected && <Check size={16} className="text-green-400" />}
+      </div>
+
+      {/* Endpoint URL */}
+      <div>
+        <label className="block text-sm font-medium text-slate-300 mb-2">Endpoint URL</label>
+        <div className="flex gap-2">
+          <input
+            type="url"
+            value={state.endpointUrl}
+            onChange={e => onChange({ ...state, endpointUrl: e.target.value, isConnected: false, models: [], selectedModelId: '' })}
+            placeholder={t('dialogs.customEndpoint.placeholder')}
+            className="flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
+          />
+          <button
             onClick={handleFetchModels}
-            disabled={!state.endpointUrl || state.isLoading || Boolean(apiKeyInput && defaultEndpoint && !state.headers.some(header => header.name.toLowerCase() === 'authorization' && header.value.trim() !== 'Bearer'))}
+            disabled={!state.endpointUrl || state.isLoading}
             className="px-4 py-2 bg-purple-600 hover:bg-purple-500 disabled:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center gap-2 text-white text-sm"
             title={t('dialogs.customEndpoint.connectAndFetch')}
           >
@@ -228,64 +247,22 @@ export function CustomEndpointConfig({
               <RefreshCw size={16} />
             )}
             Connect
-          </button>;
-
-  return (
-    <div className={`space-y-4 ${className}`}>
-      {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <h3 className="text-sm font-medium text-white flex items-center gap-2">
-            <Globe size={16} className="text-purple-400" />
-            {apiKeyInput ? 'API connection' : `Custom ${getCapabilityLabel(capability)} Endpoint`}
-          </h3>
-          <p className="text-xs text-slate-400 mt-1">{apiKeyInput ? 'Connect with an API key from an OpenAI-compatible provider.' : getCapabilityDescription(capability)}</p>
-        </div>
-        {state.isConnected && <Check size={16} className="text-green-400" />}
-      </div>
-
-      {/* Endpoint URL */}
-      {defaultEndpoint && <button type="button" aria-expanded={endpointOverride}
-        className="text-xs text-slate-400 underline underline-offset-2" onClick={() => setEndpointOverride(value => !value)}>Custom endpoint</button>}
-      {(!defaultEndpoint || endpointOverride) && <div>
-        <label className="block text-sm font-medium text-slate-300 mb-2">Endpoint URL</label>
-        <div className="flex gap-2">
-          <input
-            type="url"
-            value={state.endpointUrl}
-            onChange={e => onChange({ ...state, endpointUrl: e.target.value, isConnected: false, models: [], selectedModelId: '' })}
-            placeholder={t('dialogs.customEndpoint.placeholder')}
-            className="min-w-0 flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
-          />
-          {!apiKeyInput && connectButton}
+          </button>
         </div>
         <p className="text-xs text-slate-500 mt-1">
           Supports Model SPI and OpenAI-compatible GET /v1/models catalogs.
         </p>
-      </div>}
-
-      {apiKeyInput && <label className="block text-sm font-medium text-slate-300">
-        API key
-        <input type="password" autoComplete="off" spellCheck={false} placeholder="Paste your API key"
-          value={state.headers.find(header => header.name.toLowerCase() === 'authorization')?.value.replace(/^Bearer /, '') ?? ''}
-          onChange={event => onChange({ ...state, isConnected: false, models: [], selectedModelId: '', error: null,
-            headers: [...state.headers.filter(header => header.name.toLowerCase() !== 'authorization'),
-              ...(event.target.value ? [{ id: 'api-key', name: 'Authorization', value: `Bearer ${event.target.value}`, isSecret: true }] : [])] })}
-          className="mt-2 block w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 font-normal text-white placeholder-slate-500 focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500" />
-      </label>}
-
-      {apiKeyInput && connectButton}
+      </div>
 
       {/* Headers Section */}
       <div className="border border-slate-700 rounded-lg overflow-hidden">
         <button
-          type="button"
           onClick={() => setShowHeaders(!showHeaders)}
           className="w-full flex items-center justify-between px-4 py-3 bg-slate-800/50 hover:bg-slate-800 transition-colors"
         >
           <span className="flex items-center gap-2 text-sm font-medium text-slate-300">
             <Key size={16} />
-            {apiKeyInput ? 'Additional headers' : 'Headers & Authentication'}
+            Headers & Authentication
             {state.headers.length > 0 && (
               <span className="px-2 py-0.5 bg-purple-500/20 text-purple-400 rounded text-xs">
                 {state.headers.length}
@@ -300,7 +277,6 @@ export function CustomEndpointConfig({
             {/* Quick add buttons */}
             <div className="flex gap-2 flex-wrap">
               <button
-                type="button"
                 onClick={handleAddAuthHeader}
                 disabled={state.headers.some(h => h.name.toLowerCase() === 'authorization')}
                 className="px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center gap-1"
@@ -309,7 +285,6 @@ export function CustomEndpointConfig({
                 Add Authorization
               </button>
               <button
-                type="button"
                 onClick={handleAddHeader}
                 className="px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 rounded-lg transition-colors flex items-center gap-1"
               >
@@ -339,10 +314,9 @@ export function CustomEndpointConfig({
                       value={header.value}
                       onChange={e => handleUpdateHeader(header.id, { value: e.target.value })}
                       placeholder={t('dialogs.customEndpoint.headerValue')}
-                      className="min-w-0 flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 text-sm focus:border-purple-500 focus:outline-none"
+                      className="flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 text-sm focus:border-purple-500 focus:outline-none"
                     />
                     <button
-                      type="button"
                       onClick={() => handleUpdateHeader(header.id, { isSecret: !header.isSecret })}
                       className={`p-2 rounded-lg transition-colors ${
                         header.isSecret
@@ -358,7 +332,6 @@ export function CustomEndpointConfig({
                       <Key size={16} />
                     </button>
                     <button
-                      type="button"
                       onClick={() => handleRemoveHeader(header.id)}
                       className="p-2 bg-slate-700 hover:bg-red-500/20 text-slate-400 hover:text-red-400 rounded-lg transition-colors"
                       title={t('dialogs.customEndpoint.removeHeader')}
@@ -388,7 +361,6 @@ export function CustomEndpointConfig({
           <div className="grid grid-cols-2 gap-2">
             {state.models.map(model => (
               <button
-                type="button"
                 key={model.id}
                 onClick={() => {
                   onChange({
@@ -434,7 +406,6 @@ export function CustomEndpointConfig({
           <div className="grid grid-cols-3 gap-2">
             {voices.map(voice => (
               <button
-                type="button"
                 key={voice.id}
                 onClick={() => onChange({ ...state, selectedVoiceId: voice.id })}
                 className={`
