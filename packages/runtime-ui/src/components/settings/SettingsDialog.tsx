@@ -2322,41 +2322,34 @@ export const SettingsDialog = memo(function SettingsDialog({
         );
       case 'devices-overview':
         return (
-          <div className="space-y-4">
-          <AnywhereAccessSettings onChange={setBuilderAccessEnabled} />
-          <div className={settingsCardClassName}>
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10">
-                <Smartphone size={18} className="text-emerald-300" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-100">Devices</p>
-                <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                  Devices associated with this account for Anywhere Access.
-                </p>
-              </div>
-            </div>
-            <div className="mt-5 space-y-2 text-xs text-slate-300">
-              <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
-                <div className="font-medium text-slate-100">
-                  {builderAccessDeviceName || 'This computer'}
-                </div>
-                <div className="mt-1 text-[11px] text-slate-500">
-                  {builderAccessDeviceId || remoteAccessDeviceId || 'Device id not registered yet'}
+          <div className="space-y-6">
+            <AnywhereAccessSettings onChange={setBuilderAccessEnabled} />
+            <section className="text-neutral-950">
+              <h3 className="mb-3 text-sm font-semibold">Devices</h3>
+              <div className="flex items-center gap-3 rounded-xl border border-neutral-200 bg-white px-4 py-3">
+                <Monitor size={18} className="shrink-0 text-neutral-400" />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{builderAccessDeviceName || 'This computer'}</p>
+                  <p className="mt-0.5 text-xs text-neutral-500">This computer</p>
                 </div>
               </div>
-              <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
-                Remote access status: {builderAccessEnabled ? 'Enabled' : 'Disabled'}
-              </div>
-              {!getRemoteRuntime().enabled && deviceIdentityFingerprint && (
-                <div className="rounded-lg border border-slate-700/50 px-3 py-2">
-                  <div className="font-medium">Device identity fingerprint</div>
-                  <p className="mt-1 text-xs">Enter this fingerprint on a new browser or phone to verify it is connecting to this computer.</p>
-                  <code className="mt-2 block break-all select-all">{deviceIdentityFingerprint.match(/.{1,4}/g)?.join(' ')}</code>
+              <details className="group mt-3 text-xs text-neutral-500">
+                <summary className="w-fit cursor-pointer rounded py-2 text-neutral-600 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900">Connection details</summary>
+                <div className="mt-2 space-y-4 rounded-xl bg-neutral-50 p-4 leading-5">
+                  <div>
+                    <p className="font-medium text-neutral-700">Device ID</p>
+                    <p className="mt-1 break-all select-all">{builderAccessDeviceId || remoteAccessDeviceId || 'Not registered yet'}</p>
+                  </div>
+                  {!getRemoteRuntime().enabled && deviceIdentityFingerprint && (
+                    <div>
+                      <p className="font-medium text-neutral-700">Verification fingerprint</p>
+                      <p className="mt-1">Use this to verify a new browser or phone is connecting to this computer.</p>
+                      <code className="mt-2 block break-all select-all text-neutral-800">{deviceIdentityFingerprint.match(/.{1,4}/g)?.join(' ')}</code>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          </div>
+              </details>
+            </section>
           </div>
         );
       case 'billing-overview':

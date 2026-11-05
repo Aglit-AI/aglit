@@ -1,5 +1,5 @@
 import { isCustomerHostGuestView } from '../../api/customer-host-transport';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { typedApi } from '../../api/desktop-api';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useAuth } from '../../hooks/useAuth';
@@ -9,6 +9,8 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
   const localDesktop = isCustomerHostGuestView() ||
     (!getRemoteRuntime().enabled && typeof window.electronAPI?.invoke === 'function');
   const { user, signIn, isSigningIn } = useAuth();
+  const titleId = useId();
+  const descriptionId = useId();
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,16 +58,32 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
     finally { setBusy(false); }
   }
   if (!localDesktop) return null;
-  return <section className="space-y-3 rounded-xl border border-slate-700/50 bg-slate-900/70 p-4 text-xs text-slate-200">
-    <h2 className="text-sm font-semibold text-slate-100">{securityOnly ? 'Team enrollment security' : 'Anywhere Access'}</h2>
-    {!securityOnly && <p className="text-slate-400">Connect to this computer from your other devices, including private SSH on supported personal computers. Enable or disable access here on the original desktop or host.</p>}
-    <p className="text-slate-400">A one-time access code displayed on this computer is required when connecting a new device. To access a team, use the code displayed on one of that team’s devices. This requirement cannot be disabled.</p>
-    {!securityOnly && enabled !== null && <p role="status">{enabled ? 'Enabled' : 'Disabled'}</p>}
-    {error && <p role="alert" className="text-red-600">{error}</p>}
-    {!securityOnly && <button type="button" disabled={busy || isSigningIn || (!!user && enabled === null && !error)}
-      onClick={() => void toggle()}
-      className="rounded-lg border border-slate-700 px-4 py-2 font-medium disabled:opacity-50">
-      {busy || isSigningIn ? 'Connecting…' : !user ? 'Sign in to enable' : enabled === null ? error ? 'Retry' : 'Loading…' : enabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access'}
-    </button>}
+  const pending = busy || isSigningIn;
+  return <section aria-labelledby={titleId} className="rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950">
+    <div className="flex items-center justify-between gap-5">
+      <div className="min-w-0">
+        <h2 id={titleId} className="font-semibold">{securityOnly ? 'Team enrollment security' : 'Anywhere Access'}</h2>
+        <p id={descriptionId} className="mt-1 text-xs leading-5 text-neutral-500">
+          {securityOnly ? 'New members verify access with a code from a team device.' : 'Connect to this computer from your other devices.'}
+        </p>
+      </div>
+      {!securityOnly && (user && enabled !== null ? (
+        <div className="flex shrink-0 items-center gap-3">
+          <span role="status" className="text-xs text-neutral-500">{pending ? 'Saving…' : enabled ? 'On' : 'Off'}</span>
+          <button type="button" role="switch" aria-checked={enabled} aria-labelledby={titleId} aria-describedby={descriptionId}
+            disabled={pending} onClick={() => void toggle()}
+            className={`inline-flex h-7 w-12 shrink-0 items-center rounded-full p-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-50 ${enabled ? 'bg-neutral-950' : 'bg-neutral-200'}`}>
+            <span aria-hidden="true" className={`h-5 w-5 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none ${enabled ? 'translate-x-5' : 'translate-x-0'}`} />
+          </button>
+        </div>
+      ) : (
+        <button type="button" disabled={pending || (!!user && !error)} onClick={() => void toggle()}
+          className="shrink-0 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 disabled:opacity-50">
+          {pending ? 'Connecting…' : !user ? 'Sign in' : error ? 'Retry' : 'Loading…'}
+        </button>
+      ))}
+    </div>
+    {!securityOnly && <p className="mt-4 border-t border-neutral-100 pt-3 text-xs leading-5 text-neutral-500">New devices need a one-time code from this computer.</p>}
+    {error && <p role="alert" className="mt-3 text-xs leading-5 text-red-600">{error}</p>}
   </section>;
 }
