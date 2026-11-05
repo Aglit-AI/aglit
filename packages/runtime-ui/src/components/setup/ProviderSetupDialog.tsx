@@ -42,7 +42,9 @@ import {
 import { ProviderDeviceCodePanel } from './ProviderDeviceCodePanel';
 import { useProviderSetup } from './useProviderSetup';
 
-import { customChatProviderSettings, readEndpointModels } from './custom-endpoint-config';
+import { readEndpointModels } from './custom-endpoint-config';
+
+import { saveCustomChatEndpoint } from './save-custom-chat-endpoint';
 
 type ProviderMode = 'builtin' | 'custom';
 
@@ -443,9 +445,7 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
         return;
       }
       try {
-        const current = await typedApi.get('/system/user-settings');
-        const endpointSettings=customChatProviderSettings(customChatConfig,current.settings?.providerSettings?.customEndpoints??[]);
-        await typedApi.put('/system/user-settings',{providerSettings:accountSetupOnly?{customEndpoints:endpointSettings.customEndpoints}:endpointSettings});
+        await saveCustomChatEndpoint(customChatConfig, accountSetupOnly);
         addToast(
           `Custom endpoint configured: ${customChatConfig.providerName || customChatConfig.endpointUrl}`,
           'success'

@@ -10,6 +10,7 @@ import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { useAuth } from '../../hooks/useAuth';
 import { ModelProxySettings } from '../setup/ModelProxySettings';
+import { AdvancedApiKeySettings } from '../setup/AdvancedApiKeySettings';
 import { ProviderIcon } from './ProviderIcon';
 
 type Catalog = { models: { id: string; name: string; provider: string }[]; defaultModel: string | null };
@@ -110,6 +111,8 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
       <button type="button" className="text-sm underline underline-offset-2" onClick={() => setAccountsOpen(true)}>Log in or switch provider account</button>
       <ProviderSetupDialog accountSetupOnly zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />
     </div> : <p className="text-xs text-neutral-500">Add provider accounts in the desktop or mobile app on this mini computer.</p>)}
+    {showAccountControls && !isMobileNativeRuntimeView() && <AdvancedApiKeySettings disabled={disabled} appearance={appearance}
+      onSaved={() => setAttempt(value => value + 1)} />}
     {!loaded && failure !== scope && <p role="status" className="text-xs text-neutral-500">Checking available models…</p>}
     {failure === scope && <p role="alert" className="text-xs text-red-700">Couldn’t load models. <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
     {loaded && !modelOptions.length && <p role="status" className="text-xs text-neutral-500">Choose a connected provider account to see its models.</p>}
