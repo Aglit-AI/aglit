@@ -29,3 +29,5 @@ Focused regression checks:
 ```sh
 node --test packages/desktop-app/scripts/dev-user-data.test.cjs packages/desktop-app/electron/remote-security-window.test.cjs
 ```
+
+Mobile saved sign-in, pairing keys, remote sessions and the selected device are scoped to the configured API origin. The production origin retains its original storage names; development origins use lossless SecureStore-compatible suffixes and never import production values. Switching a QA shell to `.app` therefore requires that environment’s ordinary sign-in and pairing while leaving production records intact.
