@@ -23,7 +23,7 @@ function directory(file, privateOnly = false) {
 function read(file) {
   canonical(file); let s;
   try { s = fs.lstatSync(file, { bigint: true }); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
-  need(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && s.size > 0n && s.size <= 65536n && (typeof process.getuid !== 'function' || s.uid === BigInt(process.getuid())) && (process.platform === 'win32' || !(s.mode & 0o077n)), 'Private original package receipt required');
+  need(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && s.size > 0n && s.size <= 1048576n && (typeof process.getuid !== 'function' || s.uid === BigInt(process.getuid())) && (process.platform === 'win32' || !(s.mode & 0o077n)), 'Private original package receipt required');
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   try {
     need(stamp(fs.fstatSync(fd, { bigint: true })) === stamp(s), 'Package evidence changed');
