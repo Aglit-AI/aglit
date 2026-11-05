@@ -67,7 +67,7 @@ export function createMobileEmployeeTool(
       if (signal?.aborted) throw new Error('Employee action stopped');
       if (input && typeof input === 'object' && !Array.isArray(input)) {
         const action = String((input as Record<string, unknown>).action);
-        if (['list_roster', 'list_tasks', 'get_task', 'get_run', 'create_task', 'continue_task'].includes(action))
+        if (['list_roster', 'list_tasks', 'get_task', 'get_run', 'create_task', 'continue_task', 'run_task'].includes(action))
           return managerTasks.execute(input, signal);
         if (['open_terminal', 'execute_command', 'read_terminal', 'close_terminal'].includes(action))
           return managerTerminal.execute(input, signal);

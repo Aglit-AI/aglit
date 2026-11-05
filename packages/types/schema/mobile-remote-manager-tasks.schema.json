@@ -360,6 +360,53 @@
           "pattern": "^[A-Za-z0-9._:-]+$"
         }
       }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "source_device_id",
+        "source_agent_id",
+        "source_session_id",
+        "employee_id",
+        "task_id"
+      ],
+      "properties": {
+        "action": {
+          "const": "run_task"
+        },
+        "source_device_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "source_agent_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "source_session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "employee_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "task_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      }
     }
   ],
   "description": "Manage tasks through existing paired computers. Owned personal registrations form Personal Team; select its employee_id from list_roster for task operations. Managed-team sources keep signed employee delegation. Routing IDs never grant access; account, pairing, target chat and original task receipts remain required."

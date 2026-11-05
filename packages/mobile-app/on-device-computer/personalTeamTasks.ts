@@ -228,10 +228,38 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
         approval_chat_session_id: sessionId, approval_id: pending.approvalId ?? null,
         state: 'approval_required', approval_pending: true, pending_action: pending.action,
         completion_pending: true, work_started: false,
-        next_action: 'Approve this exact action in approval_chat_session_id, then inspect that chat and get_task/get_run. Use the original task chat for continue_task. Do not repeat create_task.' };
+        next_action: 'Approve this exact action in approval_chat_session_id, then inspect that chat and get_task/get_run. Use get_task and run_task on the original task after creation approval, or get_run after run approval. Do not repeat create_task.' };
     }
   }
   const existing = await readTask(String(input.task_id));
+  if (input.action === 'run_task') {
+    const originalSession = existing.task.chatSessionId;
+    if (!present(originalSession)) throw new Error('The existing task has no persisted chat; inspect it before starting');
+    await verifyChat(originalSession);
+    sessionId = originalSession;
+    let run: Record<string, unknown>;
+    try { run = await call({ action: 'run', taskId: existing.taskId }, true); }
+    catch (error) {
+      const pending = error as { approvalPending?: boolean; approvalId?: unknown };
+      if (!pending.approvalPending) throw error;
+      return { ...base, task_id: existing.taskId, session_id: originalSession,
+        approval_chat_session_id: originalSession, approval_id: pending.approvalId ?? null,
+        state: 'approval_required', approval_pending: true, completion_pending: true, work_started: false,
+        next_action: 'Approve this exact run in the original task chat, then inspect the run receipt and get_run. Do not repeat run_task.' };
+    }
+    if (run.action !== 'run' || run.taskId !== existing.taskId ||
+        run.agentId !== undefined && run.agentId !== agentId)
+      throw new Error('Task run admission needs review before retrying');
+    if (!present(run.runId) && !['queued', 'waiting', 'paused'].includes(String(run.status)))
+      throw new Error('Task run outcome needs review in its original chat before retrying');
+    if (present(run.sessionId)) {
+      await verifyChat(run.sessionId);
+      const saved = await readTask(existing.taskId);
+      if (saved.task.chatSessionId !== run.sessionId) throw new Error('Task run chat identity changed');
+    }
+    return { ...base, task_id: existing.taskId, session_id: present(run.sessionId) ? run.sessionId : originalSession,
+      run_id: present(run.runId) ? run.runId : null, status: run.status, completion_pending: true };
+  }
   if (input.action === 'get_task') {
     if (present(existing.task.chatSessionId)) await verifyChat(existing.task.chatSessionId);
     return { ...base, task_id: existing.taskId, result: existing.result };

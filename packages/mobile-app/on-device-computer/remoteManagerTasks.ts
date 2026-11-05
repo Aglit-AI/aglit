@@ -7,7 +7,7 @@ import { validateNativeInput } from './schemaValidation';
 
 type Context = NativeDeviceAssetContext;
 type ManagerInput = {
-  action: 'list_roster' | 'list_tasks' | 'get_task' | 'get_run' | 'create_task' | 'continue_task';
+  action: 'list_roster' | 'list_tasks' | 'get_task' | 'get_run' | 'create_task' | 'continue_task' | 'run_task';
   source_device_id: string;
   source_agent_id: string;
   source_session_id: string;
@@ -46,7 +46,7 @@ export function createMobileRemoteManagerTasks(
   roster: () => MobileEmployee[],
 ): MobileRemoteManagerTasks {
   return {
-    description: 'Manage tasks through already paired computers. Owned personal registrations form Personal Team; each target uses its own normal task authority. Select employee_id from list_roster for Personal Team task operations. Managed computers retain their signed team delegation. Use list_roster to obtain the exact team employee_id, then list_tasks/get_task/get_run to inspect existing work. create_task starts or queues one durable implementation task; continue_task follows up by exact task_id in its original chat. source_device_id, source_agent_id, and source_session_id must identify a saved chat on the selected source computer. A timeout has an unknown outcome: inspect tasks before retrying. A run acknowledgement is not task completion. Actions: list_roster(source_device_id,source_agent_id,source_session_id); list_tasks(the source fields, employee_id?,search?,status?,view?,limit?,cursor?); get_task(the source fields,employee_id,task_id); get_run(the source fields,employee_id,task_id,run_id); create_task(the source fields,employee_id,name,description,delegation_message,complexity?,priority?,project_id?); continue_task(the source fields,employee_id,task_id,objective,employee_instructions,user_summary?,session_id?,run_id?). Unknown fields are rejected.',
+    description: 'Manage tasks through already paired computers. Owned personal registrations form Personal Team; each target uses its own normal task authority. Select employee_id from list_roster for Personal Team task operations. Managed computers retain their signed team delegation. Use list_roster to obtain the exact team employee_id, then list_tasks/get_task/get_run to inspect existing work. create_task starts or queues one durable implementation task; run_task starts an existing Personal Team task after an approval or interrupted creation; continue_task follows up by exact task_id in its original chat. approval_pending means work is not complete: approve the exact action in approval_chat_session_id and inspect its original receipt, never repeat creation. source_device_id, source_agent_id, and source_session_id must identify a saved chat on the selected source computer. A timeout has an unknown outcome: inspect tasks before retrying. A run acknowledgement is not task completion. Actions: list_roster(source_device_id,source_agent_id,source_session_id); list_tasks(the source fields, employee_id?,search?,status?,view?,limit?,cursor?); get_task(the source fields,employee_id,task_id); get_run(the source fields,employee_id,task_id,run_id); run_task(the source fields,employee_id,task_id); create_task(the source fields,employee_id,name,description,delegation_message,complexity?,priority?,project_id?); continue_task(the source fields,employee_id,task_id,objective,employee_instructions,user_summary?,session_id?,run_id?). Unknown fields are rejected.',
     async execute(rawInput, signal) {
       if (signal?.aborted) throw new Error('Manager action stopped');
       validateNativeInput(schema, rawInput);
@@ -84,6 +84,7 @@ export function createMobileRemoteManagerTasks(
       if (isOwnedPersonalEmployee(roster().find(employee => employee.id === source.deviceId))) {
         return executePersonalTeamTask(input, { getContext: currentContext, initialContext: context, ensureSession, roster, source, signal });
       }
+      if (input.action === 'run_task') throw new Error('Use managed team continuation for this computer; run_task is available for Personal Team tasks');
       const call = async (argumentsValue: Record<string, unknown>, reason: string) => {
         const tool = buildMobileMcpToolCall({
           toolName: 'p1_employee',
