@@ -75,9 +75,10 @@ export class IphoneTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<void> {
     if (connection.simulatorRuntimeId) {
+      // Three bounded host/identity checks plus cold HID initialization.
       const result = await this.request(rewriteTartGuestBridgeUrl(normalizeBridgeUrl(connection.bridgeUrl)),
         'POST', '/simulator/action', { ...args, action, udid: connection.udid,
-          runtimeId: connection.simulatorRuntimeId }, { timeoutMs: INTERACTIVE_REQUEST_TIMEOUT_MS });
+          runtimeId: connection.simulatorRuntimeId }, { timeoutMs: 80000 });
       if (result.ok !== true) throw Error('Registered simulator input was rejected');
       return;
     }
