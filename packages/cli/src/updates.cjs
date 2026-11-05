@@ -470,10 +470,11 @@ async function update({check = false, channel} = {}) {
       const bundle = installation.embeddedRelease(process.platform === 'darwin' ? 'mac' : 'win', pending.packageDirectory, pending.runtimeDirectory);
       need(bundle && compareVersions(bundle.release.version, installed.version) > 0, 'Desktop update would not advance this computer');
       const generations = path.join(installation.root, 'runtimes'); fs.mkdirSync(generations, {recursive: true, mode: 0o700});
-      const generation = fs.mkdtempSync(path.join(generations, bundle.release.version + '-')); fs.chmodSync(generation, 0o700);
-      const runtime = await installation.stageRuntime(bundle, path.join(generation, 'runtime'), installed.windowsSigningPolicy === 'unsigned-user-accepted'); cancelled();
-      prepared = {kind: 'aglit-cli-pending-update-v1', cliVersion: cli.version, runtimeVersion: runtime.version, previousArchive: installed.sha256, candidate, runtime};
-      writeJson(pendingFile, prepared);
+      await require('./staging-directory.cjs').withStagingDirectory(generations, bundle.release.version + '-', async generation => {
+        const runtime = await installation.stageRuntime(bundle, path.join(generation, 'runtime'), installed.windowsSigningPolicy === 'unsigned-user-accepted'); cancelled();
+        prepared = {kind: 'aglit-cli-pending-update-v1', cliVersion: cli.version, runtimeVersion: runtime.version, previousArchive: installed.sha256, candidate, runtime};
+        writeJson(pendingFile, prepared);
+      });
     }
     const {candidate, runtime} = prepared; validatePointer(candidate);
     need(runtime.executable.startsWith(path.join(installation.root, 'runtimes') + path.sep), 'Invalid staged Desktop generation');
