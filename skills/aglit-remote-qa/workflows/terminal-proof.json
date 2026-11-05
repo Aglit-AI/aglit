@@ -4,6 +4,7 @@
   "title": "Run and reopen terminal proof",
   "platforms": ["web", "mac", "windows", "ios", "android"],
   "prdReferences": [
+    "PRD.md:Core Feature Detail Matrix — Terminal stream",
     "PRD.md:Terminal opens, runs a command, and stays interactive on web and mobile."
   ],
   "preconditions": [
@@ -12,7 +13,7 @@
     "The assigned target and terminal tool are available to the current account.",
     "The current app exposes its terminal tool and saved execution details."
   ],
-  "prompt": "In this chat, run one harmless terminal command that prints a short unique marker. Inspect the completed terminal output and its tool detail. Leave the chat, reopen the same saved chat, and inspect the same execution detail again. Confirm the command output and execution identity still match.",
+  "prompt": "In this chat, run one harmless terminal command that prints a short unique marker. On mobile, use an authorized remote desktop employee, not the phone's local computer. Inspect the completed terminal output and its tool detail. Leave the chat, reopen the same saved chat, and inspect the same execution detail again. Confirm the command output and execution identity still match.",
   "passCriteria": [
     "The product terminal tool completes the command and visibly shows its printed marker.",
     "The saved chat retains the execution detail after reopening, with matching command output and execution identity."

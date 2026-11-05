@@ -20,6 +20,7 @@ import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight'
 const EMPLOYEE_ACTIONS = new Set([
   'restart_vm',
   'list',
+  'list_devices',
   'list_tasks',
   'computer_load',
   'create',
@@ -92,7 +93,7 @@ export class EmployeeTool extends BaseTool {
   }
 
   get shortDescription(): string {
-    return 'Discover team tasks, delegate work, and restart same-team employee VMs';
+    return 'List employees and their devices, discover team tasks, and delegate work';
   }
 
   get categories(): string[] {
@@ -116,7 +117,7 @@ export class EmployeeTool extends BaseTool {
     }
     // Validate before capability reads or any normal create admission. Unknown
     // fields cannot turn a malformed request into qualifying denial evidence.
-    if (['list', 'create'].includes(String(args.action)) && !validateGeneratedToolInput('p1_employee', args).ok)
+    if (['list', 'list_devices', 'create'].includes(String(args.action)) && !validateGeneratedToolInput('p1_employee', args).ok)
       return this.createErrorResult('Invalid employee discovery or create input.');
     args = omitRetiredWorkspaceSelectors(args);
     const action = typeof args.action === 'string' ? args.action : '';
@@ -144,8 +145,20 @@ export class EmployeeTool extends BaseTool {
     }
     if (!action || !EMPLOYEE_ACTIONS.has(action)) {
       return this.createErrorResult(
-        'action is required. Valid p1_employee actions: list, list_tasks, computer_load, restart_vm, create, continue, run, get, get_run, list_runs, update, resume, pause_until, cancel. Local tasks stay on p1_task.'
+        'action is required. Valid p1_employee actions: list, list_devices, list_tasks, computer_load, restart_vm, create, continue, run, get, get_run, list_runs, update, resume, pause_until, cancel. Local tasks stay on p1_task.'
       );
+    }
+    if (action === 'list_devices') {
+      const roster = await listManagedEmployees(context);
+      const entries = [roster.self, ...(Array.isArray(roster.teammates) ? roster.teammates : [])]
+        .filter((value): value is Record<string, unknown> => Boolean(value && typeof value === 'object'));
+      const selected = typeof args.employee_id === 'string'
+        ? entries.filter(entry => entry.employee_id === args.employee_id) : entries;
+      if (args.employee_id && selected.length !== 1) return this.createErrorResult('Employee is not in the authenticated roster.');
+      return this.createSuccessResult({ success: true, action, employees: selected.map(entry => ({
+        employee_id: entry.employee_id, agent_id: entry.agent_id, device_id: entry.device_id, name: entry.name,
+        devices: Array.isArray(entry.registered_devices) ? entry.registered_devices : [],
+      })) });
     }
     if (action === 'list') {
       const roster = await listManagedEmployees(context, args.include_capacity === true);

@@ -115,6 +115,7 @@ export async function transcribeWithCustomEndpoint(
       method: 'POST',
       headers,
       body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(30_000),
     });
 
     if (!response.ok) {

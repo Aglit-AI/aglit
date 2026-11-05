@@ -4,7 +4,8 @@ import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client';
 import { createScopedRemoteTransport } from '../../api/scoped-remote-transport';
 import { compilePipelineConfig } from '../../../dist/management/pipeline-config.js';
 import { proofImageReference, readPipelineProof } from './proof';
-import { isPipelineDeviceId, parseSessionAssetReference } from '@aglit-ai/types';
+import { parseSessionAssetReference } from '@aglit-ai/types';
+import { isPipelineDeviceId } from '@aglit-ai/types/pipeline-native-execution';
 
 type Device = components['schemas']['RemotePipelineDevice'];
 type Catalog = components['schemas']['RemotePipelineCatalog'];
@@ -206,6 +207,7 @@ function attemptError(attempt: Json): string | undefined {
 }
 
 function taskReference(task: Json) {
+  if (task.deviceId !== undefined && !isPipelineDeviceId(task.deviceId)) throw Error('Workflow task device could not be confirmed.');
   const effectiveStatus = typeof task.status === 'string' && task.status ? task.status : 'unknown';
   const nativeStatus = typeof task.nativeStatus === 'string' && task.nativeStatus
     ? task.nativeStatus.slice(0, 128) : effectiveStatus.slice(0, 128);

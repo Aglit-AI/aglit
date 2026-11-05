@@ -6,6 +6,7 @@ p1_employee:
     - approve_pending_tool
     - reject_pending_tool
     - list
+    - list_devices
     - list_tasks
     - computer_load
     - get
@@ -15,6 +16,7 @@ p1_employee:
     oneOf:
       - $ref: ./restart_vm.yaml#/$defs/P1EmployeeRestartVmInput
       - $ref: ./list.yaml#/$defs/P1EmployeeListInput
+      - $ref: ./list_devices.yaml#/$defs/P1EmployeeListDevicesInput
       - $ref: ./list_tasks.yaml#/$defs/P1EmployeeListTasksInput
       - $ref: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadInput
       - $ref: ./create.yaml#/$defs/P1EmployeeCreateInput
@@ -35,6 +37,7 @@ p1_employee:
       mapping:
         restart_vm: ./restart_vm.yaml#/$defs/P1EmployeeRestartVmInput
         list: ./list.yaml#/$defs/P1EmployeeListInput
+        list_devices: ./list_devices.yaml#/$defs/P1EmployeeListDevicesInput
         list_tasks: ./list_tasks.yaml#/$defs/P1EmployeeListTasksInput
         computer_load: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadInput
         create: ./create.yaml#/$defs/P1EmployeeCreateInput
@@ -54,6 +57,7 @@ p1_employee:
     oneOf:
       - $ref: ./restart_vm.yaml#/$defs/P1EmployeeRestartVmOutput
       - $ref: ./list.yaml#/$defs/P1EmployeeListOutput
+      - $ref: ./list_devices.yaml#/$defs/P1EmployeeListDevicesOutput
       - $ref: ./list_tasks.yaml#/$defs/P1EmployeeListTasksOutput
       - $ref: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadOutput
       - $ref: ./create.yaml#/$defs/P1EmployeeCreateOutput

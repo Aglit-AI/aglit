@@ -36,7 +36,7 @@ $defs:
         description: Code-owned primary laptop routing identity; does not grant access.
       registered_devices:
         type: array
-        description: Explicit code-assigned hardware in this workspace. Availability is last observed or unknown, never proof of current connection or functioning video/input. Private connection details are excluded.
+        description: Assigned physical devices and registered virtual runtimes for this employee, including original-host runtime identity and advertised capabilities. Availability is last observed or unknown, never proof of functioning video/input. Private connection details are excluded.
         items:
           $ref: ../../runtime-api.openapi.yaml#/components/schemas/RegisteredDeviceDescriptor
       manager_employee_id:

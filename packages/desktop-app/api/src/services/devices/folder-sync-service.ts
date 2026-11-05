@@ -1,0 +1,115 @@
+import { container } from 'tsyringe';
+import type { RuntimeApi } from '@aglit-ai/types';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { FolderSyncCore, type FolderSyncScope } from './folder-sync-core.cjs';
+import type { FileStorageManager } from '../core/file-storage-manager';
+import { currentModelOwner } from '../provider/user-model-connections';
+import { requestPrivateDevice } from '../provider/remote-model-connection-client';
+import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
+import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
+import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../utils/public-api-client';
+import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
+import { SystemSettingsService } from '../system-settings-service';
+import { AgentManagementService } from '../agent/agent-management-service';
+
+// Keep one supervisor per original runtime profile across API/HMR reloads.
+const registryKey = Symbol.for('aglit.folder-sync.supervisors.v1');
+const registry = globalThis as typeof globalThis & { [registryKey]?: Map<string, FolderSyncService> };
+
+export class FolderSyncService {
+  readonly engineVersion = 'automerge-v1';
+  readonly engine: FolderSyncCore;
+  private inventory?: { ownerId: string; sessionId: string; expires: number; devices: Set<string> };
+  constructor(private readonly storage: FileStorageManager) {
+    this.engine = new FolderSyncCore({ profile: storage.userDataPath,
+      authorize: scope => this.authorize(scope),
+      connection: async (scope, folderId) => ({ device_id: scope.deviceId, agent_id: scope.agentId, folder_id: folderId,
+        identity_fingerprint: (await readRemoteDeviceIdentity(storage.userDataPath)).fingerprint, ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}) }),
+      request: async (record, _operation, input, authentication) => {
+        const source = record.folder.source;
+        if (!source) throw Error('Source connection is missing');
+        const response = await requestPrivateDevice({
+          endpoint: source, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
+          routeParameters: { agentId: source.agent_id, ...(source.workspace_id ? { workspaceId: source.workspace_id } : {}) },
+          identity: async () => { await this.authorize(record.scope); return currentModelOwner(storage); },
+          assertDevice: async deviceId => {
+            const owner = await currentModelOwner(storage), client = createDesktopPublicApiClient();
+            if (this.inventory?.ownerId === owner.ownerId && this.inventory.sessionId === owner.sessionId && this.inventory.expires > Date.now()) {
+              if (!this.inventory.devices.has(deviceId)) throw Error('Source computer is not authorized');
+              return;
+            }
+            const inventory = await fetch(client.resolveUrl('/users/me/devices', {}), {
+              headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
+            });
+            if (!inventory.ok) throw Error('Authorized source computer inventory is unavailable');
+            const reader = inventory.body?.getReader(); if (!reader) throw Error('Source inventory is unavailable');
+            const chunks: Uint8Array[] = []; let size = 0;
+            try { for (;;) { const next = await reader.read(); if (next.done) break; size += next.value.byteLength;
+              if (size > 4 * 1024 * 1024) throw Error('Source inventory exceeds limits'); chunks.push(next.value); } }
+            finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+            const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            if (!Array.isArray(data.devices)) throw Error('Invalid source inventory');
+            const current = await currentModelOwner(storage);
+            if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId) throw Error('Synchronization account changed');
+            const devices = new Set<string>(data.devices.filter((device: { deviceId: string; enabled?: boolean; localOnly?: boolean; registrationType?: string }) =>
+              typeof device.deviceId === 'string' && device.enabled !== false && !device.localOnly && device.registrationType === 'personal')
+              .map((device: { deviceId: string }) => device.deviceId));
+            this.inventory = { ownerId: owner.ownerId, sessionId: owner.sessionId, expires: Date.now() + 5000, devices };
+            if (!devices.has(deviceId)) throw Error('Source must be an authorized personal computer on the same account');
+          },
+        }, 'exchangeFolderSync', input, AbortSignal.timeout(60000), authentication);
+        const reader = response.body?.getReader(); if (!reader) throw Error('Missing source response');
+        let size = 0; const chunks: Uint8Array[] = [];
+        try { for (;;) { const next = await reader.read(); if (next.done) break; size += next.value.byteLength;
+          if (size > 512 * 1024) throw Error('Source response exceeds synchronization limits'); chunks.push(next.value); } }
+        finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+        const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (!response.ok) throw Error(typeof result.error === 'string' && /budget/i.test(result.error)
+          ? 'Source daily transfer budget reached; resumes tomorrow' : 'Source denied folder synchronization');
+        return result;
+      },
+    });
+    this.engine.start();
+  }
+  async authorize(scope: FolderSyncScope) {
+    const owner = await currentModelOwner(this.storage);
+    if (owner.ownerId !== scope.ownerId || getLocalSessionDeviceId() !== scope.deviceId) throw Error('Synchronization owner or original device changed');
+    await container.resolve(SystemSettingsService).admitLocalExecution();
+    if (scope.workspaceId) {
+      const assignments = await getManagedWorkspaceDeviceAssignments(this.storage, scope.workspaceId);
+      if (!assignments.some(assignment => assignment.employeeId === scope.employeeId && assignment.agentId === scope.agentId && assignment.primaryLaptopDeviceId === scope.deviceId))
+        throw Error('Employee assignment changed');
+    } else if (!await container.resolve(AgentManagementService).getAgent(scope.agentId, { skipProviderHydration: true })) {
+      throw Error('Local employee is unavailable');
+    }
+  }
+  async scope(agentId: string, deviceId: string, workspaceId?: string): Promise<FolderSyncScope> {
+    const owner = await currentModelOwner(this.storage);
+    let employeeId = agentId;
+    if (workspaceId) {
+      const assignments = await getManagedWorkspaceDeviceAssignments(this.storage, workspaceId);
+      const assignment = assignments.find(value => value.agentId === agentId && value.primaryLaptopDeviceId === deviceId);
+      if (!assignment) throw Error('Original employee assignment required');
+      employeeId = assignment.employeeId;
+    }
+    const scope = { employeeId, agentId, deviceId, ownerId: owner.ownerId, ...(workspaceId ? { workspaceId } : {}) };
+    await this.authorize(scope); return scope;
+  }
+  async list(scope: FolderSyncScope): Promise<RuntimeApi.FolderSyncSettings> {
+    const folders = await this.engine.list(scope);
+    const fingerprint = folders.length > 0 ? (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint : undefined;
+    return { employee_id: scope.employeeId, folders: folders.map(folder => ({ ...folder,
+      ...(fingerprint ? { connection: { device_id: scope.deviceId, agent_id: scope.agentId, folder_id: folder.id, identity_fingerprint: fingerprint,
+        ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}),
+      } } : {}),
+    })) };
+  }
+}
+
+export function folderSync(storage: FileStorageManager) {
+  const services = registry[registryKey] ??= new Map();
+  let service = services.get(storage.userDataPath);
+  if (service && service.engineVersion !== 'automerge-v1') { service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
+  if (!service) { service = new FolderSyncService(storage); services.set(storage.userDataPath, service); }
+  return service;
+}

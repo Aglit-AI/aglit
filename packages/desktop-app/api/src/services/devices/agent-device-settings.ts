@@ -48,7 +48,7 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
     if (!employee || !['ios_bridge', 'adb'].includes(phone.connection?.transport) ||
         phone.connection.hostDeviceId !== employee.primaryLaptopDeviceId ||
         phone.device?.platform !== (phone.connection.transport === 'ios_bridge' ? 'ios' : 'android') ||
-        phone.device.kind !== 'phone') throw Error('Stored phone assignment no longer matches its employee');
+        !['phone', 'tablet'].includes(phone.device.kind)) throw Error('Stored phone assignment no longer matches its employee');
     const definition = { descriptor: projectRegisteredDevice(phone.device), workspaceIds: [workspaceId] };
     const runtime = { deviceId: definition.descriptor.deviceId, connection: phone.connection, availability: 'unknown' as const };
     const existing = current.devices.find(entry => entry.descriptor.deviceId === runtime.deviceId);
@@ -77,13 +77,13 @@ export async function getAgentDeviceSettings(storage: FileStorageManager, scope:
   await scope.assertCurrent();
   const connected = discovery.phones;
   const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);
-  const online = new Set(connected.map(entry => entry.device.deviceId));
+  const online = new Set(connected.filter(entry => entry.device.availability !== 'offline').map(entry => entry.device.deviceId));
   return {
     connections: discovery.connections,
     devices: inventory.devices.map(device => ['ios', 'android'].includes(device.platform ?? '')
       ? { ...device, availability: online.has(device.deviceId) ? 'online' as const : 'offline' as const } : device),
     available: connected.filter(phone => !assignments.some(entry => entry.additionalDeviceIds.includes(phone.device.deviceId)))
-      .map(phone => ({ ...projectRegisteredDevice(phone.device), availability: 'online' as const })),
+      .map(phone => ({ ...projectRegisteredDevice(phone.device), availability: phone.device.availability ?? 'online' as const })),
   };
 }
 

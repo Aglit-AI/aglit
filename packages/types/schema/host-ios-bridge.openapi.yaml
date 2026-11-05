@@ -14,6 +14,69 @@ x-aglit-trusted-transport-exception: >-
   boundary, never a client header or a device identifier. Non-host-only binds
   require a token before startup.
 paths:
+  /simulators:
+    get:
+      operationId: listHostIosSimulators
+      summary: List existing iOS simulators on this original host without starting them
+      responses:
+        '200':
+          description: Available configured simulators, state, runtime identity and capabilities
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, devices]
+                properties:
+                  ok: {type: boolean, enum: [true]}
+                  devices: {type: array, maxItems: 128, items: {type: object}}
+        '401': {description: Unauthorized bridge caller}
+        '503': {description: Existing simulator tools unavailable}
+  /simulator/screenshot:
+    post:
+      operationId: captureHostIosSimulator
+      summary: Capture an exact existing booted simulator, without lifecycle changes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SimulatorTarget'}
+      responses:
+        '200': {description: PNG frame encoded as pngBase64, content: {application/json: {schema: {type: object}}}}
+        '400': {description: Invalid or unknown input}
+        '401': {description: Unauthorized bridge caller}
+        '503': {description: Exact booted simulator unavailable}
+  /simulator/action:
+    post:
+      operationId: controlHostIosSimulator
+      summary: Send bounded input to the exact simulator's existing loopback companion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [udid, runtimeId, action]
+              properties:
+                udid: {type: string, pattern: '^[A-F0-9]{8}(-[A-F0-9]{4}){3}-[A-F0-9]{12}$'}
+                runtimeId: {type: string, pattern: '^com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+$'}
+                action: {type: string, enum: [tap, swipe, type, press]}
+                text: {type: string, maxLength: 10000}
+                button: {type: string, enum: [home, lock, volume-up, volume-down]}
+                x: {type: number, minimum: 0}
+                y: {type: number, minimum: 0}
+                startX: {type: number, minimum: 0}
+                startY: {type: number, minimum: 0}
+                endX: {type: number, minimum: 0}
+                endY: {type: number, minimum: 0}
+                duration: {type: number, minimum: 0, maximum: 5}
+                coordinateSpaceWidth: {type: number, exclusiveMinimum: true, minimum: 0}
+                coordinateSpaceHeight: {type: number, exclusiveMinimum: true, minimum: 0}
+      responses:
+        '200': {description: Native input completed, content: {application/json: {schema: {type: object}}}}
+        '400': {description: Invalid or unknown input}
+        '401': {description: Unauthorized bridge caller}
+        '503': {description: Existing exact simulator companion unavailable}
   /device-video:
     get:
       operationId: openHostIphoneVideo
@@ -51,6 +114,14 @@ paths:
         '503':
           description: Exact native source unavailable
 components:
+  schemas:
+    SimulatorTarget:
+      type: object
+      additionalProperties: false
+      required: [udid, runtimeId]
+      properties:
+        udid: {type: string, pattern: '^[A-F0-9]{8}(-[A-F0-9]{4}){3}-[A-F0-9]{12}$'}
+        runtimeId: {type: string, pattern: '^com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+$'}
   securitySchemes:
     bridgeBearer:
       type: http

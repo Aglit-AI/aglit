@@ -16,7 +16,10 @@ test('builtin voice starts and stops on the original native thread without a sec
   const start = requests[0];
   assert.equal(start.method, 'thread/realtime/start');
   assert.equal(start.params.threadId, 'original');
-  for (const legacy of ['model', 'prompt', 'clientManagedHandoffs', 'includeStartupContext']) assert.equal(start.params[legacy], undefined);
+  for (const legacy of ['model', 'prompt', 'includeStartupContext']) assert.equal(start.params[legacy], undefined);
+  assert.equal(start.params.clientManagedHandoffs, false);
+  assert.equal(start.params.initialItems[0].role, 'developer');
+  assert.match(start.params.initialItems[0].text, /same Codex chat/);
   await voice.gateway.stop(offer.callId);
   assert.deepEqual(requests.map(request => request.method), ['thread/realtime/start', 'thread/realtime/stop']);
   assert.equal(requests[1].params.threadId, 'original');

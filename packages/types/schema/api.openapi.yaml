@@ -2538,7 +2538,7 @@ paths:
   /system/voice/tts/preview:
     post:
       operationId: previewVoiceSpeech
-      summary: Synthesize speech using the configured Cartesia voice service
+      summary: Synthesize speech using the configured custom or built-in voice service
       tags: [System]
       security:
         - oauthBearer: []

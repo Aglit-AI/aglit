@@ -13,6 +13,7 @@ import {
   getManagedWorkspaceAgent,
 } from '../workspace/workspace-service';
 import { fetchEmployeeCapacity, readLocalEmployeeCapacity } from './employee-capacity';
+import { customerPhoneScope } from './customer-phone-scope';
 import {
   resolveEmployeeDeviceInventory,
   selectEmployeeDirectoryAssignments,
@@ -63,10 +64,13 @@ export async function listManagedEmployees(
     if (!agent?.name || agent.id !== context.agentId || !deviceId) {
       throw new Error('The configured local task owner is unavailable');
     }
+    const localDevices = await customerPhoneScope(storage, context.agentId);
+    const inventory = localDevices ? resolveEmployeeDeviceInventory(localDevices.registry,
+      localDevices.assignments, localDevices.scope).devices : [];
     return {
       success: true, action: 'list',
       self: { employee_id: agent.id, agent_id: agent.id, device_id: deviceId,
-        name: agent.name, description: agent.description ?? agent.shortDescription ?? '' },
+        name: agent.name, description: agent.description ?? agent.shortDescription ?? '', registered_devices: inventory },
       employees: [], teammates: [],
     };
   }

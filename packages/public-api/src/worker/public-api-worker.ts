@@ -160,6 +160,9 @@ const app = new Hono<{ Bindings: Env; Variables: RemoteAccessApiVariables }>({ s
 
 app.use('*', async (c, next) => {
   c.env = unpackPublicApiHttpConfig(c.env);
+  if (c.req.path === '/users/me/remote-pipeline-devices') {
+    c.header('Cache-Control', 'private, no-store');
+  }
   await next();
 });
 

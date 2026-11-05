@@ -5,6 +5,7 @@ import { IphoneTool } from '../services/tool/first-party-providers/iphone/tools/
 import { AndroidTool } from '../services/tool/first-party-providers/android/tools/android-tool';
 import { RegisteredDeviceVideoMetadata } from '../services/devices/registered-device-video-metadata';
 import { captureRegisteredDeviceScreen } from '../services/devices/registered-device-capture';
+import { admitRegisteredDevice } from '../services/devices/registered-device-admission';
 import { container } from 'tsyringe';
 import { registeredDeviceScopeMiddleware, type RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
@@ -707,7 +708,17 @@ export function addRemoteDesktopWebRtcRoutes(
         return res.status(403).json({ error: 'Registered stream target mismatch' });
       }
       try {
-        const frame = await captureRegisteredDeviceScreen(target.deviceId, target.connection);
+        const frame = await captureRegisteredDeviceScreen(target.deviceId, target.connection, async () => {
+          const current = getRemoteDesktopWebRtcService().getSession(webrtcSessionId);
+          if (!current || current.agentId !== req.agentId || current.chatSessionId !== sessionId ||
+              current.target?.registeredDeviceId !== target.deviceId ||
+              current.target.workspaceId !== target.workspaceId ||
+              current.target.primaryLaptopDeviceId !== target.primaryLaptopDeviceId)
+            throw Error('Registered capture signaling scope changed');
+          const admitted = await admitRegisteredDevice(req.agentId!, { deviceId: target.deviceId }, 'screen_view');
+          if (JSON.stringify(admitted.connection) !== JSON.stringify(target.connection))
+            throw Error('Registered capture assignment changed');
+        });
         res.setHeader('Cache-Control', 'no-store');
         return res.json({ registeredDeviceId: target.deviceId, pngBase64: frame.toString('base64') });
       } catch {

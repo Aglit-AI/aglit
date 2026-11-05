@@ -1463,6 +1463,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const uri = QA_NATIVE_RUNTIME_UI_ORIGIN && haveSameOrigin(QA_NATIVE_RUNTIME_UI_ORIGIN, REMOTE_SURFACE_HOST_URL)
       ? new URL('/remote-access/?client=mobile', QA_NATIVE_RUNTIME_UI_ORIGIN).toString()
       : scopedUri;
+    // Android uses the verified native account bridge; an inline session form can remain at about:blank.
     const sessionSyncSource = Platform.OS !== 'android' && haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)
       ? buildMobileWebSessionSyncSource({
           targetUrl: uri,

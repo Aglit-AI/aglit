@@ -53,3 +53,13 @@ node --test packages/desktop-app/scripts/dev-user-data.test.cjs packages/desktop
 Mobile saved sign-in, pairing keys, remote sessions and the selected device are scoped to the configured API origin. The production origin retains its original storage names; development origins use lossless SecureStore-compatible suffixes and never import production values. Switching a QA shell to `.app` therefore requires that environment’s ordinary sign-in and pairing while leaving production records intact.
 
 Native authentication, WebView session writes and bootstrap restoration consume the same scoped key definitions. Public-session IDs, verified identity pins, enrollment certificates and pending invitations follow that origin scope too; no legacy hardcoded storage read may import production records into development. OAuth callback defaults derive from the configured API host rather than the production hostname.
+
+Metro's transform cache also includes the sorted `EXPO_PUBLIC_*` environment. Otherwise an unchanged configuration module can reuse a prior export with missing or production values even when the next export supplies development values. A fresh export on November 4 reproduced this boundary: the retained bundle had undefined public configuration, while fresh transforms used `.app`. Actual dev → prod → dev exports with the environment-bound cache retained the correct API and surface origins.
+
+Inspect the generated JavaScript before signing or compiling Hermes bytecode; build arguments alone do not establish the installed configuration:
+
+```sh
+node scripts/mobile/inspect-runtime-environment.cjs /absolute/path/index.android.bundle android https://console.aglit.app development
+```
+
+The inspector reads only the compiled public configuration module in an isolated VM and rejects missing or mismatched environment, account API, remote API or UI origins. It rejected the retained mixed-environment QA bundle. Passing this artifact check does not establish phone login, pairing, SSH or tool acceptance.

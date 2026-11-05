@@ -1,3 +1,4 @@
+import { getAppBaseUrl } from './remote-access/http-security';
 import type { TeamDefinition } from './team-access-catalog';
 import type { TeamMember } from './team-access-state';
 import {
@@ -19,7 +20,8 @@ export function buildTeamWelcomeEmail(
   member: Pick<TeamMember, 'email'> & Partial<Omit<TeamMember, 'email'>>,
   environment?: string,
   senderEmail = team.managerEmail,
-  allowReplies = true
+  allowReplies = true,
+  configuredAppOrigin?: string
 ) {
   const name = safeName(member.inviterName || member.invitedBy || 'Your team administrator');
   const introducer = `${escapeMarkdown(name)} (${escapeMarkdown(member.invitedBy || '')})`;
@@ -29,10 +31,7 @@ export function buildTeamWelcomeEmail(
   const markdown = `Hi, my name is ${escapeMarkdown(team.managerName)}. ${introducer} has hired me to help with any tasks you might have.\n\nI can handle long-running projects, manage sprints, do recurring work, and proactively help with issues that come up.\n\n${replyInstructions}To work with me and the rest of ${escapeMarkdown(team.teamName)} in Aglit, click **Accept invitation**. You’ll accept using this email address. To access the team, you’ll also need a one-time access code displayed on one of the team’s devices. Ask a team member with access to that device for the code.\n\nGet the Aglit app: [iPhone](${IOS_APP_STORE_URL}) or [Android](${ANDROID_PLAY_STORE_URL}).`;
   const subject = `Meet ${safeName(team.managerName)}, your Aglit manager`;
   // Use the configured worker environment, never a caller-supplied Origin or Host.
-  const appOrigin =
-    environment?.trim().toLowerCase() === 'development'
-      ? 'https://console.aglit.app/'
-      : 'https://console.aglit.ai/';
+  const appOrigin = configuredAppOrigin || getAppBaseUrl({ ENVIRONMENT: environment?.trim().toLowerCase() });
   const acceptUrl = new URL(
     '/invitations/' + encodeURIComponent(team.teamId),
     appOrigin

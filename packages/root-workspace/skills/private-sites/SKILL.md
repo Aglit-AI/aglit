@@ -73,8 +73,8 @@ members of its registered team after Aglit login.
    without continuous holds or live held dragging. Desktop streams are view-only
    until verified logical display mapping exists. Check the actual game's input
    needs and report unsupported behavior instead of claiming full playability.
-6. Verify the actual browser journey: a signed-out visit reaches login at
-   `sites.aglit.ai`; a team member returns to the exact registered site and can
+6. Verify the actual browser journey: a signed-out visit reaches the gateway login for
+   the exact site URL returned by the runtime in its configured environment; a team member returns to the exact registered site and can
    use it; an authenticated nonmember is denied. Check protected assets, normal
    server routes, SDK actions, and any stream. Account logout or lost membership
    must stop access. Record actual play/input and decoded frames for a game;

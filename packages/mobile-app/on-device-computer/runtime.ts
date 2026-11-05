@@ -239,6 +239,13 @@ export class OnDeviceComputer {
     return [...local, ...shared.slice(0, Math.max(0, 32 - local.length)).map(account => ({ id: account.id, label: account.name.slice(0, 256),
       selected: this.modelSelection?.connectionId === account.id }))];
   }
+  async providerAccounts() {
+    const local = await this.adapter.accounts();
+    if (this.configuration || this.selectedProvider !== 'codex') return local;
+    const shared = await this.sharedModels?.connections() ?? [];
+    return [...local, ...shared.slice(0, Math.max(0, 32 - local.length)).map(account => ({ id: account.id, label: account.name.slice(0, 256),
+      selected: this.modelSelection?.connectionId === account.id }))];
+  }
   async selectProviderAccount(id: string) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
     this.providerBusy = true;

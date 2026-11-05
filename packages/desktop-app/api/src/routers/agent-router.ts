@@ -12,6 +12,7 @@ import { validateModelOperation } from './model-connections-router';
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
 import { readCustomerModelCatalog } from '../services/provider/customer-model-catalog';
 import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
+import { createAgentFolderSyncHandlers } from './agent-folder-sync-handlers';
 import { container } from 'tsyringe';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
@@ -446,7 +447,12 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   };
 
   const deviceSettings = createAgentDeviceSettingsHandlers(() => storageManager);
+  const syncedFolders = createAgentFolderSyncHandlers(storageManager, settingsWriteScope);
   const metadataRoutes: RouteDefinition[] = [
+    { path: '/:agentId/folder-sync', method: 'GET', handler: syncedFolders.get },
+    { path: '/:agentId/folder-sync', method: 'PUT', handler: syncedFolders.configure },
+    { path: '/:agentId/folder-sync/run', method: 'POST', handler: syncedFolders.run },
+    { path: '/:agentId/folder-sync/exchange', method: 'POST', handler: syncedFolders.exchange },
     { path: '/:agentId/devices', method: 'GET', handler: deviceSettings.get },
     { path: '/:agentId/devices', method: 'POST', handler: deviceSettings.attach },
     { path: '/', method: 'GET', handler: listAgentMetadataHandler },

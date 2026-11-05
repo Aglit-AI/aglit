@@ -34,7 +34,7 @@ import { isElectronDesktopContext } from '../../../config/app-execution-context'
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
-import { useOAuthRealtimeVoice } from '../../../hooks/useOAuthRealtimeVoice';
+import { useChatVoice } from '../../../hooks/useChatVoice';
 import { createDesktopPublicApiClient } from '../../../lib/publicApiClient';
 import { resolveTeamRealtimeVoiceSettings } from '../../../utils/teamRealtimeVoiceSettings';
 import { useOAuthVoiceTimeline } from '../../../hooks/useOAuthVoiceTimeline';
@@ -3834,7 +3834,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     connectWebSocket,
     disconnectWebSocket,
     sendTextMessage: sendTextMessageViaWs, // Send text through voice websocket for TTS
-  } = useOAuthRealtimeVoice({
+  } = useChatVoice({
     sessionId: sessionIdForStreams ?? '',
     agentId, // Required prop - validation is done before starting voice mode
     agentName: resolvedAgentName, // For intent classification context

@@ -422,7 +422,7 @@ stages:
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id follow-up. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
                 Also apply the corresponding follow-up checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
             - id: qa-tools
-              name: Visible product tools
+              name: Disposable file tool
               agentModel:
                 provider: codex
                 model: gpt-6-luna
@@ -438,9 +438,43 @@ stages:
                 Control the existing registered and authorized physical Android phone; preserve original hosts, VMs, accounts, employee identities, profiles and active work.
                 Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
-                This workflow tests only tools. Through a visible product chat execute a harmless browser lookup, terminal calculation and disposable file write/read. Inspect original visible results and final file bytes; tool acknowledgements alone fail.
+                This workflow tests only disposable file read/write. Open a visible chat for an authorized remote desktop employee, create a task-owned disposable file, read it back through the actual product file tool, and inspect the visible result and final bytes. Do not target the phone's local computer or overwrite existing files.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id tools. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
                 Also apply the corresponding tools checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
+            - id: qa-browser-proof
+              name: Browser action and saved proof
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: android
+                feature: browser-proof
+                candidate: internal
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/browser-proof.json from this frozen source.
+                Control the same authorized physical Android phone and exact candidate as the preceding workflow. Preserve original hosts, VMs, accounts, employee identities, profiles and active work. Missing candidate, device, auth or serial ownership is Blocked; no simulator or substitute surface.
+                Select an authorized remote desktop employee before invoking the browser tool; do not use the phone's local computer. Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                Execute only browser-proof.json. Return one aglit-canary-acceptance-v2 case with id browser-proof, same-task screenshot and original product tool execution. Copy candidate from the native result; expectedVersion equals candidate.version. No release/gate actions.
+            - id: qa-terminal-proof
+              name: Terminal action and saved detail
+              agentModel:
+                provider: codex
+                model: gpt-6-luna
+                reasoningEffort: low
+              runner:
+                platform: darwin
+              acceptance:
+                target: android
+                feature: terminal-proof
+                candidate: internal
+              agent: |
+                Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/terminal-proof.json from this frozen source.
+                Control the same authorized physical Android phone and exact candidate as the preceding workflow. Preserve original hosts, VMs, accounts, employee identities, profiles and active work. Missing candidate, device, auth or serial ownership is Blocked; no simulator or substitute surface.
+                Select the same authorized remote desktop employee before invoking the terminal tool; do not use the phone's local computer. Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
+                Execute only terminal-proof.json. Return one aglit-canary-acceptance-v2 case with id terminal-proof, same-task screenshot and original product tool execution. Copy candidate from the native result; expectedVersion equals candidate.version. No release/gate actions.
             - id: qa-approvals
               name: Allow and reject approvals
               agentModel:

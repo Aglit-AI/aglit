@@ -390,6 +390,11 @@ export function writeWavFile(
   pcmData: Buffer,
   sampleRate: number = VAD_CONFIG.sampleRate
 ): void {
+  fs.writeFileSync(filePath, encodeWavAudio(pcmData, sampleRate));
+}
+
+/** Custom speech endpoints receive a real WAV container, not mislabeled raw PCM. */
+export function encodeWavAudio(pcmData: Buffer, sampleRate: number = VAD_CONFIG.sampleRate): Buffer {
   const normalizedData = normalizeAudio(pcmData);
   const numChannels = 1;
   const bitsPerSample = 16;
@@ -411,7 +416,7 @@ export function writeWavFile(
   header.write('data', 36);
   header.writeUInt32LE(normalizedData.length, 40);
 
-  fs.writeFileSync(filePath, Buffer.concat([header, normalizedData]));
+  return Buffer.concat([header, normalizedData]);
 }
 
 // ─── VoiceSTTService ──────────────────────────────────────────────────────────
@@ -434,13 +439,12 @@ class VoiceSTTService {
 
       return {
         provider: ps?.sttProvider === 'custom' ? 'custom' : 'cartesia',
-        model: ps?.sttModel || DEFAULT_STT_MODEL,
+        model: ps?.sttModel || (ps?.sttProvider === 'custom' ? '' : DEFAULT_STT_MODEL),
         endpointId: ps?.sttEndpointId,
         customEndpoints: ps?.customEndpoints,
       };
     } catch (error) {
-      sttLog(`⚠️ [STT] Failed to get settings, using defaults: ${error}`);
-      return { provider: 'cartesia', model: DEFAULT_STT_MODEL };
+      throw new Error('Unable to read speech recognition settings.');
     }
   }
 
@@ -467,14 +471,14 @@ class VoiceSTTService {
     const settings = await this.getSTTSettings();
 
     // Check if we should use a custom endpoint
-    if (settings.provider === 'custom' && settings.endpointId) {
-      const endpoint = findCustomEndpoint(settings.customEndpoints, settings.endpointId);
+    if (settings.provider === 'custom') {
+      const endpoint = findCustomEndpoint(settings.customEndpoints, settings.endpointId || '');
 
       if (endpoint && endpointSupportsSTT(endpoint)) {
         sttLog(`🎤 [STT] Using custom endpoint: ${endpoint.name}`);
-        return this.transcribeWithCustom(trimmedAudio, endpoint, options);
+        return this.transcribeWithCustom(trimmedAudio, endpoint, { ...options, model: settings.model || undefined });
       } else {
-        sttLog(`⚠️ [STT] Custom endpoint not found or doesn't support STT, using Cartesia`);
+        return { text: '', error: 'Configure an available custom STT endpoint in Voice settings.' };
       }
     }
 
@@ -497,15 +501,15 @@ class VoiceSTTService {
     } = options;
 
     try {
-      const result = await transcribeWithCustomEndpoint(endpoint, audioBuffer, {
+      const result = await transcribeWithCustomEndpoint(endpoint, encodeWavAudio(audioBuffer, sampleRate), {
+        modelId: options.model,
         language,
         sampleRate,
         format: 'wav',
       });
 
       if (result.error) {
-        sttLog(`⚠️ [STT] Custom endpoint error, falling back to Cartesia: ${result.error}`);
-        return this.transcribeWithCartesia(audioBuffer, options);
+        return { text: '', error: result.error };
       }
 
       const transcription = result.text || '';
@@ -535,8 +539,7 @@ class VoiceSTTService {
         speakerCount: result.speakerCount,
       };
     } catch (error) {
-      sttLog(`❌ [STT] Custom endpoint exception, falling back to Cartesia: ${error}`);
-      return this.transcribeWithCartesia(audioBuffer, options);
+      return { text: '', error: error instanceof Error ? error.message : String(error) };
     }
   }
 
