@@ -26,11 +26,29 @@ function readComputerUseDevelopment(env = process.env) {
     throw Error('Source profile receipt differs');
   return receipt;
 }
+function readDevelopmentConfiguration(env = process.env) {
+  const receipt = readComputerUseDevelopment(env);
+  if (!receipt) return {};
+  const file = path.join(receipt.root, 'development.json');
+  if (!fs.existsSync(file)) return {};
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 16384 ||
+      process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077))
+    throw Error('Private development configuration required');
+  const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!value || Object.keys(value).some(key => !['publicApiOrigin', 'tailscaleOrigin'].includes(key)))
+    throw Error('Unknown source development configuration');
+  return value;
+}
 function resolveComputerUseDevelopmentPublicOrigin(env = process.env) {
-  const url = new URL(env.AGLIT_DEV_PUBLIC_API_BASE_URL || 'https://console.aglit.app');
+  const config = readDevelopmentConfiguration(env);
+  const url = new URL(env.AGLIT_DEV_PUBLIC_API_BASE_URL || config.publicApiOrigin || 'https://console.aglit.app');
   if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) ||
       url.username || url.password || url.search || url.hash || !['/', '/api', '/api/'].includes(url.pathname))
     throw Error('Development Public API must be an HTTPS origin or loopback HTTP origin');
   return url.origin;
 }
-module.exports = { readComputerUseDevelopment, resolveComputerUseDevelopmentPublicOrigin };
+function resolveComputerUseDevelopmentTailscaleOrigin(env = process.env) {
+  return env.AGLIT_DEV_TAILSCALE_ORIGIN || readDevelopmentConfiguration(env).tailscaleOrigin || null;
+}
+module.exports = { readComputerUseDevelopment, resolveComputerUseDevelopmentPublicOrigin, resolveComputerUseDevelopmentTailscaleOrigin };

@@ -28,7 +28,7 @@ export function AdvancedApiKeySettings({ disabled = false, appearance = 'dark', 
       const models = readEndpointModels(await response.json(), 'chat');
       await saveCustomChatEndpoint({ ...createCustomEndpointState(), endpointUrl: endpoint.url, providerName: endpoint.name,
         headers: [{ id: 'api-key', name: 'Authorization', value: authorization, isSecret: true }], models,
-        selectedModelId: models.find(value => value.id === model)?.id ?? models[0]?.id ?? '', isConnected: models.length > 0 });
+        selectedModelId: models.find(value => value.id === model)?.id ?? models[0]?.id ?? '', isConnected: models.length > 0, catalogVerified: true });
       setApiKey(''); setSaved(true); onSaved();
     } catch { setError('Couldn’t save this API key. Check it and try again.'); }
     finally { setSaving(false); }

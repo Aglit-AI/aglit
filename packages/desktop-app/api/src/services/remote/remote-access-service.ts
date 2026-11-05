@@ -543,6 +543,7 @@ export class RemoteAccessService extends EventEmitter {
     info: TunnelInfo;
   } | null = null;
   private userRemoteAccessUserId: string | null = null;
+  private privateDevelopmentReachable = false;
   private userRemoteAccessHeartbeat: NodeJS.Timeout | null = null;
   private userRemoteAccessRegistrationAt: number | null = null;
   private userRemoteAccessRegistrationSignature: string | null = null;
@@ -1352,6 +1353,9 @@ export class RemoteAccessService extends EventEmitter {
       ) {
         await this.ensureUserRemoteAccessForOwner();
       }
+      const developmentOrigin = this.privateDevelopmentOrigin();
+      if (developmentOrigin) return { enabled, tunnelUrl:
+        enabled && userId === this.userRemoteAccessUserId && this.privateDevelopmentReachable ? developmentOrigin : null };
       const tunnelUrl =
         this.userRemoteAccessTunnel?.info?.status === 'active'
           ? (this.userRemoteAccessTunnel.info.url ?? null)
@@ -1716,6 +1720,36 @@ export class RemoteAccessService extends EventEmitter {
 
   private isTemporaryTunnelUrl(_url: string | null | undefined): boolean {
     return false;
+  }
+
+  private privateDevelopmentOrigin(): string | null {
+    const raw = process.env.AGLIT_DEV_TAILSCALE_ORIGIN;
+    if (!raw) return null;
+    if (process.env.NODE_ENV !== 'development' || this.remoteInfraConfig.appHostname !== 'console.aglit.app')
+      throw new Error('Tailscale development transport requires the local development API');
+    const receipt = require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
+    if (!receipt || receipt.profile !== this.storageManager.userDataPath)
+      throw new Error('Original source development profile required');
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(url.hostname) ||
+        url.username || url.password || url.pathname !== '/' || url.search || url.hash)
+      throw new Error('Verified HTTPS Tailscale Serve origin required');
+    return url.origin;
+  }
+
+  private async checkRegisteredDeviceHealth(): Promise<boolean> {
+    const registeredDevice = await this.getRegisteredDeviceInfo();
+    const key = await this.getOrGenerateAppRSAKeypair();
+    const route = GENERATED_PUBLIC_API_ROUTE_SPECS['/subdomains/device-health'].pathTemplate;
+    const target = new URL(route.replace(/^\//, ''), `${this.managementServiceUrl.replace(/\/+$/, '')}/`);
+    try {
+      const result = await signedManagedDeviceRequest({
+        baseUrl: target.origin, path: target.pathname, method: 'GET',
+        deviceId: registeredDevice.deviceId, privateKey: key.privateKey,
+        fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: TUNNEL_HEALTH_CHECK_TIMEOUT_MS,
+      }) as { success?: boolean };
+      return result.success === true;
+    } catch { return false; }
   }
 
   private isManagedTunnelHostname(hostname: string): boolean {
@@ -7007,6 +7041,18 @@ export class RemoteAccessService extends EventEmitter {
       return;
     }
 
+    if (this.privateDevelopmentOrigin()) {
+      const userId = this.userRemoteAccessUserId;
+      if (!userId) return;
+      this.userRemoteAccessMonitorRunning = true;
+      try { await this.enableUserRemoteAccess(userId); }
+      catch (error) {
+        this.privateDevelopmentReachable = false;
+        this.log('Local development registration/health is unavailable');
+      } finally { this.userRemoteAccessMonitorRunning = false; }
+      return;
+    }
+
     if (!this.remoteInfraConfig.features.tunnelsEnabled) {
       return;
     }
@@ -7496,7 +7542,7 @@ export class RemoteAccessService extends EventEmitter {
       if (enableAnywhereAccess) {
         // Account enrollment is independent of the optional network connector.
         if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId);
-        if (!this.remoteInfraConfig.features.tunnelsEnabled) return { success: true, user };
+        if (!this.remoteInfraConfig.features.tunnelsEnabled && !this.privateDevelopmentOrigin()) return { success: true, user };
         if (!this.ensureWorkerModeEnabled('update user remote access setting')) {
           this.log('⚠️ Worker mode disabled; skipping tunnel enablement');
           return {
@@ -7565,7 +7611,8 @@ export class RemoteAccessService extends EventEmitter {
       throw new Error('Remote access features are disabled by configuration');
     }
 
-    if (!this.remoteInfraConfig.features.tunnelsEnabled) {
+    const developmentOrigin = this.privateDevelopmentOrigin();
+    if (!this.remoteInfraConfig.features.tunnelsEnabled && !developmentOrigin) {
       throw new Error('User remote access requires tunnel support, which is currently disabled');
     }
 
@@ -7589,6 +7636,17 @@ export class RemoteAccessService extends EventEmitter {
         `ℹ️ Skipping user remote access tunnel setup for ${userId}; anywhere access flag is disabled`
       );
       throw new TunnelError('Anywhere access is not enabled for this user', userId);
+    }
+
+    if (developmentOrigin) {
+      this.privateDevelopmentReachable = false;
+      await this.assertAnywhereAccessSubscription(userId);
+      await this.refreshUserRemoteAccessDevice(userId);
+      this.userRemoteAccessUserId = userId;
+      this.privateDevelopmentReachable = await this.checkRegisteredDeviceHealth();
+      if (!this.userRemoteAccessHeartbeat) this.startUserRemoteAccessHeartbeat();
+      if (!this.privateDevelopmentReachable) throw new Error('Local development device health verification failed');
+      return developmentOrigin;
     }
 
     // The connector authenticates with this enrollment key. Publish the existing
@@ -7622,6 +7680,7 @@ export class RemoteAccessService extends EventEmitter {
   /** Runtime reconciliation must never revoke the owner's enrolled identity.
    * Only an explicit disable/uninstall removes the public registration. */
   private async stopUserRemoteAccessRuntime(): Promise<void> {
+    this.privateDevelopmentReachable = false;
     this.stopUserRemoteAccessHeartbeat();
     this.agentTunnelProvisioningAllowed = false;
     await this.cleanupUserRemoteAccessTunnel();

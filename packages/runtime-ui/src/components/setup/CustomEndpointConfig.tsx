@@ -97,6 +97,7 @@ export function CustomEndpointConfig({
   className = '',
 }: CustomEndpointConfigProps) {
   const { t } = useTypedTranslation();
+  const [manualModelId, setManualModelId] = useState('');
   const [showHeaders, setShowHeaders] = useState(state.headers.length > 0);
 
   // Fetch models from the endpoint
@@ -133,9 +134,10 @@ export function CustomEndpointConfig({
       onChange({
         ...state,
         models,
+        catalogVerified: true,
         selectedModelId: defaultModel?.id ?? '',
         selectedVoiceId: capability === 'tts' ? (defaultModel?.voices?.[0]?.id ?? '') : undefined,
-        providerName: catalog.displayName ?? catalog.providerId,
+        providerName: state.providerName || catalog.displayName || catalog.providerId,
         isLoading: false,
         isConnected: models.length > 0,
         error: models.length === 0 ? 'No models found for this capability' : null,
@@ -221,8 +223,15 @@ export function CustomEndpointConfig({
           </h3>
           <p className="text-xs text-slate-400 mt-1">{getCapabilityDescription(capability)}</p>
         </div>
-        {state.isConnected && <Check size={16} className="text-green-400" />}
+        {state.isConnected && state.catalogVerified !== false && <Check size={16} className="text-green-400" />}
       </div>
+
+      <label className="block text-sm font-medium text-slate-300">
+        Connection name
+        <input value={state.providerName ?? ''} maxLength={100} placeholder="My model endpoint"
+          onChange={event => onChange({ ...state, providerName: event.target.value })}
+          className="mt-2 block w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 font-normal text-white" />
+      </label>
 
       {/* Endpoint URL */}
       <div>
@@ -353,6 +362,29 @@ export function CustomEndpointConfig({
           <span>{state.error}</span>
         </div>
       )}
+
+      {capability === 'chat' && <details className="rounded-lg border border-slate-700 p-3">
+        <summary className="cursor-pointer text-sm text-slate-300">Enter a model ID manually</summary>
+        <div className="mt-3 space-y-2">
+          <label className="block text-sm text-slate-300">Model ID
+            <input value={manualModelId} maxLength={128} placeholder="my-model"
+              onChange={event => setManualModelId(event.target.value)}
+              className="mt-2 block w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-white" />
+          </label>
+          <button type="button" disabled={!state.endpointUrl || !manualModelId.trim() || state.isLoading}
+            className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 disabled:opacity-40"
+            onClick={() => {
+              try {
+                modelCatalogUrl(state.endpointUrl);
+                const id = manualModelId.trim();
+                const models = readEndpointModels({ object: 'list', data: [...state.models, { id, displayName: id }] }, 'chat');
+                onChange({ ...state, models, selectedModelId: id, isConnected: true, catalogVerified: false, error: null });
+                setManualModelId('');
+              } catch (failure) { onChange({ ...state, error: failure instanceof Error ? failure.message : 'Couldn’t add this model.' }); }
+            }}>Add model</button>
+          <p className="text-xs text-slate-400">For endpoints without model discovery. Availability is checked when you use the model.</p>
+        </div>
+      </details>}
 
       {/* Model Selection */}
       {state.models.length > 0 && (

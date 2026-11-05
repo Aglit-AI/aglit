@@ -8,6 +8,7 @@ import type { RuntimeApi } from '@aglit-ai/types';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { managedRuntimeCatalog } from '../core/managed-runtime-data';
 import { discoverAgentPhones } from './agent-phone-discovery';
+import { discoverLocalhostAdapters } from './localhost-adapter-discovery';
 import { resolveEmployeeDeviceInventory, type RegisteredDeviceScope } from './registered-device-service';
 
 const namespace = 'employee-phone-attachments';
@@ -27,7 +28,7 @@ let mutation: Promise<unknown> = Promise.resolve();
 async function read(storage: FileStorageManager, workspaceId: string): Promise<Attachment[]> {
   const stored = await storage.get<Stored>(namespace, workspaceId);
   if (!stored) return [];
-  if (stored.version !== 1 || !Array.isArray(stored.phones) || stored.phones.length > 16)
+  if (stored.version !== 1 || !Array.isArray(stored.phones) || stored.phones.length > 160)
     throw Error('Phone registrations are unavailable');
   return stored.phones;
 }
@@ -45,10 +46,10 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   for (const phone of phones) {
     const employee = merged.find(entry => entry.employeeId === phone.employeeId && entry.agentId === phone.agentId &&
       entry.primaryLaptopDeviceId === phone.primaryLaptopDeviceId);
-    if (!employee || !['ios_bridge', 'adb'].includes(phone.connection?.transport) ||
+    if (!employee || !['ios_bridge', 'adb', 'local_adapter'].includes(phone.connection?.transport) ||
         phone.connection.hostDeviceId !== employee.primaryLaptopDeviceId ||
-        phone.device?.platform !== (phone.connection.transport === 'ios_bridge' ? 'ios' : 'android') ||
-        !['phone', 'tablet'].includes(phone.device.kind)) throw Error('Stored phone assignment no longer matches its employee');
+        (phone.connection.transport !== 'local_adapter' && phone.device?.platform !== (phone.connection.transport === 'ios_bridge' ? 'ios' : 'android')) ||
+        !['phone', 'tablet', 'peripheral'].includes(phone.device.kind)) throw Error('Stored phone assignment no longer matches its employee');
     const definition = { descriptor: projectRegisteredDevice(phone.device), workspaceIds: [workspaceId] };
     const runtime = { deviceId: definition.descriptor.deviceId, connection: phone.connection, availability: 'unknown' as const };
     const existing = current.devices.find(entry => entry.descriptor.deviceId === runtime.deviceId);
@@ -75,7 +76,7 @@ export async function getAgentDeviceSettings(storage: FileStorageManager, scope:
   await scope.assertCurrent();
   const discovery = await discoverAgentPhones(scope, registry);
   await scope.assertCurrent();
-  const connected = discovery.phones;
+  const connected = [...discovery.phones, ...await discoverLocalhostAdapters(scope, registry)];
   const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);
   const online = new Set(connected.filter(entry => entry.device.availability !== 'offline').map(entry => entry.device.deviceId));
   return {
@@ -97,7 +98,8 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
     await scope.assertCurrent();
     const assignments = await loadAssignments();
     const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);
-    const phone = (await discoverAgentPhones(scope, registry)).phones.find(entry => entry.device.deviceId === deviceId);
+    const available = [...(await discoverAgentPhones(scope, registry)).phones, ...await discoverLocalhostAdapters(scope, registry)];
+    const phone = available.find(entry => entry.device.deviceId === deviceId);
     if (!phone) throw new DeviceSettingsError('Reconnect this phone to the employee’s original host.', 409);
     if (assignments.some(entry => entry.employeeId !== inventory.assignment.employeeId && entry.additionalDeviceIds.includes(deviceId)))
       throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
@@ -105,7 +107,7 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
       const phones = await read(storage, scope.workspaceId);
       if (phones.some(entry => entry.device.deviceId === deviceId && entry.employeeId !== inventory.assignment.employeeId))
         throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
-      if (phones.length >= 16) throw new DeviceSettingsError('This workspace has reached its phone attachment limit.', 409);
+      if (phones.length >= 160) throw new DeviceSettingsError('This workspace has reached its device attachment limit.', 409);
       await scope.assertCurrent();
       await storage.put<Stored>(namespace, scope.workspaceId, { version: 1,
         phones: [...phones, { ...phone, employeeId: inventory.assignment.employeeId }] });

@@ -95,6 +95,16 @@ function main() {
   // starts the Host app and never needs a separate VM preflight.
   if (process.platform === 'darwin') process.env.AGLIT_SKIP_LEAN_VM = '1';
   const macGuest = require('./mac-development-environment.cjs').isMacVirtualMachine();
+  if (!process.env.AGLIT_DEV_COMPUTER_USE_ROOT &&
+      !process.argv.some(value => value.startsWith('--preset=') && value !== '--preset=default') &&
+      !process.argv.includes('--compile-only')) {
+    const sourceProfile = path.join(require('os').homedir(), '.aglit-ai/dev/local/Aglit Computer Use');
+    if (require('fs').existsSync(path.join(sourceProfile, 'installation.json'))) {
+      const environment = { ...process.env, NODE_ENV: 'development', AGLIT_DEV_SOURCE_ROOT: root, AGLIT_DEV_COMPUTER_USE_ROOT: sourceProfile };
+      require('../../packages/desktop-app/shared/computer-use-development.cjs').readComputerUseDevelopment(environment);
+      Object.assign(process.env, environment);
+    }
+  }
   const selection = selectDevCommands({ args: process.argv.slice(2), macGuest });
   const computerUse = selection.args[0] === path.join('scripts', 'dev', 'dev-computer-use.cjs');
   if (!computerUse && process.platform === 'darwin' && !macGuest && (selection.command === 'bash' || selection.args[0] === path.join('scripts', 'dev', 'dev-mac-native-stack.cjs'))) {

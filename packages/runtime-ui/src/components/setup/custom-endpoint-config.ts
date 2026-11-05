@@ -37,6 +37,7 @@ export interface CustomEndpointState {
   providerName?: string;
   isLoading: boolean;
   isConnected: boolean;
+  catalogVerified?: boolean;
   error: string | null;
 }
 
@@ -50,6 +51,7 @@ export function createCustomEndpointState(): CustomEndpointState {
     providerName: undefined,
     isLoading: false,
     isConnected: false,
+    catalogVerified: false,
     error: null,
   };
 }
@@ -89,7 +91,9 @@ export function customChatProviderSettings(
     providerName: state.providerName, capabilities: [...new Set([...(previous?.capabilities ?? []), 'chat' as const])],
     headers: state.headers.map(({ name, value, isSecret }) => ({ name, value, isSecret })),
     models: { ...previous?.models, chat: state.models },
-    createdAt: previous?.createdAt ?? new Date().toISOString(), lastVerifiedAt: new Date().toISOString(), isHealthy: true,
+    createdAt: previous?.createdAt ?? new Date().toISOString(),
+    lastVerifiedAt: state.catalogVerified === false ? previous?.lastVerifiedAt : new Date().toISOString(),
+    isHealthy: state.catalogVerified === false ? undefined : true,
   };
   return { chatProvider: 'custom', chatModel: state.selectedModelId, chatEndpointId: id,
     customEndpoints: [...existing.filter(value => value.id !== id), endpoint] };

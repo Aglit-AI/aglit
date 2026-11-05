@@ -99,7 +99,7 @@ async function action(payload) {
   await target(payload);
   const configured = companion(payload.udid);
   if (!configured) throw Error('Simulator input requires its existing original-host companion');
-  const invoke = args => run(configured.file, ['--companion', configured.endpoint, ...args]);
+  const invoke = (args, options) => run(configured.file, ['--companion', configured.endpoint, ...args], options);
   const description = JSON.parse((await invoke(['describe', '--json'])).stdout);
   if (String(description.udid).toUpperCase() !== payload.udid ||
       String(description.type ?? description.target_type).toLowerCase() !== 'simulator' ||
@@ -128,7 +128,9 @@ async function action(payload) {
     args = ['ui', 'button', buttons[payload.button]];
   } else throw Error('Unsupported simulator action');
   await target(payload);
-  await invoke(args);
+  // Cold SimulatorKit/dtuhid initialization can exceed five seconds. One
+  // bounded attempt; never replay a mutation after an unknown timeout.
+  await invoke(args, { timeout: 20000 });
   return { ok: true };
 }
 

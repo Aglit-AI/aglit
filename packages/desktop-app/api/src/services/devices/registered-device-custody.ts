@@ -4,12 +4,12 @@ import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { RegisteredDeviceConnection } from '@aglit-ai/types/device-registration';
 
-export type NativeDeviceIdentity = { hostDeviceId: string; transport: 'adb' | 'ios_bridge'; nativeId: string };
+export type NativeDeviceIdentity = { hostDeviceId: string; transport: 'adb' | 'ios_bridge' | 'local_adapter'; nativeId: string };
 
 export function nativeDeviceIdentity(connection: RegisteredDeviceConnection): NativeDeviceIdentity {
   if (connection.transport === 'desktop') throw Error('Native phone custody requires a registered phone');
   return { hostDeviceId: connection.hostDeviceId, transport: connection.transport,
-    nativeId: connection.transport === 'adb' ? connection.serial : connection.udid };
+    nativeId: connection.transport === 'adb' ? connection.serial : connection.transport === 'ios_bridge' ? connection.udid : connection.nativeId };
 }
 
 /** Read-only captures cannot leave outstanding input. This renewable reservation
@@ -18,7 +18,7 @@ export function nativeDeviceIdentity(connection: RegisteredDeviceConnection): Na
  */
 export async function withNativeDeviceCaptureCustody<T>(identity: NativeDeviceIdentity,
   capture: () => Promise<T>, assertCurrent: () => Promise<void>): Promise<T> {
-  if (!identity.hostDeviceId || !identity.nativeId || !['adb', 'ios_bridge'].includes(identity.transport))
+  if (!identity.hostDeviceId || !identity.nativeId || !['adb', 'ios_bridge', 'local_adapter'].includes(identity.transport))
     throw Error('Original registered native identity required');
   const runtime = new DurableTaskRuntimeStore(container.resolve(FileStorageManager));
   const key = 'native-device:' + JSON.stringify([identity.hostDeviceId, identity.transport, identity.nativeId]);

@@ -54,9 +54,10 @@ interface ProviderSetupDialogProps {
   accountSetupOnly?: boolean;
   zIndex?: number;
   initialProvider?: Provider;
+  initialMode?: ProviderMode;
 }
 
-export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, zIndex, initialProvider }: ProviderSetupDialogProps) {
+export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, zIndex, initialProvider, initialMode = 'builtin' }: ProviderSetupDialogProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('ProviderSetupDialog');
   useWhyDidYouUpdate('ProviderSetupDialog', { isOpen });
@@ -117,12 +118,13 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
     }
 
     // Reset custom mode when dialog opens
-    setProviderMode('builtin');
+    setProviderMode(initialMode);
     setCustomChatConfig(createCustomEndpointState());
 
     setIsRefreshing(true);
     refresh()
       .then(updated => {
+        if (initialMode === 'custom') return;
         if (initialProvider) { setProviderSelection(initialProvider); setUserModifiedProvider(true); return; }
         const settings = updated?.providerSettings;
         const endpoint = settings?.customEndpoints?.find(value => value.id === settings.chatEndpointId);
@@ -137,14 +139,14 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
         /* handled */
       })
       .finally(() => setIsRefreshing(false));
-  }, [isOpen, refresh, setProviderStepError, initialProvider, setProviderSelection, setUserModifiedProvider]);
+  }, [isOpen, refresh, setProviderStepError, initialProvider, initialMode, setProviderSelection, setUserModifiedProvider]);
 
   const authProviderSettings = providerStatus?.providerSettings ?? null;
   const selectedProviderAuthenticated = providerSelection
     ? isProviderAuthenticated(providerSelection, providerStatus?.cliStatus, authProviderSettings)
     : Boolean(providerStatus?.providerAuthenticated);
   const providerComplete = Boolean(
-    (providerMode === 'custom' && customChatConfig.isConnected) ||
+    providerMode === 'custom' ? customChatConfig.isConnected :
     (providerSelection
       ? selectedProviderAuthenticated
       : providerStatus?.providerConfigured && providerStatus?.providerAuthenticated)
@@ -1171,7 +1173,7 @@ function ProviderStep({
           {providerComplete ? (
             <span className="flex items-center gap-1 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200">
               <Check className="h-3 w-3" />
-              {t('common.status.connected')}
+              {mode === 'custom' ? 'Configured' : t('common.status.connected')}
             </span>
           ) : (
             <span className="flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-500/10 px-3 py-1 text-xs text-amber-200">
@@ -1219,6 +1221,7 @@ function ProviderStep({
             state={customConfig}
             onChange={onCustomConfigChange}
           />
+          {errorMessage && <p role="alert" className="mt-3 rounded-lg border border-red-400 bg-red-50 p-3 text-sm text-red-800">{errorMessage}</p>}
         </div>
       ) : (
         /* Built-in Provider Mode */

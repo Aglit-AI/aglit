@@ -1,15 +1,24 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../api/runtime-api';
+import { useCreateTask, useRunTask } from '../../hooks/useTasks';
 
 type Inventory = RuntimeApi.AgentDeviceSettings;
 const buttonClass = 'rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs text-neutral-800 disabled:opacity-50';
 
 export function AgentDevicesSettings({ agentId }: { agentId: string }) {
+  const currentAgent = useRef(agentId); currentAgent.current = agentId;
   const [inventory, setInventory] = useState<Inventory>();
   const [selected, setSelected] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const [setupTaskId, setSetupTaskId] = useState<string>();
+  const [setupStarted, setSetupStarted] = useState(false);
+  const hostId = inventory?.devices.find(device => device.kind === 'laptop')?.deviceId;
+  const taskScope = hostId ? { deviceId: hostId, agentId } : undefined;
+  const createSetupTask = useCreateTask(taskScope, Boolean(hostId));
+  const runSetupTask = useRunTask(taskScope, Boolean(hostId));
   const load = useCallback(async (signal?: AbortSignal) => {
     setBusy(true); setError(undefined);
     try {
@@ -21,7 +30,7 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
     } finally { if (!signal?.aborted) setBusy(false); }
   }, [agentId]);
   useEffect(() => {
-    setInventory(undefined); setSelected('');
+    setInventory(undefined); setSelected(''); setSetupTaskId(undefined); setSetupStarted(false); setNotice(undefined);
     const controller = new AbortController(); void load(controller.signal);
     return () => controller.abort();
   }, [load]);
@@ -33,18 +42,56 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
         { input: { agentId, device_id: selected } });
       setInventory(next); setSelected(next.available[0]?.deviceId ?? '');
     } catch (failure) {
+      if (currentAgent.current !== agentId) return;
       setError(failure instanceof Error ? failure.message : 'Unable to attach this device.');
-    } finally { setBusy(false); }
+    } finally { if (currentAgent.current === agentId) setBusy(false); }
+  };
+  const attachAll = async () => {
+    if (busy || !inventory?.available.length) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    let added = 0;
+    try {
+      for (const device of inventory.available) {
+        const next = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.ATTACH_AGENT_DEVICE,
+          { input: { agentId, device_id: device.deviceId } });
+        if (currentAgent.current !== agentId) return;
+        setInventory(next); setSelected(next.available[0]?.deviceId ?? ''); added++;
+      }
+      setNotice(`Added ${added} devices. Choose one from the chat's device menu to control it.`);
+    } catch (failure) {
+      if (currentAgent.current !== agentId) return;
+      setError(`${added} devices added. ${failure instanceof Error ? failure.message : 'Could not add the remaining devices.'}`);
+    } finally { if (currentAgent.current === agentId) setBusy(false); }
+  };
+  const setup = async () => {
+    if (busy || !hostId || setupStarted) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const taskId = setupTaskId ?? (await createSetupTask.mutateAsync({
+        name: 'Set up device remote controls',
+        description: `On this employee's original computer, inspect registered physical devices and existing simulators. Use skills/aglit-simulator-setup/SKILL.md and docs/development/device-control-adapters.md. Configure missing supported capture, typing, keyboard, touch and device-button controls using existing authenticated authority. Reuse existing idle simulators; do not create devices, download runtimes, grant access or reset accounts. Preserve active sessions and do not restart a reserved physical-phone bridge. Register through the employee device flow, verify persisted assignment, then perform a bounded actual capture/tap/swipe/text/Enter/Tab/Backspace check in a disposable field. Report video versus capture-only support and any concrete blocker.`,
+      })).id;
+      if (currentAgent.current !== agentId) return;
+      setSetupTaskId(taskId);
+      const result = await runSetupTask.mutateAsync({ taskId, triggerSource: 'manual' });
+      if (currentAgent.current !== agentId) return;
+      setSetupStarted(true);
+      setNotice(`Setup task ${result.taskId} submitted. Check Tasks for progress, then refresh devices.`);
+    } catch (failure) {
+      if (currentAgent.current !== agentId) return;
+      setError(failure instanceof Error ? failure.message : 'Could not start device setup.');
+    } finally { if (currentAgent.current === agentId) setBusy(false); }
   };
   return <div className="space-y-4 rounded-2xl border border-neutral-200 bg-white p-4 text-xs text-neutral-800 sm:p-5">
     <div>
-      <h3 className="font-semibold text-neutral-950">Phones and simulators</h3>
+      <h3 className="font-semibold text-neutral-950">Devices and simulators</h3>
       <p className="mt-2 leading-5 text-neutral-500">Connect a phone by USB and approve its trust request, or select an existing iOS simulator or connected Android emulator on this computer’s original host. Registered devices are available in the chat’s device menu and Anywhere Access. Start offline simulators on their host before viewing them.</p>
     </div>
     {error && <p role="alert" className="text-amber-800">{error}</p>}
-    {inventory?.devices.some(device => ['phone', 'tablet'].includes(device.kind)) && <ul className="divide-y divide-neutral-100 rounded-xl border border-neutral-200 px-3">
-      {inventory.devices.filter(device => ['phone', 'tablet'].includes(device.kind)).map(device => <li key={device.deviceId} className="flex items-center justify-between gap-3 py-3">
-        <span>{device.displayName}</span><span className="text-neutral-500">{device.availability === 'online' ? 'Connected' : device.availability === 'offline' ? 'Disconnected' : 'Attached'}</span>
+    {notice && <p role="status" className="text-neutral-600">{notice}</p>}
+    {inventory?.devices.some(device => ['phone', 'tablet', 'peripheral'].includes(device.kind)) && <ul className="divide-y divide-neutral-100 rounded-xl border border-neutral-200 px-3">
+      {inventory.devices.filter(device => ['phone', 'tablet', 'peripheral'].includes(device.kind)).map(device => <li key={device.deviceId} className="flex items-center justify-between gap-3 py-3">
+        <span>{device.displayName}{device.capabilities.includes('screen_view') && !device.capabilities.includes('text_input') && <span className="ml-2 text-neutral-500">View only</span>}</span><span className="text-neutral-500">{device.availability === 'online' ? 'Connected' : device.availability === 'offline' ? 'Disconnected' : 'Attached'}</span>
       </li>)}
     </ul>}
     <div className="space-y-3">
@@ -55,9 +102,11 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
           {inventory?.available.map(device => <option key={device.deviceId} value={device.deviceId}>{device.displayName}{device.availability === 'offline' ? ' — Offline' : ''}</option>)}
         </select>
       </label>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <button type="button" className={buttonClass} disabled={busy || !selected} onClick={() => void attach()}>{busy ? 'Connecting…' : 'Add device'}</button>
+        <button type="button" className={buttonClass} disabled={busy || !inventory?.available.length} onClick={() => void attachAll()}>Add all available</button>
         <button type="button" className={buttonClass} disabled={busy} onClick={() => void load()}>Refresh</button>
+        <button type="button" className={buttonClass} disabled={busy || !hostId || setupStarted} onClick={() => void setup()}>{setupStarted ? 'Setup task submitted' : setupTaskId ? 'Resume setup task' : 'Set up controls with an agent'}</button>
       </div>
     </div>
     <div className="space-y-2 leading-5 text-neutral-500">

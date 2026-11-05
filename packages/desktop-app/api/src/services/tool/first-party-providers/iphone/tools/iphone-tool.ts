@@ -67,6 +67,16 @@ export class IphoneTool extends BaseTool {
     return ['Device', 'Mobile', 'iPhone'];
   }
 
+  async registeredSimulatorCapabilities(connection: { bridgeUrl: string; udid: string; simulatorRuntimeId?: string }): Promise<string[]> {
+    const inventory = await this.request(rewriteTartGuestBridgeUrl(normalizeBridgeUrl(connection.bridgeUrl)),
+      'GET', '/simulators', undefined, { timeoutMs: STATUS_REQUEST_TIMEOUT_MS });
+    const devices = inventory.devices;
+    if (inventory.ok !== true || !Array.isArray(devices)) throw Error('Simulator inventory unavailable');
+    const matches = devices.filter((device: any) => device.udid === connection.udid && device.runtimeId === connection.simulatorRuntimeId);
+    if (matches.length !== 1 || !Array.isArray(matches[0].capabilities)) throw Error('Exact registered simulator unavailable');
+    return matches[0].capabilities.filter((value: unknown): value is string => typeof value === 'string');
+  }
+
   async executeRegisteredAction(
     action: string,
     args: Record<string, unknown>,

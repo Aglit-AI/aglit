@@ -26,7 +26,7 @@ export function ModelProxySettings({ standalone = false, dialogZIndex, onSetting
   const [access,setAccess] = useState<Access>();
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
-  const [connectAccount,setConnectAccount]=useState(false);
+  const [connectAccount,setConnectAccount]=useState<false | 'builtin' | 'custom'>(false);
   const [poolName,setPoolName] = useState('');
   const [poolAccounts,setPoolAccounts] = useState<string[]>([]);
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -142,8 +142,9 @@ export function ModelProxySettings({ standalone = false, dialogZIndex, onSetting
       <code className="block overflow-x-auto rounded bg-neutral-100 px-3 py-2 text-xs text-neutral-950">aglit models login copilot</code>
       <p className="text-xs text-neutral-500">For other providers, run <code>aglit init</code> on that employee. Refresh after connecting.</p>
     </div>
-    {host==='local'&&<button type="button" disabled={busy||!proxySettingsSupported} onClick={()=>setConnectAccount(true)} className="rounded border border-slate-600 px-3 py-1.5 text-xs">Connect account or custom endpoint</button>}
-    <ProviderSetupDialog accountSetupOnly zIndex={dialogZIndex} isOpen={connectAccount} onClose={()=>{setConnectAccount(false);void load();onSettingsChange?.()}} />
+    {host==='local'&&<button type="button" disabled={busy||!proxySettingsSupported} onClick={()=>setConnectAccount('builtin')} className="rounded border border-slate-600 px-3 py-1.5 text-xs">Connect account</button>}
+    {host==='local'&&<button type="button" disabled={busy||!proxySettingsSupported} onClick={()=>setConnectAccount('custom')} className="rounded border border-slate-600 px-3 py-1.5 text-xs">Add custom endpoint</button>}
+    <ProviderSetupDialog accountSetupOnly zIndex={dialogZIndex} initialMode={connectAccount || 'builtin'} isOpen={Boolean(connectAccount)} onClose={()=>{setConnectAccount(false);void load();onSettingsChange?.()}} />
     {snapshot&&!proxySettingsSupported&&<p role="status" className="text-xs text-neutral-500">Update Aglit on the hosting computer to configure model proxying.</p>}
     {snapshot&&proxySettingsSupported&&<div className="space-y-3">
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" role="switch" checked={snapshot.proxying_enabled} disabled={busy}

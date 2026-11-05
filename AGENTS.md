@@ -1,6 +1,7 @@
 # Aglit
 
 Keep shared context small. Use the relevant discoverable skill in `skills/`; read only the reference needed for the task. Aglit runtime `p1_*` instructions apply only when operating that runtime, not to ordinary Codex chat bookkeeping.
+For simulator creation, registration or missing typing/input, use [simulator setup](skills/aglit-simulator-setup/SKILL.md) and verify control readiness before handing off.
 
 ## Canonical shared development checkout: Agle
 

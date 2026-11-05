@@ -6,8 +6,8 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { RemoteDesktopWebRtcService } from '../core/desktop/remote-desktop-webrtc-service';
 import type { WebRtcInputMessage } from '../core/desktop/remote-desktop-webrtc-input-dispatch';
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
-import { IphoneTool } from '../tool/first-party-providers/iphone/tools/iphone-tool';
-import { AndroidTool } from '../tool/first-party-providers/android/tools/android-tool';
+import { resolveDeviceControlAdapter } from './resolve-device-control-adapter';
+import type { DeviceCommand } from './device-control-adapter';
 import { getRegisteredDeviceFrameSize } from './registered-device-capture';
 import { resolveAssignedDeviceConnection } from './registered-device-service';
 import { recordRegisteredDeviceActivity } from './registered-device-availability';
@@ -99,7 +99,8 @@ export async function dispatchRegisteredDeviceInput(
   for (const [key, start] of pointerStarts) {
     if (Date.now() - start.at > POINTER_SEQUENCE_TIMEOUT_MS) pointerStarts.delete(key);
   }
-  const execute = async (action: string, args: Record<string, unknown>) => {
+  const adapter = resolveDeviceControlAdapter(connection);
+  const execute = async (command: DeviceCommand) => {
     // Assignment resolution may yield while a viewer switches devices. Verify
     // the persisted binding again immediately before native input.
     const current = container
@@ -117,21 +118,7 @@ export async function dispatchRegisteredDeviceInput(
       throw new Error('Registered input session was released before native dispatch');
     }
     const context = { id: randomUUID(), agentId, sessionId: chatSessionId };
-    if (connection.transport === 'ios_bridge') {
-      await new IphoneTool().executeRegisteredAction(
-        action,
-        {
-          ...args,
-          ...(dimensions
-            ? { coordinateSpaceWidth: dimensions.width, coordinateSpaceHeight: dimensions.height }
-            : {}),
-        },
-        connection,
-        context
-      );
-    } else {
-      await new AndroidTool().executeRegisteredAction(action, args, connection, context);
-    }
+    await adapter.input(command, { frame: dimensions, execution: context });
     recordRegisteredDeviceActivity(registeredDeviceId, connection);
   };
   const geometry = dimensions ?? { width: 0, height: 0 };
@@ -148,8 +135,8 @@ export async function dispatchRegisteredDeviceInput(
     case 'click':
       pointerStarts.delete(pointerKey);
       if (message.clickType === 'right') throw new Error('This phone does not support right-click');
-      await execute('tap', { x: message.x, y: message.y });
-      if (message.clickType === 'double') await execute('tap', { x: message.x, y: message.y });
+      await execute({ type: 'tap', x: message.x, y: message.y });
+      if (message.clickType === 'double') await execute({ type: 'tap', x: message.x, y: message.y });
       return true;
     case 'mouseUp': {
       const start = pointerStarts.get(pointerKey);
@@ -165,20 +152,20 @@ export async function dispatchRegisteredDeviceInput(
         throw new Error('Phone orientation changed during the gesture');
       }
       if (Math.hypot(message.x - start.x, message.y - start.y) > 3) {
-        await execute('swipe', {
+        await execute({ type: 'swipe',
           startX: start.x,
           startY: start.y,
           endX: message.x,
           endY: message.y,
         });
       } else {
-        await execute('tap', { x: message.x, y: message.y });
+        await execute({ type: 'tap', x: message.x, y: message.y });
       }
       return true;
     }
     case 'drag':
       pointerStarts.delete(pointerKey);
-      await execute('swipe', {
+      await execute({ type: 'swipe',
         startX: message.fromX,
         startY: message.fromY,
         endX: message.toX,
@@ -191,7 +178,7 @@ export async function dispatchRegisteredDeviceInput(
       }
       const clamp = (value: number, maximum: number) =>
         maximum > 0 ? Math.max(0, Math.min(maximum - 1, value)) : value;
-      await execute('swipe', {
+      await execute({ type: 'swipe',
         startX: message.x,
         startY: message.y,
         endX: clamp(message.x - (message.deltaX ?? 0), geometry.width),
@@ -200,11 +187,11 @@ export async function dispatchRegisteredDeviceInput(
       return true;
     }
     case 'type':
-      await execute('type', { text: message.text });
+      await execute({ type: 'text', text: message.text });
       return true;
     case 'gesture':
       if (message.gestureType !== 'show_desktop') throw new Error('Unsupported phone gesture');
-      await execute('press', { button: 'home' });
+      await execute({ type: 'button', action: 'home' });
       return true;
     case 'key': {
       if (message.keyEvent === 'up') return true;
@@ -214,24 +201,15 @@ export async function dispatchRegisteredDeviceInput(
       const key = message.key.toLowerCase().replace(/_/g, '-');
       const compactKey = key.replace(/-/g, '');
       if (key === 'home' || key === 'escape') {
-        await execute('press', {
-          button: key === 'escape' && connection.transport === 'adb' ? 'back' : 'home',
-        });
+        await execute({ type: 'button', action: key === 'escape' ? 'back' : 'home' });
       } else if (compactKey === 'lock' || compactKey === 'power') {
-        await execute('press', { button: connection.transport === 'adb' ? 'power' : 'lock' });
-      } else if (compactKey === 'volumeup') {
-        await execute('press', { button: 'volume-up' });
-      } else if (compactKey === 'volumedown') {
-        await execute('press', { button: 'volume-down' });
-      } else if (key === 'enter' || key === 'return') {
-        await execute('type', { text: '\n' });
-      } else if (key === 'backspace') {
-        await execute(
-          connection.transport === 'adb' ? 'press' : 'type',
-          connection.transport === 'adb' ? { button: '67' } : { text: '\uE003' }
-        );
-      } else if (key === 'tab' || message.key.length === 1) {
-        await execute('type', { text: key === 'tab' ? '\t' : message.key });
+        await execute({ type: 'button', action: 'lock' });
+      } else if (compactKey === 'volumeup' || compactKey === 'volumedown') {
+        await execute({ type: 'button', action: compactKey === 'volumeup' ? 'volume_up' : 'volume_down' });
+      } else if (key === 'enter' || key === 'return' || key === 'backspace' || key === 'tab') {
+        await execute({ type: 'key', key: key === 'return' ? 'enter' : key });
+      } else if (message.key.length === 1) {
+        await execute({ type: 'text', text: message.key });
       } else {
         throw new Error('Unsupported registered phone key');
       }

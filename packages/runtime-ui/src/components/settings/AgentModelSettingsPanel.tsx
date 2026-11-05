@@ -42,7 +42,8 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
       input: { agentId }, cache: 'no-store', signal: controller.signal,
     }).then(result => {
       if (!current) return;
-      setProvider(result.settings.provider as Provider | null);
+      const savedModelProviders = [...new Set(result.catalog?.models.filter(value => value.id === result.settings.model).map(value => value.provider) ?? [])];
+      setProvider((result.settings.provider ?? (savedModelProviders.length === 1 ? savedModelProviders[0] : null)) as Provider | null);
       setProxySettingsSupported(typeof result.proxyingEnabled==='boolean');
       setUseModelProxy(result.settings.useModelProxy===true);
       setModel(result.settings.model ?? '');
@@ -64,7 +65,7 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
         input: { agentId, provider, model, ...(proxySettingsSupported?{useModelProxy}:{}), ...(accountSelectionSupported ? {connectionId} : {}) }, transport: 'http', signal: AbortSignal.timeout(12000),
       });
       if (!result.success) throw new Error('Couldn’t save model settings.');
-      setMessage('Model saved for new chats.');
+      setMessage('Model saved for chats.');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Couldn’t save model settings.');
     } finally {
@@ -73,7 +74,7 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
   };
 
   return <div className="space-y-5">
-    <p className="text-sm text-neutral-500">Choose the provider and model for new chats. <ExistingModelsLoginLink />.</p>
+    <p className="text-sm text-neutral-500">Choose the provider and model for chats. <ExistingModelsLoginLink />.</p>
     <ProviderModelSelector key={accountRevision} agentId={agentId} provider={provider} model={model}
       connectionId={connectionId} onConnectionChange={setConnectionId}
       showAccountControls={false} appearance="light" useModelProxy={useModelProxy} onModelProxyChange={setUseModelProxy} disabled={!ready || saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {
@@ -89,7 +90,7 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
     <button type="button" className={customerSetupPrimaryButton} disabled={!ready || !valid || !provider || !model || saving}
       onClick={() => void save()}>{saving ? 'Saving…' : 'Save model'}</button>
     </div>
-    {localDesktop && <ProviderSetupDialog accountSetupOnly initialProvider={provider === 'custom' ? undefined : provider ?? undefined} zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />}
+    {localDesktop && <ProviderSetupDialog accountSetupOnly initialProvider={provider === 'custom' ? undefined : provider ?? undefined} initialMode={provider === 'custom' ? 'custom' : 'builtin'} zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />}
   </div>;
 }
 

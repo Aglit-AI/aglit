@@ -2780,7 +2780,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           </div>
         );
       case 'account-model-sharing':
-        return <div className={settingsCardClassName}><ModelProxySettings standalone /></div>;
+        return <div className={settingsCardClassName}><ModelProxySettings standalone dialogZIndex={100040} /></div>;
       case 'ai-chat':
         return (
           <div className={settingsCardClassName}>

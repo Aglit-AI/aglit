@@ -770,6 +770,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           __dirname,
           '../types/src/device-metadata-refresh.ts'
         ),
+        '@aglit-ai/types/pipeline-native-execution': path.resolve(__dirname, '../types/src/pipeline-native-execution.ts'),
         '@aglit-ai/types/generated': path.resolve(__dirname, '../types/src/generated'),
         '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),
         // Local aliases

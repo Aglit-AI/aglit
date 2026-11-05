@@ -53,16 +53,19 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
   const accounts = loaded ? result.accounts : undefined;
   const directModels = accounts ? accounts.filter(account => account.kind === 'local' && account.available && !account.id.startsWith('local:pool:')).flatMap(account => account.models) : catalog?.models;
   const providerOptions = useMemo(() => {
-    const providers = [...new Set([...Object.keys(customerProviderLabels), ...(directModels ?? []).map(value => value.provider)])];
+    const providers = [...new Set([...Object.keys(customerProviderLabels), 'custom', ...(directModels ?? []).map(value => value.provider)])];
     return providers.filter(value => !['aglit', 'mock'].includes(value)).map(value => ({ value,
-      label: customerProviderLabels[value as keyof typeof customerProviderLabels] ?? providerDisplayLabel(value as Provider),
+      label: value === 'custom' ? 'Custom' : customerProviderLabels[value as keyof typeof customerProviderLabels] ?? providerDisplayLabel(value as Provider),
       icon: <ProviderIcon provider={value} /> }));
   }, [directModels]);
   const accountOptions = (accounts ?? []).filter(account => account.available && account.models.length && (
     account.kind === 'local' && !account.id.startsWith('local:pool:') && account.models.some(value => value.provider === provider) ||
     result?.proxyingEnabled && onModelProxyChange && (account.kind === 'remote' || account.id.startsWith('local:pool:'))));
-  const account = accountOptions.find(value => value.id === connectionId) ?? (!connectionId && accountOptions.length === 1 ? accountOptions[0] : undefined);
-  const availableModels = !loaded ? [] : account ? account.models.filter(value => useModelProxy || value.provider === provider)
+  const selectedAccountOptions = accountOptions.filter(value => useModelProxy || value.kind === 'local' && !value.id.startsWith('local:pool:'));
+  const account = selectedAccountOptions.find(value => value.id === connectionId) ?? (!connectionId && selectedAccountOptions.length === 1 ? selectedAccountOptions[0] : undefined);
+  const firstProxy = user && result?.proxyingEnabled ? (accounts ?? []).find(value => (value.kind === 'remote' || value.id.startsWith('local:pool:')) && value.available && value.models.length > 0) : undefined;
+  const providerAvailability = useModelProxy && account ? account : firstProxy;
+  const availableModels = !loaded ? [] : account ? account.models.filter(value => value.provider === provider)
     : accounts ? [] : catalog ? catalog.models.filter(value => value.provider === provider) : getProviderModels(provider).map(value => ({ ...value, provider: provider! }));
   const modelOptions = availableModels.map(value => ({ value: value.id, label: value.name ?? value.id }));
   const valid = Boolean(loaded && failure !== scope && (!useModelProxy || result?.proxyingEnabled) &&
@@ -72,29 +75,28 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
   const labelClassName = `text-xs font-medium ${appearance === 'light' ? 'text-neutral-600' : 'text-slate-300'}`;
   return <div className="space-y-4">
     <fieldset className="space-y-2">
-      <legend className={labelClassName}>Provider</legend>
-      <div role="radiogroup" aria-label="AI provider" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {providerOptions.map(option => <CustomerSetupProviderButton key={option.value} id={option.value} label={option.label}
+      <legend className="sr-only">Provider</legend>
+      <div role="radiogroup" aria-label="AI provider" className="flex flex-nowrap gap-2 overflow-x-auto pb-2 pt-3">
+        {providerOptions.map(option => <div key={option.value} className="w-28 shrink-0 [&>button]:w-full"><CustomerSetupProviderButton id={option.value} label={option.label}
           icon={option.icon} appearance={appearance} selected={provider === option.value}
-          connected={Boolean(directModels?.some(value => value.provider === option.value))}
-          unsupported={option.value === 'antigravity'} unavailableLabel={option.value === 'antigravity' ? 'Unavailable' : undefined}
-          accountSetupRequired={false} disabled={disabled || !loaded || option.value === 'antigravity'}
+          connected={Boolean((providerAvailability?.models ?? directModels)?.some(value => value.provider === option.value))}
+          unsupported={Boolean(option.value !== 'custom' && providerAvailability && !providerAvailability.models.some(value => value.provider === option.value))}
+          unavailableLabel={option.value !== 'custom' && providerAvailability && !providerAvailability.models.some(value => value.provider === option.value) ? 'Unavailable' : undefined}
+          accountSetupRequired={false} disabled={disabled || !loaded}
           onSelect={() => {
-            const proxy = user && result?.proxyingEnabled && onModelProxyChange && onConnectionChange
-              ? accounts?.find(account => account.kind === 'remote' && account.available && account.models.length > 0)
-              : undefined;
+            const proxy = option.value !== 'custom' && onModelProxyChange && onConnectionChange ? firstProxy : undefined;
             if (proxy) {
-              const next = proxy.models.find(value => value.provider === option.value) ?? proxy.models[0];
+              const next = proxy.models.find(value => value.provider === option.value);
               onModelProxyChange?.(true);
               onConnectionChange?.(proxy.id);
-              onChange(next.provider as Provider, next.id);
+              onChange(option.value as Provider, next?.id ?? '');
               return;
             }
             if (!useModelProxy && option.value === provider) return;
             onConnectionChange?.(null);
             onModelProxyChange?.(false);
             onChange(option.value as Provider, '');
-          }} />)}
+          }} /></div>)}
       </div>
     </fieldset>
     {accounts && <label className="block space-y-1.5"><span className={labelClassName}>Account</span>
@@ -128,7 +130,7 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
       onSaved={() => setAttempt(value => value + 1)} />}
     {showAccountControls && (localDesktop ? <div className="space-y-1.5">
       <button type="button" className="text-sm underline underline-offset-2" onClick={() => setAccountsOpen(true)}>Log in or switch provider account</button>
-      <ProviderSetupDialog accountSetupOnly initialProvider={provider === 'custom' ? undefined : provider ?? undefined} zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />
+      <ProviderSetupDialog accountSetupOnly initialProvider={provider === 'custom' ? undefined : provider ?? undefined} initialMode={provider === 'custom' ? 'custom' : 'builtin'} zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />
     </div> : <p className="text-xs text-neutral-500">Add provider accounts in the desktop or mobile app on this mini computer.</p>)}
     {!loaded && failure !== scope && <p role="status" className="text-xs text-neutral-500">Checking available models…</p>}
     {failure === scope && <p role="alert" className="text-xs text-red-700">Couldn’t load models. <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
