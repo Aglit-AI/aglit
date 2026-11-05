@@ -1,3 +1,4 @@
+import { MobilePairingComputerSelector } from '../components/aglit/MobileComputerEmployees';
 import { authenticateRemoteDevicePairing, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
 import { useTypedTranslation } from '@/i18n';
 
@@ -520,6 +521,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
         <TwoFactorHeader title={t('security.twoFactor.verifyDevice')} description={targetName
           ? t('security.twoFactor.enterCodeForDeviceDescription', { deviceName: targetName })
           : t('security.twoFactor.enterCodeDescription')} />
+        <MobilePairingComputerSelector />
 
         {twoFactorChallenge ? (
           <form data-aglit-auth-challenge="true" className="space-y-6" onSubmit={handleSubmitTwoFactor}>

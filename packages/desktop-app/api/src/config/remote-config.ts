@@ -185,7 +185,11 @@ export function resetRemoteInfraConfigCache(): void {
 export function getAppBaseUrl(): string {
   const config = getRemoteInfraConfig();
   const explicitAppHost = process.env.AGLIT_REMOTE_APP_HOST || process.env.AGLIT_APP_HOST || process.env.AGLIT_DOMAIN_HOST;
-  return !explicitAppHost && config.publicApiUrl ? new URL(config.publicApiUrl).origin : `https://${config.appHostname}`;
+  if (config.publicApiUrl) {
+    const publicUrl = new URL(config.publicApiUrl);
+    if (!explicitAppHost || explicitAppHost === publicUrl.host) return publicUrl.origin;
+  }
+  return `https://${config.appHostname}`;
 }
 
 export function getDomainSuffix(): string {

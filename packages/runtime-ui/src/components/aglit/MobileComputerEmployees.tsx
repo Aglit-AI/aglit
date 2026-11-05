@@ -68,3 +68,19 @@ export function MobileEmployeeLoginFooter({ onClose }: { onClose(): void }) {
     {signInError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{signInError}</p>}
   </footer>;
 }
+
+/** Pairing must not trap the native app on a previously selected computer. */
+export function MobilePairingComputerSelector() {
+  const [bridge, setBridge] = useState(getMobileComputersBridge);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const update = () => setBridge(getMobileComputersBridge());
+    window.addEventListener('aglit-mobile-computers-changed', update); update();
+    return () => window.removeEventListener('aglit-mobile-computers-changed', update);
+  }, []);
+  if (!bridge) return null;
+  return <div className="space-y-2">
+    <button type="button" className="min-h-11 text-sm font-semibold underline" aria-expanded={open} onClick={() => setOpen(value => !value)}>Choose another computer</button>
+    {open && <MobileComputerEmployees onClose={() => setOpen(false)} />}
+  </div>;
+}

@@ -79,6 +79,7 @@ async function main() {
     AGLIT_PUBLIC_API_URL:publicOrigin, AGLIT_PUBLIC_API_BASE_URL:publicOrigin, AGLIT_LOCAL_PUBLIC_API_ORIGIN:publicOrigin,
     SERVER_PORT:String(receipt.ports[0]), REMOTE_ACCESS_SERVER_PORT:String(receipt.ports[1]),
     AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN:remote, AGLIT_DEV_REMOTE_ACCESS_SERVER_PORT:String(receipt.ports[1]),
+    VITE_APP_HOST:publicOrigin, VITE_PUBLIC_CHAT_BASE_URL:publicOrigin, VITE_PUBLIC_API_BASE_URL:publicOrigin + "/api",
     VITE_API_BASE_URL:api, VITE_DESKTOP_APP_PORT:String(rendererPort), AGLIT_LOCAL_DESKTOP_VITE_PORT:String(rendererPort),
     VITE_DEV_SERVER_URL:renderer, AGLIT_DEV_USER_DATA_PATH:receipt.profile, AGLIT_DEV_ELECTRON_USER_DATA_PATH:receipt.profile,
     AGLIT_DEV_USE_PACKAGED_USER_DATA:'0'};
