@@ -73,14 +73,17 @@ function inactiveOutput(held,args,interruptedAfter){
 const rejectedOutput=(held,args)=>inactiveOutput(held,args)==='rejected';
 const reconciliationStatus=outcome=>outcome==='unhealthy'?'reconciled-unhealthy':outcome==='complete'?'reconciled-complete':outcome==='unchanged'?'reconciled-unchanged':outcome==='rejected'?'reconciled-rejected':'reconciled-partial';
 const deploymentArgs=worker=>['deploy',worker.bundle.replace('packages/public-api/',''),'--no-bundle','--config',worker.config];
-async function run(args,credential,outputFile,logFile){
+async function run(args,credential,outputFile,logFile,sourceCommit){
+  if(!proof.sha.test(sourceCommit)||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==sourceCommit)proof.fail();
   const manager=nativePackageManager('pnpm');
   for(const file of [outputFile,logFile]){const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);fs.closeSync(fd);}
   const log=fs.openSync(logFile,fs.constants.O_WRONLY|(fs.constants.O_NOFOLLOW||0));
   try{
     await new Promise((resolve,reject)=>{
       const child=spawn(manager.executable,[...manager.args,'exec','wrangler',...args],{cwd:proof.packageRoot,shell:false,windowsHide:true,stdio:['ignore',log,log],
-        env:{...process.env,CLOUDFLARE_API_TOKEN:credential,WRANGLER_OUTPUT_FILE_PATH:outputFile,WRANGLER_OUTPUT_FILE_DIRECTORY:undefined,WRANGLER_LOG:'log',WRANGLER_LOG_SANITIZE:'true',FORCE_COLOR:'0'}});
+        // Pin the already admitted publication snapshot for Wrangler's nested source check.
+        // The parent still requires current master before creating this intent.
+        env:{...process.env,AGLIT_PACKAGE_CD_SOURCE_COMMIT:sourceCommit,CLOUDFLARE_API_TOKEN:credential,WRANGLER_OUTPUT_FILE_PATH:outputFile,WRANGLER_OUTPUT_FILE_DIRECTORY:undefined,WRANGLER_LOG:'log',WRANGLER_LOG_SANITIZE:'true',FORCE_COLOR:'0'}});
       let failure;child.once('error',error=>{failure=error;});child.once('close',(code,signal)=>!failure&&code===0&&signal===null?resolve():reject(Error('Original Wrangler command did not complete; preserve its intent')));
     });
   }finally{try{fs.fsyncSync(log);}finally{fs.closeSync(log);}files.syncDirectory(path.dirname(outputFile));}
@@ -168,7 +171,7 @@ async function beginPublication(options={}){
     const paths=stepFiles(capsule,number),start=Date.now();
     const admitted=write(paths.intent,{kind:'aglit-public-api-production-step-v1',id,number,config,sourceCommit:snapshot.sourceCommit,startedAt:start,before:previous});
     console.log('[public-api-publication] Deploying '+worker.name+' with existing provider secrets');
-    await run(deploymentArgs(worker),credential,paths.output,paths.log);
+    await run(deploymentArgs(worker),credential,paths.output,paths.log,snapshot.sourceCommit);
     deadline=AbortSignal.timeout(180000);
     const command=output(paths.output,worker,deploymentArgs(worker)),versionId=command.record.version_id;
     const observed=await proof.inspect(worker,null,credential,deadline),end=Date.now();
