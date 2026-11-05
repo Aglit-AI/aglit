@@ -16,15 +16,41 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let pending=true,running=false,closing=false,timer,launcher;
 function command(args,buildEnv){return new Promise((resolve,reject)=>{const child=spawn(process.execPath,args,{cwd:source,env:buildEnv,stdio:'inherit'});child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error('Source compilation failed ('+code+')')));});}
 async function current(starting=false){try{const state=await control(config,'update-status');if(state.supported!==true||!Number.isSafeInteger(state.pid)||typeof state.busy!=='boolean')throw Error('Invalid source update status');return state;}catch(error){const expected=[receipt.executable,path.join(root,'source-app'),'--computer-use'].join(' ');const live=execFileSync('/bin/ps',['-axo','args='],{encoding:'utf8'}).split('\n').some(row=>row.trim()===expected);if(live&&!starting)throw Error('Source control unavailable; existing process preserved');return null;}}
+// Each native process has its own authenticated socket; the shared descriptor can
+// point at a newer process that failed to acquire the API listener.
+async function nativeControl(endpoint,action){
+ const net=require('node:net'),crypto=require('node:crypto');
+ const stat=fs.lstatSync(endpoint);if(!stat.isSocket()||stat.uid!==process.getuid())throw Error('Native socket owner differs');
+ const token=JSON.parse(fs.readFileSync(config,'utf8')).token;
+ return new Promise((resolve,reject)=>{const socket=net.createConnection(endpoint),id=crypto.randomUUID();let buffer='',authenticated=false,settled=false;
+  const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timeout);socket.destroy();error?reject(error):resolve(value);};
+  const timeout=setTimeout(()=>finish(Error('Native update command timed out')),10000);
+  socket.once('error',e=>finish(e));socket.once('close',()=>{if(!settled)finish(Error('Native update acknowledgement missing'));});
+  socket.once('connect',()=>socket.write(JSON.stringify({type:'handshake',token})+'\n'));
+  socket.on('data',chunk=>{buffer+=chunk;if(buffer.length>262144)return finish(Error('Native response too large'));let n;
+   while((n=buffer.indexOf('\n'))>=0){let reply;try{reply=JSON.parse(buffer.slice(0,n));}catch{return finish(Error('Invalid native response'));}buffer=buffer.slice(n+1);
+    if(!authenticated){if(reply.type!=='handshake'||reply.ok!==true||reply.version!==1)return finish(Error('Native authentication rejected'));authenticated=true;socket.write(JSON.stringify({id,request:{method:'POST',path:'/computer-use/control',body:{action}}})+'\n');}
+    else {if(reply.id!==id||reply.ok!==true)return finish(Error('Native update command rejected'));finish(null,reply.result);}
+   }
+  });
+ });
+}
+function originalPids(){const expected=[receipt.executable,path.join(root,'source-app'),'--computer-use'].join(' ');return execFileSync('/bin/ps',['-axo','pid=,args='],{encoding:'utf8'}).split('\n').flatMap(row=>{const match=/^\s*(\d+)\s+(.+)$/.exec(row);return match&&match[2]===expected?[Number(match[1])]:[];});}
 async function retire(){
- for(;;){if(closing)throw Error('Watcher closing');const state=await current();if(!state)return;
-  const command=execFileSync('/bin/ps',['-ww','-p',String(state.pid),'-o','args='],{encoding:'utf8'}).trim();
-  if(command!==[receipt.executable,path.join(root,'source-app'),'--computer-use'].join(' '))throw Error('Original source process changed; preserving it');
-  if(state.busy){log('Waiting for executing work before reload');await wait(2000);continue;}
-  const result=await control(config,'update-prepare');if(result.pid!==state.pid)throw Error('Source process changed');
-  if(!result.quitting){await wait(1000);continue;}
-  const deadline=Date.now()+60000;for(;;){try{process.kill(state.pid,0);}catch(e){if(e.code==='ESRCH')return;throw e;}if(Date.now()>deadline)throw Error('Normal shutdown pending; preserving original process');await wait(250);}
+ for(const pid of originalPids()){
+  const prefix='sdk-'+pid.toString(36)+'-',dir=path.dirname(config);
+  const matches=fs.readdirSync(dir).filter(name=>name.startsWith(prefix)&&name.endsWith('.sock'));
+  if(matches.length!==1)throw Error('Original process has no unique native control socket; preserving it');
+  const endpoint=path.join(dir,matches[0]);
+  for(;;){if(closing)throw Error('Watcher closing');const state=await nativeControl(endpoint,'update-status');
+   if(state.supported!==true||state.pid!==pid||typeof state.busy!=='boolean')throw Error('Original source process changed');
+   if(state.busy){log('Waiting for executing work before reload');await wait(2000);continue;}
+   const result=await nativeControl(endpoint,'update-prepare');if(result.pid!==pid)throw Error('Source process changed');
+   if(!result.quitting){await wait(1000);continue;}
+   const deadline=Date.now()+60000;for(;;){try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')break;throw e;}if(Date.now()>deadline)throw Error('Normal shutdown pending; preserving original process');await wait(250);}break;
+  }
  }
+ return originalPids().length > 0;
 }
 async function rebuild(){if(running||closing)return;running=true;pending=false;
  try{const directory=path.join(root,'watched-generations',randomUUID());
@@ -34,13 +60,13 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   const previousEntry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
   const runtime=path.join(directory,'runtime');fs.mkdirSync(runtime,{recursive:true});fs.copyFileSync(path.resolve(path.dirname(previousEntry),'../../runtime/node'),path.join(runtime,'node'),fs.constants.COPYFILE_FICLONE);
   if(closing)return;
-  const launchEnv={...env,VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'};
+  const launchEnv={...env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.join(directory,'runtime-emulation'),VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'};
   const args=[path.join(source,'scripts/dev/run-computer-use.cjs'),'--root',root,'--entry',path.join(directory,'desktop-app/electron/main.js'),'--executable',receipt.executable,'--port',String(receipt.ports[0])];
-  await command([...args,'--prepare-only'],launchEnv);await retire();
-  launcher=spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:'inherit'});
-  launcher.on('error',e=>log('Launch failed: '+e.message));
+  await command([...args,'--prepare-only'],launchEnv);const relaunched=await retire();
+  if(!relaunched)launcher=spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:'inherit'});
+  if(!relaunched)launcher.on('error',e=>log('Launch failed: '+e.message));
   const deadline=Date.now()+90000;let ready=false;
-  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
+  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=execFileSync('/usr/sbin/lsof',['-nP','-a','-iTCP:'+receipt.ports[0],'-sTCP:LISTEN','-t'],{encoding:'utf8'}).trim().split(/\s+/).map(Number);if(owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));const response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{Authorization:'Bearer '+descriptor.token},signal:AbortSignal.timeout(5000)});if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
   if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
  }catch(e){log(e.message);}finally{running=false;if(pending&&!closing)timer=setTimeout(rebuild,1000);}
 }
