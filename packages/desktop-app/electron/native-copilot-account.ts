@@ -1,3 +1,4 @@
+import { ensureModelPythonRuntime } from '../api/src/utils/model-python-runtime';
 import { createExpiringCredentialCache } from '@aglit-ai/runtime-api/provider/expiring-credentials';
 import { createHash } from 'node:crypto';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
@@ -136,7 +137,7 @@ export function createNativeCopilotModelConnection(deps: {
           const bytes = Buffer.from(JSON.stringify(request));
           await live();
           let issuedToken: string | undefined;
-          const transport = createLiteLLMAccountTransport({ ownerId, accountId, provider: 'openai', python,
+          const transport = createLiteLLMAccountTransport({ ownerId, accountId, provider: 'openai', python, prepare: ensureModelPythonRuntime,
             signal: lifetime.signal, assertOwner: live, readBinding: async () => {
               await live(); const models = await catalog(), auth = await broker.credential(); issuedToken ??= auth.token;
               return { ownerId, accountId, provider: 'openai', credentialKind: 'github-copilot', baseUrl: auth.baseUrl, apiKey: auth.token,
