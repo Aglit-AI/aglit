@@ -320,8 +320,15 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
               report?.({ operationId: 'nativeVoiceTurn', status: 503, error: 'The native voice turn could not be completed.' });
               void failVoice().catch(() => {});
             });
-          if (message.method === 'thread/realtime/error') void failVoice().catch(() => {});
-          else if (call.negotiated && message.method === 'thread/realtime/closed')
+          if (message.method === 'thread/realtime/error') {
+            if (__DEV__) console.warn('[NativeVoiceError]', String(message.params.message || 'Native realtime error')
+              .replace(/https?:\/\/\S+/gi, '[URL]')
+              .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+              .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[email]')
+              .replace(/[A-Za-z0-9_+\/=-]{24,}/g, '[redacted]')
+              .slice(0, 1000));
+            void failVoice().catch(() => {});
+          } else if (call.negotiated && message.method === 'thread/realtime/closed')
             void voiceGateway.stop(call.callId);
         });
         const answer = await call.owner.gateway.answerOffer({ callId: input.callId, sdp: input.sdp, voice: input.voice });
