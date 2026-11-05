@@ -235,8 +235,7 @@ export interface RegisteredDeviceDefinition {
 export type RegisteredDeviceConnection =
   | { transport: 'desktop'; hostDeviceId: string }
   | { transport: 'ios_bridge'; hostDeviceId: string; udid: string; bridgeUrl: string; simulatorRuntimeId?: string }
-  | { transport: 'adb'; hostDeviceId: string; serial: string; host: string; port: number; avdName?: string }
-  | { transport: 'local_adapter'; hostDeviceId: string; nativeId: string; endpoint: string; tokenEnv: string };
+  | { transport: 'adb'; hostDeviceId: string; serial: string; host: string; port: number; avdName?: string };
 
 export interface RegisteredDeviceRuntime {
   deviceId: string;
@@ -378,22 +377,11 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
         port: Number(connection.port),
         ...(target.descriptor.runtime ? { avdName: requiredString(connection.avdName, 'AVD identity') } : {}),
       };
-    } else if (connection.transport === 'local_adapter') {
-      const endpoint = requiredString(connection.endpoint, 'adapter origin');
-      const url = new URL(endpoint);
-      if (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname) ||
-          !url.port || url.origin !== endpoint || url.pathname !== '/' || url.search || url.hash || url.username || url.password)
-        throw Error('Device adapter requires an exact localhost origin');
-      const tokenEnv = requiredString(connection.tokenEnv, 'adapter credential reference');
-      if (!/^AGLIT_DEVICE_ADAPTER_TOKEN_[A-Z0-9_]{1,64}$/.test(tokenEnv)) throw Error('Invalid adapter credential reference');
-      routing = { transport: 'local_adapter', hostDeviceId, endpoint, tokenEnv,
-        nativeId: requiredString(connection.nativeId, 'adapter native identity') };
     } else {
       throw new Error('Unsupported registered device transport');
     }
     const virtual = target.descriptor.runtime;
-    if (virtual && (virtual.hostDeviceId !== hostDeviceId || (routing.transport === 'local_adapter'
-      ? virtual.nativeId !== routing.nativeId : virtual.kind === 'android_emulator'
+    if (virtual && (virtual.hostDeviceId !== hostDeviceId || (virtual.kind === 'android_emulator'
       ? routing.transport !== 'adb' || virtual.nativeId !== routing.serial || virtual.avdName !== routing.avdName
       : routing.transport !== 'ios_bridge' || virtual.nativeId !== routing.udid || virtual.runtimeId !== routing.simulatorRuntimeId)))
       throw new Error('Virtual device runtime must match its original host routing');
@@ -402,8 +390,7 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
     if (routing.transport === 'adb' && /^emulator-/.test(routing.serial) && !target.descriptor.runtime)
       throw new Error('Android emulator registration requires explicit runtime identity');
     if (routing.transport !== 'desktop') {
-      const nativeId = routing.transport === 'ios_bridge' ? routing.udid.toLowerCase().replace(/-/g, '') :
-        routing.transport === 'adb' ? routing.serial : routing.nativeId.toLowerCase().replace(/-/g, '');
+      const nativeId = routing.transport === 'ios_bridge' ? routing.udid.toLowerCase().replace(/-/g, '') : routing.serial;
       const identity = JSON.stringify([hostDeviceId, nativeId]);
       if (nativeIdentities.has(identity)) throw Error('Duplicate native device registration on original host');
       nativeIdentities.add(identity);

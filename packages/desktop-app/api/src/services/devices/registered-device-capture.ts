@@ -1,5 +1,6 @@
 import type { RegisteredDeviceConnection } from '@aglit-ai/types/device-registration';
-import { resolveDeviceControlAdapter } from './resolve-device-control-adapter';
+import { IphoneTool } from '../tool/first-party-providers/iphone/tools/iphone-tool';
+import { AndroidTool } from '../tool/first-party-providers/android/tools/android-tool';
 import { recordRegisteredDeviceActivity } from './registered-device-availability';
 import { nativeDeviceIdentity, withNativeDeviceCaptureCustody } from './registered-device-custody';
 
@@ -22,7 +23,15 @@ export async function captureRegisteredDeviceScreen(
     await assertCurrent();
     return frame;
   }
-  const capture = () => resolveDeviceControlAdapter(connection).capture();
+  const capture = async (): Promise<Buffer> => {
+    if (connection.transport === 'ios_bridge') {
+      return new IphoneTool().captureRegisteredScreen(connection);
+    }
+    if (connection.transport === 'adb') {
+      return new AndroidTool().captureRegisteredScreen(connection);
+    }
+    throw new Error('Laptop capture uses the existing desktop publisher');
+  };
   const promise = withNativeDeviceCaptureCustody(nativeDeviceIdentity(connection), capture, assertCurrent).then(frame => {
     if (frame.length < 24) throw new Error('Registered frame is incomplete');
     const width = frame.readUInt32BE(16);

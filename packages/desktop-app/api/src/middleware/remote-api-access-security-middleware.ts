@@ -1,4 +1,5 @@
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
+import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { admitRemoteTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
@@ -978,16 +979,24 @@ export async function registeredDeviceScopeMiddleware(
     try {
       const storage = container.resolve(FileStorageManager);
       const native = customerGuestConsoleReceipt(req);
-      if (native && !native.workspaceId) {
-        await native.assertCurrent();
-        const local = await customerPhoneScope(storage, agentId);
-        if (!local || requestedDeviceId !== native.deviceId || native.agentId !== agentId)
+      const local = await customerPhoneScope(storage, agentId);
+      const personal = local?.personalOwner;
+      const personalCaller = personal && (isAuthenticatedLocalSdkRequest(req) ||
+        getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
+        req.remoteUser?.email?.trim().toLowerCase() === personal.email.trim().toLowerCase());
+      if (local && (native && !native.workspaceId || personalCaller)) {
+        await native?.assertCurrent();
+        await local.scope.assertCurrent();
+        if (requestedDeviceId !== local.scope.primaryLaptopDeviceId ||
+            requestedDeviceId !== getLocalSessionDeviceId() ||
+            native && native.agentId !== agentId ||
+            requestedWorkspaceId && requestedWorkspaceId !== local.scope.workspaceId)
           throw Error('Original native phone owner required');
         const connection = resolveAssignedDeviceConnection(local.registry, local.assignments, local.scope,
-          selectedDeviceId, 'screen_view', native.deviceId);
+          selectedDeviceId, 'screen_view', local.scope.primaryLaptopDeviceId);
         req.agentId = agentId;
         req.registeredDeviceTarget = { deviceId: selectedDeviceId, workspaceId: local.scope.workspaceId,
-          primaryLaptopDeviceId: native.deviceId, connection };
+          primaryLaptopDeviceId: local.scope.primaryLaptopDeviceId, connection };
         next(); return;
       }
       const scope = await resolveWorkspaceScope(storage, {});

@@ -41,5 +41,5 @@ export async function customerPhoneScope(storage: FileStorageManager, agentId: s
   const loadAssignments = () => extendAttachedDeviceAssignments(storage, workspaceId, base, registry);
   const assignments = await loadAssignments();
   await scope.assertCurrent();
-  return { scope, registry, assignments, loadAssignments };
+  return { scope, registry, assignments, loadAssignments, personalOwner: personal };
 }

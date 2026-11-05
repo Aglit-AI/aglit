@@ -1,7 +1,8 @@
 import type { BaseRouter } from '../utils/base-router';
 import { Response, Router, RequestHandler } from 'express';
 import { once } from 'node:events';
-import { resolveDeviceControlAdapter } from '../services/devices/resolve-device-control-adapter';
+import { IphoneTool } from '../services/tool/first-party-providers/iphone/tools/iphone-tool';
+import { AndroidTool } from '../services/tool/first-party-providers/android/tools/android-tool';
 import { RegisteredDeviceVideoMetadata } from '../services/devices/registered-device-video-metadata';
 import { captureRegisteredDeviceScreen } from '../services/devices/registered-device-capture';
 import { admitRegisteredDevice } from '../services/devices/registered-device-admission';
@@ -644,7 +645,7 @@ export function addRemoteDesktopWebRtcRoutes(
           session.target.primaryLaptopDeviceId === target.primaryLaptopDeviceId);
       };
       if (!target || !stillBound()) return res.status(403).json({ error: 'Registered stream target mismatch' });
-      if (target.connection.transport === 'desktop') {
+      if (target.connection.transport !== 'ios_bridge' && target.connection.transport !== 'adb') {
         return res.status(503).json({ error: 'Continuous native video source unavailable' });
       }
       const controller = new AbortController();
@@ -660,7 +661,9 @@ export function addRemoteDesktopWebRtcRoutes(
         if (!stillBound()) { stop(); res.destroy(); }
       }, 250);
       try {
-        const source = await resolveDeviceControlAdapter(target.connection).video(controller.signal);
+        const source = target.connection.transport === 'ios_bridge'
+          ? await new IphoneTool().openRegisteredVideo(target.connection, controller.signal)
+          : await new AndroidTool().openRegisteredVideo(target.connection, controller.signal);
         reader = source.getReader();
         const metadata = new RegisteredDeviceVideoMetadata(target.deviceId, target.connection);
         if (controller.signal.aborted || !stillBound()) throw new Error('Registered video lease ended');
