@@ -257,11 +257,13 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     owner?: ReturnType<typeof createCodexVoiceGateway>; unsubscribe?: () => void };
   let voiceCall: VoiceCall | undefined;
   let voiceStop: Promise<void> = Promise.resolve();
+  const voiceFailureListeners = new Set<(failure: { callId: string; message: string }) => void>();
   const voiceReady = () => alive && runtime.state().configured && runtime.state().provider_connected &&
     isMobileCodexAccount(computerRef?.accountNamespace);
-  if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 5 }));
-  reportMobileDevVoice('host-bound', { revision: 5 });
+  if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 6 }));
+  reportMobileDevVoice('host-bound', { revision: 6 });
   const voiceGateway: PrivateNativeVoiceGateway = {
+    onFailure(listener) { voiceFailureListeners.add(listener); return () => { voiceFailureListeners.delete(listener); }; },
     async answerOffer(input) {
       if (!input || typeof input !== 'object' || Array.isArray(input) ||
           Object.keys(input).some(key => !['agentId', 'sessionId', 'callId', 'sdp', 'voice'].includes(key)) ||
@@ -315,7 +317,12 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
               id: `voice:${call.callId}:error`, role: 'assistant', realtimeSessionId: call.callId, source: 'native_voice_error',
               text: codexVoiceFailureMessage(message),
             });
-          } finally { await voiceGateway.stop(call.callId); }
+          } finally {
+            for (const listener of voiceFailureListeners) {
+              try { listener({ callId: call.callId, message: codexVoiceFailureMessage(message) }); } catch {}
+            }
+            await voiceGateway.stop(call.callId);
+          }
         };
         call.unsubscribe = mobileCodexVoiceRpc.subscribe(message => {
           if (voiceCall !== call) return;

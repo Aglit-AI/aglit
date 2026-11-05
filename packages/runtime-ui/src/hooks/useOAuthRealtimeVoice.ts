@@ -90,9 +90,9 @@ export function useOAuthRealtimeVoice(
         nativeAudio: Boolean(window.__AGLIT_NATIVE_REALTIME_VOICE__),
         hostRevision: privateWindow.__AGLIT_NATIVE_VOICE_HOST_REVISION__ ?? null });
       if (location.hostname === 'console.aglit.app' && privateWindow.aglitNativeRuntime?.voice &&
-          (privateWindow.__AGLIT_NATIVE_VOICE_HOST_REVISION__ ?? 0) < 5) {
+          ((privateWindow.__AGLIT_NATIVE_VOICE_HOST_REVISION__ ?? 0) < 6 || !window.__AGLIT_NATIVE_REALTIME_VOICE__)) {
         const error = new Error('Native voice source has not updated. Fully close Aglit (Dev), reopen it, then start Voice again.');
-        reportDevVoice('native-source-stale', { expectedRevision: 5,
+        reportDevVoice('native-source-stale', { expectedRevision: 6,
           hostRevision: privateWindow.__AGLIT_NATIVE_VOICE_HOST_REVISION__ ?? null });
         setError(error.message);
         setRecordingState('error');

@@ -65,7 +65,7 @@ surfaces a Dev alert with Reload native source instead of silently keeping stale
 code. `hmr-enabled` records setup, while `hmr-applied` records React Refresh's
 completion callback; neither is a voice/browser acceptance receipt. An instance
 whose refresh path is already broken needs one native reload to receive this
-repair. The private voice UI detects a host older than revision 5 before starting
+repair. The private voice UI detects a host older than revision 6 before starting
 audio and explains that native source has not updated.
 Keep source mappings for shared
 crypto exports in Metro. Do not add `@refresh reset` to the computer registry hook
@@ -80,7 +80,13 @@ and account. A changed host implementation must be adopted through its owned
 cleanup/rebind; retaining the old closure can leave voice negotiation working
 while newly delivered transcript and tool handling code is never used. Verify
 the changed action after adoption; an HMR update receipt alone is insufficient.
-`[NativeVoiceTiming]` provides Dev-only bounded receipts: `host-bound` revision 5,
+Phone-local voice uses the existing native WebRTC and background audio-session
+adapters. The WebView displays status; the original local Codex thread owns
+transcripts, turns, tools and approvals. Backgrounding a retained document does
+not revoke its native call. Native errors and device-level End stop that exact
+audio owner directly, without waiting for foreground WebView event delivery.
+
+`[NativeVoiceTiming]` provides Dev-only bounded receipts: `host-bound` revision 6,
 offer, account/thread readiness, negotiation and the first native transcript,
 turn and tool-request event types. These contain no conversation IDs, speech,
 SDP or credentials. Require a current host receipt and actual speech/tool results

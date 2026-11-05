@@ -84,6 +84,13 @@ microphone, audio output or device is unavailable, record Blocked rather than Pa
    App speech/error cards do not prove a native rollout exists. Persist the native
    chat title before starting voice, retain the original runner through End, and
    do not replace a thread when native resume reports a missing rollout.
+8. On mobile, keep the same call active with another app foreground, then with
+   the screen visibly locked. Speak a harmless follow-up in each state; verify
+   actual audio, native turn/tool receipts and retained transcript cards after
+   returning. Phone-local calls must use native WebRTC and the native background
+   audio session, just like remote mobile calls. WebView visibility must not own
+   microphone or playback teardown. Native failure, End and account/runtime
+   replacement must still stop the matching call without stopping its successor.
 
 Verify native wire event names against the pinned app-server's actual receipts:
 `thread/realtime/transcript/done`, `thread/realtime/item/started`, and

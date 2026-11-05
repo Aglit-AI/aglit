@@ -5,7 +5,11 @@ import { createComputerDocumentBridge } from './computerDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { useEffect, useMemo, useRef } from 'react';
-import { Alert, AppState, BackHandler, Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
+import { Alert, AppState, BackHandler, Keyboard, Linking, NativeEventEmitter, NativeModules, Platform, StyleSheet } from 'react-native';
+import * as WebRTC from 'react-native-webrtc';
+import { LocalCodexNativeVoice } from '../voice/localCodexNativeVoice';
+import type { NativeWebRTCModule } from '../voice/nativeRealtimeVoiceEnvironment';
+import { useMobileNativeVoiceSession } from '../hooks/useMobileNativeVoiceSession';
 import { buildMobileWebViewAppStateScript } from '../utils/mobileWebViewDocumentBridge';
 import { useMobileLegalDocuments } from '../components/MobileLegalDocuments';
 import { buildRetainedMobileRouteScript, retainedMobileWebNavigationDecision, externalMobileWebUrl, isTrustedMobileWebUrl } from '../utils/mobileWebViewSecurity';
@@ -57,7 +61,7 @@ function record(value: unknown): value is Record<string, unknown> { return value
 function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean, voice: boolean, signIn: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;
-    if(location.hostname==='console.aglit.app')window.__AGLIT_NATIVE_VOICE_HOST_REVISION__=5;
+    if(location.hostname==='console.aglit.app')window.__AGLIT_NATIVE_VOICE_HOST_REVISION__=6;
     if(window.aglitNativeRuntime){dispatchEvent(new CustomEvent('aglitNativeRuntimeBootstrap',{detail:${JSON.stringify(secret)}}));return;}
     function mobileViewport(){if(!document.documentElement)return;document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
     function mobilePresentation(){
@@ -119,6 +123,10 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     Object.defineProperty(bridge,'signIn',{enumerable:true,get:function(){return signInAvailable?function(){return call('signIn');}:undefined;}});
     Object.defineProperty(bridge,'signInWithProvider',{enumerable:true,get:function(){return signInAvailable?function(provider){return call('signInWithProvider',{provider:provider});}:undefined;}});
     addEventListener('aglitNativeAccountAvailability',function(event){if(event.detail?.token===token)signInAvailable=event.detail.available===true;});
+    ${voice ? `window.__AGLIT_NATIVE_REALTIME_VOICE__=Object.freeze({
+      start:function(ownerId,scope){return call('nativeVoiceStart',{ownerId:ownerId,agentId:scope.agentId,sessionId:scope.sessionId,voice:scope.voice});},
+      stop:function(ownerId){void call('nativeVoiceStop',{ownerId:ownerId}).catch(function(){});}
+    });` : ''}
     Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
     post('bootstrap','hello');
     dispatchEvent(new Event('aglitMobileBridgeReady'));
@@ -137,7 +145,8 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       if(stage!==lastDiagnostic){lastDiagnostic=stage;post('viewer-diagnostic','diagnostic',{stage:stage});}
     },1000);` : ''}
 
-    addEventListener('pagehide',function(){presentationObserver.disconnect();streams.forEach(function(_,id){post(id,'close');});pending.forEach(function(_,id){post(id,'cancel');});invalidate();},{once:true});
+    // The native host revokes this document on real navigation/reset. iOS may
+    // hide a retained page while native audio continues; hiding is not revocation.
   })();true;`;
 }
 
@@ -233,6 +242,30 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   }>({ document: null, generation: 0, live: true, voiceCalls: new Set(), requests: new Set(), streams: new Map(), queue: [], inFlight: null, backlog: 0, sequence: 0, timer: null });
   // Fast Refresh retains refs created before native voice was added.
   host.current.voiceCalls ??= new Set();
+  const nativeAudio = useMobileNativeVoiceSession();
+  const localVoice = useMemo(() => new LocalCodexNativeVoice(nativeRuntime, WebRTC as unknown as NativeWebRTCModule,
+    { start: nativeAudio.startNativeVoiceSession, stop: () => nativeAudio.stopNativeVoiceSession('native-local-codex-stop') },
+    () => host.current.live && authority.current.authorized && authority.current.runtime === nativeRuntime,
+    (ownerId, event) => {
+      if (host.current.live && authority.current.authorized && authority.current.runtime === nativeRuntime)
+        ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent('aglitNativeRealtimeVoiceEvent',{detail:${JSON.stringify({ ownerId, event })}}));true;`);
+    }), [nativeRuntime, nativeAudio.startNativeVoiceSession, nativeAudio.stopNativeVoiceSession, LocalCodexNativeVoice]);
+  const audioLifetime = useRef<{ epoch: number; voice: LocalCodexNativeVoice | null; stopping: Promise<void> }>({ epoch: 0, voice: null, stopping: Promise.resolve() });
+  useEffect(() => {
+    const lifetime = audioLifetime.current, epoch = ++lifetime.epoch, previous = lifetime.voice;
+    if (previous && previous !== localVoice) lifetime.stopping = lifetime.stopping.catch(() => {}).then(() => previous.stop());
+    lifetime.voice = localVoice;
+    const module = NativeModules.MobileVoiceSessionModule;
+    const subscription = module ? new NativeEventEmitter(module).addListener('MobileVoiceTransportEvent', event => {
+      if (event.type === 'voice_session_stopped' && typeof event.sessionId === 'string') localVoice.stoppedSession(event.sessionId);
+    }) : null;
+    return () => {
+      subscription?.remove();
+      queueMicrotask(() => {
+        if (lifetime.epoch === epoch) lifetime.stopping = lifetime.stopping.catch(() => {}).then(() => localVoice.stop());
+      });
+    };
+  }, [localVoice]);
 
   const computerDocument = useMemo(() => computers ? createComputerDocumentBridge({ origin, token: secret, computers,
     current: () => host.current.live && authority.current.authorized && authority.current.runtime === nativeRuntime,
@@ -289,6 +322,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     pump();
   }
   function reset(runtime = nativeRuntime) {
+    void localVoice.stop();
     computerDocument?.reset();
     onFullscreenChange?.(false);
     const state = host.current;
@@ -395,7 +429,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       if (frame.payload !== undefined) return;
       state.requests.delete(frame.id); terminateStream(frame.id); return;
     }
-    if (!['state', 'request', 'openStream', 'openComputer', 'signIn', 'signInWithProvider', 'connect', 'setupState', 'setupConnect', 'setupSelectAccount', 'setupSave', 'setupReset', 'setupCancel', 'voiceOffer', 'voiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
+    if (!['state', 'request', 'openStream', 'openComputer', 'signIn', 'signInWithProvider', 'connect', 'setupState', 'setupConnect', 'setupSelectAccount', 'setupSave', 'setupReset', 'setupCancel', 'voiceOffer', 'voiceStop', 'nativeVoiceStart', 'nativeVoiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
     if (['state', 'openComputer', 'signIn', 'connect', 'setupReset', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
     if (frame.method === 'request' || frame.method === 'openStream') {
       const input = frame.payload;
@@ -411,7 +445,23 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     const current = () => authority.current.authorized && authority.current.runtime === nativeRuntime && state.live && state.generation === generation && state.document === document && state.requests.has(frame.id);
     try {
       let result: unknown;
-      if (frame.method === 'voiceOffer' || frame.method === 'voiceStop') {
+      if (frame.method === 'nativeVoiceStart' || frame.method === 'nativeVoiceStop') {
+        const input = frame.payload;
+        if (!nativeRuntime.voice || !record(input) || typeof input.ownerId !== 'string' || !ID.test(input.ownerId)) throw new Error('Invalid native voice owner');
+        if (frame.method === 'nativeVoiceStart') {
+          if (!activeRef.current || Object.keys(input).some(key => !['ownerId', 'agentId', 'sessionId', 'voice'].includes(key)) ||
+              typeof input.agentId !== 'string' || typeof input.sessionId !== 'string' || typeof input.voice !== 'string') throw new Error('Invalid native voice scope');
+          await audioLifetime.current.stopping;
+          if (!current()) throw new Error('Native voice document changed');
+          state.voiceCalls.add(input.ownerId);
+          try { await localVoice.start(input.ownerId, { agentId: input.agentId, sessionId: input.sessionId, voice: input.voice }); }
+          catch (error) { state.voiceCalls.delete(input.ownerId); throw error; }
+        } else {
+          if (Object.keys(input).join(',') !== 'ownerId') throw new Error('Invalid native voice stop');
+          await localVoice.stop(input.ownerId); state.voiceCalls.delete(input.ownerId);
+        }
+      }
+      else if (frame.method === 'voiceOffer' || frame.method === 'voiceStop') {
         if (!activeRef.current || !nativeRuntime.voice || !record(frame.payload)) throw new Error('Native voice is unavailable');
         if (frame.method === 'voiceOffer') {
           const callId = frame.payload.callId;
