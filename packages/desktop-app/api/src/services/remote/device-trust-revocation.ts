@@ -13,7 +13,7 @@ export type ClientKeyRevocation = {
 };
 const namespace = 'security/client-revocation-outbox';
 type PendingItem = { revocation: ClientKeyRevocation; teamId: string | null;
-  peers: Array<{ deviceId: string; publicKey: string }>; acknowledged: string[] };
+  peers: Array<{ deviceId: string; publicKey: string }>; acknowledged: string[]; scopeCaptured?: boolean };
 type Pending = Record<string, PendingItem>;
 const running = new WeakMap<FileStorageManager, Promise<unknown>>();
 function serialize<T>(storage: FileStorageManager, work: () => Promise<T>): Promise<T> {
@@ -51,6 +51,12 @@ async function deliver(storage: FileStorageManager, deviceId: string, pending: P
   const [id, item] = entry;
   await sessions.revokeClientKey(item.revocation.account, item.revocation.signingPublicKey, item.revocation.revokedAt);
   const team = await currentEnrollmentTeam(storage, deviceId, true);
+  if (item.scopeCaptured === false) {
+    item.teamId = team?.teamId ?? null;
+    item.peers = team?.computers.filter(peer => peer.deviceId !== deviceId) ?? [];
+    item.scopeCaptured = true;
+    await storage.put(namespace, 'pending', pending);
+  }
   if (item.teamId !== (team?.teamId ?? null)) throw Error('Revocation is pending for the previously trusted team');
   const identity = await readRemoteDeviceIdentity(storage.userDataPath);
   const own = team?.computers.find(peer => peer.deviceId === deviceId);
@@ -88,23 +94,57 @@ export function broadcastClientKeyRevocation(storage: FileStorageManager, device
     const revocation = parseClientKeyRevocation({ ...parsed,
       revokedAt: await sessions.nextRevocationTimestamp(parsed.account, parsed.signingPublicKey) });
     const pending = await storage.get<Pending>(namespace, 'pending') ?? {};
-    const id = createHash('sha256').update(JSON.stringify([revocation.account, revocation.signingPublicKey])).digest('hex');
-    const team = await currentEnrollmentTeam(storage, deviceId, true);
-    if (!team && await approvedEnrollmentTeam(storage)) throw Error('Unable to confirm the trusted team for revocation');
-    const old = pending[id];
-    if (old && old.teamId !== (team?.teamId ?? null)) throw Error('A revocation for the previous team is still pending');
-    pending[id] = { revocation, teamId: team?.teamId ?? null,
-      peers: team?.computers.filter(peer => peer.deviceId !== deviceId) ?? [], acknowledged: [] };
+    const id = createHash('sha256').update(JSON.stringify([revocation.account, revocation.signingPublicKey, revocation.revokedAt])).digest('hex');
+    const approved = await approvedEnrollmentTeam(storage);
+    pending[id] = { revocation, teamId: approved?.teamId ?? null,
+      peers: approved?.computers.filter(peer => peer.deviceId !== deviceId).map(peer => ({
+        deviceId: peer.deviceId,
+        publicKey: createPublicKey({ key: Buffer.from(peer.publicKey, 'base64'), type: 'spki', format: 'der' })
+          .export({ type: 'spki', format: 'pem' }).toString(),
+      })) ?? [], acknowledged: [], scopeCaptured: !!approved };
     await storage.put(namespace, 'pending', pending);
-    // Apply this key immediately even if an older queued job is first to retry.
+    // Local denial never waits for a reachable peer, fresh membership or an older job.
     await sessions.revokeClientKey(revocation.account, revocation.signingPublicKey, revocation.revokedAt);
-    return deliver(storage, deviceId, pending, sessions);
+    try { return await deliver(storage, deviceId, pending, sessions); }
+    catch {
+      const first = Object.keys(pending)[0];
+      if (first) { const item = pending[first]; delete pending[first]; pending[first] = item; await storage.put(namespace, 'pending', pending); }
+      return Object.keys(pending).length;
+    }
+
   });
 }
 export function retryClientKeyRevocations(storage: FileStorageManager, deviceId: () => Promise<string>,
   sessions: RemoteSessionService) {
   return serialize(storage, async () => {
     const pending = await storage.get<Pending>(namespace, 'pending') ?? {};
-    return Object.keys(pending).length ? deliver(storage, await deviceId(), pending, sessions) : 0;
+    if (!Object.keys(pending).length) return 0;
+    try { return await deliver(storage, await deviceId(), pending, sessions); }
+    catch {
+      const first = Object.keys(pending)[0];
+      if (first) { const item = pending[first]; delete pending[first]; pending[first] = item; await storage.put(namespace, 'pending', pending); }
+      return Object.keys(pending).length;
+    }
   });
+}
+
+export async function pendingClientKeyRevocations(storage: FileStorageManager): Promise<number> {
+  return Object.keys(await storage.get<Pending>(namespace, 'pending') ?? {}).length;
+}
+
+/** Runtime-owned retry lifecycle; independent of settings visibility. */
+export function startClientKeyRevocationRetries(storage: FileStorageManager,
+  deviceId: () => Promise<string>, sessions: RemoteSessionService) {
+  let stopped = false;
+  let work: Promise<unknown> | null = null;
+  const run = () => {
+    if (stopped || work) return;
+    work = retryClientKeyRevocations(storage, deviceId, sessions)
+      .catch(() => { console.warn('[DeviceTrust] Pending revocation retry unavailable'); })
+      .finally(() => { work = null; });
+  };
+  const timer = setInterval(run, 5000);
+  timer.unref();
+  run();
+  return { async stop() { stopped = true; clearInterval(timer); await work; } };
 }

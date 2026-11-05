@@ -1122,10 +1122,16 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [success]
+                required: [success, revocationProtocolVersion, pendingRevocations]
                 properties:
                   success:
                     type: boolean
+                  revocationProtocolVersion:
+                    type: integer
+                    enum: [1]
+                  pendingRevocations:
+                    type: integer
+                    minimum: 0
                   twoFactorRequired:
                     type: boolean
                   summary:

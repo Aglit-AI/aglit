@@ -1,3 +1,4 @@
+import { markRemoteClientLeaseRevoked } from './remote-client-revocation-lease';
 import { devicePairingContext, startDevicePairingServer, type DevicePairingBinding } from '@aglit-ai/crypto/remote-device-pairing';
 import { signRemoteDeviceBootstrap } from './remote-device-identity';
 import * as path from 'node:path';
@@ -1224,6 +1225,7 @@ export class RemoteSessionService {
   }
 
   private async revokeClientEnrollment(session: StoredSession): Promise<void> {
+    markRemoteClientLeaseRevoked(this.storageManager.userDataPath, session.sessionId);
     if (session.signingPublicKey) await this.storageManager.put(STORAGE_DB,
       this.enrollmentRevocationKey(session.userEmail, session.signingPublicKey), { revokedAt: Date.now() });
   }
@@ -1253,6 +1255,7 @@ export class RemoteSessionService {
   private async revokeMintedSession(sessionId: string): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (!session) return;
+    markRemoteClientLeaseRevoked(this.storageManager.userDataPath, sessionId);
     session.status = 'revoked';
     session.revokedAt = this.now();
     this.clearNoncesForSession(sessionId);
@@ -1280,6 +1283,7 @@ export class RemoteSessionService {
     for (const candidate of this.sessions.values()) {
       if (candidate.userEmail !== email || candidate.signingPublicKey !== signingPublicKey ||
           (!fresh && Date.parse(candidate.createdAt) > receivedAt)) continue;
+      markRemoteClientLeaseRevoked(this.storageManager.userDataPath, candidate.sessionId);
       fingerprints.add(candidate.deviceFingerprint);
       if (candidate.status !== 'revoked') modified = true;
       candidate.status = 'revoked';

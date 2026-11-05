@@ -1,4 +1,4 @@
-import { broadcastClientKeyRevocation, retryClientKeyRevocations } from '../services/remote/device-trust-revocation';
+import { broadcastClientKeyRevocation, pendingClientKeyRevocations } from '../services/remote/device-trust-revocation';
 import { UserOAuthRouter } from './user-oauth-router';
 import { consumeLocalSettingsApproval } from '../services/sdk/local-settings-approval';
 import { registerComputerUseAccessControl } from '../services/sdk/computer-use-control';
@@ -2091,10 +2091,7 @@ export function createSystemRouter(
         process.env.AGLIT_API_MODE === 'hmr' || process.env.NODE_ENV !== 'production';
 
       const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
-      const pendingRevocations = await retryClientKeyRevocations(storage, () =>
-        container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId(), remoteSessionService);
-      if (pendingRevocations) return res.status(503).json({ success: false,
-        error: 'Revoked on this computer. Some trusted computers are unavailable; revocation delivery is pending. Retry to check again.' });
+      const pendingRevocations = await pendingClientKeyRevocations(storage);
 
       const summary: RemoteSessionSummary = await remoteSessionService.getSummary({
         includeCodes: true,
@@ -2103,6 +2100,8 @@ export function createSystemRouter(
 
       res.json({
         success: true,
+        revocationProtocolVersion: 1,
+        pendingRevocations,
         twoFactorRequired,
         summary,
       });

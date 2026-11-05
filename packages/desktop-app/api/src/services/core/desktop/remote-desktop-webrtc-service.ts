@@ -1,3 +1,4 @@
+import { isRemoteClientLeaseRevoked } from '../../remote/remote-client-revocation-lease';
 import { remoteClientRequestContext } from '../../remote/remote-client-request-context';
 import { RemoteSessionService } from '../../remote/remote-session-service';
 import * as fs from 'node:fs';
@@ -1210,10 +1211,16 @@ export class RemoteDesktopWebRtcService {
       );
     }
     this.sessions.clear();
+    let removedRevoked = false;
     for (const [sessionId, session] of merged) {
+      if (session.remoteClientSessionId && isRemoteClientLeaseRevoked(this.userDataPath, session.remoteClientSessionId)) {
+        removedRevoked = true;
+        continue;
+      }
       this.sessions.set(sessionId, session);
     }
     this.cleanupExpiredSessions(now);
+    if (removedRevoked) this.persistSessionsToDisk();
   }
 
   private cleanupExpiredSessions(now = Date.now()): void {

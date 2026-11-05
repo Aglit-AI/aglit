@@ -1,3 +1,5 @@
+import { startClientKeyRevocationRetries } from './device-trust-revocation';
+import { RemoteSessionService } from './remote-session-service';
 import { remoteDeviceRegistrationSignature } from '@aglit-ai/types/device-registration';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/generated-routes';
 import { resolveDevelopmentSquadRoutingDeviceId } from './development-squad-routing-identity';
@@ -1036,6 +1038,8 @@ export class RemoteAccessService extends EventEmitter {
    * Should be called during app shutdown to prevent orphaned processes.
    */
   public async shutdown(): Promise<void> {
+    await this.clientRevocationRetries?.stop();
+    this.clientRevocationRetries = undefined;
     this.log('🛑 [RemoteAccess] Shutting down all remote access resources...');
 
     // Stop all agent heartbeats
@@ -1371,8 +1375,14 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
+  private clientRevocationRetries?: ReturnType<typeof startClientKeyRevocationRetries>;
+
   public markRemoteGatewayReady(state: 'initializing' | 'ready'): void {
     const isReady = state === 'ready';
+    if (isReady && !this.clientRevocationRetries) {
+      this.clientRevocationRetries = startClientKeyRevocationRetries(this.storageManager,
+        () => this.getRegisteredDeviceId(), container.resolve(RemoteSessionService));
+    }
     if (this.remoteGatewayReady !== isReady) {
       this.remoteGatewayReady = isReady;
       this.log(

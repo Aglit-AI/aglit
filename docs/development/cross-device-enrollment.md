@@ -163,7 +163,10 @@ before changing local trust. Peers receive signed, sealed revocations over the
 existing enrollment-broadcast transport, validate the current team, account,
 source identity, destination key and nonce, and acknowledge only after persisting
 local revocation. A local outbox records peer acknowledgements. Security inventory
-reads retry at most four outstanding peers; failed peers and jobs rotate so an
+reads report delivery status without driving delivery. The remote gateway starts
+a device-owned retry controller immediately and every five seconds, independent
+of settings visibility. Each pass attempts at most four peers; failed peers and
+jobs rotate so an
 offline peer cannot starve others. Retries cannot expand to a new team or silently
 substitute a changed peer key. No cloud resources or cloud revocation state are
 created.
@@ -210,3 +213,32 @@ Only task-owned client sessions were added/revoked. The original QA identities,
 accounts and peer rosters were retained, and the bounded peer processes stopped.
 This is multi-profile source acceptance on Agle, not distinct physical-machine or
 installed-release acceptance.
+
+
+November 5 follow-up security audit closed two source-level gaps: retry delivery
+had depended on reading settings, and a second native process could merge an
+in-memory WebRTC lease back into the on-disk inventory after deletion. Revocation
+now also writes a deny-only, per-auth-session native marker; every synchronous
+stream-inventory read prunes marked leases, including previously cached leases
+in other processes. Failed marker reads deny access. A newly approved session
+uses a new session ID and is unaffected by an old marker.
+
+The inventory response advertises `revocationProtocolVersion: 1` and an explicit
+`pendingRevocations` count. Successful inventory reads remain successful while
+peer acknowledgements are pending, preserving pairing-dialog consumers. The UI
+disables Revoke when connected to an older backend without this capability.
+
+Bounded actual-source checks passed with an independent child process caching
+both viewer leases before revocation: only the revoked lease disappeared on its
+next read. The two existing idle QA profiles also passed offline/reconnect
+revocation using the autonomous controller, without a settings read or explicit
+retry call. Actual PAKE, native SSH, persisted restart denial, push eligibility,
+control-client preservation, cross-account rejection and nonce replay rejection
+were rechecked. The relay in that check was loopback forwarding of actual signed,
+sealed requests; it was not the full production Worker/private tunnel path.
+
+The live private Dev browser reached device verification and subsequently stayed
+at Connecting. The running Dev API did not advertise the new protocol. No normal
+browser-to-owner Revoke journey, distinct physical-device acceptance, deployed
+Worker path or installed-release security acceptance is claimed. Those remain
+release gates; source/manual service checks are not a substitute for them.
