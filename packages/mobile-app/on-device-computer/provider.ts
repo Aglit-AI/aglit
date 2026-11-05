@@ -325,7 +325,7 @@ export class MobileCodexAdapter {
     const selected = this.selection?.();
     if (useModelProxy) {
       if (!selected?.proxyDeviceId || !selected.sharedModels) throw new Error('Shared model connection unavailable');
-      return selected.sharedModels.catalog(selected.proxyDeviceId);
+      return (await selected.sharedModels.catalog(selected.proxyDeviceId)).map(({ id, name }) => ({ id, name }));
     }
     // Catalog previews choose their auth source independently of saved settings.
     // Native startup clears ephemeral shared tokens and retains local OAuth/history.
