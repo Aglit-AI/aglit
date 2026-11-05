@@ -2127,7 +2127,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           const actorEmail = req.remoteUser?.email?.trim().toLowerCase();
           const originalDeviceId = getLocalSessionDeviceId();
           const employee = await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId);
-          const personalOwner = isAgentSettingsOwnerRequest && !employee && !requestedWorkspaceId &&
+          const personalOwner = (isAgentSettingsOwnerRequest || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath)) && !employee && !requestedWorkspaceId &&
             (await listPackageReferences(attentionStorage)).filter(reference => reference.enabled !== false).length === 0
             ? await readComputerUseHistoryOwner(attentionStorage.userDataPath, originalDeviceId, agentId ?? '')
             : null;

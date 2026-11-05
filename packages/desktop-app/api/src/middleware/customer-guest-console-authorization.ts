@@ -134,6 +134,18 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const configuration=local?await storage.get('customer-local-guest-configuration-v1','agent'):null;
   const managed=!local && managedRuntimeRegistry.filter(entry=>entry.deviceId===deviceId).length===1
     ? await resolveKeyBoundEmployeeScope(storage,deviceId):null;
+  // Registry SDK reads/writes use the same native personal-owner capability as
+  // the authenticated tunnel. Do not make unrelated guest-console tools public.
+  if (!local && !managed && ['getAgentDevices', 'attachAgentDevice'].includes(operationId)) {
+    const personal = await customerPhoneScope(storage, params.agentId);
+    if (personal) {
+      await personal.scope.assertCurrent();
+      bindCustomerGuestConsoleReceipt(req, { agentId: personal.scope.agentId,
+        deviceId: personal.scope.primaryLaptopDeviceId, workspaceId: personal.scope.workspaceId,
+        assertCurrent: personal.scope.assertCurrent, canReadSession: () => false, canReadTask: () => false });
+      return;
+    }
+  }
   if(local && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)))throw Error('Configured guest owner required');
   if(!local && !managed)throw Error('Key-bound managed guest required');
   const receipt=local?configuration as {agentId:string}:managed!;
