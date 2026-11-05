@@ -114,12 +114,12 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
       {proxyOpen && <ModelProxySettings standalone={appearance === 'light'} dialogZIndex={100016}
         onSettingsChange={() => setAttempt(value => value + 1)} />}
     </div>}
+    {showAccountControls && !isMobileNativeRuntimeView() && <AdvancedApiKeySettings key={provider} disabled={disabled} appearance={appearance} provider={provider} model={model}
+      onSaved={() => setAttempt(value => value + 1)} />}
     {showAccountControls && (localDesktop ? <div className="space-y-1.5">
       <button type="button" className="text-sm underline underline-offset-2" onClick={() => setAccountsOpen(true)}>Log in or switch provider account</button>
       <ProviderSetupDialog accountSetupOnly initialProvider={provider === 'custom' ? undefined : provider ?? undefined} zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />
     </div> : <p className="text-xs text-neutral-500">Add provider accounts in the desktop or mobile app on this mini computer.</p>)}
-    {showAccountControls && !isMobileNativeRuntimeView() && <AdvancedApiKeySettings key={provider} disabled={disabled} appearance={appearance} provider={provider} model={model}
-      onSaved={() => setAttempt(value => value + 1)} />}
     {!loaded && failure !== scope && <p role="status" className="text-xs text-neutral-500">Checking available models…</p>}
     {failure === scope && <p role="alert" className="text-xs text-red-700">Couldn’t load models. <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
     {loaded && !modelOptions.length && <p role="status" className="text-xs text-neutral-500">Choose a connected provider account to see its models.</p>}
