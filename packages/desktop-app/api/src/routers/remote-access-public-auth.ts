@@ -43,6 +43,7 @@ import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '../utils/remote-auth-h
 export { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '../utils/remote-auth-headers';
 const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 export const AUTH_ROUTE = '/auth';
+const AUTH_BOOTSTRAP_ROUTE = '/auth/bootstrap';
 const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
 const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
@@ -309,7 +310,7 @@ const normalizeSurfaceRoutePath = (value: string | null | undefined): string => 
 
 export const isRemoteAccessAuthPath = (value: string | null | undefined): boolean => {
   const normalized = normalizeSurfaceRoutePath(value);
-  return normalized === AUTH_ROUTE;
+  return normalized === AUTH_ROUTE || normalized === AUTH_BOOTSTRAP_ROUTE;
 };
 
 const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
@@ -323,6 +324,7 @@ const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
   '/system/user-settings',
   '/system/user-settings/setup-status',
   AUTH_ROUTE,
+  AUTH_BOOTSTRAP_ROUTE,
   '/auth/session',
 ]);
 
@@ -2361,7 +2363,7 @@ const identityProofResponse = (req: RemoteAccessRequest, res: Response): void =>
       const transcript = deviceIdentityProof.transcript;
       const requestBody = req.body as PublicAuthRequestBody | undefined;
       const nonce = readRemoteBootstrapNonce(req);
-      if (req.baseUrl !== REMOTE_ACCESS_API_PREFIX || req.path !== AUTH_ROUTE ||
+      if (req.baseUrl !== REMOTE_ACCESS_API_PREFIX || !isRemoteAccessAuthPath(req.path) ||
           !nonce || !transcript ||
           transcript.deviceId !== deviceId || transcript.sessionId !== sessionId ||
           (body.serverEncryptionPublicKey && body.serverEncryptionPublicKey !== transcript.serverEncryptionPublicKey) ||
@@ -2427,7 +2429,7 @@ export const handleCreatePublicRouteAuthSession = async (
   }
   if (isRemoteScopedAuthRequest(req, body) &&
       (req.method !== 'POST' || req.baseUrl !== REMOTE_ACCESS_API_PREFIX ||
-        req.path !== AUTH_ROUTE || !readRemoteBootstrapNonce(req))) {
+        !isRemoteAccessAuthPath(req.path) || !readRemoteBootstrapNonce(req))) {
     res.setHeader('Cache-Control', 'no-store');
     res.status(426).json({ authenticated: false, reason: 'encrypted_bootstrap_required' });
     return;
