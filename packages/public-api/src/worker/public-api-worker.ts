@@ -265,8 +265,8 @@ const PARENT_PUBLIC_API_ROUTES = [
   // session ID and CSRF token before setting host-scoped cookies. Keep the
   // canonical mounted path explicit so exact route matching does not force a
   // header-only CSRF check before HTML form payloads can be validated.
-  buildRouteMatcher('OPTIONS', /^\/remote-access\/api\/session\/sync$/),
-  buildRouteMatcher('POST', /^\/remote-access\/api\/session\/sync$/),
+  buildRouteMatcher('OPTIONS', /^\/auth\/session\/sync$/),
+  buildRouteMatcher('POST', /^\/auth\/session\/sync$/),
   buildRouteMatcher('POST', /^\/api\/demo-requests$/),
   // Retired notification actions return only a metadata-free error. Encrypted
   // assets keep their isolated capability check in NOTIFICATION_CAPABILITIES.
@@ -617,11 +617,11 @@ app.use(
 
 // The same request-bound remote boundary is installed in parent and standalone.
 for (const path of RETIRED_SESSION_SYNC_PATHS) {
-  app.use(path, c => {
+  app.use(path, async c => {
     c.header('Cache-Control', 'no-store');
     return c.json({ error: 'session_sync_route_retired' }, 410);
   });
-  app.use(`${path}/*`, c => {
+  app.use(`${path}/*`, async c => {
     c.header('Cache-Control', 'no-store');
     return c.json({ error: 'session_sync_route_retired' }, 410);
   });

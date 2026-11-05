@@ -6136,6 +6136,12 @@ function ResolvedRemoteChatPage({
 
   const handleLoginSuccess = (payload?: CompanyEmailLoginSuccessPayload) => {
     if (payload?.authenticated !== true) {
+      if (payload?.authenticated === false && payload.authenticatedEmail) {
+        setShowLoginDialog(false);
+        setIsAuthenticated(false);
+        setError(null);
+        void runSessionValidation({ bypassInFlightGuard: true });
+      }
       return;
     }
     setShowLoginDialog(false);

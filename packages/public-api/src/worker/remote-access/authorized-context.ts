@@ -51,7 +51,6 @@ export type AuthorizedRemoteContext = Readonly<{
   selectedRecord: ScopedRemoteDeviceRecord | null;
   visibleDevices: readonly DeviceRegistration[];
   allowedDeviceIds: readonly string[];
-  remoteSessionDeviceId: string | null;
 }>;
 export type RemoteContextDependencies = {
   authenticate(
