@@ -154,7 +154,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     if (configuredAgent !== undefined && configuredAgent !== agentId) throw new Error('Personal Team task belongs to another employee');
     return { taskId, task, result };
   };
-  const base = { success: true, source_device_id: source.deviceId, employee_id: targetId, target_device_id: targetId, agent_id: agentId };
+  const base = { employee_name: members().find(entry => entry.id === targetId)?.name, success: true, source_device_id: source.deviceId, employee_id: targetId, target_device_id: targetId, agent_id: agentId };
   if (input.action === 'list_tasks') {
     const result = await call({ action: 'list', summary_only: true, limit: input.limit ?? 20,
       ...(input.cursor ? { cursor: input.cursor } : {}), ...(input.search ? { search: input.search } : {}),
@@ -221,7 +221,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     await verifyChat(runSessionId);
     const persisted = await readTask(taskId);
     if (persisted.task.chatSessionId !== runSessionId) throw new Error('Task run chat binding changed; inspect the target task');
-    return { ...base, task_id: taskId, session_id: runSessionId, run_id: run.runId, status: run.status, completion_pending: true };
+    return { ...base, task_id: taskId, ticket_id: persisted.task.ticketId, employee_name: members().find(entry => entry.id === targetId)?.name, session_id: runSessionId, run_id: run.runId, status: run.status, completion_pending: true };
     } catch (error) {
       const pending = error as { approvalPending?: boolean; approvalId?: unknown; action?: unknown };
       if (!pending.approvalPending) throw new Error(String(error instanceof Error ? error.message : error) +
@@ -271,7 +271,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     if (result.action !== 'get_run' || result.taskId !== existing.taskId || run.taskId !== existing.taskId || run.id !== input.run_id || result.agentId !== undefined && result.agentId !== agentId)
       throw new Error('Personal Team task run identity changed');
     if (present(run.chatSessionId)) await verifyChat(run.chatSessionId);
-    return { ...base, task_id: existing.taskId, result };
+    return { ...base, ticket_id: existing.task.ticketId, task_id: existing.taskId, result };
   }
   const originalSessionId = existing.task.chatSessionId;
   if (!present(originalSessionId) || input.session_id !== undefined && input.session_id !== originalSessionId)

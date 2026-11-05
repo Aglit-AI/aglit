@@ -1,3 +1,4 @@
+Object.assign(exports, require('./delegation-notices.cjs'));
 const { resolveCodexUserInput } = require('./codex-adapter.cjs');
 /** Bounded transport replay. Cursors select data only; the host authorizes the session. */
 class SessionEventStream {
@@ -568,6 +569,21 @@ class NativeSessionStore {
         if (existing && existing.content !== text)
             throw new Error('Client message identifier already has different content');
         return Boolean(existing);
+    }
+    // Native host capability only: never mounted as an HTTP/tool action. Delivery is
+    // durable and idempotent in the original conversation, including after restart.
+    async receiveDelegationNotice(sessionId, message) {
+        let added = false;
+        await this.mutate(() => {
+            const conversation = this.entry(sessionId).conversation;
+            if (message.role !== 'system' || message.metadata?.reportedTaskCompletion !== true ||
+                message.metadata?.taskLifecycle?.action !== 'completed' || !message.id)
+                throw new Error('Invalid delegated completion notice');
+            if (conversation.messages.some(item => item.id === message.id)) return;
+            conversation.messages.push({...message, sessionId});
+            conversation.lastActivity = new Date(); added = true;
+        });
+        if (added) this.emit(sessionId, 'message_added', {message: clone({...message, sessionId}), data: clone({...message, sessionId})});
     }
     async publish(sessionId, event) {
         if (event.type === 'text_delta') {

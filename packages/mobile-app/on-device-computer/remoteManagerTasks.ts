@@ -117,10 +117,10 @@ export function createMobileRemoteManagerTasks(
         }
         if (response.jsonrpc !== '2.0' || response.id !== tool.id)
           throw new Error('Manager tool response identity changed');
-        const result = record(response.result), metadata = record(result._meta), outcome = record(metadata.result);
+        const result = record(response.result), resultMetadata = record(result._meta), outcome = record(resultMetadata.result);
         if (response.error || result.isError === true || outcome.success !== true)
           throw new Error('Manager computer rejected the task action; inspect its approval and task state');
-        return { outcome, metadata };
+        return { outcome, metadata: resultMetadata };
       };
       const sourceRoster = async () => {
         const reply = await call({ action: 'list' }, 'Read the authenticated team roster for this source computer');
@@ -193,7 +193,7 @@ export function createMobileRemoteManagerTasks(
             (input.task_id !== reference.delegation.employeeTaskId && input.task_id !== task.ticketId))
           throw new Error('Delegated task read changed identity');
         return { success: true, source_device_id: source.deviceId, employee_id: input.employee_id,
-          task_id: reference.delegation.employeeTaskId, result: reply.outcome };
+          task_id: reference.delegation.employeeTaskId, employee_name: record(reply.metadata.employeeTask).employeeDisplayName, ticket_id: reference.delegation.canonicalTicketId, result: reply.outcome };
       }
       await assertRecipient();
       if (input.action === 'create_task') {
@@ -211,7 +211,7 @@ export function createMobileRemoteManagerTasks(
           throw new Error('Task admission needs review. Inspect team tasks and the original employee chat before retrying.');
         return { success: true, source_device_id: source.deviceId, employee_id: input.employee_id,
           task_id: reference.delegation.employeeTaskId, session_id: reference.employee.sessionId,
-          run_id: employeeResult.runId ?? null, status: employeeResult.status, completion_pending: true };
+          run_id: employeeResult.runId ?? null, status: employeeResult.status, completion_pending: true, employee_name: record(reply.metadata.employeeTask).employeeDisplayName, _meta: reply.metadata };
       }
       const reply = await call({ action: 'continue', employee_id: input.employee_id,
         task_id: input.task_id, objective: input.objective,
@@ -230,7 +230,7 @@ export function createMobileRemoteManagerTasks(
         throw new Error('Follow-up outcome needs review in the original task chat before retrying');
       return { success: true, source_device_id: source.deviceId, employee_id: input.employee_id,
         task_id: reference.delegation.employeeTaskId, session_id: reference.employee.sessionId,
-        follow_up_queued: true, completion_pending: true };
+        run_id: employeeResult.runId ?? input.run_id ?? null, follow_up_queued: true, completion_pending: true, _meta: reply.metadata };
     },
   };
 }
