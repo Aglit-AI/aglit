@@ -44,6 +44,7 @@ import {
   FlaskConical,
   Globe,
   Loader2,
+  Lock,
   Mic,
   Monitor,
   Users,
@@ -1258,6 +1259,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             Icon: Crown,
             status: hasEffectiveAccount ? 'Signed in' : 'Signed out',
           },
+          { id: 'account-security', label: 'Security', description: 'Optional passkey verification for account sign-in.', Icon: Lock },
           { id: 'account-teams', label: 'Teams', description: 'People, workspaces and employee access.', Icon: Users },
           { id: 'account-pipelines', label: 'Pipelines', description: 'Pipelines on your authorized computers.', Icon: Monitor },
           {
@@ -2106,6 +2108,12 @@ export const SettingsDialog = memo(function SettingsDialog({
         return <ManagementSettings view="teams" />;
       case 'account-pipelines':
         return <ManagementSettings view="pipelines" />;
+      case 'account-security':
+        return hasEffectiveAccount ? (
+          <PasskeySettings openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />
+        ) : (
+          <p className="text-sm text-neutral-600">Sign in to manage your account security.</p>
+        );
       case 'account-management-profile':
         return (
           <div className="space-y-4">
@@ -2148,7 +2156,6 @@ export const SettingsDialog = memo(function SettingsDialog({
               )}
             </div>
 
-            {hasEffectiveAccount && <PasskeySettings openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />}
             <div className="rounded-xl border border-red-200 bg-white p-4 shadow-sm">
               <div className="flex items-start gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 bg-white">
