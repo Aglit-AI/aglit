@@ -5777,13 +5777,18 @@ h6 {
 .home-page .home-hero-download-button:hover { background: #242424; }
 .home-hero-store-links { display: flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; }
 .home-page .home-hero-store-links a, .home-hero-store-links > span { color: #737373; }
-.home-hero-command { display: flex; align-items: center; gap: 12px; min-width: 0; border: 1px solid #e0e1e4; border-radius: 5px; padding: 12px; background: #f5f5f6; }
-.home-hero-command code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: nowrap; user-select: text; }
-.home-hero-command button { display: flex; flex-shrink: 0; padding: 4px; border: 0; background: transparent; color: #111; cursor: pointer; }
-.home-hero-actions button:focus-visible { outline: 2px solid #111; outline-offset: 4px; }
+/* Keep the command swipeable while the copy control stays visible. */
+.home-hero-command { display: flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; border: 1px solid #343434; border-radius: 6px; padding: 12px; background: #171717; color: #f5f5f5; }
+.home-hero-command-scroll { min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: #737373 #171717; }
+.home-hero-command code { display: block; width: max-content; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.6; white-space: nowrap; user-select: text; }
+.home-hero-command-prompt { color: #a3a3a3; }
+.home-hero-command button { display: flex; align-items: center; justify-content: center; flex-shrink: 0; min-width: 36px; min-height: 36px; padding: 8px; border: 0; border-radius: 3px; background: transparent; color: #f5f5f5; cursor: pointer; }
+.home-hero-command button:hover { background: #343434; }
+.home-hero-command button:focus-visible, .home-hero-command-scroll:focus-visible { outline: 2px solid #f5f5f5; outline-offset: 2px; }
+.home-hero-actions .home-hero-action-button:focus-visible { outline: 2px solid #111; outline-offset: 4px; }
 @media (max-width: 600px) {
   .home-hero-action-row { flex-wrap: wrap; gap: 12px; padding: 18px 0; }
   .home-hero-action-row > span { flex-basis: 100%; font-size: 18px; }
   .home-hero-download { align-items: flex-start; }
-  .home-hero-command { max-width: 100%; }
+  .home-hero-command { width: 100%; }
 }
