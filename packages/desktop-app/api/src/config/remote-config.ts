@@ -88,7 +88,8 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
   const providerId = (providerEnv?.toLowerCase() as RemoteInfraProviderId) || 'cloudflare';
 
   const domainRoot =
-    process.env.AGLIT_REMOTE_DOMAIN || process.env.DOMAIN || process.env.AGLIT_DOMAIN || 'aglit.ai';
+    process.env.AGLIT_REMOTE_DOMAIN || process.env.DOMAIN || process.env.AGLIT_DOMAIN ||
+    ((process.env.AGLIT_RUNTIME_MODE || process.env.NODE_ENV) === 'development' ? 'aglit.app' : 'aglit.ai');
 
   const defaultAppHostname = `console.${domainRoot}`;
   const appHostname =
@@ -104,7 +105,7 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
       managementUrlEnv.length > 0 ? managementUrlEnv : `https://${appHostname}/api`
     ) || `https://${appHostname}/api`;
 
-  const publicApiUrlEnv = process.env.AGLIT_PUBLIC_API_URL || process.env.PUBLIC_API_URL;
+  const publicApiUrlEnv = process.env.AGLIT_PUBLIC_API_URL || process.env.AGLIT_PUBLIC_API_BASE_URL || process.env.PUBLIC_API_URL;
   const publicApiUrl = publicApiUrlEnv ? normalizeBaseUrl(publicApiUrlEnv) : undefined;
 
   const managedRuntime = process.env.AGLIT_MANAGED_DEVICE === '1' ||
@@ -183,7 +184,8 @@ export function resetRemoteInfraConfigCache(): void {
 
 export function getAppBaseUrl(): string {
   const config = getRemoteInfraConfig();
-  return `https://${config.appHostname}`;
+  const explicitAppHost = process.env.AGLIT_REMOTE_APP_HOST || process.env.AGLIT_APP_HOST || process.env.AGLIT_DOMAIN_HOST;
+  return !explicitAppHost && config.publicApiUrl ? new URL(config.publicApiUrl).origin : `https://${config.appHostname}`;
 }
 
 export function getDomainSuffix(): string {

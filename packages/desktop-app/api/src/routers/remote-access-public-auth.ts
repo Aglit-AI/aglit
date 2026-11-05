@@ -1541,25 +1541,9 @@ const fetchPublicApiEmailAuth = async (
   payload: Record<string, unknown>
 ): Promise<void> => {
   const input = payload as { email: string } | { email: string; code: string };
-  try {
-    await createDesktopPublicApiClient().invoke(path, input);
-    return;
-  } catch (error) {
-    const isDevelopmentRuntime =
-      process.env.AGLIT_RUNTIME_MODE === 'development' || process.env.NODE_ENV === 'development';
-    if (!isDevelopmentRuntime) {
-      throw error;
-    }
-
-    console.warn(
-      '[PublicChat] Local public API email auth failed; retrying against canonical API',
-      {
-        path,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    );
-    await createDesktopPublicApiClient('https://console.aglit.ai').invoke(path, input);
-  }
+  // Authentication stays on the configured environment. Never retry an email
+  // challenge or verification against a different account authority.
+  await createDesktopPublicApiClient().invoke(path, input);
 };
 
 const requestPublicApiEmailChallengeCode = async (email: string): Promise<void> => {

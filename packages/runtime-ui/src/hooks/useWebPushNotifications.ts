@@ -1,3 +1,4 @@
+import { getPublicAppOrigin } from '../config/service-endpoints';
 import { useEffect } from 'react';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import { getRemotePublicApiAuthHeaders } from '../config/api';
@@ -43,7 +44,7 @@ const urlBase64ToArrayBuffer = (value: string): ArrayBuffer => {
 };
 
 const publicApiClient = createPublicApiClient({
-  baseUrl: typeof window !== 'undefined' ? window.location.origin : 'https://console.aglit.ai',
+  baseUrl: getPublicAppOrigin(),
   credentials: 'include',
   resolveHeaders: () => getRemotePublicApiAuthHeaders(),
 });

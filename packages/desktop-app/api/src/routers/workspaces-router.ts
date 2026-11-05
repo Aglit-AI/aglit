@@ -31,7 +31,7 @@ import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-a
 import { createDesktopPublicApiClient } from '../utils/public-api-client';
 import { resolveToolIcon } from '@aglit-ai/types';
 import { UserOAuthRouter } from './user-oauth-router';
-import { getPublicApiBaseUrl } from '../config/remote-config';
+import { getAppBaseUrl, getPublicApiBaseUrl } from '../config/remote-config';
 import { downloadWorkspaceZip } from '../services/package/workspace-zip-download';
 
 const PACKAGE_TRACKING_DATABASE = 'workspaces';
@@ -41,8 +41,8 @@ const LEGACY_DEFAULT_PACKAGE_SLUG = 'aglit-workspace';
 const AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX = 'aglit_reference';
 const AGLIT_COMPANY_DOMAIN = 'aglit.ai';
 const AGLIT_COMPANY_NAME = 'Aglit AI';
-const AGLIT_COMPANY_LOGO_URL = 'https://console.aglit.ai/logo.png';
-const DEFAULT_PUBLIC_API_BASE_URL = 'https://console.aglit.ai/api';
+const aglitCompanyLogoUrl = () => `${getAppBaseUrl()}/logo.png`;
+const defaultPublicApiBaseUrl = () => `${getAppBaseUrl()}/api`;
 const MAX_REFERENCE_HISTORY_ENTRIES = 200;
 const MAX_GIT_HISTORY_ENTRIES = 50;
 const AUTO_REFRESH_MIN_INTERVAL_MS = 60 * 60 * 1000;
@@ -2778,7 +2778,7 @@ function inferMediaMimeType(filePath: string): string | null {
 function resolvePublicApiBaseUrl(): string {
   const configured = toOptionalTrimmedString(process.env.AGLIT_PUBLIC_API_BASE_URL);
   const remoteManagementUrl = toOptionalTrimmedString(process.env.AGLIT_REMOTE_MANAGEMENT_URL);
-  const baseUrl = configured || remoteManagementUrl || DEFAULT_PUBLIC_API_BASE_URL;
+  const baseUrl = configured || remoteManagementUrl || defaultPublicApiBaseUrl();
   return baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
 }
 
@@ -4228,7 +4228,7 @@ function resolveCanonicalCompanyLogoUrl(
 
   const normalizedCompanyId = toOptionalTrimmedString(companyId)?.toLowerCase();
   if (normalizedCompanyId === AGLIT_COMPANY_DOMAIN) {
-    return AGLIT_COMPANY_LOGO_URL;
+    return aglitCompanyLogoUrl();
   }
 
   return undefined;
@@ -5275,7 +5275,7 @@ async function buildServerReferenceRecord(
     (companyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_NAME : existing?.companyName);
   const companyLogoUrl =
     scopedNames.companyLogoUrl ||
-    (companyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_LOGO_URL : existing?.companyLogoUrl);
+    (companyId === AGLIT_COMPANY_DOMAIN ? aglitCompanyLogoUrl() : existing?.companyLogoUrl);
   const remoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
     firstDefinedValue(
       scopedNames.remoteAccessAllowedEmailPatterns,

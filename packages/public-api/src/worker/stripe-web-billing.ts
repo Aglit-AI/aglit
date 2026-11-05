@@ -1,9 +1,14 @@
+import { getAppBaseUrl } from './remote-access/http-security';
 import type { StripeWebBilling } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { accountSubscriptionTrial } from './account-subscription-trial';
 import { UserInformationService } from '../core/services/user-information-service';
 
 export type StripeWebEnv = {
+  DOMAIN_NAME?: string;
+  DEV_ALLOWED_ORIGINS?: string;
+  AGLIT_APP_ORIGIN?: string;
+  ENVIRONMENT?: string;
   USER_REGISTRY: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
   // Separate names intentionally prevent reuse of the retired Stripe account.
@@ -12,7 +17,7 @@ export type StripeWebEnv = {
   STRIPE_WEB_WEBHOOK_SECRET?: string;
 };
 const users = (env: StripeWebEnv) => new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID);
-const returnUrl = 'https://console.aglit.ai/';
+const returnUrl = (env: StripeWebEnv) => `${getAppBaseUrl(env)}/`;
 type Customer = { id: string; metadata?: { aglit_user_id?: string }; email?: string; deleted?: boolean };
 type Subscription = { id: string; status: string; customer: string; metadata?: { aglit_user_id?: string }; items: { data: { price: { id: string }; current_period_end: number }[] } };
 
@@ -91,7 +96,7 @@ export async function stripeWebCheckout(env: StripeWebEnv, userId: string) {
     'subscription_data[metadata][aglit_user_id]': userId,
     ...(trial.trialActive && trial.trialExpiresAt && trial.trialExpiresAt > Date.now() + 48 * 60 * 60 * 1000
       ? { 'subscription_data[trial_end]': String(Math.floor(trial.trialExpiresAt / 1000)) } : {}),
-    success_url: `${returnUrl}?billing=success`, cancel_url: `${returnUrl}?billing=cancelled`,
+    success_url: `${returnUrl(env)}?billing=success`, cancel_url: `${returnUrl(env)}?billing=cancelled`,
   }), `aglit-web-checkout-${customer}-${sessions.data[0]?.id ?? 'initial'}`);
   return { url: session.url };
 }
@@ -100,7 +105,7 @@ export async function stripeWebPortal(env: StripeWebEnv, userId: string) {
   const { user } = await users(env).getUser(userId);
   if (!user.stripeWebBilling?.customerId) throw new Error('No Stripe subscription found');
   const customer = await customerFor(env, userId);
-  const session = await stripe<{ url: string }>(env, 'billing_portal/sessions', new URLSearchParams({ customer, return_url: returnUrl }));
+  const session = await stripe<{ url: string }>(env, 'billing_portal/sessions', new URLSearchParams({ customer, return_url: returnUrl(env) }));
   return { url: session.url };
 }
 

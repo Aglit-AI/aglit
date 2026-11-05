@@ -1,3 +1,4 @@
+import { getAppBaseUrl } from './remote-access/http-security';
 import { Hono, type Context } from 'hono';
 
 import type { GmailSendEnv } from './gmail-send-service';
@@ -80,7 +81,7 @@ export async function deliverTeamInvitation(
         env,
         // This is the configured public sender, exactly as for login codes.
         // Employee Send-as aliases use the separate verified alias path.
-        buildTeamWelcomeEmail(team, claim.member, env.ENVIRONMENT, senderEmail, false).raw
+        buildTeamWelcomeEmail(team, claim.member, env.ENVIRONMENT, senderEmail, false, getAppBaseUrl(env)).raw
       );
     }
   } catch (failure) {

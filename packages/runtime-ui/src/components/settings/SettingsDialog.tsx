@@ -1260,6 +1260,10 @@ export const SettingsDialog = memo(function SettingsDialog({
             Icon: Crown,
             status: hasEffectiveAccount ? 'Signed in' : 'Signed out',
           },
+          ...(!getRemoteRuntime().enabled && typeof window.electronAPI?.invoke === 'function' ? [{
+            id: 'devices-overview', label: 'This computer',
+            description: 'Anywhere Access and this computer’s device identity.', Icon: Monitor,
+          }] : []),
           { id: 'account-security', label: 'Security', description: 'Optional passkey verification for account sign-in.', Icon: Lock },
           { id: 'account-teams', label: 'Teams', description: 'People, workspaces and employee access.', Icon: Users },
           { id: 'account-pipelines', label: 'Pipelines', description: 'Pipelines on your authorized computers.', Icon: Monitor },
