@@ -42,8 +42,10 @@ async function createUi(interactive) {
     pipelines(value) {
       p.note((value.devices.length ? value.devices.map(device => `${clean(device.name)}${device.platform ? ' · ' + clean(device.platform) : ''}`).join('\n') + '\n\n' : 'No authorized pipeline devices.\n\n'), 'Pipeline devices');
     },
-    account: email => answer(p.select({ message: 'Aglit account', initialValue: 'keep',
-      options: [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] })),
+    account: email => answer(p.select({ message: 'Aglit account', initialValue: email ? 'keep' : 'local',
+      options: email ? [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] :
+        [{value:'local',label:'Continue locally'},{value:'login',label:'Sign in to Aglit',hint:'Access your teams and other computers'}] })),
+    anywhereAccess: () => answer(p.confirm({message:'Enable Anywhere Access',initialValue:false,active:'Yes',inactive:'Not now'})),
     modelConnection: (connections, preferred) => answer(p.select({ message:'AI provider', initialValue:preferred,
       options:connections.map(value=>({value:value.id,label:clean(value.name),hint:value.kind==='remote'?'Shared account':'This computer'})) })),
     async step(label, action) {
