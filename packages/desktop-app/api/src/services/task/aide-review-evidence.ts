@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { PathManager } from '../../utils/path-manager';
+import { assertCanonicalChatScope } from '../../middleware/canonical-chat-scope';
 import { constants } from 'node:fs';
 import { open, lstat } from 'node:fs/promises';
 import path from 'node:path';
@@ -255,6 +258,15 @@ export async function inspectAideReview(input: {
   const roots = producerHistory ? [producerHistory.sessionPath,
     ...(typeof producerHistory.sessionContext.project === 'string' && path.isAbsolute(producerHistory.sessionContext.project)
       ? [producerHistory.sessionContext.project] : [])] : [];
+  if (producerHistory) {
+    // session_write retains artifacts in the canonical global session directory.
+    // Admit only this authenticated task's alias, never a model-supplied root.
+    const userDataPath = PathManager.getUserDataPath();
+    assertCanonicalChatScope({ userDataPath, sessionId: producerSessionId,
+      authorizedAgentId: producerAgent, authorizedDeviceId: getLocalSessionDeviceId(),
+      requiredTaskId: input.producerTask.id, requirePersistedScope: true });
+    roots.push(path.join(userDataPath, 'sessions', producerSessionId));
+  }
   const result = await validateAideReviewEvidence({ goalSha256: input.goalSha256, history: cachedHistory,
     producer: { task: input.producerTask, run: input.producerRun, agentId: producerAgent,
       deviceId: producerHistory?.sessionContext.deviceId ?? '', artifactRoots: roots },
