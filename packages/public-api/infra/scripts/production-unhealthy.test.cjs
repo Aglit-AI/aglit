@@ -45,7 +45,7 @@ test('only genuine public HTTP observations permit honest unhealthy reconciliati
     if(url.endsWith('fixture.js'))return new Response('ok',{status:200});
     if(url==='https://console.aglit.ai/health')return new Response(JSON.stringify({status:'healthy'}),{status:200,headers});
     if(url==='https://3p-api.aglit.ai/health')return new Response(JSON.stringify({worker:'3PAPIWorker'}),{status:200,headers});
-    if(url.endsWith('/runner'))return new Response(JSON.stringify({error:'Not found'}),{status:404,headers});
+    if(url.endsWith('/runner'))return new Response(JSON.stringify({error:'cloud_pipeline_retired',message:'Pipelines are stored and controlled on your computers. Use Remote Access.'}),{status:410,headers});
     return new Response(JSON.stringify({error:'Unauthorized'}),{status:401,headers});
   }return realFetch('http://127.0.0.1:'+server.address().port,options);};
  try{

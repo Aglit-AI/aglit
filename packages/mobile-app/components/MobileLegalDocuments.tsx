@@ -1,3 +1,4 @@
+import { mobileAppBoundDomains } from '../config/mobileBrowserPolicy';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Linking, Modal, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
@@ -39,7 +40,7 @@ export function MobileLegalDocuments({ children }: { children: ReactNode }) {
         {failed ? <View style={s.failure}>
           <Text accessibilityRole="alert">Unable to load this document. Check your connection and try again.</Text>
           <Pressable accessibilityRole="button" onPress={() => { setFailed(false); setLoading(true); setAttempt(value => value + 1); }} style={s.back}><Text style={s.backText}>Retry</Text></Pressable>
-        </View> : document && <WebView key={`${document.id}:${attempt}`} style={s.webview}
+        </View> : document && <WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} key={`${document.id}:${attempt}`} style={s.webview}
           source={{ uri: `${document.url}?client=mobile` }} originWhitelist={['*']}
           onShouldStartLoadWithRequest={request => {
             if (request.isTopFrame !== false && request.navigationType === 'click' && request.url.startsWith('mailto:')) {

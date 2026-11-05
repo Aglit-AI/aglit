@@ -1,15 +1,15 @@
-# Remote Access Webhook API
-# Routes: /remote-access/webhooks/*
-# These routes are exposed on the remote webhook server.
+# Third-party Webhook Integration API
+# Routes: /integrations/webhooks/*
+# These API-key authenticated integrations are outside the remote device E2EE channel.
 
-/remote-access/webhooks/{eventType}:
+/integrations/webhooks/{eventType}:
   post:
     operationId: remoteAccessWebhookEvent
     summary: Deliver a webhook event to tasks
     description: |
       Accepts a webhook event and triggers tasks that subscribe to the matching event type.
       Task webhook API key authentication is required.
-    tags: [Remote Access - Webhooks]
+    tags: [Integrations - Webhooks]
     parameters:
       - name: eventType
         in: path

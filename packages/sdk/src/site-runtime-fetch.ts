@@ -1,6 +1,8 @@
-import { createPublicApiSecurityManager, type PublicApiSecurityBootstrapPayload } from '@aglit-ai/public-api-client/browser-remote-session-manager';
-import { verifyRemoteBootstrapIdentity } from '@aglit-ai/public-api-client/browser-device-identity';
+import { createPublicApiSecurityManager } from '@aglit-ai/public-api-client/browser-remote-session-manager';
+import { authenticateRemoteDevicePairing, verifyRemoteBootstrapIdentity } from '@aglit-ai/public-api-client/browser-device-identity';
+import type { DevicePairingRequest } from '@aglit-ai/crypto/remote-device-pairing';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
+import { isRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types/generated/runtime-api-types';
 import type { FetchLike } from './http';
 
@@ -28,6 +30,8 @@ const enterVerificationCode = (deviceId: string, signal?: AbortSignal): Promise<
     const input = document.createElement('input');
     input.autocomplete = 'one-time-code';
     input.inputMode = 'numeric';
+    input.pattern = '[0-9]{6}';
+    input.maxLength = 6;
     input.required = true;
     const submit = document.createElement('button');
     submit.type = 'submit';
@@ -106,8 +110,8 @@ export function createAuthenticatedSiteRuntimeFetch(options: SiteRuntimeFetchOpt
       authenticatedEmail: email,
       signingKeyExtractable: false,
       logPrefix: '[SiteRuntime]',
-      request: async body => {
-        const auth = async (verification?: { challengeId: string; code: string }) => {
+      request: async (body, { requestNonce }) => {
+        const auth = async (verification?: { challengeId: string; pairing: DevicePairingRequest }) => {
           const prepared = runtime.prepare(RuntimeApiEndpoint.AUTHENTICATE, {
             ...body, deviceId,
             signingKeyAlgorithm: body.signingKeyAlgorithm === 'Ed25519' || body.signingKeyAlgorithm === 'RSA-SHA256'
@@ -120,6 +124,8 @@ export function createAuthenticatedSiteRuntimeFetch(options: SiteRuntimeFetchOpt
               'Content-Type': 'application/json',
               'X-Aglit-Client-Instance': clientInstanceId,
               'X-Requested-With': 'XMLHttpRequest',
+              'X-Aglit-Bootstrap-Version': '2',
+              'X-Aglit-Bootstrap-Nonce': requestNonce,
               ...(options.runtimeSessionId ? { 'X-Aglit-Runtime-Session-Id': options.runtimeSessionId } : {}),
             },
             body: JSON.stringify(prepared.body),
@@ -129,17 +135,23 @@ export function createAuthenticatedSiteRuntimeFetch(options: SiteRuntimeFetchOpt
           return payload;
         };
         let payload = await auth();
-        if (payload.authenticated !== true) {
+        if (!isRemoteBootstrapEnvelope(payload)) {
           if (payload.requiresApiKey === true) throw new Error('This computer requires its existing API-key setup before connecting');
           const challenge = asRecord(payload.challenge);
           const challengeId = typeof challenge.id === 'string' ? challenge.id
             : typeof challenge.challengeId === 'string' ? challenge.challengeId : null;
           if (!challengeId) throw new Error('Complete this computer’s existing access verification before connecting');
           const code = await enterVerificationCode(deviceId, options.signal);
-          payload = await auth({ challengeId, code });
+          payload = await authenticateRemoteDevicePairing({
+            code,
+            binding: { deviceId, authenticatedEmail: email, challengeId, clientInstanceId,
+              clientSigningPublicKey: body.signingPublicKey,
+              clientEncryptionPublicKey: body.encryptionPublicKey },
+            request: pairing => auth({ challengeId, pairing }),
+          }) ?? {};
         }
-        if (payload.authenticated !== true) throw new Error('Computer verification was not accepted');
-        return payload as PublicApiSecurityBootstrapPayload;
+        if (!isRemoteBootstrapEnvelope(payload)) throw new Error('Computer verification was not accepted');
+        return payload;
       },
     });
     if (!result || !sessionToken || !cryptoSessionId) throw new Error('Verified computer session is unavailable');

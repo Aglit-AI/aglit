@@ -8,6 +8,25 @@ import type { RemoteSessionRecord } from '../remote-access/deviceSessionSelectio
 
 type Provider = Parameters<typeof prepareEncryptedRemoteSessionRequest>[1];
 const denied = (message: string, status = 403) => Object.assign(new Error(message), { status });
+const plainRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+/** Only stable error identifiers cross the native tool boundary; never expose response bodies. */
+function safeFailureDiagnostic(payload: unknown): string | null {
+  const root = plainRecord(payload), failure = root.error;
+  const pieces: string[] = [];
+  if (typeof failure === 'string' && /^[a-z][a-z0-9_:-]{0,63}$/.test(failure)) pieces.push(`reason=${failure}`);
+  const error = plainRecord(failure);
+  if (typeof error.code === 'number' && Number.isSafeInteger(error.code)) pieces.push(`rpc=${error.code}`);
+  const data = plainRecord(error.data);
+  if (typeof data.requiredParameter === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(data.requiredParameter)) pieces.push('required=' + data.requiredParameter);
+  if (Array.isArray(data.issues)) for (const entry of data.issues.slice(0, 3)) {
+    const issue = plainRecord(entry);
+    const path = issue.path, code = issue.code;
+    if (typeof path === 'string' && /^[A-Za-z0-9_$.[\]-]{1,64}$/.test(path) &&
+        typeof code === 'string' && /^[a-z_]{1,32}$/.test(code)) pieces.push(`issue=${path}:${code}`);
+  }
+  return pieces.length ? pieces.join(',') : null;
+}
 async function readBoundedResponse(response: Response): Promise<string> {
   const maximum = 8 * 1024 * 1024;
   const advertised = response.headers.get('content-length');
@@ -37,12 +56,14 @@ async function readBoundedResponse(response: Response): Promise<string> {
   return new Response(bytes).text();
 }
 export type NativeDeviceAssetContext = {
+  /** Account lifetime, independent of the currently displayed remote document. */
+  accountScopeId?: string;
   scopeId: string;
   accountId: string | null;
   deviceIds: readonly string[];
   sessions: Record<string, RemoteSessionRecord>;
-  signing: Provider['signing'];
-  encryption: Provider['encryption'];
+  signing: Provider['signing'] & { publicKeyBase64?: string };
+  encryption: Provider['encryption'] & { publicKeyBase64?: string };
   headers: Record<string, string>;
   runtimeBaseUrl: string;
   signal?: AbortSignal;
@@ -50,7 +71,7 @@ export type NativeDeviceAssetContext = {
 
 /** Native callers construct closed operation requests; never expose this as a WebView HTTP proxy. */
 export async function performVerifiedMobileDeviceRequest(
-  scopeId: string, deviceId: string, request: { method: 'GET' | 'POST'; path: string; body?: unknown },
+  scopeId: string, deviceId: string, request: { method: 'GET' | 'POST'; path: string; body?: unknown; timeoutMs?: number },
   getContext: () => NativeDeviceAssetContext
 ): Promise<Record<string, unknown>> {
   const context = getContext();
@@ -88,10 +109,12 @@ export async function performVerifiedMobileDeviceRequest(
     getCachedAesKey: () => null,
   });
   assertCurrent();
+  const timeoutMs = request.timeoutMs ?? 15000;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) throw denied('invalid_device_request_timeout', 400);
   const controller = new AbortController();
   const abort = () => controller.abort();
   context.signal?.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     let response: Response;
     try {
@@ -105,7 +128,19 @@ export async function performVerifiedMobileDeviceRequest(
         error instanceof TypeError ? 503 : 403);
     }
     assertCurrent();
-    if (!response.ok) throw denied(`native_asset_read_failed_${response.status}`, response.status);
+    if (!response.ok) {
+      let diagnostic: string | null = null;
+      try {
+        const encodedError = await readBoundedResponse(response);
+        if (encodedError.length <= 65536) {
+          const parsed = JSON.parse(encodedError) as unknown;
+          let decoded = parsed;
+          try { decoded = prepared.decryptResponse?.(parsed, response.status) ?? parsed; } catch { /* Plain JSON errors have no device envelope. */ }
+          diagnostic = safeFailureDiagnostic(decoded) ?? safeFailureDiagnostic(parsed);
+        }
+      } catch { /* Preserve the HTTP status when an error body is unavailable. */ }
+      throw Object.assign(denied(`native_asset_read_failed_${response.status}`, response.status), { diagnostic });
+    }
     if (!response.headers.get('content-type')?.includes('application/json')) throw denied('authenticated_asset_required');
     const encoded = await readBoundedResponse(response);
     assertCurrent();

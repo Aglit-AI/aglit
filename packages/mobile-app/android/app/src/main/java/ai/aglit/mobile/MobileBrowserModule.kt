@@ -16,6 +16,9 @@ import android.widget.FrameLayout
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.JavaScriptReplyProxy
 import app.aglit.mobile.AglitVitreHost
 import com.facebook.react.bridge.*
 import com.facebook.react.modules.core.DeviceEventManagerModule
@@ -36,6 +39,13 @@ private fun securePageNavigation(raw: String): Boolean = runCatching {
   val url = java.net.URI(raw)
   url.scheme.equals("https", true) && url.host != null && url.rawUserInfo == null
 }.getOrDefault(false)
+
+private fun browserAccountOrigin(raw: String?): String? = runCatching {
+  val uri = java.net.URI(raw ?: return null)
+  if (uri.scheme != "https" || uri.rawUserInfo != null || uri.port !in listOf(-1, 443) ||
+      uri.host !in listOf("console.aglit.ai", "console.aglit.app")) return null
+  "https://" + uri.host
+}.getOrNull()
 
 /** Native storage selector only. The app still owns tool admission and live tab refs. */
 class MobileBrowserScope(context: ThemedReactContext) : ReactViewGroup(context) {
@@ -74,6 +84,7 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
       check(view.web != null && view.scope()?.profileReady == true && view.scope() === view.boundScope) { "Browser tab belongs to another computer" }
       return view
     }
+    fun accountBridgeSupported() = supported() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
     private val deletedProfiles = mutableSetOf<String>()
     fun deleteProfiles(ids: Set<String>) {
       deletedProfiles.addAll(ids)
@@ -83,6 +94,83 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
   }
   var tabId = ""
     set(value) { if (tabs[field]?.get() === this) tabs.remove(field); field = value; register() }
+  private val accountViewId = UUID.randomUUID().toString()
+  private var accountBridgeRaw = ""
+  private var installedAccountBridge = ""
+  private var accountScopeId = ""
+  private var accountOrigin = ""
+  private var accountDocument = ""
+  private var accountPageGeneration = 0L
+  private var accountScript: ScriptHandler? = null
+  private var accountListener = false
+  fun configureAccountBridge(value: String?) {
+    accountBridgeRaw = value.orEmpty()
+    installAccountBridge()
+  }
+  private fun removeAccountBridge(view: WebView) {
+    accountScript?.remove(); accountScript = null
+    if (accountListener) WebViewCompat.removeWebMessageListener(view, "aglitNativeAccount")
+    accountListener = false; accountDocument = ""; accountPageGeneration++
+    accountScopeId = ""; accountOrigin = ""; installedAccountBridge = ""
+  }
+  private fun installAccountBridge() {
+    val view = web ?: return
+    val owner = scope()?.takeIf { it.profileReady && it === boundScope } ?: return
+    if (accountBridgeRaw == installedAccountBridge) return
+    removeAccountBridge(view)
+    if (accountBridgeRaw.isEmpty() || !accountBridgeSupported()) return
+    runCatching {
+      check(accountBridgeRaw.length <= 400000)
+      val config = JSONObject(accountBridgeRaw)
+      check(config.keys().asSequence().toSet() == setOf("origin", "scope_id", "script"))
+      val origin = browserAccountOrigin(config.getString("origin"))
+      check(origin != null && origin == browserAccountOrigin(owner.aglitOrigin))
+      val scopeId = config.getString("scope_id")
+      check(scopeId.matches(Regex("[A-Za-z0-9-]{1,128}")))
+      val script = config.getString("script")
+      check(script.length <= 300000)
+      accountOrigin = origin; accountScopeId = scopeId
+      WebViewCompat.addWebMessageListener(view, "aglitNativeAccount", setOf(origin),
+        object : WebViewCompat.WebMessageListener {
+          override fun onPostMessage(v: WebView, message: WebMessageCompat, sourceOrigin: Uri,
+            isMainFrame: Boolean, replyProxy: JavaScriptReplyProxy) {
+            if (disposed || !isMainFrame || web !== v || scope() !== owner || !owner.profileReady ||
+                browserAccountOrigin(sourceOrigin.toString()) != accountOrigin ||
+                browserAccountOrigin(v.url) != accountOrigin) return
+            val raw = runCatching { message.data }.getOrNull() ?: return
+            if (raw.length > 13 * 1024 * 1024) return
+            val envelope = runCatching { JSONObject(raw) }.getOrNull() ?: return
+            if (envelope.optInt("version") != 1 || envelope.optString("scope_id") != accountScopeId) return
+            val document = envelope.optString("document_id")
+            if (!document.matches(Regex("[a-f0-9]{32}"))) return
+            val hello = envelope.optJSONObject("message")?.optString("type") == "browserAccountHello"
+            if (accountDocument.isEmpty() && hello) accountDocument = document
+            if (accountDocument != document) return
+            val data = Arguments.createMap().apply {
+              putString("tab_id", tabId); putString("view_id", accountViewId)
+              putDouble("page_generation", accountPageGeneration.toDouble())
+              putString("origin", accountOrigin); putString("url", v.url.orEmpty()); putString("data", raw)
+            }
+            react.getJSModule(RCTEventEmitter::class.java).receiveEvent(id, "topAccountMessage", data)
+          }
+        })
+      accountListener = true
+      accountScript = WebViewCompat.addDocumentStartJavaScript(view, script, setOf(origin))
+      installedAccountBridge = accountBridgeRaw
+      if (browserAccountOrigin(view.url) == origin) view.evaluateJavascript(script, null)
+    }.onFailure { removeAccountBridge(view) }
+  }
+  fun replyAccount(scopeId: String, viewId: String, generation: Double, document: String, script: String, promise: Promise) {
+    val view = web ?: error("Browser tab closed")
+    check(!disposed && scope() === boundScope && boundScope?.profileReady == true &&
+      accountScopeId == scopeId && accountViewId == viewId && accountPageGeneration.toDouble() == generation &&
+      accountDocument == document && document.matches(Regex("[a-f0-9]{32}")) &&
+      browserAccountOrigin(view.url) == accountOrigin &&
+      browserAccountOrigin(boundScope?.aglitOrigin) == accountOrigin && script.length <= 13 * 1024 * 1024) { "Native browser document changed" }
+    val guarded = "if(location.origin===" + JSONObject.quote(accountOrigin) +
+      "&&window.__AGLIT_BROWSER_NATIVE_DOCUMENT__===" + JSONObject.quote(document) + "){" + script + "}"
+    view.evaluateJavascript(guarded) { promise.resolve(null) }
+  }
   private var boundScope: MobileBrowserScope? = null
   private var web: WebView? = null
   private var host: AglitVitreHost? = null
@@ -118,7 +206,7 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
     if (disposed) return
     if (web != null) {
       if (boundScope !== owner) { if (tabs[tabId]?.get() === this) tabs.remove(tabId); error = "Browser tab scope changed"; changed() }
-      return
+      installAccountBridge(); return
     }
     if (!supported()) { error = "Update Android System WebView to open this browser with separate profiles."; changed(); return }
     var candidate: WebView? = null
@@ -134,6 +222,7 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
         mediaPlaybackRequiresUserGesture = true
       }
       boundScope = owner; web = view
+      installAccountBridge()
       host = AglitVitreHost(view) { raw ->
         val payload = JSONObject(raw).put("tabId", tabId).put("website", Uri.parse(view.url ?: "").host ?: "this website")
         react.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit("MobileVitreApproval", payload.toString())
@@ -149,6 +238,7 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
         }
         override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? = delegate.shouldInterceptRequest(v, request)
         override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) {
+          accountPageGeneration++; accountDocument = ""
           error = ""; failedURL = null; loading = true
           delegate.onPageStarted(v, url, favicon); changed()
         }
@@ -264,7 +354,7 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
     if (tabs[tabId]?.get() === this) tabs.remove(tabId)
     host?.close(); host = null; calls.clear(); queued.clear()
     leaseSubscriptions.keys.toList().forEach { clearCallLease(it) }; callLeases.clear()
-    web?.let { view -> view.stopLoading(); WebViewCompat.getProfile(view).cookieManager.flush(); removeView(view); view.destroy() }; web = null
+    web?.let { view -> removeAccountBridge(view); view.stopLoading(); WebViewCompat.getProfile(view).cookieManager.flush(); removeView(view); view.destroy() }; web = null
   }
 }
 
@@ -281,17 +371,20 @@ class MobileBrowserViewManager : SimpleViewManager<MobileBrowserView>() {
   override fun getName() = "MobileBrowserView"
   override fun createViewInstance(context: ThemedReactContext) = MobileBrowserView(context)
   @ReactProp(name = "tabId") fun tab(view: MobileBrowserView, value: String?) { view.tabId = value.orEmpty() }
+  @ReactProp(name = "accountBridge") fun account(view: MobileBrowserView, value: String?) { view.configureAccountBridge(value) }
   override fun onDropViewInstance(view: MobileBrowserView) { view.dispose(); super.onDropViewInstance(view) }
-  override fun getExportedCustomBubblingEventTypeConstants(): MutableMap<String, Any> = mutableMapOf("topChange" to mapOf("phasedRegistrationNames" to mapOf("bubbled" to "onChange", "captured" to "onChangeCapture")))
+  override fun getExportedCustomBubblingEventTypeConstants(): MutableMap<String, Any> = mutableMapOf("topChange" to mapOf("phasedRegistrationNames" to mapOf("bubbled" to "onChange", "captured" to "onChangeCapture")), "topAccountMessage" to mapOf("phasedRegistrationNames" to mapOf("bubbled" to "onAccountMessage", "captured" to "onAccountMessageCapture")))
 }
 class MobileBrowserModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   override fun getName() = "MobileBrowserModule"
-  override fun getConstants(): MutableMap<String, Any> = mutableMapOf("available" to true, "renderAvailable" to true, "mcpAvailable" to true, "persistentProfiles" to true)
+  override fun getConstants(): MutableMap<String, Any> = mutableMapOf("available" to true, "renderAvailable" to true, "mcpAvailable" to true, "persistentProfiles" to true, "accountSessionBridgeAvailable" to MobileBrowserView.accountBridgeSupported())
   private fun action(id: String, promise: Promise, block: (MobileBrowserView) -> Unit) {
     UiThreadUtil.runOnUiThread {
       try { block(MobileBrowserView.tab(id)) } catch (failure: Exception) { promise.reject("browser", failure.message, failure) }
     }
   }
+  @ReactMethod fun replyAccountForTab(id: String, scopeId: String, viewId: String, generation: Double,
+    document: String, script: String, promise: Promise) = action(id, promise) { it.replyAccount(scopeId, viewId, generation, document, script, promise) }
   @ReactMethod fun snapshotDesktopThumbnail(viewTag: Int, promise: Promise) {
     UiThreadUtil.runOnUiThread {
       var bitmap: Bitmap? = null

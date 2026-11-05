@@ -1,8 +1,13 @@
 import * as SecureStore from 'expo-secure-store';
+import * as ExpoCrypto from 'expo-crypto';
 import {
+  arrayBufferToBase64,
+  decryptPayload,
+  deriveAESKey,
   getManagedDeviceIdentityFingerprint,
   type DeviceIdentityProof,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 
 import { inferSigningAlgorithm } from '../config/mobileAppConstants';
 import {
@@ -99,6 +104,10 @@ export async function bootstrapVerifiedMobileDeviceSession(
   headers['Content-Type'] = 'application/json';
   headers['X-Requested-With'] = 'XMLHttpRequest';
   headers['X-Aglit-Client-Instance'] = clientInstanceId;
+  const requestNonce = arrayBufferToBase64(ExpoCrypto.getRandomBytes(32))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  headers['X-Aglit-Bootstrap-Version'] = '2';
+  headers['X-Aglit-Bootstrap-Nonce'] = requestNonce;
 
   let response: Response;
   try {
@@ -134,7 +143,17 @@ export async function bootstrapVerifiedMobileDeviceSession(
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       throw sessionError('Verified device bootstrap required', 403);
     }
-    payload = value as Record<string, unknown>;
+    payload = await openRemoteBootstrapEnvelope<Record<string, unknown>>(value, {
+      requestNonce,
+      httpStatus: response.status,
+      path: '/remote-access/api/auth',
+      deviceId,
+      authenticatedEmail: accountId,
+      clientEncryptionPublicKey: encryption.publicKeyBase64,
+      clientSigningPublicKey: signing.publicKeyBase64,
+    }, (envelope, serverPublicKey) =>
+      decryptPayload(deriveAESKey(encryption.privateKeyBase64, serverPublicKey), envelope));
+    assertCurrent();
   } catch {
     assertCurrent();
     throw sessionError('Verified device bootstrap required', 403);

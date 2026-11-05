@@ -49,7 +49,7 @@ import {
 import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess } from './team-device-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
-import { resolveRemoteRouteInputs } from './request-scope';
+import { REMOTE_PIPELINE_DEVICE_CATALOG_PATH, resolveRemoteRouteInputs } from './request-scope';
 import { isVoiceWebSocketPath, readVoiceWebSocketProtocol, VOICE_WEBSOCKET_PROTOCOL } from './voice-websocket-protocol';
 
 export {
@@ -134,8 +134,6 @@ type HonoRequestContext = Context;
 
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
 const REMOTE_API_PREFIX = '/remote-access/api';
-const REMOTE_USER_API_PREFIX = '/remote-access/user/api';
-const REMOTE_PUBLIC_API_PREFIX = '/remote-access/public/api';
 const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
 const REMOTE_ACCESS_AUTH_PATH = `${REMOTE_API_PREFIX}/auth`;
 
@@ -1013,12 +1011,12 @@ const buildSessionSyncOrigins = (env: RemoteChatEnv): Set<string> => {
   return new Set([...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins]);
 };
 
-const SESSION_SYNC_CANONICAL_PATH = `${REMOTE_API_PREFIX}/session/sync`;
-const SESSION_SYNC_PATHS = [
-  SESSION_SYNC_CANONICAL_PATH,
-  `${REMOTE_USER_API_PREFIX}/session/sync`,
-  `${REMOTE_PUBLIC_API_PREFIX}/session/sync`,
-];
+const SESSION_SYNC_CANONICAL_PATH = '/auth/session/sync';
+export const RETIRED_SESSION_SYNC_PATHS = [
+  `${REMOTE_API_PREFIX}/session/sync`,
+  '/remote-access/user/api/session/sync',
+  '/remote-access/public/api/session/sync',
+] as const;
 
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
@@ -1425,7 +1423,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         return c.json({ error: 'private_ssh_owner_required' }, 403);
     }
     if (principal.kind === 'public' || principal.kind === 'handler-capability') return empty;
-    const pipelineCatalog = inputs.pathname === '/remote-access/api/pipelines' && !inputs.target.explicitDevice;
+    const pipelineCatalog = inputs.pathname === REMOTE_PIPELINE_DEVICE_CATALOG_PATH ||
+      (inputs.pathname === '/remote-access/api/pipelines' && !inputs.target.explicitDevice);
     const suppliedDevices = [...inputs.claims.deviceIds];
     const workspaceIds = [...inputs.claims.workspaceIds];
     if (principal.kind !== 'human') {
@@ -1472,7 +1471,9 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       };
       let deviceId = inputs.target.deviceId;
       let remoteSessionDeviceId: string | null = null;
-      if (!pipelineCatalog && inputs.credentials.remoteSessionToken) remoteSessionDeviceId = await loadRemoteSessionDeviceMapping(env, userId, inputs.credentials.remoteSessionToken);
+      if (!pipelineCatalog && inputs.credentials.remoteSessionToken &&
+          !(inputs.isAuth && c.req.method === 'POST' && c.req.header('x-aglit-bootstrap-version') === '2'))
+        remoteSessionDeviceId = await loadRemoteSessionDeviceMapping(env, userId, inputs.credentials.remoteSessionToken);
       if (!deviceId && remoteSessionDeviceId) { deviceId = remoteSessionDeviceId; suppliedDevices.push(deviceId); }
       if (!deviceId && inputs.isAuth && c.req.method === 'POST') {
         const body = await c.req.raw.clone().json().catch(() => null);
@@ -2173,6 +2174,8 @@ const createProxiedRequest = async (
     targetUrlObj.pathname === `${REMOTE_API_PREFIX}/auth` ||
     targetUrlObj.pathname.endsWith('/sessions/auth') ||
     targetUrlObj.pathname === `${REMOTE_API_PREFIX}/sessions`;
+  const isSealedBootstrap = isBootstrapAuthRequest &&
+    original.headers.get('x-aglit-bootstrap-version') === '2';
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
   const originalAcceptHeader = headers.get('accept') ?? headers.get('Accept') ?? '';
   const remoteSessionCookie =
@@ -2193,7 +2196,8 @@ const createProxiedRequest = async (
         typeof body.challengeId !== 'string' && typeof body.code !== 'string' && body.requestCode !== true;
     } catch { /* Opaque/encrypted request bodies are forwarded unchanged. */ }
   }
-  const stripRemoteSessionHeader = options?.stripRemoteSessionHeader === true || initialKeyEnrollment;
+  const stripRemoteSessionHeader = options?.stripRemoteSessionHeader === true ||
+    initialKeyEnrollment || isSealedBootstrap;
 
   // Remove sensitive headers so we never leak end-user credentials or cookies
   headers.delete('authorization');
@@ -3119,16 +3123,22 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const contentType = response.headers.get('content-type') ?? '';
     const isJson = contentType.toLowerCase().includes('application/json');
     const bodyText = await response.text().catch(() => '');
+    const v2AuthPost = isAuthRequest && c.req.raw.method === 'POST' && response.ok &&
+      c.req.header('x-aglit-bootstrap-version') === '2';
 
     if (isJson) {
       let parsed: unknown = null;
       try {
         parsed = bodyText && bodyText.trim().length > 0 ? JSON.parse(bodyText) : null;
       } catch (error) {
+        if (isAuthRequest && c.req.raw.method === 'POST' && response.ok) {
+          return new Response(JSON.stringify({ authenticated: false, reason: 'encrypted_bootstrap_required' }), {
+            status: 502, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+          });
+        }
         console.warn('[RemoteChatProxy] /auth JSON parse failed', {
           status: response.status,
           contentType,
-          bodyPreview: bodyText.slice(0, 200),
         });
         return respondWithError(
           c,
@@ -3143,7 +3153,50 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           nonce
         );
       }
+      if (v2AuthPost && response.headers.get('x-aglit-encrypted') === '1') {
+        if (
+            !isRecord(parsed) || Object.keys(parsed).length !== 3 ||
+            parsed.bootstrapVersion !== 2 ||
+            typeof parsed.serverEncryptionPublicKey !== 'string' || !parsed.serverEncryptionPublicKey ||
+            !isRecord(parsed.envelope) || Object.keys(parsed.envelope).length !== 4 ||
+            parsed.envelope._aglitEncrypted !== true ||
+            parsed.envelope.algorithm !== 'AES-256-GCM' ||
+            typeof parsed.envelope.nonce !== 'string' ||
+            typeof parsed.envelope.ciphertext !== 'string') {
+          return new Response(JSON.stringify({ authenticated: false, reason: 'encrypted_bootstrap_required' }), {
+            status: 502, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+          });
+        }
+        const headers = normalizeProxiedResponseHeaders(response.headers);
+        headers.delete('set-cookie');
+        headers.delete('x-aglit-remote-session');
+        headers.set('cache-control', 'no-store');
+        applySecurityHeaders(headers, nonce, allowedOrigins);
+        applyCorsHeaders(headers, requestOrigin, getRemoteEnv(c));
+        return new Response(bodyText, { status: response.status, headers });
+      }
+      if (v2AuthPost && (!isRecord(parsed) || parsed.authenticated !== false ||
+          !Object.keys(parsed).every(key => [
+            'authenticated', 'requiresTwoFactor', 'requiresApiKey', 'requiresEmail',
+            'challenge', 'pairing', 'reason', 'message', 'error',
+          ].includes(key)))) {
+        return new Response(JSON.stringify({ authenticated: false, reason: 'encrypted_bootstrap_required' }), {
+          status: 502, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+        });
+      }
 
+      const parsedAuthenticated =
+        isRecord(parsed) && typeof parsed.authenticated === 'boolean'
+          ? parsed.authenticated
+          : undefined;
+      if (isAuthRequest && c.req.raw.method === 'POST' && response.ok &&
+          (parsedAuthenticated === true || isRecord(parsed) && [
+            'sessionToken', 'remoteSessionId', 'sessionId', 'sessionOwnerToken', 'serverEncryptionPublicKey',
+          ].some(key => Object.prototype.hasOwnProperty.call(parsed, key)))) {
+        return new Response(JSON.stringify({ authenticated: false, reason: 'encrypted_bootstrap_required' }), {
+          status: 502, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+        });
+      }
       let enriched = isRecord(parsed)
         ? attachAvailableDevicesToAuthPayload(
             attachDeviceInfoToAuthPayload({ ...parsed, viewerAuthorized: context.principal.kind === 'human' }, device),
@@ -3151,10 +3204,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             { workspaceId: context.workspaceId, ...(response.ok ? { reachableDeviceId: device?.deviceId ?? requestedDeviceId } : {}) }
           )
         : parsed;
-      const parsedAuthenticated =
-        isRecord(parsed) && typeof parsed.authenticated === 'boolean'
-          ? parsed.authenticated
-          : undefined;
       if (
         isAuthRequest &&
         response.ok &&
@@ -3270,10 +3319,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       });
     }
 
+    if (isAuthRequest && c.req.raw.method === 'POST' && response.ok) {
+      return new Response(JSON.stringify({ authenticated: false, reason: 'encrypted_bootstrap_required' }), {
+        status: 502, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+      });
+    }
     console.warn('[RemoteChatProxy] /auth returned non-JSON response', {
       status: response.status,
       contentType,
-      bodyPreview: bodyText.slice(0, 200),
     });
     if (shouldRetryAuthProxyFailure(response.status, bodyText)) {
       return respondWithError(
@@ -3470,11 +3523,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     let verifiedVoiceUserToken: string | null = null;
     if (isVoiceWebSocketPath(normalizeScopedPrefix(target.pathname))) {
+      if (['session', 'remoteSession', 'token', 'email'].some(name => url.searchParams.has(name)))
+        return c.json({ error: 'voice_url_credentials_retired' }, 401);
       const offered = readVoiceWebSocketProtocol(c.req.header('sec-websocket-protocol') ?? null);
       const tokens = [
         offered.userToken,
         c.req.header('x-aglit-user-token'),
-        url.searchParams.get('token'),
       ].map(value => value?.trim()).filter((value): value is string => Boolean(value));
       if (new Set(tokens).size === 1 &&
           tokens[0] && tokens[0].length <= 4096 && !/[\x00-\x20\x7f]/.test(tokens[0])) {
@@ -4084,18 +4138,26 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
     routeApp.use(pattern, scopedServiceMiddleware);
   };
 
+  const retireSessionSyncRoute = (c: HonoRequestContext) => {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: 'session_sync_route_retired' }, 410);
+  };
+  for (const path of RETIRED_SESSION_SYNC_PATHS) {
+    routeApp.all(path, retireSessionSyncRoute);
+    routeApp.all(`${path}/*`, retireSessionSyncRoute);
+  }
+
   if (standalone) {
     routeApp.use('*', scopedServiceMiddleware);
   } else {
     const scopedPatterns = [...REMOTE_ACCESS_PROXY_ROUTE_PATTERNS];
-    scopedPatterns.push(...SESSION_SYNC_PATHS);
+    scopedPatterns.push(SESSION_SYNC_CANONICAL_PATH);
+    scopedPatterns.push(REMOTE_PIPELINE_DEVICE_CATALOG_PATH);
     scopedPatterns.forEach(registerScopedMiddleware);
   }
 
-  for (const path of SESSION_SYNC_PATHS) {
-    routeApp.options(path, handleSessionSyncOptions);
-    routeApp.post(path, handleSessionSync);
-  }
+  routeApp.options(SESSION_SYNC_CANONICAL_PATH, handleSessionSyncOptions);
+  routeApp.post(SESSION_SYNC_CANONICAL_PATH, handleSessionSync);
 
   // CORS preflight handlers for remote-access API routes (must be registered before .all())
   for (const routePattern of REMOTE_ACCESS_PROXY_ROUTE_PATTERNS) {
@@ -4104,11 +4166,10 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
 
   routeApp.get(WORKSPACE_BRANDING_LOGO_PATH, handleWorkspaceBrandingLogoRequest);
   routeApp.get('/remote-access/api/workspace-branding/logo', handleWorkspaceBrandingLogoRequest);
-  // This aggregate returns authorized transport destinations only. Pipeline contents
-  // stay encrypted between each runtime and the viewer; the Worker never decrypts.
-  routeApp.get('/remote-access/api/pipelines', async (c, next) => {
+  // Account-level discovery stays outside the encrypted remote-access namespace.
+  // Pipeline contents remain on each device's encrypted transport.
+  routeApp.get(REMOTE_PIPELINE_DEVICE_CATALOG_PATH, async c => {
     const context = getAuthorizedRemoteContext(c);
-    if (context.inputs.target.explicitDevice) return next();
     if (context.principal.kind !== 'human') return c.json({ error: 'Human authentication required' }, 403);
     if (new URL(c.req.url).search) return c.json({ error: 'Invalid pipeline catalog query' }, 400);
     c.header('Cache-Control', 'private, no-store');
@@ -4124,6 +4185,11 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
         };
       })) };
     return c.json(catalog);
+  });
+  routeApp.get('/remote-access/api/pipelines', (c, next) => {
+    if (getAuthorizedRemoteContext(c).inputs.target.explicitDevice) return next();
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ error: 'encrypted_device_route_required' }, 410);
   });
   registerRemoteDesktopRealtimeRoutes(routeApp, remoteDesktopRealtimeHandlers);
   for (const routePattern of REMOTE_ACCESS_PROXY_ROUTE_PATTERNS) {
@@ -4145,10 +4211,22 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
     if (principal instanceof Response) return principal;
     if (principal.kind !== 'human' || principal.mechanism === 'impersonation')
       return c.json({ error: 'Human authentication required' }, 403);
+    const devDeviceId = env.DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
+    if (!devDeviceId) return c.json({ error: 'Vite dev device not configured' }, 404);
+    let identity;
+    try {
+      identity = await enrolledComputerIdentity(env, devDeviceId, { requireEnabled: true });
+    } catch {
+      return c.json({ error: 'Dev device authorization unavailable' }, 503);
+    }
+    if (!identity || identity.ownerUserId !== (principal.user.registeredUserId || principal.user.id))
+      return c.json({ error: 'Dev device access denied' }, 403);
     try {
       const viteOrigin = new URL(viteServerUrl);
       // Filesystem URLs stay under the local Vite server's own strict FS allowlist.
-      if (!isLoopbackHostname(viteOrigin.hostname))
+      if (!['http:', 'https:'].includes(viteOrigin.protocol) ||
+          !isLoopbackHostname(viteOrigin.hostname) || viteOrigin.username || viteOrigin.password ||
+          viteOrigin.pathname !== '/' || viteOrigin.search || viteOrigin.hash)
         return c.json({ error: 'Vite dev server not configured' }, 404);
       const viteUrl = new URL(c.req.path, viteOrigin);
       if (viteUrl.origin !== viteOrigin.origin)

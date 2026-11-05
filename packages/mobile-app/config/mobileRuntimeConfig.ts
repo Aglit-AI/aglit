@@ -8,7 +8,6 @@ import {
   getLocalPublicApiOrigin,
   LOCAL_APP_HOSTNAME,
   LOCAL_PUBLIC_API_PORT,
-  REMOTE_ACCESS_SESSION_SYNC_PATH,
 } from '@aglit-ai/types';
 import {
   DEFAULT_PUBLIC_API_APPLE_OAUTH_CALLBACK_URL,
@@ -159,7 +158,6 @@ resolvedAppHostUrl = stripTrailingSlashes(resolvedAppHostUrl);
 export const API_BASE_URL = resolvedApiBaseUrl;
 export const APP_HOST_URL = resolvedAppHostUrl;
 export const APP_DOMAIN = resolvePlatformEnv('DOMAIN', 'aglit.ai');
-export const REMOTE_ACCESS_SESSION_SYNC_ENDPOINT = REMOTE_ACCESS_SESSION_SYNC_PATH;
 export const LOCAL_PUBLIC_API_DEFAULT_PORT = LOCAL_PUBLIC_API_PORT;
 export const LOCAL_APP_DEFAULT_HOSTNAME = LOCAL_APP_HOSTNAME;
 const resolvePublicApiOrigin = (apiBaseUrl: string, appHostUrl: string): string => {

@@ -1,4 +1,5 @@
 import { RuntimeApiEndpoint, type RuntimeApiEndpointType } from '@aglit-ai/types';
+import { remoteSessionBytesToBase64 } from '@aglit-ai/crypto/remote-session-crypto';
 
 import { runtimeAPI } from '../api/runtime-api';
 import {
@@ -38,6 +39,7 @@ type RemoteSurfaceAuthRequestOptions = {
   includeRemoteSessionToken?: boolean;
   headers?: Record<string, string>;
   body?: Record<string, unknown>;
+  bootstrapNonce?: string;
 };
 
 const REMOTE_SURFACE_AUTH_TIMEOUT_MS = 30_000;
@@ -67,7 +69,7 @@ const createRemoteSurfaceAuthSignal = (timeoutMs = REMOTE_SURFACE_AUTH_TIMEOUT_M
 };
 
 export const buildRemoteSurfaceAuthHeaders = (
-  options: Pick<RemoteSurfaceAuthRequestOptions, 'includeRemoteSessionToken' | 'headers'> = {}
+  options: Pick<RemoteSurfaceAuthRequestOptions, 'includeRemoteSessionToken' | 'headers' | 'bootstrapNonce'> = {}
 ): Record<string, string> => {
   const explicitHeaders = options.headers ?? {};
   const headers: Record<string, string> = {
@@ -103,6 +105,11 @@ export const buildRemoteSurfaceAuthHeaders = (
     headers['X-Aglit-Remote-Session'] = '';
   }
 
+  if (options.bootstrapNonce) {
+    headers['X-Aglit-Bootstrap-Version'] = '2';
+    headers['X-Aglit-Bootstrap-Nonce'] = options.bootstrapNonce;
+  }
+
   return headers;
 };
 
@@ -114,7 +121,20 @@ const requestRemoteSurfaceAuthEndpoint = async (
   try {
     const includeRemoteSessionToken =
       options.includeRemoteSessionToken ?? endpoint !== RuntimeApiEndpoint.AUTHENTICATE;
-    const payload = (await runtimeAPI.requestEndpoint(endpoint, {
+    const establishedSessionRead =
+      endpoint === RuntimeApiEndpoint.CHECK_AUTH &&
+      includeRemoteSessionToken &&
+      !options.pairDevice &&
+      !options.resetChallenge &&
+      Boolean(getRemoteSessionToken());
+    const requestEndpoint = establishedSessionRead
+      ? RuntimeApiEndpoint.CHECK_ESTABLISHED_REMOTE_AUTH
+      : endpoint;
+    const bootstrapNonce = endpoint === RuntimeApiEndpoint.AUTHENTICATE
+      ? options.bootstrapNonce ?? remoteSessionBytesToBase64(crypto.getRandomValues(new Uint8Array(32)))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+      : undefined;
+    const payload = (await runtimeAPI.requestEndpoint(requestEndpoint, {
       method: endpoint === RuntimeApiEndpoint.AUTHENTICATE ? 'POST' : 'GET',
       params: {},
       query: { ...buildRemoteDeviceAuthQuery({ deviceId: options.deviceId ?? undefined }),
@@ -123,6 +143,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
       headers: buildRemoteSurfaceAuthHeaders({
         ...options,
         includeRemoteSessionToken,
+        bootstrapNonce,
       }),
       body: options.body,
       signal: authSignal.signal,

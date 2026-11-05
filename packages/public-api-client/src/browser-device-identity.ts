@@ -14,6 +14,7 @@ import { enrollmentData, verifyClientEnrollment,
 import { readBrowserEnrollmentKeys } from './browser-enrollment-keys';
 export { getOrCreateRemoteEnrollmentKeys } from './browser-enrollment-keys';
 import { getSigningHeaders, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
+import { isRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 
 const enrollmentKey = (account: string) => 'aglit.client-enrollment.v1:' + encodeURIComponent(account);
 function cachedEnrollments(account: string): RemoteClientEnrollment[] {
@@ -113,10 +114,18 @@ export async function authenticateRemoteDevicePairing<T extends {
   const proof = client.finish(pairing.message);
   const payload = await options.request({ version: 1, stage: 'finish',
     exchangeId: pairing.exchangeId, message: proof.message });
-  if (payload?.authenticated === true) {
+  if (payload && (payload.authenticated === true || isRemoteBootstrapEnvelope(payload))) {
     pairedBootstraps.set(payload, { sessionKey: proof.sessionKey, exchangeId: pairing.exchangeId, binding });
   }
   return payload;
+}
+
+/** Preserve PAKE's local, one-response authority when the sealed outer response is opened. */
+export function transferPairedBootstrapAssociation(outer: object, opened: object): void {
+  const pairing = pairedBootstraps.get(outer);
+  if (!pairing) return;
+  pairedBootstraps.delete(outer);
+  pairedBootstraps.set(opened, pairing);
 }
 
 const PIN_PREFIX = 'aglit.verified-device-identity.v2:';

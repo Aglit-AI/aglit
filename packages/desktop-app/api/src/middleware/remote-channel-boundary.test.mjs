@@ -9,6 +9,8 @@ function load(path,deps,names){const source=stripTypeScriptTypes(readFileSync(ne
 const channels=new WeakSet();let contentCalls=0;
 const {requireAuthenticatedRemoteChannel}=load('./remote-channel-admission.ts',{
  getAuthenticatedRemoteChannel:req=>channels.has(req)?{kind:'viewer'}:undefined,
+ authenticateTeamEnrollmentBroadcast:async()=>false,
+ authenticateNativePipelineChannel:async()=>false,
  authenticateEmployeeTaskDelegation:async()=>false,
  requireTwoFactorSession:async(req,res,next)=>{if(req.headers['x-test-proof']==='valid'){channels.add(req);next();}else res.status(401).json({error:'channel_required'});},
 },'requireAuthenticatedRemoteChannel');

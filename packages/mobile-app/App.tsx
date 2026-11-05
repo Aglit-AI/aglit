@@ -1,6 +1,7 @@
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from './on-device-computer/browserLinks';
 import { createMobileEmployeeTool } from './on-device-computer/employeeTool';
-import { BrowserAccount } from './on-device-computer/browserAccount';
+import { BrowserAccount, browserAccountOrigin } from './on-device-computer/browserAccount';
+import { createBrowserNativeSessionBridge } from './on-device-computer/browserNativeSessionBridge';
 import { useMobileComputers } from './on-device-computer/useMobileComputers';
 import { MobileLegalDocuments, useMobileLegalDocuments } from './components/MobileLegalDocuments';
 import { createComputerDocumentBridge } from './on-device-computer/computerDocumentBridge';
@@ -41,7 +42,7 @@ import {
   signRaw as signRawWithKey,
   signRequest as signRequestWithKey,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
-import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
+import { ACCOUNT_SESSION_SYNC_PATH, RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 import * as ExpoCrypto from 'expo-crypto';
 import { useFonts } from 'expo-font';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -96,6 +97,7 @@ import {
   resolveRemoteAccessApiUrlForDevice,
   resolveRemoteRuntimeBaseUrlForDevice,
 } from './config/mobileRuntimeConfig';
+import { NATIVE_RUNTIME_UI_HOST_URL, QA_NATIVE_RUNTIME_UI_ORIGIN } from './config/nativeRuntimeUiSource';
 import { fetchWithRetry } from './hooks/core/fetchWithRetry';
 import { type MobileAuthRefreshResult, useAuthSession } from './hooks/core/useAuthSession';
 import { useLoginPageState } from './hooks/pages/useLoginPageState';
@@ -294,7 +296,7 @@ function buildMobileWebSessionSyncSource(params: {
   }
 
   return buildWebSessionSyncFormSource(
-    `${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/remote-access/api/session/sync`,
+    `${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}${ACCOUNT_SESSION_SYNC_PATH}`,
     body
   );
 }
@@ -1319,6 +1321,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const device = roster().find(device => device.deviceId === id);
         if (!device) throw new Error('Employee unavailable');
         const target: ScopedMobileChatTarget = { deviceId: id, agentId: device.agentEmailBoxes?.[0]?.agentId || ROOT_AGENT_ID, title: 'Chat', surface: 'chat' };
+        activeRemoteDeviceIdRef.current = id;
+        setActiveRemoteDeviceId(id);
+        void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, id).catch(() => {});
         const session = remoteSessionByDeviceRef.current[id];
         applyRemoteSessionForDevice(id, session?.serverPublicKey ? { sessionId: session.sessionId, sessionToken: session.sessionToken, serverPublicKey: session.serverPublicKey } : null, { reloadWebView: false, updateWebView: false });
         scopedChatTargetRef.current = target;
@@ -1330,7 +1335,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         localComputers.close();
       },
     };
-  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice, loadRemoteDevices]);
+  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice, loadRemoteDevices, setActiveRemoteDeviceId]);
   useEffect(() => {
     const target = pendingRemoteSettings.current;
     if (target && target.account !== remoteEmployeeAccount) { pendingRemoteSettings.current = null; return; }
@@ -1431,7 +1436,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       launchTarget,
       deviceId: mobileWebChatDeviceId,
     });
-    const uri = buildMobileRemoteChatUrl(routeTarget?.agentId ?? effectiveMobileWebRouteAgentId, {
+    const scopedUri = buildMobileRemoteChatUrl(routeTarget?.agentId ?? effectiveMobileWebRouteAgentId, {
       deviceId: mobileWebChatDeviceId,
       sessionId: routeTarget?.sessionId,
       mode: routeTarget?.mode,
@@ -1439,6 +1444,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       loginToken: routeTarget?.loginToken,
       cacheBust: `${APP_VERSION}-${webViewRuntimeCacheBustRef.current}-${webViewReloadKey}`,
     });
+    // The QA renderer is static source; its development worker does not own
+    // production device registrations. Native scope and the existing SPA launch
+    // bridge select the authorized account/device after this document loads.
+    const uri = QA_NATIVE_RUNTIME_UI_ORIGIN && haveSameOrigin(QA_NATIVE_RUNTIME_UI_ORIGIN, REMOTE_SURFACE_HOST_URL)
+      ? new URL('/remote-access/?client=mobile', QA_NATIVE_RUNTIME_UI_ORIGIN).toString()
+      : scopedUri;
     const sessionSyncSource = haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)
       ? buildMobileWebSessionSyncSource({
           targetUrl: uri,
@@ -1570,6 +1581,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       mobileWebRemoteSession,
       remoteSessionCookieResetKey,
       userEmail,
+      clientInstanceIdRef.current,
+      signingKeysRef.current?.publicKeyBase64,
+      encryptionKeysRef.current?.publicKeyBase64,
     ]
   );
 
@@ -1731,29 +1745,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       clientInstanceIdRef.current = clientInstanceId;
       void SecureStore.setItemAsync(CLIENT_INSTANCE_STORAGE_KEY, clientInstanceId).catch(() => {});
 
-      const body = {
-        deviceLabel: 'Mobile Device',
-        clientInstanceId,
-        signingPublicKey: signingKeys.publicKeyBase64,
-        signingKeyAlgorithm,
-        encryptionPublicKey: encryptionKeys.publicKeyBase64,
-      };
       const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-        'Cache-Control': 'no-cache',
-        'X-Aglit-Client-Instance': clientInstanceId,
         'X-Aglit-Device-Label': 'Mobile Device',
         ...buildAuthHeaders(),
       };
-      delete headers['X-Aglit-Remote-Session'];
-      delete headers['x-aglit-remote-session'];
-      delete headers['x-aglit-request-nonce'];
-      delete headers['X-Aglit-Request-Nonce'];
-      delete headers['x-aglit-request-signature'];
-      delete headers['X-Aglit-Request-Signature'];
-      delete headers['X-Aglit-Encrypted'];
-      delete headers['x-aglit-encrypted'];
 
       try {
         console.log('[mobile-web-shell] Repairing remote session auth', {
@@ -1762,94 +1757,36 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           hadExistingSession: Boolean(existingSession?.sessionId && existingSession?.sessionToken),
           reusingKeys: canReuseKeys,
         });
-        let response = await requestRemoteAuthenticate(deviceId, {
+        const accountId = nativeSessionScopeRef.current.accountId?.trim().toLowerCase();
+        if (!accountId) return false;
+        const bootstrap = () => bootstrapVerifiedMobileDeviceSession({
+          accountId, deviceId, clientInstanceId,
+          signing: { privateKeyBase64: signingKeys.privateKeyBase64,
+            publicKeyBase64: signingKeys.publicKeyBase64, algorithm: signingKeyAlgorithm },
+          encryption: { privateKeyBase64: encryptionKeys.privateKeyBase64,
+            publicKeyBase64: encryptionKeys.publicKeyBase64 },
           headers,
-          body,
-          credentials: 'include',
+          isCurrent: () => scopeIsCurrent() && deviceId === activeRemoteDeviceIdRef.current,
+          authenticate: requestRemoteAuthenticate,
         });
-        let payload = await response.json().catch(() => null);
-
-        if (response.status === 401 && typeof refreshAccessTokenSafely === 'function') {
-          await refreshAccessTokenSafely().catch(error => {
-            console.warn('[mobile-web-shell] Public auth refresh before remote repair failed', {
-              deviceId,
-              error,
-            });
-          });
-          response = await requestRemoteAuthenticate(deviceId, {
-            headers: {
-              ...headers,
-              ...buildAuthHeaders(),
-            },
-            body,
-            credentials: 'include',
-          });
-          payload = await response.json().catch(() => null);
+        let verifiedSession: Awaited<ReturnType<typeof bootstrapVerifiedMobileDeviceSession>>;
+        try {
+          verifiedSession = await bootstrap();
+        } catch (error) {
+          if ((error as { status?: number })?.status !== 401 ||
+              typeof refreshAccessTokenSafely !== 'function') throw error;
+          await refreshAccessTokenSafely();
+          verifiedSession = await bootstrap();
         }
-
-        if (
-          !response.ok ||
-          !payload?.authenticated ||
-          !payload?.sessionId ||
-          !payload?.sessionToken ||
-          !payload?.serverEncryptionPublicKey
-        ) {
-          console.warn('[mobile-web-shell] Remote session repair failed', {
-            deviceId,
-            status: response.status,
-            payloadCode: payload?.code,
-            payloadReason: payload?.reason,
-            payloadMessage: payload?.message,
-            requiresTwoFactor: payload?.requiresTwoFactor,
-          });
-          return false;
-        }
-
-        if (
-          !scopeIsCurrent() ||
-          deviceId !== activeRemoteDeviceIdRef.current ||
-          typeof payload.authenticatedEmail !== 'string' ||
-          payload.authenticatedEmail.trim().toLowerCase() !==
-            nativeSessionScopeRef.current.accountId
-        )
-          return false;
-        const session = {
-          sessionId: String(payload.sessionId),
-          sessionToken: String(payload.sessionToken),
-          serverPublicKey: String(payload.serverEncryptionPublicKey),
-        };
+        if (!scopeIsCurrent() || deviceId !== activeRemoteDeviceIdRef.current) return false;
+        if (!verifiedSession.serverPublicKey || !verifiedSession.verifiedIdentityFingerprint) return false;
+        const session = { sessionId: verifiedSession.sessionId,
+          sessionToken: verifiedSession.sessionToken,
+          serverPublicKey: verifiedSession.serverPublicKey };
         const signingPrivateKey = signingKeys.privateKeyBase64;
         const signingPublicKey = signingKeys.publicKeyBase64;
         const encryptionPrivateKey = encryptionKeys.privateKeyBase64;
         const encryptionPublicKey = encryptionKeys.publicKeyBase64;
-        if (
-          !signingPrivateKey ||
-          !signingPublicKey ||
-          !encryptionPrivateKey ||
-          !encryptionPublicKey
-        ) {
-          console.warn('[mobile-web-shell] Remote session repair produced incomplete local keys', {
-            deviceId,
-            reason,
-          });
-          return false;
-        }
-        const verifiedIdentityFingerprint = await verifyMobileDeviceIdentity({
-          accountId: nativeSessionScopeRef.current.accountId!,
-          expected: {
-            deviceId, sessionId: session.sessionId, sessionToken: session.sessionToken,
-            authenticatedEmail: nativeSessionScopeRef.current.accountId!,
-            clientEncryptionPublicKey: encryptionPublicKey, clientSigningPublicKey: signingPublicKey,
-            serverEncryptionPublicKey: session.serverPublicKey,
-          },
-          proof: payload.deviceIdentityProof,
-          isScopeCurrent: () => scopeIsCurrent() && deviceId === activeRemoteDeviceIdRef.current,
-        });
-        if (!scopeIsCurrent() || deviceId !== activeRemoteDeviceIdRef.current) return false;
-        // Notification enrollment must not gate or restart this verified connection.
-        const verifiedSession = { ...session, verifiedIdentityFingerprint,
-          verifiedIdentityPublicKey: payload.deviceIdentityProof.identityPublicKey,
-          verifiedAccountId: nativeSessionScopeRef.current.accountId! };
         signingKeysRef.current = {
           privateKeyBase64: signingPrivateKey,
           publicKeyBase64: signingPublicKey,
@@ -2776,8 +2713,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return repairMobileWebRemoteSessionAuthViaBindings(reason);
     },
   });
+  const nativeAccountScopeId = useMemo(generateNonce, [remoteEmployeeAccount, hasSession]);
   const nativeDeviceReadContextRef = useRef<NativeDeviceAssetContext>(null!);
   nativeDeviceReadContextRef.current = {
+    accountScopeId: nativeAccountScopeId,
     scopeId: nativeSessionScopeRef.current.scopeId,
     accountId: hasSession && userEmail ? userEmail.trim().toLowerCase() : null,
     deviceIds: remoteDevices.map(device => device.deviceId),
@@ -2795,18 +2734,31 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       signing: signingKeysRef.current,
       encryption: encryptionKeysRef.current,
     }), []);
+  // Manager operations follow the account and pairing, independently of the
+  // remote document currently displayed for approvals or computer control.
+  const getNativeEmployeeContext = useCallback((): NativeDeviceAssetContext => {
+    const context = getNativeDeviceReadContext();
+    return { ...context, scopeId: context.accountScopeId ?? context.scopeId };
+  }, [getNativeDeviceReadContext]);
+  const openNativeEmployeeVerificationRef = useRef<(deviceId: string) => Promise<void>>(async () => {});
+  openNativeEmployeeVerificationRef.current = async deviceId => {
+    if (!mobileEmployeeComputers || !("selectRemote" in mobileEmployeeComputers)) throw new Error("Employee verification unavailable");
+    await mobileEmployeeComputers.selectRemote({ id: deviceId });
+  };
   const nativeEmployeeTool = useMemo(() => remoteEmployeeAccount ? createMobileEmployeeTool(
-    getNativeDeviceReadContext,
+    getNativeEmployeeContext,
     () => {
       const value = mobileRosterRef.current;
       if (value.account !== remoteEmployeeAccount || value.owner !== remoteEmployeeAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
-      return value.devices.map(device => ({ id: device.deviceId, name: device.deviceName, team: device.employeeTeam?.name || 'Personal Team' }));
+      return value.devices.map(device => ({ id: device.deviceId, name: device.deviceName,
+        team: device.employeeTeam?.name || 'Personal Team', teamId: device.employeeTeam?.id,
+        registrationType: device.registrationType, shared: device.shared }));
     },
     async (deviceId, signal) => {
       if (signal?.aborted) throw new Error('Employee action stopped');
-      const captured = getNativeDeviceReadContext();
+      const captured = getNativeEmployeeContext();
       const assertCurrent = () => {
-        const current = getNativeDeviceReadContext(), roster = mobileRosterRef.current;
+        const current = getNativeEmployeeContext(), roster = mobileRosterRef.current;
         if (captured.accountId !== remoteEmployeeAccount || current.accountId !== captured.accountId || current.scopeId !== captured.scopeId ||
             current.signing !== captured.signing || current.encryption !== captured.encryption ||
             roster.account !== remoteEmployeeAccount || roster.owner !== remoteEmployeeAccount || !roster.loaded || roster.error ||
@@ -2833,9 +2785,36 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         });
         assertCurrent();
         persistRemoteSessionMap({ ...remoteSessionByDeviceRef.current, [deviceId]: session });
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Device pairing required') {
+          assertCurrent();
+          await openNativeEmployeeVerificationRef.current(deviceId);
+          throw Object.assign(new Error('Complete this computer’s verification in the Aglit app, then retry. The browser reuses that native session.'),
+            { status: 428, code: 'MOBILE_DEVICE_VERIFICATION_REQUIRED', deviceId });
+        }
+        throw error;
       } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
     }
-  ) : undefined, [remoteEmployeeAccount, getNativeDeviceReadContext, persistRemoteSessionMap]);
+  ) : undefined, [remoteEmployeeAccount, getNativeEmployeeContext, persistRemoteSessionMap]);
+  const nativeBrowserSessionBridge = useMemo(() => {
+    const origin = browserAccountOrigin(REMOTE_SURFACE_HOST_URL);
+    if (!remoteEmployeeAccount || !nativeEmployeeTool || !origin) return undefined;
+    return createBrowserNativeSessionBridge({
+      accountId: remoteEmployeeAccount, origin, getContext: getNativeDeviceReadContext,
+      clientInstanceId: () => clientInstanceIdRef.current,
+      ensureSession: nativeEmployeeTool.ensureSession,
+      commitSession: (deviceId, previous, session) => {
+        const context = getNativeDeviceReadContext();
+        if (context.accountId !== remoteEmployeeAccount || !context.deviceIds.includes(deviceId) ||
+            context.sessions[deviceId] !== previous) return false;
+        const next = mergeMobileWebSessionMaterial(context.sessions, deviceId, deviceId, session);
+        if (next) persistRemoteSessionMap(next);
+        return true;
+      },
+    });
+  }, [remoteEmployeeAccount, nativeSessionScopeId, nativeEmployeeTool, getNativeDeviceReadContext, persistRemoteSessionMap]);
+  useEffect(() => nativeBrowserSessionBridge?.retain(), [nativeBrowserSessionBridge]);
+
   const nativeDeviceRefreshRef = useRef(new Map<string, Promise<void>>());
   const onNativeDeviceRead = useCallback(async (message: unknown) => {
     const controller = new AbortController();
@@ -3264,7 +3243,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       collapsable={false} pointerEvents={computerVisible ? 'auto' : 'none'}
       accessibilityElementsHidden={!computerVisible} importantForAccessibility={computerVisible ? 'auto' : 'no-hide-descendants'}
       style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, opacity: computerVisible ? 1 : 0, zIndex: computerVisible ? 1 : -1 }}>
-      <BrowserAccount.Provider value={hasSession && userEmail ? { account: userEmail.trim().toLowerCase(), origin: REMOTE_SURFACE_HOST_URL, cookies: {
+      <BrowserAccount.Provider value={hasSession && userEmail ? { account: userEmail.trim().toLowerCase(), origin: REMOTE_SURFACE_HOST_URL, sessionBridge: nativeBrowserSessionBridge, cookies: {
         aglit_access_token: (accessTokenRef.current ?? '').replace(/^Bearer /, ''),
         aglit_session_id: publicSessionIdRef.current ?? '',
         aglit_public_chat_session: publicSessionIdRef.current ?? '',
@@ -3275,7 +3254,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         browserLink={localComputers.browserLink} onBrowserLinkHandled={localComputers.consumeBrowserLink}
         computerRef={mountedComputer} computers={shouldShowNativeLogin ? localComputers.computers : mobileEmployeeComputers}
         onNamed={localComputers.renamed} onSignIn={!hasSession ? () => { setNativeAccountRequested(true); localComputers.close(); } : undefined}
-        sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
+        sourceUrl={`${NATIVE_RUNTIME_UI_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} onCancelSetup={localComputers.cancelCreation} /></BrowserAccount.Provider>
     </View>}
     {invitationVisible && pendingInvitation.teamId && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 2, backgroundColor: '#fff' }}>

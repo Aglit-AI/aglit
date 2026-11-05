@@ -411,6 +411,17 @@ const resolveCanonicalPublicAppOrigin = (): string => {
     return getProductionAppOrigin();
   }
 
+  // A native app can deliberately load its development renderer from a
+  // different Aglit origin. Keep account discovery with its configured runtime,
+  // rather than substituting the renderer's separate development account store.
+  const native = window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean; __AGLIT_BROWSER_NATIVE_SCOPE__?: unknown; __API_BASE_URL__?: string; __AGLIT_MOBILE_CRYPTO_REQUEST__?: unknown };
+  if ((native.__AGLIT_MOBILE_CLIENT__ === true || native.__AGLIT_BROWSER_NATIVE_SCOPE__) &&
+      typeof native.__AGLIT_MOBILE_CRYPTO_REQUEST__ === 'function' && typeof native.__API_BASE_URL__ === 'string') {
+    try {
+      const configured = new URL(native.__API_BASE_URL__);
+      if (configured.protocol === 'https:' && isBrowserHostedAppHostname(configured.hostname)) return configured.origin;
+    } catch { /* The ordinary configured origin remains authoritative. */ }
+  }
   const configuredOrigin = getConfiguredPublicApiOriginOverride();
   if (configuredOrigin) {
     return configuredOrigin;
@@ -2251,10 +2262,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
               clientInstanceId: authenticateClientInstanceId,
               logPrefix: '[RemoteSurface]',
               authenticatedEmail: fallbackAuthenticatedEmail,
-              request: async authBody => {
+              request: async (authBody, { requestNonce }) => {
                 if (!isCurrentAuthCheck()) return null;
                 const authenticateResult = await authenticateRemoteSurface({
                   deviceId: payloadDeviceId || effectiveDeviceId || undefined,
+                  bootstrapNonce: requestNonce,
                   body: {
                     ...authBody,
                     ...(payloadDeviceId || effectiveDeviceId
@@ -2264,9 +2276,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
                 });
                 if (!isCurrentAuthCheck()) return null;
                 freshAuthenticationPayload = authenticateResult.payload;
-                return authenticateResult.ok && authenticateResult.payload?.authenticated === true
-                  ? authenticateResult.payload
-                  : null;
+                return authenticateResult.ok ? authenticateResult.payload : null;
               },
             });
             const authenticatePayload = result?.payload ?? null;
@@ -2432,6 +2442,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           setShowLoginDialog(canPromptForRemoteLogin && requiresEmail && !requiresTwoFactor);
           setShowTwoFactorPage(canPromptForRemoteLogin && requiresTwoFactor);
           return;
+        }
+
+        // The plaintext auth probe carries only enrollment status. Adopt workspace
+        // context after the fresh bootstrap has been verified and committed.
+        const verifiedFreshPayload = freshAuthenticationPayload as RemoteSurfaceAuthPayload | null;
+        if (verifiedFreshPayload?.authenticated === true) {
+          applyRemoteResolvedContextPayload(verifiedFreshPayload);
+          if (verifiedFreshPayload.aglitAccess) {
+            applyWorkspaceAccessPayload(verifiedFreshPayload.aglitAccess);
+          }
         }
 
         const initialAccountState = buildRemoteAuthenticatedAccountState({

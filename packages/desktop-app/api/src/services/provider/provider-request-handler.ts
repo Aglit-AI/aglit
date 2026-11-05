@@ -3906,7 +3906,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Shared model connections own credentials and account selection. The
       // Codex harness talks only to the native broker; the old public inference
       // gateway and browser bearer-token forwarding are not model transports.
-      if (useModelProxy) {
+      if (useModelProxy || directCodexConnectionId) {
         if (!hasUserModelConnectionBroker() || !catalogSelection)
           throw new Error('Selected model proxy connection is unavailable. Sign in and reconnect the selected provider.');
         effectiveProviderForAgent = 'codex';
@@ -4302,8 +4302,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (sessionAutoApproveTools !== undefined) {
             updatedConfig.autoApproveTools = sessionAutoApproveTools;
           }
-          if (directCodexConnectionId) additionalEnv.AGLIT_MODEL_CONNECTION_ID = directCodexConnectionId;
-        if (sessionAutoApproveTools === true) {
+          if (sessionAutoApproveTools === true) {
             const workspaceRoot = resolveCodingWorkspace();
             if (workspaceRoot) {
               updatedConfig.project = workspaceRoot;

@@ -56,6 +56,7 @@
             }
           }
         },
+        "WKAppBoundDomains": ["remotedesktop.google.com", "accounts.google.com", "aglit.ai", "aglit.app", "aglit.invalid", "localhost", "127.0.0.1"],
         "NSMicrophoneUsageDescription": "Aglit AI needs microphone access for voice input and recording features in your agents.",
         "NSCameraUsageDescription": "Aglit AI needs camera access for photo and video capture features in your agents.",
         "NSPhotoLibraryAddUsageDescription": "Aglit AI saves images to Photos when you ask.",

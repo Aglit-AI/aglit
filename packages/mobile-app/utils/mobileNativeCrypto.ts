@@ -28,7 +28,8 @@ export type MobileNativeCryptoRequest = {
     | 'isReady'
     | 'getKeyHandle'
     | 'getKeyInfo'
-    | 'getServerPublicKey';
+    | 'getServerPublicKey'
+    | 'decryptBootstrap';
   scopeId: string;
   deviceId: string;
   sessionId: string | null;
@@ -36,6 +37,8 @@ export type MobileNativeCryptoRequest = {
   envelope?: unknown;
   dataBase64?: string;
   keyHandle?: string | null;
+  serverPublicKeyBase64?: string;
+  clientEncryptionPublicKeyBase64?: string;
 };
 
 /** A handle is meaningful only inside this native account/device/session generation. */
@@ -102,6 +105,22 @@ export function createMobileNativeCrypto(getContext: () => MobileNativeCryptoCon
           : null;
       }
       if (request.operation === 'getServerPublicKey') return context.serverPublicKeyBase64 ?? null;
+      if (request.operation === 'decryptBootstrap') {
+        if (!context.privateKeyBase64 || !context.publicKeyBase64 ||
+            request.clientEncryptionPublicKeyBase64 !== context.publicKeyBase64 ||
+            !request.serverPublicKeyBase64 || !request.envelope) {
+          throw new Error('native_crypto_bootstrap_key_mismatch');
+        }
+        const bootstrapKey = deriveRemoteSessionAesKeyFromEcdh({
+          privateKeyBase64: context.privateKeyBase64,
+          serverPublicKeyBase64: request.serverPublicKeyBase64,
+        });
+        try {
+          return decryptRemoteSessionPayload(bootstrapKey, request.envelope as any);
+        } finally {
+          bootstrapKey.fill(0);
+        }
+      }
       if (request.operation === 'isReady') {
         try {
           currentKey(context);

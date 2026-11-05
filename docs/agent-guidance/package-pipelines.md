@@ -5,8 +5,9 @@
 Allen requires all Pipeline state to remain on authorized devices. Cloudflare
 serves the existing authenticated, encrypted Remote Access transport; it must not
 store Pipeline queues, gates, leases, definitions, logs, history, publication locks
-or reporting mirrors. The current management UI uses `/remote-access/api/pipelines`
-to discover authorized devices and read/control each device's own controller.
+or reporting mirrors. The current management UI uses the authenticated
+`/users/me/remote-pipeline-devices` account route to discover authorized devices,
+then `/remote-access/api/pipelines?deviceId=…` to read each device's encrypted controller.
 Legacy `/api/pipeline` operations return terminal `410` responses without KV or
 Durable Object access. Current Desktop publication uses npm with native custody;
 Host and Mobile use their existing store pipelines. A missing legacy cloud lock
@@ -16,8 +17,9 @@ Historical migration readers use only the private local archive at
 `~/.aglit-ai/pipelines/legacy-cloud-archive/kv.json`. Missing or inconsistent
 archives remain unavailable; they never fall back to Cloudflare. Importing history
 does not start execution, release a gate or replace an uncertain original owner.
-During the November 4 retirement only, an authenticated Allen-only archive
-download preserves original application KV values before namespace deletion.
+The original application KV values are included in the private retirement
+archive. After export, the temporary `/api/pipeline/retirement-archive` download
+returns `410` alongside the other legacy cloud endpoints.
 Use `scripts/deploy/retire-cloud-pipeline-storage.cjs` to archive the Pipeline SQL
 tables and allowlisted KV records. Delete Pipeline records only after verifying
 their local archive and removing the original Durable Object binding/namespace.
@@ -294,7 +296,7 @@ At initial implementation review, live native Public API, Desktop and Host worke
 
 The New Pipeline dialog selects an authorized employee device and a Git repository URL (SSH preferred), with an optional tracked branch. The device uses its existing SSH identity and host verification; the browser does not collect Git credentials.
 
-The dedicated `GET /remote-access/api/pipelines` aggregate endpoint returns only freshly authorized device destinations and the authenticated account. The browser uses the shared scoped Remote Access transport to authenticate each destination, verify its enrolled identity, and decrypt its pipeline catalog. Supplying `deviceId` routes the protected encrypted catalog read to that exact device. Runtime definitions, run records, agent references, and terminal logs never become Worker-readable plaintext. Offline and unreadable devices remain explicitly unavailable.
+The dedicated `GET /users/me/remote-pipeline-devices` account endpoint returns only freshly authorized device destinations and the authenticated account. The browser uses the shared scoped Remote Access transport to authenticate each destination, verify its enrolled identity, and decrypt its pipeline catalog. `GET /remote-access/api/pipelines?deviceId=…` routes the protected encrypted catalog read to that exact device; the old unscoped remote route returns `410`. Runtime definitions, run records, agent references, and terminal logs never become Worker-readable plaintext. Offline and unreadable devices remain explicitly unavailable.
 
 The consolidated device middleware separately mints a pipeline management capability from the authenticated human and the device's canonical key-bound owner. Device viewing permission alone cannot register repositories, request new runs, or change deployment authority. Legacy Aglit release APIs retain their existing operator policy.
 

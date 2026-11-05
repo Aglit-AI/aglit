@@ -3,7 +3,6 @@ import { Hono, type Context } from 'hono';
 import { pipelineRemoteBrowserSource } from '@aglit-ai/pipeline-app/remote-browser';
 import { canonicalPipelinePagePath } from './pipeline-catalog';
 import { isPipelineOperator } from './pipeline-access';
-import { pipelineRunnerScope } from './pipeline-runner-auth';
 import type { PipelineEnv } from './pipeline-env';
 import { pipelineShell } from './pipeline-shell';
 import { renderStandaloneSignIn } from './standalone-site-login';
@@ -14,15 +13,6 @@ export function isPipelineRequest(url: URL, routedPath: string) {
 export function isPipelinePageRequest(url: URL) {
   return url.hostname === 'pipelines.aglit.ai' && (canonicalPipelinePagePath(url.pathname) !== null || /^\/p\/[a-zA-Z0-9._:-]{1,200}\/[a-zA-Z0-9._:-]{1,200}$/.test(url.pathname));
 }
-/** Retained only to authenticate old callers before returning their terminal 410. */
-export async function isPipelineIngress(request: Request, env: PipelineEnv): Promise<boolean> {
-  if (!env.PIPELINE_INGRESS_TOKEN) return false;
-  const hash = async (value: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
-  const a = await hash(request.headers.get('x-aglit-pipeline-ingress') || ''), b = await hash(env.PIPELINE_INGRESS_TOKEN);
-  let difference = 0; for (let i = 0; i < a.length; i++) difference |= a[i] ^ b[i];
-  return difference === 0;
-}
-export async function isPipelineRunner(request: Request, env: PipelineEnv) { return Boolean(await pipelineRunnerScope(request, env)); }
 export function authorizePipelineActor(c: Context): Response | undefined {
   const auth = c.get('authContext') as { actor?: { email?: string }; isImpersonating?: boolean; source?: string } | undefined;
   if (!auth) return c.json({ error: 'Human authentication required' }, 401);
@@ -51,27 +41,23 @@ pipelineApp.get('/pipeline/remote-client.js', c => {
 pipelineApp.get('/pipeline/login', c => renderStandaloneSignIn(c, 'Pipelines', '/'));
 pipelineApp.get('/pipeline', renderPipelinePage);
 
-// One read-only export of original application values before deleting the
-// existing namespace. The parent still requires the verified Allen operator.
-pipelineApp.get('/api/pipeline/retirement-archive', async c => {
-  if (new URL(c.req.url).search) return c.json({ error: 'Archive query is not accepted' }, 400);
-  const denial = authorizePipelineActor(c as Context); if (denial) return denial;
-  if (!c.env.PIPELINE_STATE) return c.json({ error: 'cloud_pipeline_retired' }, 410);
-  const actor = (c.get('authContext') as { actor?: { email?: string } }).actor?.email?.trim().toLowerCase();
-  const result = await c.env.PIPELINE_STATE.get(c.env.PIPELINE_STATE.idFromName('pipeline-v1')).fetch('https://pipeline.internal/', {
-    method: 'POST', body: JSON.stringify({ operation: 'retirement-archive', actor }),
-  });
-  const headers = new Headers({ 'content-type': 'application/json', 'cache-control': 'private, no-store' });
-  if (result.ok) headers.set('content-disposition', 'attachment; filename="pipeline-durable-object-kv.json"');
-  return new Response(result.body as unknown as BodyInit, { status: result.status, headers });
-});
+// Explicit metadata-free terminal exceptions for schema-owned retired operations.
+// Unknown paths/methods and the current Remote Access transport retain normal auth.
+const retiredRoutes = PUBLIC_API_SCHEMA_ROUTE_DEFINITIONS.filter(route =>
+  route.externalPath === '/api/pipeline' || route.externalPath.startsWith('/api/pipeline/'));
+export function isRetiredCloudPipelineRequest(request: Request): boolean {
+  const pathname = new URL(request.url).pathname;
+  return retiredRoutes.some(route => route.methods.some(method => method === request.method) &&
+    new RegExp('^' + route.externalPath.replace(/:[^/]+/g, '[^/]+') + '/?$').test(pathname));
+}
+export function retiredCloudPipelineResponse(): Response {
+  return Response.json({ error: 'cloud_pipeline_retired',
+    message: 'Pipelines are stored and controlled on your computers. Use Remote Access.' },
+    { status: 410, headers: { 'Cache-Control': 'private, no-store' } });
+}
 
-// Current UI uses /remote-access/api/pipelines and the existing encrypted device
-// transport. Old cloud callers get a terminal response without any KV/DO access.
-for (const route of PUBLIC_API_SCHEMA_ROUTE_DEFINITIONS) {
-  if (route.externalPath !== '/api/pipeline' && !route.externalPath.startsWith('/api/pipeline/')) continue;
-  if (route.externalPath === '/api/pipeline/retirement-archive') continue;
-  pipelineApp.on(route.methods, route.externalPath.replace(/\{([^}]+)\}/g, ':$1'), c => c.json({
-    error: 'cloud_pipeline_retired', message: 'Pipelines are stored and controlled on your computers. Use Remote Access.',
-  }, 410));
+// Current UI discovers devices through /users/me/remote-pipeline-devices and reads
+// /remote-access/api/pipelines with an explicit device over the encrypted transport.
+for (const route of retiredRoutes) {
+  pipelineApp.on(route.methods, route.externalPath, retiredCloudPipelineResponse);
 }

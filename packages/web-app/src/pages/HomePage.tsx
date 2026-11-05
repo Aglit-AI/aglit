@@ -23,7 +23,7 @@ import {
   type EmailLoginDialogVerifyCodeResult,
 } from '../../../shared-ui/src/components/CompanyEmailLoginDialog';
 import {
-  REMOTE_ACCESS_SESSION_SYNC_PATH,
+  ACCOUNT_SESSION_SYNC_PATH,
   getLocalAppPublicOrigin,
   getLocalDesktopRuntimeOrigin,
   isLoopbackHostname,
@@ -77,7 +77,7 @@ import {
 } from '../utils/postLoginRedirect';
 import { getPinnedRemoteDeviceId, setPinnedRemoteDeviceId } from '../utils/remoteSessionApi';
 
-const USER_SESSION_SYNC_PATH = REMOTE_ACCESS_SESSION_SYNC_PATH;
+const USER_SESSION_SYNC_PATH = ACCOUNT_SESSION_SYNC_PATH;
 const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';

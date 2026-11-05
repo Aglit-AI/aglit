@@ -278,7 +278,7 @@ private final class WorkspaceWebsite: NSObject, WKURLSchemeHandler {
       staged[path] = bytes
     }
     var components = URLComponents()
-    components.scheme = "aglit-workspace"; components.host = UUID().uuidString.lowercased(); components.path = "/" + entry
+    components.scheme = "aglit-workspace"; components.host = UUID().uuidString.lowercased() + ".preview.aglit.invalid"; components.path = "/" + entry
     guard let url = components.url else { throw invalid() }
     host = components.host!; root = newRoot; files = staged
     return url
@@ -412,6 +412,17 @@ private final class WeakVitreTab {
   init(_ view: MobileVitreView) { self.view = view }
 }
 
+private func mobileBrowserAccountOrigin(_ raw: String?) -> String? {
+  guard let raw, let url = URL(string: raw), url.scheme == "https", url.user == nil, url.password == nil,
+        url.port == nil || url.port == 443, let host = url.host,
+        ["console.aglit.ai", "console.aglit.app"].contains(host) else { return nil }
+  return "https://" + host
+}
+private final class MobileBrowserAccountReceiver: NSObject, WKScriptMessageHandler {
+  var receive: ((WKScriptMessage) -> Void)?
+  func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) { receive?(message) }
+}
+
 @objc(MobileVitreView)
 final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
   static weak var current: MobileVitreView?
@@ -443,6 +454,93 @@ final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
       if Self.tabs[oldValue]?.view === self { Self.tabs.removeValue(forKey: oldValue) }
       registerTab()
     }
+  }
+  @objc var accountBridge: String? { didSet { installAccountBridge() } }
+  @objc var onAccountMessage: RCTBubblingEventBlock?
+  private let accountViewId = UUID().uuidString.lowercased()
+  private var installedAccountBridge = ""
+  private var accountScopeId = ""
+  private var accountOrigin = ""
+  private var accountDocument = ""
+  private var accountPageGeneration = 0
+  private var accountScript: WKUserScript?
+  private lazy var accountReceiver: MobileBrowserAccountReceiver = {
+    let receiver = MobileBrowserAccountReceiver()
+    receiver.receive = { [weak self] message in MainActor.assumeIsolated { self?.receiveAccountMessage(message) } }
+    return receiver
+  }()
+  private func removeAccountBridge() {
+    guard let web else { return }
+    let controller = web.configuration.userContentController
+    controller.removeScriptMessageHandler(forName: "aglitNativeAccount")
+    if let old = accountScript {
+      let retained = controller.userScripts.filter { $0 !== old }
+      controller.removeAllUserScripts()
+      for script in retained { controller.addUserScript(script) }
+    }
+    accountScript = nil; accountScopeId = ""; accountOrigin = ""; accountDocument = ""
+    installedAccountBridge = ""; accountPageGeneration += 1
+  }
+  private func installAccountBridge() {
+    guard let web, let owner = enclosingScope(), owner === boundScope, owner.profileReady else { return }
+    let raw = accountBridge ?? ""
+    if raw == installedAccountBridge { return }
+    removeAccountBridge()
+    guard !raw.isEmpty, raw.utf8.count <= 400000, let data = raw.data(using: .utf8),
+          let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          Set(config.keys) == Set(["origin", "scope_id", "script"]),
+          let configuredOrigin = config["origin"] as? String,
+          let origin = mobileBrowserAccountOrigin(configuredOrigin),
+          origin == mobileBrowserAccountOrigin(owner.aglitOrigin),
+          let scopeId = config["scope_id"] as? String,
+          scopeId.range(of: "^[A-Za-z0-9-]{1,128}$", options: .regularExpression) != nil,
+          let script = config["script"] as? String, script.utf8.count <= 300000 else { return }
+    accountScopeId = scopeId; accountOrigin = origin
+    let guarded = "if(window.top===window&&location.origin===" + jsonString(origin) + "){" + script + "}"
+    let userScript = WKUserScript(source: guarded, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    accountScript = userScript
+    web.configuration.userContentController.add(accountReceiver, name: "aglitNativeAccount")
+    web.configuration.userContentController.addUserScript(userScript)
+    installedAccountBridge = raw
+    if mobileBrowserAccountOrigin(web.url?.absoluteString) == origin { web.evaluateJavaScript(guarded, completionHandler: nil) }
+  }
+  private func jsonString(_ value: String) -> String {
+    let data = try! JSONSerialization.data(withJSONObject: [value])
+    let array = String(data: data, encoding: .utf8)!
+    return String(array.dropFirst().dropLast())
+  }
+  private func receiveAccountMessage(_ message: WKScriptMessage) {
+    guard let web, message.webView === web, message.frameInfo.isMainFrame,
+          let owner = enclosingScope(), owner === boundScope, owner.profileReady,
+          !accountOrigin.isEmpty, mobileBrowserAccountOrigin(owner.aglitOrigin) == accountOrigin,
+          mobileBrowserAccountOrigin(web.url?.absoluteString) == accountOrigin,
+          message.frameInfo.securityOrigin.protocol == "https",
+          mobileBrowserAccountOrigin("https://" + message.frameInfo.securityOrigin.host +
+            (message.frameInfo.securityOrigin.port == 0 || message.frameInfo.securityOrigin.port == 443 ? "" : ":" + String(message.frameInfo.securityOrigin.port))) == accountOrigin,
+          let raw = message.body as? String, raw.utf8.count <= 13 * 1024 * 1024,
+          let data = raw.data(using: .utf8),
+          let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          (envelope["version"] as? NSNumber)?.intValue == 1,
+          envelope["scope_id"] as? String == accountScopeId,
+          let document = envelope["document_id"] as? String,
+          document.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else { return }
+    let hello = (envelope["message"] as? [String: Any])?["type"] as? String == "browserAccountHello"
+    if accountDocument.isEmpty && hello { accountDocument = document }
+    guard accountDocument == document else { return }
+    onAccountMessage?(["tab_id": tabId, "view_id": accountViewId, "page_generation": accountPageGeneration,
+      "origin": accountOrigin, "url": web.url?.absoluteString ?? "", "data": raw])
+  }
+  func replyAccount(_ scopeId: String, viewId: String, generation: Double, document: String, script: String, completion: @escaping (Error?) -> Void) {
+    guard let web, Self.tab(tabId) === self, let owner = enclosingScope(), owner === boundScope, owner.profileReady,
+          accountScopeId == scopeId, accountViewId == viewId, Double(accountPageGeneration) == generation,
+          accountDocument == document, !document.isEmpty,
+          mobileBrowserAccountOrigin(web.url?.absoluteString) == accountOrigin,
+          mobileBrowserAccountOrigin(owner.aglitOrigin) == accountOrigin, script.utf8.count <= 13 * 1024 * 1024 else {
+      completion(NSError(domain: "AglitBrowser", code: 403, userInfo: [NSLocalizedDescriptionKey: "Native browser document changed"])); return
+    }
+    let guarded = "if(location.origin===" + jsonString(accountOrigin) +
+      "&&window.__AGLIT_BROWSER_NATIVE_DOCUMENT__===" + jsonString(document) + "){" + script + "}"
+    web.evaluateJavaScript(guarded) { _, error in completion(error) }
   }
   private var web: WKWebView?
   private var observations: [NSKeyValueObservation] = []
@@ -531,11 +629,12 @@ final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
         if Self.tabs[tabId]?.view === self { Self.tabs.removeValue(forKey: tabId) }
         changed("Browser tab scope changed")
       }
-      return
+      installAccountBridge(); return
     }
     guard UIApplication.shared.applicationState == .active else { return }
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = dataStore
+    configuration.limitsNavigationsToAppBoundDomains = !(Bundle.main.object(forInfoDictionaryKey: "WKAppBoundDomains") as? [String] ?? []).isEmpty
     configuration.allowsInlineMediaPlayback = true
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     configuration.userContentController.addUserScript(WKUserScript(source: mobileBrowserCompatibilityScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -570,6 +669,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
     observations = [web.observe(\.estimatedProgress) { [weak self] _, _ in self?.changed() },
                     web.observe(\.canGoBack) { [weak self] _, _ in self?.changed() },
                     web.observe(\.canGoForward) { [weak self] _, _ in self?.changed() }]
+    installAccountBridge()
     registerTab()
     executionStateChanged()
   }
@@ -623,6 +723,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
     return nil
   }
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    accountPageGeneration += 1; accountDocument = ""
     failedURL = nil
     vitreDelegate?.webView?(webView, didStartProvisionalNavigation: navigation)
     changed("")
@@ -972,11 +1073,22 @@ final class MobileVitreModule: RCTEventEmitter {
   override func constantsToExport() -> [AnyHashable: Any]! {
     let persistent: Bool
     if #available(iOS 17.0, *) { persistent = true } else { persistent = false }
+    let appBound = !(Bundle.main.object(forInfoDictionaryKey: "WKAppBoundDomains") as? [String] ?? []).isEmpty
     #if AGLIT_VITRE_EMBEDDED
-    return ["available": true, "renderAvailable": true, "mcpAvailable": true, "persistentProfiles": persistent]
+    return ["available": true, "renderAvailable": true, "mcpAvailable": true, "persistentProfiles": persistent, "appBoundDomains": appBound, "accountSessionBridgeAvailable": true]
     #else
-    return ["available": false, "renderAvailable": true, "mcpAvailable": false, "persistentProfiles": persistent]
+    return ["available": false, "renderAvailable": true, "mcpAvailable": false, "persistentProfiles": persistent, "appBoundDomains": appBound, "accountSessionBridgeAvailable": true]
     #endif
+  }
+  @objc(replyAccountForTab:scopeId:viewId:generation:document:script:resolver:rejecter:)
+  func replyAccountForTab(_ tabId: String, scopeId: String, viewId: String, generation: NSNumber, document: String, script: String,
+      resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
+      view.replyAccount(scopeId, viewId: viewId, generation: generation.doubleValue, document: document, script: script) { error in
+        if let error { reject("browser_account", "Native browser document changed", error) } else { resolve(nil) }
+      }
+    }
   }
   @objc(navigateForTab:address:resolver:rejecter:)
   func navigateForTab(_ tabId: String, address: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {

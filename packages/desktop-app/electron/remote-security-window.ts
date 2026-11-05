@@ -51,24 +51,28 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
     if(window && !window.isDestroyed())return;
     if(loading)return;
     loading=true;
-    const target = new URL(process.env.VITE_DEV_SERVER_URL || `http://127.0.0.1:${process.env.SERVER_PORT || '49117'}`);
+    const development = process.env.AGLIT_RUNTIME_MODE === 'development' || process.env.NODE_ENV === 'development';
+    const devRenderer = development ? process.env.VITE_DEV_SERVER_URL : undefined;
+    const target = new URL(devRenderer || `http://127.0.0.1:${process.env.SERVER_PORT || '49117'}`);
     if(!['localhost','127.0.0.1'].includes(target.hostname)) {loading=false;return;}
     // Keep the configured renderer base: a Vite redirect would change the
     // document URL and correctly fail the exact IPC ownership check above.
-    target.pathname=process.env.VITE_DEV_SERVER_URL ? `${target.pathname.replace(/\/+$/, '')}/` : '/';
-    target.search='?aglitSecurityCodeWindow=1';target.hash='';documentUrl=target.href;
+    target.pathname=devRenderer ? `${target.pathname.replace(/\/+$/, '')}/` : '/';
+    target.search='?aglitSecurityCodeWindow=1';
+    target.searchParams.set('runtimeName', app.getName());
+    target.hash='';documentUrl=target.href;
     const created = new BrowserWindow({width:480,height:520,frame:false,resizable:false,minimizable:false,maximizable:false,
-      title:'Approve remote device',show:false,autoHideMenuBar:true,backgroundColor:'#ffffff',
+      title:`${app.getName()} — Approve remote device`,show:false,autoHideMenuBar:true,backgroundColor:'#ffffff',
       webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
     window=created;
-    // Keep an explicit owner approval visible when the main app is revealed.
-    created.setAlwaysOnTop(true);
+    // Each runtime owns an ordinary window. A development pairing request must
+    // never cover production approvals or steal focus from another application.
     if(process.platform==='darwin')created.setWindowButtonVisibility(false);
     created.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     created.webContents.on('will-navigate',(event,url)=>{if(url!==documentUrl)event.preventDefault();});
     created.on('close',()=>{if(window===created&&valid()&&challenge)void sessions.cancelChallenge(challenge.userEmail,challenge.challengeId);});
     created.on('closed',()=>{if(window===created){if(challenge)hidden.add(challenge.challengeId);window=undefined;}});
-    void created.loadURL(documentUrl).then(()=>{if(window===created&&valid()){created.show();created.focus();app.focus({steal:false});}}).catch(error=>{
+    void created.loadURL(documentUrl).then(()=>{if(window===created&&valid()){created.showInactive();}}).catch(error=>{
       console.error('[RemoteSecurityWindow] Failed to load local approval window', {
         code: typeof error?.code === 'string' ? error.code : 'unknown',
       });
