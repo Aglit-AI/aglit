@@ -1,3 +1,28 @@
+  /system/task-ticket:
+    post:
+      operationId: allocateTeamTaskTicket
+      security: [{localSdkAuthorization: []}]
+      x-aglit-local-sdk-alternative: true
+      summary: Reserve the configured team's public task ticket
+      description: Uses the team's installed manager device and existing authenticated device transport. Returns unavailable when no team authority can be reached; callers may allocate an agent-local ticket.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: 'runtime-api.openapi.yaml#/components/schemas/TeamTaskTicketInput' }
+      responses:
+        '200':
+          description: Reserved team ticket or explicit unavailability
+          content:
+            application/json:
+              schema: { $ref: 'runtime-api.openapi.yaml#/components/schemas/TeamTaskTicketResult' }
+        '400':
+          description: Invalid task identity
+        '401':
+          description: Authentication required
+        '403':
+          description: Team access denied
+
   /__aglit/deploy/status:
     get:
       operationId: getRuntimeDeploymentStatus

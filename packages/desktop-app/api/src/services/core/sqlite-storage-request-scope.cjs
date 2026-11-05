@@ -8,7 +8,7 @@ module.exports = function classifyStorageRequest(message) {
     ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery', 'task-capacity',
       'task-board', 'get-readonly', 'entries-readonly'].includes(message.operation) ||
     (message.operation === 'task-runtime' &&
-      ['lease.available', 'follow-up.list', 'run.get', 'run.list',
+      ['ticket.state', 'lease.available', 'follow-up.list', 'run.get', 'run.list',
         'run.list-recovery', 'run.list-capacity', 'run.list-active',
         'run.get-latest-summaries', 'run.list-summaries', 'run.get-execution', 'run.get-active-session', 'run.get-resumable-session',
         'run.get-active-task', 'run.list-owned-providers',

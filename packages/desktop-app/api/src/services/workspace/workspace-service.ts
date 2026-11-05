@@ -2990,6 +2990,21 @@ export async function getWorkspaceEnrollmentTeam(
     assignments: await getWorkspaceDeviceAssignments(storage, workspaceId, deviceId) };
 }
 
+export async function getManagedWorkspaceTicketAuthority(storage: FileStorageManager, workspaceId: string, deviceId: string) {
+  const aliases = new Set(getWorkspaceReferenceIdAliases(workspaceId));
+  const reference = (await listPackageReferences(storage)).find(candidate => referenceIdMatches(aliases,candidate.id));
+  if (!reference) return null;
+  const context = await loadPackageContextFromReference(storage,reference);
+  if (!context) return null;
+  const resources = context.manifest.resources;
+  const teams = (resources.employeeTeams ?? []).filter(team => team.managerDeviceId === deviceId || team.icDeviceIds.includes(deviceId));
+  if (teams.length !== 1 || !teams[0].taskIdPrefix) return null;
+  const team = teams[0];
+  const managers = (await getWorkspaceDeviceAssignments(storage,workspaceId,deviceId)).filter(entry => entry.primaryLaptopDeviceId === team.managerDeviceId && resources.employeeIds?.includes(entry.employeeId));
+  if (managers.length !== 1 || !managers[0].primaryLaptopPublicKey) return null;
+  return {teamId:team.id,prefix:team.taskIdPrefix,manager:managers[0]};
+}
+
 /** Select guidance only from the resolved code resource and its explicit employee assignment. */
 export async function getManagedWorkspaceTeamTicketPrefix(
   storageManager: FileStorageManager,

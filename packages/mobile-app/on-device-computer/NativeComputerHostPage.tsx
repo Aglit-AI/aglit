@@ -37,6 +37,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       if (!current) throw new Error('Employee account unavailable');
       return current.ssh(input, signal);
     },
+    reserveTicket(taskId) { return employeeToolRef.current?.reserveTicket?.(taskId) ?? Promise.resolve(null); },
     get description() { return employeeToolRef.current?.description ?? ''; },
     get sharedModels() { return employeeToolRef.current?.sharedModels; },
     ensureSession(deviceId, signal) {

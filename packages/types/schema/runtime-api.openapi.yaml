@@ -1207,6 +1207,34 @@ components:
       description:
         Signed roster-authorized read without an outbound delegation receipt; never authorizes
         task mutations or provider creation.
+    TeamTaskTicketInput:
+      type: object
+      additionalProperties: false
+      required: [taskId]
+      properties:
+        taskId: { type: string, format: uuid }
+    TeamTaskTicketResult:
+      type: object
+      required: [available]
+      properties:
+        available: { type: boolean }
+        ticketId: { type: string }
+        ticketNumber: { type: integer, minimum: 1 }
+    EmployeeTicketStateRequest:
+      type: object
+      additionalProperties: false
+      required: [method]
+      properties:
+        method: { type: string, enum: [employee/ticket-state] }
+      description: Sealed current-team high-water read for first authority bootstrap. No task content or credentials; team, prefix and manager resolve from installed configuration.
+    EmployeeTicketReservationRequest:
+      type: object
+      additionalProperties: false
+      required: [method, taskId]
+      properties:
+        method: { type: string, enum: [employee/ticket] }
+        taskId: { type: string, format: uuid }
+      description: Sealed registry-signed ticket reservation. Team, prefix and authority are resolved from installed configuration, never caller selectors. Idempotent for the original task UUID.
     EmployeeCapacityRequest:
       type: object
       additionalProperties: false
@@ -2157,6 +2185,9 @@ components:
 # =============================================================================
 
 paths:
+  /system/task-ticket:
+    post:
+      $ref: 'api.openapi.yaml#/paths/~1system~1task-ticket/post'
   /agents/{agentId}/folder-sync: {"get":{"operationId":"getAgentFolderSync","tags":["Agents"],"summary":"getAgentFolderSync","description":"Employee-scoped bidirectional folder synchronization, using embedded Automerge over the existing authenticated encrypted Aglit tunnel. Both sides accept local edits. Unknown inputs are rejected before filesystem access.","parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1,"maxLength":128}}],"responses":{"200":{"description":"Authorized folder synchronization result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FolderSyncSettings"}}}},"400":{"description":"Invalid or unknown input"},"403":{"description":"Original employee owner required"},"409":{"description":"Folder conflict or unavailable source"},"503":{"description":"Synchronization unavailable"}},"x-remote-access":true,"x-aglit-local-sdk-alternative":true,"security":[{"oauth":[]},{"localSdk":[]}]},"put":{"operationId":"configureAgentFolderSync","tags":["Agents"],"summary":"configureAgentFolderSync","description":"Employee-scoped bidirectional folder synchronization, using embedded Automerge over the existing authenticated encrypted Aglit tunnel. Both sides accept local edits. Unknown inputs are rejected before filesystem access.","parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1,"maxLength":128}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["folders"],"properties":{"folders":{"type":"array","maxItems":16,"items":{"$ref":"#/components/schemas/FolderSyncFolder"}}}}}}},"responses":{"200":{"description":"Authorized folder synchronization result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FolderSyncSettings"}}}},"400":{"description":"Invalid or unknown input"},"403":{"description":"Original employee owner required"},"409":{"description":"Folder conflict or unavailable source"},"503":{"description":"Synchronization unavailable"}},"x-remote-access":true,"x-aglit-local-sdk-alternative":true,"security":[{"oauth":[]},{"localSdk":[]}]}}
   /agents/{agentId}/folder-sync/run: {"post":{"operationId":"runAgentFolderSync","tags":["Agents"],"summary":"runAgentFolderSync","description":"Employee-scoped bidirectional folder synchronization, using embedded Automerge over the existing authenticated encrypted Aglit tunnel. Both sides accept local edits. Unknown inputs are rejected before filesystem access.","parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1,"maxLength":128}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["folder_id"],"properties":{"folder_id":{"type":"string","minLength":1,"maxLength":128},"source_authentication":{"type":"object","additionalProperties":false,"required":["challenge_id","code"],"properties":{"challenge_id":{"type":"string","minLength":1,"maxLength":128},"code":{"type":"string","pattern":"^[0-9]{4,12}$"}}},"resolve_paths":{"type":"array","maxItems":128,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":1024}}}}}}},"responses":{"200":{"description":"Authorized folder synchronization result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FolderSyncSettings"}}}},"400":{"description":"Invalid or unknown input"},"403":{"description":"Original employee owner required"},"409":{"description":"Folder conflict or unavailable source"},"503":{"description":"Synchronization unavailable"}},"x-remote-access":true,"x-aglit-local-sdk-alternative":true,"security":[{"oauth":[]},{"localSdk":[]}]}}
   /agents/{agentId}/folder-sync/exchange: {"post":{"operationId":"exchangeFolderSync","tags":["Agents"],"summary":"Exchange bidirectional Automerge sync messages","description":"Employee-scoped bidirectional folder synchronization, using embedded Automerge over the existing authenticated encrypted Aglit tunnel. Both sides accept local edits. Unknown inputs are rejected before filesystem access.","parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1,"maxLength":128}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/FolderSyncExchangeInput"}}}},"responses":{"200":{"description":"Authorized folder synchronization result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FolderSyncExchange"}}}},"400":{"description":"Invalid or unknown input"},"403":{"description":"Original employee owner required"},"409":{"description":"Folder conflict or unavailable source"},"503":{"description":"Synchronization unavailable"}},"x-remote-access":true,"x-aglit-local-sdk-alternative":true,"security":[{"oauth":[]},{"localSdk":[]}]}}

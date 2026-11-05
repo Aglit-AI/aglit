@@ -11,6 +11,6 @@ export function TaskLifecycleCard({ metadata }: { metadata: unknown }) {
       typeof event.eventId !== 'string') return null;
   const Icon = event.action === 'created' ? GitBranch : event.action === 'paused' ? PauseCircle : CheckCircle2;
   return <TaskActivityCard icon={Icon} navigation={event.navigation}>
-    <span>{event.actorLabel} {String(event.action)} {meta.reportedTaskCompletion === true ? `task (${String(event.ticketId || event.taskId)})` : 'this task'}</span>
+    <span>{event.actorLabel} {String(event.action)} {meta.reportedTaskCompletion === true ? event.ticketId ? `task (${String(event.ticketId)})` : 'a task' : 'this task'}</span>
   </TaskActivityCard>;
 }

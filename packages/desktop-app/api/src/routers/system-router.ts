@@ -4269,6 +4269,13 @@ export function createSystemRouter(
     },
   });
 
+  baseRouter.registerRoute({path:'/task-ticket',method:'POST',handler:createTypedHandler<'/system/task-ticket','post'>(async(req,res)=>{
+    const {tryTeamTaskTicket,validTicketTaskId} = await import('../services/task/team-task-ticket');
+    if (!req.body || Object.keys(req.body).join(',') !== 'taskId' || !validTicketTaskId(req.body.taskId)) { res.status(400).json({error:'Invalid task identity'}); return; }
+    const ticket = await tryTeamTaskTicket(container.resolve(FileStorageManager),req.body.taskId);
+    res.json(ticket ? {available:true,...ticket}:{available:false});
+  })});
+
   // Mount BaseRouter routes on the main router
   router.use(baseRouter.getRouter());
 

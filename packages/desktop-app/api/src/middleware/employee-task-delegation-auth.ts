@@ -129,6 +129,16 @@ export async function authenticateEmployeeTaskDelegation(
       sealResponse: (payload, status) => opened.response(payload, status),
     });
     req.body = opened.payload;
+    if (!file && ['employee/ticket','employee/ticket-state'].includes(req.body?.method)) {
+      const {reserveAuthorityTicket,readTeamTicketState,validTicketTaskId} = await import('../services/task/team-task-ticket');
+      const state = req.body.method === 'employee/ticket-state';
+      if (!req.body || (state ? Object.keys(req.body).join(',') !== 'method' : Object.keys(req.body).sort().join(',') !== 'method,taskId' || !validTicketTaskId(req.body.taskId)))
+        return deny(400,'Invalid team ticket request');
+      const target = assignments.filter(entry => entry.primaryLaptopDeviceId === envelope.targetDeviceId && entry.agentId === route[1]);
+      if (target.length !== 1) return deny(403,'Ticket authority destination mismatch');
+      res.json({result:state ? await readTeamTicketState(storage,envelope.sourceDeviceId,envelope.targetDeviceId) : await reserveAuthorityTicket(storage,req.body.taskId,envelope.sourceDeviceId,envelope.targetDeviceId)});
+      return true;
+    }
     const manifest = file ? parseEmployeeFileTransferManifest(opened.payload) : null;
     const continuation =
       !file && req.body?.method === 'employee/continuation'
