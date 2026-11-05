@@ -10,26 +10,6 @@ function load(file, imports) {
   return module.exports;
 }
 const endpoint = { id: 'local', name: 'Local', capabilities: ['tts', 'stt'], endpointUrl: 'http://127.0.0.1:8123', models: { stt: [{ id: 'whisper' }] } };
-test('built-in speech keeps the configured voice and speed when custom speech is not selected', async () => {
-  let requested;
-  const { synthesizeConfiguredSpeech } = load('configured-speech.ts', {
-    '../tool/first-party-providers/system/tools/custom-tts-bridge': { speakWithCustomEndpoint: () => { throw Error('custom must not run'); } },
-    './cartesia-speech-service': { CARTESIA_DEFAULT_VOICE_ID: 'default', speak: async options => { requested = options; return { path: 'speech.wav' }; } },
-  });
-  assert.equal((await synthesizeConfiguredSpeech('hello', { ttsVoice: 'configured', ttsSpeed: 1.2 })).path, 'speech.wav');
-  assert.equal(requested.voice, 'configured'); assert.equal(requested.speed, 1.2);
-});
-test('configured custom synthesis preserves its voice/model and never calls cloud synthesis on failure', async () => {
-  const calls = [];
-  const { synthesizeConfiguredSpeech } = load('configured-speech.ts', {
-    '../tool/first-party-providers/system/tools/custom-tts-bridge': { speakWithCustomEndpoint: async (...args) => { calls.push(args); throw Error('local unavailable'); } },
-    './cartesia-speech-service': { speak: () => { throw Error('cloud must not run'); } },
-  });
-  await assert.rejects(synthesizeConfiguredSpeech('hello', { ttsProvider: 'custom', ttsEndpointId: 'local', customEndpoints: [endpoint], ttsVoice: 'my-voice', ttsModel: 'qwen' }), /local unavailable/);
-  assert.equal(calls[0][2], 'my-voice'); assert.equal(calls[0][3], 'qwen');
-  await assert.rejects(synthesizeConfiguredSpeech('hello', { ttsProvider: 'custom', ttsEndpointId: 'missing' }), /custom TTS endpoint/);
-});
-
 function recognizer(settings, transcribe) {
   return load('voice-stt-service.ts', {
     tsyringe: { container: { resolve: () => ({ getSettings: async () => ({ providerSettings: settings }) }) } },

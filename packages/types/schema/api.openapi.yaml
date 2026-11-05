@@ -2111,44 +2111,6 @@ paths:
                   success:
                     type: boolean
   
-  /system/setup/dependencies:
-    get:
-      operationId: getSetupDependencies
-      summary: Get setup dependencies status
-      tags: [System]
-      responses:
-        '200':
-          description: Dependencies status
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                    properties:
-                      dependencies:
-                        type: array
-                        items:
-                          $ref: '#/components/schemas/DependencyItemStatus'
-                      summary:
-                        type: object
-                        required:
-                          [total, installed, required, requiredInstalled, allRequiredInstalled]
-                        properties:
-                          total:
-                            type: integer
-                          installed:
-                            type: integer
-                          required:
-                            type: integer
-                          requiredInstalled:
-                            type: integer
-                          allRequiredInstalled:
-                            type: boolean
-  
   /system/setup/dependencies/install-all:
     post:
       operationId: installAllDependencies
@@ -2538,7 +2500,7 @@ paths:
   /system/voice/tts/preview:
     post:
       operationId: previewVoiceSpeech
-      summary: Synthesize speech using the configured custom or built-in voice service
+      summary: Synthesize speech using the configured Cartesia voice service
       tags: [System]
       security:
         - oauthBearer: []
@@ -6684,23 +6646,6 @@ components:
     # --------------------------------------------------------------------------
     # SYSTEM SCHEMAS
     # --------------------------------------------------------------------------
-    DependencyItemStatus:
-      type: object
-      required: [id, name, description, required, isInstalled, installerAvailable]
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-        description:
-          type: string
-        required:
-          type: boolean
-        isInstalled:
-          type: boolean
-        installerAvailable:
-          type: boolean
-
     ApplicationInfo:
       type: object
       required: [name, appId, frontmost, windows]

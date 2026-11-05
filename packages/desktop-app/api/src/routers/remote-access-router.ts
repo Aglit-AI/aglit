@@ -26,7 +26,6 @@ import { createSessionLiveStreamRouter } from './session-live-stream-router';
 import { createWorkspaceRouter } from './workspaces-router';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter';
 import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter';
-import { addVoiceRoutes } from './voice-subrouter';
 import { addMimicRoutes } from './mimic-subrouter';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
@@ -1317,11 +1316,6 @@ const createSurfaceApiRouter = (): Router => {
     })
   );
   addRemoteCameraRoutes(router, {
-    securityMiddleware: alreadyAuthenticated,
-    logPrefix: 'RemoteAccess',
-    getAgentId: req => req.agentId,
-  });
-  addVoiceRoutes(router, {
     securityMiddleware: alreadyAuthenticated,
     logPrefix: 'RemoteAccess',
     getAgentId: req => req.agentId,

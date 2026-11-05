@@ -49,7 +49,6 @@ import { createTerminalSessionsRouter } from './routers/terminal-sessions-router
 import { shutdownNativeIoBackend } from './services/provider/codex-native-io-service';
 import { closeDevicePipelineRuntime } from './services/core/device-pipeline-runtime';
 import { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
-import { createSkillsRouter } from './routers/skills-router';
 import {
   createWorkspaceRouter,
   startPackageReferencesAutoRefreshJob,
@@ -190,7 +189,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     );
   const buildTerminalSessionsRouter = () => createTerminalSessionsRouter({ terminalService });
   const buildPerformanceMetricsRouter = () => createPerformanceMetricsRouter();
-  const buildSkillsRouter = () => createSkillsRouter();
   const buildWorkspaceRouter = () => createWorkspaceRouter(undefined, { prefix: 'workspaces' });
 
   return [
@@ -220,7 +218,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     },
     { path: '/terminal/sessions', name: 'Terminal Sessions', build: buildTerminalSessionsRouter },
     { path: '/performance', name: 'Performance Metrics', build: buildPerformanceMetricsRouter },
-    { path: '/skills', name: 'Skills', aliases: ['/api/skills'], build: buildSkillsRouter },
   ];
 }
 

@@ -13,13 +13,11 @@ export type RemoteBootstrapStatus =
 
 type RemoteBootstrapStoreState = {
   status: RemoteBootstrapStatus;
-  showShell: boolean;
   initialView: View;
   remoteAuthenticated: boolean;
   remoteAuthResolved: boolean;
   remoteRuntimeAuthReady: boolean;
   remoteAccountLabel: string | null;
-  remoteAccountSecondaryLabel: string | null;
   onRemoteAccountLogout: (() => void | Promise<void>) | null;
   remoteHeaderDevices: RemoteHeaderDeviceOption[];
   remoteHeaderSelectedDeviceId: string | null;
@@ -45,13 +43,11 @@ const DEFAULT_REMOTE_BOOTSTRAP_STATE: Omit<
   'setBootstrapState' | 'resetBootstrapState'
 > = {
   status: 'booting',
-  showShell: true,
   initialView: 'new-chat',
   remoteAuthenticated: false,
   remoteAuthResolved: false,
   remoteRuntimeAuthReady: false,
   remoteAccountLabel: null,
-  remoteAccountSecondaryLabel: null,
   onRemoteAccountLogout: null,
   remoteHeaderDevices: [],
   remoteHeaderSelectedDeviceId: null,

@@ -717,34 +717,6 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   });
 
   // System dependencies routes
-  const getDependenciesHandler = async (_req: Request, res: Response) => {
-    try {
-      const dependencies = await getSystemDependenciesStatus();
-      const installedCount = dependencies.filter(d => d.isInstalled).length;
-      const requiredCount = dependencies.filter(d => d.required).length;
-      const requiredInstalledCount = dependencies.filter(d => d.required && d.isInstalled).length;
-
-      res.json({
-        success: true,
-        data: {
-          dependencies,
-          summary: {
-            total: dependencies.length,
-            installed: installedCount,
-            required: requiredCount,
-            requiredInstalled: requiredInstalledCount,
-            allRequiredInstalled: requiredInstalledCount === requiredCount,
-          },
-        },
-      });
-    } catch (error) {
-      console.error('Failed to get system dependencies status:', error);
-      res.status(500).json({ success: false, error: 'Failed to check system dependencies' });
-    }
-  };
-  router.get('/dependencies', getDependenciesHandler);
-  registerRoute('GET', '/dependencies', getDependenciesHandler);
-
   const installDependencyHandler = async (req: Request, res: Response) => {
     try {
       const { dependencyId } = req.params;

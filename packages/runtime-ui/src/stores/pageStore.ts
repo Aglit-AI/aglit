@@ -21,51 +21,35 @@ export type View =
   | 'chat'
   | 'settings';
 
-/** Pending agent import from deep link (aglit-ai://agents/{agentId}) */
-export interface PendingAgentImport {
-  agentId: string;
-}
+// Keep old view IDs readable for saved navigation and incoming deep links.
+const RETIRED_PAGE_VIEWS = new Set<View>([
+  'aglits', 'skills', 'agents', 'tools-builtin', 'tools-custom', 'tools-mcp',
+  'security-sessions', 'apps', 'browser', 'container',
+]);
+export const resolveActiveView = (view: View): View =>
+  RETIRED_PAGE_VIEWS.has(view) ? 'new-chat' : view;
 
 export interface PendingTaskNavigation {
   taskId: string;
   createdAt: number;
 }
 
-export interface PendingAglitNavigation {
-  workspaceId?: string;
-  resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
-  resourceId?: string;
-  sourceUrl?: string;
-  createdAt: number;
-}
-
 interface PageState {
   currentView: View;
   setCurrentView: (view: View) => void;
-  /** Pending agent import from deep link */
-  pendingAgentImport: PendingAgentImport | null;
-  setPendingAgentImport: (data: PendingAgentImport | null) => void;
   /** Pending task deep-link navigation request */
   pendingTaskNavigation: PendingTaskNavigation | null;
   requestTaskNavigation: (taskId: string) => void;
   consumeTaskNavigation: () => PendingTaskNavigation | null;
-  /** Pending Aglit deep-link navigation request */
-  pendingAglitNavigation: PendingAglitNavigation | null;
-  requestAglitNavigation: (
-    payload: Omit<PendingAglitNavigation, 'createdAt'> & { createdAt?: number }
-  ) => void;
-  consumeAglitNavigation: () => PendingAglitNavigation | null;
-  /** Tool to open on tools page */
-  toolPageToolId: string | null;
-  setToolPageToolId: (toolId: string | null) => void;
 }
 
 export const usePageStore = create<PageState>((set, get) => ({
   currentView: 'new-chat',
   setCurrentView: (view: View) =>
-    set(current => (current.currentView === view ? current : { currentView: view })),
-  pendingAgentImport: null,
-  setPendingAgentImport: (data: PendingAgentImport | null) => set({ pendingAgentImport: data }),
+    set(current => {
+      const nextView = resolveActiveView(view);
+      return current.currentView === nextView ? current : { currentView: nextView };
+    }),
   pendingTaskNavigation: null,
   requestTaskNavigation: taskId =>
     set({
@@ -81,21 +65,4 @@ export const usePageStore = create<PageState>((set, get) => ({
     }
     return current;
   },
-  pendingAglitNavigation: null,
-  requestAglitNavigation: payload =>
-    set({
-      pendingAglitNavigation: {
-        ...payload,
-        createdAt: payload.createdAt ?? Date.now(),
-      },
-    }),
-  consumeAglitNavigation: () => {
-    const current = get().pendingAglitNavigation;
-    if (current) {
-      set({ pendingAglitNavigation: null });
-    }
-    return current;
-  },
-  toolPageToolId: null,
-  setToolPageToolId: (toolId: string | null) => set({ toolPageToolId: toolId }),
 }));

@@ -1258,13 +1258,11 @@ export type RemoteBootstrapStatus =
 export interface RemoteAppBootstrapState {
   status: RemoteBootstrapStatus;
   authorizedDockScopes: AuthorizedRemoteScope[];
-  showShell: boolean;
   initialView: View;
   remoteAuthenticated: boolean;
   remoteAuthResolved: boolean;
   remoteRuntimeAuthReady: boolean;
   remoteAccountLabel: string | null;
-  remoteAccountSecondaryLabel: string | null;
   onRemoteAccountLogout: (() => void | Promise<void>) | null;
   remoteHeaderDevices: RemoteHeaderDeviceOption[];
   remoteHeaderSelectedDeviceId: string | null;
@@ -1497,9 +1495,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [showTwoFactorPage, setShowTwoFactorPage] = useState(false);
   const [authenticatedAccountLabel, setAuthenticatedAccountLabel] = useState<string | null>(null);
-  const [authenticatedAccountSecondaryLabel, setAuthenticatedAccountSecondaryLabel] = useState<
-    string | null
-  >(null);
   const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
 
   const [remoteHeaderDevices, setRemoteHeaderDevices] = useState<RemoteHeaderDeviceOption[]>(() =>
@@ -1890,7 +1885,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       };
       if (!hasRetainedRuntimeAuth) {
         setAuthenticatedAccountLabel(null);
-        setAuthenticatedAccountSecondaryLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
       }
       setIsAuthenticated(true);
@@ -1905,7 +1899,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     const showUnauthenticatedRemoteLogin = (message: string | null = null) => {
       setIsInitializing(false);
       setAuthenticatedAccountLabel(null);
-      setAuthenticatedAccountSecondaryLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
       setIsAuthenticated(false);
       setRemoteRuntimeAuthReady(false);
@@ -1940,7 +1933,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         }
 
         setAuthenticatedAccountLabel(null);
-        setAuthenticatedAccountSecondaryLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
         setIsAuthenticated(false);
         setRemoteRuntimeAuthReady(false);
@@ -1972,7 +1964,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     if (!effectiveDeviceId && localRemoteDevHost) {
       setIsInitializing(false);
       setAuthenticatedAccountLabel(null);
-      setAuthenticatedAccountSecondaryLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
       setIsAuthenticated(false);
       setRemoteRuntimeAuthReady(false);
@@ -2122,7 +2113,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteWorkspaceSessionState();
         setAuthenticatedAccountLabel(null);
-        setAuthenticatedAccountSecondaryLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
         setError(null);
         setShowLoginDialog(canPromptForRemoteLogin && requiresEmail);
@@ -2410,7 +2400,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           }
           if (canPromptForRemoteLogin && requiresTwoFactor) {
             setAuthenticatedAccountLabel(null);
-            setAuthenticatedAccountSecondaryLabel(null);
             setAuthenticatedAccountUsesUserOauth(false);
             setIsAuthenticated(false);
             setRemoteRuntimeAuthReady(false);
@@ -2422,7 +2411,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           lastAuthenticatedScopeRef.current = null;
           clearStaleRemoteWorkspaceSessionState();
           setAuthenticatedAccountLabel(null);
-          setAuthenticatedAccountSecondaryLabel(null);
           setAuthenticatedAccountUsesUserOauth(false);
           setIsAuthenticated(false);
           setRemoteRuntimeAuthReady(false);
@@ -2452,7 +2440,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         });
         setAuthenticatedAccountUsesUserOauth(initialAccountState.includeUserOauth);
         setAuthenticatedAccountLabel(initialAccountState.label);
-        setAuthenticatedAccountSecondaryLabel(initialAccountState.secondaryLabel);
         setError(null);
         setTransientBootstrapError(null);
         setShowLoginDialog(false);
@@ -2480,7 +2467,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             });
             setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
             setAuthenticatedAccountLabel(accountState.label);
-            setAuthenticatedAccountSecondaryLabel(accountState.secondaryLabel);
             if (devicesResponse) {
               const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
               if (userDevices.length > 0) {
@@ -2569,7 +2555,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteWorkspaceSessionState();
         setAuthenticatedAccountLabel(null);
-        setAuthenticatedAccountSecondaryLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
         setError(null);
         // An employee URL is a concrete destination. Leaving initialization set
@@ -2587,7 +2572,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteWorkspaceSessionState();
         setAuthenticatedAccountLabel(null);
-        setAuthenticatedAccountSecondaryLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
         setError(null);
         setShowLoginDialog(canPromptForRemoteLogin && requiresEmail);
@@ -2616,7 +2600,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
       lastAuthenticatedScopeRef.current = null;
       setAuthenticatedAccountLabel(null);
-      setAuthenticatedAccountSecondaryLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
       clearStaleRemoteWorkspaceSessionState();
       setIsAuthenticated(false);
@@ -2636,7 +2619,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteWorkspaceSessionState();
         setAuthenticatedAccountLabel(null);
-        setAuthenticatedAccountSecondaryLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
         setIsAuthenticated(false);
         setRemoteRuntimeAuthReady(false);
@@ -2660,7 +2642,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       lastAuthenticatedScopeRef.current = null;
       clearStaleRemoteWorkspaceSessionState();
       setAuthenticatedAccountLabel(null);
-      setAuthenticatedAccountSecondaryLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
       setIsAuthenticated(false);
       setRemoteRuntimeAuthReady(false);
@@ -2725,7 +2706,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setIsAuthenticated(false);
       setRemoteRuntimeAuthReady(false);
       setAuthenticatedAccountLabel(null);
-      setAuthenticatedAccountSecondaryLabel(null);
       setRemoteHeaderDevices([]);
       setIsInitializing(true);
     };
@@ -2949,17 +2929,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
   }, [clearRemoteResolvedContext, isCanonicalDeviceSurface, workspaceReferenceId]);
 
-  const workspaceHeaderLabel = useMemo(() => {
-    const label = firstMeaningfulLabel(
-      remoteResolvedContext?.displayName,
-      remoteResolvedContext?.companyName,
-      remoteResolvedContext?.organizationName,
-      remoteResolvedContext?.teamName,
-      remoteResolvedContext?.slug
-    );
-    return label ? `${label} Workspace` : null;
-  }, [remoteResolvedContext]);
-
   const effectiveRemoteHeaderDevices = useMemo(
     () => applyRemoteUserDeviceNames(remoteHeaderDevices, remoteUserDeviceNameById),
     [remoteHeaderDevices, remoteUserDeviceNameById]
@@ -3147,7 +3116,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       includeUserOauth: authenticatedAccountUsesUserOauth,
     });
     setAuthenticatedAccountLabel(null);
-    setAuthenticatedAccountSecondaryLabel(null);
     setAuthenticatedAccountUsesUserOauth(false);
     setHasAuthorizedWorkspaceShell(false);
     setAuthorizedRemoteScope(null);
@@ -3339,7 +3307,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   useEffect(() => {
     setRemoteBootstrapState({
       status,
-      showShell: true,
       initialView,
       remoteAuthenticated:
         hasAuthorizedWorkspaceShell ||
@@ -3350,7 +3317,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       remoteAuthResolved: status === 'authenticated',
       remoteRuntimeAuthReady: !routePending && !isRemoteScopeSwitching && remoteRuntimeAuthReady,
       remoteAccountLabel: authenticatedAccountLabel,
-      remoteAccountSecondaryLabel: authenticatedAccountSecondaryLabel ?? workspaceHeaderLabel,
       onRemoteAccountLogout: handleAccountLogout,
       remoteHeaderDevices: effectiveRemoteHeaderDevices,
       remoteHeaderSelectedDeviceId: effectiveRemoteHeaderSelectedDeviceId,
@@ -3368,7 +3334,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     });
   }, [
     authenticatedAccountLabel,
-    authenticatedAccountSecondaryLabel,
     bootstrapError,
     canRenderShellForSelectedDeviceError,
     effectiveRemoteHeaderDevices,
@@ -3394,13 +3359,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     shouldShowMobileAppHint,
     showLoginDialog,
     status,
-    workspaceHeaderLabel,
   ]);
 
   return {
     status,
     authorizedDockScopes,
-    showShell: true,
     initialView,
     remoteAuthenticated:
       hasAuthorizedWorkspaceShell ||
@@ -3411,7 +3374,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     remoteAuthResolved: status === 'authenticated',
     remoteRuntimeAuthReady: !routePending && !isRemoteScopeSwitching && remoteRuntimeAuthReady,
     remoteAccountLabel: authenticatedAccountLabel,
-    remoteAccountSecondaryLabel: authenticatedAccountSecondaryLabel ?? workspaceHeaderLabel,
     onRemoteAccountLogout: handleAccountLogout,
     remoteHeaderDevices: effectiveRemoteHeaderDevices,
     remoteHeaderSelectedDeviceId: effectiveRemoteHeaderSelectedDeviceId,

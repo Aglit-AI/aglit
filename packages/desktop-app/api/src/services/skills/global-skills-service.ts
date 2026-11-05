@@ -5,7 +5,7 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 
 import { PathManager } from '../../utils/path-manager';
-import { getManagedResourcesSnapshot, isManagedSkillId } from '../workspace/workspace-service';
+import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
 import { container } from 'tsyringe';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { SEED_SKILL_PRESETS } from './seed-skill-presets';
@@ -50,18 +50,6 @@ export interface GlobalSkillRecord {
   readOnly?: boolean;
   managedSource?: Record<string, unknown>;
   managedSourceUrl?: string;
-}
-
-export interface CreateGlobalSkillInput {
-  name: string;
-  description?: string;
-  kind?: GlobalSkillKind;
-  website?: string;
-  appId?: string;
-  tags?: string[];
-  content?: string;
-  actions?: GlobalSkillActionInput[];
-  agentIds?: string[];
 }
 
 export interface UpdateGlobalSkillInput {
@@ -788,48 +776,6 @@ export async function getGlobalSkill(skillId: string): Promise<GlobalSkillRecord
   return null;
 }
 
-export async function createGlobalSkill(input: CreateGlobalSkillInput): Promise<GlobalSkillRecord> {
-  const name = clamp(normalizeString(input.name), MAX_SKILL_NAME_LENGTH);
-  if (!name) {
-    throw new Error('Skill name is required');
-  }
-
-  const description = clamp(normalizeString(input.description), MAX_DESCRIPTION_LENGTH);
-  const kind = normalizeKind(input.kind);
-  const website = normalizeString(input.website) || undefined;
-  const appId = normalizeString(input.appId) || undefined;
-  const tags = normalizeTags(input.tags);
-  const content = typeof input.content === 'string' ? input.content : '';
-  ensureContentLimit(content);
-  const actions = normalizeSkillActionsInput(input.actions);
-  const agentIds = normalizeAgentIds(input.agentIds);
-
-  return serializeWrite(async () => {
-    const now = new Date().toISOString();
-    const id = `skill_${randomUUID()}`;
-    const nextSkill: GlobalSkillRecord = {
-      id,
-      name,
-      description,
-      kind,
-      ...(website ? { website } : {}),
-      ...(appId ? { appId } : {}),
-      tags,
-      content,
-      actions,
-      agentIds,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const store = await readStore();
-    store.skills.push(nextSkill);
-    store.skills.sort((a, b) => a.name.localeCompare(b.name));
-    await writeStore(store);
-    return enrichSkillDisplay(nextSkill);
-  });
-}
-
 export async function updateGlobalSkill(
   skillId: string,
   updates: UpdateGlobalSkillInput
@@ -898,32 +844,6 @@ export async function updateGlobalSkill(
   });
 }
 
-export async function deleteGlobalSkill(skillId: string): Promise<boolean> {
-  const normalizedId = normalizeString(skillId);
-  if (!normalizedId) {
-    return false;
-  }
-  if (isCodeManagedRootSkillId(normalizedId)) {
-    throw new Error(`Skill "${normalizedId}" is code-managed and cannot be deleted locally.`);
-  }
-  if (await isManagedSkillId(getStorageManager(), normalizedId)) {
-    throw new Error(
-      `Skill "${normalizedId}" is managed by an Aglit pointer reference and cannot be deleted locally.`
-    );
-  }
-
-  return serializeWrite(async () => {
-    const store = await readStore();
-    const nextSkills = store.skills.filter(skill => skill.id !== normalizedId);
-    if (nextSkills.length === store.skills.length) {
-      return false;
-    }
-    store.skills = nextSkills;
-    await writeStore(store);
-    return true;
-  });
-}
-
 export async function listGlobalSkillsForAgent(agentId: string): Promise<GlobalSkillRecord[]> {
   const normalizedAgentId = normalizeString(agentId);
   if (!normalizedAgentId) {
@@ -938,102 +858,3 @@ export async function listGlobalSkillsForAgent(agentId: string): Promise<GlobalS
     normalizedAgentId
   );
 }
-
-export async function addGlobalSkillsToAgent(
-  agentId: string,
-  skillIds: string[]
-): Promise<GlobalSkillRecord[]> {
-  const normalizedAgentId = normalizeString(agentId);
-  if (!normalizedAgentId) {
-    return [];
-  }
-  if (normalizedAgentId === ROOT_AGENT_ID) {
-    return listGlobalSkills();
-  }
-
-  const desiredIds = new Set(normalizeUniqueIds(skillIds));
-  if (desiredIds.size === 0) {
-    return listGlobalSkillsForAgent(normalizedAgentId);
-  }
-
-  return serializeWrite(async () => {
-    const store = await readStore();
-    let changed = false;
-    const now = new Date().toISOString();
-
-    store.skills = store.skills.map(skill => {
-      if (isCodeManagedRootSkillId(skill.id)) return skill;
-      if (!desiredIds.has(skill.id) || skill.agentIds.includes(normalizedAgentId)) {
-        return skill;
-      }
-
-      changed = true;
-      return {
-        ...skill,
-        agentIds: [...skill.agentIds, normalizedAgentId],
-        updatedAt: now,
-      };
-    });
-
-    if (changed) {
-      await writeStore(store);
-    }
-
-    return inheritCodeManagedRootSkills(
-      store.skills.filter(skill => isCodeManagedRootSkillId(skill.id) || skill.agentIds.includes(normalizedAgentId)).map(enrichSkillDisplay),
-      normalizedAgentId
-    );
-  });
-}
-
-export async function replaceGlobalSkillsForAgent(
-  agentId: string,
-  skillIds: string[]
-): Promise<GlobalSkillRecord[]> {
-  const normalizedAgentId = normalizeString(agentId);
-  if (!normalizedAgentId) {
-    return [];
-  }
-  if (normalizedAgentId === ROOT_AGENT_ID) {
-    return listGlobalSkills();
-  }
-  const desiredIds = new Set(normalizeUniqueIds(skillIds));
-
-  return serializeWrite(async () => {
-    const store = await readStore();
-    store.skills = store.skills.map(skill => {
-      if (isCodeManagedRootSkillId(skill.id)) return skill;
-      const hasAgent = skill.agentIds.includes(normalizedAgentId);
-      const shouldHaveAgent = desiredIds.has(skill.id);
-      if (hasAgent === shouldHaveAgent) {
-        return skill;
-      }
-
-      const nextAgentIds = shouldHaveAgent
-        ? [...skill.agentIds, normalizedAgentId]
-        : skill.agentIds.filter(entry => entry !== normalizedAgentId);
-
-      return {
-        ...skill,
-        agentIds: nextAgentIds,
-        updatedAt: new Date().toISOString(),
-      };
-    });
-
-    await writeStore(store);
-    return inheritCodeManagedRootSkills(
-      store.skills.filter(skill => isCodeManagedRootSkillId(skill.id) || skill.agentIds.includes(normalizedAgentId)).map(enrichSkillDisplay),
-      normalizedAgentId
-    );
-  });
-}
-
-export const GLOBAL_SKILL_LIMITS = {
-  maxNameLength: MAX_SKILL_NAME_LENGTH,
-  maxDescriptionLength: MAX_DESCRIPTION_LENGTH,
-  maxContentBytes: MAX_CONTENT_BYTES,
-  maxActionsPerSkill: MAX_ACTIONS_PER_SKILL,
-  maxActionNameLength: MAX_ACTION_NAME_LENGTH,
-  maxActionDescriptionLength: MAX_ACTION_DESCRIPTION_LENGTH,
-  maxActionContentBytes: MAX_ACTION_CONTENT_BYTES,
-} as const;

@@ -3005,7 +3005,6 @@ import {
   createSessionAssetsRouter,
   createSessionLiveStreamRouter,
   createSetupRouter,
-  createSkillsRouter,
   createSubscriptionRouter,
   createSystemRouter,
   createTerminalSessionsRouter,
@@ -8945,8 +8944,6 @@ async function initializeServices() {
       // Mount unified chats router (session history + provider invocation)
       validateAndMountRouter('/chats', chatsRouter, 'Chats');
       validateAndMountRouter('/api/chats', chatsRouter, 'Chats (API compatibility)');
-      validateAndMountRouter('/skills', createSkillsRouter(), 'Skills');
-      validateAndMountRouter('/api/skills', createSkillsRouter(), 'Skills (API compatibility)');
       // The hidden capture renderer uses the bundled frontend too. Its public
       // CSS/JS must not enter the private session-asset authorization middleware.
       const customerDevelopmentRenderer=mountCustomerDevelopmentRenderer(expressApp);
