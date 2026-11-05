@@ -2210,7 +2210,12 @@ app.use('*', initializeUserManagementServices);
 app.use('*', async (c, next) => {
   await next();
   ensureMutableResponse(c);
-  const preserveExistingSecurityHeaders = c.req.path.startsWith('/remote-access/');
+  // The remote shell also serves /devices, /employees and /chats. Its HTML
+  // handler pairs a fresh script nonce with these headers; replacing that policy
+  // blocks the bootstrap and React refresh scripts on those route aliases.
+  const nonceProtectedHtml = c.res.headers.get('content-type')?.includes('text/html') &&
+    /(?:^|;)\s*script-src\s[^;]*'nonce-[A-Za-z0-9+/_=-]+'/.test(c.res.headers.get('content-security-policy') ?? '');
+  const preserveExistingSecurityHeaders = c.req.path.startsWith('/remote-access/') || nonceProtectedHtml;
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
     if ((preserveExistingSecurityHeaders || c.req.path.endsWith('/auth/passkeys/page')) && c.res.headers.has(key)) {
       return;
