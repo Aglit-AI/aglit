@@ -5,6 +5,7 @@ Use this checklist when a full product sweep is requested. Run on the requested 
 | Journey | Visible acceptance and useful evidence |
 | --- | --- |
 | Launch and authentication | Cold launch and warm foreground render the signed-in product; no post-login error or indefinite loading. Record actual native build/OS and hosted revision. Use the submitted review account when verifying App Review. |
+| Account login return | Record the page/employee/chat/draft before native account login; after success, verify the intended authenticated page returns without an unsolicited AI-provider or new-computer setup. Include an unconfigured local default, saved-auth restoration and explicit deep-link/notification precedence; see [login return continuity](mobile-startup-and-switching.md#account-login-return-continuity). |
 | Employee switching | Switch between two authorized employees and back. Header, device, Tasks, Recents, chat recipient, and stream follow the selected target without stale data or cross-employee input. |
 | Task board | Actual task titles, tickets, owners and statuses populate. Open an existing task and its correct chat. A rendered empty state counts only when an authoritative scoped result confirms no tasks; a shell, skeleton, or failed directory/list request is a failure. |
 | Task actions | Where authorized, launch/continue a harmless existing task and observe its real active run and useful receiver response. Verify the resulting board status. A queued handoff is not execution proof. |

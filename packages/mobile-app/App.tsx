@@ -1289,7 +1289,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const mobileComputerAccount = remoteAuthBootstrapReady && shouldShowNativeLogin ? DEVICE_LOCAL_COMPUTER_SCOPE
     : hasSession && userEmail && remoteAuthBootstrapReady
       ? userEmail.trim().toLowerCase() : null;
-  const localComputers = useMobileComputers(mobileComputerAccount, Boolean(mobileComputerAccount && !launchScopedChatTarget && !notificationChatTarget && !scopedChatTarget?.sessionId), Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
+  // Account login returns to the retained app page. Only signed-out startup
+  // opens a local computer automatically; signed-in computers require selection.
+  const localComputers = useMobileComputers(mobileComputerAccount, Boolean(shouldShowNativeLogin && mobileComputerAccount && !launchScopedChatTarget && !notificationChatTarget && !scopedChatTarget?.sessionId), Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
   const remoteEmployeeAccount = hasSession && !shouldShowNativeLogin && remoteAuthBootstrapReady
     ? userEmail?.trim().toLowerCase() ?? null : null;
   // The native local-computer document has no public-auth transport. Supply its

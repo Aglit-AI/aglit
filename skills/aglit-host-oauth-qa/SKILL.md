@@ -25,6 +25,8 @@ terms. Reuse authorized development surfaces; do not create replacement employee
 VMs or bypass storage admission. Preserve the original VM and inspect actual
 startup/runtime results; host free-memory estimates are not a bootstrap gate.
 
+Aglit app-account login is separate from AI-provider connection. For mobile app login, use [account-login return continuity](../aglit-remote-qa/references/mobile-startup-and-switching.md#account-login-return-continuity); an unsolicited provider-selection screen after account login is a routing failure, not successful provider onboarding.
+
 ## Exercise the visible steps
 
 - **Name:** Show only the AI-name entry on this step. Check blank/whitespace-only
