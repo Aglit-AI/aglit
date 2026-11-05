@@ -195,6 +195,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
           onClose={() => setDesktop(false)} />
         </DesktopInputSurface>
       </View>
+      {!configured && onSignIn && <Pressable accessibilityRole="button" style={[s.link, { backgroundColor: '#fff', alignItems: 'center' }]} onPress={onSignIn}><Text style={s.linkText}>Sign in to Aglit for shared models</Text></Pressable>}
       {/* Preserve the chat viewport as well as its document while the desktop is open. */}
       {<View collapsable={false} style={[s.flex, { backgroundColor: '#fff' }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
         <NativeRuntimeWebView authorized={runtimeReady} onSignIn={onSignIn} agentSettingsRequest={configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); Keyboard.dismiss(); setDesktop(true); }} />
