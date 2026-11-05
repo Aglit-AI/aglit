@@ -18,7 +18,7 @@ inputs:
   - ../../patches
   - ../../scripts
   - ../host-app/electron
-  - ../cli/src/mini-computer-installation.cjs
+  - ../cli/src
   - ../model-proxy-service/src
   - ../pipeline-app/data/managed-device-registry.json
   - ../public-api/src/worker
