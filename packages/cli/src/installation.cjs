@@ -51,7 +51,7 @@ foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIde
 }
 `;
   run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], {
-    env: { ...process.env, AGLIT_PRIVATE_ROOT: root, AGLIT_CREATE_PRIVATE_ROOT: create ? '1' : '0' },
+    env: { ...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_PRIVATE_ROOT: root, AGLIT_CREATE_PRIVATE_ROOT: create ? '1' : '0' },
   });
   assertEnrollment();
 }

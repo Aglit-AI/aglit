@@ -164,6 +164,8 @@ This CLI supports Apple silicon Macs and Windows x64. Installation and updates r
 
 Run `aglit init` again to edit setup with the saved account, computer name, and AI provider preselected. Choose a different account in the account step to switch; cloud access is revoked before the previous account signs out.
 
+Use `aglit pipelines init --repo GIT_URL --branch master --held` to inspect a repository under a setup hold before admitting work. The native controller validates the hold; the CLI cannot release it implicitly. Source development supports Console and Pipeline discovery/registration in its own isolated profile, while cross-device production execution and existing release ownership remain separate.
+
 Manage repositories with `aglit pipelines init --repo GIT_URL --branch master`, inspect local definitions with `aglit pipelines list`, and list accessible computers with `aglit pipelines devices`. Teams use `aglit teams list`, `aglit teams init`, and `aglit teams invite`. These commands do not open browser pages.
 
 Use `aglit models setup` to choose a connection and enable model proxying for the root assistant. `aglit models choose` changes only the saved connection preference; `aglit models proxying on|off` changes the global proxy setting. `aglit models accounts` lists connected local accounts.

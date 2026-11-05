@@ -255,7 +255,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
         await account();
         const { getDevicePipelineRuntime } = await import('../api/src/services/core/device-pipeline-runtime');
         const service = getDevicePipelineRuntime();
-        return input.action === 'pipelines-list' ? service.listPipelines() : service.registerRepository({repositoryUrl:input.repository_url,branch:input.branch});
+        return input.action === 'pipelines-list' ? service.listPipelines() : service.registerRepository({repositoryUrl:input.repository_url,branch:input.branch,...(input.held === 'true' ? {held:true} : {})});
       }
       case 'login': {
         const result = await local('GET', '/oauth/google/auth-url') as { authUrl?: string };

@@ -35,7 +35,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code'],
     'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
-    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], login: [], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
+    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], login: [], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch','held'], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
     'models-list': [], 'models-setup': ['connection_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
@@ -63,6 +63,8 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     throw new Error('Application source required');
   if (input.action === 'pipelines-init' && (typeof input.repository_url !== 'string' || !input.repository_url || input.repository_url.length > 2048 || /[\r\n\0]/.test(input.repository_url) || typeof input.branch !== 'string' || !input.branch || input.branch.length > 256 || /[\r\n\0]/.test(input.branch)))
     throw new Error('Expected repository URL and branch');
+  if (input.action === 'pipelines-init' && input.held !== undefined && input.held !== 'true')
+    throw new Error('Pipeline setup hold must be true when supplied');
   if(input.action==='pipelines-cli-acceptance'&&(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.run_id||'')||!/^[a-f0-9]{40}$/.test(input.source||'')))throw Error('Invalid original CLI acceptance input');
   if (input.action === 'enable' && input.requireTwoFactor !== undefined && input.requireTwoFactor !== 'true')
     throw new Error('Security codes are required and cannot be disabled');

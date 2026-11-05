@@ -1,3 +1,4 @@
+import { resolveLocalSdkHttpBaseUrl } from './local-sdk-http-endpoint';
 import { writeLocalSdkJson } from './local-sdk-json';
 import type { LocalSdkIpcHandshakeSuccess, LocalSdkIpcValidationRejection } from '@aglit-ai/types/generated/runtime-api-types';
 import crypto from 'crypto';
@@ -310,7 +311,7 @@ const loadOrCreateConfig = (
   const now = new Date().toISOString();
   const configuredHttpPort = (process.env.SERVER_PORT || process.env.PORT || '').trim();
   const httpBaseUrl = /^\d+$/.test(configuredHttpPort)
-    ? `http://127.0.0.1:${configuredHttpPort}`
+    ? resolveLocalSdkHttpBaseUrl(Number(configuredHttpPort))
     : undefined;
   const forceNewToken = options.forceNewToken === true;
   const publishConfig = options.publishConfig !== false;
