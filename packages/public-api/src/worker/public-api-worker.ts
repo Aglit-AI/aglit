@@ -8,9 +8,7 @@ import { teamManagementApp } from './team-management-worker';
 import { isTeamManagementRequest, authorizeTeamManagementActor } from './team-management-access';
 import { unpackPublicApiHttpConfig } from './public-api-http-config';
 import { requestKvMiddleware } from './request-kv';
-import { authorizePackageCdRunner, packageCdRunnerPrefix } from './pipeline-package-cd-auth';
-import { macPackagePublicationPrincipal } from './pipeline-package-publication-auth';
-import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelinePageRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
+import { pipelineApp, isRetiredCloudPipelineRequest, retiredCloudPipelineResponse, isPipelineRequest, isPipelinePageRequest, authorizePipelineActor } from './pipeline-worker';
 import { isStandaloneEmailLoginRequest, renderStandaloneSignIn } from './standalone-site-login';
 import { canonicalPipelinePagePath, pipelinePageRedirect } from './pipeline-catalog';
 import type { PipelineEnv } from './pipeline-env';
@@ -564,14 +562,10 @@ app.use('*', async (c, next) => {
   return next();
 });
 
-// Runner ingress remains private; human routes use verified Allen authentication below.
-app.use('*',async(c,next)=>{
-  if(['/api/pipeline/runner','/api/pipeline/runner/connection'].includes(c.req.path)&&
-      !await macPackagePublicationPrincipal(c.req.raw,c.env)&&!await isPipelineIngress(c.req.raw,c.env)){
-    c.header('Cache-Control','private, no-store');return c.json({error:'Not found'},404);
-  }
-  return next();
-});
+// These exact schema-owned endpoints expose only retirement, before credential
+// lookups or remote forwarding. Every other route retains its existing boundary.
+app.use('*', async (c, next) => isRetiredCloudPipelineRequest(c.req.raw)
+  ? retiredCloudPipelineResponse() : next());
 
 // Custom CORS middleware
 app.use('*', async (c, next) => {
@@ -670,11 +664,6 @@ app.use('*', async (c, next) => {
     // Reuse the existing homepage session handoff; it validates source origin,
     // persisted session and CSRF before setting host-only cookies. Data stays operator-only.
     if (url.hostname === 'pipelines.aglit.ai' && c.req.path === '/auth/session/sync' && c.req.method === 'POST') return next();
-    if (['/api/pipeline/runner','/api/pipeline/runner/connection'].includes(url.pathname)) {
-      if (!await macPackagePublicationPrincipal(c.req.raw,c.env)&&!await isPipelineRunner(c.req.raw,c.env)) { c.header('Cache-Control','private, no-store');return c.json({error:'Runner authentication required'},401); }
-      return next();
-    }
-    if (url.pathname.startsWith(packageCdRunnerPrefix)) return authorizePackageCdRunner(c as unknown as Context,next);
     ensureUserManagementAuthServices(c as never);
     const result = await requireAuth(c as never, async () => {
       const viewerPage = isPipelinePageRequest(url) || c.req.path === '/pipeline' ||
@@ -1289,7 +1278,6 @@ export { UserNotificationEventState } from './notification-event-state';
 
 export { MusicJobState } from './music-job-state';
 
-export { PipelineDeviceState, PipelineDeviceState as PipelineState } from './pipeline-device-state';
 
 export { MobileSubscriptionExpiryState } from './mobile-subscription-expiry-state';
 

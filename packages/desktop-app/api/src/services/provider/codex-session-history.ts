@@ -534,7 +534,7 @@ export async function prepareNativeSessionHistory(storage: FileStorageManager, a
  * homes and enriches labels; absence from Aglit's transcript cache never filters
  * a native thread. Each employee endpoint is already independently authorized. */
 export async function listNativeEmployeeConversations(storage: FileStorageManager, agentId: string,
-  options: { limit: number; offset: number; signal?: AbortSignal; searchTerm?: string }): Promise<{ conversations: any[]; totalCount: number; hasMore: boolean; lastScanTime: Date }> {
+  options: { limit: number; offset: number; signal?: AbortSignal; searchTerm?: string; canReadSession?: (sessionId: string, agentId: string) => boolean }): Promise<{ conversations: any[]; totalCount: number; totalCountExact: boolean; hasMore: boolean; lastScanTime: Date }> {
   if (!safeId(agentId) || !Number.isInteger(options.offset) || options.offset < 0 ||
       !Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100)
     throw Error('Invalid native recent chat page');
@@ -574,7 +574,11 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
             ...(options.searchTerm !== undefined ? { searchTerm: options.searchTerm } : {}) });
           consumed += page.summaries.length;
           if (consumed > 2000) throw Error('Native recent history exceeds its read budget');
-          summaries.push(...page.summaries);
+          // Admission must precede pagination, otherwise hidden rows consume visible offsets.
+          summaries.push(...page.summaries.filter((summary: Record<string, unknown>) => {
+            if (typeof summary.id !== 'string') throw Error('Native chat identity is unavailable');
+            return !options.canReadSession || options.canReadSession(summary.id, agentId);
+          }));
           if (!page.hasMore) { exhausted = true; break; }
           if (summaries.length >= desired) { nativeHasMore = true; break; }
           if (!page.nextCursor || cursors.has(page.nextCursor)) throw Error('Invalid native history cursor');
@@ -607,6 +611,7 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
   for (const summary of output.flat()) unique.set(summary.id, summary);
   const sorted = [...unique.values()].sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime() || a.id.localeCompare(b.id));
   return { conversations: sorted.slice(options.offset, desired), totalCount: sorted.length,
+    totalCountExact: !nativeHasMore,
     hasMore: nativeHasMore || sorted.length > desired, lastScanTime: new Date() };
 }
 

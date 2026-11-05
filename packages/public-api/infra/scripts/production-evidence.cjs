@@ -40,6 +40,31 @@ function read(file,maximum=32*1024*1024){
 }
 function artifact(file,maximum){const before=stamp(fs.lstatSync(file,{bigint:true})),bytes=read(file,maximum);if(before!==stamp(fs.lstatSync(file,{bigint:true})))fail();return {bytes,custody:before,sha256:files.hash(bytes)};}
 function git(args){return execFileSync('git',['--no-optional-locks','-c','core.fsmonitor=false','-c','core.untrackedCache=false',...args],{cwd:root,encoding:'buffer',timeout:10000,maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'}});}
+function configurationVariables(text){
+  const variableNames=new Set();let section='',apnsBundleConfigured=false;
+    // Only committed vars may replace plaintext/JSON bindings. A code release
+    // must never shadow an existing opaque provider secret with a source var.
+    if(/^\s*(?:vars(?:\s*\.|\s*=)|(?:secrets_file|secrets-file)\s*=)/m.test(text))fail();
+    for(const line of text.split(/\r?\n/)){
+      // Device IDs are JSON keys within this committed map, never Worker bindings.
+      if(/^\s*["'][^=\r\n]*["']\s*(?:\.|=)/.test(line)&&section!=='vars.AGLIT_PRIVATE_DEVICE_PORTS')fail();
+      if(/^\s*\[/.test(line)){
+        // This intentionally admits only the four committed configs' bare
+        // table spelling. Unsupported TOML reformats stop before publication.
+        const header=line.match(/^\s*(\[{1,2})([A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)(\]{1,2})\s*(?:#.*)?$/);
+        if(!header||header[1].length!==header[3].length||header[2]==='unsafe'||header[2].startsWith('unsafe.'))fail();
+        section=header[1].length===2?'':header[2];
+        if(header[1].length===2&&(header[2]==='vars'||header[2].startsWith('vars.')))fail();
+        if(section.startsWith('vars.')){if(!/^vars\.[A-Z_][A-Z0-9_]*$/.test(section))fail();variableNames.add(section.slice(5));}continue;
+      }
+      if(section==='vars'&&line.trim()&&!line.trim().startsWith('#')){const key=line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=/);if(!key)fail();variableNames.add(key[1]);}
+      // Nested HTTP config fields are public settings, not separate Worker bindings.
+      if(['vars','vars.PUBLIC_API_HTTP_CONFIG'].includes(section)&&/^\s*APPLE_BUNDLE_ID\s*=/.test(line)){
+        if(!/^\s*APPLE_BUNDLE_ID\s*=\s*"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)+"\s*(?:#.*)?$/.test(line))fail();apnsBundleConfigured=true;
+      }
+    }
+  return {variableNames,apnsBundleConfigured};
+}
 function snapshot(){
   files.directory(root);
   const sourceCommit=git(['rev-parse','HEAD']).toString().trim();
@@ -56,26 +81,7 @@ function snapshot(){
   const workers=bindings.map(binding=>{
     const config=committed('packages/public-api/'+binding.config),top=config.toString('utf8').split(/^\s*\[/m)[0];
     if(top.match(/^name\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==binding.name||top.match(/^account_id\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==accountId)fail();
-    const text=config.toString('utf8'),variableNames=new Set();let section='',apnsBundleConfigured=false;
-    // Only committed vars may replace plaintext/JSON bindings. A code release
-    // must never shadow an existing opaque provider secret with a source var.
-    if(/^\s*(?:vars(?:\s*\.|\s*=)|(?:secrets_file|secrets-file)\s*=)/m.test(text)||/^\s*["'][^=\r\n]*["']\s*(?:\.|=)/m.test(text))fail();
-    for(const line of text.split(/\r?\n/)){
-      if(/^\s*\[/.test(line)){
-        // This intentionally admits only the four committed configs' bare
-        // table spelling. Unsupported TOML reformats stop before publication.
-        const header=line.match(/^\s*(\[{1,2})([A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)(\]{1,2})\s*(?:#.*)?$/);
-        if(!header||header[1].length!==header[3].length||header[2]==='unsafe'||header[2].startsWith('unsafe.'))fail();
-        section=header[1].length===2?'':header[2];
-        if(header[1].length===2&&(header[2]==='vars'||header[2].startsWith('vars.')))fail();
-        if(section.startsWith('vars.')){if(!/^vars\.[A-Z_][A-Z0-9_]*$/.test(section))fail();variableNames.add(section.slice(5));}continue;
-      }
-      if(section==='vars'&&line.trim()&&!line.trim().startsWith('#')){const key=line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=/);if(!key)fail();variableNames.add(key[1]);}
-      // Nested HTTP config fields are public settings, not separate Worker bindings.
-      if(['vars','vars.PUBLIC_API_HTTP_CONFIG'].includes(section)&&/^\s*APPLE_BUNDLE_ID\s*=/.test(line)){
-        if(!/^\s*APPLE_BUNDLE_ID\s*=\s*"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)+"\s*(?:#.*)?$/.test(line))fail();apnsBundleConfigured=true;
-      }
-    }
+    const {variableNames,apnsBundleConfigured}=configurationVariables(config.toString('utf8'));
     const held=artifact(path.join(root,binding.bundle));return {...binding,variableNames:[...variableNames].sort(),apnsBundleConfigured,configSha256:files.hash(config),bundleSha256:held.sha256,bundleBytes:held.bytes.length,bundleCustody:held.custody};
   });
   const uiRoot=path.join(packageRoot,'remote-access-dist'),uiEntries=['index.html','chat.html'].map(name=>{
@@ -209,4 +215,4 @@ async function publicChecks(snapshot,deadline){
   }
   return probes;
 }
-module.exports={root,packageRoot,accountId,bindings,uuid,sha,fail,equal,ordered,closed,owner,ownerMatches,read,snapshot,unchanged,token,active,version,inspect,verifyUi,publicChecks,publicFailure,recoverPublicFailure};
+module.exports={configurationVariables,root,packageRoot,accountId,bindings,uuid,sha,fail,equal,ordered,closed,owner,ownerMatches,read,snapshot,unchanged,token,active,version,inspect,verifyUi,publicChecks,publicFailure,recoverPublicFailure};

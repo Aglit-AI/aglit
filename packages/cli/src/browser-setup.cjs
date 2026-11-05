@@ -20,7 +20,7 @@ async function setupOptionalBrowser(control, ui, interactive) {
   try { return await setupBrowser(control, ui, interactive); }
   catch (error) {
     if (error.cancelled) throw error;
-    ui.info('Browser setup is incomplete: ' + error.message + '\nRetry with aglit browser setup. Anywhere Access remains enabled.');
+    ui.info('Browser setup is incomplete: ' + error.message + '\nRetry with aglit browser setup.');
     return { installed: false, enabled: false, setupRequired: true };
   }
 }

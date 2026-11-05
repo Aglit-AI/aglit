@@ -16,7 +16,7 @@ function assertSetupRuntime(state) {
 const help = `Aglit Computer Use
 
   aglit                         Interactive setup
-  aglit init                    Install and register this computer
+  aglit init                    Set up this computer
     [--name "Computer name"] [--provider codex|claude|auto]
     [--account EMAIL] [--channel latest|canary|embedded]
   aglit install                 Install the verified Desktop runtime
@@ -56,7 +56,7 @@ Aglit runs in the background. Use aglit ui to open the Desktop window.
 Use --json with install, init, ui or status for non-interactive JSON output.
 Uninstall revokes access and purges only this installation. Mini Computer,
 VMs, shared browser profiles and original provider logins remain separate.
-Setup registers a Personal computer. Team invitations are separate commands.
+Local setup does not require an Aglit account. Anywhere Access and teams require sign-in.
 `;
 
 async function finishUninstall(receipt) {
@@ -124,7 +124,7 @@ async function main() {
   if (command === 'install') {
     const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true));
     updates.initialize(values.channel);
-    if (interactive) ui.info('Desktop installed. Run aglit init to register this computer.');
+    if (interactive) ui.info('Desktop installed. Run aglit init to set up this computer.');
     else ui.result(receipt);
     ui.finish('Ready for setup'); return;
   }
@@ -269,21 +269,24 @@ async function main() {
     const permissions = await ui.step('Waiting for screen recording and input permissions', () => control('permissions'));
     if (!interactive) ui.result(permissions);
     if (permissions.permissions?.supported && (permissions.permissions.screenRecording !== 'granted' || permissions.permissions.accessibility !== 'granted'))
-      throw Error('Grant Screen Recording and Accessibility in System Settings, then rerun aglit init. Anywhere Access has not been enabled.');
+      throw Error('Grant Screen Recording and Accessibility in System Settings, then rerun aglit init.');
     state = await control('status');
-    if (!state.enabled) {
+    const useAnywhereAccess = Boolean(state.email) &&
+      (state.enabled === true || interactive && await ui.anywhereAccess());
+    if (useAnywhereAccess && !state.enabled) {
       const window = await control('window', { mode: 'headed' });
       ui.result({ ...state, ...window, requiresLocalApproval: true });
       ui.finish('Open user settings → Anywhere Access in the desktop app and approve with Touch ID or Windows Hello.');
       return;
     }
     if (!installation.development) updates.rememberStatus(state);
-    if (typeof state.deviceId !== 'string' || !state.deviceId) throw Error('Registration returned no device ID. Check aglit status before retrying.');
-    const ssh = await require('../src/ssh.cjs').setupSsh(control, ui);
+    if (useAnywhereAccess && (typeof state.deviceId !== 'string' || !state.deviceId)) throw Error('Registration returned no device ID. Check aglit status before retrying.');
+    const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;
     const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive);
     state = { ...state, ...await control('window', { mode }) };
-    state = { ...state, ssh, browser, employeeUrl: new URL(`/employees/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href };
-    ui.result(state); ui.finish('Anywhere Access enabled'); return;
+    state = { ...state, ...(ssh ? {ssh} : {}), browser, ...(useAnywhereAccess ?
+      {employeeUrl: new URL(`/employees/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href} : {}) };
+    ui.result(state); ui.finish(useAnywhereAccess ? 'Anywhere Access enabled' : 'Ready for local use'); return;
   }
   if (command === 'invite') { const result = await control('invite', { teamId: values.team, email }); ui.result(result); ui.finish(result?.invitationWarning || 'Invitation sent'); return; }
   if (command === 'uninstall') {

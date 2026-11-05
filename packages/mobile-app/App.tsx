@@ -2723,7 +2723,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     () => {
       const value = mobileRosterRef.current;
       if (value.account !== remoteEmployeeAccount || value.owner !== remoteEmployeeAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
-      return value.devices.map(device => ({ id: device.deviceId, name: device.deviceName, team: device.employeeTeam?.name || 'Personal Team' }));
+      return value.devices.map(device => ({ id: device.deviceId, name: device.deviceName,
+        team: device.employeeTeam?.name || 'Personal Team', teamId: device.employeeTeam?.id,
+        registrationType: device.registrationType, shared: device.shared }));
     },
     async (deviceId, signal) => {
       if (signal?.aborted) throw new Error('Employee action stopped');

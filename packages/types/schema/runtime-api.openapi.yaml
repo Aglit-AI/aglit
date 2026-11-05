@@ -6272,6 +6272,10 @@ paths:
                   totalCount:
                     type: integer
                     minimum: 0
+                    description: Number of admitted native chats observed so far; a lower bound when totalCountExact is false.
+                  totalCountExact:
+                    type: boolean
+                    description: True only when every admitted native history source has been exhausted before pagination.
                   hasMore:
                     type: boolean
                 required:

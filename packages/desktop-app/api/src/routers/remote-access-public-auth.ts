@@ -388,6 +388,33 @@ const publicRemoteChallenge = (challenge: {
   expiresAt: challenge.expiresAt,
 });
 
+const publicRemoteAuthMetadata = (body: Record<string, unknown>): Record<string, unknown> => {
+  const result: Record<string, unknown> = { authenticated: false };
+  for (const key of ['viewerAuthorized', 'requiresKeyEnrollment', 'requiresTwoFactor',
+    'requiresApiKey', 'requiresEmail']) {
+    if (typeof body[key] === 'boolean') result[key] = body[key];
+  }
+  if (body.authMode === 'email') result.authMode = 'email';
+  for (const key of ['reason', 'message', 'error']) {
+    if (typeof body[key] === 'string') result[key] = body[key];
+  }
+  const challenge = body.challenge as Record<string, unknown> | undefined;
+  if (challenge && typeof challenge.challengeId === 'string' &&
+      typeof challenge.deviceLabel === 'string' &&
+      typeof challenge.createdAt === 'string' && typeof challenge.expiresAt === 'string') {
+    result.challenge = publicRemoteChallenge(challenge as {
+      challengeId: string; deviceLabel: string; userAgentSummary?: string | null;
+      createdAt: string; expiresAt: string;
+    });
+  }
+  const pairing = body.pairing as Record<string, unknown> | undefined;
+  if (pairing?.version === 1 && typeof pairing.exchangeId === 'string' &&
+      typeof pairing.message === 'string') {
+    result.pairing = { version: 1, exchangeId: pairing.exchangeId, message: pairing.message };
+  }
+  return result;
+};
+
 const buildWorkspaceRemoteSessionBootstrapPayload = (
   session: {
     sessionId: string;
@@ -2298,7 +2325,8 @@ const identityProofResponse = (req: RemoteAccessRequest, res: Response): void =>
   const json = res.json.bind(res);
   res.json = ((body: any) => {
     const remoteBootstrap = req.method === 'POST' && isRemoteScopedAuthRequest(req, req.body);
-    if (!body?.authenticated) return json(body);
+    if (!body?.authenticated) return json(remoteBootstrap && body && typeof body === 'object'
+      ? publicRemoteAuthMetadata(body) : body);
     if (!remoteBootstrap && !body.serverEncryptionPublicKey) return json(body);
     // The v2 wire has one success status, which is authenticated inside the envelope.
     if (remoteBootstrap) res.status(200);

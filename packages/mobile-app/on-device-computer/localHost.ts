@@ -1,4 +1,5 @@
 import { previewsMobileBrowser } from './browserActions';
+import { reportMobileDevVoice } from '../voice/devVoiceDiagnostics';
 import { AppState } from 'react-native';
 import { NativeTaskStore } from './taskStore';
 import { createNativeTaskNotifications, requestNativeTaskNotificationPermission } from './taskNotifications';
@@ -255,6 +256,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   const voiceReady = () => alive && runtime.state().configured && runtime.state().provider_connected &&
     isMobileCodexAccount(computerRef?.accountNamespace);
   if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 2 }));
+  reportMobileDevVoice('host-bound', { revision: 3 });
   const voiceGateway: PrivateNativeVoiceGateway = {
     async answerOffer(input) {
       if (!input || typeof input !== 'object' || Array.isArray(input) ||
@@ -273,6 +275,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         if (__DEV__ && observed.size < 16 && !observed.has(stage)) {
           observed.add(stage);
           console.info('[NativeVoiceTiming]', JSON.stringify({ stage, ms: Math.round(performance.now() - started) }));
+          reportMobileDevVoice(stage, { ms: Math.round(performance.now() - started) });
         }
       };
       mark('offer');
@@ -321,6 +324,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
               void failVoice().catch(() => {});
             });
           if (message.method === 'thread/realtime/error') {
+            reportMobileDevVoice('native-error', { message: String(message.params.message || 'Native realtime error') });
             if (__DEV__) console.warn('[NativeVoiceError]', String(message.params.message || 'Native realtime error')
               .replace(/https?:\/\/\S+/gi, '[URL]')
               .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')

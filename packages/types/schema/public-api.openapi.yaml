@@ -351,14 +351,14 @@ paths:
           description: Stale state or conflict
         "503":
           description: Pipeline dependency unavailable
-  /api/pipeline/retirement-archive: {"get":{"operationId":"pipeline_retirement_archive","description":"Temporary Allen-only read-only download of original Durable Object application values before the explicitly authorized namespace retirement. Does not initialize a scheduler or write cloud state.","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Private original application KV archive","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"400":{"description":"Query inputs are not accepted"},"401":{"description":"Authentication required"},"403":{"description":"Verified Allen operator required"},"503":{"description":"Original archive unavailable"}}}}
-  /api/pipeline/archived-history: {"get":{"operationId":"pipeline_archived_history","security":[{"bearerAuth":[]}],"parameters":[{"name":"packageName","in":"query","required":true,"schema":{"type":"string","enum":["@aglit-ai/public-api","@aglit-ai/web-app","@aglit-ai/model-proxy-service","@aglit-ai/desktop-app","@aglit-ai/host-app","@aglit-ai/mobile-app"]}},{"name":"cursor","in":"query","required":false,"schema":{"type":"string","maxLength":2048}}],"responses":{"200":{"description":"Authorized saved history without fabricated native attempts","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineArchivedHistory"}}}},"400":{"description":"Invalid or unknown inputs"},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"410":{"description":"Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API."},"503":{"description":"Saved history unavailable"}},"deprecated":true}}
+  /api/pipeline/retirement-archive: {"get":{"operationId":"pipeline_retirement_archive","deprecated":true,"description":"Cloud Pipeline storage has been retired. History remains in the private device-local archive.","security":[],"responses":{"410":{"description":"Cloud Pipeline storage retired"}}}}
+  /api/pipeline/archived-history: {"get":{"operationId":"pipeline_archived_history","security":[],"parameters":[{"name":"packageName","in":"query","required":true,"schema":{"type":"string","enum":["@aglit-ai/public-api","@aglit-ai/web-app","@aglit-ai/model-proxy-service","@aglit-ai/desktop-app","@aglit-ai/host-app","@aglit-ai/mobile-app"]}},{"name":"cursor","in":"query","required":false,"schema":{"type":"string","maxLength":2048}}],"responses":{"200":{"description":"Authorized saved history without fabricated native attempts","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineArchivedHistory"}}}},"400":{"description":"Invalid or unknown inputs"},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"410":{"description":"Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API."},"503":{"description":"Saved history unavailable"}},"deprecated":true}}
   /users/me/remote-pipeline-devices: {"get":{"operationId":"remote_pipeline_device_catalog","description":"Discover authorized employee device transport destinations from the account API. Pipeline contents are available only through each device's encrypted Remote Access route.","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Authorized employee pipeline device transports","content":{"application/json":{"schema":{"$ref":"#/components/schemas/RemotePipelineCatalog"}}}},"400":{"description":"Invalid or unknown catalog inputs"},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"503":{"description":"Authorization unavailable"}}}}
   /remote-access/api/pipelines: {"get":{"operationId":"remote_access_pipeline_device_read","description":"Read one explicit device's pipeline state through its authenticated encrypted Remote Access channel. Calls without deviceId are retired.","security":[{"bearerAuth":[]}],"parameters":[{"name":"deviceId","in":"query","required":true,"schema":{"type":"string","minLength":1,"maxLength":256}}],"responses":{"200":{"description":"End-to-end encrypted device response","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["_aglitEncrypted","algorithm","nonce","ciphertext"],"properties":{"_aglitEncrypted":{"type":"boolean","enum":[true]},"algorithm":{"type":"string","enum":["AES-256-GCM"]},"nonce":{"type":"string"},"ciphertext":{"type":"string"}}}}}},"400":{"description":"Invalid or unknown device inputs"},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"410":{"description":"Explicit encrypted device route required"},"503":{"description":"Authorization unavailable"}}}}
-  /api/pipeline/pipelines: {"get":{"operationId":"pipeline_read_model","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Authorized pipeline result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineReadModel"}}}},"400":{"description":"Invalid or unknown inputs"},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"410":{"description":"Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API."},"503":{"description":"Pipeline state unavailable"}},"deprecated":true}}
-  /api/pipeline/runs: {"get":{"operationId":"pipeline_run_list","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Authorized pipeline result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineRunList"}}}},"400":{"description":"Invalid or unknown inputs"},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"410":{"description":"Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API."},"503":{"description":"Pipeline state unavailable"}},"parameters":[{"name":"pipelineId","in":"query","required":true,"schema":{"type":"string","pattern":"^(agle|eglit):[a-z0-9][a-z0-9-]{0,63}$"}},{"name":"cursor","in":"query","required":false,"schema":{"type":"string","maxLength":2048}},{"name":"limit","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100}}],"deprecated":true}}
-  /api/pipeline/runs/{runId}: {"get":{"operationId":"pipeline_run_detail","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Authorized pipeline result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineRunDetail"}}}},"400":{"description":"Invalid or unknown inputs"},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"404":{"description":"Run unavailable in the authorized scope"},"410":{"description":"Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API."},"503":{"description":"Pipeline state unavailable"}},"parameters":[{"name":"runId","in":"path","required":true,"schema":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"}}],"deprecated":true}}
-  /api/pipeline/runs/{runId}/steps/{attemptId}/logs: {"get":{"operationId":"pipeline_step_logs","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Authorized pipeline result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineLogRead"}}}},"400":{"description":"Invalid or unknown inputs"},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"410":{"description":"Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API."},"503":{"description":"Pipeline state unavailable"}},"parameters":[{"name":"runId","in":"path","required":true,"schema":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"}},{"name":"attemptId","in":"path","required":true,"schema":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"}},{"name":"after","in":"query","required":false,"schema":{"type":"integer","minimum":0,"maximum":9007199254740991}}],"deprecated":true}}
+  /api/pipeline/pipelines: {"get":{"operationId":"pipeline_read_model","security":[],"responses":{"200":{"description":"Authorized pipeline result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineReadModel"}}}},"400":{"description":"Invalid or unknown inputs"},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"410":{"description":"Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API."},"503":{"description":"Pipeline state unavailable"}},"deprecated":true}}
+  /api/pipeline/runs: {"get":{"operationId":"pipeline_run_list","security":[],"responses":{"200":{"description":"Authorized pipeline result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineRunList"}}}},"400":{"description":"Invalid or unknown inputs"},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"410":{"description":"Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API."},"503":{"description":"Pipeline state unavailable"}},"parameters":[{"name":"pipelineId","in":"query","required":true,"schema":{"type":"string","pattern":"^(agle|eglit):[a-z0-9][a-z0-9-]{0,63}$"}},{"name":"cursor","in":"query","required":false,"schema":{"type":"string","maxLength":2048}},{"name":"limit","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100}}],"deprecated":true}}
+  /api/pipeline/runs/{runId}: {"get":{"operationId":"pipeline_run_detail","security":[],"responses":{"200":{"description":"Authorized pipeline result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineRunDetail"}}}},"400":{"description":"Invalid or unknown inputs"},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"404":{"description":"Run unavailable in the authorized scope"},"410":{"description":"Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API."},"503":{"description":"Pipeline state unavailable"}},"parameters":[{"name":"runId","in":"path","required":true,"schema":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"}}],"deprecated":true}}
+  /api/pipeline/runs/{runId}/steps/{attemptId}/logs: {"get":{"operationId":"pipeline_step_logs","security":[],"responses":{"200":{"description":"Authorized pipeline result","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineLogRead"}}}},"400":{"description":"Invalid or unknown inputs"},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"410":{"description":"Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API."},"503":{"description":"Pipeline state unavailable"}},"parameters":[{"name":"runId","in":"path","required":true,"schema":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"}},{"name":"attemptId","in":"path","required":true,"schema":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"}},{"name":"after","in":"query","required":false,"schema":{"type":"integer","minimum":0,"maximum":9007199254740991}}],"deprecated":true}}
   /api/pipeline/package-cd/runners/eglit/execution: {"post":{"operationId":"pipeline_package_cd_eglit_execution","security":[],"responses":{"204":{"description":"Own runner packet accepted"},"400":{"description":"Invalid packet or scope"},"401":{"description":"Runner credential required"},"409":{"description":"Stale packet or changed execution binding"},"410":{"description":"Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API."},"413":{"description":"Packet exceeds bound"},"503":{"description":"Packet storage unavailable"}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineRunPacket"}}}},"deprecated":true}}
   /api/pipeline/package-cd/runners/eglit/logs: {"post":{"operationId":"pipeline_package_cd_eglit_logs","security":[],"responses":{"204":{"description":"Own runner packet accepted"},"400":{"description":"Invalid packet or scope"},"401":{"description":"Runner credential required"},"409":{"description":"Stale packet or changed execution binding"},"410":{"description":"Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API."},"413":{"description":"Packet exceeds bound"},"503":{"description":"Packet storage unavailable"}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineLogPacket"}}}},"deprecated":true}}
   /api/pipeline/workflow-history:
@@ -371,8 +371,7 @@ paths:
           name: package
           required: true
           schema: { type: string, enum: [desktop-app, host-app, mobile-app] }
-      security:
-        - bearerAuth: []
+      security: []
       responses:
         '410': { description: 'Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API.' }
         "200":
@@ -456,7 +455,7 @@ paths:
       deprecated: true
       operationId: pipeline_package_cd_recovery_request
       description: Request one retry of the exact reported failed source and stage. Native recovery support, fresh report, operator authentication, CSRF and same origin are required. The original runner journals consumption before retrying; uncertain native outcomes are never replayed.
-      security: [{ bearerAuth: [] }]
+      security: []
       requestBody:
         required: true
         content:
@@ -479,7 +478,7 @@ paths:
       deprecated: true
       operationId: pipeline_package_cd_build_current
       description: Start one distinct original Agle Mac Desktop, Public API or fixed web-app attempt at the exact native-observed current master source. Web requires its canonical build and default deployment stages. Preserves the held occurrence, checkout and outputs without retrying its publication. Requires fresh native capability, operator authentication, CSRF and same origin. Native durable consumption prevents duplicate attempts.
-      security: [{ bearerAuth: [] }]
+      security: []
       requestBody:
         required: true
         content:
@@ -506,7 +505,7 @@ paths:
           name: key
           schema: { type: string, enum: ['package-cd:agle', 'package-cd:eglit'], default: 'package-cd:agle' }
       description: One exact host-owned package queue report. Mac and Windows reports are read independently; no merged KV writer or historical controller is used.
-      security: [{ bearerAuth: [] }]
+      security: []
       responses:
         '410': { description: 'Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API.' }
         '200':
@@ -548,7 +547,7 @@ paths:
       deprecated: true
       operationId: pipeline_package_cd_gate_change
       description: Save a requested package-stage progression setting. The reserved build stage is available only after its runner reports a build gate observation. KV revisions detect observed conflicts, not atomic concurrent-write exclusion. Running commands are not cancelled.
-      security: [{ bearerAuth: [] }]
+      security: []
       requestBody:
         required: true
         content:
@@ -570,8 +569,7 @@ paths:
     get:
       deprecated: true
       operationId: pipeline_snapshot
-      security:
-        - bearerAuth: []
+      security: []
       responses:
         '410': { description: 'Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API.' }
         "200":
@@ -717,8 +715,7 @@ paths:
       operationId: get_api_pipeline_native_recovery_capabilities
       summary: Inspect loaded native Pipeline recovery contracts
       description: Read-only original operator request through both the consolidated Pipeline authentication boundary and the current Durable Object. A publication acknowledgement alone does not prove this contract is loaded.
-      security:
-        - bearerAuth: []
+      security: []
       responses:
         '410': { description: 'Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API.' }
         '200':
@@ -738,8 +735,7 @@ paths:
     get:
       deprecated: true
       operationId: pipeline_commits
-      security:
-        - bearerAuth: []
+      security: []
       responses:
         '410': { description: 'Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API.' }
         "200":
@@ -763,8 +759,7 @@ paths:
     post:
       deprecated: true
       operationId: pipeline_command
-      security:
-        - bearerAuth: []
+      security: []
       responses:
         '410': { description: 'Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API.' }
         "200":
@@ -800,7 +795,7 @@ paths:
     post:
       deprecated: true
       operationId: pipeline_control
-      security: [{ bearerAuth: [] }]
+      security: []
       requestBody:
         required: true
         content:
@@ -821,7 +816,7 @@ paths:
       deprecated: true
       operationId: pipeline_device_service_status
       summary: Read the current Pipeline service location on demand
-      security: [{ bearerAuth: [] }]
+      security: []
       responses:
         '410': { description: 'Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API.' }
         '200':
@@ -837,7 +832,7 @@ paths:
       operationId: pipeline_device_service_control
       summary: Move Pipeline coordination to its original registered device
       description: Operator-only, same-origin control. Freezes the cloud authority before a verified, hashed state transfer; no second scheduler can activate. Existing jobs, leases, policies and native ownership remain intact.
-      security: [{ bearerAuth: [] }]
+      security: []
       requestBody:
         required: true
         content:
@@ -859,7 +854,7 @@ paths:
     post:
       deprecated: true
       operationId: pipeline_store_review_note
-      security: [{ bearerAuth: [] }]
+      security: []
       requestBody:
         required: true
         content:
@@ -883,7 +878,7 @@ paths:
       x-websocket-client-message: { oneOf: [{ $ref: '#/components/schemas/PipelineRunnerSocketRequest' }, { $ref: '#/components/schemas/PipelineRunnerQualificationFrame' }, { $ref: '#/components/schemas/PipelineDeviceClientFrame' }] }
       x-websocket-server-message: { oneOf: [{ $ref: '#/components/schemas/PipelineRunnerSocketEvent' }, { $ref: '#/components/schemas/PipelineDeviceServerFrame' }] }
       description: Authenticated private runner wakeups and strict runner RPCs over a hibernating WebSocket. Requires the existing runner and private ingress credentials. The controller channel additionally requires a fresh challenge signed by the original registered device; transferring authority requires an authenticated human operator.
-      security: [{ pipelineRunnerToken: [] }]
+      security: []
       parameters:
         - in: query
           name: channel
@@ -899,8 +894,7 @@ paths:
     post:
       deprecated: true
       operationId: pipeline_runner
-      security:
-        - pipelineRunnerToken: []
+      security: []
       responses:
         '410': { description: 'Cloud Pipeline storage and control are retired. Use the authenticated device Remote Access Pipeline API.' }
         "200":
