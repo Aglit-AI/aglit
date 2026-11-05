@@ -160,6 +160,12 @@ const cookieFor = async (env: ReturnType<typeof createEnv>, email: string, userI
 const bootstrapFrom = (html: string) =>
   JSON.parse(html.match(/window\.__AGLIT_REMOTE_BOOTSTRAP__ = (.*?);/)![1]);
 
+const devDeviceKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey;
+const devDevicePublicKey = devDeviceKey.export({ type: 'spki', format: 'pem' }).toString();
+const devDeviceFingerprint = createHash('sha256')
+  .update(devDeviceKey.export({ type: 'spki', format: 'der' }))
+  .digest('hex');
+
 const withPasskeyAuthority = <T extends ReturnType<typeof createEnv>>(env: T) =>
   Object.assign(env, {
     PASSKEY_STATE: {
@@ -177,8 +183,8 @@ const enrollDevDevice = async (env: ReturnType<typeof createEnv>) => {
       deviceId,
       enabled: true,
       ownerUserId: 'security-test-user',
-      publicKey: 'test-enrolled-public-key',
-      publicKeyFingerprint: 'a'.repeat(64),
+      publicKey: devDevicePublicKey,
+      publicKeyFingerprint: devDeviceFingerprint,
     }),
   );
 };

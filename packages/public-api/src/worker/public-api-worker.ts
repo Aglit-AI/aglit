@@ -709,7 +709,7 @@ app.use('*', async (c, next) => {
     const devDeviceId = env.DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
     if (!devDeviceId) return c.json({ error: 'Vite asset not found' }, 404);
     try {
-      const identity = await enrolledComputerIdentity(env, devDeviceId);
+      const identity = await enrolledComputerIdentity(env, devDeviceId, { requireEnabled: true });
       if (!identity || identity.ownerUserId !== (principal.user.registeredUserId || principal.user.id)) {
         return c.json({ error: 'Device access denied' }, 403);
       }

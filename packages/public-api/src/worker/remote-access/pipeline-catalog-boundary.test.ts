@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import test from 'node:test';
 import { Hono } from 'hono';
 import { AuthorizationService } from '../../services/authorization-service';
@@ -8,6 +9,11 @@ import { REMOTE_PIPELINE_DEVICE_CATALOG_PATH, resolveRemoteRouteInputs } from '.
 const app = new Hono();
 registerRemoteAccessWorkerApp(app, { standalone: true });
 const deviceId = 'dev-device';
+const devDeviceKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey;
+const devDevicePublicKey = devDeviceKey.export({ type: 'spki', format: 'pem' }).toString();
+const devDeviceFingerprint = createHash('sha256')
+  .update(devDeviceKey.export({ type: 'spki', format: 'der' }))
+  .digest('hex');
 const createKv = () => {
   const rows = new Map<string, string>();
   return {
@@ -69,18 +75,27 @@ test('account pipeline discovery ignores a stale selected device, while unscoped
 test('standalone Vite source requires the enrolled development device owner', async t => {
   const env = createEnv();
   await env.SCOPED_REMOTE_DEVICES.put(`workspace-device:global:device:${deviceId}`, JSON.stringify({
-    deviceId, ownerUserId: 'owner', publicKey: 'fixture-public-key', publicKeyFingerprint: 'a'.repeat(64), enabled: true,
+    deviceId, ownerUserId: 'owner', publicKey: 'legacy-unverified-key',
+    publicKeyFingerprint: 'a'.repeat(64),
   }));
+  const ownerCookie = await cookieFor(env, 'owner');
   const fetched: string[] = [];
   t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => {
     fetched.push(String(input));
     return new Response('private source');
   });
   const path = 'https://console.aglit.ai/@fs/src/private.ts';
+  const legacy = await app.request(path, { headers: { cookie: ownerCookie } }, env as never);
+  assert.equal(legacy.status, 403);
+  assert.deepEqual(fetched, []);
+  await env.SCOPED_REMOTE_DEVICES.put(`workspace-device:global:device:${deviceId}`, JSON.stringify({
+    deviceId, ownerUserId: 'owner', publicKey: devDevicePublicKey,
+    publicKeyFingerprint: devDeviceFingerprint, enabled: true,
+  }));
   const denied = await app.request(path, { headers: { cookie: await cookieFor(env, 'other') } }, env as never);
   assert.equal(denied.status, 403);
   assert.deepEqual(fetched, []);
-  const permitted = await app.request(path, { headers: { cookie: await cookieFor(env, 'owner') } }, env as never);
+  const permitted = await app.request(path, { headers: { cookie: ownerCookie } }, env as never);
   assert.equal(permitted.status, 200);
   assert.equal(await permitted.text(), 'private source');
   assert.deepEqual(fetched, ['http://127.0.0.1:5174/@fs/src/private.ts']);

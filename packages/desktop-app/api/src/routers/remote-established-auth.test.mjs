@@ -299,7 +299,7 @@ const { handleGetPublicRouteAuthState } = load(section(authSource,
   }),
   getTrustedOAuthEmail: req => req.remoteUser?.email ?? null,
   isCurrentEmailAllowed: async () => true,
-  buildRemoteResolvedContextPayload: async () => ({ resolvedAgentId: 'agent-1' }),
+  buildRemoteResolvedContextPayload: async () => { throw new Error('Unexpected plaintext workspace context'); },
   extractExpectedDeviceId: req => req.query?.deviceId ?? null,
   getRemoteAccessService: () => { throw new Error('Unexpected owner-token creation'); },
   resolveWorkspaceRemoteSessionBootstrap: () => { throw new Error('Unexpected device-session lookup'); },
@@ -336,6 +336,39 @@ test('reference-scoped legacy GET cannot restore or rotate a plaintext session',
   assert.equal(bootstrap.body.sessionToken, undefined);
   assert.equal(bootstrap.body.sessionId, undefined);
   assert.equal(bootstrap.body.sessionOwnerToken, undefined);
+  assert.equal(bootstrap.body.resolvedAgentId, undefined);
+  assert.equal(bootstrap.body.workspaceId, undefined);
+  assert.equal(bootstrap.body.runtimeConfig, undefined);
+  assert.equal(bootstrap.body.aglitAccess, undefined);
+  assert.equal(bootstrap.body.authenticatedEmail, undefined);
   assert.equal(bootstrap.getHeader('Set-Cookie'), undefined);
   assert.deepEqual(scopedGetCalls, ['proof-wrapper']);
+});
+
+test('device key-enrollment GET returns no workspace or runtime configuration', async () => {
+  const { handleDeviceRemoteRouteAuthState: getState } = load(section(authSource,
+    'const handleDeviceRemoteRouteAuthState =', '/** Reuse account/ACL admission'), {
+    isDeviceRemoteAuthRequest: () => true,
+    getRemoteSessionToken: () => null,
+    sanitizeHeaderValue: value => typeof value === 'string' ? value : null,
+    getTrustedOAuthEmail: () => 'viewer@example.invalid',
+    getRemoteSessionService: () => ({}),
+    getClientInstanceId: () => 'client-1',
+    getClientIpAddress: () => '127.0.0.1',
+    resolveReferenceAccessForRequest: async () => ({ workspaceId: 'workspace-secret', runtimeConfig: { secret: 'private' } }),
+    normalizeAllowedEmailPatterns: () => [],
+    isCurrentEmailAllowed: async () => true,
+    extractExpectedDeviceId: () => 'device-1',
+    resolveWorkspaceAuthAgentId: async () => 'agent-1',
+    getSystemSettingsService: () => ({ isAnywhereAccessTwoFactorRequired: async () => false }),
+    buildRemoteResolvedContextPayload: async () => { throw new Error('Unexpected plaintext workspace context'); },
+  }, ['handleDeviceRemoteRouteAuthState']);
+  const res = response();
+  assert.equal(await getState({ query: {}, headers: {}, get: () => null }, res), true);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body, {
+    authenticated: false, viewerAuthorized: true, requiresKeyEnrollment: true,
+    reason: 'key_enrollment_required', authMode: 'email', requiresApiKey: false,
+    requiresEmail: false, requiresTwoFactor: false,
+  });
 });

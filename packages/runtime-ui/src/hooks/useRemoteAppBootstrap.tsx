@@ -2434,6 +2434,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           return;
         }
 
+        // The plaintext auth probe carries only enrollment status. Adopt workspace
+        // context after the fresh bootstrap has been verified and committed.
+        if (freshAuthenticationPayload?.authenticated === true) {
+          applyRemoteResolvedContextPayload(freshAuthenticationPayload);
+          if (freshAuthenticationPayload.aglitAccess) {
+            applyWorkspaceAccessPayload(freshAuthenticationPayload.aglitAccess);
+          }
+        }
+
         const initialAccountState = buildRemoteAuthenticatedAccountState({
           authenticatedEmail: authenticatedAccountEmail,
           fetchedUserEmail: publicAccountEmail,

@@ -4155,7 +4155,7 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
     if (!devDeviceId) return c.json({ error: 'Vite dev device not configured' }, 404);
     let identity;
     try {
-      identity = await enrolledComputerIdentity(env, devDeviceId);
+      identity = await enrolledComputerIdentity(env, devDeviceId, { requireEnabled: true });
     } catch {
       return c.json({ error: 'Dev device authorization unavailable' }, 503);
     }

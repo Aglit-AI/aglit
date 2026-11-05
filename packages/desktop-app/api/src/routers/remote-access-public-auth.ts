@@ -749,13 +749,6 @@ const handleDeviceRemoteRouteAuthState = async (
       requiresApiKey: false,
       requiresEmail: false,
       requiresTwoFactor: false,
-      ...(await buildRemoteResolvedContextPayload({
-        authenticatedEmail: trustedOAuthEmail,
-        deviceId: expectedDeviceId,
-        resolvedAgentId,
-        referenceAccess,
-      })),
-      aglitAccess: referenceAccess,
     });
     return true;
   }
@@ -2472,14 +2465,6 @@ export const handleGetPublicRouteAuthState = async (
         requiresEmail: false,
         requiresKeyEnrollment: true,
         reason: 'key_enrollment_required',
-        ...(await buildRemoteResolvedContextPayload({
-          authenticatedEmail,
-          deviceId: extractExpectedDeviceId(remoteReq, null),
-          resolvedAgentId: agentId,
-          referenceAccess,
-        })),
-        authenticatedEmail,
-        aglitAccess: referenceAccess,
       });
       return;
     }
