@@ -81,6 +81,16 @@ plugin source with `AGLIT_CODEX_NATIVE_PLUGIN_SOURCE` (benchmark launcher:
 `--native-plugin-source`). Existing session links do not select that source on
 restart. Reuse those public assets; never copy an account or authentication store.
 
+- For an existing physical-host Computer Use development profile, keep backend
+  watching active with `node scripts/dev/watch-computer-use.cjs --root "<existing Aglit Computer Use root>"`.
+  The watcher uses the canonical source checkout, preserves the existing receipt,
+  profile and identity, compiles an immutable candidate before normal shutdown,
+  waits while the runtime reports executing work, and relaunches through the
+  original source launcher. Vite continues to own renderer Fast Refresh. The
+  lower-level `run-computer-use.cjs` launcher is one-shot and does not watch files.
+  Do not mistake it or a listening API for an active backend watcher. Verify a
+  source-change event, replacement PID and the changed behavior on the live API.
+
 - Computer Use source CLI checks need the matching native source process. An installed app's private SDK socket still targets its installed JavaScript; an API-only fixture has no Electron account capability registry. Use `scripts/dev/run-computer-use.cjs` with a private isolated development root and distinct ports, and use the printed development environment for the source CLI. Sign in normally in that profile; never copy installed OAuth or device identity. Keep production receipt validation, login items and update ownership separate. Native composition changes require only the owned JavaScript rebuild/source restart, preserving the profile. Report `nativeComputerUseHelperAvailable: false` honestly; model transport does not prove native computer control.
 
 - A source native main bundle alone is not a provider runtime. The same selected generation must contain the pinned `runtime/node` plus both MCP stdio entry and bundle. Reuse `prepare-dev-runtime-emulation.js` and its workspace/provider package closure, then pass its runtime root and resources through the normal launcher environment. Check `PathManager` resolution and the actual Node/Codex `--version` before retrying a chat. Include `@aglit-ai/runtime-api` in that closure for worker modules; a working bundled API does not prove a plain SQLite worker can resolve them.
