@@ -1,3 +1,4 @@
+import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import {
   getPublicChatAuthGeneration,
@@ -19,7 +20,7 @@ const getInventoryScope = (): string => {
     ([a], [b]) => a.localeCompare(b)
   );
   const fingerprint = JSON.stringify([
-    typeof window === 'undefined' ? '' : window.location.origin,
+    typeof window === 'undefined' ? '' : resolvePublicAccountOrigin(window.location.origin),
     getRemoteUserEmail(),
     getPublicChatAuthGeneration(),
     headers,
@@ -40,7 +41,7 @@ export const peekRemoteDeviceInventory = () =>
 
 const fetchInventory: DeviceInventoryLoader = () => {
   const client = createPublicApiClient({
-    baseUrl: window.location.origin,
+    baseUrl: resolvePublicAccountOrigin(window.location.origin),
     credentials: 'include',
     resolveHeaders: getRemotePublicApiAuthHeaders,
   });

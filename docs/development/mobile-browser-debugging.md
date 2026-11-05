@@ -51,6 +51,24 @@ an old cohort. Native compilation and actual product acceptance are separate
 requirements; local DOM fixtures and bundled helper checks do not establish
 phone readiness.
 
+## Native Console account and device bootstrap
+
+The browser's renderer origin and the native account API origin can differ.
+Public account reads, inventory, shared subscriptions and chat layout must use
+the native-configured account origin, while the page and its assets stay on the
+requested Console origin. A route bootstrap must not overwrite that account
+origin with its own runtime API path.
+
+The native browser may discover employees before it has selected a device.
+After selection, request that exact device's retained native session before
+validating the remote surface. Missing approval still uses normal verification;
+neither account membership nor browser readiness grants device access. Private
+signing and encryption keys remain in the native vault.
+
+Qualify the actual native browser library separately from the JavaScript bundle.
+A rebuilt manager shell can otherwise retain a library that advertises neither
+evaluation nor debugging, even when its current source enables them.
+
 ## Browser action parity
 
 The mobile agent uses Vitre/WebKit or Android System WebView instead of the desktop

@@ -1,3 +1,4 @@
+import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { isPrivateNativeRuntimeView } from './private-native-runtime';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
@@ -60,7 +61,7 @@ const readBrowserCookie = (name: string): string | null => {
 
 const resolvePublicApiBaseUrl = (): string => {
   if (typeof window !== 'undefined' && typeof window.location?.origin === 'string') {
-    return window.location.origin;
+    return resolvePublicAccountOrigin(window.location.origin);
   }
   return '';
 };

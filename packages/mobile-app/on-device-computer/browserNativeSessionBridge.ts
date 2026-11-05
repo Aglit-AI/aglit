@@ -29,6 +29,7 @@ const BROWSER_ACCOUNT_BOOTSTRAP_SOURCE = String.raw`function(config) {
   if (w !== w.top || location.origin !== config.origin) return;
   if (w.__AGLIT_BROWSER_NATIVE_SCOPE__ === config.scope_id) {
     w.__API_BASE_URL__ = config.api_base_url;
+    w.__AGLIT_NATIVE_API_BASE_URL__ = config.api_base_url;
     w.__AGLIT_REMOTE_USER_TOKEN__ = config.access_token;
     if (typeof w.__AGLIT_BROWSER_NATIVE_REHELLO__ === 'function') w.__AGLIT_BROWSER_NATIVE_REHELLO__();
     return;
@@ -39,6 +40,7 @@ const BROWSER_ACCOUNT_BOOTSTRAP_SOURCE = String.raw`function(config) {
   w.__AGLIT_NATIVE_SESSION_SCOPE__ = config.scope_id;
   w.__AGLIT_MOBILE_CLIENT__ = true;
   w.__API_BASE_URL__ = config.api_base_url;
+    w.__AGLIT_NATIVE_API_BASE_URL__ = config.api_base_url;
   // Gate site authentication until the approved device material arrives.
   w.__AGLIT_MOBILE_BRIDGE_READY__ = false;
   w.__AGLIT_REMOTE_USER_EMAIL__ = config.account;
