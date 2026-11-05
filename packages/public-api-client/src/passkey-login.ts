@@ -136,7 +136,7 @@ export async function completePasskeyLogin(
     while (Date.now() < deadline) {
       signal?.throwIfAborted();
       if (cleanup?.isCanceled?.()) throw new Error('Passkey verification canceled.');
-      const result = await fetchImpl(`${url.origin}/api/users/auth/passkeys/complete`, {
+      const result = await fetchImpl(new URL('/api/users/auth/passkeys/complete', url.origin).toString(), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
         body: JSON.stringify({ ticket: pending.ticket }), signal,
       });
