@@ -1,3 +1,4 @@
+import { deliverEmployeeCompletions } from '../devices/employee-completion-delivery';
 import { ChatAideAdmissionService } from './chat-aide-admission-service';
 const computerUseSchedulerOwner = require('./computer-use-scheduler-owner.cjs');
 import type { TaskContinuationSender } from '../chat/task-continuation-sender';
@@ -6095,6 +6096,7 @@ export class TaskSchedulerService {
     }
 
     if (!(await this.canContinueAutomaticScheduling())) return;
+    void deliverEmployeeCompletions(tasks);
     this.runEmailTriggersIfIdle(tasks);
 
     const now = new Date();

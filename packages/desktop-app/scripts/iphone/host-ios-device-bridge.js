@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+const { dispatchDeviceControlEvent } = require('./host-device-control-events.cjs');
 
 /**
  * Host-side bridge for a USB-connected iPhone.
@@ -3551,9 +3552,9 @@ async function controlPage(res, url) {
 </head>
 <body>
   <header>
-    <button data-action="wake">Wake</button>
-    <button data-action="lock">Lock</button>
-    <button data-action="press" data-button="home">Home</button>
+    <button data-key="Wake">Wake</button>
+    <button data-key="Lock">Lock</button>
+    <button data-key="Home">Home</button>
     <input id="passcode" value="000000" inputmode="numeric" autocomplete="off" aria-label="Passcode">
     <button id="unlock">Unlock</button>
     <button id="refreshScreen">Refresh screen</button>
@@ -3608,6 +3609,13 @@ async function controlPage(res, url) {
       setStatus(payload.action + ' ok');
       return body;
     }
+    const dispatchDeviceControlEvent = ${dispatchDeviceControlEvent.toString()};
+    function onInput(event, options = {}) {
+      const frame = { width: loadedScreenWidth, height: loadedScreenHeight };
+      return dispatchDeviceControlEvent(event, 'ios', (action, args) => mobileAction({
+        ...options, ...args, action, coordinateSpaceWidth: frame.width, coordinateSpaceHeight: frame.height
+      }), frame);
+    }
     function pointFromEvent(event) {
       const rect = screen.getBoundingClientRect();
       const width = screen.naturalWidth || loadedScreenWidth;
@@ -3622,10 +3630,10 @@ async function controlPage(res, url) {
         coordinateSpaceHeight: height,
       };
     }
-    document.querySelectorAll('button[data-action]').forEach(button => {
+    document.querySelectorAll('button[data-key]').forEach(button => {
       button.addEventListener('click', async () => {
         try {
-          await mobileAction({ action: button.dataset.action, button: button.dataset.button });
+          await onInput({ type: 'key', key: button.dataset.key });
         } catch (error) {
           setStatus(error.message || String(error));
         }
@@ -3640,7 +3648,7 @@ async function controlPage(res, url) {
     });
     document.getElementById('typeText').addEventListener('click', async () => {
       try {
-        await mobileAction({ action: 'type', text: document.getElementById('text').value });
+        await onInput({ type: 'type', text: document.getElementById('text').value });
       } catch (error) {
         setStatus(error.message || String(error));
       }
@@ -3659,7 +3667,7 @@ async function controlPage(res, url) {
       }
       typeSecureText.disabled = true;
       try {
-        await mobileAction({ action: 'type', text });
+        await onInput({ type: 'type', text, sensitive: true });
       } catch {
         setStatus('Secure input failed; inspect the phone before retrying');
       } finally {
@@ -3769,12 +3777,10 @@ async function controlPage(res, url) {
         try {
           const end = pointFromEvent(event);
           if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 8) {
-            await mobileAction({ action: 'tap', ...start.point });
+            await onInput({ type: 'click', x: start.point.x, y: start.point.y });
           } else {
-            await mobileAction({ action: 'swipe', startX: start.point.x, startY: start.point.y,
-              endX: end.x, endY: end.y, coordinateSpaceWidth: start.point.coordinateSpaceWidth,
-              coordinateSpaceHeight: start.point.coordinateSpaceHeight,
-              duration: Math.max(0.15, Math.min(1.5, (performance.now() - start.at) / 1000)) });
+            await onInput({ type: 'drag', fromX: start.point.x, fromY: start.point.y, toX: end.x, toY: end.y },
+              { duration: Math.max(0.15, Math.min(1.5, (performance.now() - start.at) / 1000)) });
           }
         } catch (error) { setStatus(error.message || String(error)); }
       });
@@ -3787,9 +3793,8 @@ async function controlPage(res, url) {
         try {
           if (!(width > 0 && height > 0)) throw new Error('Wait for a phone frame before scrolling.');
           const down = event.deltaY > 0;
-          await mobileAction({ action: 'swipe', startX: width / 2, endX: width / 2,
-            startY: height * (down ? 0.75 : 0.3), endY: height * (down ? 0.3 : 0.75),
-            coordinateSpaceWidth: width, coordinateSpaceHeight: height, duration: 0.35 });
+          await onInput({ type: 'scroll', x: width / 2, y: height * (down ? 0.75 : 0.3),
+            deltaY: height * (down ? 0.45 : -0.45) }, { duration: 0.35 });
         } catch (error) { setStatus(error.message || String(error)); }
         finally { scrolling = false; }
       }, { passive: false });
@@ -3799,11 +3804,10 @@ async function controlPage(res, url) {
       if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
       // Backspace is a named browser key, not a printable character. Forward
       // its W3C key code through the same protected, ordered focused input.
-      const text = event.key === 'Backspace' ? '\\uE003' : event.key.length === 1 ? event.key : null;
-      if (text !== null) {
+      if (['Backspace', 'Enter', 'Tab'].includes(event.key) || event.key.length === 1) {
         event.preventDefault();
         try {
-          await mobileAction({ action: 'type', text });
+          await onInput({ type: 'key', key: event.key });
         } catch (error) {
           setStatus(error.message || String(error));
         }

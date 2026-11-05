@@ -1,3 +1,4 @@
+import { phoneControlInterface } from '@aglit-ai/types/device-control';
 import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../../../utils/native-control-ui';
@@ -1326,41 +1327,15 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     webRtcVideoRef,
   ]);
 
-  const phoneHardwareButtons =
-    selectedPeripheral && assignedDevices.selected?.capabilities.includes('hardware_buttons')
-      ? [
-          ...(assignedDevices.selected.platform === 'android'
-            ? [{ id: 'back' as const, label: 'Back' }]
-            : []),
-          { id: 'home' as const, label: 'Home' },
-          { id: 'lock' as const, label: 'Lock' },
-          { id: 'volume-up' as const, label: 'Volume up' },
-          { id: 'volume-down' as const, label: 'Volume down' },
-        ]
-      : undefined;
+  const phoneHardwareButtons = selectedPeripheral && assignedDevices.selected
+    ? phoneControlInterface(assignedDevices.selected.platform === 'android' ? 'android' : 'ios',
+        assignedDevices.selected.capabilities).actions
+    : undefined;
 
-  const handlePhoneHardwareButton = useCallback(
-    (id: 'home' | 'back' | 'lock' | 'volume-up' | 'volume-down') => {
-      if (id === 'home') {
-        handleDeviceButton('Home');
-        return;
-      }
-      if (id === 'back') {
-        handleDeviceButton('Escape');
-        return;
-      }
-      if (id === 'lock') {
-        handleDeviceButton('Lock');
-        return;
-      }
-      if (id === 'volume-up') {
-        handleDeviceButton('VolumeUp');
-        return;
-      }
-      handleDeviceButton('VolumeDown');
-    },
-    [handleDeviceButton]
-  );
+  const handlePhoneHardwareButton = useCallback((id: string) => {
+    const action = phoneHardwareButtons?.find(action => action.id === id);
+    if (action) handleDeviceButton(action.event.key);
+  }, [phoneHardwareButtons, handleDeviceButton]);
 
   const renderKeyboardActionControl = () => (
     <div className="flex h-full w-full items-center justify-center gap-2">

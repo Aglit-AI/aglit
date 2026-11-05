@@ -1,5 +1,5 @@
 import Ajv from 'ajv';
-import type { Request, RequestHandler } from 'express';
+import { Router, type Request, type RequestHandler } from 'express';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS, RUNTIME_API_COMPONENT_SCHEMAS } from '@aglit-ai/types/generated/runtime-api-types';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -44,4 +44,20 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
     }),
     exchange: handler('exchangeFolderSync', (service, scope, body: RuntimeApi.FolderSyncExchangeInput) => service.engine.exchange(scope, body)),
   };
+}
+
+// Called only behind the existing authenticated, encrypted remote channel.
+export function createRemoteAgentFolderSyncRouter(storage: FileStorageManager): Router {
+  const router = Router();
+  const handlers = createAgentFolderSyncHandlers(storage, req => {
+    const remote = req as RemoteAccessRequest;
+    const owner = remote.authorizedAgentSettingsScope ?? remote.authorizedDeviceSettingsScope;
+    if (!owner || owner.agentId !== req.params.agentId) return null;
+    return () => owner.assertCurrent();
+  });
+  router.get('/:agentId/folder-sync', handlers.get);
+  router.put('/:agentId/folder-sync', handlers.configure);
+  router.post('/:agentId/folder-sync/run', handlers.run);
+  router.post('/:agentId/folder-sync/exchange', handlers.exchange);
+  return router;
 }

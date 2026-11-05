@@ -1,9 +1,18 @@
+import { projectMobileDelegation } from './delegatedTaskDelivery';
 import { previewsMobileBrowser } from './browserActions';
 import { NativeSessionStore as SharedNativeSessionStore } from '@aglit-ai/runtime-api/provider/session-store';
 import type { NativeProviderEvent } from '@aglit-ai/runtime-api/provider/session-store';
 export type { NativeSessionSnapshot, NativeSessionPersistence, NativeSessionEvent, NativeProviderEvent, NativeSessionRunner, NativeSessionRunnerFactory } from '@aglit-ai/runtime-api/provider/session-store';
 export type NativeSessionStore = SharedNativeSessionStore;
-export const NativeSessionStore = { open: (options: Parameters<typeof SharedNativeSessionStore.open>[0]) => SharedNativeSessionStore.open({ ...options, timing: startMobileTurnTiming, approvalTimeoutMs: MOBILE_TOOL_APPROVAL_TIMEOUT_MS }) };
+export const NativeSessionStore = { open: (options: Parameters<typeof SharedNativeSessionStore.open>[0]) => SharedNativeSessionStore.open({ ...options,
+  persistence:{...options.persistence,load:async()=>{
+    const snapshot = await options.persistence.load();
+    if (snapshot && typeof snapshot === 'object' && 'sessions' in snapshot && Array.isArray(snapshot.sessions)) {
+      for (const entry of snapshot.sessions) if (Array.isArray(entry?.conversation?.toolExecutions))
+        entry.conversation.toolExecutions = entry.conversation.toolExecutions.map((tool:ToolExecutionRecord)=>projectMobileDelegation(tool,options.state().assistant_name));
+    }
+    return snapshot;
+  }}, timing: startMobileTurnTiming, approvalTimeoutMs: MOBILE_TOOL_APPROVAL_TIMEOUT_MS }) };
 import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS } from '@aglit-ai/types';
 import { startMobileTurnTiming } from './mobileTurnTiming';
 import { nativeActivityIdentity } from './nativeActivityStreams';
@@ -42,18 +51,23 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
     const toolReason = event.toolReason?.trim() || previous?.metadata?.toolReason;
     const previewsDesktop = previewsMobileBrowser(action);
     const activity = nativeActivityIdentity(action, typeof input.path === 'string' ? input.path : undefined);
-    const toolName = event.toolName === 'p1_task' || event.toolName === 'p1_system' || event.toolName === 'p1_todo' ? event.toolName : 'mini_computer.local_tool';
-    const displayName = toolName === 'p1_todo' ? 'Todos' : toolName === 'p1_system' ? 'System' : toolName === 'p1_task' ? 'Tasks' : action.startsWith('files_') || action.startsWith('photos_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
+    const toolName = event.toolName === 'p1_task' || event.toolName === 'p1_system' || event.toolName === 'p1_todo' || event.toolName === 'p1_employee' ? event.toolName : 'mini_computer.local_tool';
+    const displayName = toolName === 'p1_todo' ? 'Todos' : toolName === 'p1_system' ? 'System' : toolName === 'p1_employee' ? 'Employees' : toolName === 'p1_task' ? 'Tasks' : action.startsWith('files_') || action.startsWith('photos_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
     const completed = event.type !== 'tool_start', failed = event.type === 'tool_error';
+    let result = event.type === 'tool_complete' ? event.result : null;
+    if (result && typeof result === 'object' && 'text' in result && typeof result.text === 'string') {
+      try { const decoded = JSON.parse(result.text); if (decoded && typeof decoded === 'object' && decoded._meta) result = decoded; } catch { /* Plain tool text remains text. */ }
+    }
+    const meta = result && typeof result === 'object' && '_meta' in result && result._meta && typeof result._meta === 'object' ? result._meta : {};
     const record: ToolExecutionRecord = {
       id: event.id, toolName, arguments: input,
-      result: event.type === 'tool_complete' ? (toolName === 'p1_todo' && event.result && typeof event.result === 'object' && 'text' in event.result && typeof event.result.text === 'string' ? JSON.parse(event.result.text) : event.result) : failed ? { error: event.error } : null,
+      result: event.type === 'tool_complete' ? (toolName === 'p1_todo' && event.result && typeof event.result === 'object' && 'text' in event.result && typeof event.result.text === 'string' ? JSON.parse(event.result.text) : result) : failed ? { error: event.error } : null,
       isError: failed, timestamp: previous?.timestamp ?? new Date(), filePath: '',
       ...(completed && previous ? { duration: Date.now() - previous.timestamp.getTime() } : {}),
-      presentation: { resolvedToolId: toolName, displayName, ...(['p1_task', 'p1_todo'].includes(toolName) ? {} : { appIcon: action.startsWith('browser_') ? COMPUTER_APP_ICONS.safari : action.startsWith('files_') || action.startsWith('photos_') ? COMPUTER_TOOL_ICONS.file : action === 'terminal_execute' ? COMPUTER_TOOL_ICONS.terminal : COMPUTER_APP_ICONS.apple }), actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
+      presentation: { resolvedToolId: toolName, displayName, ...(['p1_task', 'p1_todo', 'p1_employee'].includes(toolName) ? {} : { appIcon: action.startsWith('browser_') ? COMPUTER_APP_ICONS.safari : action.startsWith('files_') || action.startsWith('photos_') ? COMPUTER_TOOL_ICONS.file : action === 'terminal_execute' ? COMPUTER_TOOL_ICONS.terminal : COMPUTER_APP_ICONS.apple }), actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
       toolExecutionContext: { resolvedToolId: toolName, status: completed ? failed ? 'error' : 'completed' : 'executing', source: 'mcp' },
       // Browser frames are captured from the actual owned browser window after completion.
-      metadata: { isExecuting: !completed, action, ...(toolReason ? { toolReason } : {}), ...(event.riskScore !== undefined ? { riskScore: event.riskScore } : {}), ...(activity ?? {}), ...(previewsDesktop ? {
+      metadata: { ...meta, isExecuting: !completed, action, ...(toolReason ? { toolReason } : {}), ...(event.riskScore !== undefined ? { riskScore: event.riskScore } : {}), ...(activity ?? {}), ...(previewsDesktop ? {
         streamId: 'mobile-browser', appId: 'app.aglit.mobile-browser', appName: 'Browser', windowId: 'mobile-browser', windowName: 'Browser',
       } : {}) }, provider: 'codex', source: 'automation',
     };

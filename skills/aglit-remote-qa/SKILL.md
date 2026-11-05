@@ -1,6 +1,6 @@
 ---
 name: aglit-remote-qa
-description: Validate Aglit web and actual mobile app journeys, including streams, employee switching, tasks, recents, message replies, approvals, thumbnails, and saved audit evidence. Use for product QA and release acceptance; store screenshot creation uses its separate skill.
+description: Validate Aglit web and actual mobile app journeys, including login return continuity, streams, employee switching, tasks, recents, message replies, approvals, thumbnails, and saved audit evidence. Use for product QA and release acceptance; store screenshot creation uses its separate skill.
 ---
 
 # Aglit Remote QA
@@ -8,6 +8,8 @@ description: Validate Aglit web and actual mobile app journeys, including stream
 Use this skill for user-facing E2E validation. Prefer the existing logged-in Chrome/browser-extension session for web checks and CUA against the actual mobile/device screen for mobile checks; terminal logs alone are not a pass.
 
 For Pipeline installer/native-app regression workflows, follow [canary acceptance](references/pipeline-canary-acceptance.md). Miki and Joe remain installer canaries; physical mobile tests remain separate. A completed agent task is not an acceptance pass.
+
+For mobile account-login or auth-restoration changes, run [login return continuity](references/mobile-startup-and-switching.md#account-login-return-continuity). An authenticated session alone is insufficient: compare the destination with the page recorded before login and reject an unsolicited provider-setup redirect.
 
 ## Verification scope
 

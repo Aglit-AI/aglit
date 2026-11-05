@@ -111,21 +111,8 @@ type PersistedWebRtcUserAction = {
   details?: Record<string, unknown>;
 };
 
-export type WebRtcInputTarget = {
-  registeredDeviceId?: string;
-  streamType: 'desktop' | 'app' | 'browser';
-  chatSessionId: string;
-  streamId: string;
-  webrtcSessionId: string;
-  appId?: string;
-  windowId?: string;
-  tabId?: number;
-  displayId?: number;
-  resolvedAppId?: string;
-  resolvedWindowId?: number;
-  resolvedProcessId?: number;
-};
-
+export type { WebRtcInputTarget, WebRtcInputCoordinateSystem, WebRtcInputMessage } from '@aglit-ai/types/device-control';
+import type { WebRtcInputTarget, WebRtcInputMessage, WebRtcInputCoordinateSystem } from '@aglit-ai/types/device-control';
 const validateDesktopInputSession = (sessionId: string, target: WebRtcInputTarget): void => {
   const chatSessionId = target.chatSessionId?.trim();
   const streamId = target.streamId?.trim();
@@ -137,116 +124,6 @@ const validateDesktopInputSession = (sessionId: string, target: WebRtcInputTarge
   }
 };
 
-export type WebRtcInputCoordinateSystem = 'viewport' | 'window' | 'display' | 'screen';
-
-export type WebRtcInputMessage =
-  | {
-      type: 'focus';
-      target: WebRtcInputTarget;
-    }
-  | {
-      type: 'move';
-      target: WebRtcInputTarget;
-      x: number;
-      y: number;
-      coordinateSystem?: WebRtcInputCoordinateSystem;
-    }
-  | {
-      type: 'mouseDown';
-      target: WebRtcInputTarget;
-      x: number;
-      y: number;
-      clickType?: 'left' | 'right';
-      coordinateSystem?: WebRtcInputCoordinateSystem;
-    }
-  | {
-      type: 'mouseUp';
-      target: WebRtcInputTarget;
-      x: number;
-      y: number;
-      clickType?: 'left' | 'right';
-      coordinateSystem?: WebRtcInputCoordinateSystem;
-    }
-  | {
-      type: 'mouseDrag';
-      target: WebRtcInputTarget;
-      x: number;
-      y: number;
-      clickType?: 'left' | 'right';
-      coordinateSystem?: WebRtcInputCoordinateSystem;
-    }
-  | {
-      type: 'click';
-      target: WebRtcInputTarget;
-      x: number;
-      y: number;
-      clickType?: 'left' | 'right' | 'double';
-      coordinateSystem?: WebRtcInputCoordinateSystem;
-    }
-  | {
-      type: 'drag';
-      target: WebRtcInputTarget;
-      fromX: number;
-      fromY: number;
-      toX: number;
-      toY: number;
-      coordinateSystem?: WebRtcInputCoordinateSystem;
-    }
-  | {
-      type: 'scroll';
-      target: WebRtcInputTarget;
-      deltaX?: number;
-      deltaY?: number;
-      x?: number;
-      y?: number;
-      coordinateSystem?: WebRtcInputCoordinateSystem;
-    }
-  | {
-      type: 'gesture';
-      target: WebRtcInputTarget;
-      gestureType: 'touchpad_expand' | 'show_desktop';
-      x?: number;
-      y?: number;
-      coordinateSystem?: WebRtcInputCoordinateSystem;
-    }
-  | {
-      type: 'type';
-      target: WebRtcInputTarget;
-      text: string;
-      sensitive?: boolean;
-    }
-  | {
-      type: 'clipboard';
-      target: WebRtcInputTarget;
-      text: string;
-      sensitive?: boolean;
-    }
-  | {
-      type: 'key';
-      target: WebRtcInputTarget;
-      key: string;
-      repeat?: number;
-      keyEvent?: 'press' | 'down' | 'up';
-      keyHoldId?: string;
-      keyHoldRenew?: true;
-      modifiers?: {
-        shift?: boolean;
-        control?: boolean;
-        option?: boolean;
-        command?: boolean;
-      };
-    }
-  | {
-      type: 'fileDrop';
-      target: WebRtcInputTarget;
-      name: string;
-      mimeType?: string;
-      size?: number;
-      dataBase64?: string;
-      x?: number;
-      y?: number;
-      coordinateSystem?: WebRtcInputCoordinateSystem;
-    };
 
 const getWebRtcInputAgeMs = (
   message: WebRtcInputMessage,

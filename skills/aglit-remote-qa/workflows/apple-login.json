@@ -12,21 +12,24 @@
     "An existing authorized Apple account session is available on the device.",
     "The device is released for this task and its current app version/build is observable."
   ],
-  "prompt": "On the authorized iOS device, open the installed candidate and choose Sign in with Apple. Complete the system Apple authorization using the existing account session; do not create an account or change Apple account security settings. Observe the app return from Apple authorization and its resulting signed-in or error state. Capture a screenshot of the resulting app screen and record the installed candidate version/build. If the workflow is routed to a Windows-only runner, mark it inapplicable because native Apple sign-in is supported on iOS only; do not count that route as a pass.",
+  "prompt": "On the authorized iOS device, record the originating app page and selected employee/chat/draft before choosing Sign in with Apple in the installed candidate. Complete the system Apple authorization using the existing account session; do not create an account or change Apple account security settings. Observe the app return from Apple authorization and its resulting signed-in or error state. Verify the intended authenticated page returns without an unsolicited AI-provider or new-computer setup; include an existing authorized account with an absent or unconfigured local default when available, otherwise record that coverage as Blocked. Follow references/mobile-startup-and-switching.md#account-login-return-continuity. Capture before-login and settled after-login screenshots and record the installed candidate version/build. If the workflow is routed to a Windows-only runner, mark it inapplicable because native Apple sign-in is supported on iOS only; do not count that route as a pass.",
   "passCriteria": [
     "The installed iOS candidate exposes and starts Sign in with Apple.",
     "Existing Apple authorization returns to the app with an authenticated Aglit session.",
+    "The intended authenticated page and safe presentation state return; account login does not open AI-provider selection or create/open an unconfigured local default.",
     "Original device execution, resulting screen, screenshot, and installed version/build are recorded."
   ],
   "failureCriteria": [
     "The iOS candidate omits or cannot start the Apple sign-in action.",
     "Apple authorization completes but the app does not establish an authenticated session or shows an error.",
+    "Successful Apple authorization redirects to unsolicited provider/new-computer setup, the wrong page/chat, loses the recorded draft, or remains loading.",
     "Observed app/device execution contradicts the recorded result or required evidence is absent."
   ],
   "requiredEvidence": [
     "original device tool execution",
     "same-task screenshot",
-    "observed installed candidate version/build"
+    "observed installed candidate version/build",
+    "before-login page/target and settled after-login screenshot comparison"
   ],
   "restoration": "Return to the original app screen through supported navigation. Preserve the existing Apple account session, app data, and device settings; do not sign out, reset, or alter account security settings."
 }

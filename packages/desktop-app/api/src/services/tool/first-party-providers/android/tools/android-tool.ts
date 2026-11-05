@@ -1,3 +1,4 @@
+import { dispatchNativeDeviceAction } from '../../../../devices/device-control-events';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -139,7 +140,7 @@ export class AndroidTool extends BaseTool {
     // overwrite a singleton's ADB host or fall back to the default serial.
     const registered = new AndroidTool();
     registered.hostAdbPrefix = ['-H', connection.host, '-P', String(connection.port)];
-    await registered.executeAction(action, { ...args, serial: connection.serial }, context);
+    await registered.executeControlAction(action, { ...args, serial: connection.serial }, context);
   }
 
   /** Internal continuous source; authorize the registration before calling. */
@@ -204,7 +205,7 @@ export class AndroidTool extends BaseTool {
     try {
       let result: Record<string, unknown>;
       if (action === 'list' || action === 'status') {
-        result = await this.executeAction(action, args, context);
+        result = await this.executeControlAction(action, args, context);
       } else {
         if (!context?.sessionId || !context.agentId)
           throw Error('An admitted employee session is required for Android control');
@@ -225,7 +226,7 @@ export class AndroidTool extends BaseTool {
         if (JSON.stringify(await admitRegisteredDevice(context.agentId, { androidSerial: serial }, capability)) !== binding)
           throw Error('Registered Android ownership or routing changed');
         await registered.assertRegisteredRuntime(connection);
-        result = await registered.executeAction(action, { ...args, serial: connection.serial }, context);
+        result = await registered.executeControlAction(action, { ...args, serial: connection.serial }, context);
       }
       const payload: Record<string, unknown> = {
         action,
@@ -238,6 +239,11 @@ export class AndroidTool extends BaseTool {
     } catch (error) {
       return this.createErrorResult(error instanceof Error ? error : String(error));
     }
+  }
+
+  private executeControlAction(action: string, args: Record<string, any>, context?: ToolExecutionContext): Promise<Record<string, unknown>> {
+    return dispatchNativeDeviceAction('android', action, args, (nativeAction, nativeArgs) =>
+      this.executeAction(nativeAction, nativeArgs, context));
   }
 
   private async executeAction(

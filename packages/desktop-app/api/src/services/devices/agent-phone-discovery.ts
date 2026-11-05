@@ -60,7 +60,9 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
       const response = await fetch(new URL('/devices', url), { redirect: 'error', signal: AbortSignal.timeout(15000),
         headers: bridge.token ? { authorization: `Bearer ${bridge.token}` } : {} });
       if (!response.ok) throw Error('Phone bridge unavailable');
-      const payload = await response.json();
+      const raw: unknown = await response.json();
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Invalid phone inventory');
+      const payload = raw as { ok?: unknown; devices?: unknown };
       if (payload.ok !== true || !Array.isArray(payload.devices) || payload.devices.length > 16) throw Error('Invalid phone inventory');
       const seen = new Set<string>();
       return payload.devices.flatMap((phone: { udid?: unknown; name?: unknown; trustedHostAttached?: unknown }) => {
@@ -79,7 +81,7 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
         bridge.token ? { authorization: `Bearer ${bridge.token}` } : {})]);
       if (inventories[0].status === 'rejected' &&
           (inventories[1].status === 'rejected' || inventories[1].value.length === 0)) throw Error('iOS inventory unavailable');
-      if (inventories[1].status === 'rejected') iosMessage = 'Physical iPhone discovery is available; simulator discovery is unavailable on this host.';
+      if (inventories[1].status === 'rejected') iosMessage = 'Simulator discovery is unavailable on this host. Update the original host bridge when its current device owner releases control.';
       else if (inventories[0].status === 'rejected') iosMessage = 'Existing simulators are available; the physical iPhone bridge is unavailable.';
       return inventories.flatMap(result => result.status === 'fulfilled' ? result.value : []);
     })(),
