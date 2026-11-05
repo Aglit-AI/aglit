@@ -1,3 +1,4 @@
+import { isNativeHistoryIpcRequest } from './native-history-routing';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
@@ -981,7 +982,7 @@ export async function registeredDeviceScopeMiddleware(
       const native = customerGuestConsoleReceipt(req);
       const local = await customerPhoneScope(storage, agentId);
       const personal = local?.personalOwner;
-      const personalCaller = personal && (isAuthenticatedLocalSdkRequest(req) ||
+      const personalCaller = personal && (isAuthenticatedLocalSdkRequest(req) || isNativeHistoryIpcRequest(req) ||
         getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
         req.remoteUser?.email?.trim().toLowerCase() === personal.email.trim().toLowerCase());
       if (local && (native && !native.workspaceId || personalCaller)) {
