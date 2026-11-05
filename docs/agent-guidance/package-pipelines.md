@@ -17,8 +17,9 @@ Historical migration readers use only the private local archive at
 `~/.aglit-ai/pipelines/legacy-cloud-archive/kv.json`. Missing or inconsistent
 archives remain unavailable; they never fall back to Cloudflare. Importing history
 does not start execution, release a gate or replace an uncertain original owner.
-During the November 4 retirement only, an authenticated Allen-only archive
-download preserves original application KV values before namespace deletion.
+The original application KV values are included in the private retirement
+archive. After export, the temporary `/api/pipeline/retirement-archive` download
+returns `410` alongside the other legacy cloud endpoints.
 Use `scripts/deploy/retire-cloud-pipeline-storage.cjs` to archive the Pipeline SQL
 tables and allowlisted KV records. Delete Pipeline records only after verifying
 their local archive and removing the original Durable Object binding/namespace.

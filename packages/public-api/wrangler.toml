@@ -54,8 +54,6 @@ run_worker_first = true
 AGLIT_DEVICE_TRANSPORT = "private"
 # Retired standalone Mac record: historical purchase refresh only. New Mac purchases share mobile.
 APP_STORE_MAC_APP_ID = "6826745396"
-# Enabled only with the stored-namespace rename after this wrapper is live.
-PIPELINE_DEVICE_SERVICE_READY = "1"
 ENVIRONMENT = "production"
 # Optional dedicated HMAC key for signed session cookies. If unset, production
 # falls back to AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY. Set with:
@@ -228,11 +226,6 @@ new_sqlite_classes = ["VmRestartState"]
 tag = "music-jobs-v1"
 new_sqlite_classes = ["MusicJobState"]
 
-# Allen-only release control. Secrets: PIPELINE_GITHUB_TOKEN, PIPELINE_RUNNER_TOKEN, PIPELINE_BUILD_TOKEN.
-[[durable_objects.bindings]]
-name = "PIPELINE_STATE"
-class_name = "PipelineDeviceState"
-
 [[migrations]]
 tag = "pipeline-state-v1"
 new_sqlite_classes = ["PipelineState"]
@@ -380,3 +373,8 @@ new_sqlite_classes = ["PasskeyState"]
 [[vpc_networks]]
 binding = "DEVICE_VPC_ED5CE346_9C24_4142_9B38_37B30CF205FE"
 tunnel_id = "3892c4d7-8dda-4ee5-b6e7-a21ca09fa55d"
+
+# Allen explicitly authorized retiring the archived cloud Pipeline database.
+[[migrations]]
+tag = "retire-cloud-pipeline-storage-v1"
+deleted_classes = ["PipelineDeviceState"]
