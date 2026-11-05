@@ -292,4 +292,12 @@ config.server = {
   },
 };
 
+// Public environment values are compiled into modules. Reusing a transform
+// from another export can silently send a development client to production.
+const publicEnvironment = Object.entries(process.env)
+  .filter(([key]) => key.startsWith('EXPO_PUBLIC_'))
+  .sort(([left], [right]) => left.localeCompare(right));
+config.cacheVersion = `${config.cacheVersion || '1.0'}:${require('node:crypto')
+  .createHash('sha256').update(JSON.stringify(publicEnvironment)).digest('hex')}`;
+
 module.exports = config;
