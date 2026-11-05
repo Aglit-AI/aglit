@@ -31,7 +31,7 @@ export async function requestPrivateDevice(deps: {
   identity(): Promise<{ ownerId: string; email: string; token: string; sessionId?: string }>;
   assertDevice(deviceId: string): Promise<void>;
   routeParameters?: Record<string, string>;
-}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'getFolderSyncManifest' | 'readFolderSyncBlocks', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
+}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
   const owner = await deps.identity(); await deps.assertDevice(deps.endpoint.device_id);
   const original = new URL(deps.origin);
   if (original.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && original.protocol === 'http:' && original.hostname === '127.0.0.1')) throw Error('Secure Aglit origin required');
@@ -139,7 +139,7 @@ export async function requestPrivateDevice(deps: {
   let response = await fetch(target, { method: 'POST', redirect: 'error', signal: lifetime,
     headers: { ...prepared.headers, 'content-type': 'application/json',
       accept: operation === 'proxyModelResponses' && (body as { stream?: boolean })?.stream === true ? 'text/event-stream' : 'application/json' }, body: JSON.stringify(prepared.jsonBody) });
-  const folderTransfer = operation === 'getFolderSyncManifest' || operation === 'readFolderSyncBlocks';
+  const folderTransfer = operation === 'exchangeFolderSync';
   if (operation === 'openSshTunnel' || operation === 'closeSshTunnel' || folderTransfer) {
     const reader = response.body?.getReader(), chunks: Uint8Array[] = []; let size = 0;
     if (!reader) throw Error('Missing private channel response');

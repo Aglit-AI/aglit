@@ -9,11 +9,11 @@ import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { folderSync } from '../services/devices/folder-sync-service';
 
 const ajv = new Ajv({ strict: false });
-const validators = Object.fromEntries(['configureAgentFolderSync', 'runAgentFolderSync', 'getFolderSyncManifest', 'readFolderSyncBlocks'].map(operation => [operation,
+const validators = Object.fromEntries(['configureAgentFolderSync', 'runAgentFolderSync', 'exchangeFolderSync'].map(operation => [operation,
   ajv.compile({ ...RUNTIME_API_ROUTE_DEFS[operation as keyof typeof RUNTIME_API_ROUTE_DEFS].requestBodySchema, components: { schemas: RUNTIME_API_COMPONENT_SCHEMAS } }),
 ]));
 
-export function createAgentFolderSyncHandlers(storage: FileStorageManager, authorize: (req: Request) => (() => Promise<void>) | null): Record<'get' | 'configure' | 'run' | 'manifest' | 'blocks', RequestHandler> {
+export function createAgentFolderSyncHandlers(storage: FileStorageManager, authorize: (req: Request) => (() => Promise<void>) | null): Record<'get' | 'configure' | 'run' | 'exchange', RequestHandler> {
   const handler = (operation: string | undefined, action: (service: ReturnType<typeof folderSync>, scope: Awaited<ReturnType<ReturnType<typeof folderSync>['scope']>>, body: any) => Promise<unknown>): RequestHandler =>
     async (req, res) => {
       const assertCurrent = authorize(req);
@@ -40,9 +40,8 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
       await service.engine.configure(scope, body.folders); return service.list(scope);
     }),
     run: handler('runAgentFolderSync', async (service, scope, body: RuntimeApi.RunAgentFolderSyncInput) => {
-      await service.engine.run(scope, body.folder_id, body.source_authentication); return service.list(scope);
+      await service.engine.run(scope, body.folder_id, body.source_authentication, body.resolve_paths); return service.list(scope);
     }),
-    manifest: handler('getFolderSyncManifest', (service, scope, body: RuntimeApi.FolderSyncManifestInput) => service.engine.manifest(scope, body)),
-    blocks: handler('readFolderSyncBlocks', (service, scope, body: RuntimeApi.FolderSyncBlocksInput) => service.engine.blocks(scope, body)),
+    exchange: handler('exchangeFolderSync', (service, scope, body: RuntimeApi.FolderSyncExchangeInput) => service.engine.exchange(scope, body)),
   };
 }

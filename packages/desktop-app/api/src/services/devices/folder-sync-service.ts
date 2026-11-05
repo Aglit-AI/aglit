@@ -17,12 +17,15 @@ const registryKey = Symbol.for('aglit.folder-sync.supervisors.v1');
 const registry = globalThis as typeof globalThis & { [registryKey]?: Map<string, FolderSyncService> };
 
 export class FolderSyncService {
+  readonly engineVersion = 'automerge-v1';
   readonly engine: FolderSyncCore;
   private inventory?: { ownerId: string; sessionId: string; expires: number; devices: Set<string> };
   constructor(private readonly storage: FileStorageManager) {
     this.engine = new FolderSyncCore({ profile: storage.userDataPath,
       authorize: scope => this.authorize(scope),
-      request: async (record, operation, input, authentication) => {
+      connection: async (scope, folderId) => ({ device_id: scope.deviceId, agent_id: scope.agentId, folder_id: folderId,
+        identity_fingerprint: (await readRemoteDeviceIdentity(storage.userDataPath)).fingerprint, ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}) }),
+      request: async (record, _operation, input, authentication) => {
         const source = record.folder.source;
         if (!source) throw Error('Source connection is missing');
         const response = await requestPrivateDevice({
@@ -54,7 +57,7 @@ export class FolderSyncService {
             this.inventory = { ownerId: owner.ownerId, sessionId: owner.sessionId, expires: Date.now() + 5000, devices };
             if (!devices.has(deviceId)) throw Error('Source must be an authorized personal computer on the same account');
           },
-        }, operation === 'manifest' ? 'getFolderSyncManifest' : 'readFolderSyncBlocks', input, AbortSignal.timeout(60000), authentication);
+        }, 'exchangeFolderSync', input, AbortSignal.timeout(60000), authentication);
         const reader = response.body?.getReader(); if (!reader) throw Error('Missing source response');
         let size = 0; const chunks: Uint8Array[] = [];
         try { for (;;) { const next = await reader.read(); if (next.done) break; size += next.value.byteLength;
@@ -94,9 +97,9 @@ export class FolderSyncService {
   }
   async list(scope: FolderSyncScope): Promise<RuntimeApi.FolderSyncSettings> {
     const folders = await this.engine.list(scope);
-    const fingerprint = folders.some(folder => folder.role === 'share') ? (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint : undefined;
+    const fingerprint = folders.length > 0 ? (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint : undefined;
     return { employee_id: scope.employeeId, folders: folders.map(folder => ({ ...folder,
-      ...(folder.role === 'share' && fingerprint ? { connection: { device_id: scope.deviceId, agent_id: scope.agentId, folder_id: folder.id, identity_fingerprint: fingerprint,
+      ...(fingerprint ? { connection: { device_id: scope.deviceId, agent_id: scope.agentId, folder_id: folder.id, identity_fingerprint: fingerprint,
         ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}),
       } } : {}),
     })) };
@@ -106,6 +109,7 @@ export class FolderSyncService {
 export function folderSync(storage: FileStorageManager) {
   const services = registry[registryKey] ??= new Map();
   let service = services.get(storage.userDataPath);
+  if (service && service.engineVersion !== 'automerge-v1') { service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
   if (!service) { service = new FolderSyncService(storage); services.set(storage.userDataPath, service); }
   return service;
 }

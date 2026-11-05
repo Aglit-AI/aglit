@@ -6,7 +6,7 @@ type Folder = RuntimeApi.FolderSyncFolder;
 type View = RuntimeApi.FolderSyncSettings;
 const field = 'block w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-950 disabled:opacity-50';
 const button = 'rounded-xl border border-neutral-200 px-3 py-2 text-xs disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2';
-const labels = { sharing: 'Sharing', pending: 'Waiting for first sync', syncing: 'Syncing', current: 'Current', paused: 'Paused', conflict: 'Local edits need reconciliation', limited: 'Transfer limit reached', blocked: 'Needs attention' };
+const labels = { sharing: 'Connected', pending: 'Waiting for first sync', syncing: 'Syncing', current: 'Current', paused: 'Paused', conflict: 'Concurrent edits need resolution', limited: 'Transfer limit reached', blocked: 'Needs attention' };
 const configuration = (folder: RuntimeApi.FolderSyncFolderView): Folder => ({
   id: folder.id, name: folder.name, role: folder.role, enabled: folder.enabled, excludes: folder.excludes,
   ...(folder.role === 'share' ? { path: folder.path } : { source: folder.source }),
@@ -68,8 +68,8 @@ export function AgentFolderSyncSettings({ agentId }: { agentId: string }) {
   return <div className="space-y-6 text-neutral-900">
     <div className="space-y-2">
       <h3 className="text-sm font-semibold">Synced folders</h3>
-      <p className="text-xs leading-5 text-neutral-600">Share a source folder or keep this employee’s local copy current. Changes travel through Aglit’s existing encrypted connection. Local copies update automatically while this computer is running.</p>
-      <p className="text-xs leading-5 text-neutral-600">Dependencies, Git metadata, credentials and build outputs stay on each computer. Local edits that conflict with the source pause synchronization.</p>
+      <p className="text-xs leading-5 text-neutral-600">Keep folders synchronized across computers. Every participant can make changes; updates flow both ways through Aglit’s existing encrypted connection. Synchronization runs inside Aglit.</p>
+      <p className="text-xs leading-5 text-neutral-600">Dependencies, Git metadata, credentials and build outputs stay on each computer. Concurrent edits retain every version for explicit resolution.</p>
     </div>
     {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
     {notice && <p role="status" className="text-xs text-neutral-600">{notice}</p>}
@@ -88,12 +88,12 @@ export function AgentFolderSyncSettings({ agentId }: { agentId: string }) {
           <span className="block leading-5 text-neutral-500">Enter the existing Remote Access code, then choose Sync now. The code is used for this connection and is not saved.</span>
         </label>}
         {folder.console_url?.startsWith('https://') && <a href={folder.console_url} target="_blank" rel="noopener noreferrer" className="inline-block text-xs underline">Open source computer</a>}
-        {folder.status === 'conflict' && <p className="text-xs leading-5 text-neutral-600">Your local version is retained. Reconcile it with the source before trying again. Previously replaced files are retained in this folder’s recovery directory.</p>}
+        {folder.status === 'conflict' && <p className="text-xs leading-5 text-neutral-600">Concurrent versions are retained in recovery. Put the intended versions in this computer’s folder, then explicitly resolve those paths. Other files continue synchronizing.</p>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className={button} disabled={busy} onClick={() => void perform(async signal => {
             await save(view.folders.map(configuration).map(value => value.id === folder.id ? { ...value, enabled: !value.enabled } : value), signal);
           })}>{folder.enabled ? 'Pause' : 'Resume'}</button>
-          {folder.role === 'follow' && <button type="button" className={button} disabled={busy || !folder.enabled} onClick={() => void perform(async signal => {
+          {<button type="button" className={button} disabled={busy || !folder.enabled} onClick={() => void perform(async signal => {
             const code = sourceCodes[folder.id]?.trim();
             if (code && !/^[0-9]{4,12}$/.test(code)) throw Error('Enter the numeric security code shown on the source computer.');
             try {
@@ -103,6 +103,10 @@ export function AgentFolderSyncSettings({ agentId }: { agentId: string }) {
               await load(signal);
             } finally { if (!signal.aborted) setSourceCodes(value => ({ ...value, [folder.id]: '' })); }
           })}>Sync now</button>}
+          {!!folder.conflict_paths?.length && <button type="button" className={button} disabled={busy || !folder.enabled} onClick={() => void perform(async signal => {
+            await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.RUN_AGENT_FOLDER_SYNC, { input: { agentId, folder_id: folder.id, resolve_paths: folder.conflict_paths!.slice(0, 128) }, transport: 'http', signal });
+            await load(signal);
+          })}>Resolve using this computer’s files ({Math.min(128, folder.conflict_paths.length)})</button>}
           <button type="button" className={button} disabled={busy} onClick={() => void perform(async signal => {
             await save(view.folders.filter(value => value.id !== folder.id).map(configuration), signal);
             if (!signal.aborted) setNotice('Folder removed from synchronization. Local files were retained.');
@@ -119,9 +123,9 @@ export function AgentFolderSyncSettings({ agentId }: { agentId: string }) {
             if (!signal.aborted) setFolderExclusions(value => { const next = { ...value }; delete next[folder.id]; return next; });
           })}>Save exclusions</button>
         </details>
-        {folder.role === 'share' && folder.connection && <details className="text-xs">
+        {folder.connection && <details className="text-xs">
           <summary className="cursor-pointer text-neutral-700">Connect another employee</summary>
-          <p className="mt-2 leading-5 text-neutral-600">Copy these connection details into the other employee’s Synced folders setting. Both computers must already be authorized on the same account.</p>
+          <p className="mt-2 leading-5 text-neutral-600">Copy these connection details into another employee’s Synced folders setting to join the same bidirectional group. Both computers must already be authorized on the same account.</p>
           <textarea aria-label={`Connection details for ${folder.name}`} readOnly value={JSON.stringify(folder.connection)} rows={4} className={`${field} mt-2 text-xs`} />
           <button type="button" className={`${button} mt-2`} onClick={() => void navigator.clipboard.writeText(JSON.stringify(folder.connection)).then(() => setNotice('Connection details copied.')).catch(() => setError('Select and copy the connection details above.'))}>Copy connection details</button>
         </details>}
@@ -131,16 +135,16 @@ export function AgentFolderSyncSettings({ agentId }: { agentId: string }) {
       <h4 className="text-sm font-semibold">Add folder</h4>
       <label className="block space-y-2 text-xs"><span>Use this folder to</span>
         <select value={role} disabled={busy} className={field} onChange={event => setRole(event.target.value as 'share' | 'follow')}>
-          <option value="follow">Keep a local copy in sync</option><option value="share">Share a folder from this computer</option>
+          <option value="follow">Join an existing sync group</option><option value="share">Start a group with an existing folder</option>
         </select>
       </label>
       <label className="block space-y-2 text-xs"><span>Name</span><input required maxLength={100} value={name} disabled={busy} onChange={event => setName(event.target.value)} className={field} /></label>
-      {role === 'share' ? <label className="block space-y-2 text-xs"><span>Source folder path</span><input required maxLength={4096} value={sourcePath} disabled={busy} onChange={event => setSourcePath(event.target.value)} className={field} /><span className="block leading-5 text-neutral-500">Use the full path on this computer. Existing source folders stay in place.</span></label>
-        : <label className="block space-y-2 text-xs"><span>Source connection</span><textarea required value={connection} disabled={busy} rows={4} maxLength={2048} onChange={event => setConnection(event.target.value)} className={field} /><span className="block leading-5 text-neutral-500">Paste details from the source employee’s Synced folders setting. The local destination is created under this employee’s folder-sync directory.</span></label>}
+      {role === 'share' ? <label className="block space-y-2 text-xs"><span>Existing folder path</span><input required maxLength={4096} value={sourcePath} disabled={busy} onChange={event => setSourcePath(event.target.value)} className={field} /><span className="block leading-5 text-neutral-500">Use the full path on this computer. Existing source folders stay in place.</span></label>
+        : <label className="block space-y-2 text-xs"><span>Peer connection</span><textarea required value={connection} disabled={busy} rows={4} maxLength={2048} onChange={event => setConnection(event.target.value)} className={field} /><span className="block leading-5 text-neutral-500">Paste details from any participant’s Synced folders setting. This computer’s writable folder is created under the employee’s folder-sync directory.</span></label>}
       <label className="block space-y-2 text-xs"><span>Additional exclusions, one per line</span><textarea value={exclusions} disabled={busy} rows={3} maxLength={12800} onChange={event => setExclusions(event.target.value)} className={field} /></label>
       <button type="submit" className={`${button} bg-black text-white`} disabled={busy || !name.trim() || !(role === 'share' ? sourcePath.trim() : connection.trim())}>{busy ? 'Saving…' : 'Add folder'}</button>
     </form>}
     <button type="button" className={button} disabled={busy} onClick={() => void perform(async signal => { await load(signal); })}>Refresh status</button>
-    <p className="text-xs leading-5 text-neutral-500">File transfers are limited to 1 MiB/s, 16 MiB per pass and 512 MiB daily per follower. A source computer also has a shared daily 512 MiB export limit. Large initial copies resume in later passes. Files over 16 MiB require a separate transfer. This is a live working copy, not an atomic build snapshot.</p>
+    <p className="text-xs leading-5 text-neutral-500">Sync uses embedded Automerge, with no separate process or listening port. The runtime shares a 1 MiB/s pace and 512 MiB daily payload limit, with 16 MiB per peer pass. Files over 16 MiB are refused. Document history and recovery are bounded. This is a live working copy, not an atomic build snapshot.</p>
   </div>;
 }

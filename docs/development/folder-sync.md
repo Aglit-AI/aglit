@@ -1,134 +1,136 @@
-# Employee synced folders
+# Embedded employee folder synchronization
 
-Agent Settings → Synced folders configures device-local source shares and
-source-following working copies. Source authoring remains on the canonical Agle
-checkout. This feature does not pull master, commit, switch branches, install
-dependencies, launch emulators, or rebuild applications.
+Agent Settings → Synced folders connects writable folders across computers.
+Every participant can create, edit and delete files; there is no authoritative
+source or read-only follower. The existing persisted role names `share` and
+`follow` select an existing path versus a new managed path, not a direction.
+Source authoring policy still applies to actual development checkouts.
 
-To connect a folder:
+## Engine and transport
 
-1. In the source employee's settings, choose **Share a folder from this computer**
-   and enter its existing absolute project path. The source stays in place.
-2. Copy that share's connection details from the authenticated source settings.
-   These contain the persistent device identity fingerprint, routing identifiers,
-   and folder identifier, not credentials or a new access grant.
-3. In the receiving employee's settings, choose **Keep a local copy in sync** and
-   paste those details. Both endpoints must already be authorized personal
-   computers on the same signed-in account. Shared/team visibility alone is not
-   sufficient. Existing Remote Access approval/security-code requirements apply.
-4. Choose **Sync now**, or allow the native supervisor's next automatic pass.
-   Security codes are held for the current request only and are never persisted.
+The MIT-licensed `@automerge/automerge` 3.5.0 dependency runs in the existing
+Aglit Node process. There is no downloaded executable, daemon, listening port,
+firewall exception, public discovery or third-party relay. Automerge owns the
+causal history, synchronization protocol, peer state and concurrent registers.
+The small filesystem adapter inventories files and materializes library state.
 
-## Storage and ownership
+Each file version is an atomic byte-valued Automerge register containing its
+path, hashes, block references and executable flag. Its content is stored as
+SHA-256-addressed 64 KiB byte blocks. Unchanged blocks are not added again;
+Automerge sends missing changes using its own sync messages. Fixed block
+boundaries mean insertions may change subsequent blocks. No automatic textual
+or binary merging is attempted.
+
+`POST /agents/{agentId}/folder-sync/exchange` carries bounded fragments of
+Automerge messages through the existing signed, encrypted private-device HTTP
+client. The worker requires the existing private transport: HTTPS Tailscale in
+local development and Cloudflare private bindings in production. Public-route
+fallback is forbidden. Fingerprint verification, Remote Access approval/code
+requirements and original-owner admission remain in force. The adapter cannot
+contact arbitrary peer addresses; replicated membership is routing data, not an
+access grant. Each contacted computer must independently pass the authenticated
+account inventory and the destination's original employee-owner checks.
+
+```mermaid
+flowchart LR
+  A[Writable folder A + embedded Automerge] <--> AT[Aglit authenticated tunnel]
+  AT <--> B[Writable folder B + embedded Automerge]
+  AT <--> C[Writable folder C + embedded Automerge]
+```
+
+Members replicate their existing Aglit connection identifiers in the document.
+After bootstrap, every participant attempts its known peers; the initial peer
+need not remain online for already connected members to exchange changes.
+Groups support up to 16 participants. Existing authorization currently admits
+personal computers on the same Aglit account; team visibility does not grant
+new cross-account access.
+
+## Settings and storage
+
+1. Start a group with an existing project folder, or join using connection details
+   copied from any participant's Synced folders setting.
+2. A joining employee receives a writable managed folder under the reserved
+   top-level directory below. Changes in that folder also propagate outward.
+3. Native filesystem events wake synchronization after a short debounce; a
+   periodic 30–35 second pass covers missed events. Use Sync now for a manual pass.
+   Share connection
+   details are identifiers and a pinned device fingerprint, never credentials.
+4. Pause or remove a setting to stop its traffic. Existing files, history and
+   recovery copies remain. Changing peers uses a new setting, preserving old data.
 
 ```text
 ~/.aglit-ai/folder-sync/
   <employee-id>/<folder-id>/
-    source/
+    source/                       # writable managed path for joined folders
     state/config.json
     state/receipt.json
-    recovery/<version>/<relative-file>
+    state/document.automerge      # persistent library state, including history
+    recovery/<content-version>/<relative-file>
     logs/
   .profiles/<runtime-profile-hash>.json
-  .profiles/<runtime-profile-hash>.export-budget.json
+  .profiles/<runtime-profile-hash>.sync-budget.json
 ```
 
-Managed employees use their authoritative assignment's employee ID. Personal
-local employees use their stable local agent identity. IDs are validated before
-filesystem access; renaming an employee or folder does not move its files.
-Profile, owner, employee, and original-device bindings are rechecked before
-requests and applying changes. Changing an account retains the previous
-account's records and files without exposing or running its configurations.
+Managed employees use their authoritative employee assignment; personal employees
+use their stable local agent ID. Profile, owner, employee and original-device
+bindings are checked before filesystem work and each request. Account changes
+preserve other accounts' configurations without exposing or running them.
 
-Only the selected project contents transfer. State, recovery, credentials,
-dependencies, Git metadata, and generated outputs remain local. Git-root shares
-use Git's tracked/unignored file inventory; other folders use a bounded walk.
-Built-in sensitive/build exclusions always apply, with additional per-folder
-patterns. Internal source file links are materialized only when their canonical
-targets remain inside the shared root and pass the same exclusions. External or
-directory links and unsupported filesystem entries are rejected; local follower
-paths never follow symlinks. Skill-discovery links and Python runtime copies stay
-local. Private application/credential directories and whole-home/filesystem
-root shares are refused.
+Git metadata, dependencies, build products and sensitive files stay local.
+Built-in exclusions include environment/key/credential files and private app
+state; users can add patterns. Git roots inventory tracked/unignored files;
+other paths use a bounded walk. Unsafe paths, cross-platform name collisions,
+external links and non-regular destination files are refused. Source file links
+may be read only inside the selected root; destination links are never followed.
+Whole-home, filesystem-root and private application directory shares are refused.
+Sync does not pull master, commit Git changes, install dependencies, orchestrate
+emulators, activate HMR, or perform builds.
 
-Disabling or removing a setting stops transfers and retains the managed copy,
-receipts, and recovery versions. A different source requires a new folder ID.
+## Conflicts and limits
 
-## Transport and admission
+Concurrent versions remain as separate Automerge register values. All available
+content variants are retained in recovery, and the local file is left in place.
+Other paths continue synchronizing. To resolve, place the intended version in
+this computer's folder and choose **Resolve using this computer's files**. This
+explicitly replaces the conflicting registers, including intentional deletions;
+resolution then propagates. Replaced/deleted local content is archived before
+application. Recovery is capped at 256 MiB per folder and pauses on exhaustion;
+it is never automatically pruned.
 
-```mermaid
-flowchart LR
-  UI[Shared Agent Settings] --> API[Employee owner admission]
-  API --> Follower[Device-local follower]
-  Follower --> Channel[Existing signed encrypted device requests]
-  Channel --> Tunnel[Aglit private tunnel]
-  Tunnel --> Source[Authorized source share]
-```
+Every runtime profile shares a persistent 512 MiB/day payload allowance and a
+serialized 1 MiB/s payload pace and 50,000-request/day ceiling, covering both sending and receiving, including
+failed/uncertain attempts. Base64, encryption, metadata and HTTP framing add
+overhead; this is not a Cloudflare billing ceiling. A peer pass transfers about
+16 MiB, with at most 128 KiB per frame and two foreground/automatic folder jobs.
+Partial library messages resume in later passes while the runtime remains alive;
+restarts or expired sessions renegotiate against saved document history. Idle
+completed sessions are released; at most four incoming and four partial outgoing
+sessions are retained. Incomplete sessions expire after ten minutes.
 
-The source manifest and block endpoints are OpenAPI-defined runtime routes.
-The consolidated native middleware admits the original employee owner before
-their handlers; an employee or folder ID alone conveys no authority. The source
-requires an enabled configured share and an unexpired, owner-bound snapshot.
-Unknown request fields, traversal, unsafe cross-platform filenames, duplicate
-case-folded paths, and non-regular files are refused.
-Account inventory eligibility is cached for at most five seconds per owner
-session; the source's normal authorization still runs on every request.
+Individual files are limited to 16 MiB, folders to 50,000 recorded paths, and
+saved library history/messages to 128 MiB. History is intentionally retained;
+a group reaching that limit requires deliberate archival rather than silent
+history truncation. Applying content requires 256 MiB of disk headroom. Failures
+back off with jitter to five minutes; an exhausted daily allowance resumes after
+the next UTC boundary. Idle polling backs off to five minutes; active peers can
+still push into an idle participant. These limits also apply to manual sync.
 
-Worker admission places manifest/block requests behind the existing private
-transport boundary: configured HTTPS Tailscale routes in development and
-Cloudflare private bindings in production. No direct peer fallback, public
-discovery, new tunnel, cloud storage, cloud queue, or cloud coordinator is added.
-Do not weaken signature, encryption, fingerprint, or owner validation to make
-an unavailable route succeed.
+Filesystem writers are not OS-locked. Content is rechecked before replacements;
+a race retains the local file for another pass. A synchronized working directory
+is not an atomic multi-file build snapshot or proof that an emulator uses it.
 
-## Transfer behavior and limits
+## Qualification boundary
 
-The native supervisor resumes saved followers after startup and checks every
-30–35 seconds. Failures back off with jitter to five minutes; exhausted daily
-allowances defer automatic retries until the next UTC day. Manual synchronization
-uses the same code and still enforces allowances. It transfers fixed
-64 KiB blocks, verifies SHA-256 for every block and completed file, reuses matching
-local blocks, and batches small files. This is not Mutagen or a rolling-rsync
-algorithm: an insertion can invalidate later blocks, and a small file generally
-transfers in full. Unchanged revisions avoid another full manifest transfer.
-Local known files are checked before accepting a no-change response.
+Disposable Windows folders exercised A→B, B→A, third-peer propagation and
+synchronization with the initial peer offline. Further bounded native checks
+covered restart from saved library state, concurrent-version retention,
+explicit resolution, deletion and changed-block transfer: changing one byte of
+a 512 KiB file transferred about 134 KiB across two peer exchanges. Environment
+files remained excluded. An 18 MiB initial copy resumed across bounded passes,
+and a Windows case-only rename propagated. Native filesystem notifications
+also propagated edits automatically in both directions. These used an injected in-process channel with no
+subprocesses/listening ports; no development repository was synchronized.
 
-Limits are two concurrent follower jobs, source manifests, and source transfers
-per runtime profile, 256 KiB file-payload
-batches, 16 MiB per file and transfer pass, 50,000 files per share, and 512 MiB of
-daily payload per follower. Source exports additionally share one persistent
-512 MiB/day budget per runtime profile and serialize payload rate limiting.
-Both sides pace payload at no more than 1 MiB/s. Failed or uncertain requests
-consume reserved allowances. These are payload limits, not a Cloudflare billing
-ceiling; manifests, authorization, framing, and retries add overhead.
-
-Work stops before applying files without 256 MiB of disk headroom. Recovery
-versions have a 256 MiB per-folder allowance; exhausting it pauses work instead
-of automatically deleting retained versions. Existing copied files allow later
-passes to continue large initial transfers without starting over.
-
-Conflicting local edits and deletions pause the follower. They are not overwritten
-or automatically merged. Previously applied contents are retained before remote
-replacement/deletion. Reconcile the working copy with the source and retry.
-Independent local files are retained. The user can review recovery versions in
-the local filesystem; there is no automatic recovery deletion or merge UI.
-
-This is an evolving source projection, not an atomic multi-file checkout. External
-filesystem writers are not locked out; final content checks reduce races but do
-not provide an OS-level write transaction. Builds and release acceptance must
-continue using the existing source-bound Pipeline inputs. App/HMR revision
-adoption is separate from file synchronization status.
-
-## Validation boundary
-
-Bounded Windows native-engine checks exercised source-to-follower copying,
-small-file batching, a one-byte edit transferring one 64 KiB block, built-in
-environment-file exclusions, conflicts with an unchanged source, recovery of
-replaced/deleted files, pause/removal preservation, and owner revocation. API
-contracts are generated from OpenAPI; focused compiler/schema checks cover the
-new integration paths.
-
-These checks do not establish authenticated two-computer tunnel operation,
-installed UI save/readback, macOS filesystem behavior, or HMR adoption. Those
-require source-bound local product qualification on authorized devices before
-release acceptance. No native build, deployment, or simulator launch is implied.
+Authenticated cross-computer Tailscale/Cloudflare operation, installed settings
+UI and macOS filesystem acceptance remain unverified. No deployment, native
+build, repository synchronization or automatic fleet enrollment was performed.

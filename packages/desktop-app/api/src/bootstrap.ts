@@ -260,7 +260,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('SystemSettingsService', systemSettingsService);
   container.registerInstance(SystemSettingsService, systemSettingsService);
   systemSettingsService.registerExecutionAdmission(new NativeExecutionAdmission(storageManager, systemSettingsService));
-  folderSync(storageManager); // Device-local supervisor resumes configured followers after restart.
+  folderSync(storageManager); // Device-local supervisor resumes configured bidirectional groups after restart.
 
   // Stamp install date on first ever launch
   await systemSettingsService.ensureInstalledAt();

@@ -131,6 +131,7 @@
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",
     "@anthropic-ai/claude-code": "^2.1.241",
+    "@automerge/automerge": "3.5.0",
     "@cartesia/cartesia-js": "^3.0.0",
     "@electron/asar": "^4.3.0",
     "@excalidraw/excalidraw": "^0.18.0",
