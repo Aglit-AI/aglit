@@ -50,8 +50,6 @@ type MobileAuthenticatedWebViewPageProps = {
   bridgeScript: string;
   reloadKey: number;
   loadingError?: string | null;
-  noEmployees?: boolean;
-  onOpenMobileEmployee?: () => void;
   onRetry: () => void;
   onReturnToSignIn: () => void;
   debugLabel?: string | null;
@@ -71,8 +69,6 @@ export function MobileAuthenticatedWebViewPage({
   bridgeScript,
   reloadKey,
   loadingError,
-  noEmployees = false,
-  onOpenMobileEmployee,
   onRetry,
   onReturnToSignIn,
   debugLabel,
@@ -173,7 +169,7 @@ export function MobileAuthenticatedWebViewPage({
   }, [processGeneration]);
   useEffect(() => {
     setLoadTimedOut(false);
-    if (ready || noEmployees || shellVisible) {
+    if (ready || shellVisible) {
       if (ready) {
         setWebViewFailed(false);
       }
@@ -184,9 +180,9 @@ export function MobileAuthenticatedWebViewPage({
       setLoadTimedOut(true);
     }, 60_000);
     return () => clearTimeout(timer);
-  }, [ready, reloadKey, source, noEmployees, shellVisible]);
+  }, [ready, reloadKey, source, shellVisible]);
   const failureMessage =
-    (noEmployees ? null : loadingError) ||
+    loadingError ||
     (webViewFailed || loadTimedOut
       ? 'Unable to open Aglit. Please retry, or return to sign in.'
       : null);
@@ -201,70 +197,11 @@ export function MobileAuthenticatedWebViewPage({
     // Replay the native-owned bootstrap form, rather than GET-reloading its POST URL.
     setProcessGeneration(value => value + 1);
   };
-  const recoveryContent = noEmployees ? (
-    <View
-      style={{
-        width: '100%',
-        maxWidth: 420,
-        paddingHorizontal: 24,
-        alignItems: 'center',
-        gap: 16,
-      }}
-    >
-      <Text
-        accessibilityRole="header"
-        style={[
-          styles.mobileWebShellLoadingText,
-          { color: '#111827', fontSize: 22, textAlign: 'center' },
-        ]}
-      >
-        {onOpenMobileEmployee ? 'Your mobile computer' : 'No employees yet'}
-      </Text>
-      <Text
-        style={[
-          styles.mobileWebShellLoadingText,
-          { fontSize: 15, lineHeight: 22, textAlign: 'center' },
-        ]}
-      >
-        {onOpenMobileEmployee ? 'Open your employee, or connect a desktop computer.' : "You don't have any employees registered to your account. Visit aglit.ai to set one up."}
-      </Text>
-      {onOpenMobileEmployee && <Pressable accessibilityRole="button" onPress={onOpenMobileEmployee}
-        style={{ alignItems: 'center', backgroundColor: '#111827', borderRadius: 10, paddingHorizontal: 24, paddingVertical: 14, width: '100%' }}>
-        <Text style={{ color: '#fff', fontWeight: '600' }}>Open employee</Text>
-      </Pressable>}
-      <Pressable
-        accessibilityRole="link"
-        onPress={() => void Linking.openURL('https://aglit.ai')}
-        style={{
-          alignItems: 'center',
-          backgroundColor: '#111827',
-          borderRadius: 10,
-          marginTop: 8,
-          paddingHorizontal: 24,
-          paddingVertical: 14,
-          width: '100%',
-        }}
-      >
-        <Text style={{ color: '#ffffff', fontWeight: '600' }}>Open aglit.ai</Text>
-      </Pressable>
-      {openSubscriptionPlans ? <Pressable accessibilityRole="button" onPress={openSubscriptionPlans} style={{ padding: 12 }}>
-        <Text style={{ color: '#0369a1' }}>Pro · Anywhere Access</Text>
-      </Pressable> : null}
-      <Pressable accessibilityRole="button" onPress={onRetry} style={{ padding: 12 }}>
-        <Text style={{ color: '#0369a1' }}>Check again</Text>
-      </Pressable>
-      <Pressable accessibilityRole="button" onPress={onReturnToSignIn} style={{ padding: 12 }}>
-        <Text style={{ color: '#0369a1' }}>Use another account</Text>
-      </Pressable>
-    </View>
-  ) : failureMessage ? (
+  const recoveryContent = failureMessage ? (
     <>
       <Text accessibilityRole="alert" style={styles.mobileWebShellLoadingText}>
         {failureMessage}
       </Text>
-      {onOpenMobileEmployee ? <Pressable accessibilityRole="button" onPress={onOpenMobileEmployee} style={{ padding: 16 }}>
-        <Text style={{ color: '#0369a1', fontWeight: '600' }}>Open mobile employee</Text>
-      </Pressable> : null}
       {openSubscriptionPlans ? <Pressable accessibilityRole="button" onPress={openSubscriptionPlans} style={{ padding: 16 }}>
         <Text style={{ color: '#0369a1' }}>Pro · Anywhere Access</Text>
       </Pressable> : null}
@@ -435,9 +372,6 @@ export function MobileAuthenticatedWebViewPage({
         key={processGeneration}
         ref={webViewRef}
         source={documentSource}
-        pointerEvents={noEmployees ? 'none' : 'auto'}
-        accessibilityElementsHidden={noEmployees}
-        importantForAccessibility={noEmployees ? 'no-hide-descendants' : 'auto'}
         style={styles.mobileWebShellWebView}
         containerStyle={styles.mobileWebShellWebView}
         injectedJavaScriptBeforeContentLoaded={`${documentBridgeScript}\n${safeAreaScript}`}
@@ -555,7 +489,7 @@ export function MobileAuthenticatedWebViewPage({
       />
       {/* The loaded document owns loading presentation. Native controls are only
           a fallback when the document fails or never presents its shared shell. */}
-      {(noEmployees || failureMessage) && (!shellVisible || webViewFailed || noEmployees) ? (
+      {(failureMessage) && (!shellVisible || webViewFailed) ? (
         <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
           {recoveryContent}
         </View>
