@@ -3,6 +3,7 @@ const path = require('path');
 const readline = require('readline');
 const { randomUUID } = require('crypto');
 const fs = require('fs');
+const { fingerprintDevelopmentGeneration } = require('./development-generation-fingerprint.cjs');
 
 // Keep the running API available while compiling its replacement. Nodemon's
 // kill-before-exec lifecycle cannot provide this guarantee for bundled Electron.
@@ -23,6 +24,7 @@ function runDevElectronWatcher(env, { strict = false, guestAdapter = null, fileW
   }
   const delay = Number(config.delay) || 1500;
   let launcher = null;
+  let selectedFingerprint = null;
   let builder = null;
   let cleaner = null;
   let busy = false;
@@ -211,6 +213,20 @@ function runDevElectronWatcher(env, { strict = false, guestAdapter = null, fileW
       // If another edit arrived during compilation, finish compiling the batch
       // before disrupting an existing application. Initial startup must progress.
       if (pending && launcher) return;
+      let candidateFingerprint = null;
+      if (!prebuiltEntry) {
+        try {
+          candidateFingerprint = fingerprintDevelopmentGeneration(buildEnv.AGLIT_ELECTRON_DIST_DIR);
+        } catch (error) {
+          log(`Generation comparison unavailable; retaining normal readiness checks. ${error.message}`);
+        }
+        // rs is an explicit recovery request and must still replace the runtime.
+        if (launcher && candidateFingerprint && candidateFingerprint === selectedFingerprint &&
+            !changedFiles.includes('manual rs')) {
+          log('Runtime output unchanged; keeping the current generation and all session owners.');
+          return;
+        }
+      }
       const entryPath = path.join(
         buildEnv.AGLIT_ELECTRON_DIST_DIR,
         'desktop-app',
@@ -229,6 +245,7 @@ function runDevElectronWatcher(env, { strict = false, guestAdapter = null, fileW
               id: randomUUID(),
               entryPath,
             });
+            selectedFingerprint = candidateFingerprint;
             log('Replacement ready; supervisor selected it and retained existing session owners.');
             return;
           } catch (error) {
@@ -258,10 +275,12 @@ function runDevElectronWatcher(env, { strict = false, guestAdapter = null, fileW
       child.once('exit', (code, signal) => {
         if (launcher === child) {
           launcher = null;
+          selectedFingerprint = null;
           log(`Launcher exited ${code ?? signal}; waiting for an edit or rs.`);
         }
       });
       await awaitSupervisor(child);
+      selectedFingerprint = candidateFingerprint;
       log('Development supervisor ready.');
     } catch (error) {
       if(error.code==='AGLIT_DEV_COMPILER_UNSETTLED')submitted=true; // Preserve the still-owned output.
