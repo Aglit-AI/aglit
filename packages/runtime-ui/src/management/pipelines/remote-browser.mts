@@ -9,7 +9,7 @@ import { isPipelineDeviceId, parseSessionAssetReference } from '@aglit-ai/types'
 type Device = components['schemas']['RemotePipelineDevice'];
 type Catalog = components['schemas']['RemotePipelineCatalog'];
 type Json = Record<string, any>;
-export function mountPipelineRemote(root: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({})) {
+export function mountPipelineRemote(root: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), sharedTransport?: ReturnType<typeof createScopedRemoteTransport>) {
 const host = window as unknown as { aglitPipelineBrowserStart?: () => void; aglitPipelineRemote?: unknown };
 
 let account: string | null = null, epoch = 0, catalog: Catalog | null = null;
@@ -21,7 +21,7 @@ const attempts = new Map<string, { device: Device; pipeline: Json; run: Json; co
 const csrf = () => document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith('aglit_csrf_token='))?.split('=').slice(1).join('=');
 const interactiveDevices = new Set<string>();
 const pairingRequiredDevices = new Set<string>();
-const transport = createScopedRemoteTransport({
+const transport = sharedTransport ?? createScopedRemoteTransport({
   getRemoteUserEmail: () => account,
   getRemotePublicApiAuthHeaders: () => ({ ...authHeaders(), ...(csrf() ? { 'X-Aglit-CSRF': decodeURIComponent(csrf()!) } : {}) }),
   getScopeEpoch: () => epoch,
@@ -44,6 +44,8 @@ function renderConnectionStatus(failures: string[]) {
   const status = root.querySelector('#pipeline-device-status');
   if (!status) return;
   status.replaceChildren(document.createTextNode(failures.join(' · ')));
+  // Console owns verification; its embedded view reuses that encrypted connection.
+  if (sharedTransport) return;
   for (const device of catalog?.devices || []) {
     if (!pairingRequiredDevices.has(device.deviceId)) continue;
     const button = document.createElement('button'); button.type = 'button';
@@ -331,7 +333,7 @@ async function aggregate(options?: RefreshOptions) {
           for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId && !present.has(key)) { owners.delete(key); views.delete(key); }
         } catch (error) {
           if (signal.aborted || !accepting || epoch !== aggregateEpoch) return;
-          if ((error as { status?: number })?.status === 401) pairingRequiredDevices.add(device.deviceId);
+          if (!sharedTransport && (error as { status?: number })?.status === 401) pairingRequiredDevices.add(device.deviceId);
           failures.push(device.name + ': ' + (error instanceof Error ? error.message : 'Unavailable'));
           if ((error as { status?: number })?.status === 403) { forgetDevice(device.deviceId); return; }
         }
