@@ -1,3 +1,4 @@
+import { ensureModelPythonRuntime } from '../../utils/model-python-runtime';
 import { container } from 'tsyringe';
 import { SystemSettingsService } from '../system-settings-service';
 import { customModelConnections } from './custom-model-connections';
@@ -34,7 +35,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
     dispatchCredential: async (read, body, signal) => {
       const first = await read();
       const transport = createLiteLLMAccountTransport({ ownerId: owner.ownerId, accountId: first.accountId,
-        provider: first.provider, python: getVenvPythonPath('litellm'), signal, assertOwner,
+        provider: first.provider, python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime, signal, assertOwner,
         readBinding: read });
       try {
         const result = await transport.dispatch(Buffer.from(JSON.stringify(body)), signal);

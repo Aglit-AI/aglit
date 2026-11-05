@@ -8,6 +8,7 @@ import { createLiteLLMAccountTransport } from '@aglit-ai/runtime-api/node/provid
 import { createModelAccountPool } from '@aglit-ai/runtime-api/node/providers/model-account-pool';
 import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import { getVenvPythonPath } from '../api/src/utils/python-env';
+import { ensureModelPythonRuntime } from '../api/src/utils/model-python-runtime';
 import { PathManager } from '../api/src/utils/path-manager';
 import { codexVoicePlanEligible } from '@aglit-ai/runtime-api/provider/codex-voice';
 
@@ -93,7 +94,7 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
   const pool = createModelAccountPool({ ownerId, poolId: imported?.id ?? 'local:codex', signal: lifetime.signal, assertOwner,
     readAccounts: async () => [await readAccount()],
     transport: () => createLiteLLMAccountTransport({ ownerId, accountId, provider: 'codex',
-      python: getVenvPythonPath('litellm'), signal: lifetime.signal, assertOwner, readBinding }),
+      python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime, signal: lifetime.signal, assertOwner, readBinding }),
   });
   const account = await readAccount();
   const voiceCredential = await freshCredential();
@@ -117,7 +118,6 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
     async dispatch(request, signal) {
       await assertOwner();
       if (!models.some(value => value.id === request.model) || signal.aborted) throw Error('Model unavailable for this account');
-      if (!fs.existsSync(getVenvPythonPath('litellm'))) throw Error('Install the local model runtime to run inference on this computer');
       return pool.dispatch(Buffer.from(JSON.stringify(request)), signal);
     } };
 }

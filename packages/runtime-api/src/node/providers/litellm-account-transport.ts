@@ -85,6 +85,8 @@ export function createLiteLLMAccountTransport(deps: {
   signal: AbortSignal;
   /** Native-owned Python venv containing the pinned LiteLLM SDK. No public server. */
   python: string;
+  /** Platform-owned, credential-free preparation of the private model runtime. */
+  prepare?(): Promise<unknown>;
   assertOwner(): Promise<unknown>;
   /** Fresh protected account catalog and actual provider credential. */
   readBinding(): Promise<LiteLLMAccountBinding>;
@@ -115,9 +117,16 @@ export function createLiteLLMAccountTransport(deps: {
           for(const tool of payload.tools){const value=record(tool),fn=record(value?.function);if(value?.type!=='function'||!fn||!validId(fn.name)||!record(fn.parameters))throw denied();fn.parameters=objectToolParameters(fn.parameters);}}
         if (signal?.aborted) throw denied();
         await live();
-        const admitted = connection(await deps.readBinding(), deps);
-        const model = admitted.models.get(payload.model);
+        let admitted = connection(await deps.readBinding(), deps);
+        let model = admitted.models.get(payload.model);
         if (!model) throw denied();
+        if (deps.prepare) {
+          await deps.prepare();
+          await live();
+          admitted = connection(await deps.readBinding(), deps);
+          model = admitted.models.get(payload.model);
+          if (!model) throw denied();
+        }
         await live();
         const controller = new AbortController();
         const abort = () => controller.abort();
