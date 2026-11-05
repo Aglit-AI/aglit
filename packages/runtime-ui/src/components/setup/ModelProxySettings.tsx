@@ -11,7 +11,7 @@ import { getRuntimeAPI } from '../../api/runtime-api';
 type Snapshot = RuntimeApi.ModelConnectionSnapshot;
 type Access = { enabled: boolean; connected: boolean; require_two_factor: boolean; console_url: string };
 
-export function ModelProxySettings({ standalone = false }: { standalone?: boolean }) {
+export function ModelProxySettings({ standalone = false, dialogZIndex, onSettingsChange }: { standalone?: boolean; dialogZIndex?: number; onSettingsChange?(): void }) {
   const remote=getRemoteRuntime().enabled;
   const currentDeviceId=useRemoteScopeStore(state=>state.deviceId);
   const [employees,setEmployees]=useState<{deviceId:string;deviceName:string}[]>([]);
@@ -46,7 +46,7 @@ export function ModelProxySettings({ standalone = false }: { standalone?: boolea
     setBusy(true);setError('');
     try {
       const next = await getRuntimeAPI().requestEndpoint(remote?RuntimeApiEndpoint.SET_MODEL_ENDPOINT_PUBLICATION:RuntimeApiEndpoint.PUBLISH_LOCAL_MODEL_ENDPOINT,{input:{connection_id,model_id,published,expected_revision:snapshot.revision}});
-      setSnapshot(next);
+      setSnapshot(next);onSettingsChange?.();
     } catch {setError('Unable to save model sharing. Refresh the list and try again.');}
     finally {setBusy(false);}
   };
@@ -57,7 +57,7 @@ export function ModelProxySettings({ standalone = false }: { standalone?: boolea
       const next = await getRuntimeAPI().requestEndpoint(remote?RuntimeApiEndpoint.SAVE_MODEL_ACCOUNT_POOL:RuntimeApiEndpoint.SAVE_LOCAL_MODEL_ACCOUNT_POOL,{input:{
         id:'local:pool:'+crypto.randomUUID(),name:poolName.trim(),connection_ids:poolAccounts,expected_revision:snapshot.revision,
       }});
-      setSnapshot(next);setPoolName('');setPoolAccounts([]);
+      setSnapshot(next);onSettingsChange?.();setPoolName('');setPoolAccounts([]);
     } catch {setError('Unable to save this account pool. Refresh and try again.');}
     finally {setBusy(false);}
   };
@@ -68,7 +68,7 @@ export function ModelProxySettings({ standalone = false }: { standalone?: boolea
       const next=typeof value==='boolean'
         ?await api.requestEndpoint(remote?RuntimeApiEndpoint.SET_MODEL_PROXYING:RuntimeApiEndpoint.SET_LOCAL_MODEL_PROXYING,{input:{enabled:value,expected_revision:snapshot.revision}})
         :await api.requestEndpoint(remote?RuntimeApiEndpoint.SET_MODEL_CONNECTION_PREFERENCE:RuntimeApiEndpoint.SET_LOCAL_MODEL_PROXY_PREFERENCE,{input:{connection_id:value||null,expected_revision:snapshot.revision}});
-      setSnapshot(next);
+      setSnapshot(next);onSettingsChange?.();
     }catch{setError('Unable to save model proxying. Refresh and retry.');}finally{setBusy(false)}
   };
   useEffect(()=>{
@@ -107,7 +107,7 @@ export function ModelProxySettings({ standalone = false }: { standalone?: boolea
       const registered=await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.REGISTER_MODEL_ENDPOINT,{input:{device_id:deviceId,name:employees.find(value=>value.deviceId===deviceId)?.deviceName||deviceId,identity_fingerprint:fingerprint,expected_revision:snapshot.revision},transport:'http'});
       setSnapshot(registered);
       const preferred=await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SET_MODEL_CONNECTION_PREFERENCE,{input:{connection_id:value,expected_revision:registered.revision},transport:'http'});
-      setSnapshot(preferred);
+      setSnapshot(preferred);onSettingsChange?.();
     }catch{setError('Couldn’t select this employee. Enable model sharing on it first. If it requires a security code, register it with aglit models register, then Refresh.');}
     finally{setBusy(false)}
   };
@@ -143,7 +143,7 @@ export function ModelProxySettings({ standalone = false }: { standalone?: boolea
       <p className="text-xs text-neutral-500">For other providers, run <code>aglit init</code> on that employee. Refresh after connecting.</p>
     </div>
     {host==='local'&&<button type="button" disabled={busy||!proxySettingsSupported} onClick={()=>setConnectAccount(true)} className="rounded border border-slate-600 px-3 py-1.5 text-xs">Connect account or custom endpoint</button>}
-    <ProviderSetupDialog accountSetupOnly isOpen={connectAccount} onClose={()=>{setConnectAccount(false);void load()}} />
+    <ProviderSetupDialog accountSetupOnly zIndex={dialogZIndex} isOpen={connectAccount} onClose={()=>{setConnectAccount(false);void load();onSettingsChange?.()}} />
     {snapshot&&!proxySettingsSupported&&<p role="status" className="text-xs text-neutral-500">Update Aglit on the hosting computer to configure model proxying.</p>}
     {snapshot&&proxySettingsSupported&&<div className="space-y-3">
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" role="switch" checked={snapshot.proxying_enabled} disabled={busy}
