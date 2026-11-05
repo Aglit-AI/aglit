@@ -68,6 +68,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   const key = cacheKey(computerRef);
   if (employeeTool) employeeTools.set(key, employeeTool); else employeeTools.delete(key);
   const runtime = await getLocalComputer(computerRef);
+  runtime.setSsh(employeeTool?.ssh);
   let sessions = sessionStores.get(key);
   if (!sessions) { sessions = (async () => {
     const persistence = await openNativeSessionPersistence(computerRef, kind => rememberMissingSnapshot(key, kind));

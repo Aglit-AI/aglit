@@ -1,4 +1,4 @@
-import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
+import { describeMobileSshAccess } from './mobileSsh';
 import { createSessionEventsSseLifecycle } from '@aglit-ai/runtime-api/provider/session-store';
 import { DEFAULT_AGENT_EXAMPLE_PHRASES } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
@@ -229,7 +229,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             if (name === 'p1_task' && !options.tasks) throw new Error('Native task tools unavailable');
             let data;
             if (name === 'p1_system') {
-              if (values.action === 'get_ssh_access' && Object.keys(values).every(key => key === 'action')) data = describeSshAccess();
+              if (values.action === 'get_ssh_access' && Object.keys(values).every(key => key === 'action')) data = describeMobileSshAccess();
               else if (values.action === 'set_chat_title' && Object.keys(values).every(key => ['action', 'title'].includes(key))) data = await sessions.setChatTitle(selectors[0] as string, values.title as string);
               else if (values.action === 'stop_session' && Object.keys(values).every(key => ['action', 'sessionId'].includes(key)) && (values.sessionId === undefined || values.sessionId === selectors[0])) { sessions.stop(selectors[0] as string); data = { action: 'stop_session', success: true }; }
               else throw new Error('Unsupported native system action');
@@ -239,7 +239,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             } else data = name === 'p1_todo' ? await sessions.todo(selectors[0] as string, values) : await options.tasks!.execute(values);
             return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
           }
-          case 'getSshAccess': return response(200, describeSshAccess());
+          case 'getSshAccess': return response(200, describeMobileSshAccess());
           case 'getOnDeviceComputer':
             if (!options.computer) throw new Error('Native computer unavailable');
             return response(200, options.computer.state());

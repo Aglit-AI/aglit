@@ -1,3 +1,4 @@
+import { MobileSshConsole } from './MobileSshConsole';
 import type { MobileBrowserLinkRequest } from './browserLinks';
 import { consumeNativeTaskNotificationTarget, subscribeNativeTaskNotificationTarget } from './taskNotifications';
 import { MobileComputerTermsGate } from './MobileComputerTermsGate';
@@ -31,6 +32,11 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
   employeeToolRef.current = employeeTool;
   const employeeToolProxy = useRef<Props['employeeTool']>(undefined);
   if (employeeTool && !employeeToolProxy.current) employeeToolProxy.current = {
+    ssh(input, signal) {
+      const current = employeeToolRef.current;
+      if (!current) throw new Error('Employee account unavailable');
+      return current.ssh(input, signal);
+    },
     get description() { return employeeToolRef.current?.description ?? ''; },
     get sharedModels() { return employeeToolRef.current?.sharedModels; },
     ensureSession(deviceId, signal) {
@@ -195,6 +201,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
           onClose={() => setDesktop(false)} />
         </DesktopInputSurface>
       </View>
+      <MobileSshConsole employeeTool={employeeTool} />
       {!configured && <Pressable accessibilityRole="button" style={[s.link, { backgroundColor: '#fff', alignItems: 'center' }]} onPress={onSignIn ?? onClose}><Text style={s.linkText}>{onSignIn ? 'Sign in to Aglit for shared models' : 'Your computers'}</Text></Pressable>}
       {/* Preserve the chat viewport as well as its document while the desktop is open. */}
       {<View collapsable={false} style={[s.flex, { backgroundColor: '#fff' }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
