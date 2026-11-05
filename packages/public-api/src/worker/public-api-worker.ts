@@ -564,7 +564,7 @@ app.use('*', async (c, next) => {
 
 // These exact schema-owned endpoints expose only retirement, before credential
 // lookups or remote forwarding. Every other route retains its existing boundary.
-app.use('*', (c, next) => isRetiredCloudPipelineRequest(c.req.raw)
+app.use('*', async (c, next) => isRetiredCloudPipelineRequest(c.req.raw)
   ? retiredCloudPipelineResponse() : next());
 
 // Custom CORS middleware
