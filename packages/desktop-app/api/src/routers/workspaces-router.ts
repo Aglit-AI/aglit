@@ -5622,21 +5622,8 @@ type PublishEligibilityPayload = {
   userEmail?: string | null;
 };
 
-const ADMIN_ROLE_SET = new Set<NonNullable<CompanyRolePayload['role']>>([
-  'company_admin',
-  'organization_admin',
-  'team_admin',
-]);
-
 function isAglitEmployeeEmail(email?: string): boolean {
   return isInternalAdminEmail(email);
-}
-
-function hasAdminRole(roles: CompanyRolePayload[]): boolean {
-  return roles.some(role => {
-    const normalizedRole = role.role;
-    return !!normalizedRole && ADMIN_ROLE_SET.has(normalizedRole);
-  });
 }
 
 function hasTeamAdminRoleForScope(roles: CompanyRolePayload[], scopeId: string): boolean {
@@ -6551,58 +6538,6 @@ export function createWorkspaceRouter(
             })),
           },
           conflicts: snapshot.conflicts,
-        });
-      },
-    },
-    {
-      path: '/access',
-      method: 'GET',
-      handler: async (_req: Request, res: Response) => {
-        const session = await getCurrentOAuthSession(storageManager);
-        const userEmail = toOptionalTrimmedString(session.email);
-        const isAglitEmployee = isAglitEmployeeEmail(userEmail);
-        const publishEligibility = userEmail
-          ? await fetchCurrentPublishEligibility(storageManager).catch(error => {
-              console.warn(
-                '⚠️ [PackageResources] Failed to fetch publish eligibility for access check:',
-                error instanceof Error ? error.message : error
-              );
-              return {
-                success: false,
-                eligible: false,
-                userEmail,
-              } satisfies PublishEligibilityPayload;
-            })
-          : {
-              success: false,
-              eligible: false,
-              userEmail,
-            };
-
-        let scopedRoles: CompanyRolePayload[] = [];
-        if (session.accessToken) {
-          try {
-            scopedRoles = await fetchCurrentScopedCompanyRoles(storageManager);
-          } catch (error) {
-            console.warn(
-              '⚠️ [PackageResources] Failed to fetch scoped company roles for access check:',
-              error instanceof Error ? error.message : error
-            );
-          }
-        }
-
-        const hasScopedAdminRole = hasAdminRole(scopedRoles);
-        const hasTeamAdminRole = scopedRoles.some(role => role.role === 'team_admin');
-        const canAccessWorkspacePage = publishEligibility.eligible === true;
-
-        res.json({
-          success: true,
-          isAuthenticated: !!session.accessToken && !!userEmail,
-          isAglitEmployee,
-          hasScopedAdminRole,
-          hasTeamAdminRole,
-          publishEligible: publishEligibility.eligible === true,
-          canAccessWorkspacePage,
         });
       },
     },

@@ -3084,23 +3084,6 @@ components:
     # --------------------------------------------------------------------------
     # SYSTEM SCHEMAS
     # --------------------------------------------------------------------------
-    DependencyItemStatus:
-      type: object
-      required: [id, name, description, required, isInstalled, installerAvailable]
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-        description:
-          type: string
-        required:
-          type: boolean
-        isInstalled:
-          type: boolean
-        installerAvailable:
-          type: boolean
-
     ApplicationInfo:
       type: object
       required: [name, appId, frontmost, windows]

@@ -298,14 +298,6 @@ export function normalizeCartesiaVoiceId(voiceId?: string): string {
   return CARTESIA_DEFAULT_VOICE_ID;
 }
 
-export function getVoiceForLanguage(_langCode: string): { voice: string; lang: string } {
-  return { voice: CARTESIA_DEFAULT_VOICE_ID, lang: 'en' };
-}
-
-export function isLanguageSupported(_langCode: string): boolean {
-  return true;
-}
-
 export function resolveVoiceAndLanguage(
   voice?: string,
   language?: string,

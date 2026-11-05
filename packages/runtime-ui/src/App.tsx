@@ -25,7 +25,7 @@ import type { ScreenOverlayState } from '../../desktop-app/shared/native/screen-
 import analyticsService from './analytics';
 import { typedApi } from './api/desktop-api';
 import { CompanyEmailLoginDialog } from './components/CompanyEmailLoginDialog';
-import { ConfirmDialog, Dialog } from './components/Dialog';
+import { Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { installEmployeeChatLinkInterceptor } from './components/employeeChatLinkNavigation';
 import { ToastContainer } from './components/ToastNotification';
@@ -40,7 +40,7 @@ import {
   isBrowserHostedAppContext,
   isElectronDesktopContext,
 } from './config/app-execution-context';
-import { resolveInitialLocalView, resolveLocalViewPath } from './config/app-startup-paths';
+import { resolveInitialLocalView } from './config/app-startup-paths';
 import { isLocalDesktopRoute, matchRemoteRoute } from './config/remote-route-paths';
 import {
   clearRemoteRuntimeWindowState,
@@ -67,14 +67,13 @@ import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspa
 import { NewChatPage } from './pages/NewChatPage';
 import { TasksPage } from './pages/TasksPage';
 import { useAgentStore } from './stores/agentStore';
-import { View, usePageStore } from './stores/pageStore';
+import { View, resolveActiveView, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
 import { useRemoteBootstrapStore } from './stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from './stores/remoteRouteStore';
 import { useRemoteScopeStore } from './stores/remoteScopeStore';
 import { useSessionConversationStore } from './stores/sessionConversationStore';
 import { useSettingsStore } from './stores/settingsStore';
-import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import {
   buildWebChatDockAccountScopeKey,
@@ -87,13 +86,9 @@ import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAut
 import { type SetupStepKey } from './utils/setupChecks';
 
 // Load secondary pages only when the user opens them.
-const Sidebar = lazy(() => import('./components/Sidebar').then(module => ({ default: module.Sidebar })));
 const ProviderSetupDialog = lazy(() => import('./components/setup/ProviderSetupDialog').then(module => ({ default: module.ProviderSetupDialog })));
 const VisionProviderSetupDialog = lazy(() => import('./components/setup/ProviderSetupDialog').then(module => ({ default: module.VisionProviderSetupDialog })));
 const RemoteTwoFactorPage = lazy(() => import('./pages/RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage })));
-
-const WorkspacePage = lazy(() => import('./pages/aglits/WorkspacePage').then(module => ({ default: module.WorkspacePage })));
-const SkillsPage = lazy(() => import('./pages/skills/SkillsPage').then(module => ({ default: module.SkillsPage })));
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -174,75 +169,13 @@ const getDependencyLabel = (dependencyId: string | null | undefined, t: TypedTFu
   return normalized.replace(/[-_]+/g, ' ');
 };
 
-const SIDEBAR_COLLAPSED_STORAGE_KEY = 'AGLIT_SIDEBAR_COLLAPSED';
-
-const DEVELOPER_ONLY_VIEWS: View[] = [
-  'skills',
-  'apps',
-  'browser',
-  'container',
-];
-
-const isDeveloperOnlyView = (view: View): boolean => DEVELOPER_ONLY_VIEWS.includes(view);
-
-const RETIRED_PAGE_VIEWS: View[] = [
-  'agents',
-  'tools-builtin',
-  'tools-custom',
-  'tools-mcp',
-  'security-sessions',
-  'apps',
-  'browser',
-  'container',
-];
-
-const isRetiredPageView = (view: View): boolean => RETIRED_PAGE_VIEWS.includes(view);
-const resolveActiveView = (view: View): View => (isRetiredPageView(view) ? 'new-chat' : view);
-
 const isRemoteRouteBoundView = (view: View): boolean =>
   view === 'new-chat' || view === 'home' || view === 'chat' || view === 'tasks';
 
-type WorkspaceAccessResponse = {
-  success?: boolean;
-  canAccessWorkspacePage?: boolean;
-};
-
-type RemoteSessionsAccessResponse = {
-  success?: boolean;
-  summary?: Pick<RemoteSessionSummary, 'sessions'>;
-};
-
-const canAccessView = (
-  view: View,
-  options: {
-    developerModeEnabled: boolean;
-    canAccessWorkspacePage: boolean;
-    canAccessRemoteSessionsPage: boolean;
-    remoteScoped?: boolean;
-  }
-): boolean => {
-  if (view === 'aglits') {
-    return options.canAccessWorkspacePage;
-  }
-  if (view === 'security-sessions') {
-    return false;
-  }
-  if (isRetiredPageView(view)) {
-    return false;
-  }
-  if (isDeveloperOnlyView(view)) {
-    return options.developerModeEnabled;
-  }
-  return true;
-};
-
 interface AppProps {
   remoteScoped?: boolean;
-  showShell?: boolean;
   initialView?: View;
   remoteAccountLabel?: string | null;
-  remoteAccountSecondaryLabel?: string | null;
-  onRemoteAccountLogout?: (() => void | Promise<void>) | null;
 }
 
 const isRemoteScopedRouteLocation = (): boolean => {
@@ -428,33 +361,18 @@ const detectMobileEmbeddedRemote = (): boolean => {
 // Aglit AI - AI-powered workspace with modern design and chat functionality
 function AppShell({
   remoteScoped = false,
-  showShell = true,
   initialView,
   remoteAccountLabel = null,
-  remoteAccountSecondaryLabel = null,
-  onRemoteAccountLogout = null,
 }: AppProps = {}) {
   const { t } = useTypedTranslation();
-  const storeShowShell = useRemoteBootstrapStore(state => state.showShell);
   const storeInitialView = useRemoteBootstrapStore(state => state.initialView);
   const storeRemoteAuthResolved = useRemoteBootstrapStore(state => state.remoteAuthResolved);
   const storeRemoteRuntimeAuthReady = useRemoteBootstrapStore(
     state => state.remoteRuntimeAuthReady
   );
   const storeRemoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
-  const storeRemoteAccountSecondaryLabel = useRemoteBootstrapStore(
-    state => state.remoteAccountSecondaryLabel
-  );
-  const storeOnRemoteAccountLogout = useRemoteBootstrapStore(state => state.onRemoteAccountLogout);
-  const effectiveShowShell = remoteScoped ? storeShowShell : showShell;
   const effectiveInitialView = remoteScoped ? storeInitialView : initialView;
   const effectiveRemoteAccountLabel = remoteScoped ? storeRemoteAccountLabel : remoteAccountLabel;
-  const effectiveRemoteAccountSecondaryLabel = remoteScoped
-    ? storeRemoteAccountSecondaryLabel
-    : remoteAccountSecondaryLabel;
-  const effectiveOnRemoteAccountLogout = remoteScoped
-    ? storeOnRemoteAccountLogout
-    : onRemoteAccountLogout;
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
@@ -480,17 +398,6 @@ function AppShell({
   const { selectedWorkspace: shellWorkspace } = useWorkspace();
   const shellWorkspaceThemeStyle = useWorkspaceThemeStyle(shellWorkspace);
   const shellWorkspaceBranding = useWorkspaceBranding(shellWorkspace);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    if (typeof window === 'undefined') {
-      return true;
-    }
-    try {
-      const storedValue = window.localStorage?.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
-      return storedValue === null ? true : storedValue === 'true';
-    } catch {
-      return true;
-    }
-  });
   const trafficLightRef = useRef<HTMLDivElement>(null);
   const initialRemoteViewAppliedRef = useRef(false);
   const isMobileEmbeddedRemote = remoteScoped && detectMobileEmbeddedRemote();
@@ -523,7 +430,6 @@ function AppShell({
   // A navigation click only changes visibility, never loads or mounts its header.
   const isMockChatSurface =
     effectiveView === 'new-chat' || effectiveView === 'chat' || isTasksSurface;
-  const showSharedShell = effectiveShowShell && !isMobileEmbeddedRemote && !isMockChatSurface;
 
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
   useEffect(() => {
@@ -563,21 +469,13 @@ function AppShell({
     }
   }, []);
 
-  const hasUnsavedChanges = useUnsavedChangesStore(state => state.hasUnsavedChanges());
-  const unsavedChangesMessage = useUnsavedChangesStore(state => state.getWarningMessage());
-  const [pendingNavigationView, setPendingNavigationView] = useState<View | null>(null);
-
   const resolveViewPath = useCallback((view: View) => {
-    if (isRetiredPageView(view)) {
+    if (resolveActiveView(view) !== view) {
       return '/home';
     }
     switch (view) {
-      case 'aglits':
-        return '/aglits';
       case 'tasks':
         return '/tasks';
-      case 'skills':
-        return '/skills';
       case 'apps':
         return '/apps';
       case 'browser':
@@ -755,10 +653,6 @@ function AppShell({
     );
   const isRemoteRuntimeSurface = remoteScoped || isWorkspaceRemoteContext || isPublicRemoteContext;
   const isOverlayWindow = false;
-  const developerModeEnabled = providerSettingsStore(state => state.developerModeEnabled);
-  const [hasWorkspaceAdminAccess, setHasWorkspaceAdminAccess] = useState(false);
-  const [hasRemoteSessionsPage, setHasRemoteSessionsPage] = useState(false);
-  const canAccessWorkspacePage = hasWorkspaceAdminAccess;
   const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
   const agents = useAgentStore(state => state.agents);
   const conversations = useSessionConversationStore(state => state.conversations);
@@ -923,8 +817,6 @@ function AppShell({
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
 
-  const setPendingAgentImport = usePageStore(state => state.setPendingAgentImport);
-
   // Handle agent import deep links (aglit-ai://agents/{agentId})
   useEffect(() => {
     if (!isDesktop) return;
@@ -935,12 +827,11 @@ function AppShell({
     const cleanup = electronAPI.onAgentImport((data: { agentId: string }) => {
       console.log('🤖 [App] Agent import deep link received:', data);
       // The old agents page is retired; keep the link from opening a removed surface.
-      setPendingAgentImport(data);
       setCurrentView('new-chat');
     });
 
     return cleanup;
-  }, [isDesktop, setPendingAgentImport, setCurrentView]);
+  }, [isDesktop, setCurrentView]);
 
   useEffect(() => {
     if (!isDesktop || isOverlayWindow) return;
@@ -976,42 +867,6 @@ function AppShell({
         return;
       }
 
-      if (view === 'aglits') {
-        if (
-          !canAccessView('aglits', {
-            developerModeEnabled,
-            canAccessWorkspacePage,
-            canAccessRemoteSessionsPage: hasRemoteSessionsPage,
-          })
-        ) {
-          setCurrentView('new-chat');
-          return;
-        }
-        usePageStore.getState().requestAglitNavigation({
-          workspaceId:
-            typeof data.workspaceId === 'string' && data.workspaceId.trim().length > 0
-              ? data.workspaceId.trim()
-              : undefined,
-          resourceType:
-            data.resourceType === 'agent' ||
-            data.resourceType === 'task' ||
-            data.resourceType === 'skill' ||
-            data.resourceType === 'custom_tool'
-              ? data.resourceType
-              : undefined,
-          resourceId:
-            typeof data.resourceId === 'string' && data.resourceId.trim().length > 0
-              ? data.resourceId.trim()
-              : undefined,
-          sourceUrl:
-            typeof data.sourceUrl === 'string' && data.sourceUrl.trim().length > 0
-              ? data.sourceUrl
-              : undefined,
-        });
-        setCurrentView('aglits');
-        return;
-      }
-
       if (view === 'browser') {
         setCurrentView('new-chat');
         return;
@@ -1043,9 +898,6 @@ function AppShell({
 
     return cleanup;
   }, [
-    canAccessWorkspacePage,
-    developerModeEnabled,
-    hasRemoteSessionsPage,
     isDesktop,
     isOverlayWindow,
     setCurrentView,
@@ -1553,69 +1405,6 @@ function AppShell({
     };
   }, [isAuthResolved, isAuthenticated, isRemoteRuntimeSurface, user]);
 
-  useEffect(() => {
-    if (!isAuthResolved || !isAuthenticated || !user) {
-      setHasWorkspaceAdminAccess(false);
-      setHasRemoteSessionsPage(false);
-      return;
-    }
-    if (isRemoteRuntimeSurface) {
-      setHasWorkspaceAdminAccess(false);
-      setHasRemoteSessionsPage(false);
-      return;
-    }
-
-    let cancelled = false;
-    void (async () => {
-      const [workspaceAccess, remoteSessions] = await Promise.allSettled([
-        typedApi.call<WorkspaceAccessResponse>({
-          method: 'GET',
-          path: '/workspaces/access',
-        }),
-        typedApi.call<RemoteSessionsAccessResponse>({
-          method: 'GET',
-          path: '/system/security/remote-sessions',
-        }),
-      ]);
-
-      if (cancelled) {
-        return;
-      }
-
-      setHasWorkspaceAdminAccess(
-        workspaceAccess.status === 'fulfilled' &&
-          workspaceAccess.value?.canAccessWorkspacePage === true
-      );
-      setHasRemoteSessionsPage(
-        remoteSessions.status === 'fulfilled' &&
-          remoteSessions.value?.success === true &&
-          Array.isArray(remoteSessions.value.summary?.sessions) &&
-          remoteSessions.value.summary.sessions.length > 0
-      );
-
-      if (workspaceAccess.status === 'rejected') {
-        console.warn(
-          '⚠️ [App] Failed to resolve workspace access:',
-          workspaceAccess.reason instanceof Error
-            ? workspaceAccess.reason.message
-            : workspaceAccess.reason
-        );
-      }
-      if (remoteSessions.status === 'rejected') {
-        console.warn(
-          '⚠️ [App] Failed to resolve remote sessions visibility:',
-          remoteSessions.reason instanceof Error
-            ? remoteSessions.reason.message
-            : remoteSessions.reason
-        );
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isAuthResolved, isAuthenticated, isRemoteRuntimeSurface, user]);
-
   // Global keyboard shortcuts for editable fields
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -1917,110 +1706,6 @@ function AppShell({
     window.location.replace(buildRemoteWorkspaceHomepageLoginUrl(window.location.href));
   }, [shouldRedirectBrowserHostedLogin]);
 
-  // Handle sidebar navigation
-  const handleSidebarClick = useCallback(
-    (view: View) => {
-      if (
-        !canAccessView(view, {
-          developerModeEnabled,
-          canAccessWorkspacePage,
-          canAccessRemoteSessionsPage: hasRemoteSessionsPage,
-          remoteScoped,
-        })
-      ) {
-        setCurrentView('new-chat');
-        if (remoteScoped) {
-          syncRemoteScopedUrlForView('new-chat', { history: 'push' });
-        }
-        return;
-      }
-      const nextView = remoteScoped && view === 'container' ? 'new-chat' : view;
-      if (nextView === effectiveView) {
-        return;
-      }
-
-      if (hasUnsavedChanges) {
-        setPendingNavigationView(view);
-        return;
-      }
-
-      if (isRetiredPageView(view)) {
-        setCurrentView('new-chat');
-        if (remoteScoped) {
-          syncRemoteScopedUrlForView('new-chat', { history: 'push' });
-        }
-        return;
-      }
-
-      if (view === 'agents') {
-        useAgentStore.getState().setCurrentAgent(null);
-      }
-      setCurrentView(nextView);
-      if (remoteScoped) {
-        syncRemoteScopedUrlForView(nextView, { history: 'push' });
-      } else if (typeof window !== 'undefined') {
-        const nextPath = resolveLocalViewPath(nextView);
-        if (nextPath) {
-          window.history.pushState(window.history.state, '', nextPath);
-        }
-      }
-    },
-    [
-      canAccessWorkspacePage,
-      developerModeEnabled,
-      effectiveView,
-      hasRemoteSessionsPage,
-      hasUnsavedChanges,
-      remoteScoped,
-      setCurrentView,
-    ]
-  );
-
-  const handleConfirmNavigation = useCallback(() => {
-    if (!pendingNavigationView) {
-      return;
-    }
-
-    if (
-      !canAccessView(pendingNavigationView, {
-        developerModeEnabled,
-        canAccessWorkspacePage,
-        canAccessRemoteSessionsPage: hasRemoteSessionsPage,
-        remoteScoped,
-      })
-    ) {
-      setCurrentView('new-chat');
-      if (remoteScoped) {
-        syncRemoteScopedUrlForView('new-chat', { history: 'push' });
-      }
-      setPendingNavigationView(null);
-      return;
-    }
-
-    if (pendingNavigationView === 'agents') {
-      useAgentStore.getState().setCurrentAgent(null);
-    }
-    const nextView =
-      remoteScoped && pendingNavigationView === 'container' ? 'new-chat' : pendingNavigationView;
-    setCurrentView(nextView);
-    if (remoteScoped) {
-      syncRemoteScopedUrlForView(nextView, { history: 'push' });
-    } else if (typeof window !== 'undefined') {
-      const nextPath = resolveLocalViewPath(nextView);
-      if (nextPath) {
-        window.history.pushState(window.history.state, '', nextPath);
-      }
-    }
-    setPendingNavigationView(null);
-  }, [
-    canAccessWorkspacePage,
-    developerModeEnabled,
-    hasRemoteSessionsPage,
-    pendingNavigationView,
-    remoteScoped,
-    setCurrentView,
-  ]);
-
   useEffect(() => {
     if (
       effectiveView === 'local-employee-setup' &&
@@ -2035,29 +1720,6 @@ function AppShell({
     storeIsAuthResolved,
     storeIsAuthenticated,
     user?.email,
-  ]);
-
-  useEffect(() => {
-    if (
-      !canAccessView(effectiveView, {
-        developerModeEnabled,
-        canAccessWorkspacePage,
-        canAccessRemoteSessionsPage: hasRemoteSessionsPage,
-        remoteScoped,
-      })
-    ) {
-      setCurrentView('new-chat');
-      if (remoteScoped) {
-        syncRemoteScopedUrlForView('new-chat');
-      }
-    }
-  }, [
-    canAccessWorkspacePage,
-    developerModeEnabled,
-    effectiveView,
-    hasRemoteSessionsPage,
-    remoteScoped,
-    setCurrentView,
   ]);
 
   useEffect(() => {
@@ -2104,24 +1766,6 @@ function AppShell({
     setCurrentView,
   ]);
 
-  // Memoized callbacks to prevent unnecessary re-renders
-  const handleToggleSidebarCollapse = useCallback(() => {
-    setSidebarCollapsed(prev => !prev);
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    try {
-      window.localStorage?.setItem(
-        SIDEBAR_COLLAPSED_STORAGE_KEY,
-        sidebarCollapsed ? 'true' : 'false'
-      );
-    } catch {
-      // Ignore localStorage failures.
-    }
-  }, [sidebarCollapsed]);
   const appShellStyle = useMemo<React.CSSProperties>(
     () => ({
       WebkitAppRegion: remoteScoped ? 'no-drag' : 'drag',
@@ -2145,10 +1789,6 @@ function AppShell({
       shellWorkspaceThemeStyle,
     ]
   );
-
-  const handleCancelNavigation = useCallback(() => {
-    setPendingNavigationView(null);
-  }, []);
 
   const handleCloseProviderSetup = useCallback(() => {
     setShowProviderSetupDialog(false);
@@ -2226,29 +1866,7 @@ function AppShell({
         </div>
       ) : null}
 
-      <div
-        className={`relative z-10 flex h-full w-full ${
-          !showSharedShell
-            ? 'gap-0 p-0'
-            : sidebarCollapsed
-              ? 'gap-1.5 py-6 pl-1.5 pr-2 sm:pr-3 lg:py-8 lg:pr-4'
-              : 'gap-4 px-2 py-6 sm:px-3 lg:px-4 lg:py-8'
-        }`}
-      >
-        {showSharedShell ? (
-          <React.Suspense fallback={null}><Sidebar
-            onNavigate={handleSidebarClick}
-            currentView={effectiveView}
-            collapsed={sidebarCollapsed}
-            onToggleCollapse={handleToggleSidebarCollapse}
-            remoteScoped={remoteScoped}
-            remoteAccountLabel={effectiveRemoteAccountLabel}
-            remoteAccountSecondaryLabel={effectiveRemoteAccountSecondaryLabel}
-            onRemoteAccountLogout={effectiveOnRemoteAccountLogout}
-            canAccessWorkspacePage={canAccessWorkspacePage}
-          /></React.Suspense>
-        ) : null}
-
+      <div className="relative z-10 flex h-full w-full gap-0 p-0">
         <main className="relative flex-1">
           <div className="relative flex h-full w-full">
             {/* Keep app-shell decoration out of the remote chat/task canvas. */}
@@ -2342,16 +1960,6 @@ function AppShell({
                       )}
                     </div>
                   )}
-                  {effectiveView === 'aglits' && (
-                    <div className="absolute inset-0 animate-page-transition">
-                      <React.Suspense fallback={<div role="status" aria-label="Loading workspace" className="flex h-full items-center justify-center"><div className="aglit-remote-loading-mark" /></div>}><WorkspacePage /></React.Suspense>
-                    </div>
-                  )}
-                  {effectiveView === 'skills' && (
-                    <div className="absolute inset-0 animate-page-transition">
-                      <React.Suspense fallback={<div role="status" aria-label="Loading skills" className="flex h-full items-center justify-center"><div className="aglit-remote-loading-mark" /></div>}><SkillsPage /></React.Suspense>
-                    </div>
-                  )}
                   {effectiveView === 'local-employee-setup' &&
                     !remoteScoped &&
                     storeIsAuthResolved &&
@@ -2371,7 +1979,7 @@ function AppShell({
         </main>
       </div>
 
-      {!showSharedShell && !remoteScoped && !isPrivateNativeRuntimeView() ? <RemoteAccountSettings /> : null}
+      {!remoteScoped && !isPrivateNativeRuntimeView() ? <RemoteAccountSettings /> : null}
 
       {!remoteScoped ? <UniversalChatDock accountScopeKey={dockAccountScopeKey} /> : null}
       <AgentConfigDialogHost />
@@ -2407,18 +2015,6 @@ function AppShell({
           <RemoteSecurityCodeContent key={activeChallenge.challengeId} challenge={activeChallenge} onCopy={handleCopyChallengeCode} onHide={handleDismissChallenge} onCancel={handleCancelChallenge} />
         ) : null}
       </RemoteSecurityCodeDialog>
-
-      <ConfirmDialog
-        isOpen={pendingNavigationView !== null}
-        onClose={handleCancelNavigation}
-        onConfirm={handleConfirmNavigation}
-        title={t('dialogs.unsavedChanges.title')}
-        message={unsavedChangesMessage}
-        confirmText={t('dialogs.unsavedChanges.leavePage')}
-        cancelText={t('dialogs.unsavedChanges.stayHere')}
-      />
-
-
 
       {shouldRedirectBrowserHostedLogin ? (
         <div className="fixed inset-0 z-[2000] bg-white" aria-hidden="true" />

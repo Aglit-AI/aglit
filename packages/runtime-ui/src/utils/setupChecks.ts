@@ -41,26 +41,6 @@ export interface ProviderSetupStatus {
   cliStatus: ProviderCliStatus;
 }
 
-export interface DependencyItemStatus {
-  id: string;
-  name: string;
-  description: string;
-  required: boolean;
-  isInstalled: boolean;
-  installerAvailable: boolean;
-}
-
-export interface DependencySetupStatus {
-  dependencies: DependencyItemStatus[];
-  summary: {
-    total: number;
-    installed: number;
-    required: number;
-    requiredInstalled: number;
-    allRequiredInstalled: boolean;
-  };
-}
-
 export async function fetchProviderSetupStatus(): Promise<ProviderSetupStatus> {
   const [{ providerSettings }, cliStatus] = await Promise.all([
     fetchProviderSettingsSafe(),
@@ -241,79 +221,4 @@ async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
       copilotEvidencePaths: [],
     };
   }
-}
-
-export async function fetchDependencySetupStatus(): Promise<DependencySetupStatus> {
-  const runtime = getRemoteRuntime();
-  if (runtime.enabled && !runtime.authReady) {
-    return {
-      dependencies: [],
-      summary: {
-        total: 0,
-        installed: 0,
-        required: 0,
-        requiredInstalled: 0,
-        allRequiredInstalled: false,
-      },
-    };
-  }
-  try {
-    const response = await typedApi.get('/system/setup/dependencies');
-
-    if (response?.success && response.data) {
-      return {
-        dependencies: response.data.dependencies ?? [],
-        summary: response.data.summary ?? {
-          total: 0,
-          installed: 0,
-          required: 0,
-          requiredInstalled: 0,
-          allRequiredInstalled: false,
-        },
-      };
-    }
-  } catch (error) {
-    console.warn('[Setup] Failed to fetch dependency status:', error);
-  }
-
-  return {
-    dependencies: [],
-    summary: {
-      total: 0,
-      installed: 0,
-      required: 0,
-      requiredInstalled: 0,
-      allRequiredInstalled: false,
-    },
-  };
-}
-
-export function determineInitialSetupStep(
-  providerStatus: ProviderSetupStatus | null,
-  dependencyStatus: DependencySetupStatus | null
-): SetupStepKey {
-  const providerIncomplete =
-    !providerStatus || !providerStatus.providerConfigured || !providerStatus.providerAuthenticated;
-  if (providerIncomplete) {
-    return 'provider';
-  }
-
-  const visionIncomplete =
-    providerStatus.visionProviderConfigured &&
-    !providerStatus.visionProviderAuthenticated &&
-    providerSupportsVision(providerStatus.providerSettings?.visionProvider);
-  const visionMissing =
-    providerSupportsVision(providerStatus.providerSettings?.chatProvider ?? null) &&
-    !providerStatus.visionProviderConfigured;
-  if (visionIncomplete || visionMissing) {
-    return 'vision-provider';
-  }
-
-  const dependenciesIncomplete =
-    !dependencyStatus || !dependencyStatus.summary.allRequiredInstalled;
-  if (dependenciesIncomplete) {
-    return 'dependencies';
-  }
-
-  return 'complete';
 }

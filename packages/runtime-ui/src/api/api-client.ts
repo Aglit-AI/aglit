@@ -885,7 +885,6 @@ class ApiClient {
       '/system/settings',
       '/system/user-settings',
       '/system/cli-auth-status',
-      '/system/setup/dependencies',
     ];
     return (
       optionalFeaturePaths.some(optionalPath => path.includes(optionalPath)) ||

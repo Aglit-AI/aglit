@@ -1062,7 +1062,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   // Live-stream interaction routes removed - functionality now uses tools API directly
   // See useVisualStreamInteraction.ts which calls p1_desktop_input tool
 
-  // Voice operations moved to /voice/* endpoints in runtime-api.openapi.yaml
+  // Native voice operations are defined in runtime-api.openapi.yaml.
 
   // Update voice mode for a session
   const updateVoiceModeHandler = async (req: Request, res: Response) => {
@@ -1191,7 +1191,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   // Register all routes
   // ===========================================
   // NOTE: Most chat operations are now via p1_system_chat tool.
-  // Voice operations are in /voice/* endpoints (see voice-subrouter.ts).
+  // Native voice offer/stop routes are scoped to the canonical chat.
   // Only streaming (SSE) and stop routes remain here.
 
   // Search handler - provides local full-text search across conversations

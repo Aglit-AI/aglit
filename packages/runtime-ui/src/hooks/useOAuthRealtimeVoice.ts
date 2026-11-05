@@ -5,10 +5,12 @@ import { reportDevVoice } from '../utils/devVoiceDiagnostics';
 import type {
   UseVoiceServiceOptions,
   UseVoiceServiceResult,
-} from './useVoiceService';
+} from './voiceControls';
 import { selectEmployeeRealtimeVoice, OPENAI_CODEX_REALTIME_VOICE_CATALOG, type ProviderModelSettings } from '@aglit-ai/types';
 import { useVoiceServiceStore } from '../stores/voiceServiceStore';
-import { claimVoiceCapture, releaseVoiceCapture } from '../utils/voiceCaptureOwner';
+
+// Stop the previous microphone synchronously before opening another chat's call.
+let stopActiveBrowserVoice: (() => void) | null = null;
 
 export type UseOAuthRealtimeVoiceOptions = UseVoiceServiceOptions & {
   runtimeDeviceId?: string | null;
@@ -68,7 +70,7 @@ export function useOAuthRealtimeVoice(
     preferenceRequest.current += 1;
     resolvingPreference.current = false;
     const ownedScope = scope.current;
-    releaseVoiceCapture(stop);
+    if (stopActiveBrowserVoice === stop) stopActiveBrowserVoice = null;
     call.current?.stop();
     call.current = null;
     scope.current = null;
@@ -144,7 +146,8 @@ export function useOAuthRealtimeVoice(
         setRecordingState('error');
         throw cause;
       }
-      claimVoiceCapture(stop);
+      stopActiveBrowserVoice?.();
+      stopActiveBrowserVoice = stop;
       setError(null);
       setRecordingState('connecting');
       scope.current = `${callbacks.current.agentId}:${sessionId}`;
