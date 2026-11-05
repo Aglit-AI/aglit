@@ -9,6 +9,8 @@ import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust'
 import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
 import { cacheTeamClientEnrollment } from '../services/remote/team-enrollment-broadcast';
 import { RemoteRequestReplayGuard } from '../services/remote/remote-request-replay-guard';
+import { RemoteSessionService } from '../services/remote/remote-session-service';
+import { receiveClientKeyRevocation } from '../services/remote/device-trust-revocation';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { prepareRemoteChannelResponse, admitPreparedRemoteChannel } from './remote-channel-principal';
 import { verifyThirdPartyDeviceRequest } from '../../../../public-api/src/worker/third-party-api/device-signature-auth';
@@ -42,6 +44,16 @@ export async function authenticateTeamEnrollmentBroadcast(req: Request, res: Res
     prepareRemoteChannelResponse(req, res, { kind: 'managed-device', requestNonce: envelope.requestId,
       sealResponse: (payload, status) => opened.response(payload, status) });
     admitPreparedRemoteChannel(req);
+    const guard = new RemoteRequestReplayGuard(path.join(storage.userDataPath, 'security', 'team-enrollment-nonces'));
+    await guard.cleanup();
+    if (!await guard.claim(signed.deviceId, String(req.headers['x-aglit-request-nonce']), Date.now() + 300000)) return deny(409);
+    const current = await currentEnrollmentTeam(storage, deviceId);
+    if (!current || JSON.stringify(current) !== JSON.stringify(team)) return deny(403);
+    if ((opened.payload as { type?: unknown })?.type === 'client_revocation') {
+      await receiveClientKeyRevocation(storage, container.resolve(RemoteSessionService), opened.payload);
+      res.json({ accepted: true });
+      return true;
+    }
     const value = opened.payload as { type?: unknown; certificate?: RemoteClientEnrollment };
     if (!value || Object.keys(value).sort().join(',') !== 'certificate,type' || value.type !== 'client_enrollment' ||
       !value.certificate || value.certificate.teamId !== team.teamId || value.certificate.issuerDeviceId !== signed.deviceId) return deny(403);
@@ -55,11 +67,6 @@ export async function authenticateTeamEnrollmentBroadcast(req: Request, res: Res
         createPublicKey({ key: Buffer.from(key, 'base64'), type: 'spki', format: 'der' }), Buffer.from(signature, 'base64')),
     });
     if (target !== identity.fingerprint) return deny(403);
-    const guard = new RemoteRequestReplayGuard(path.join(storage.userDataPath, 'security', 'team-enrollment-nonces'));
-    await guard.cleanup();
-    if (!await guard.claim(signed.deviceId, String(req.headers['x-aglit-request-nonce']), Date.now() + 300000)) return deny(409);
-    const current = await currentEnrollmentTeam(storage, deviceId);
-    if (!current || JSON.stringify(current) !== JSON.stringify(team)) return deny(403);
     await cacheTeamClientEnrollment(storage, value.certificate);
     res.json({ accepted: true });
     return true;

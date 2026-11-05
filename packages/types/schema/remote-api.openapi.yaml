@@ -526,6 +526,10 @@ components:
         - success
         - sessions
 paths:
+  /system/task-ticket:
+    post:
+      $ref: 'api.openapi.yaml#/paths/~1system~1task-ticket/post'
+      security: [{oauth: [], twoFactor: [], requestSigning: []}]
   /system/user-settings:
     get:
       $ref: 'runtime-api.openapi.yaml#/paths/~1system~1user-settings/get'
@@ -1745,8 +1749,8 @@ paths:
   /teams/{teamId}/enrollment-broadcast:
     post:
       operationId: broadcastTeamClientEnrollment
-      summary: Receive a signed E2E client enrollment from an enrolled peer in this team
-      description: Reuses the employee device transport. The current local team roster, source signature, destination key, team-bound certificate and durable nonce must all verify. This caches a grant only; a client must still prove possession before obtaining a session.
+      summary: Receive a signed E2E client enrollment or key revocation from an enrolled peer in this team
+      description: Reuses the employee device transport. The current local team roster, source signature, destination key, team-bound certificate and durable nonce must all verify. Enrollment caches a grant only; a client must still prove possession before obtaining a session. A sealed client_revocation payload contains account, canonical signingPublicKey and revokedAt; it durably invalidates matching client sessions and earlier carried enrollments after the current local account is checked. Revocation acknowledgements are returned only after local persistence.
       security: [{employeeDeviceSignature: []}]
       parameters:
         - {in: path, name: teamId, required: true, schema: {type: string, minLength: 1, maxLength: 128}}

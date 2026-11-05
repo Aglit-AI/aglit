@@ -146,3 +146,67 @@ No production deployment, employee identity migration or mobile simulator was us
 
 These gates remain open; the completed single-code Console/CLI and offline checks
 must not be represented as full native Host/VM/mobile acceptance.
+
+## Revoke a trusted client
+
+Anywhere Access lists remote client sessions grouped by signing key. Each row
+has Expand and Revoke controls; the local computer is not a revocable client.
+The existing local-owner DELETE remote-session route now revokes every session
+for the selected signing key, cancels matching pending pairings, clears cached
+E2E/device keys, and keeps a durable enrollment-revocation timestamp. Carried
+certificates for a revoked key cannot silently restore trust, including certificates
+with a later timestamp. A fresh locally approved code pairing on each destination
+can restore access; deleting a key on another computer is not possible.
+
+The original device persists the exact trusted peer roster and revocation intent
+before changing local trust. Peers receive signed, sealed revocations over the
+existing enrollment-broadcast transport, validate the current team, account,
+source identity, destination key and nonce, and acknowledge only after persisting
+local revocation. A local outbox records peer acknowledgements. Security inventory
+reads retry at most four outstanding peers; failed peers and jobs rotate so an
+offline peer cannot starve others. Retries cannot expand to a new team or silently
+substitute a changed peer key. No cloud resources or cloud revocation state are
+created.
+
+A partial broadcast is reported as pending rather than completed. Offline peers
+cannot learn a revocation until reachable. Local SSH sessions revalidate every
+second, encrypted push recipients require a currently active client session, and
+WebRTC sessions created through authenticated client requests are bound to that
+client session and removed when its trust is revoked. Existing unbound WebRTC
+sessions acquire a client binding when read by an authenticated viewer. Revocation
+cannot retract already delivered codes, data, or commands already performed.
+
+```mermaid
+flowchart LR
+  Row[Revoke client] --> Intent[Persist exact peer scope and intent locally]
+  Intent --> Key[Revoke key and sessions locally]
+  Key --> Transport[Existing signed encrypted peer transport]
+  Transport --> Peer[Verify source, team, account and replay nonce]
+  Peer --> Persist[Persist revocation and stop access]
+  Persist --> Ack[Record peer acknowledgement locally]
+  Transport --> Pending[Keep unavailable peers pending]
+```
+
+Source qualification on November 5, 2026 used two task-owned clients with actual
+PAKE pairing and device-local persistence, plus native OpenSSH. It observed token
+and encryption-key denial, pending-pairing cancellation, encrypted-push recipient
+denial, active SSH termination, new SSH denial, viewer-lease removal, unaffected
+control-client access, and denial after a service restart. These checks do not
+establish release adoption or physical-device/peer-relay acceptance.
+
+Revocation uses the destination’s local receipt time when invalidating existing
+sessions, rather than comparing session creation times from different clocks.
+Duplicate deliveries preserve that receipt time so they do not undo a subsequent
+explicit local code approval. Certificate-based silent enrollment stays blocked
+for the revoked signing key; it cannot manufacture re-approval from a newer
+certificate timestamp.
+
+The two previously configured, idle Peer A/Peer B development profiles also ran
+the current signed, sealed peer admission middleware through a loopback relay.
+Both denied the selected task-owned client after acknowledgement while retaining
+a separate control client. A simulated unreachable peer remained pending; retry
+after reconnect acknowledged the durable job and denied the client there too.
+Only task-owned client sessions were added/revoked. The original QA identities,
+accounts and peer rosters were retained, and the bounded peer processes stopped.
+This is multi-profile source acceptance on Agle, not distinct physical-machine or
+installed-release acceptance.

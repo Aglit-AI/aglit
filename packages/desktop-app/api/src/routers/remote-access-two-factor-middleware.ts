@@ -1,3 +1,4 @@
+import { remoteClientRequestContext } from '../services/remote/remote-client-request-context';
 import { Buffer } from 'node:buffer';
 import { Request, RequestHandler, Response } from 'express';
 import { container } from 'tsyringe';
@@ -248,7 +249,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       } catch { res.destroy(); return; }
     }
     admitPreparedRemoteChannel(req);
-    next();
+    remoteClientRequestContext.run(session.sessionId, next);
   } catch {
     res.destroy();
   }

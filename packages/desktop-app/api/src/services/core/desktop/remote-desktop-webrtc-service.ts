@@ -1,3 +1,5 @@
+import { remoteClientRequestContext } from '../../remote/remote-client-request-context';
+import { RemoteSessionService } from '../../remote/remote-session-service';
 import * as fs from 'node:fs';
 import { getLocalSdkAuthorizationHeaders } from '../../sdk/local-sdk-authorization';
 import * as path from 'node:path';
@@ -58,6 +60,7 @@ export interface RemoteDesktopWebRtcErrorPayload {
 
 interface RemoteDesktopWebRtcSession {
   sessionId: string;
+  remoteClientSessionId?: string;
   chatSessionId: string;
   agentId?: string;
   streamId: string;
@@ -679,6 +682,13 @@ export class RemoteDesktopWebRtcService {
           ? null
           : path.join(this.userDataPath, 'remote-access', 'remote-desktop-webrtc.json');
     this.storageManager = this.resolveStorageManagerSafe();
+    container.resolve(RemoteSessionService).onClientRevoked(summary => {
+      const active = new Set(summary.sessions.filter(session => session.status === 'active').map(session => session.sessionId));
+      this.syncSessions();
+      for (const session of this.sessions.values()) {
+        if (session.remoteClientSessionId && !active.has(session.remoteClientSessionId)) this.deleteSession(session.sessionId);
+      }
+    });
     if (this.explicitProcessStartedAt) {
       this.sessions.clear();
     }
@@ -1263,6 +1273,7 @@ export class RemoteDesktopWebRtcService {
     }
     const session: RemoteDesktopWebRtcSession = {
       sessionId: randomId(),
+      remoteClientSessionId: remoteClientRequestContext.getStore(),
       chatSessionId,
       agentId: normalizedAgentId,
       streamId,
@@ -1294,7 +1305,16 @@ export class RemoteDesktopWebRtcService {
 
   getSession(sessionId: string): RemoteDesktopWebRtcSession | null {
     this.syncSessions();
-    return this.sessions.get(sessionId) ?? null;
+    const session = this.sessions.get(sessionId) ?? null;
+    const principal = remoteClientRequestContext.getStore();
+    if (session && principal) {
+      if (session.remoteClientSessionId && session.remoteClientSessionId !== principal) return null;
+      if (!session.remoteClientSessionId) {
+        session.remoteClientSessionId = principal;
+        this.persistSessionsToDisk();
+      }
+    }
+    return session;
   }
 
   private nextSignalEventTimestamp(session: RemoteDesktopWebRtcSession, now = Date.now()): number {

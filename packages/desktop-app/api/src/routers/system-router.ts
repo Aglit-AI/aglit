@@ -1,3 +1,4 @@
+import { broadcastClientKeyRevocation, retryClientKeyRevocations } from '../services/remote/device-trust-revocation';
 import { UserOAuthRouter } from './user-oauth-router';
 import { consumeLocalSettingsApproval } from '../services/sdk/local-settings-approval';
 import { registerComputerUseAccessControl } from '../services/sdk/computer-use-control';
@@ -2089,6 +2090,12 @@ export function createSystemRouter(
       const refreshFromStorage =
         process.env.AGLIT_API_MODE === 'hmr' || process.env.NODE_ENV !== 'production';
 
+      const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+      const pendingRevocations = await retryClientKeyRevocations(storage, () =>
+        container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId(), remoteSessionService);
+      if (pendingRevocations) return res.status(503).json({ success: false,
+        error: 'Revoked on this computer. Some trusted computers are unavailable; revocation delivery is pending. Retry to check again.' });
+
       const summary: RemoteSessionSummary = await remoteSessionService.getSummary({
         includeCodes: true,
         refreshFromStorage,
@@ -2134,7 +2141,17 @@ export function createSystemRouter(
         });
       }
 
-      await remoteSessionService.revokeSession(session.userEmail, session.sessionId);
+      if (session.signingPublicKey) {
+        const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+        const deviceId = await container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId();
+        const pending = await broadcastClientKeyRevocation(storage, deviceId, {
+          type: 'client_revocation', account: session.userEmail.trim().toLowerCase(),
+          signingPublicKey: session.signingPublicKey, revokedAt: Date.now(),
+        }, remoteSessionService);
+        if (pending) return res.status(503).json({ success: false,
+          error: 'Revoked on this computer. Some trusted computers are unavailable; revocation delivery is pending. Retry to check again.' });
+      }
+      if (!session.signingPublicKey) await remoteSessionService.revokeSession(session.userEmail, session.sessionId);
       const updatedSummary = await remoteSessionService.getSummary({ includeCodes: true });
 
       res.json({
@@ -4268,6 +4285,13 @@ export function createSystemRouter(
       }
     },
   });
+
+  baseRouter.registerRoute({path:'/task-ticket',method:'POST',handler:createTypedHandler<'/system/task-ticket','post'>(async(req,res)=>{
+    const {tryTeamTaskTicket,validTicketTaskId} = await import('../services/task/team-task-ticket');
+    if (!req.body || Object.keys(req.body).join(',') !== 'taskId' || !validTicketTaskId(req.body.taskId)) { res.status(400).json({error:'Invalid task identity'}); return; }
+    const ticket = await tryTeamTaskTicket(container.resolve(FileStorageManager),req.body.taskId);
+    res.json(ticket ? {available:true,...ticket}:{available:false});
+  })});
 
   // Mount BaseRouter routes on the main router
   router.use(baseRouter.getRouter());

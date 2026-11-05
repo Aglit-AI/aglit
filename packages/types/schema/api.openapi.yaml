@@ -275,6 +275,42 @@ paths:
                     items:
                       $ref: '#/components/schemas/ToolMetricsSummary'
 
+  /system/task-ticket:
+    post:
+      operationId: allocateTeamTaskTicket
+      security: [{localSdkAuthorization: []}]
+      x-aglit-local-sdk-alternative: true
+      summary: Reserve the configured team's public task ticket
+      description: Uses the team's installed manager device and existing authenticated device transport. Returns unavailable when no team authority can be reached; callers may allocate an agent-local ticket.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [taskId]
+              properties:
+                taskId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Reserved team ticket or explicit unavailability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available]
+                properties:
+                  available: { type: boolean }
+                  ticketId: { type: string }
+                  ticketNumber: { type: integer, minimum: 1 }
+        '400':
+          description: Invalid task identity
+        '401':
+          description: Authentication required
+        '403':
+          description: Team access denied
+
   /__aglit/deploy/status:
     get:
       operationId: getRuntimeDeploymentStatus
@@ -745,7 +781,7 @@ paths:
                 interactiveLearningDiarizationEnabled:
                   type: boolean
                 providerSettings:
-                  type: object
+                  $ref: "#/components/schemas/ProviderModelSettings"
       responses:
         '200':
           description: Updated settings
@@ -1116,7 +1152,8 @@ paths:
   /system/security/remote-sessions/{sessionId}:
     delete:
       operationId: revokeRemoteSession
-      summary: Revoke a specific remote session
+      summary: Revoke the selected client signing key and all of its sessions
+      description: Cancels pending challenges for this device and durably denies carried enrollments for that signing key. Broadcasts to current trusted peers over the existing sealed channel. A partial delivery returns an error and remains queued locally for retry on security inventory reads.
       tags: [System]
       parameters:
         - name: sessionId

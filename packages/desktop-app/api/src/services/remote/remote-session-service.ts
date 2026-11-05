@@ -216,6 +216,7 @@ export class RemoteSessionService {
   private readonly pendingActivity = new Map<string, PersistedSessionActivity>();
   private activityPersistTimer: ReturnType<typeof setTimeout> | null = null;
   private summaryListeners = new Set<(summary: RemoteSessionSummary) => void>();
+  private revocationHandlers = new Set<(summary: RemoteSessionSummary) => void | Promise<void>>();
 
   // Durable atomic claims survive restart and are retained until signed expiry.
   private requestReplayGuard: RemoteRequestReplayGuard | null = null;
@@ -502,13 +503,18 @@ export class RemoteSessionService {
         ? this.normalizeEmail(options.userEmail)
         : null;
 
+    let summary: RemoteSessionSummary;
     if (options.refreshFromStorage) {
       const persisted = await this.storageManager.get<PersistedState>(STORAGE_DB, STORAGE_KEY);
       const snapshot = this.coercePersistedState(persisted);
-      return this.buildSummarySnapshot(options.includeCodes === true, normalizedEmail, snapshot);
+      summary = this.buildSummarySnapshot(options.includeCodes === true, normalizedEmail, snapshot);
+    } else {
+      summary = this.buildSummarySnapshot(options.includeCodes === true, normalizedEmail);
     }
-
-    return this.buildSummarySnapshot(options.includeCodes === true, normalizedEmail);
+    for (const session of summary.sessions) {
+      if (session.status === 'active' && await this.isKeyRevoked(session)) session.status = 'revoked';
+    }
+    return summary;
   }
 
   subscribe(listener: (summary: RemoteSessionSummary) => void): () => void {
@@ -522,6 +528,18 @@ export class RemoteSessionService {
         `🔐 [RemoteSessionService] Listener unsubscribed (total: ${this.summaryListeners.size})`
       );
     };
+  }
+
+  /** Access cleanup must finish before a revocation is acknowledged. */
+  onClientRevoked(handler: (summary: RemoteSessionSummary) => void | Promise<void>): () => void {
+    this.revocationHandlers.add(handler);
+    return () => { this.revocationHandlers.delete(handler); };
+  }
+
+  private async finishRevocation(): Promise<void> {
+    const summary = this.buildSummarySnapshot(false);
+    for (const handler of this.revocationHandlers) await handler(summary);
+    this.emitSummaryUpdate();
   }
 
   publishSummaryUpdate(): void {
@@ -642,7 +660,7 @@ export class RemoteSessionService {
       return { session: null, reason: 'invalid_session' };
     }
 
-    if (matched.status === 'revoked') {
+    if (matched.status === 'revoked' || await this.isKeyRevoked(matched)) {
       return { session: null, reason: 'revoked' };
     }
 
@@ -732,7 +750,7 @@ export class RemoteSessionService {
       return { session: null, reason: 'invalid_session' };
     }
 
-    if (matched.status === 'revoked') {
+    if (matched.status === 'revoked' || await this.isKeyRevoked(matched)) {
       return { session: null, reason: 'revoked' };
     }
 
@@ -820,7 +838,7 @@ export class RemoteSessionService {
       return { session: null, reason: 'invalid_session' };
     }
 
-    if (matched.status === 'revoked') {
+    if (matched.status === 'revoked' || await this.isKeyRevoked(matched)) {
       return { session: null, reason: 'revoked' };
     }
 
@@ -1040,12 +1058,23 @@ export class RemoteSessionService {
     challenge.verifiedAt = this.now();
     challenge.code = null;
     this.markDirty();
-    const result = await this.mintSession({ userEmail: binding.authenticatedEmail,
+    const result = await this.mintLocallyApprovedSession({ userEmail: binding.authenticatedEmail,
       deviceFingerprint: challenge.deviceFingerprint, deviceLabel: challenge.deviceLabel,
       userAgent: context.userAgent, ipAddress: context.ipAddress,
       signingPublicKey: binding.clientSigningPublicKey, signingKeyAlgorithm: context.signingKeyAlgorithm,
-      encryptionPublicKey: binding.clientEncryptionPublicKey, encryptionKeyAlgorithm: 'ECDH-P256' });
+      encryptionPublicKey: binding.clientEncryptionPublicKey, encryptionKeyAlgorithm: 'ECDH-P256' }, challenge.createdAt);
     return { ...result, pairingKey, pairingExchangeId: exchangeId };
+  }
+
+  private async mintLocallyApprovedSession(context: SilentSessionCreationContext, challengeCreatedAt: string) {
+    const result = await this.mintSession(context);
+    const revoked = await this.storageManager.get<{ revokedAt: number; receivedAt?: number }>(STORAGE_DB,
+      this.enrollmentRevocationKey(context.userEmail, context.signingPublicKey ?? ''));
+    if (revoked && Date.parse(challengeCreatedAt) <= (revoked.receivedAt ?? revoked.revokedAt)) {
+      if (result.session) await this.revokeMintedSession(result.session.sessionId);
+      throw new Error('Device was revoked; request a new local pairing code');
+    }
+    return result;
   }
 
   /**
@@ -1142,7 +1171,7 @@ export class RemoteSessionService {
     challenge.status = 'verified';
     challenge.verifiedAt = this.now();
     challenge.code = null;
-    return this.mintSession({
+    return this.mintLocallyApprovedSession({
       userEmail: normalizedEmail,
       deviceFingerprint: challenge.deviceFingerprint,
       deviceLabel: challenge.deviceLabel ?? challenge.userAgentSummary,
@@ -1153,7 +1182,7 @@ export class RemoteSessionService {
       signingKeyAlgorithm: context.signingKeyAlgorithm,
       encryptionPublicKey: context.encryptionPublicKey,
       encryptionKeyAlgorithm: context.encryptionKeyAlgorithm,
-    });
+    }, challenge.createdAt);
   }
 
   /** A carried certificate cannot undo an explicit local revocation. Fresh PAKE is required. */
@@ -1161,16 +1190,37 @@ export class RemoteSessionService {
     await this.ensureInitialized();
     const revoked = await this.storageManager.get<{ revokedAt: number }>(STORAGE_DB,
       this.enrollmentRevocationKey(context.userEmail, context.signingPublicKey ?? ''));
-    if (!Number.isSafeInteger(enrollmentIssuedAt) || revoked && revoked.revokedAt >= enrollmentIssuedAt) {
+    if (!Number.isSafeInteger(enrollmentIssuedAt) || revoked) {
       throw new Error('Device was revoked; pair locally again');
     }
     await this.cleanupExpiredEntries();
-    return this.mintSession(context);
+    const result = await this.mintSession(context);
+    const latest = await this.storageManager.get<{ revokedAt: number }>(STORAGE_DB,
+      this.enrollmentRevocationKey(context.userEmail, context.signingPublicKey ?? ''));
+    if (latest) {
+      if (result.session) await this.revokeMintedSession(result.session.sessionId);
+      throw new Error('Device was revoked; pair locally again');
+    }
+    return result;
   }
 
   private enrollmentRevocationKey(email: string, signingPublicKey: string): string {
     return 'enrollment-revocation:' + createHash('sha256')
       .update(JSON.stringify([this.normalizeEmail(email), signingPublicKey])).digest('hex');
+  }
+
+  /** A new local action must advance even a faster peer's previous timestamp. */
+  async nextRevocationTimestamp(userEmail: string, signingPublicKey: string): Promise<number> {
+    const previous = await this.storageManager.get<{ revokedAt: number }>(STORAGE_DB,
+      this.enrollmentRevocationKey(userEmail, signingPublicKey));
+    return Math.max(Date.now(), (previous?.revokedAt ?? 0) + 1);
+  }
+
+  private async isKeyRevoked(session: RemoteClientSession): Promise<boolean> {
+    if (!session.signingPublicKey) return false;
+    const revoked = await this.storageManager.get<{ revokedAt: number; receivedAt?: number }>(STORAGE_DB,
+      this.enrollmentRevocationKey(session.userEmail, session.signingPublicKey));
+    return !!revoked && Date.parse(session.createdAt) <= (revoked.receivedAt ?? revoked.revokedAt);
   }
 
   private async revokeClientEnrollment(session: StoredSession): Promise<void> {
@@ -1191,22 +1241,73 @@ export class RemoteSessionService {
       return false;
     }
 
-    if (session.status === 'revoked') {
-      return true;
+    if (session.signingPublicKey) {
+      await this.revokeClientKey(normalizedEmail, session.signingPublicKey,
+        await this.nextRevocationTimestamp(normalizedEmail, session.signingPublicKey));
+    } else {
+      await this.revokeMintedSession(sessionId);
     }
+    return true;
+  }
 
-    await this.revokeClientEnrollment(session);
+  private async revokeMintedSession(sessionId: string): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (!session) return;
     session.status = 'revoked';
     session.revokedAt = this.now();
-
-    // Clear any tracked nonces for this session
     this.clearNoncesForSession(sessionId);
     this.clearEncryptionKeyForSession(sessionId);
-
     this.markDirty();
     await this.persistState();
-    this.emitSummaryUpdate();
-    return true;
+    await this.finishRevocation();
+  }
+
+  /** Revoke the device identity, including every token and pending pairing for it.
+   * Tombstones outlive session expiry so carried enrollment cannot restore trust. */
+  async revokeClientKey(userEmail: string, signingPublicKey: string, revokedAt: number): Promise<void> {
+    await this.ensureInitialized();
+    const email = this.normalizeEmail(userEmail);
+    if (!email || !signingPublicKey || !Number.isSafeInteger(revokedAt) || revokedAt <= 0 || revokedAt > Date.now() + 30000)
+      throw new Error('Invalid device revocation');
+    const key = this.enrollmentRevocationKey(email, signingPublicKey);
+    const previous = await this.storageManager.get<{ revokedAt: number; receivedAt?: number }>(STORAGE_DB, key);
+    const cutoff = Math.max(previous?.revokedAt ?? 0, revokedAt);
+    const fresh = !previous || revokedAt > previous.revokedAt;
+    const receivedAt = fresh ? Date.now() : previous.receivedAt ?? previous.revokedAt;
+    if (fresh) await this.storageManager.put(STORAGE_DB, key, { revokedAt: cutoff, receivedAt });
+    let modified = fresh;
+    const fingerprints = new Set<string>();
+    for (const candidate of this.sessions.values()) {
+      if (candidate.userEmail !== email || candidate.signingPublicKey !== signingPublicKey ||
+          (!fresh && Date.parse(candidate.createdAt) > receivedAt)) continue;
+      fingerprints.add(candidate.deviceFingerprint);
+      if (candidate.status !== 'revoked') modified = true;
+      candidate.status = 'revoked';
+      candidate.revokedAt = new Date(receivedAt).toISOString();
+      this.clearNoncesForSession(candidate.sessionId);
+      this.clearEncryptionKeyForSession(candidate.sessionId);
+    }
+    for (const [challengeId, exchange] of this.pairingExchanges) {
+      const binding = JSON.parse(exchange.context) as string[];
+      const challenge = this.challenges.get(challengeId);
+      if (binding[2] === email && binding[5] === signingPublicKey && challenge &&
+          (fresh || Date.parse(challenge.createdAt) <= receivedAt)) fingerprints.add(challenge.deviceFingerprint);
+    }
+    for (const fingerprint of fingerprints) if (this.deviceKeys.delete(fingerprint)) modified = true;
+    for (const challenge of this.challenges.values()) {
+      if (challenge.userEmail !== email || !fingerprints.has(challenge.deviceFingerprint) ||
+          challenge.status !== 'pending' || (!fresh && Date.parse(challenge.createdAt) > receivedAt)) continue;
+      modified = true;
+      challenge.status = 'revoked';
+      challenge.revokedAt = new Date(receivedAt).toISOString();
+      challenge.code = null;
+      this.pairingExchanges.delete(challenge.challengeId);
+    }
+    if (modified) {
+      this.markDirty();
+      await this.persistState();
+    }
+    await this.finishRevocation();
   }
 
   /**
@@ -1218,7 +1319,7 @@ export class RemoteSessionService {
     await this.ensureInitialized();
 
     const session = this.sessions.get(sessionId);
-    if (!session || session.status !== 'active') {
+    if (!session || session.status !== 'active' || await this.isKeyRevoked(session)) {
       return null;
     }
 
@@ -1262,7 +1363,7 @@ export class RemoteSessionService {
     if (modified) {
       this.markDirty();
       await this.persistState();
-      this.emitSummaryUpdate();
+      await this.finishRevocation();
     }
 
     return this.getSummary({ includeCodes: true });
@@ -1329,7 +1430,7 @@ export class RemoteSessionService {
   async createDeviceIdentityProof(sessionId: string, sessionToken: string, deviceId: string) {
     await this.ensureInitialized();
     const session = this.sessions.get(sessionId);
-    if (!session || session.status !== 'active' || !session.encryptionPublicKey ||
+    if (!session || session.status !== 'active' || await this.isKeyRevoked(session) || !session.encryptionPublicKey ||
         !session.encryptionServerPublicKey || !session.signingPublicKey ||
         !this.sessionAcceptsTokenHash(session, this.hash(sessionToken), Date.now())) {
       throw new Error('Identity proof requires an active key-bound session');
@@ -1394,7 +1495,7 @@ export class RemoteSessionService {
       await this.refreshSessionsFromStorage();
       session = this.sessions.get(sessionId);
     }
-    if (!session || session.status !== 'active' || !session.encryptionPublicKey ||
+    if (!session || session.status !== 'active' || await this.isKeyRevoked(session) || !session.encryptionPublicKey ||
         !session.encryptionServerPublicKey || !session.encryptionServerPrivateKey || !session.signingPublicKey) {
       throw new Error('Session is missing authenticated E2E key material');
     }

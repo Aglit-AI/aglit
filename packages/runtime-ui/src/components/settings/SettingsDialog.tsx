@@ -1,3 +1,4 @@
+import { RemoteAccessDevices } from './RemoteAccessDevices';
 import { PasskeySettings } from './PasskeySettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
 import { ManagementSettings } from './ManagementSettings';
@@ -618,7 +619,6 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   // Local state
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
-  const [deviceIdentityFingerprint, setDeviceIdentityFingerprint] = useState('');
   const [remoteAccessDeviceId, setRemoteAccessDeviceId] = useState('');
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const showVisionProviderCard = import.meta.env.VITE_SHOW_VISION_PROVIDER_SETTINGS === '1';
@@ -758,7 +758,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [_canonicalProvider, setProvider] = useState<Provider>('claude');
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
   const [builderAccessDeviceId, setBuilderAccessDeviceId] = useState('');
-  const [builderAccessDeviceName, setBuilderAccessDeviceName] = useState('');
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isActivatingEmergencyKillSwitch, setIsActivatingEmergencyKillSwitch] = useState(false);
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
@@ -1261,7 +1260,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           },
           ...(!getRemoteRuntime().enabled && typeof window.electronAPI?.invoke === 'function' ? [{
             id: 'devices-overview', label: 'Anywhere Access',
-            description: 'Anywhere Access and this computer’s device identity.', Icon: Monitor,
+            description: 'Manage access from your other devices.', Icon: Monitor,
           }] : []),
           { id: 'account-teams', label: 'Teams', description: 'People, workspaces and employee access.', Icon: Users },
           { id: 'account-pipelines', label: 'Pipelines', description: 'Pipelines on your authorized computers.', Icon: Monitor },
@@ -1957,13 +1956,8 @@ export const SettingsDialog = memo(function SettingsDialog({
           response?.success && typeof response.status?.deviceId === 'string'
             ? response.status.deviceId.trim()
             : '';
-        setDeviceIdentityFingerprint(response.status?.deviceIdentityFingerprint ?? '');
         setRemoteAccessDeviceId(deviceId);
         setBuilderAccessDeviceId(deviceId);
-        if (typeof response.status?.deviceName === 'string') {
-          const deviceName = response.status.deviceName.trim();
-          setBuilderAccessDeviceName(deviceName);
-        }
       } catch {
         if (!cancelled) {
           setRemoteAccessDeviceId('');
@@ -2324,32 +2318,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         return (
           <div className="space-y-6">
             <AnywhereAccessSettings onChange={setBuilderAccessEnabled} />
-            <section className="text-neutral-950">
-              <h3 className="mb-3 text-sm font-semibold">Devices</h3>
-              <div className="flex items-center gap-3 rounded-xl border border-neutral-200 bg-white px-4 py-3">
-                <Monitor size={18} className="shrink-0 text-neutral-400" />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{builderAccessDeviceName || 'This computer'}</p>
-                  <p className="mt-0.5 text-xs text-neutral-500">This computer</p>
-                </div>
-              </div>
-              <details className="group mt-3 text-xs text-neutral-500">
-                <summary className="w-fit cursor-pointer rounded py-2 text-neutral-600 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900">Connection details</summary>
-                <div className="mt-2 space-y-4 rounded-xl bg-neutral-50 p-4 leading-5">
-                  <div>
-                    <p className="font-medium text-neutral-700">Device ID</p>
-                    <p className="mt-1 break-all select-all">{builderAccessDeviceId || remoteAccessDeviceId || 'Not registered yet'}</p>
-                  </div>
-                  {!getRemoteRuntime().enabled && deviceIdentityFingerprint && (
-                    <div>
-                      <p className="font-medium text-neutral-700">Verification fingerprint</p>
-                      <p className="mt-1">Use this to verify a new browser or phone is connecting to this computer.</p>
-                      <code className="mt-2 block break-all select-all text-neutral-800">{deviceIdentityFingerprint.match(/.{1,4}/g)?.join(' ')}</code>
-                    </div>
-                  )}
-                </div>
-              </details>
-            </section>
+            <RemoteAccessDevices />
           </div>
         );
       case 'billing-overview':
