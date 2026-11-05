@@ -145,6 +145,6 @@ export function AgentFolderSyncSettings({ agentId }: { agentId: string }) {
       <button type="submit" className={`${button} bg-black text-white`} disabled={busy || !name.trim() || !(role === 'share' ? sourcePath.trim() : connection.trim())}>{busy ? 'Saving…' : 'Add folder'}</button>
     </form>}
     <button type="button" className={button} disabled={busy} onClick={() => void perform(async signal => { await load(signal); })}>Refresh status</button>
-    <p className="text-xs leading-5 text-neutral-500">Sync uses embedded Automerge, with no separate process or listening port. The runtime shares a 1 MiB/s pace and 512 MiB daily payload limit, with 16 MiB per peer pass. Files over 16 MiB are refused. Document history and recovery are bounded. This is a live working copy, not an atomic build snapshot.</p>
+    <p className="text-xs leading-5 text-neutral-500">Sync runs inside Aglit through the existing encrypted tunnel, with no fixed file-size, history-size or daily-transfer quota. Changes travel in small frames with backpressure. Disk-space checks preserve room for safe writes and recovery. This is a live working copy, not an atomic build snapshot.</p>
   </div>;
 }

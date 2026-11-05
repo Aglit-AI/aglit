@@ -1,7 +1,7 @@
 'use strict';
 
-// Device-local follower engine. The caller supplies an authenticated Aglit
-// transport; this module cannot open a network connection or choose a peer.
+// Embedded multi-writer engine. Only the injected authenticated Aglit
+// transport can contact another device.
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
@@ -9,12 +9,6 @@ const crypto = require('node:crypto');
 const { promisify } = require('node:util');
 const execFile = promisify(require('node:child_process').execFile);
 const BLOCK = 64 * 1024;
-const MAX_FILE = 16 * 1024 * 1024;
-const MAX_FILES = 50000;
-const DAILY_BYTES = 512 * 1024 * 1024;
-const PASS_BYTES = 16 * 1024 * 1024;
-const RECOVERY_BYTES = 256 * 1024 * 1024;
-const MAX_MESSAGE = 128 * 1024 * 1024;
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
 const excludedNames = new Set(['.git','.agents','.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.npmrc','.pypirc','.DS_Store','secrets','certs','id_rsa','id_ed25519','python-standalone','node_modules','.pnpm-store','Pods','DerivedData','.build','.cache','.next','.nx','.wrangler','dist','dist-electron','dist-dev-electron','coverage','artifacts','credentials.json','oauth-tokens.json']);
@@ -67,7 +61,7 @@ async function readRegular(file) {
   const handle = await fs.open(file,flags.O_RDONLY | (flags.O_NOFOLLOW || 0));
   try {
     const before = await handle.stat();
-    if (!before.isFile() || before.size > MAX_FILE) throw Error('File exceeds synchronization limits');
+    if (!before.isFile()) throw Error('Only regular files can synchronize');
     const bytes = await handle.readFile();
     const after = await handle.stat();
     if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || bytes.length !== before.size) throw Error('Source changed during read; retrying later');
@@ -89,8 +83,7 @@ async function json(file, fallback) {
 async function atomic(file, bytes) {
   await directory(path.dirname(file));
   const temporary = path.join(path.dirname(file),'.sync-'+crypto.randomUUID());
-  await fs.writeFile(temporary,bytes,{mode:0o600,flag:'wx'});
-  try { await fs.rename(temporary,file); } finally { await fs.unlink(temporary).catch(error => { if(error.code !== 'ENOENT') throw error; }); }
+  try { await fs.writeFile(temporary,bytes,{mode:0o600,flag:'wx'}); await fs.rename(temporary,file); } finally { await fs.unlink(temporary).catch(error => { if(error.code !== 'ENOENT') throw error; }); }
 }
 class FolderSyncCore {
   constructor({profile, root = path.join(os.homedir(),'.aglit-ai','folder-sync'), authorize, request, connection, now = Date.now}) {
@@ -190,11 +183,9 @@ class FolderSyncCore {
       const walk=async (dir,prefix='')=>{for(const entry of await fs.readdir(dir,{withFileTypes:true})) {
         const name=prefix+entry.name; if(ignored(name,folder.excludes))continue;
         relative(name); if(entry.isDirectory())await walk(path.join(dir,entry.name),name+'/'); else if(entry.isFile()||entry.isSymbolicLink())names.push(name);else throw Error('Unsupported source filesystem entry');
-        if(names.length>MAX_FILES)throw Error('Folder has too many files');
       }};
       await walk(root);
     }
-    if(names.length>MAX_FILES)throw Error('Folder has too many files');
     const files=[], seen=new Set();
     for(const name of names.sort()) {
       if(ignored(name,folder.excludes))continue; relative(name);
@@ -202,7 +193,6 @@ class FolderSyncCore {
       let file,stat;
       try {file=await sourceFile(root,name,folder.excludes);stat=await fs.lstat(file);}catch(error){if(error.code==='ENOENT')continue;throw error;}
       if(!stat.isFile()||stat.isSymbolicLink())throw Error('Only regular source files can synchronize');
-      if(stat.size>MAX_FILE)throw Error('Source file exceeds 16 MiB: '+name);
       const key=root+'\0'+name, signature=[stat.size,stat.mtimeMs,stat.ctimeMs,stat.ino].join(':');
       let item=this.cache.get(key);
       if(item?.signature!==signature) {
@@ -213,7 +203,7 @@ class FolderSyncCore {
       }
       files.push(item.file);
     }
-    if(this.cache.size>MAX_FILES*2)this.cache.clear();
+    if(this.cache.size>100000)this.cache.clear();
     return {files,revision:hash(JSON.stringify(files))};
   }
   async locked(record,action) {
@@ -226,7 +216,7 @@ class FolderSyncCore {
       let document=this.documents.get(key);
       if(!document){const {FolderDocument}=require('./folder-sync-document.cjs');let bytes;
         const file=path.join(location.state,'document.automerge');
-        try{const stat=await fs.lstat(file);if(!stat.isFile()||stat.isSymbolicLink()||stat.size>128*1024*1024)throw Error('Invalid synchronized document');bytes=await fs.readFile(file);}catch(error){if(error.code!=='ENOENT')throw error;}
+        try{const stat=await fs.lstat(file);if(!stat.isFile()||stat.isSymbolicLink())throw Error('Invalid synchronized document');bytes=await fs.readFile(file);}catch(error){if(error.code!=='ENOENT')throw error;}
         document=new FolderDocument(bytes);this.documents.set(key,document);
       }
       const receipt=await json(location.receipt,{files:{}});receipt.files=Object.assign(Object.create(null),receipt.files||{});
@@ -235,7 +225,9 @@ class FolderSyncCore {
     this.locks.set(key,operation);try{return await operation;}finally{if(this.locks.get(key)===operation)this.locks.delete(key);}
   }
   async persist(context) {
-    const bytes=context.document.save();if(bytes.length>128*1024*1024)throw Error('Document history reached its 128 MiB limit; pause and archive this group');
+    const bytes=context.document.save();
+    const capacity=await fs.statfs(context.location.state);
+    if(capacity.bavail*capacity.bsize<bytes.length+256*1024*1024)throw Error('Insufficient disk headroom for synchronization state');
     await atomic(path.join(context.location.state,'document.automerge'),bytes);
     await atomic(context.location.receipt,JSON.stringify(context.receipt));
   }
@@ -264,7 +256,8 @@ class FolderSyncCore {
     if(bytes===null)return;
     const target=path.join(context.location.recovery,hash(name+'\0'+hash(bytes)),...name.split('/'));
     try{await fs.access(target);return;}catch(error){if(error.code!=='ENOENT')throw error;}
-    if((context.receipt.recovery_bytes||0)+bytes.length>RECOVERY_BYTES)throw Error('Recovery budget reached; retained versions require review');
+    const capacity=await fs.statfs(context.location.recovery);
+    if(capacity.bavail*capacity.bsize<bytes.length+256*1024*1024)throw Error('Insufficient disk headroom for recovery');
     context.receipt.recovery_bytes=(context.receipt.recovery_bytes||0)+bytes.length;
     await atomic(target,bytes);
   }
@@ -312,10 +305,7 @@ class FolderSyncCore {
     const operation=this.budgetQueue.catch(()=>{}).then(async()=>{
       const file=path.join(this.root,'.profiles',this.profile+'.sync-budget.json'),day=new Date(this.now()).toISOString().slice(0,10);
       let budget=await json(file,{day,bytes:0});if(budget.day!==day)budget={day,bytes:0};
-      if(budget.bytes+bytes>DAILY_BYTES)throw Error('Daily transfer budget reached; resumes tomorrow');
-      if(request&&(budget.requests||0)>=50000)throw Error('Daily request budget reached; resumes tomorrow');
       budget.bytes+=bytes;budget.requests=(budget.requests||0)+(request?1:0);await atomic(file,JSON.stringify(budget));
-      await new Promise(resolve=>setTimeout(resolve,bytes/1024));
     });this.budgetQueue=operation;await operation;
   }
   async exchange(scope,input) {
@@ -330,11 +320,11 @@ class FolderSyncCore {
     if(session.busy)throw Error('Synchronization session is busy');session.busy=true;
     try {
       if(session.size!==input.offset)throw Error('Synchronization message offset changed');
-      const bytes=Buffer.from(input.data,'base64');if(bytes.toString('base64')!==input.data||bytes.length>128*1024||session.size+bytes.length>MAX_MESSAGE)throw Error('Synchronization message exceeds limits');
+      const bytes=Buffer.from(input.data,'base64');if(bytes.toString('base64')!==input.data||bytes.length>128*1024||!Number.isSafeInteger(session.size+bytes.length))throw Error('Synchronization message exceeds limits');
       await this.reserve(bytes.length,true);session.incoming.push(bytes);session.size+=bytes.length;
       const response=await this.locked(record,async context=>{
         if(input.complete){if(session.size){await this.capture(record,context);session.state=context.document.receive(session.state,Buffer.concat(session.incoming));await this.apply(record,context);}session.incoming=[];session.size=0;}
-        if(!session.outgoing&&!session.size){const generated=context.document.generate(session.state);session.state=generated[0];session.outgoing=generated[1];session.offset=0;if(session.outgoing?.length>MAX_MESSAGE)throw Error('Library sync message exceeds 128 MiB');}
+        if(!session.outgoing&&!session.size){const generated=context.document.generate(session.state);session.state=generated[0];session.outgoing=generated[1];session.offset=0;}
         const data=session.outgoing?Buffer.from(session.outgoing.subarray(session.offset,session.offset+128*1024)):Buffer.alloc(0);
         session.offset+=data.length;const complete=!session.outgoing||session.offset===session.outgoing.length;
         if(complete){session.outgoing=null;session.offset=0;}
@@ -348,22 +338,23 @@ class FolderSyncCore {
     let held=this.outbound.get(binding);
     if(!held){if(this.outbound.size>=4)throw Error('Four partial peer transfers are already active');held={sessionId:crypto.randomUUID(),state:null,outgoing:null,offset:0,incoming:[],received:0,expires:this.now()+600000};this.outbound.set(binding,held);
       await this.locked(record,async context=>{held.state=context.document.initSync();const generated=context.document.generate(held.state);held.state=generated[0];held.outgoing=generated[1];});}
-    const {sessionId}=held;let {state,outgoing,offset,incoming,received}=held,transferred=0;
+    const {sessionId}=held;let {state,outgoing,offset,incoming,received}=held;
+    const deadline=this.now()+5000;
     const pause=()=>{Object.assign(held,{state,outgoing,offset,incoming,received,expires:this.now()+600000});return true;};
     try {
-    for(let round=0;round<256;round++) {
+    for(;;) {
       if(this.closed)throw Error('Synchronization stopped');
       const data=outgoing?Buffer.from(outgoing.subarray(offset,offset+128*1024)):Buffer.alloc(0),complete=!outgoing||offset+data.length===outgoing.length;
-      if(transferred+data.length>=PASS_BYTES)return pause();
-      await this.reserve(data.length,true);transferred+=data.length;
+      if(this.now()>=deadline)return pause();
+      await this.reserve(data.length,true);
       if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');
       const response=await this.request({...record,folder:{...record.folder,source:peer}},'exchange',{folder_id:peer.folder_id,session_id:sessionId,offset,data:data.toString('base64'),complete},authentication);
       if(typeof response.data!=='string'||typeof response.complete!=='boolean'||typeof response.idle!=='boolean'||response.data.length>174764)throw Error('Invalid synchronization response');
-      const bytes=Buffer.from(response.data,'base64');if(bytes.toString('base64')!==response.data||bytes.length>128*1024||received+bytes.length>MAX_MESSAGE)throw Error('Invalid synchronization frame');
-      await this.reserve(bytes.length);transferred+=bytes.length;incoming.push(bytes);received+=bytes.length;
+      const bytes=Buffer.from(response.data,'base64');if(bytes.toString('base64')!==response.data||bytes.length>128*1024||!Number.isSafeInteger(received+bytes.length))throw Error('Invalid synchronization frame');
+      await this.reserve(bytes.length);incoming.push(bytes);received+=bytes.length;
       offset+=data.length;if(complete){outgoing=null;offset=0;}
       if(response.complete){if(received)await this.locked(record,async context=>{await this.capture(record,context);state=context.document.receive(state,Buffer.concat(incoming));await this.apply(record,context);});incoming=[];received=0;}
-      if(!outgoing&&response.complete){await this.locked(record,async context=>{const generated=context.document.generate(state);state=generated[0];outgoing=generated[1];if(outgoing?.length>MAX_MESSAGE)throw Error('Library sync message exceeds 128 MiB');});if(!outgoing&&response.idle){this.outbound.delete(binding);return false;}}
+      if(!outgoing&&response.complete){await this.locked(record,async context=>{const generated=context.document.generate(state);state=generated[0];outgoing=generated[1];});if(!outgoing&&response.idle){this.outbound.delete(binding);return false;}}
     }
     return pause();
     }catch(error){this.outbound.delete(binding);throw error;}
@@ -391,9 +382,10 @@ class FolderSyncCore {
         if(initialRevision===context.document.heads()&&!failures.length&&!pending){context.receipt.idle_passes=Math.min(4,(context.receipt.idle_passes||0)+1);context.receipt.retry_at=this.now()+Math.min(300000,30000*2**context.receipt.idle_passes);}else context.receipt.idle_passes=0;
         if((failures.length||pending)&&context.receipt.status!=='conflict'){context.receipt.status='pending';context.receipt.message=pending?'Partial library messages resume on the next pass.':failures.length+' peer connection(s) unavailable; connected peers synchronized.';}
         delete context.receipt.auth_challenge_id;delete context.receipt.console_url;await this.persist(context);});
+      if(pending&&this.timer)this.wake();
     } catch(error) {
       const receipt=await json(location.receipt,{});receipt.status=/budget/i.test(error.message)?'limited':'blocked';receipt.message=error.message;
-      receipt.failures=Math.min(8,(receipt.failures||0)+1);receipt.retry_at=/daily.*budget/i.test(error.message)?(Math.floor(this.now()/86400000)+1)*86400000:this.now()+Math.min(300000,30000*2**receipt.failures)+Math.floor(Math.random()*5000);
+      receipt.failures=Math.min(8,(receipt.failures||0)+1);receipt.retry_at=this.now()+Math.min(300000,30000*2**receipt.failures)+Math.floor(Math.random()*5000);
       if(error.code==='MODEL_AUTHENTICATION_REQUIRED'){receipt.message='Complete the peer computer’s existing Remote Access verification, then sync again.';if(error.challengeId)receipt.auth_challenge_id=error.challengeId;if(error.consoleUrl)receipt.console_url=error.consoleUrl;}
       await atomic(location.receipt,JSON.stringify(receipt));
     }
@@ -416,8 +408,7 @@ class FolderSyncCore {
     this.ticking=this.tick().catch(()=>{}).finally(()=>{this.ticking=null;});},500);this.wakeTimer.unref();}
   async tick(){const records=await this.records();if(this.timer)await this.refreshWatches(records);for(const record of records){if(this.closed)break;if(record.folder.enabled){
     const key=record.employeeId+'/'+record.folder.id,receipt=await json(this.locations(record.employeeId,record.folder.id).receipt,{});
-    const dailyBlocked=/Daily .*budget/i.test(receipt.message||'')&&(receipt.retry_at||0)>this.now();
-    if(!dailyBlocked&&(this.dirty.has(key)||(receipt.retry_at||0)<=this.now())&&!this.jobs.has(key)){this.dirty.delete(key);await this.run(record.scope,record.folder.id).catch(()=>{});}
+    if((this.dirty.has(key)||(receipt.retry_at||0)<=this.now())&&!this.jobs.has(key)){this.dirty.delete(key);await this.run(record.scope,record.folder.id).catch(()=>{});}
   }}}
   start(){if(this.timer)return;this.closed=false;this.timer=setInterval(()=>this.wake(),30000+Math.floor(Math.random()*5000));this.timer.unref();this.wake();}
   stop(){this.closed=true;clearInterval(this.timer);clearTimeout(this.wakeTimer);this.timer=null;for(const {watcher}of this.watches.values())watcher.close();this.watches.clear();this.sessions.clear();this.outbound.clear();}
