@@ -53,9 +53,10 @@ interface ProviderSetupDialogProps {
   onClose: () => void;
   accountSetupOnly?: boolean;
   zIndex?: number;
+  initialProvider?: Provider;
 }
 
-export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, zIndex }: ProviderSetupDialogProps) {
+export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, zIndex, initialProvider }: ProviderSetupDialogProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('ProviderSetupDialog');
   useWhyDidYouUpdate('ProviderSetupDialog', { isOpen });
@@ -122,6 +123,7 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
     setIsRefreshing(true);
     refresh()
       .then(updated => {
+        if (initialProvider) { setProviderSelection(initialProvider); setUserModifiedProvider(true); return; }
         const settings = updated?.providerSettings;
         const endpoint = settings?.customEndpoints?.find(value => value.id === settings.chatEndpointId);
         if (!endpoint || settings?.chatProvider !== 'custom' || endpoint.id === 'aglit-model-proxy') return;
@@ -135,7 +137,7 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
         /* handled */
       })
       .finally(() => setIsRefreshing(false));
-  }, [isOpen, refresh, setProviderStepError]);
+  }, [isOpen, refresh, setProviderStepError, initialProvider, setProviderSelection, setUserModifiedProvider]);
 
   const authProviderSettings = providerStatus?.providerSettings ?? null;
   const selectedProviderAuthenticated = providerSelection

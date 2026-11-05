@@ -47,6 +47,7 @@ interface CustomEndpointConfigProps {
   onTest?: () => Promise<boolean>;
   className?: string;
   apiKeyInput?: boolean;
+  defaultEndpoint?: string;
 }
 
 // =============================================================================
@@ -97,8 +98,10 @@ export function CustomEndpointConfig({
   onChange,
   className = '',
   apiKeyInput = false,
+  defaultEndpoint,
 }: CustomEndpointConfigProps) {
   const { t } = useTypedTranslation();
+  const [endpointOverride, setEndpointOverride] = useState(false);
   const [showHeaders, setShowHeaders] = useState(state.headers.length > 0);
 
   // Fetch models from the endpoint
@@ -212,6 +215,21 @@ export function CustomEndpointConfig({
   const selectedModel = state.models.find(m => m.id === state.selectedModelId);
   const voices = selectedModel?.voices ?? [];
 
+  const connectButton = <button
+            type="button"
+            onClick={handleFetchModels}
+            disabled={!state.endpointUrl || state.isLoading || Boolean(apiKeyInput && defaultEndpoint && !state.headers.some(header => header.name.toLowerCase() === 'authorization' && header.value.trim() !== 'Bearer'))}
+            className="px-4 py-2 bg-purple-600 hover:bg-purple-500 disabled:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center gap-2 text-white text-sm"
+            title={t('dialogs.customEndpoint.connectAndFetch')}
+          >
+            {state.isLoading ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <RefreshCw size={16} />
+            )}
+            Connect
+          </button>;
+
   return (
     <div className={`space-y-4 ${className}`}>
       {/* Header */}
@@ -227,7 +245,9 @@ export function CustomEndpointConfig({
       </div>
 
       {/* Endpoint URL */}
-      <div>
+      {defaultEndpoint && <button type="button" aria-expanded={endpointOverride}
+        className="text-xs text-slate-400 underline underline-offset-2" onClick={() => setEndpointOverride(value => !value)}>Custom endpoint</button>}
+      {(!defaultEndpoint || endpointOverride) && <div>
         <label className="block text-sm font-medium text-slate-300 mb-2">Endpoint URL</label>
         <div className="flex gap-2">
           <input
@@ -237,25 +257,12 @@ export function CustomEndpointConfig({
             placeholder={t('dialogs.customEndpoint.placeholder')}
             className="min-w-0 flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
           />
-          <button
-            type="button"
-            onClick={handleFetchModels}
-            disabled={!state.endpointUrl || state.isLoading}
-            className="px-4 py-2 bg-purple-600 hover:bg-purple-500 disabled:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center gap-2 text-white text-sm"
-            title={t('dialogs.customEndpoint.connectAndFetch')}
-          >
-            {state.isLoading ? (
-              <Loader2 size={16} className="animate-spin" />
-            ) : (
-              <RefreshCw size={16} />
-            )}
-            Connect
-          </button>
+          {!apiKeyInput && connectButton}
         </div>
         <p className="text-xs text-slate-500 mt-1">
           Supports Model SPI and OpenAI-compatible GET /v1/models catalogs.
         </p>
-      </div>
+      </div>}
 
       {apiKeyInput && <label className="block text-sm font-medium text-slate-300">
         API key
@@ -266,6 +273,8 @@ export function CustomEndpointConfig({
               ...(event.target.value ? [{ id: 'api-key', name: 'Authorization', value: `Bearer ${event.target.value}`, isSecret: true }] : [])] })}
           className="mt-2 block w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 font-normal text-white placeholder-slate-500 focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500" />
       </label>}
+
+      {apiKeyInput && connectButton}
 
       {/* Headers Section */}
       <div className="border border-slate-700 rounded-lg overflow-hidden">
