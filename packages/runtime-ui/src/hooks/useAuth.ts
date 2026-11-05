@@ -1,3 +1,4 @@
+import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import { customerHostBridge } from '../api/customer-host-transport';
 import { setRemoteUserEmail } from '../config/api';
@@ -85,7 +86,7 @@ const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
 
 const resolvePublicApiBaseUrl = (): string => {
   if (typeof window !== 'undefined' && typeof window.location?.origin === 'string') {
-    return window.location.origin;
+    return resolvePublicAccountOrigin(window.location.origin);
   }
   return getProductionAppOrigin();
 };

@@ -1,3 +1,4 @@
+import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, revokeWarmChatRead, warmChatReadInvalidation } from '../utils/warmChatRead';
 import {isCustomerHostGuestView,customerHostResponse,customerHostChatReceipt} from './customer-host-transport';
@@ -315,7 +316,7 @@ export type RuntimeEncryptedPayloadEnvelope = EncryptedPayloadEnvelope;
 const runtimePublicApiClient = publicApiClient.createPublicApiClient({
   baseUrl:
     typeof window !== 'undefined' && typeof window.location?.origin === 'string'
-      ? window.location.origin
+      ? resolvePublicAccountOrigin(window.location.origin)
       : 'https://console.aglit.ai',
   credentials: 'include',
   security: {
