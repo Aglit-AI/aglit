@@ -86,18 +86,51 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
   // Match the normal remote Tasks UI: task management has no unrelated caller chat.
   // The run's original persisted target chat is verified before returning its binding.
   let sessionId: string | undefined;
+  const auditMutation = async (argumentsValue: Record<string, unknown>, startedAt: number) => {
+    if (!sessionId) return null;
+    const reply = await read(client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId }, {
+      query: { deviceId: targetId, agentId, includeMessages: false, includeToolExecutions: true,
+        includeFullToolData: true, toolExecutionLimit: 20 },
+    }));
+    const conversation = record(reply.conversation);
+    if (reply.success !== true || (conversation.id ?? conversation.sessionId) !== sessionId ||
+        conversation.agentId !== agentId || !Array.isArray(conversation.toolExecutions)) return null;
+    const matching = conversation.toolExecutions.map(record).filter(row => {
+      const args = record(row.arguments), at = Date.parse(String(row.timestamp));
+      return row.toolName === 'p1_task' && Number.isFinite(at) && at >= startedAt - 5000 &&
+        Object.entries(argumentsValue).every(([key, value]) => JSON.stringify(args[key]) === JSON.stringify(value));
+    }).sort((left, right) => Date.parse(String(right.timestamp)) - Date.parse(String(left.timestamp)));
+    const row = matching[0];
+    if (!row) return null;
+    if (row.approvalStatus === 'pending' || record(row.metadata).approvalStatus === 'pending')
+      return { approvalId: typeof row.id === 'string' ? row.id : null };
+    const response = record(record(row.fullToolData).response), outcome = record(record(response._meta).result);
+    if (response.isError !== true && outcome.success === true && outcome.action === argumentsValue.action)
+      return { outcome };
+    return null;
+  };
   const call = async (argumentsValue: Record<string, unknown>, mutation = false) => {
     assertTarget();
     const tool = buildMobileMcpToolCall({ toolName: 'p1_task', args: argumentsValue as ToolInput<'p1_task'> & Record<string, unknown>,
       reason: 'Manage the requested task on this paired Personal Team computer', idPrefix: 'mobile-personal-task' });
     let reply: Record<string, unknown>;
+    const startedAt = Date.now();
     try {
       reply = await performVerifiedMobileDeviceRequest(initial.scopeId, targetId, {
         method: 'POST', path: client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, { query: { deviceId: targetId, agentId } }),
         body: { ...tool, context: { agentId, ...(sessionId ? { sessionId } : {}) },
-          _meta: { ...(sessionId ? { sessionId, conversationSessionId: sessionId } : {}), stream: false, source: 'user' } }, timeoutMs: mutation ? 120000 : 15000,
+          _meta: { ...(sessionId ? { sessionId, conversationSessionId: sessionId } : {}), stream: false, source: 'user' } }, timeoutMs: mutation ? 8000 : 15000,
       }, context);
     } catch (error) {
+      if (mutation && sessionId) {
+        let audit: Awaited<ReturnType<typeof auditMutation>> = null;
+        try { audit = await auditMutation(argumentsValue, startedAt); } catch { /* Keep an unknown outcome closed. */ }
+        if (audit && 'outcome' in audit && audit.outcome) return audit.outcome;
+        if (audit && 'approvalId' in audit)
+          throw Object.assign(new Error('Approve the pending action in the original target chat'), {
+            approvalPending: true, approvalId: audit.approvalId, action: argumentsValue.action,
+          });
+      }
       const failure = error as { status?: unknown; diagnostic?: unknown };
       const status = typeof failure.status === 'number' && Number.isInteger(failure.status) ? 'HTTP ' + failure.status : 'transport error';
       const diagnostic = typeof failure.diagnostic === 'string' && /^[A-Za-z0-9_$.[\]:,= -]{1,240}$/.test(failure.diagnostic) ? ', ' + failure.diagnostic : '';
@@ -130,6 +163,19 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     return { ...base, tasks, has_more: result.hasMore, next_cursor: result.hasMore ? result.nextCursor : null, total_count: input.view === 'current_work' ? null : result.total, partial: false };
   }
   if (input.action === 'create_task') {
+    // Give approvals their own known chat, with this request's authenticated
+    // audience, instead of inheriting an arbitrary existing Project/chat.
+    const initialized = await performVerifiedMobileDeviceRequest(initial.scopeId, targetId, {
+      method: 'POST', path: client.url(RuntimeApiEndpoint.INIT_SESSION, {}, { query: { deviceId: targetId } }),
+      body: { agentId, remotelyInitiated: true, userInitiated: false, focus: false },
+    }, context);
+    assertTarget();
+    if (initialized.success !== true || !present(initialized.sessionId))
+      throw new Error('Task approval chat initialization has an unknown outcome. Inspect target history before retrying.');
+    sessionId = initialized.sessionId;
+    await verifyChat(sessionId);
+    let createdTaskId: string | null = null, createdTaskSessionId: string | null = null;
+    try {
     // Agent-originated mutations need a durable chat for normal tool approval.
     // A fresh target chat avoids inheriting an unrelated Project or audience.
     assertTarget();
@@ -148,7 +194,9 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
       ...(input.project_id ? { project_id: input.project_id } : {}) }, true);
     const task = record(created.task), taskId = task.id ?? created.taskId;
     if (created.action !== 'create' || !present(taskId)) throw new Error('Task creation needs review on the target before retrying');
-    await readTask(taskId);
+    createdTaskId = taskId;
+    const initialTask = await readTask(taskId);
+    createdTaskSessionId = present(initialTask.task.chatSessionId) ? initialTask.task.chatSessionId : null;
     const run = await call({ action: 'run', taskId }, true);
     if (run.action !== 'run' || run.taskId !== taskId || run.agentId !== undefined && run.agentId !== agentId)
       throw new Error('Task admission needs review on the target before retrying');
@@ -172,6 +220,16 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     const persisted = await readTask(taskId);
     if (persisted.task.chatSessionId !== runSessionId) throw new Error('Task run chat binding changed; inspect the target task');
     return { ...base, task_id: taskId, session_id: runSessionId, run_id: run.runId, status: run.status, completion_pending: true };
+    } catch (error) {
+      const pending = error as { approvalPending?: boolean; approvalId?: unknown; action?: unknown };
+      if (!pending.approvalPending) throw new Error(String(error instanceof Error ? error.message : error) +
+        ' Original target approval chat: ' + sessionId + (createdTaskId ? '; task: ' + createdTaskId : ''));
+      return { ...base, task_id: createdTaskId, session_id: createdTaskSessionId ?? sessionId,
+        approval_chat_session_id: sessionId, approval_id: pending.approvalId ?? null,
+        state: 'approval_required', approval_pending: true, pending_action: pending.action,
+        completion_pending: true, work_started: false,
+        next_action: 'Approve this exact action in approval_chat_session_id, then inspect that chat and get_task/get_run. Use the original task chat for continue_task. Do not repeat create_task.' };
+    }
   }
   const existing = await readTask(String(input.task_id));
   if (input.action === 'get_task') {
@@ -190,9 +248,19 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     throw new Error('Select the original Personal Team task chat');
   await verifyChat(originalSessionId);
   sessionId = originalSessionId;
-  const result = await call({ action: 'continue', task_id: existing.taskId, session_id: originalSessionId,
+  let result: Record<string, unknown>;
+  try {
+    result = await call({ action: 'continue', task_id: existing.taskId, session_id: originalSessionId,
     objective: input.objective, employee_instructions: input.employee_instructions,
     ...(input.user_summary ? { user_summary: input.user_summary } : {}), ...(input.run_id ? { run_id: input.run_id } : {}) }, true);
+  } catch (error) {
+    const pending = error as { approvalPending?: boolean; approvalId?: unknown };
+    if (!pending.approvalPending) throw error;
+    return { ...base, task_id: existing.taskId, session_id: originalSessionId,
+      approval_chat_session_id: originalSessionId, approval_id: pending.approvalId ?? null,
+      state: 'approval_required', approval_pending: true, follow_up_queued: false, completion_pending: true,
+      next_action: 'Approve this exact action in the original task chat, then inspect that chat and get_task/get_run. Do not repeat the continuation.' };
+  }
   const execution = record(result.execution);
   if (result.action !== 'continue' || result.decision !== 'continued' || result.selectedTaskId !== existing.taskId ||
       result.selectedChatSessionId !== originalSessionId || result.followUpQueued !== true ||
