@@ -15,18 +15,19 @@
   "preconditions": [
     "Use an existing authorized signed-in QA account and assigned surface.",
     "Confirm the target chat is visible and record its title or identifier.",
-    "Preserve any existing draft, account, and chat state; use a new harmless message."
+    "Preserve any existing draft, account, and chat state; use a new harmless message.",
+    "When native Voice is offered, use an authorized voice-capable account; report Blocked if unavailable."
   ],
-  "prompt": "First confirm Send is disabled while the composer is empty. Then, in the visible chat, send one harmless message containing a unique marker. Observe that the user turn appears once and that one assistant reply streams in the same chat through completion. Capture the visible chat and reply. Reopen that same chat using its visible recent-chat entry, then verify the marker and completed reply remain present exactly once. Do not send follow-ups, invoke tools, change accounts, or alter existing drafts.",
+  "prompt": "First confirm Send is disabled while the composer is empty. Send one harmless message containing a unique marker. Observe one user turn and one completed streamed assistant reply in that chat. If native Voice is offered, start it in this same chat and speak a second harmless marker request. Require a visible user transcription and assistant text card; audio alone is insufficient. End Voice. Reopen the same chat through Recents and verify each text and spoken marker and completed reply remains exactly once with the original native thread identity. Record tap-to-composer and microphone-ready times separately from provider response time, including any blank/loading screen. Capture the visible cards and installed candidate version/build. Do not invoke tools, change accounts, or alter existing drafts.",
   "passCriteria": [
     "The unique user message appears exactly once in the selected chat.",
     "One real assistant reply streams in that chat and reaches its completed state.",
-    "After reopening the same chat, the user message and completed reply remain visible exactly once."
+    "After reopening the same chat, the user message and completed reply remain visible exactly once. When native Voice is offered, both spoken user and assistant cards also survive End/reopen on the original native thread; creation/readiness timings are recorded."
   ],
   "failureCriteria": [
     "The send action fails, the user turn is missing or duplicated, or an error is shown.",
     "No assistant reply appears, it is duplicated, errors, or does not reach completion.",
-    "Reopening the same chat loses or duplicates the user turn or completed reply."
+    "Reopening loses or duplicates a user turn or reply. Native Voice produces audio without transcript cards, loses its native thread on End/reopen, or leaves an unexplained blank/loading screen."
   ],
   "requiredEvidence": [
     "Original device or product tool execution for this task",
