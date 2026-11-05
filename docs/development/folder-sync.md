@@ -82,6 +82,9 @@ state; users can add patterns. Git roots inventory tracked/unignored files;
 other paths use a bounded walk. Unsafe paths, cross-platform name collisions,
 external links and non-regular destination files are refused. Source file links
 may be read only inside the selected root; destination links are never followed.
+Source links remain intact when their contents match. A remote edit or deletion
+of a source link is retained as a conflict instead of replacing the link or
+writing through it to its target.
 Whole-home, filesystem-root and private application directory shares are refused.
 Sync does not pull master, commit Git changes, install dependencies, orchestrate
 emulators, activate HMR, or perform builds.

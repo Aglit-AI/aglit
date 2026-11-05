@@ -271,6 +271,18 @@ class FolderSyncCore {
       if(versions.length){for(const version of versions)await this.recover(context,name,document.bytes(version));conflicts.push(name);continue;}
       const alias=folded.get(name.normalize('NFC').toLowerCase());
       if(entry.deleted&&alias&&alias!==name){delete receipt.files[name];continue;}
+      // A source checkout keeps its internal links. Replicas materialize their
+      // contents, but remote edits must never replace a link or write its target.
+      if(record.folder.role==='share'){
+        let linked;
+        try{linked=await sourceFile(root,name,record.folder.excludes);}catch(error){if(error.code!=='ENOENT')throw error;}
+        if(linked&&linked!==path.join(root,...name.split('/'))){
+          const actual=hash((await readRegular(linked)).bytes);
+          if(!entry.deleted&&actual===entry.hash)receipt.files[name]=entry.hash;
+          else{await this.recover(context,name,document.bytes(entry));conflicts.push(name);}
+          continue;
+        }
+      }
       const file=await safeFile(root,name,true);let old=null;
       try{old=(await readRegular(file)).bytes;}catch(error){if(error.code!=='ENOENT')throw error;}
       const actual=old===null?null:hash(old);let expected=receipt.files[name]??null,renameFrom;
