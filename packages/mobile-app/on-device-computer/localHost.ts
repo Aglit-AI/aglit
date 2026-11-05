@@ -1,3 +1,4 @@
+import { sessionEmployeeTool, watchDelegatedTasks } from './delegatedTaskDelivery';
 import { previewsMobileBrowser } from './browserActions';
 import { reportMobileDevVoice } from '../voice/devVoiceDiagnostics';
 import { AppState } from 'react-native';
@@ -85,7 +86,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         requestUserInput: (request, signal) => store.requestUserInput(sessionId, request, signal),
         setChatTitle: title => store.setChatTitle(sessionId, title),
         todoTool: { execute: input => store.todo(sessionId, input) },
-        clientMessageId, threadId, timing, employeeTool: employeeTools.get(key), taskTool: taskTools.get(key), instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt) + (taskId ? `\nThis chat belongs to saved local task ${JSON.stringify(taskId)}. Inspect it with p1_task get. A finished response does not complete the task. For a one-time task, use p1_task update with status completed only after verifying the requested work is done. If you need login, approval, or user input, explain that and leave the task open. Keep recurring tasks active.` : ''),
+        clientMessageId, threadId, timing, employeeTool: sessionEmployeeTool(store, sessionId, () => runtime.state().assistant_name, () => employeeTools.get(key)), taskTool: taskTools.get(key), instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt) + (taskId ? `\nThis chat belongs to saved local task ${JSON.stringify(taskId)}. Inspect it with p1_task get. A finished response does not complete the task. For a one-time task, use p1_task update with status completed only after verifying the requested work is done. If you need login, approval, or user input, explain that and leave the task open. Keep recurring tasks active.` : ''),
         publish: normalizeNativeHarnessEvents(publish),
       }),
     });
@@ -107,7 +108,8 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   // Tasks skipped while the provider was warming must resume on this same host.
   void runtime.initialProviderReady.then(connected => { if (connected && taskStores.get(key) === openingTasks) tasks.wake(); });
   taskTools.set(key, { description: 'Manage tasks saved on this phone. request_json is a JSON object with action: list, get, create, update, delete, run, cancel, list_runs, get_run, get_active_count, or open_project_chat. create requires name; update/get/delete/run/cancel/list_runs/get_run require taskId; get_run also requires runId; open_project_chat requires task_id. create/update accept description, kind (task/project), status (draft/active/paused/completed), priority, parentTaskId, blockedByTaskIds, trigger and sequence. Default sequence sends description or name to this phone assistant. Do not supply sequence overrides, attachments, agent IDs, email/webhook triggers or custom cron. Time triggers only: {type:time,frequency:once|hourly|daily|weekly|monthly,startDate:YYYY-MM-DD,timeOfDay:HH:mm,timezone:IANA,daysOfWeek:[0..6]}. Run saved tasks without overrides. Execution resumes while this computer is open in Aglit; local alerts remind users to open it.', execute: input => tasks.execute(input) });
-  const taskForeground = AppState.addEventListener('change', state => { if (state === 'active') tasks.wake(); });
+  const delegationDelivery = watchDelegatedTasks(store, () => employeeTools.get(key), () => AppState.currentState === 'active' && taskStores.get(key) === openingTasks, error => report?.({operationId:'delegatedTasks',status:503,error}));
+  const taskForeground = AppState.addEventListener('change', state => { if (state === 'active') { tasks.wake(); delegationDelivery.wake(); } });
   let surface: DesktopSurface | null = null;
   let windowSurface: WindowSurface | null = null;
   const ownedStreamBindings = new Set(['stream-only-device', `stream-only-device-${store.agentId}`]);
@@ -423,7 +425,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
+    invalidate() { if (!alive) return; alive = false; voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } delegationDelivery.close(); taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
   hostRevokers.set(key, () => bridge.invalidate());
   return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(),

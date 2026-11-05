@@ -108,6 +108,7 @@ export declare class NativeSessionStore {
         name: string;
         ticketId: string;
     }): Promise<void>;
+    receiveDelegationNotice(sessionId:string, message:SessionMessage):Promise<void>;
     conversation(sessionId: string): SessionConversation;
     getChatTitle(sessionId: string): string;
     setVoiceMode(sessionId: string, voiceMode: boolean): Promise<void>;
@@ -173,3 +174,7 @@ export interface SessionEventsSseLifecycle<TEvent> {
 
 
 export function createSessionEventsSseLifecycle<TEvent>(options: SessionEventsSseLifecycleOptions<TEvent>): SessionEventsSseLifecycle<TEvent>;
+
+export type DelegationBinding = {deviceId:string; agentId:string; sessionId:string; taskId:string; runId:string; employeeName:string; originName:string; ticketId?:string};
+export function delegationMessage(input:{senderName:string;recipientName:string;deviceId:string;agentId:string;sessionId:string;taskId:string;ticketId?:string;message:string}):Record<string,unknown>;
+export function delegationCompletion(binding:DelegationBinding,outcome:unknown):SessionMessage|null;
