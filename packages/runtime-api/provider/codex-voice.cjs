@@ -136,3 +136,11 @@ function codexVoiceMessage(threadId, transcript, timestamp = new Date()) {
       nativeItemId: transcript.id, source: transcript.source ?? 'native_voice_transcript' } };
 }
 module.exports.codexVoiceMessage = codexVoiceMessage;
+
+/** Closed user-facing failures; native transport errors can contain private data. */
+function codexVoiceFailureMessage(message) {
+  return typeof message === 'string' && /no native root CA certificates/i.test(message)
+    ? 'Voice could not connect to its native agent because the app’s certificate trust store is unavailable.'
+    : 'Native voice disconnected. Check the saved actions in this chat before trying again.';
+}
+module.exports.codexVoiceFailureMessage = codexVoiceFailureMessage;

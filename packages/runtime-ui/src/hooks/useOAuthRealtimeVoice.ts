@@ -222,6 +222,21 @@ export function useOAuthRealtimeVoice(
     return stop;
   }, [options.runtimeDeviceId, stop]);
   useEffect(() => {
+    const nativeFailed = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      const owned = call.current;
+      if (!(owned instanceof OAuthRealtimeVoice) || !owned.callId || detail?.callId !== owned.callId ||
+          scope.current !== `${callbacks.current.agentId}:${detail?.sessionId}`) return;
+      const message = typeof detail.message === 'string' ? detail.message : 'Native voice disconnected.';
+      reportDevVoice('native-call-failed', { message });
+      stop();
+      setError(message);
+      setRecordingState('error');
+    };
+    window.addEventListener('aglitNativeCodexVoiceFailed', nativeFailed);
+    return () => window.removeEventListener('aglitNativeCodexVoiceFailed', nativeFailed);
+  }, [stop]);
+  useEffect(() => {
     const endWhenHidden = () => {
       if (
         document.visibilityState === 'hidden' &&

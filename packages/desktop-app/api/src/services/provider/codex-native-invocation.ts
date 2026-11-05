@@ -1,7 +1,7 @@
 import { projectCodexResponse } from '@aglit-ai/runtime-api/provider/codex-response-stream';
 import { formatUntrustedToolData } from '@aglit-ai/runtime-api/provider/prompt';
 import { holdClosingCodexHistoryHome, releaseCodexHistoryHomeLaunch } from './codex-history-home-custody';
-import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoiceMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoiceMessage, codexVoiceFailureMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
 import type { CodexHistoryOwner } from '@aglit-ai/runtime-api/provider/codex-history';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import type { CodexRuntimeTools } from './codex-runtime-tools';
@@ -841,8 +841,9 @@ export class CodexNativeConversation {
     if (message.params?.threadId === this.threadId &&
         ['thread/realtime/closed', 'thread/realtime/error'].includes(message.method ?? '')) {
       clearInterval(this.voiceAuthorityTimer); this.voiceAuthorityTimer = undefined;
-      if (message.method === 'thread/realtime/error') this.voiceBroker?.emitEventToSession(this.options.sessionId,
-        { type: 'provider_error', message: 'Native voice disconnected. Check the saved actions before retrying.' }, this.options.agentId);
+      if (this.voiceCallId) this.voiceBroker?.emitEventToSession(this.options.sessionId,
+        { type: 'provider_error', source: 'native_voice_error', nativeVoiceCallId: this.voiceCallId,
+          message: codexVoiceFailureMessage(message.params?.message) }, this.options.agentId);
       this.voiceLease = false; this.voiceCallId = undefined; this.voiceTranscript = undefined;
       this.voice?.close();
       this.voice = undefined;

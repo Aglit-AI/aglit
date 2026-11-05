@@ -35,6 +35,15 @@ that its error panel clears if loading recovers. A cached warm launch does not
 establish that the original uncached startup failure is fixed. After SDP succeeds,
 continue observing native realtime errors: negotiation followed by disconnection
 before speech or tool events fails the voice case.
+The native WebSocket can fail after WebRTC audio succeeds. On mobile, specifically
+reject `no native root CA certificates found`: HMR cannot replace that Rust TLS
+implementation. Require the candidate's native cohort to include the mobile CA
+policy repair, then verify speech cards and an actual tool turn after SDP. Public
+connections must validate certificates using the supplied trusted roots; explicit
+CA file/directory overrides retain their failures and must not fall back silently.
+On both Desktop and Mobile, a native voice error/close must stop the matching
+audio call and show its error. Replayed failures from an earlier call must not stop
+a newer call. An active call indicator with a dead native agent fails acceptance.
 
 Record the installed native/Codex versions, served source, original device,
 agent and native thread IDs, and the original screenshots and tool receipts.

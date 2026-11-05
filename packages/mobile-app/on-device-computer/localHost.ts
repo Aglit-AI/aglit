@@ -13,7 +13,7 @@ import { computerStorageBinding, type LocalComputerRef } from './computerRegistr
 import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore';
 import { createMobileNativeRuntime, nativeRuntimeBase64 } from './nativeRuntime';
 import { bindNativeCodexAccount, isMobileCodexAccount, mobileComputerInstructions, mobileCodexVoiceRpc, mobileCodexVoicePlan } from './provider';
-import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoicePlanEligible } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoicePlanEligible, codexVoiceFailureMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeVoiceGateway } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -305,13 +305,13 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         const transcribe = createCodexVoiceTranscript(threadId, call.callId,
           transcript => store.publishNativeVoiceTranscript(sessionId, threadId, transcript));
         let failed = false;
-        const failVoice = async () => {
+        const failVoice = async (message?: string) => {
           if (failed || voiceCall !== call) return;
           failed = true;
           try {
             await store.publishNativeVoiceTranscript(sessionId, threadId, {
               id: `voice:${call.callId}:error`, role: 'assistant', realtimeSessionId: call.callId, source: 'native_voice_error',
-              text: 'Voice disconnected. Check the saved actions in this chat before trying again.',
+              text: codexVoiceFailureMessage(message),
             });
           } finally { await voiceGateway.stop(call.callId); }
         };
@@ -337,9 +337,9 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
               .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[email]')
               .replace(/[A-Za-z0-9_+\/=-]{24,}/g, '[redacted]')
               .slice(0, 1000));
-            void failVoice().catch(() => {});
+            void failVoice(String(message.params.message || '')).catch(() => {});
           } else if (call.negotiated && message.method === 'thread/realtime/closed')
-            void voiceGateway.stop(call.callId);
+            void failVoice().catch(() => {});
         });
         const answer = await call.owner.gateway.answerOffer({ callId: input.callId, sdp: input.sdp, voice: input.voice });
         call.negotiated = true;
