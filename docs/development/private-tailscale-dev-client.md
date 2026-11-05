@@ -53,6 +53,11 @@ source mismatch. A running packager status does not prove updates compile: inspe
 the current bundle response and HMR update stream. Keep source mappings for shared
 crypto exports in Metro. Do not add `@refresh reset` to the computer registry hook
 or dispose an unchanged native binding when Fast Refresh reapplies its effects.
+Metro's disabled package-export resolver must still honor the crypto package's
+explicit `react-native` export entries. Missing a newly added shared subpath can
+leave `/status` healthy while the iOS bundle returns HTTP 500. Check the current
+real bundle response after a config change, then reload only the owning Metro
+LaunchAgent so its native source mapping is actually adopted.
 The binding includes the `openLocalHost` implementation, not just the computer
 and account. A changed host implementation must be adopted through its owned
 cleanup/rebind; retaining the old closure can leave voice negotiation working
