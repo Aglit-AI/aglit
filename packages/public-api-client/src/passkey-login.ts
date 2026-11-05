@@ -66,8 +66,12 @@ async function runBrowserPasskeyCeremony(url: string, signal: AbortSignal): Prom
   if (!canVerifyInline(url)) throw new Error('Open Aglit on the authentication domain to use your passkey.');
   if (!isSecureContext || !navigator.credentials) throw new Error('This browser does not support passkeys.');
   const ticket = target.hash.slice(1);
-  const call = async (action: string, extra = {}) => {
-    const result = await fetch(`${target.origin}/api/users/auth/passkeys/${action}`, {
+  const paths = {
+    options: '/api/users/auth/passkeys/options',
+    verify: '/api/users/auth/passkeys/verify',
+  } as const;
+  const call = async (action: keyof typeof paths, extra = {}) => {
+    const result = await fetch(new URL(paths[action], target.origin).toString(), {
       method: 'POST', credentials: 'omit', signal,
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket, ...extra }),
     });
