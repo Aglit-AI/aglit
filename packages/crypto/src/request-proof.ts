@@ -16,8 +16,12 @@ export function canonicalRemoteRequestPath(path: string): string {
   if (!pathname.startsWith('/')) pathname = '/' + pathname;
   // Signature fields are transport metadata, never authorization inputs.
   for (const key of ['_sig', '_nonce', '_ts', '_v']) url.searchParams.delete(key);
-  url.searchParams.sort();
-  const query = url.searchParams.toString();
+  // The React Native URLSearchParams polyfill does not reliably sort keys.
+  // Sort entries by UTF-16 key order so every platform signs the same route.
+  const entries = Array.from(url.searchParams.entries()).sort(([left], [right]) =>
+    left < right ? -1 : left > right ? 1 : 0
+  );
+  const query = new URLSearchParams(entries).toString();
   return pathname + (query ? '?' + query : '');
 }
 
