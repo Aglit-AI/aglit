@@ -30,7 +30,7 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
   const settingsOpen = useSettingsStore(state => state.isOpen);
   const deviceId = useRemoteScopeStore(state => state.deviceId), epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const [attempt, setAttempt] = useState(0), [failure, setFailure] = useState<string | null>(null);
-  const scope = JSON.stringify([agentId, deviceId, epoch, attempt, useModelProxy, settingsOpen]);
+  const scope = JSON.stringify([agentId, deviceId, epoch, attempt, useModelProxy, settingsOpen, user?.id ?? user?.email ?? null]);
   const [result, setResult] = useState<{ scope: string; catalog: Catalog | null; accounts?: Account[]; proxyingEnabled: boolean; supportsProxySelection: boolean } | null>(null);
   const loaded = result?.scope === scope, catalog = loaded ? result.catalog : null;
   useEffect(() => {
@@ -75,11 +75,21 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
       <legend className={labelClassName}>Provider</legend>
       <div role="radiogroup" aria-label="AI provider" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {providerOptions.map(option => <CustomerSetupProviderButton key={option.value} id={option.value} label={option.label}
-          icon={option.icon} appearance={appearance} selected={!useModelProxy && provider === option.value}
+          icon={option.icon} appearance={appearance} selected={provider === option.value}
           connected={Boolean(directModels?.some(value => value.provider === option.value))}
           unsupported={option.value === 'antigravity'} unavailableLabel={option.value === 'antigravity' ? 'Unavailable' : undefined}
           accountSetupRequired={false} disabled={disabled || !loaded || option.value === 'antigravity'}
           onSelect={() => {
+            const proxy = user && result?.proxyingEnabled && onModelProxyChange && onConnectionChange
+              ? accounts?.find(account => account.kind === 'remote' && account.available && account.models.length > 0)
+              : undefined;
+            if (proxy) {
+              const next = proxy.models.find(value => value.provider === option.value) ?? proxy.models[0];
+              onModelProxyChange?.(true);
+              onConnectionChange?.(proxy.id);
+              onChange(next.provider as Provider, next.id);
+              return;
+            }
             if (!useModelProxy && option.value === provider) return;
             onConnectionChange?.(null);
             onModelProxyChange?.(false);

@@ -1,3 +1,4 @@
+import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
 import { useEffect, useRef, useState } from 'react';
 import { GlassSelectMenu } from '../shared/GlassSelectMenu';
 import { ProviderIcon } from './ProviderIcon';
@@ -34,7 +35,7 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
   const connected = state?.account.status === 'connected';
   const supported = mobileOAuthProviders.filter(provider => state?.capabilities?.some(value => value.provider === provider && value.supported) ?? provider === 'codex');
   return <div className="space-y-5">
-    <p className="text-sm text-neutral-500">Connect an account for this phone’s mini computer. Sign-in opens in the native app.</p>
+    <p className="text-sm text-neutral-500">Choose a provider and model for this phone’s mini computer. <ExistingModelsLoginLink />.</p>
     <label className="block space-y-2 text-sm font-medium">Provider
       <GlassSelectMenu ariaLabel="AI provider" value={state?.account.provider ?? null}
         options={supported.map(provider => ({ value: provider, label: customerProviderLabels[provider], icon: <ProviderIcon provider={provider} /> }))}

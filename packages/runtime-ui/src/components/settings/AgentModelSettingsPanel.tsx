@@ -1,3 +1,4 @@
+import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
 import { AdvancedApiKeySettings } from '../setup/AdvancedApiKeySettings';
 import { ProviderSetupDialog } from '../setup/ProviderSetupDialog';
 import { getRemoteRuntime } from '../../config/remote-runtime';
@@ -72,7 +73,7 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
   };
 
   return <div className="space-y-5">
-    <p className="text-sm text-neutral-500">Choose the provider and model for new chats.</p>
+    <p className="text-sm text-neutral-500">Choose the provider and model for new chats. <ExistingModelsLoginLink />.</p>
     <ProviderModelSelector key={accountRevision} agentId={agentId} provider={provider} model={model}
       connectionId={connectionId} onConnectionChange={setConnectionId}
       showAccountControls={false} appearance="light" useModelProxy={useModelProxy} onModelProxyChange={setUseModelProxy} disabled={!ready || saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {

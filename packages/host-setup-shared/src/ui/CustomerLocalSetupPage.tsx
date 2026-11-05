@@ -257,7 +257,6 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     setDraft(current => ({ ...current, primaryProvider: provider,
       providers: connected ? [...new Set([...current.providers.filter(accountAvailable), provider])] : current.providers.filter(accountAvailable),
       model: current.primaryProvider === provider ? current.model : defaultModelFor(provider) }));
-    if (!connected) connectSelectedProvider(provider);
   }
   const models = modelsFor(draft.primaryProvider);
   const requiresConfigurationSave = state?.requiresConfigurationSave === true;
