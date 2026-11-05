@@ -7179,7 +7179,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         openAgentConfigForTarget({
           agentId: normalizePrimaryAssistantAgentId(target.agentId) ?? ROOT_AGENT_ID,
           agentName: target.agentName,
-          device: target.device,
+          device: useLocalDesktopTransport && target.device?.deviceId === headerSelectorSelectedDeviceId ? undefined : target.device,
         });
       }}
     />
