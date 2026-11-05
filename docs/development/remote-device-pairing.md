@@ -22,7 +22,7 @@ sequenceDiagram
   Phone->>Phone: Approve sign-in to reveal code until original expiry
 ```
 
-Source implementation is prepared; physical iOS/Android delivery and dialog acceptance have not yet been verified.
+Local development verification on November 4, 2026 used the actual destination session service, file storage, push service and mobile dialog source, with isolated development accounts/keys and a loopback notification receiver. Enrolled iOS and Android recipients decrypted matching codes with valid sender signatures; an unenrolled recipient was excluded. The plaintext code was absent from relay envelopes and native presentation JSON. The browser preview required approval before revealing the code, and entering that displayed code at the destination created an active session; reuse was rejected. The dialog also closed when a shortened preview expiry elapsed. Replaying the summary did not duplicate delivery, and cancellation during delayed recipient lookup suppressed delivery. The mobile parser rejected another account and an expired challenge. Physical APNs/FCM delivery, installed-app notification tapping, foreground/background restoration and account switching remain unverified; the shared QA iPhone was reserved by another chat.
 
 The client pins an identity only after mutual code authentication, confirmation verification and signature/transcript verification. Pairing state is local and cannot be asserted by a response boolean. Existing pins and independently bundled managed-device anchors cannot be silently replaced. Unpinned legacy sessions fail closed and request code pairing. When recurring 2FA is disabled, first-time identity pairing still requires a code; a verified browser can subsequently reuse its trust normally.
 
