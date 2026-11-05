@@ -1289,9 +1289,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const mobileComputerAccount = remoteAuthBootstrapReady && shouldShowNativeLogin ? DEVICE_LOCAL_COMPUTER_SCOPE
     : hasSession && userEmail && remoteAuthBootstrapReady
       ? userEmail.trim().toLowerCase() : null;
-  // Account login returns to the retained app page. Only signed-out startup
-  // opens a local computer automatically; signed-in computers require selection.
-  const localComputers = useMobileComputers(mobileComputerAccount, Boolean(shouldShowNativeLogin && mobileComputerAccount && !launchScopedChatTarget && !notificationChatTarget && !scopedChatTarget?.sessionId), Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
+  // With no remote computers, the phone is the computer. Explicit remote/chat
+  // destinations still win over the local default after account login.
+  const openMobileComputerAutomatically = Boolean(
+    mobileComputerAccount && (shouldShowNativeLogin || hasNoAccessibleEmployees) &&
+    !launchScopedChatTarget && !notificationChatTarget && !scopedChatTarget?.deviceId
+  );
+  const localComputers = useMobileComputers(mobileComputerAccount, openMobileComputerAutomatically, Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
   const remoteEmployeeAccount = hasSession && !shouldShowNativeLogin && remoteAuthBootstrapReady
     ? userEmail?.trim().toLowerCase() ?? null : null;
   // The native local-computer document has no public-auth transport. Supply its
@@ -3130,6 +3134,16 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     );
   }
 
+  if (!shouldShowNativeLogin && openMobileComputerAutomatically) {
+    return <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
+      <StatusBar style="dark" backgroundColor="#f3f4f7" />
+      <Text accessibilityRole={localComputers.error ? 'alert' : 'text'} style={styles.mobileWebShellLoadingText}>
+        {localComputers.error ? `Unable to open your mobile computer. ${localComputers.error}` : 'Opening your mobile computer…'}
+      </Text>
+      {localComputers.error && <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry</Text></Pressable>}
+    </View>;
+  }
+
   if (shouldShowNativeLogin) {
     if (!nativeAccountRequested && localComputers.error) return <View style={[styles.safeArea, { justifyContent: 'center', padding: 24, gap: 16 }]}>
       <Text accessibilityRole="alert">Unable to open your mobile computer. {localComputers.error}</Text>
@@ -3214,8 +3228,6 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         bridgeScript={mobileWebBridgeScript + (computerDocument?.script ?? '')}
         reloadKey={webViewReloadKey}
         loadingError={!mobileWebChatSource ? remoteDevicesError : null}
-        noEmployees={!mobileWebChatSource && hasNoAccessibleEmployees}
-        onOpenMobileEmployee={localComputers.reopen}
         onRetry={() => {
           handleMobileWebViewRenderReady(false);
           injectMobileWebViewBridgeRepair(chatWebViewRef, 'retry-remote-session');
@@ -3309,11 +3321,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   if (localComputers.active) retainedComputer.current = localComputers.active;
   const mountedComputer = localComputers.active ?? retainedComputer.current;
   const invitationVisible = Boolean(pendingInvitation.teamId && !shouldShowNativeLogin && !isSwitchingAccount);
-  const computerVisible = Boolean(localComputers.visible && !nativeAccountRequested && !isSwitchingAccount && !invitationVisible);
+  const computerVisible = Boolean((localComputers.visible || (openMobileComputerAutomatically && localComputers.active)) && !nativeAccountRequested && !isSwitchingAccount && !invitationVisible);
   const remoteSurfaceMounted = useRef(false);
   if (mobileWebChatSource) remoteSurfaceMounted.current = true;
   const remoteSurfaceVisible = !shouldShowNativeLogin && !isSwitchingAccount &&
-    remoteAuthBootstrapReady && pendingInvitation.ready && !computerVisible && !invitationVisible;
+    remoteAuthBootstrapReady && pendingInvitation.ready && !computerVisible && !invitationVisible &&
+    !openMobileComputerAutomatically;
   // Keep the remote document below native login/loading/computer overlays.
   // Native auth/crypto handlers still reject stale account scopes.
   return <View style={{ flex: 1 }}>
