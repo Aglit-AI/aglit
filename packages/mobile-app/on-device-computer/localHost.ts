@@ -75,7 +75,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       agentId: persistence.agentId, deviceId: runtime.state().device_id,
       state: () => runtime.state(), persistence, uuid: Crypto.randomUUID,
       runner: ({ sessionId, clientMessageId, threadId, timing, taskId }, publish) => runtime.createSessionRunner({
-        getChatTitle: () => store.conversation(sessionId).title,
+        getChatTitle: () => store.getChatTitle(sessionId),
         approveTool: (id, input, signal): Promise<boolean> => store.requestToolApproval(sessionId, id, input, signal),
         requestUserInput: (request, signal) => store.requestUserInput(sessionId, request, signal),
         setChatTitle: title => store.setChatTitle(sessionId, title),

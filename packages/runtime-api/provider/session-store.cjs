@@ -438,6 +438,7 @@ class NativeSessionStore {
         });
     }
     conversation(sessionId) { return restore(this.entry(sessionId).conversation); }
+    getChatTitle(sessionId) { return this.entry(sessionId).conversation.title; }
     async setVoiceMode(sessionId, voiceMode) {
         if (typeof voiceMode !== 'boolean') throw new Error('Invalid voice mode');
         await this.mutate(() => { this.entry(sessionId).conversation.sessionContext.voiceMode = voiceMode; });

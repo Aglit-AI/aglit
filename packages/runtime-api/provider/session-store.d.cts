@@ -109,6 +109,7 @@ export declare class NativeSessionStore {
         ticketId: string;
     }): Promise<void>;
     conversation(sessionId: string): SessionConversation;
+    getChatTitle(sessionId: string): string;
     setVoiceMode(sessionId: string, voiceMode: boolean): Promise<void>;
     /** Native-host capability only. The store owns the original chat binding. */
     nativeThreadId(sessionId: string): string;
