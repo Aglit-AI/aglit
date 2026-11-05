@@ -241,7 +241,7 @@ components:
           items: {$ref: '#/components/schemas/RegisteredDeviceDescriptor'}
         available:
           type: array
-          maxItems: 16
+          maxItems: 160
           items: {$ref: '#/components/schemas/RegisteredDeviceDescriptor'}
     PipelineNativeAuthorizationRequest: {"type":"object","additionalProperties":false,"required":["sourceDeviceId","sourcePipelineId","repositoryUrl","branch","configPath"],"properties":{"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"repositoryUrl":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","minLength":1,"maxLength":200},"configPath":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?:[a-zA-Z0-9._-]+/)*\\.aglit/pipelines\\.yaml$"},"scopeKind":{"type":"string","enum":["workspace","owner-account"]}}}
     PipelineNativeAuthorization: {"type":"object","additionalProperties":false,"required":["sourceDeviceId","sourcePipelineId","repositoryUrl","branch","configPath","id","actorEmail","sourceKeyFingerprint","targetDeviceId","createdAt"],"properties":{"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"repositoryUrl":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","minLength":1,"maxLength":200},"configPath":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?:[a-zA-Z0-9._-]+/)*\\.aglit/pipelines\\.yaml$"},"id":{"type":"string","format":"uuid"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"createdAt":{"type":"string","format":"date-time"},"revokedAt":{"type":"string","format":"date-time"},"scopeKind":{"type":"string","enum":["workspace","owner-account"]},"ownerId":{"type":"string","minLength":1,"maxLength":256},"targetKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"oneOf":[{"required":["sourceDeviceId","sourcePipelineId","repositoryUrl","branch","configPath","id","actorEmail","sourceKeyFingerprint","targetDeviceId","createdAt","scopeKind","ownerId","targetKeyFingerprint"],"properties":{"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"repositoryUrl":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","minLength":1,"maxLength":200},"configPath":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?:[a-zA-Z0-9._-]+/)*\\.aglit/pipelines\\.yaml$"},"id":{"type":"string","format":"uuid"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"createdAt":{"type":"string","format":"date-time"},"revokedAt":{"type":"string","format":"date-time"},"scopeKind":{"const":"owner-account"},"ownerId":{"type":"string","minLength":1,"maxLength":256},"targetKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"not":{"required":["workspaceId"]},"type":"object","additionalProperties":false},{"required":["sourceDeviceId","sourcePipelineId","repositoryUrl","branch","configPath","id","actorEmail","sourceKeyFingerprint","targetDeviceId","createdAt","workspaceId"],"properties":{"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"repositoryUrl":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","minLength":1,"maxLength":200},"configPath":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?:[a-zA-Z0-9._-]+/)*\\.aglit/pipelines\\.yaml$"},"id":{"type":"string","format":"uuid"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"createdAt":{"type":"string","format":"date-time"},"revokedAt":{"type":"string","format":"date-time"},"scopeKind":{"const":"workspace"},"ownerId":{"type":"string","minLength":1,"maxLength":256},"targetKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"not":{"anyOf":[{"required":["ownerId"]},{"required":["targetKeyFingerprint"]}]},"type":"object","additionalProperties":false}]}
@@ -1394,6 +1394,17 @@ components:
         kind:
           type: string
           enum: [laptop, phone, tablet, printer, peripheral]
+        runtime:
+          type: object
+          additionalProperties: false
+          required: [kind, nativeId, hostDeviceId]
+          description: Discovered virtual runtime identity on its original host. Omitted for physical devices.
+          properties:
+            kind: {type: string, enum: [android_emulator, ios_simulator]}
+            nativeId: {type: string, minLength: 1}
+            hostDeviceId: {type: string, minLength: 1}
+            avdName: {type: string, minLength: 1}
+            runtimeId: {type: string, minLength: 1}
         platform:
           type: string
           enum: [mac, win, linux, ios, android, other]
@@ -2156,8 +2167,8 @@ paths:
   /agents/{agentId}/devices:
     get:
       operationId: getAgentDevices
-      summary: List assigned and connected phones on the employee's original host
-      description: Requires the authenticated device owner; native identifiers and transport configuration are never returned.
+      summary: List assigned devices, connected phones and existing simulators on the employee's original host
+      description: Requires the authenticated device owner; private transport endpoints and credentials are never returned. Existing shutdown iOS simulators are listed offline without starting them.
       x-remote-access: true
       x-aglit-local-sdk-alternative: true
       security: [{oauth: []}, {localSdk: []}]
@@ -2165,7 +2176,7 @@ paths:
         - {name: agentId, in: path, required: true, schema: {type: string, minLength: 1}}
       responses:
         '200':
-          description: Bridge readiness and connected phones
+          description: Bridge readiness and physical or virtual device inventory
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AgentDeviceSettings'}
@@ -2174,8 +2185,8 @@ paths:
         '503': {description: Original phone bridge unavailable}
     post:
       operationId: attachAgentDevice
-      summary: Attach a connected phone to the employee's existing computer
-      description: Revalidates the phone on its original host. Never moves an existing assignment or accepts transport configuration from the caller.
+      summary: Attach a discovered physical device or existing simulator to the employee's computer
+      description: Revalidates the target on its original host. Never moves an existing assignment, starts a runtime or accepts transport configuration from the caller.
       x-remote-access: true
       x-aglit-local-sdk-alternative: true
       security: [{oauth: []}, {localSdk: []}]

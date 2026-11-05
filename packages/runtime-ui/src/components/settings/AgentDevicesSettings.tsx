@@ -33,26 +33,26 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
         { input: { agentId, device_id: selected } });
       setInventory(next); setSelected(next.available[0]?.deviceId ?? '');
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Unable to attach this phone.');
+      setError(failure instanceof Error ? failure.message : 'Unable to attach this device.');
     } finally { setBusy(false); }
   };
   return <div className="space-y-4 rounded-2xl border border-neutral-200 bg-white p-4 text-xs text-neutral-800 sm:p-5">
     <div>
-      <h3 className="font-semibold text-neutral-950">Phones</h3>
-      <p className="mt-2 leading-5 text-neutral-500">Connect a phone by USB and approve any USB access requests on its computer, then add it below. Registered phones are available in the chat’s device menu and Anywhere Access.</p>
+      <h3 className="font-semibold text-neutral-950">Phones and simulators</h3>
+      <p className="mt-2 leading-5 text-neutral-500">Connect a phone by USB and approve its trust request, or select an existing iOS simulator or connected Android emulator on this computer’s original host. Registered devices are available in the chat’s device menu and Anywhere Access. Start offline simulators on their host before viewing them.</p>
     </div>
     {error && <p role="alert" className="text-amber-800">{error}</p>}
-    {inventory?.devices.some(device => device.kind === 'phone') && <ul className="divide-y divide-neutral-100 rounded-xl border border-neutral-200 px-3">
-      {inventory.devices.filter(device => device.kind === 'phone').map(device => <li key={device.deviceId} className="flex items-center justify-between gap-3 py-3">
+    {inventory?.devices.some(device => ['phone', 'tablet'].includes(device.kind)) && <ul className="divide-y divide-neutral-100 rounded-xl border border-neutral-200 px-3">
+      {inventory.devices.filter(device => ['phone', 'tablet'].includes(device.kind)).map(device => <li key={device.deviceId} className="flex items-center justify-between gap-3 py-3">
         <span>{device.displayName}</span><span className="text-neutral-500">{device.availability === 'online' ? 'Connected' : device.availability === 'offline' ? 'Disconnected' : 'Attached'}</span>
       </li>)}
     </ul>}
     <div className="space-y-3">
-      <label className="block text-neutral-600">Connected phone
+      <label className="block text-neutral-600">Phone or existing simulator
         <select value={selected} onChange={event => setSelected(event.target.value)} disabled={busy || !inventory?.available.length}
           className="mt-2 block w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-neutral-900">
-          {!inventory?.available.length && <option value="">{busy ? 'Finding connected phones…' : 'No new phones connected'}</option>}
-          {inventory?.available.map(device => <option key={device.deviceId} value={device.deviceId}>{device.displayName}</option>)}
+          {!inventory?.available.length && <option value="">{busy ? 'Finding devices…' : 'No unregistered devices found'}</option>}
+          {inventory?.available.map(device => <option key={device.deviceId} value={device.deviceId}>{device.displayName}{device.availability === 'offline' ? ' — Offline' : ''}</option>)}
         </select>
       </label>
       <div className="flex gap-2">

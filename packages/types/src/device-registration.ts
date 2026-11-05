@@ -144,6 +144,7 @@ export function getEmployeeRegisteredDevices(
       displayName: device.displayName,
       kind: device.kind,
       capabilities: [...device.capabilities],
+      ...(device.runtime ? { runtime: { ...device.runtime } } : {}),
       capabilityLabels: device.capabilities.map(capability => capabilityLabels[capability]),
       ...(device.platform ? { platform: device.platform } : {}),
       ...(device.icon ? { icon: device.icon } : {}),
@@ -187,10 +188,31 @@ export function projectRegisteredDevice(value: unknown): RegisteredDeviceDescrip
   ) {
     throw new Error(`Invalid device platform: ${deviceId}`);
   }
+  let runtime: RegisteredDeviceDescriptor['runtime'];
+  if (device.runtime !== undefined) {
+    const value = device.runtime as Record<string, unknown>;
+    if (!value || typeof value !== 'object' || Array.isArray(value) ||
+        !['android_emulator', 'ios_simulator'].includes(String(value.kind)) ||
+        Object.keys(value).sort().join(',') !== (value.kind === 'android_emulator'
+          ? 'avdName,hostDeviceId,kind,nativeId' : 'hostDeviceId,kind,nativeId,runtimeId') ||
+        !['phone', 'tablet'].includes(String(device.kind)) ||
+        (value.kind === 'android_emulator' ? device.platform !== 'android' ||
+          typeof value.nativeId !== 'string' || !/^emulator-[0-9]+$/.test(value.nativeId) ||
+          typeof value.avdName !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(value.avdName)
+          : device.platform !== 'ios' || typeof value.nativeId !== 'string' ||
+          !/^[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}$/i.test(value.nativeId) ||
+          typeof value.runtimeId !== 'string' || !/^com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+$/.test(value.runtimeId)) ||
+        !normalizeDeviceString(value.hostDeviceId) || value.hostDeviceId !== normalizeDeviceString(value.hostDeviceId))
+      throw new Error(`Invalid virtual device runtime: ${deviceId}`);
+    runtime = { kind: value.kind as 'android_emulator' | 'ios_simulator', nativeId: value.nativeId as string,
+      hostDeviceId: value.hostDeviceId as string,
+      ...(value.kind === 'android_emulator' ? { avdName: value.avdName as string } : { runtimeId: value.runtimeId as string }) };
+  }
   return {
     deviceId,
     displayName,
     kind: device.kind as RegisteredDeviceDescriptor['kind'],
+    ...(runtime ? { runtime } : {}),
     capabilities: [...new Set(device.capabilities)] as RegisteredDeviceDescriptor['capabilities'],
     capabilityLabels: [
       ...new Set(device.capabilities as RegisteredDeviceDescriptor['capabilities']),
@@ -212,8 +234,8 @@ export interface RegisteredDeviceDefinition {
 /** Private runtime routing. Never serialize this structure into an inventory response. */
 export type RegisteredDeviceConnection =
   | { transport: 'desktop'; hostDeviceId: string }
-  | { transport: 'ios_bridge'; hostDeviceId: string; udid: string; bridgeUrl: string }
-  | { transport: 'adb'; hostDeviceId: string; serial: string; host: string; port: number };
+  | { transport: 'ios_bridge'; hostDeviceId: string; udid: string; bridgeUrl: string; simulatorRuntimeId?: string }
+  | { transport: 'adb'; hostDeviceId: string; serial: string; host: string; port: number; avdName?: string };
 
 export interface RegisteredDeviceRuntime {
   deviceId: string;
@@ -333,6 +355,8 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
         hostDeviceId,
         udid: requiredString(connection.udid, 'native identity'),
         bridgeUrl,
+        ...(target.descriptor.runtime?.kind === 'ios_simulator'
+          ? { simulatorRuntimeId: requiredString(connection.simulatorRuntimeId, 'simulator runtime') } : {}),
       };
     } else if (connection.transport === 'adb') {
       if (target.descriptor.platform !== 'android')
@@ -350,10 +374,20 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
         serial: requiredString(connection.serial, 'native identity'),
         host: requiredString(connection.host, 'ADB host'),
         port: Number(connection.port),
+        ...(target.descriptor.runtime ? { avdName: requiredString(connection.avdName, 'AVD identity') } : {}),
       };
     } else {
       throw new Error('Unsupported registered device transport');
     }
+    const virtual = target.descriptor.runtime;
+    if (virtual && (virtual.hostDeviceId !== hostDeviceId || (virtual.kind === 'android_emulator'
+      ? routing.transport !== 'adb' || virtual.nativeId !== routing.serial || virtual.avdName !== routing.avdName
+      : routing.transport !== 'ios_bridge' || virtual.nativeId !== routing.udid || virtual.runtimeId !== routing.simulatorRuntimeId)))
+      throw new Error('Virtual device runtime must match its original host routing');
+    if (routing.transport === 'ios_bridge' && /^[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}$/i.test(routing.udid) && !virtual)
+      throw new Error('iOS simulator registration requires explicit runtime identity');
+    if (routing.transport === 'adb' && /^emulator-/.test(routing.serial) && !target.descriptor.runtime)
+      throw new Error('Android emulator registration requires explicit runtime identity');
     return {
       deviceId,
       connection: routing,

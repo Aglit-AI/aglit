@@ -1,6 +1,6 @@
 # Registering connected phones
 
-Use the existing **Agent Settings → Equipment → Phones** flow. Connect a phone
+Use **Agent Settings → Equipment → Phones and simulators**. Connect a phone
 by USB, approve the host's USB/accessory request and the phone's trust/debugging
 request when presented, then select **Add device**. In a chat's computer viewer,
 choose the registered phone from the device menu to view, tap, swipe and type.
@@ -42,9 +42,63 @@ an additional app-level consent migration. Native transport data stays private.
   host's ADB server, configured through `AGLIT_ANDROID_ADB_HOST` (`host:port`,
   default port 5037), or that host's unique registered ADB endpoint. The runtime
   needs its admitted Android platform-tools client; `AGLIT_ANDROID_ADB_PATH`
-  supports existing nonstandard installations. Unauthorized, offline and emulator
-  entries are excluded. Do not expose ADB to the public network. Continuous video
+  supports existing nonstandard installations. Unauthorized and offline entries
+  are excluded. An already configured, connected Android emulator can use the same
+  Add device flow. Discovery requires both an emulator serial and `ro.kernel.qemu=1`,
+  then reads the existing AVD name. Its public descriptor retains `kind: phone` and
+  `platform: android`, with explicit `runtime.kind: android_emulator`, `nativeId`,
+  `avdName` and original `hostDeviceId`. Private ADB routing must match those fields;
+  capture and input recheck the AVD identity before use.
+  The serial and AVD name identify the configured runtime, not an immutable VM
+  instance: recreating an AVD under the same name cannot be detected by these
+  checks. The identity read and subsequent ADB action are separate operations;
+  host lifecycle changes must remain excluded during an authorized control lease.
+  Discovery and these checks alone do not provide instance attestation.
+  The client cannot supply
+  these fields or change the original host. Registration does not create or start
+  an emulator, install a runtime, or grant additional access. Desktop VMs are
+  not supported by this registration path. Virtual discovery/control
+  evidence does not establish physical-device or Store acceptance.
+  Do not expose ADB to the public network. Continuous video
   additionally requires the existing configured scrcpy server artifact.
+
+- **iOS simulators:** the same authenticated original-host bridge exposes existing
+  available iOS runtimes through `GET /simulators`. Both booted and shutdown
+  devices can be registered; shutdown devices appear offline. Descriptors retain
+  `kind: phone` or `tablet`, `platform: ios`, and `runtime.kind: ios_simulator`
+  with the exact simulator UDID, runtime identifier and original host identity.
+  Registration and discovery never boot, install, clone or create a runtime.
+  Capture rechecks the exact booted simulator before using `simctl io screenshot`.
+  Input additionally needs the host's existing idb executable selected by
+  `AGLIT_IOS_SIMULATOR_IDB_PATH` and `AGLIT_IOS_SIMULATOR_COMPANIONS`, a private
+  JSON map from uppercase simulator UDID to its already running `127.0.0.1:port`
+  companion. No companion is started implicitly. The bridge checks companion
+  UDID, simulator type and booted state before sending bounded input, and maps
+  captured pixels to the companion's logical screen points. Without that
+  configuration the simulator advertises viewing only. Existing bridges need
+  the updated bridge runtime and its `host-ios-simulators.js` module; older
+  bridges retain physical discovery without claiming simulator support.
+
+For agent inventory use `p1_employee` with `{"action":"list_devices"}`. Supply
+`employee_id` from the authenticated roster to filter one employee, or omit it
+for self and visible teammates. Each result includes the employee's primary
+computer and assigned physical/virtual device descriptors, capabilities and
+last-observed availability. It does not discover unregistered hardware on peers,
+start runtimes, reserve input, or grant access. Refresh **Phones and simulators**
+on the owning employee to discover and register existing targets first.
+
+```mermaid
+flowchart LR
+  Host[Original host discovery] --> Registration[Employee device assignment]
+  Registration --> Inventory[Employee list_devices]
+  Registration --> Viewer[Authorized device viewer]
+  Viewer --> Bridge[Existing authenticated bridge]
+  Bridge --> Target[Exact physical device or existing simulator]
+```
+
+Source compilation and schema checks do not establish installed-host, simulator
+input or physical-device acceptance. Qualify capture and harmless input on the
+original authorized host before reporting live completion.
 
 Each platform reports connection/setup problems separately, so an unavailable
 phone bridge does not block registration through the other platform. USB device
