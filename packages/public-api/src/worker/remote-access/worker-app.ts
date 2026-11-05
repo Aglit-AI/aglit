@@ -49,7 +49,7 @@ import {
 import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess } from './team-device-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
-import { resolveRemoteRouteInputs } from './request-scope';
+import { REMOTE_PIPELINE_DEVICE_CATALOG_PATH, resolveRemoteRouteInputs } from './request-scope';
 import { isVoiceWebSocketPath, readVoiceWebSocketProtocol, VOICE_WEBSOCKET_PROTOCOL } from './voice-websocket-protocol';
 
 export {
@@ -1425,7 +1425,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         return c.json({ error: 'private_ssh_owner_required' }, 403);
     }
     if (principal.kind === 'public' || principal.kind === 'handler-capability') return empty;
-    const pipelineCatalog = inputs.pathname === '/remote-access/api/pipelines' && !inputs.target.explicitDevice;
+    const pipelineCatalog = inputs.pathname === REMOTE_PIPELINE_DEVICE_CATALOG_PATH ||
+      (inputs.pathname === '/remote-access/api/pipelines' && !inputs.target.explicitDevice);
     const suppliedDevices = [...inputs.claims.deviceIds];
     const workspaceIds = [...inputs.claims.workspaceIds];
     if (principal.kind !== 'human') {
@@ -4089,6 +4090,7 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
   } else {
     const scopedPatterns = [...REMOTE_ACCESS_PROXY_ROUTE_PATTERNS];
     scopedPatterns.push(...SESSION_SYNC_PATHS);
+    scopedPatterns.push(REMOTE_PIPELINE_DEVICE_CATALOG_PATH);
     scopedPatterns.forEach(registerScopedMiddleware);
   }
 
@@ -4104,11 +4106,10 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
 
   routeApp.get(WORKSPACE_BRANDING_LOGO_PATH, handleWorkspaceBrandingLogoRequest);
   routeApp.get('/remote-access/api/workspace-branding/logo', handleWorkspaceBrandingLogoRequest);
-  // This aggregate returns authorized transport destinations only. Pipeline contents
-  // stay encrypted between each runtime and the viewer; the Worker never decrypts.
-  routeApp.get('/remote-access/api/pipelines', async (c, next) => {
+  // Account-level discovery stays outside the encrypted remote-access namespace.
+  // Pipeline contents remain on each device's encrypted transport.
+  routeApp.get(REMOTE_PIPELINE_DEVICE_CATALOG_PATH, async c => {
     const context = getAuthorizedRemoteContext(c);
-    if (context.inputs.target.explicitDevice) return next();
     if (context.principal.kind !== 'human') return c.json({ error: 'Human authentication required' }, 403);
     if (new URL(c.req.url).search) return c.json({ error: 'Invalid pipeline catalog query' }, 400);
     c.header('Cache-Control', 'private, no-store');
@@ -4124,6 +4125,11 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
         };
       })) };
     return c.json(catalog);
+  });
+  routeApp.get('/remote-access/api/pipelines', (c, next) => {
+    if (getAuthorizedRemoteContext(c).inputs.target.explicitDevice) return next();
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ error: 'encrypted_device_route_required' }, 410);
   });
   registerRemoteDesktopRealtimeRoutes(routeApp, remoteDesktopRealtimeHandlers);
   for (const routePattern of REMOTE_ACCESS_PROXY_ROUTE_PATTERNS) {
@@ -4145,10 +4151,22 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
     if (principal instanceof Response) return principal;
     if (principal.kind !== 'human' || principal.mechanism === 'impersonation')
       return c.json({ error: 'Human authentication required' }, 403);
+    const devDeviceId = env.DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
+    if (!devDeviceId) return c.json({ error: 'Vite dev device not configured' }, 404);
+    let identity;
+    try {
+      identity = await enrolledComputerIdentity(env, devDeviceId);
+    } catch {
+      return c.json({ error: 'Dev device authorization unavailable' }, 503);
+    }
+    if (!identity || identity.ownerUserId !== (principal.user.registeredUserId || principal.user.id))
+      return c.json({ error: 'Dev device access denied' }, 403);
     try {
       const viteOrigin = new URL(viteServerUrl);
       // Filesystem URLs stay under the local Vite server's own strict FS allowlist.
-      if (!isLoopbackHostname(viteOrigin.hostname))
+      if (!['http:', 'https:'].includes(viteOrigin.protocol) ||
+          !isLoopbackHostname(viteOrigin.hostname) || viteOrigin.username || viteOrigin.password ||
+          viteOrigin.pathname !== '/' || viteOrigin.search || viteOrigin.hash)
         return c.json({ error: 'Vite dev server not configured' }, 404);
       const viteUrl = new URL(c.req.path, viteOrigin);
       if (viteUrl.origin !== viteOrigin.origin)

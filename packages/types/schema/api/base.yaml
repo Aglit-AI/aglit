@@ -39,7 +39,7 @@ tags:
       Authenticated user chat API with two-factor authentication (2FA).
       Requires valid user session and optional 2FA verification.
       Supports request signing and end-to-end encryption.
-  - name: Remote Access - Webhooks
+  - name: Integrations - Webhooks
     description: |
-      Webhook delivery endpoints for triggering tasks via remote access.
-      Routes are exposed via subdomain routing for published agents.
+      API-key authenticated third-party webhook delivery for task triggers.
+      These integrations are outside the remote device E2EE channel.

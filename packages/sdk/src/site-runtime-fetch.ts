@@ -1,5 +1,6 @@
 import { createPublicApiSecurityManager, type PublicApiSecurityBootstrapPayload } from '@aglit-ai/public-api-client/browser-remote-session-manager';
-import { verifyRemoteBootstrapIdentity } from '@aglit-ai/public-api-client/browser-device-identity';
+import { authenticateRemoteDevicePairing, verifyRemoteBootstrapIdentity } from '@aglit-ai/public-api-client/browser-device-identity';
+import type { DevicePairingRequest } from '@aglit-ai/crypto/remote-device-pairing';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types/generated/runtime-api-types';
 import type { FetchLike } from './http';
@@ -28,6 +29,8 @@ const enterVerificationCode = (deviceId: string, signal?: AbortSignal): Promise<
     const input = document.createElement('input');
     input.autocomplete = 'one-time-code';
     input.inputMode = 'numeric';
+    input.pattern = '[0-9]{6}';
+    input.maxLength = 6;
     input.required = true;
     const submit = document.createElement('button');
     submit.type = 'submit';
@@ -107,7 +110,7 @@ export function createAuthenticatedSiteRuntimeFetch(options: SiteRuntimeFetchOpt
       signingKeyExtractable: false,
       logPrefix: '[SiteRuntime]',
       request: async body => {
-        const auth = async (verification?: { challengeId: string; code: string }) => {
+        const auth = async (verification?: { challengeId: string; pairing: DevicePairingRequest }) => {
           const prepared = runtime.prepare(RuntimeApiEndpoint.AUTHENTICATE, {
             ...body, deviceId,
             signingKeyAlgorithm: body.signingKeyAlgorithm === 'Ed25519' || body.signingKeyAlgorithm === 'RSA-SHA256'
@@ -136,7 +139,13 @@ export function createAuthenticatedSiteRuntimeFetch(options: SiteRuntimeFetchOpt
             : typeof challenge.challengeId === 'string' ? challenge.challengeId : null;
           if (!challengeId) throw new Error('Complete this computer’s existing access verification before connecting');
           const code = await enterVerificationCode(deviceId, options.signal);
-          payload = await auth({ challengeId, code });
+          payload = await authenticateRemoteDevicePairing({
+            code,
+            binding: { deviceId, authenticatedEmail: email, challengeId, clientInstanceId,
+              clientSigningPublicKey: body.signingPublicKey,
+              clientEncryptionPublicKey: body.encryptionPublicKey },
+            request: pairing => auth({ challengeId, pairing }),
+          }) ?? {};
         }
         if (payload.authenticated !== true) throw new Error('Computer verification was not accepted');
         return payload as PublicApiSecurityBootstrapPayload;
