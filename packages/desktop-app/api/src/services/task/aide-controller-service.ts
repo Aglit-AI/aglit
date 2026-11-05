@@ -354,8 +354,11 @@ export class AideControllerService {
 
   private intent(journal: AideControllerJournal, task: Task, record: AideExperimentRecord,
     kind: Intent['kind'], prompt: string): Intent {
-    return { kind, recordId: record.id, taskId: randomUUID(), runId: randomUUID(), sessionId: randomUUID(),
-      agentId: journal.root.agentId, prompt,
+    const taskId = randomUUID(), runId = randomUUID(), sessionId = randomUUID();
+    return { kind, recordId: record.id, taskId, runId, sessionId,
+      agentId: journal.root.agentId,
+      prompt: `Your current execution task/run/session: ${taskId}/${runId}/${sessionId}.\n\n` +
+        'Rename or finish only your current execution task. The original controller and producer identities below are references, not your task.\n\n' + prompt,
       name: `[AIDE ${kind === 'review' ? 'QA' : record.mode} ${journal.records.indexOf(record) + 1}] ${task.name}`.slice(0, 200) };
   }
   private async bindIntent(journal: AideControllerJournal): Promise<void> {
