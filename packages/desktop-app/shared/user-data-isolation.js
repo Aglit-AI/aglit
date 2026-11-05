@@ -32,9 +32,11 @@ function assertIsolatedDevUserDataPath(userDataPath, packagedUserDataPath) {
   const packaged = resolveStoragePath(packagedUserDataPath);
   const relative = path.relative(packaged, candidate);
   if (!relative || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`))) {
-    throw new Error(
+    const error = new Error(
       'Development runtime state must be isolated; use AGLIT_DEV_USE_PACKAGED_USER_DATA=1 for API-backed shared data'
     );
+    error.code = 'AGLIT_DEV_PROFILE_DENIED';
+    throw error;
   }
 }
 
