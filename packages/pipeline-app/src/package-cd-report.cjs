@@ -246,7 +246,7 @@ function parsePipelineStepAttempt(value) {
   return value;
 }
 function parsePipelineExecution(value) {
-  requirePipeline(closed(value,['run','steps','attempts','attemptsTruncated','stages','config'])&&['run','steps','attempts','attemptsTruncated'].every(key=>Object.hasOwn(value,key))&&typeof value.attemptsTruncated==='boolean'&&Array.isArray(value.steps)&&value.steps.length>=1&&value.steps.length<=17&&
+  requirePipeline(closed(value,['run','steps','attempts','attemptsTruncated','stages','config'])&&['run','steps','attempts','attemptsTruncated'].every(key=>Object.hasOwn(value,key))&&typeof value.attemptsTruncated==='boolean'&&Array.isArray(value.steps)&&value.steps.length>=1&&value.steps.length<=128&&
     Array.isArray(value.attempts)&&value.attempts.length<=128,'Invalid pipeline execution');
   const run=parsePipelineRun(value.run),steps=new Set(),ids=new Set(),numbers=new Set();
   for(const step of value.steps){
