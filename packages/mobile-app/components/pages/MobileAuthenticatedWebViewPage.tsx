@@ -1,3 +1,4 @@
+import { ACCOUNT_SESSION_SYNC_PATH } from '@aglit-ai/types';
 import { mobileAppBoundDomains } from '../../config/mobileBrowserPolicy';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
@@ -88,6 +89,7 @@ export function MobileAuthenticatedWebViewPage({
   const retainedSource = useRef(source);
   if (!retainedSource.current && source && 'uri' in source && isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) retainedSource.current = source;
   const documentSource = retainedSource.current;
+
   const openLegalDocument = useMobileLegalDocuments();
   const openSubscriptionPlans = useMobileSubscriptionPlans();
   const documentUrlRef = useRef<string | undefined>(
@@ -129,6 +131,7 @@ export function MobileAuthenticatedWebViewPage({
         webViewRef.current.injectJavaScript(script);
       },
       recover: () => {
+        const hadDocument = retainedDocumentReady.current;
         retainedDocumentReady.current = false;
         setShellVisible(false);
         setWebViewFailed(false);
@@ -136,7 +139,7 @@ export function MobileAuthenticatedWebViewPage({
         // Resume the current route; only Android needs a new native instance
         // after renderer death. Ordinary retries keep the existing WebView.
         recoveryInputs.current.onRetry();
-        if (Platform.OS === 'android') setProcessGeneration(value => value + 1);
+        if (Platform.OS === 'android' || !hadDocument) setProcessGeneration(value => value + 1);
         else webViewRef.current?.reload();
       },
       exhausted: () => {
@@ -187,6 +190,17 @@ export function MobileAuthenticatedWebViewPage({
     (webViewFailed || loadTimedOut
       ? 'Unable to open Aglit. Please retry, or return to sign in.'
       : null);
+  const retryDocument = () => {
+    const next = recoveryInputs.current.source;
+    if (next && 'uri' in next && isTrustedMobileWebUrl(next.uri, TRUSTED_MOBILE_WEB_ORIGIN)) retainedSource.current = next;
+    retainedDocumentReady.current = false;
+    documentRetryBlocked.current = false;
+    documentBridgeInjectionPendingRef.current = true;
+    setWebViewFailed(false); setLoadTimedOut(false); setShellVisible(false);
+    onRetry();
+    // Replay the native-owned bootstrap form, rather than GET-reloading its POST URL.
+    setProcessGeneration(value => value + 1);
+  };
   const recoveryContent = noEmployees ? (
     <View
       style={{
@@ -254,7 +268,7 @@ export function MobileAuthenticatedWebViewPage({
       {openSubscriptionPlans ? <Pressable accessibilityRole="button" onPress={openSubscriptionPlans} style={{ padding: 16 }}>
         <Text style={{ color: '#0369a1' }}>Pro · Anywhere Access</Text>
       </Pressable> : null}
-      <Pressable accessibilityRole="button" onPress={onRetry} style={{ padding: 16 }}>
+      <Pressable accessibilityRole="button" onPress={retryDocument} style={{ padding: 16 }}>
         <Text style={{ color: '#0369a1', fontWeight: '600' }}>Try again</Text>
       </Pressable>
       <Pressable accessibilityRole="button" onPress={onReturnToSignIn} style={{ padding: 16 }}>
@@ -408,7 +422,7 @@ export function MobileAuthenticatedWebViewPage({
   }, [safeAreaScript, webViewRef]);
 
   if (!documentSource || !('uri' in documentSource) || !isTrustedMobileWebUrl(documentSource.uri, TRUSTED_MOBILE_WEB_ORIGIN)) {
-    return <View style={styles.mobileWebShellLoading}>{recoveryContent}</View>;
+    return <View collapsable={false} testID="aglit-remote-source-unavailable" style={styles.mobileWebShellLoading}>{recoveryContent}</View>;
   }
 
   return (
@@ -417,7 +431,7 @@ export function MobileAuthenticatedWebViewPage({
       behavior={Platform.OS === 'android' ? 'padding' : undefined}
       enabled={Platform.OS === 'android' && nativeKeyboardVisible}
     >
-      <WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains}
+      <WebView testID="aglit-authenticated-webview" limitsNavigationsToAppBoundDomains={mobileAppBoundDomains}
         key={processGeneration}
         ref={webViewRef}
         source={documentSource}
@@ -456,6 +470,12 @@ export function MobileAuthenticatedWebViewPage({
         setSupportMultipleWindows
         onShouldStartLoadWithRequest={request => {
           if (request.isTopFrame !== false && request.navigationType === 'click' && openLegalDocument(request.url)) return false;
+          // The native-owned POST bootstrap must finish before SPA navigation can retain a document.
+          if (request.isTopFrame !== false && isTrustedMobileWebUrl(request.url, TRUSTED_MOBILE_WEB_ORIGIN) &&
+              new URL(request.url).pathname === ACCOUNT_SESSION_SYNC_PATH) {
+            retainedDocumentReady.current = false;
+            return true;
+          }
           const decision = retainedMobileWebNavigationDecision(request, TRUSTED_MOBILE_WEB_ORIGIN, retainedDocumentReady.current);
           if (decision === 'route') {
             webViewRef.current?.injectJavaScript(buildRetainedMobileRouteScript(request.url));

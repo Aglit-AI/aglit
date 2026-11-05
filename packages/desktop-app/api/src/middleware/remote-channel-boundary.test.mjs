@@ -51,7 +51,9 @@ test('actual Express server prefix registration denies every content path before
 test('bootstrap is exact and terminating; future subpaths and method variants cannot inherit exemption',async()=>{
  const app=appGraph();
  assert.equal((await request(app,'/remote-access/api/auth','GET')).status,200);
- assert.equal((await request(app,'/remote-access/api/auth','POST')).status,200);
+ assert.equal((await request(app,'/remote-access/api/auth','POST')).status,405);
+ assert.equal((await request(app,'/remote-access/api/auth/bootstrap','POST')).status,200);
+ for(const method of ['GET','HEAD','PUT','PATCH','DELETE'])assert.equal((await request(app,'/remote-access/api/auth/bootstrap',method)).status,405);
  for(const method of ['HEAD','PUT','PATCH','DELETE'])assert.equal((await request(app,'/remote-access/api/auth',method)).status,405);
  for(const path of ['/remote-access/api/auth/private','/api/auth','/remote-access/api/notification-assets/id/private'])assert.equal((await request(app,path)).status,401);
  assert.equal((await request(app,'/remote-access/api/health?details=true')).raw.includes('"status":"ok"'),true);

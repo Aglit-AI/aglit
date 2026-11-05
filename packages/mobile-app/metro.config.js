@@ -218,6 +218,21 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     };
   }
 
+  // Package exports are disabled for pnpm compatibility below. Honor the
+  // crypto package's explicit native exports so new shared auth modules do
+  // not require another hard-coded Metro alias (or a stale dist build).
+  if (moduleName.startsWith('@aglit-ai/crypto/')) {
+    const subpath = './' + moduleName.slice('@aglit-ai/crypto/'.length);
+    const exports = JSON.parse(fs.readFileSync(path.join(cryptoPackageRoot, 'package.json'), 'utf8')).exports;
+    const nativeEntry = exports?.[subpath]?.['react-native'];
+    if (typeof nativeEntry === 'string' && nativeEntry.startsWith('./src/')) {
+      const filePath = path.resolve(cryptoPackageRoot, nativeEntry);
+      if (filePath.startsWith(path.join(cryptoPackageRoot, 'src') + path.sep) && fs.existsSync(filePath)) {
+        return { type: 'sourceFile', filePath };
+      }
+    }
+  }
+
   const mobileDependencyEntryPath = mobileDependencyEntryMap[moduleName];
   if (mobileDependencyEntryPath) {
     return {
@@ -291,5 +306,13 @@ config.server = {
     };
   },
 };
+
+// Public environment values are compiled into modules. Reusing a transform
+// from another export can silently send a development client to production.
+const publicEnvironment = Object.entries(process.env)
+  .filter(([key]) => key.startsWith('EXPO_PUBLIC_'))
+  .sort(([left], [right]) => left.localeCompare(right));
+config.cacheVersion = `${config.cacheVersion || '1.0'}:${require('node:crypto')
+  .createHash('sha256').update(JSON.stringify(publicEnvironment)).digest('hex')}`;
 
 module.exports = config;

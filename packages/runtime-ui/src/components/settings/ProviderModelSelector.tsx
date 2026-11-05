@@ -1,13 +1,16 @@
 import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import { ProviderSetupDialog } from '../setup/ProviderSetupDialog';
 import { useEffect, useMemo, useState } from 'react';
-import { RuntimeApiEndpoint, PROVIDER_MODELS, getProviderModels, providerDisplayLabel, type Provider, type RuntimeApi } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, getProviderModels, providerDisplayLabel, type Provider, type RuntimeApi } from '@aglit-ai/types';
 import { GlassSelectMenu } from '../shared/GlassSelectMenu';
-import { CustomerSetupModelSelect } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
+import { CustomerSetupModelSelect, CustomerSetupProviderButton, customerProviderLabels } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 import { getRuntimeAPI } from '../../api/runtime-api';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
+import { useAuth } from '../../hooks/useAuth';
+import { ModelProxySettings } from '../setup/ModelProxySettings';
+import { AdvancedApiKeySettings } from '../setup/AdvancedApiKeySettings';
 import { ProviderIcon } from './ProviderIcon';
 
 type Catalog = { models: { id: string; name: string; provider: string }[]; defaultModel: string | null };
@@ -20,12 +23,14 @@ interface Props {
 }
 export function ProviderModelSelector({ agentId, provider, model, onChange, connectionId = null, onConnectionChange,
   disabled = false, appearance = 'dark', onValidityChange, useModelProxy = false, onModelProxyChange, showAccountControls = true }: Props) {
+  const { user } = useAuth();
+  const [proxyOpen, setProxyOpen] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
   const localDesktop = !getRemoteRuntime().enabled && typeof window !== 'undefined' && typeof (window as unknown as { electronAPI?: { invoke?: unknown } }).electronAPI?.invoke === 'function';
   const settingsOpen = useSettingsStore(state => state.isOpen);
   const deviceId = useRemoteScopeStore(state => state.deviceId), epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const [attempt, setAttempt] = useState(0), [failure, setFailure] = useState<string | null>(null);
-  const scope = JSON.stringify([agentId, deviceId, epoch, attempt, useModelProxy, settingsOpen]);
+  const scope = JSON.stringify([agentId, deviceId, epoch, attempt, useModelProxy, settingsOpen, user?.id ?? user?.email ?? null]);
   const [result, setResult] = useState<{ scope: string; catalog: Catalog | null; accounts?: Account[]; proxyingEnabled: boolean; supportsProxySelection: boolean } | null>(null);
   const loaded = result?.scope === scope, catalog = loaded ? result.catalog : null;
   useEffect(() => {
@@ -48,14 +53,14 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
   const accounts = loaded ? result.accounts : undefined;
   const directModels = accounts ? accounts.filter(account => account.kind === 'local' && account.available && !account.id.startsWith('local:pool:')).flatMap(account => account.models) : catalog?.models;
   const providerOptions = useMemo(() => {
-    const providers = !loaded ? [] : directModels ? [...new Set(directModels.map(value => value.provider))]
-      : (Object.keys(PROVIDER_MODELS) as Provider[]);
-    const options = providers.filter(value => !['aglit', 'mock'].includes(value)).map(value => ({ value, label: providerDisplayLabel(value as Provider), icon: <ProviderIcon provider={value} /> }));
-    if (loaded && result?.supportsProxySelection && result.proxyingEnabled) options.push({ value: 'model-proxy', label: 'Model Proxy', icon: <ProviderIcon provider="model-proxy" /> });
-    return options;
-  }, [loaded, directModels, result?.supportsProxySelection, result?.proxyingEnabled]);
-  const accountOptions = (accounts ?? []).filter(account => account.available && account.models.length && (useModelProxy ||
-    account.kind === 'local' && !account.id.startsWith('local:pool:') && account.models.some(value => value.provider === provider)));
+    const providers = [...new Set([...Object.keys(customerProviderLabels), ...(directModels ?? []).map(value => value.provider)])];
+    return providers.filter(value => !['aglit', 'mock'].includes(value)).map(value => ({ value,
+      label: customerProviderLabels[value as keyof typeof customerProviderLabels] ?? providerDisplayLabel(value as Provider),
+      icon: <ProviderIcon provider={value} /> }));
+  }, [directModels]);
+  const accountOptions = (accounts ?? []).filter(account => account.available && account.models.length && (
+    account.kind === 'local' && !account.id.startsWith('local:pool:') && account.models.some(value => value.provider === provider) ||
+    result?.proxyingEnabled && onModelProxyChange && (account.kind === 'remote' || account.id.startsWith('local:pool:'))));
   const account = accountOptions.find(value => value.id === connectionId) ?? (!connectionId && accountOptions.length === 1 ? accountOptions[0] : undefined);
   const availableModels = !loaded ? [] : account ? account.models.filter(value => useModelProxy || value.provider === provider)
     : accounts ? [] : catalog ? catalog.models.filter(value => value.provider === provider) : getProviderModels(provider).map(value => ({ ...value, provider: provider! }));
@@ -66,33 +71,64 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
   const buttonClassName = `w-full text-xs ${appearance === 'light' ? '!border-neutral-200 !bg-none !bg-white !text-neutral-950' : ''}`;
   const labelClassName = `text-xs font-medium ${appearance === 'light' ? 'text-neutral-600' : 'text-slate-300'}`;
   return <div className="space-y-4">
-    <label className="block space-y-1.5"><span className={labelClassName}>Provider</span>
-      <GlassSelectMenu value={useModelProxy ? 'model-proxy' : provider} options={providerOptions} disabled={disabled || !loaded} ariaLabel="AI provider" placeholder="Select a provider" buttonClassName={buttonClassName}
-        onChange={next => {
-          onConnectionChange?.(null);
-          onModelProxyChange?.(next === 'model-proxy');
-          if (next !== 'model-proxy') onChange(next as Provider, '');
-          else onChange(provider ?? 'codex', '');
-        }} />
-    </label>
+    <fieldset className="space-y-2">
+      <legend className={labelClassName}>Provider</legend>
+      <div role="radiogroup" aria-label="AI provider" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {providerOptions.map(option => <CustomerSetupProviderButton key={option.value} id={option.value} label={option.label}
+          icon={option.icon} appearance={appearance} selected={provider === option.value}
+          connected={Boolean(directModels?.some(value => value.provider === option.value))}
+          unsupported={option.value === 'antigravity'} unavailableLabel={option.value === 'antigravity' ? 'Unavailable' : undefined}
+          accountSetupRequired={false} disabled={disabled || !loaded || option.value === 'antigravity'}
+          onSelect={() => {
+            const proxy = user && result?.proxyingEnabled && onModelProxyChange && onConnectionChange
+              ? accounts?.find(account => account.kind === 'remote' && account.available && account.models.length > 0)
+              : undefined;
+            if (proxy) {
+              const next = proxy.models.find(value => value.provider === option.value) ?? proxy.models[0];
+              onModelProxyChange?.(true);
+              onConnectionChange?.(proxy.id);
+              onChange(next.provider as Provider, next.id);
+              return;
+            }
+            if (!useModelProxy && option.value === provider) return;
+            onConnectionChange?.(null);
+            onModelProxyChange?.(false);
+            onChange(option.value as Provider, '');
+          }} />)}
+      </div>
+    </fieldset>
     {accounts && <label className="block space-y-1.5"><span className={labelClassName}>Account</span>
-      <GlassSelectMenu value={account?.id ?? null} options={accountOptions.map(value => ({ value: value.id, label: value.name }))}
+      <GlassSelectMenu value={account?.id ?? null} options={accountOptions.map(value => ({ value: value.id, label: value.kind === 'remote' ? `Proxy through ${value.name}` : value.id.startsWith('local:pool:') ? `Account pool: ${value.name}` : value.name }))}
         disabled={disabled || !loaded || !onConnectionChange} ariaLabel="Provider account" placeholder="Select an account" buttonClassName={buttonClassName}
         onChange={id => {
           const selected = accountOptions.find(value => value.id === id); if (!selected) return;
+          const proxy = selected.kind === 'remote' || selected.id.startsWith('local:pool:');
+          onModelProxyChange?.(proxy);
           onConnectionChange?.(id);
-          const next = selected.models.find(value => useModelProxy || value.provider === provider);
+          const next = selected.models.find(value => proxy || value.provider === provider);
           onChange((next?.provider ?? provider ?? 'codex') as Provider, next?.id ?? '');
         }} />
     </label>}
-    <label className="block space-y-1.5"><span className={labelClassName}>Model</span>
-      <GlassSelectMenu value={model || null} options={modelOptions} disabled={disabled || !loaded || !modelOptions.length} ariaLabel="AI model" placeholder="Select a model" buttonClassName={buttonClassName}
-        onChange={id => { const selected = availableModels.find(value => value.id === id); if (selected) onChange(selected.provider as Provider, id); }} />
-    </label>
-    {result?.supportsProxySelection && !result.proxyingEnabled && <p className="text-xs text-neutral-500">Set up Model Proxy with <code>aglit models setup</code> to use a configured device or account pool.</p>}
+    <p role="status" className="text-xs text-neutral-500">{!loaded ? 'Checking voice eligibility…'
+      : !account ? 'Choose an account to check voice eligibility.'
+      : account.native_voice === true && account.available ? 'Voice available with this account.'
+      : 'Voice unavailable with this account.'}</p>
+    <CustomerSetupModelSelect fullWidth appearance={appearance} value={model} disabled={disabled || !loaded || !modelOptions.length}
+      onChange={id => { const selected = availableModels.find(value => value.id === id); if (selected) onChange(selected.provider as Provider, id); }}>
+      <option value="">Select a model</option>
+      {modelOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </CustomerSetupModelSelect>
+    {showAccountControls && user && result?.supportsProxySelection && !isMobileNativeRuntimeView() && <div className="space-y-3">
+      <button type="button" aria-expanded={proxyOpen} disabled={disabled} className="text-sm underline underline-offset-2"
+        onClick={() => { setProxyOpen(value => !value); setAttempt(value => value + 1); }}>Manage model sharing</button>
+      {proxyOpen && <ModelProxySettings standalone={appearance === 'light'} dialogZIndex={100016}
+        onSettingsChange={() => setAttempt(value => value + 1)} />}
+    </div>}
+    {showAccountControls && !isMobileNativeRuntimeView() && <AdvancedApiKeySettings key={provider} disabled={disabled} appearance={appearance} provider={provider} model={model}
+      onSaved={() => setAttempt(value => value + 1)} />}
     {showAccountControls && (localDesktop ? <div className="space-y-1.5">
       <button type="button" className="text-sm underline underline-offset-2" onClick={() => setAccountsOpen(true)}>Log in or switch provider account</button>
-      <ProviderSetupDialog accountSetupOnly zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />
+      <ProviderSetupDialog accountSetupOnly initialProvider={provider === 'custom' ? undefined : provider ?? undefined} zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />
     </div> : <p className="text-xs text-neutral-500">Add provider accounts in the desktop or mobile app on this mini computer.</p>)}
     {!loaded && failure !== scope && <p role="status" className="text-xs text-neutral-500">Checking available models…</p>}
     {failure === scope && <p role="alert" className="text-xs text-red-700">Couldn’t load models. <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}

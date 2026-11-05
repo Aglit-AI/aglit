@@ -3,7 +3,7 @@
 // Compile only: --dry-run cannot publish a Worker. Serving keeps its previous
 // snapshot until compilation succeeds. Auth keys and local storage stay put.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
-const {spawn}=require('node:child_process');
+const {spawn,execFileSync}=require('node:child_process');
 async function refresh(){
  const root=path.resolve(__dirname,'../..'),state=path.join(os.homedir(),'.aglit-ai/development/private-dev-api');
  const liveConfig=path.join(state,'wrangler.json'),previousConfig=fs.readFileSync(liveConfig);
@@ -12,7 +12,8 @@ async function refresh(){
  // Source changes may add a Durable Object. Refresh its local binding and
  // migration together with the compiled snapshot, preserving private settings.
  const canonical=require('smol-toml').parse(fs.readFileSync(path.join(root,'packages/public-api/wrangler.toml'),'utf8'));
- const bindings=[...(current.durable_objects?.bindings||[])],migrations=[...(current.migrations||[])];
+ const retiredClasses=new Set((canonical.migrations||[]).flatMap(migration=>migration.deleted_classes||[]));
+ const bindings=(current.durable_objects?.bindings||[]).filter(binding=>binding.script_name||!retiredClasses.has(binding.class_name)),migrations=[...(current.migrations||[])];
  for(const binding of canonical.durable_objects?.bindings||[]){
   const existing=bindings.find(item=>item.name===binding.name);
   if(existing&&existing.class_name!==binding.class_name)throw Error('Local Durable Object binding conflicts with source');
@@ -35,8 +36,13 @@ async function refresh(){
  fs.writeFileSync(path.join(build,'previous-worker.mjs'),previous,{mode:0o600});
  const publish=body=>{const temporary=target+'.next';fs.writeFileSync(temporary,body,{mode:0o600});fs.renameSync(temporary,target);};
  fs.writeFileSync(path.join(build,'previous-config.json'),previousConfig,{mode:0o600});
+ const configurationChanged=JSON.stringify(updatedConfig)!==JSON.stringify(current);
+ if(configurationChanged)writeConfig(JSON.stringify(updatedConfig,null,2));
  publish(next);
- if(JSON.stringify(updatedConfig)!==JSON.stringify(current))writeConfig(JSON.stringify(updatedConfig,null,2));
+ if(configurationChanged){
+  try{execFileSync('/bin/launchctl',['kickstart','-k',`gui/${process.getuid()}/ai.aglit.development.private-api`],{stdio:'pipe',timeout:15000});}
+  catch{publish(previous);writeConfig(previousConfig);throw Error('Private Dev API reload failed; restored previous snapshot and configuration');}
+ }
  const deadline=Date.now()+30000;
  while(Date.now()<deadline){
   try{

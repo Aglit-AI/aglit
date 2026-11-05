@@ -15,8 +15,8 @@ export function createCodexVoiceGateway(rpc: CodexVoiceRpc, ready: () => boolean
 
 export function supportsCodexVoice(provider: string | null | undefined, nativeAvailable?: boolean): boolean;
 export function codexVoicePlanEligible(plan: unknown): boolean;
-export type CodexVoiceTranscript = { id: string; role: 'user' | 'assistant'; text: string; realtimeSessionId: string; source?: 'native_voice_error' };
+export type CodexVoiceTranscript = { id: string; role: 'user' | 'assistant'; text: string; realtimeSessionId: string; finalized?: boolean; source?: 'native_voice_error' };
 export function createCodexVoiceTranscript(threadId: string, callId: string,
-  publish: (message: CodexVoiceTranscript) => Promise<void>
+  publish: (message: CodexVoiceTranscript) => Promise<void>, options?: { stream?: boolean }
 ): (message: { method?: string; params?: any }) => Promise<void> | undefined;
 export function codexVoiceMessage(threadId: string, transcript: CodexVoiceTranscript, timestamp?: Date | string): import('@aglit-ai/types').SessionMessage;

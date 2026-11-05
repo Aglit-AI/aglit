@@ -1,3 +1,4 @@
+import { buildMobileVerifiedIdentityScript } from '../utils/mobileSessionMaterialScript';
 import { MOBILE_WEB_AUTHN_SCRIPT } from '../utils/mobileNativeWebAuthn';
 import { AppState, Platform } from 'react-native';
 import { useMemo } from 'react';
@@ -20,6 +21,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     parseCompositeAgentId,
     remoteSessionIdToRestore,
     remoteSessionTokenToRestore,
+    verifiedIdentityToRestore,
     remoteSessionCookieResetKey,
     clientInstanceIdToRestore,
     signingKeysToRestore,
@@ -31,6 +33,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     remoteApiBaseUrl,
     remoteDeviceId,
     nativeSessionScopeId,
+    requiresNativeDeviceVerification,
   } = params;
   // Inject the access token as a cookie so <img> tags can authenticate
   // The security middleware checks for 'aglit_access_token' cookie
@@ -95,6 +98,20 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   var accountChanged = window.__AGLIT_MOBILE_ACCOUNT__ !== undefined &&
     window.__AGLIT_MOBILE_ACCOUNT__ !== nextAccount;
   window.__AGLIT_MOBILE_ACCOUNT__ = nextAccount;
+  var previousVerificationDevice = window.__AGLIT_NATIVE_REVERIFICATION_DEVICE__;
+  window.__AGLIT_NATIVE_REVERIFICATION_DEVICE__ = ${JSON.stringify(requiresNativeDeviceVerification ? embeddedDeviceId : null)};
+  if (window.__AGLIT_NATIVE_REVERIFICATION_DEVICE__) {
+    delete window.__AGLIT_REMOTE_SESSION_TOKEN__;
+    delete window.__AGLIT_RESTORED_REMOTE_SESSION_ID__;
+    delete window.__AGLIT_REMOTE_SESSION_ID__;
+    try {
+      ['aglit.remoteSession.token', 'aglit.remoteSession.sessionId'].forEach(function(key){ localStorage.removeItem(key); });
+      ['aglit_remote_session', 'aglit_remote_session_token'].forEach(function(name){ document.cookie=name+'=; path=/; Max-Age=0; SameSite=Lax'; });
+    } catch (_) {}
+    if (previousVerificationDevice !== window.__AGLIT_NATIVE_REVERIFICATION_DEVICE__) setTimeout(function(){
+      window.dispatchEvent(new CustomEvent('aglitNativeDeviceVerificationRequired'));
+    }, 0);
+  }
   if (accountChanged) {
     ['__AGLIT_REMOTE_USER_TOKEN__', '__AGLIT_REMOTE_USER_EMAIL__',
      '__AGLIT_REMOTE_SESSION_TOKEN__', '__AGLIT_RESTORED_REMOTE_SESSION_ID__',
@@ -506,6 +523,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       var remoteApiBaseUrl = ${JSON.stringify(remoteApiBaseUrl || null)};
       if (remoteApiBaseUrl && typeof remoteApiBaseUrl === 'string') {
         window.__API_BASE_URL__ = remoteApiBaseUrl;
+        window.__AGLIT_NATIVE_API_BASE_URL__ = remoteApiBaseUrl;
       }
       window.__REMOTE_RUNTIME_API_BASE_PATH__ = ${JSON.stringify(remoteApiBasePath)};
       window.__REMOTE_CHAT_BASE_PATH__ = '/remote-access';
@@ -672,6 +690,9 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     } catch (error) {
       console.warn('aglit-mobile-bridge-session-token-error', error);
     }
+
+    // Restore the independently verified native pin with this account/device session.
+    ${buildMobileVerifiedIdentityScript(embeddedDeviceId, verifiedIdentityToRestore)}
 
     // Inject remote client instance ID (device fingerprinting)
     try {

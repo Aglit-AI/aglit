@@ -1,3 +1,4 @@
+import type { MobileEmployeeExecutionMetadata } from './employeeTool';
 import schema from '@aglit-ai/types/schema/mobile-remote-manager-terminal.schema.json';
 import { createRuntimeApiClient, RuntimeApiEndpoint, type ToolInput } from '@aglit-ai/types';
 import * as ExpoCrypto from 'expo-crypto';
@@ -99,7 +100,7 @@ const observeCompletion = (entry: Capability, output: string) => {
 
 export type MobileRemoteManagerTerminal = {
   description: string;
-  execute(input: unknown, signal?: AbortSignal): Promise<Record<string, unknown>>;
+  execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata): Promise<Record<string, unknown>>;
 };
 
 /** A phone-originated terminal on the selected paired computer, not an SSH client. */
@@ -111,7 +112,7 @@ export function createMobileRemoteManagerTerminal(
   const opened = openedTerminals;
   return {
     description: 'Open a new dedicated terminal on one paired managed source computer, execute a single command, read its saved output, and close it. Use a saved source chat and its exact agent. open_terminal chooses a new server window; never pass an existing terminal ID. execute_command/read_terminal/close_terminal require the window_id returned here for this account and source chat. A submitted command can still be running; read until completion_observed is true. Another command is blocked while its outcome is unknown. A timeout has an unknown outcome, so inspect the source chat before retrying. This uses Aglit terminal authorization and is not native phone SSH. Never read or print credentials. Actions: open_terminal(source_device_id,source_agent_id,source_session_id); execute_command(the source fields,window_id,command); read_terminal(the source fields,window_id); close_terminal(the source fields,window_id). Unknown fields are rejected.',
-    async execute(rawInput, signal) {
+    async execute(rawInput, signal, metadata) {
       if (signal?.aborted) throw new Error('Remote terminal action stopped');
       validateNativeInput(schema, rawInput);
       const input = rawInput as TerminalInput;
@@ -142,8 +143,8 @@ export function createMobileRemoteManagerTerminal(
       const call = async (args: Record<string, unknown>, reason: string) => {
         const tool = buildMobileMcpToolCall({
           toolName: 'p1_terminal',
-          args: args as ToolInput<'p1_terminal'> & Record<string, unknown>,
-          reason,
+          args: { ...args, ...(metadata?.riskScore !== undefined ? { x_aglit_ai_risk_score: metadata.riskScore } : {}) } as ToolInput<'p1_terminal'> & Record<string, unknown>,
+          reason: metadata?.toolReason || reason,
           idPrefix: 'mobile-terminal',
         });
         let response: Record<string, unknown>;

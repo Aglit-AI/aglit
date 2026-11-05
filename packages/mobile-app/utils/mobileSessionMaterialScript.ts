@@ -22,9 +22,7 @@ export function buildMobileSessionMaterialScript(value: Material): string {
     'var cookie="; path=/; SameSite=Lax"+(location.protocol==="https:"?"; Secure":"");' +
     'document.cookie="aglit_remote_session="+encodeURIComponent(m.remoteSessionToken)+cookie;' +
     'document.cookie="aglit_remote_session_token="+encodeURIComponent(m.remoteSessionToken)+cookie;}' +
-    'if(m.verifiedIdentity&&m.remoteDeviceId){var identityScope=JSON.stringify([m.verifiedIdentity.accountId.trim().toLowerCase(),m.remoteDeviceId]);' +
-    'var pinKey="aglit.verified-device-identity.v2:"+encodeURIComponent(JSON.stringify([identityScope,m.remoteDeviceId]));' +
-    'var previous=localStorage.getItem(pinKey);if(previous&&previous!==m.verifiedIdentity.fingerprint)throw new Error("Computer identity changed");localStorage.setItem(pinKey,m.verifiedIdentity.fingerprint);}' +
+    buildMobileVerifiedIdentityScript(value.remoteDeviceId, value.verifiedIdentity) +
     'if(m.clientInstanceId){window.__AGLIT_REMOTE_CLIENT_ID__=m.clientInstanceId;' +
     'try{localStorage.setItem("aglit.remoteSession.clientId",m.clientInstanceId);}catch(_){}}' +
     'if(m.signingKeys)window.__AGLIT_RESTORED_SIGNING_KEYS__=m.signingKeys;' +
@@ -32,4 +30,16 @@ export function buildMobileSessionMaterialScript(value: Material): string {
     'window.__AGLIT_MOBILE_BRIDGE_READY__=true;' +
     'dispatchEvent(new CustomEvent("aglitMobileBridgeRuntimeUpdated",{detail:{source:"native-session-material",deviceId:m.remoteDeviceId}}));' +
     '})();true;';
+}
+
+/** Publish only the native-verified public pin; never mutate session/key material. */
+export function buildMobileVerifiedIdentityScript(remoteDeviceId: string | null, verifiedIdentity?: Material['verifiedIdentity']): string {
+  if (!verifiedIdentity) return '';
+  if (!remoteDeviceId || !/^[0-9a-f]{64}$/.test(verifiedIdentity.fingerprint) || !verifiedIdentity.accountId.trim())
+    throw new Error('Verified native identity required');
+  return '(function(){var m=' + JSON.stringify({ remoteDeviceId, verifiedIdentity }) + ';' +
+    'if(m.verifiedIdentity&&m.remoteDeviceId){var identityScope=JSON.stringify([m.verifiedIdentity.accountId.trim().toLowerCase(),m.remoteDeviceId]);' +
+    'var pinKey="aglit.verified-device-identity.v2:"+encodeURIComponent(JSON.stringify([identityScope,m.remoteDeviceId]));' +
+    'var previous=localStorage.getItem(pinKey);if(previous&&previous!==m.verifiedIdentity.fingerprint)throw new Error("Computer identity changed");localStorage.setItem(pinKey,m.verifiedIdentity.fingerprint);}' +
+    '})();';
 }

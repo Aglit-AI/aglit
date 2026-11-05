@@ -7,7 +7,7 @@ function fixture(){
  const app=new Hono();let dispatched=0;
  app.use('*',createAuthorizedRemoteMiddleware({authenticate:async()=>principal,authorize:async(c,inputs)=>{
   if(inputs.target.deviceId==='retired-dev'||inputs.credentials.remoteSessionToken==='retired-session')return c.json({error:'device_forbidden'},403);
-  return {deviceId:inputs.target.deviceId,workspaceId:null,selectedDevice:null,selectedRecord:null,visibleDevices:[],allowedDeviceIds:[],remoteSessionDeviceId:null};
+  return {deviceId:inputs.target.deviceId,workspaceId:null,selectedDevice:null,selectedRecord:null,visibleDevices:[],allowedDeviceIds:[]};
  }}));
  app.get('*',c=>{dispatched++;return c.json({deviceId:getAuthorizedRemoteContext(c).deviceId});});return {app,get dispatched(){return dispatched;}};
 }

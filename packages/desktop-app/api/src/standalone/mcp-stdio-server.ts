@@ -10,7 +10,7 @@
 
 import {
   LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION,
-  callLocalSdkHttp,
+  callLocalSdk,
   closeLocalSdkIpcConnections,
   executeTool,
   resolveLocalSdkConfigPath,
@@ -691,7 +691,7 @@ function makeHttpRequest(pathOrUrl: string, options: any = {}): Promise<any> {
   // Tool discovery, settings, version checks, and cleanup are SDK-scoped routes too. Keep them
   // on the same authenticated, token-rotation-aware localhost transport as tool execution.
   if (isLocalSdkTarget) {
-    return callLocalSdkHttp({
+    return callLocalSdk({
       method: options.method || 'GET',
       path: parsedUrl.pathname + parsedUrl.search,
       body: options.body,
@@ -877,10 +877,14 @@ const getToolApprovalModeForMcp = async (): Promise<ToolApprovalMode> => {
   return 'intelligent';
 };
 
-// Native Codex sessions discover vendor tools directly. No renamed wrapper fallback.
-const isNativeCodexWrapper = (id: string): boolean =>
-  process.env.AGLIT_CODEX_NATIVE_LIFECYCLE === '1' &&
-  (id === 'p1_codex_browser' || id === 'p1_codex_computer');
+// Existing threads retain their original dynamic catalogue. Attach the current
+// configured tools through MCP, preserving registry authorization and approvals.
+const nativeHistoryMcp = process.env.AGLIT_CODEX_NATIVE_LIFECYCLE === '1';
+const resolveSessionMcpToolIds = (configured: string[]): string[] =>
+  nativeHistoryMcp && !deployCanary
+    ? [...new Set([...configured, ...ALWAYS_ENABLED_TOOL_IDS])]
+        .filter(id => getToolSchema(id as any) && !getToolSchema(id as any)?.isRetired)
+    : resolveMcpCatalogToolIds(configured, ALWAYS_ENABLED_TOOL_IDS, deployCanary);
 
 const fetchToolsForMcp = async (toolIds: string[]): Promise<any[]> => {
   const toolsUrlBase = resolveTargetUrl('/user/tools');
@@ -904,8 +908,8 @@ function startToolsPrefetch() {
   const config = cachedAgentConfig;
   if (!config?.toolIds?.length) return; // No config yet
 
-  const toolIds = resolveMcpCatalogToolIds(config.toolIds, ALWAYS_ENABLED_TOOL_IDS, deployCanary)
-    .filter(id => !getToolSchema(id)?.isRetired && !isNativeCodexWrapper(id));
+  const toolIds = resolveSessionMcpToolIds(config.toolIds)
+    .filter(id => !getToolSchema(id)?.isRetired);
   process.stderr.write(`🚀 [MCP Stdio] Pre-fetching ${toolIds.length} tools...\n`);
   const startTime = Date.now();
 
@@ -1077,8 +1081,8 @@ function setupMCPHandlers(server: Server) {
       const agentToolIds = agentResponse.toolIds || [];
       // Always include core tools (respond_to_user, todo tools) that cannot be disabled
       const toolIdSet = new Set<string>(
-        resolveMcpCatalogToolIds(agentToolIds, ALWAYS_ENABLED_TOOL_IDS, deployCanary)
-          .filter(id => !getToolSchema(id)?.isRetired && !isNativeCodexWrapper(id))
+        resolveSessionMcpToolIds(agentToolIds)
+          .filter(id => !getToolSchema(id)?.isRetired)
       );
       // Type the tool contexts map properly for access to AgentToolContext properties
       const toolContexts: Partial<Record<string, Partial<AgentToolContext>>> =
@@ -1299,8 +1303,8 @@ function setupMCPHandlers(server: Server) {
         const aliasName = request.params.name;
         const resolvedName = resolveOriginalToolName(aliasName);
         const toolId = resolvedName;
-        if (!isAglitMcpTool(toolId)) throw new Error('This capability is not available through Aglit MCP.');
-        if (isNativeCodexWrapper(toolId)) throw new Error('Use the native Codex tools in this conversation.');
+        if (!isAglitMcpTool(toolId) && !(nativeHistoryMcp && toolAliasByOriginal.has(toolId)))
+          throw new Error('This capability is not available through Aglit MCP.');
         const args = { ...(request.params.arguments || {}) };
         if (deployCanary) assertDeployCanaryCall(toolId, args);
         const buildFriendlyReason = (toolName: string, toolArgs: Record<string, any>): string => {

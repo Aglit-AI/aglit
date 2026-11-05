@@ -1,0 +1,110 @@
+import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
+import { NativeModules, Platform } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
+import {
+  generateNonce, prepareSignedRemoteSessionRequest, signRaw,
+} from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { mobileDeviceIdentityStorageKey } from '../utils/mobileDeviceIdentity';
+import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
+
+type NativeSsh = {
+  createIdentity(): Promise<{ id: string; public_key: string }>;
+  execute(id: string, username: string, hostKey: string, url: string, headers: Record<string, string>, command: string, timeout: number):
+    Promise<{ output: string; exit_code: number; protocol: 'SSH-2.0'; host_key_verified: true }>;
+  close(id: string): Promise<void>;
+};
+export function describeMobileSshAccess() {
+  const available = Platform.OS === 'android' && !!NativeModules.MobileSsh;
+  return { ...describeSshAccess(), mobile_native_client: available,
+    mobile: available ? 'Native SSH execution is available on this phone. Use p1_employee with ssh_execute and an exact paired device_id, or the SSH terminal. The original host must opt in through Anywhere Access.' : 'This installed phone build does not include native SSH.',
+    mobile_connect: available ? 'ssh DEVICE_ID --command "COMMAND" in the phone terminal, or p1_employee request_json {"action":"ssh_execute","device_id":"DEVICE_ID","command":"COMMAND"}' : null };
+}
+
+export const mobileSshDescription = 'ssh_execute runs a real native SSH client on this phone through the existing paired-device tunnel. request_json: {"action":"ssh_execute","device_id":"EXACT_PAIRED_DEVICE_ID","command":"COMMAND","timeout_ms":30000}. The target must be the signed-in owner’s personal Mac with Anywhere Access enabled. SSH uses an ephemeral phone key and the host key received over the verified encrypted pairing; no passwords or arbitrary hosts/ports. Maximum 120 seconds and 1 MiB combined output. Commands have SSH exec semantics, not a persistent terminal. A timeout has an unknown outcome; inspect before retrying.';
+
+export function createMobileSsh(
+  getContext: () => NativeDeviceAssetContext,
+  ensureSession: (deviceId: string, signal?: AbortSignal) => Promise<void>,
+) {
+  return async (raw: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid SSH request');
+    const input = raw as Record<string, unknown>;
+    if (Object.keys(input).some(key => !['action', 'device_id', 'command', 'timeout_ms'].includes(key)) ||
+        input.action !== 'ssh_execute' || typeof input.device_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(input.device_id) ||
+        typeof input.command !== 'string' || !input.command.trim() || input.command.length > 16000 || input.command.includes('\0')) throw new Error('Invalid SSH request');
+    const timeout = input.timeout_ms ?? 30000;
+    if (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout < 1000 || timeout > 120000) throw new Error('SSH timeout must be 1000–120000 milliseconds');
+    const native: NativeSsh | undefined = NativeModules.MobileSsh;
+    if (Platform.OS !== 'android' || !native) throw new Error('This installed phone build does not include native SSH');
+    const deviceId = input.device_id;
+    if (signal?.aborted) throw new Error('SSH stopped');
+    const initial = getContext();
+    await ensureSession(deviceId, signal);
+    const context = getContext(), session = context.sessions[deviceId];
+    if (context.accountId !== initial.accountId || context.scopeId !== initial.scopeId || !context.deviceIds.includes(deviceId) ||
+        !session?.sessionToken || !session.serverPublicKey || session.verifiedAccountId !== context.accountId ||
+        !/^[0-9a-f]{64}$/.test(session.verifiedIdentityFingerprint ?? '')) throw new Error('Verified SSH pairing required');
+    const pinKey = mobileDeviceIdentityStorageKey(context.accountId!, deviceId);
+    const assertCurrent = async () => {
+      const current = getContext(), paired = current.sessions[deviceId];
+      if (signal?.aborted || !context.accountId || current.accountId !== context.accountId ||
+          current.scopeId !== context.scopeId || !current.deviceIds.includes(deviceId) ||
+          current.signing !== context.signing || current.encryption !== context.encryption ||
+          paired?.sessionToken !== session.sessionToken || paired.serverPublicKey !== session.serverPublicKey ||
+          paired.verifiedAccountId !== context.accountId || paired.verifiedIdentityFingerprint !== session.verifiedIdentityFingerprint ||
+          await SecureStore.getItemAsync(pinKey) !== session.verifiedIdentityFingerprint) throw new Error('SSH pairing or account changed');
+    };
+    await assertCurrent();
+    const url = new URL(context.runtimeBaseUrl);
+    if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Secure SSH transport required');
+    const route = (operation: 'open' | 'close' | 'stream') => {
+      const target = new URL(url);
+      target.pathname = '/remote-access/api/ssh/' + operation; target.search = ''; target.hash = '';
+      target.searchParams.set('deviceId', deviceId); return target;
+    };
+    const identity = await native.createIdentity();
+    let tunnelId: string | undefined, timer: ReturnType<typeof setInterval> | undefined;
+    let invalid = false, checking = false;
+    const cancel = () => { invalid = true; void native.close(identity.id); };
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      await assertCurrent();
+      const opened = await performVerifiedMobileDeviceRequest(context.scopeId, deviceId, {
+        method: 'POST', path: route('open').toString(), body: { public_key: identity.public_key },
+      }, () => ({ ...getContext(), signal }));
+      if (typeof opened.tunnel_id !== 'string' || !/^[a-f0-9-]{36}$/.test(opened.tunnel_id) ||
+          typeof opened.username !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(opened.username) ||
+          typeof opened.host_key !== 'string' || !/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(opened.host_key)) throw new Error('Invalid SSH endpoint identity');
+      tunnelId = opened.tunnel_id;
+      await assertCurrent();
+      const stream = route('stream'); stream.searchParams.set('tunnel_id', tunnelId);
+      const signed = prepareSignedRemoteSessionRequest({}, {
+        requestContext: { method: 'GET', path: stream.toString() }, signing: context.signing,
+        remoteSessionToken: session.sessionToken, headers: context.headers, generateNonce,
+        signRequest: ({ privateKeyBase64, dataToSign, algorithm }) => signRaw(privateKeyBase64, dataToSign, algorithm),
+      });
+      for (const [query, header] of [['_v', 'version'], ['_ts', 'timestamp'], ['_nonce', 'nonce'], ['_sig', 'signature']])
+        stream.searchParams.set(query, signed.headers['x-aglit-request-' + header]);
+      stream.protocol = 'wss:';
+      const headers: Record<string, string> = {};
+      for (const [key, value] of Object.entries(signed.headers))
+        if (['authorization', 'x-aglit-remote-session', 'x-aglit-user-email', 'x-aglit-client-instance', 'cookie', 'x-aglit-public-chat-session', 'x-aglit-csrf', 'x-aglit-authorization'].includes(key.toLowerCase())) headers[key] = value;
+      headers.Origin = url.origin;
+      timer = setInterval(() => {
+        if (checking) return;
+        checking = true; void assertCurrent().catch(cancel).finally(() => { checking = false; });
+      }, 1000);
+      if (invalid) throw new Error('SSH stopped');
+      const result = await native.execute(identity.id, opened.username, opened.host_key, stream.toString(), headers, input.command, timeout);
+      await assertCurrent();
+      if (invalid) throw new Error('SSH stopped; command outcome may be unknown');
+      return { success: result.exit_code === 0, device_id: deviceId, ...result, completion_observed: true };
+    } finally {
+      clearInterval(timer); signal?.removeEventListener('abort', cancel);
+      await native.close(identity.id).catch(() => {});
+      if (tunnelId) await performVerifiedMobileDeviceRequest(context.scopeId, deviceId, {
+        method: 'POST', path: route('close').toString(), body: { tunnel_id: tunnelId },
+      }, getContext).catch(() => { /* The server also closes on stream loss and owner revocation. */ });
+    }
+  };
+}

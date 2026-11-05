@@ -1,7 +1,11 @@
+import { sha256 } from '@noble/hashes/sha256';
 import * as SecureStore from 'expo-secure-store';
 import * as ExpoCrypto from 'expo-crypto';
 import {
   arrayBufferToBase64,
+  signRaw,
+  buildRemoteRequestProof,
+  generateNonce,
   decryptPayload,
   deriveAESKey,
   getManagedDeviceIdentityFingerprint,
@@ -31,6 +35,7 @@ export type BootstrapVerifiedMobileDeviceSessionInput = {
     publicKeyBase64: string;
   };
   headers: Record<string, string>;
+  previousSession?: RemoteSessionRecord;
   signal?: AbortSignal;
   isCurrent(): boolean;
   authenticate(
@@ -109,6 +114,30 @@ export async function bootstrapVerifiedMobileDeviceSession(
   headers['X-Aglit-Bootstrap-Version'] = '2';
   headers['X-Aglit-Bootstrap-Nonce'] = requestNonce;
 
+  const body = {
+    deviceId, deviceLabel: 'Mobile Device', clientInstanceId,
+    signingPublicKey: signing.publicKeyBase64,
+    signingKeyAlgorithm: signing.algorithm ?? inferSigningAlgorithm(signing.publicKeyBase64),
+    encryptionPublicKey: encryption.publicKeyBase64,
+    encryptionKeyAlgorithm: 'ECDH-P256',
+  };
+  const previous = input.previousSession;
+  let resume: { sessionToken: string; nonce: string; timestamp: string; signature: string } | undefined;
+  if (previous?.sessionToken && previous.verifiedAccountId === accountId &&
+      previous.verifiedIdentityFingerprint === (oldPin ?? managedPin)) {
+    const nonce = generateNonce(), timestamp = String(Date.now());
+    // Bind the destination, client identity and this bootstrap challenge to the
+    // signing key enrolled by the completed native/WebView verification.
+    const signedBody = { ...body, bootstrapNonce: requestNonce };
+    const hex = (bytes: Uint8Array) => Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
+    const data = buildRemoteRequestProof(
+      { version: '2', timestamp, method: 'POST', path: '/auth/resume', sessionToken: previous.sessionToken },
+      nonce, hex(sha256(JSON.stringify(signedBody))), hex(sha256(previous.sessionToken)));
+    const signature = signRaw(signing.privateKeyBase64, data, body.signingKeyAlgorithm);
+    assertCurrent();
+    resume = { sessionToken: previous.sessionToken, nonce, timestamp, signature };
+  }
+
   let response: Response;
   try {
     assertCurrent();
@@ -117,13 +146,8 @@ export async function bootstrapVerifiedMobileDeviceSession(
       credentials: 'include',
       signal: input.signal,
       body: {
-        deviceLabel: 'Mobile Device',
-        clientInstanceId,
-        signingPublicKey: signing.publicKeyBase64,
-        signingKeyAlgorithm: signing.algorithm ?? inferSigningAlgorithm(signing.publicKeyBase64),
-        encryptionPublicKey: encryption.publicKeyBase64,
-        encryptionKeyAlgorithm: 'ECDH-P256',
-        ...(enrollment ? { enrollment: enrollment.request } : {}),
+        ...body,
+        ...(resume ? { resume } : enrollment ? { enrollment: enrollment.request } : {}),
       },
     });
     assertCurrent();
@@ -133,7 +157,19 @@ export async function bootstrapVerifiedMobileDeviceSession(
       error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name) ? 408 :
         error instanceof TypeError ? 503 : 403);
   }
-  if (!response.ok) throw sessionError('Device authentication failed', response.status);
+  if (!response.ok) {
+    let reason = '';
+    try {
+      const failure: unknown = await response.json();
+      assertCurrent();
+      const value = failure && typeof failure === 'object' ? (failure as { reason?: unknown }).reason : null;
+      if (typeof value === 'string' && /^session_resume_denied_(scope|destination|session|keys|missing_server_key|signing_key|signing_algorithm|encryption_key|encryption_algorithm|possession(_(invalid_signature|signature_expired|nonce_reused))?|account|context)$/.test(value)) reason = ' (' + value + ')';
+    } catch { assertCurrent(); }
+    const failure = sessionError('Device authentication failed HTTP ' + response.status + reason, response.status);
+    if (response.status === 401 && reason === ' (session_resume_denied_encryption_key)')
+      Object.assign(failure, { code: 'MOBILE_DEVICE_SESSION_KEY_MISMATCH' });
+    throw failure;
+  }
 
   let payload: Record<string, unknown>;
   try {
@@ -154,17 +190,27 @@ export async function bootstrapVerifiedMobileDeviceSession(
     }, (envelope, serverPublicKey) =>
       decryptPayload(deriveAESKey(encryption.privateKeyBase64, serverPublicKey), envelope));
     assertCurrent();
-  } catch {
+  } catch (error) {
     assertCurrent();
-    throw sessionError('Verified device bootstrap required', 403);
+    if (error instanceof Error && ['Encrypted remote bootstrap required', 'Remote bootstrap binding failed'].includes(error.message))
+      throw sessionError(error.message, 403);
+    throw sessionError('Verified device bootstrap decryption failed', 403);
   }
+  if (resume && (payload.sessionId !== previous?.sessionId || payload.sessionToken !== previous.sessionToken))
+    throw sessionError('Native session resume binding changed', 403);
   const proof = payload.deviceIdentityProof as DeviceIdentityProof | undefined;
   if (payload.authenticated !== true || !isNonEmptyString(payload.sessionId) ||
       !isNonEmptyString(payload.sessionToken) || !isNonEmptyString(payload.serverEncryptionPublicKey) ||
       typeof payload.authenticatedEmail !== 'string' ||
       payload.authenticatedEmail.trim().toLowerCase() !== accountId ||
       !proof || typeof proof !== 'object' || !isNonEmptyString(proof.identityPublicKey)) {
-    throw sessionError('Verified device bootstrap required', 403);
+    const missing = [payload.authenticated === true ? '' : 'authentication',
+      isNonEmptyString(payload.sessionId) ? '' : 'session-id',
+      isNonEmptyString(payload.sessionToken) ? '' : 'session-token',
+      isNonEmptyString(payload.serverEncryptionPublicKey) ? '' : 'server-key',
+      typeof payload.authenticatedEmail === 'string' && payload.authenticatedEmail.trim().toLowerCase() === accountId ? '' : 'account',
+      proof && typeof proof === 'object' && isNonEmptyString(proof.identityPublicKey) ? '' : 'identity-proof'].filter(Boolean);
+    throw sessionError('Verified device bootstrap missing ' + missing.join(', '), 403);
   }
 
   let fingerprint: string;

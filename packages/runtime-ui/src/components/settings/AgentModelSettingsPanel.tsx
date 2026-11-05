@@ -1,3 +1,5 @@
+import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
+import { AdvancedApiKeySettings } from '../setup/AdvancedApiKeySettings';
 import { ProviderSetupDialog } from '../setup/ProviderSetupDialog';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { MobileProviderAccountSettings } from './MobileProviderAccountSettings';
@@ -14,6 +16,7 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
   agentId: string;
   providerSettings?: ApiAgent['providerSettings'];
 }) {
+  const [accountRevision, setAccountRevision] = useState(0);
   const [accountsOpen, setAccountsOpen] = useState(false);
   const localDesktop = !getRemoteRuntime().enabled && typeof window !== 'undefined' && typeof (window as unknown as { electronAPI?: { invoke?: unknown } }).electronAPI?.invoke === 'function';
   const [provider, setProvider] = useState<Provider | null>(providerSettings?.chatProvider ?? null);
@@ -70,8 +73,8 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
   };
 
   return <div className="space-y-5">
-    <p className="text-sm text-neutral-500">Choose the provider and model for new chats.</p>
-    <ProviderModelSelector agentId={agentId} provider={provider} model={model}
+    <p className="text-sm text-neutral-500">Choose the provider and model for new chats. <ExistingModelsLoginLink />.</p>
+    <ProviderModelSelector key={accountRevision} agentId={agentId} provider={provider} model={model}
       connectionId={connectionId} onConnectionChange={setConnectionId}
       showAccountControls={false} appearance="light" useModelProxy={useModelProxy} onModelProxyChange={setUseModelProxy} disabled={!ready || saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {
         setProvider(nextProvider); setModel(nextModel); setMessage(null);
@@ -79,12 +82,14 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
     {!ready && !error && <p role="status">Loading model settings…</p>}
     {error && <div role="alert" className="text-sm text-red-700">{error} {!ready && <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button>}</div>}
     {message && <p role="status" className="text-sm text-neutral-600">{message}</p>}
+    <AdvancedApiKeySettings key={provider} provider={provider} model={model} appearance="light" disabled={!ready || saving}
+      onSaved={() => setAccountRevision(value => value + 1)} />
     <div className="flex flex-wrap items-center gap-3">
     {localDesktop && <button type="button" className="rounded-xl border border-neutral-200 px-4 py-2 text-sm" onClick={() => setAccountsOpen(true)}>Switch account</button>}
     <button type="button" className={customerSetupPrimaryButton} disabled={!ready || !valid || !provider || !model || saving}
       onClick={() => void save()}>{saving ? 'Saving…' : 'Save model'}</button>
     </div>
-    {localDesktop && <ProviderSetupDialog accountSetupOnly zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />}
+    {localDesktop && <ProviderSetupDialog accountSetupOnly initialProvider={provider === 'custom' ? undefined : provider ?? undefined} zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />}
   </div>;
 }
 

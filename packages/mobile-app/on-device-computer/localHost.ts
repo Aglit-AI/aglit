@@ -44,13 +44,17 @@ const cacheKey = (computer?: LocalComputerRef) => computer ? computerStorageBind
 export function getLocalComputer(computerRef?: LocalComputerRef) {
   const key = cacheKey(computerRef); // Validates the opaque ref before changing provider scope.
   if (retiredComputers.has(key)) throw new Error('This employee was permanently deleted');
-  bindNativeCodexAccount(computerRef?.accountNamespace);
   let opening = computers.get(key);
   if (!opening) {
     opening = openComputerPersistence(computerRef, kind => rememberMissingSnapshot(key, kind)).then(storage => OnDeviceComputer.open(storage, employeeTools.get(key)?.sharedModels)).catch(error => { computers.delete(key); throw error; });
     computers.set(key, opening);
   }
-  return opening;
+  return opening.then(runtime => {
+    const selected = runtime.modelSettings();
+    bindNativeCodexAccount(computerRef?.accountNamespace, runtime.configuredProvider,
+      selected.useModelProxy ? selected.connectionId?.slice('remote:'.length) : '');
+    return runtime;
+  });
 }
 export async function retireLocalComputer(key: string) {
   retiredComputers.add(key);
@@ -68,6 +72,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   const key = cacheKey(computerRef);
   if (employeeTool) employeeTools.set(key, employeeTool); else employeeTools.delete(key);
   const runtime = await getLocalComputer(computerRef);
+  runtime.setSsh(employeeTool?.ssh);
   let sessions = sessionStores.get(key);
   if (!sessions) { sessions = (async () => {
     const persistence = await openNativeSessionPersistence(computerRef, kind => rememberMissingSnapshot(key, kind));
@@ -75,6 +80,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       agentId: persistence.agentId, deviceId: runtime.state().device_id,
       state: () => runtime.state(), persistence, uuid: Crypto.randomUUID,
       runner: ({ sessionId, clientMessageId, threadId, timing, taskId }, publish) => runtime.createSessionRunner({
+        getChatTitle: () => store.getChatTitle(sessionId),
         approveTool: (id, input, signal): Promise<boolean> => store.requestToolApproval(sessionId, id, input, signal),
         requestUserInput: (request, signal) => store.requestUserInput(sessionId, request, signal),
         setChatTitle: title => store.setChatTitle(sessionId, title),
@@ -251,16 +257,18 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   void runtime.initialProviderReady.then(connected => { if (connected && alive) tasks.wake(); });
   const base = createMobileNativeRuntime({
     voiceGeneration: () => mobileCodexVoiceRpc.generation,
-    employeeTool: employeeTools.get(key), computer: runtime, sessions: store, tasks, voiceAvailable: async () => codexVoicePlanEligible(await mobileCodexVoicePlan(computerRef?.accountNamespace)), memories: () => runtime.codexMemories(), updateMemory: input => runtime.updateCodexMemory(input), updateName: name => runtime.updateName(name), updateSystemPrompt: prompt => runtime.updateSystemPrompt(prompt), settings: () => runtime.agentSettings(), updateApprovalSettings: settings => runtime.updateApprovalSettings(settings), updateSkillNotes: text => runtime.updateSkillNotes(text), models: () => runtime.providerModels(), modelSettings: () => runtime.modelSettings(), modelCatalog: (proxy, connectionId) => runtime.modelCatalog(proxy, connectionId), updateModelSelection: (provider, model, proxy) => runtime.updateModelSelection(provider, model, proxy), state: () => runtime.state(), validate: validateNativeInput, report });
+    employeeTool: employeeTools.get(key), computer: runtime, sessions: store, tasks, voiceAvailable: async () => { if (!runtime.state().provider_connected && !await runtime.providerStatus()) return false; return codexVoicePlanEligible(await mobileCodexVoicePlan(computerRef?.accountNamespace)); }, memories: () => runtime.codexMemories(), updateMemory: input => runtime.updateCodexMemory(input), updateName: name => runtime.updateName(name), updateSystemPrompt: prompt => runtime.updateSystemPrompt(prompt), settings: () => runtime.agentSettings(), updateApprovalSettings: settings => runtime.updateApprovalSettings(settings), updateSkillNotes: text => runtime.updateSkillNotes(text), models: () => runtime.providerModels(), modelSettings: () => runtime.modelSettings(), modelCatalog: (proxy, connectionId) => runtime.modelCatalog(proxy, connectionId), updateModelSelection: (provider, model, proxy) => runtime.updateModelSelection(provider, model, proxy), state: () => runtime.state(), validate: validateNativeInput, report });
   type VoiceCall = { callId: string; sessionId: string; preparing: boolean; negotiated?: boolean; accountPlan?: string;
     owner?: ReturnType<typeof createCodexVoiceGateway>; unsubscribe?: () => void };
   let voiceCall: VoiceCall | undefined;
   let voiceStop: Promise<void> = Promise.resolve();
+  const voiceFailureListeners = new Set<(failure: { callId: string; message: string }) => void>();
   const voiceReady = () => alive && runtime.state().configured && runtime.state().provider_connected &&
     isMobileCodexAccount(computerRef?.accountNamespace);
-  if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 2 }));
-  reportMobileDevVoice('host-bound', { revision: 3 });
+  if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 7 }));
+  reportMobileDevVoice('host-bound', { revision: 7 });
   const voiceGateway: PrivateNativeVoiceGateway = {
+    onFailure(listener) { voiceFailureListeners.add(listener); return () => { voiceFailureListeners.delete(listener); }; },
     async answerOffer(input) {
       if (!input || typeof input !== 'object' || Array.isArray(input) ||
           Object.keys(input).some(key => !['agentId', 'sessionId', 'callId', 'sdp', 'voice'].includes(key)) ||
@@ -304,7 +312,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
             },
           });
         const transcribe = createCodexVoiceTranscript(threadId, call.callId,
-          transcript => store.publishNativeVoiceTranscript(sessionId, threadId, transcript));
+          transcript => store.publishNativeVoiceTranscript(sessionId, threadId, transcript), { stream: true });
         let failed = false;
         const failVoice = async () => {
           if (failed || voiceCall !== call) return;
@@ -314,7 +322,12 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
               id: `voice:${call.callId}:error`, role: 'assistant', realtimeSessionId: call.callId, source: 'native_voice_error',
               text: 'Voice disconnected. Check the saved actions in this chat before trying again.',
             });
-          } finally { await voiceGateway.stop(call.callId); }
+          } finally {
+            for (const listener of voiceFailureListeners) {
+              try { listener({ callId: call.callId, message: codexVoiceFailureMessage(message) }); } catch {}
+            }
+            await voiceGateway.stop(call.callId);
+          }
         };
         call.unsubscribe = mobileCodexVoiceRpc.subscribe(message => {
           if (voiceCall !== call) return;

@@ -1,0 +1,54 @@
+import { useState } from 'react';
+import type { Provider } from '@aglit-ai/types';
+import { ChevronDown } from 'lucide-react';
+import { createCustomEndpointState, modelCatalogUrl, readEndpointModels } from './custom-endpoint-config';
+import { saveCustomChatEndpoint } from './save-custom-chat-endpoint';
+
+const endpoints = {
+  codex: { name: 'OpenAI', url: 'https://api.openai.com/v1' },
+  grok: { name: 'Grok', url: 'https://api.x.ai/v1' },
+};
+
+export function AdvancedApiKeySettings({ disabled = false, appearance = 'dark', provider, model, onSaved }: {
+  disabled?: boolean; appearance?: 'light' | 'dark'; provider?: Provider | null; model?: string; onSaved(): void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [apiKey, setApiKey] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const endpoint = provider === 'codex' || provider === 'grok' ? endpoints[provider] : null;
+  const save = async () => {
+    if (!endpoint || !apiKey.trim() || saving || disabled) return;
+    setSaving(true); setError(null); setSaved(false);
+    try {
+      const authorization = `Bearer ${apiKey.trim()}`;
+      const response = await fetch(modelCatalogUrl(endpoint.url), { headers: { Authorization: authorization }, signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error('Unable to verify API key');
+      const models = readEndpointModels(await response.json(), 'chat');
+      await saveCustomChatEndpoint({ ...createCustomEndpointState(), endpointUrl: endpoint.url, providerName: endpoint.name,
+        headers: [{ id: 'api-key', name: 'Authorization', value: authorization, isSecret: true }], models,
+        selectedModelId: models.find(value => value.id === model)?.id ?? models[0]?.id ?? '', isConnected: models.length > 0 });
+      setApiKey(''); setSaved(true); onSaved();
+    } catch { setError('Couldn’t save this API key. Check it and try again.'); }
+    finally { setSaving(false); }
+  };
+  if (!endpoint) return null;
+  return <div className="border-t border-neutral-500/20 pt-3">
+    <button type="button" aria-expanded={open} disabled={disabled || saving}
+      className="flex w-full items-center justify-between py-1 text-left text-sm disabled:opacity-50" onClick={() => setOpen(value => !value)}>
+      Advanced <ChevronDown aria-hidden="true" className={`h-4 w-4 ${open ? 'rotate-180' : ''}`} />
+    </button>
+    {open && <div className="mt-3 space-y-3">
+      <label className="block space-y-2 text-sm">API key
+        <input type="password" autoComplete="off" spellCheck={false} value={apiKey} disabled={disabled || saving}
+          onChange={event => { setApiKey(event.target.value); setSaved(false); setError(null); }}
+          className={`block w-full rounded-lg border px-3 py-2 ${appearance === 'light' ? 'border-neutral-200 bg-white text-neutral-950' : 'border-slate-600 bg-slate-900 text-slate-100'}`} />
+      </label>
+      <button type="button" disabled={disabled || saving || !apiKey.trim()} onClick={() => void save()}
+        className="rounded-lg border border-neutral-400 px-3 py-2 text-sm disabled:opacity-40">{saving ? 'Saving…' : 'Save API key'}</button>
+      {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
+      {saved && <p role="status" className="text-xs text-emerald-600">API key saved.</p>}
+    </div>}
+  </div>;
+}

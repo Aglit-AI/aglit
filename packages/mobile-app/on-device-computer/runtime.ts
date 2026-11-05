@@ -62,6 +62,8 @@ export class OnDeviceComputer {
   workspace: ComputerWorkspace;
   private configuration: ConfigureOnDeviceComputerInput | null;
   private modelSelection: MobileModelSelection | null = null;
+  private ssh?: import('./employeeTool').MobileEmployeeTool['ssh'];
+  setSsh(ssh?: import('./employeeTool').MobileEmployeeTool['ssh']) { this.ssh = ssh; }
   private sharedModels?: MobileSharedCodexModels;
   setSharedModels(models?: MobileSharedCodexModels) {
     if (this.sharedModels === models) return;
@@ -91,7 +93,7 @@ export class OnDeviceComputer {
     this.configuration = configuration; this.selectedProvider = configuration?.provider ?? 'codex';
     this.workspace = new MobileWorkspace(saved, snapshot => storage.saveWorkspace(snapshot), () => this.workspaceListeners.forEach(listener => listener()));
     this.terminal = new MobileTerminal(this.workspace as MobileWorkspace, async url => (await this.browserAction({ action: 'browser_navigate', url })).text);
-    this.adapter = new MobileCodexAdapter((input, signal, execution, _id, riskScore) => this.executeTool(input, signal, execution, undefined, riskScore), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider, proxyDeviceId: mobileModelProxyDevice(this.modelSelection), sharedModels: this.sharedModels }));
+    this.adapter = new MobileCodexAdapter((input, signal, execution, _id, riskScore) => this.executeTool(input, signal, execution, undefined, riskScore), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider, model: this.modelSelection?.model ?? this.configuration?.model, proxyDeviceId: mobileModelProxyDevice(this.modelSelection), sharedModels: this.sharedModels }));
     // The closure is the native capability. No HTTP server, IDs, or web-page messages grant access.
     const transport: RuntimeApiTransport = async request => {
       const schema = RUNTIME_API_ROUTE_DEFS[request.operationId]?.requestBodySchema;
@@ -191,6 +193,7 @@ export class OnDeviceComputer {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
     if (this.selectedProvider === provider) return;
     if (!this.providerSupported(provider)) throw new Error('This OAuth provider is unavailable in this native build');
+    if (!this.configuration) this.modelSelection = null;
     this.selectedProvider = provider; this.providerConnected = false; this.adapter.clear();
     bindNativeCodexAccount(this.storage.providerNamespace, provider);
   }
@@ -222,13 +225,36 @@ export class OnDeviceComputer {
     const accounts = await this.sharedModels.connections();
     const selected = connectionId ? accounts.find(row => row.id === connectionId) : accounts[0];
     if (connectionId && !selected) throw new Error('Shared model connection unavailable');
-    return { models: selected?.models ?? [], accounts, proxyingEnabled: accounts.length > 0 };
+    // Only an explicitly selected connection may initiate native verification.
+    const models = connectionId && selected ? await this.sharedModels.catalog(selected.device_id) : selected?.models ?? [];
+    const resolved = connectionId && selected ? accounts.map(row => row.id === selected.id ? { ...row, available: models.length > 0, models } : row) : accounts;
+    return { models, accounts: resolved, proxyingEnabled: accounts.length > 0 };
   }
-  providerAccounts() { return this.adapter.accounts(); }
+  async providerAccounts() {
+    const local = await this.adapter.accounts();
+    if (this.configuration || this.selectedProvider !== 'codex') return local;
+    const shared = await this.sharedModels?.connections() ?? [];
+    return [...local, ...shared.slice(0, Math.max(0, 32 - local.length)).map(account => ({ id: account.id, label: account.name.slice(0, 256),
+      selected: this.modelSelection?.connectionId === account.id }))];
+  }
   async selectProviderAccount(id: string) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
     this.providerBusy = true;
-    try { await this.adapter.selectAccount(id); this.providerConnected = await this.adapter.connected(); }
+    const previous = this.modelSelection;
+    try {
+      if (!this.configuration && this.selectedProvider === 'codex' && id.startsWith('remote:')) {
+        const accounts = await this.sharedModels?.connections() ?? [];
+        const account = accounts.find(row => row.id === id);
+        if (!account?.models.length) throw new Error('Shared model connection unavailable');
+        this.modelSelection = readMobileModelSelection({ provider: 'codex', model: account.models[0].id,
+          useModelProxy: true, connectionId: account.id });
+        this.adapter.clear();
+      } else {
+        if (!this.configuration) this.modelSelection = null;
+        await this.adapter.selectAccount(id);
+      }
+      this.providerConnected = await this.adapter.connected();
+    } catch (error) { this.modelSelection = previous; this.adapter.clear(); throw error; }
     finally { this.providerBusy = false; }
   }
   agentSettings() {
@@ -276,7 +302,8 @@ export class OnDeviceComputer {
     try {
       const next = { ...this.configuration, model };
       await this.storage.saveModelSelection(next, selection);
-      this.configuration = next; this.modelSelection = selection; this.providerConnected = true; this.adapter.clear();
+      this.configuration = next; this.modelSelection = selection; this.adapter.clear();
+      this.providerConnected = await this.adapter.connected();
     } finally { this.providerBusy = false; }
   }
 
@@ -304,8 +331,15 @@ export class OnDeviceComputer {
     const normalized = { ...this.configuration, ...input, provider: input.provider ?? this.selectedProvider, name: input.name.trim(), assistant_name: input.assistant_name.trim(), model: input.model.trim(), ...(input.system_prompt !== undefined ? { system_prompt: input.system_prompt } : {}) };
     if (!normalized.name || !normalized.assistant_name || !normalized.model) throw new Error('Complete the computer name, assistant name and model');
     if (normalized.provider !== this.selectedProvider || !this.providerConnected) throw new Error('Connect and verify the selected provider first');
-    await this.storage.saveConfiguration(normalized);
-    if (this.modelSelection?.provider !== normalized.provider || this.modelSelection?.model !== normalized.model) this.modelSelection = null;
+    if (this.modelSelection?.useModelProxy && this.modelSelection.provider === normalized.provider) {
+      if (!this.storage.saveModelSelection) throw new Error('Update the mobile app to save shared model settings');
+      const selection = readMobileModelSelection({ ...this.modelSelection, model: normalized.model });
+      await this.storage.saveModelSelection(normalized, selection);
+      this.modelSelection = selection;
+    } else {
+      await this.storage.saveConfiguration(normalized);
+      if (this.modelSelection?.provider !== normalized.provider || this.modelSelection?.model !== normalized.model) this.modelSelection = null;
+    }
     this.configuration = normalized; this.adapter.clear();
     return this.state();
   }
@@ -384,8 +418,14 @@ export class OnDeviceComputer {
             // The wrapper is a model turn; allow that turn's own terminal tools to run.
             this.activeTerminal = null;
             text = await this.run(words[2], controller.signal);
+          } else if (/^ssh(?:\s|$)/.test(input.command.trim())) {
+            const words = tokenizeCommand(input.command);
+            if (words.length !== 4 || words[2] !== '--command' || !words[3].trim()) throw new Error('Use ssh DEVICE_ID --command "command"');
+            if (!this.ssh) throw new Error('Sign in and pair the target computer before SSH');
+            const result = await this.ssh({ action: 'ssh_execute', device_id: words[1], command: words[3] }, controller.signal);
+            text = String(result.output ?? '') + `\n[SSH exit ${result.exit_code}]`;
           } else text = await this.terminal.execute(input.command, controller.signal);
-          this.appendTerminal(this.linux && !/^(help|open|codex)(?:\s|$)/.test(input.command.trim()) ? '' : `${text}\n`, input.command.trim() === 'clear');
+          this.appendTerminal(this.linux && !/^(help|open|codex|ssh)(?:\s|$)/.test(input.command.trim()) ? '' : `${text}\n`, input.command.trim() === 'clear');
           return { text };
         } catch (error) { this.appendTerminal(`${(error as Error).message}\n`); throw error; }
         finally { signal?.removeEventListener('abort', cancel); if (this.activeTerminal === controller) this.activeTerminal = null; this.publishDesktop(); }
@@ -419,7 +459,7 @@ export class OnDeviceComputer {
   }
 
   createSessionRunner(session: MobileCodexSession) {
-    const adapter = new MobileCodexAdapter((input, signal, execution, id, riskScore) => this.executeTool(input, signal, execution, id && session.approveTool ? (approved, approvalSignal) => session.approveTool!(id, approved, approvalSignal) : undefined, riskScore), () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider, proxyDeviceId: mobileModelProxyDevice(this.modelSelection), sharedModels: this.sharedModels }));
+    const adapter = new MobileCodexAdapter((input, signal, execution, id, riskScore) => this.executeTool(input, signal, execution, id && session.approveTool ? (approved, approvalSignal) => session.approveTool!(id, approved, approvalSignal) : undefined, riskScore), () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider, model: this.modelSelection?.model ?? this.configuration?.model, proxyDeviceId: mobileModelProxyDevice(this.modelSelection), sharedModels: this.sharedModels }));
     const invoke = async (signal: AbortSignal, action: (signal: AbortSignal) => Promise<string>) => {
       if (!this.configuration) throw new Error('Finish computer setup first');
       if (this.selectedProvider !== this.configuredProvider) throw new Error('Finish or cancel provider setup first');

@@ -24,7 +24,8 @@ const receipt={kind:'aglit-computer-use-development-v1',root,profile,sourceRoot,
 const file=path.join(root,'installation.json');
 if(fs.existsSync(file)){const previous=JSON.parse(fs.readFileSync(file,'utf8'));if(JSON.stringify(previous)!==JSON.stringify(receipt))throw Error('Existing development receipt differs; preserve it and choose another source root');}
 else fs.writeFileSync(file,JSON.stringify(receipt),{flag:'wx',mode:0o600});
-const env={...process.env,NODE_PATH:[path.join(sourceRoot,'node_modules'),process.env.NODE_PATH].filter(Boolean).join(path.delimiter),NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root,AGLIT_DEV_USER_DATA_PATH:profile,AGLIT_DEV_ELECTRON_USER_DATA_PATH:profile,AGLIT_DEV_USE_PACKAGED_USER_DATA:'0'};
+const publicOrigin=require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentPublicOrigin();
+const env={...process.env,AGLIT_PUBLIC_API_URL:publicOrigin,AGLIT_PUBLIC_API_BASE_URL:publicOrigin,AGLIT_LOCAL_PUBLIC_API_ORIGIN:publicOrigin,AGLIT_REMOTE_TUNNELS_ENABLED:process.env.AGLIT_DEV_REMOTE_TUNNELS_ENABLED || '0',AGLIT_TUNNEL_PROVIDER:process.env.AGLIT_DEV_TUNNEL_PROVIDER || 'disabled',AGLIT_REMOTE_APP_HOST:new URL(publicOrigin).host,AGLIT_REMOTE_DOMAIN:process.env.AGLIT_DEV_REMOTE_DOMAIN || new URL(publicOrigin).hostname.replace(/^console\./,''),NODE_PATH:[path.join(sourceRoot,'node_modules'),process.env.NODE_PATH].filter(Boolean).join(path.delimiter),NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root,AGLIT_DEV_USER_DATA_PATH:profile,AGLIT_DEV_ELECTRON_USER_DATA_PATH:profile,AGLIT_DEV_USE_PACKAGED_USER_DATA:'0'};
 // Trust the same private Dev Worker as the web launcher. Import only its public
 // identity; the Worker's private signing key never enters the Desktop process.
 const publicApi=(env.AGLIT_PUBLIC_API_URL||env.PUBLIC_API_URL||'').replace(/\/$/,'');
@@ -59,6 +60,16 @@ if(values.helper){
  // Preparing the JS runtime alone does not provision native input binaries.
  const inputHelper=path.join(path.dirname(path.dirname(values.helper)),'app.asar.unpacked','dist-electron','desktop-app','bin','screen-capture-helper.app','Contents','MacOS','screen-capture-helper');
  if(!env.AGLIT_SCK_HELPER_PATH&&fs.existsSync(inputHelper))env.AGLIT_SCK_HELPER_PATH=inputHelper;
+ // Source dependencies may be installed without vendor postinstall downloads.
+ // Reuse the connector paired with the explicitly selected installed helper.
+ const connector=path.join(path.dirname(path.dirname(values.helper)),'app.asar.unpacked','node_modules','cloudflared','bin',process.platform==='win32'?'cloudflared.exe':'cloudflared');
+ if(env.AGLIT_REMOTE_TUNNELS_ENABLED==='1'&&fs.existsSync(connector)){
+  fs.accessSync(connector,fs.constants.X_OK);
+  const target=path.join(runtime.resourcesRoot,'bin',path.basename(connector));
+  fs.mkdirSync(path.dirname(target),{recursive:true});
+  if(!fs.existsSync(target))fs.symlinkSync(connector,target);
+ }
+
 }
 const app=path.join(root,'source-app');fs.mkdirSync(app,{recursive:true,mode:0o700});if(fs.realpathSync(app)!==app)throw Error('Canonical source app required');fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-computer-use-source',version:'5.0.0-local.1',main:entry}),{mode:0o600});
 process.stdout.write(JSON.stringify({root,profile,ports:receipt.ports,entry,runtimeRoot:runtime.runtimeRoot,resourcesRoot:runtime.resourcesRoot,cliEnvironment:{NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root}},null,2)+'\n');
@@ -69,10 +80,12 @@ if(!values['prepare-only']){
   'AGLIT_DEV_USER_DATA_PATH','AGLIT_DEV_ELECTRON_USER_DATA_PATH','AGLIT_DEV_USE_PACKAGED_USER_DATA',
   'AGLIT_ELECTRON_DIST_DIR','AGLIT_DEV_RUNTIME_ROOT_BASE','AGLIT_RUNTIME_ROOT','AGLIT_AI_PATH',
   'AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE','AGLIT_SCK_HELPER_PATH','AGLIT_PUBLIC_API_URL',
-  'AGLIT_PUBLIC_API_BASE_URL','AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY','AGLIT_REMOTE_DOMAIN',
+  'AGLIT_PUBLIC_API_BASE_URL','AGLIT_LOCAL_PUBLIC_API_ORIGIN','AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN',
+  'AGLIT_REMOTE_ACCESS_ENABLED','AGLIT_REMOTE_TUNNELS_ENABLED','AGLIT_TUNNEL_PROVIDER','AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY','AGLIT_REMOTE_DOMAIN',
   'AGLIT_REMOTE_APP_HOST','VITE_DEV_SERVER_URL','VITE_DESKTOP_APP_PORT','AGLIT_VENV_DEST_PATH',
   'AGLIT_LOG_FILE_LEVEL'];
  const guiArgs=['-n','-W','-a',path.resolve(executable,'../../..')];
+ if(env.AGLIT_DEV_CAPTURE_STARTUP==='1')guiArgs.push('--stdout',path.join(profile,'logs','source-stdout.log'),'--stderr',path.join(profile,'logs','source-stderr.log'));
  for(const key of publicEnvironment)if(env[key]!==undefined)guiArgs.push('--env',`${key}=${env[key]}`);
  guiArgs.push('--args',app,'--computer-use');
  const child=process.platform==='darwin'

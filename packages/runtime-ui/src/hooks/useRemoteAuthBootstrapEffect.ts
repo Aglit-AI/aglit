@@ -1,3 +1,4 @@
+import { requestMobileRemoteSessionMaterial } from '../utils/mobileEmbed';
 import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import { readDocumentVisibility, subscribeToDocumentVisibility } from './useDocumentVisibility';
 
@@ -80,15 +81,36 @@ export function useRemoteAuthBootstrapEffect(options: {
     runAuthCheckRef,
   } = options;
   useEffect(() => {
+    const recover = () => {
+      if (deviceId && (window as any).__AGLIT_NATIVE_REVERIFICATION_DEVICE__ === deviceId)
+        void runAuthCheckRef.current();
+    };
+    window.addEventListener('aglitNativeDeviceVerificationRequired', recover);
+    return () => window.removeEventListener('aglitNativeDeviceVerificationRequired', recover);
+  }, [deviceId, runAuthCheckRef]);
+  useEffect(() => {
     if (isOAuthCallbackPending || hasOAuthCallbackFailed) {
       return;
     }
-    if (isMobileEmbed && !mobileBridgeReady) {
+    // The embedded browser already has account auth before a device is selected.
+    // Let the normal bootstrap discover employees and request that device's native
+    // session; device authorization still requires its verified session material.
+    const nativeBrowserAccountReady = typeof window !== 'undefined' &&
+      typeof (window as any).__AGLIT_BROWSER_NATIVE_SCOPE__ === 'string' &&
+      typeof (window as any).__AGLIT_MOBILE_CRYPTO_REQUEST__ === 'function';
+    if (isMobileEmbed && !mobileBridgeReady && !nativeBrowserAccountReady) {
       return;
     }
     // The shared auth flow establishes the remote session using native vault
     // keys. Waiting for that session before starting auth deadlocks cold or
     // partial restores and hides the normal sign-in/2FA recovery path.
+    if (nativeBrowserAccountReady && deviceId) {
+      let cancelled = false;
+      void requestMobileRemoteSessionMaterial(deviceId, 15000).then(() => {
+        if (!cancelled) void runAuthCheckRef.current();
+      });
+      return () => { cancelled = true; };
+    }
     void runAuthCheckRef.current();
   }, [
     deviceId,

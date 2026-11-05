@@ -117,6 +117,11 @@ const requestRemoteSurfaceAuthEndpoint = async (
   endpoint: RuntimeApiEndpointType,
   options: RemoteSurfaceAuthRequestOptions = {}
 ): Promise<RemoteSurfaceAuthResult> => {
+  // Native requests only a fresh challenge; it grants no authorization.
+  if (typeof window !== 'undefined' && options.deviceId &&
+      (window as any).__AGLIT_NATIVE_REVERIFICATION_DEVICE__ === options.deviceId) {
+    options = { ...options, pairDevice: true, includeRemoteSessionToken: false };
+  }
   const authSignal = createRemoteSurfaceAuthSignal(options.timeoutMs);
   try {
     const includeRemoteSessionToken =

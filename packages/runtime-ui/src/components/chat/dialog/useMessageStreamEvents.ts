@@ -214,7 +214,23 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
           return isSameSessionMessage(eventEntry.message, newMessage);
         });
 
-        if (!alreadyInEvents) {
+        const liveVoiceIndex = explicitId && mergedMetadata?.source === 'native_voice_transcript'
+          ? existingEvents.findIndex((entry: any) => entry.kind === 'message' && entry.message.id === explicitId &&
+              entry.message.role === newMessage.role &&
+              entry.message.metadata?.nativeThreadId === mergedMetadata.nativeThreadId &&
+              (entry.message.metadata?.nativeRealtimeSessionId === mergedMetadata.nativeRealtimeSessionId ||
+                entry.message.metadata?.nativeVoicePartial === true))
+          : -1;
+        if (liveVoiceIndex >= 0) {
+          const previous = existingEvents[liveVoiceIndex];
+          if (previous.message.content !== newMessage.content ||
+              previous.message.metadata?.nativeVoicePartial !== mergedMetadata?.nativeVoicePartial) {
+            const next = [...existingEvents];
+            next[liveVoiceIndex] = { ...previous, message: { ...previous.message, ...newMessage, timestamp: previous.message.timestamp } };
+            sessionEventsRef.current[trackedSessionId] = next;
+            rebuildConversationFromEvents(trackedSessionId);
+          }
+        } else if (!alreadyInEvents) {
           const messageEvent: any = {
             kind: 'message' as const,
             timestamp: resolvedTimestamp,

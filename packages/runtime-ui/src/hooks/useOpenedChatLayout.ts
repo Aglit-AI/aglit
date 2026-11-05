@@ -1,3 +1,4 @@
+import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { useEffect, useState } from 'react';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
@@ -10,7 +11,7 @@ import {
 
 type Chat = components['schemas']['PublicApiOpenedChat'];
 const client = createPublicApiClient({
-  baseUrl: typeof window === 'undefined' ? '' : window.location.origin,
+  baseUrl: typeof window === 'undefined' ? '' : resolvePublicAccountOrigin(window.location.origin),
   credentials: 'include',
   resolveHeaders: () => getRemotePublicApiAuthHeaders(),
 });

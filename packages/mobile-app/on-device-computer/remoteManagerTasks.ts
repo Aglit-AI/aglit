@@ -1,3 +1,4 @@
+import type { MobileEmployeeExecutionMetadata } from './employeeTool';
 import schema from '@aglit-ai/types/schema/mobile-remote-manager-tasks.schema.json';
 import { executePersonalTeamTask, isOwnedPersonalEmployee, type MobileEmployee } from './personalTeamTasks';
 import { createRuntimeApiClient, RuntimeApiEndpoint, type ToolInput } from '@aglit-ai/types';
@@ -36,7 +37,7 @@ const present = (value: unknown): value is string => typeof value === 'string' &
 
 export type MobileRemoteManagerTasks = {
   description: string;
-  execute(input: unknown, signal?: AbortSignal): Promise<Record<string, unknown>>;
+  execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata): Promise<Record<string, unknown>>;
 };
 
 /** Uses paired target task authority for Personal Team and the source signing key for managed teams. */
@@ -47,7 +48,7 @@ export function createMobileRemoteManagerTasks(
 ): MobileRemoteManagerTasks {
   return {
     description: 'Manage tasks through already paired computers. Owned personal registrations form Personal Team; each target uses its own normal task authority. Select employee_id from list_roster for Personal Team task operations. Managed computers retain their signed team delegation. Use list_roster to obtain the exact team employee_id, then list_tasks/get_task/get_run to inspect existing work. create_task starts or queues one durable implementation task; run_task starts an existing Personal Team task after an approval or interrupted creation; continue_task follows up by exact task_id in its original chat. approval_pending means work is not complete: approve the exact action in approval_chat_session_id and inspect its original receipt, never repeat creation. source_device_id, source_agent_id, and source_session_id must identify a saved chat on the selected source computer. A timeout has an unknown outcome: inspect tasks before retrying. A run acknowledgement is not task completion. Actions: list_roster(source_device_id,source_agent_id,source_session_id); list_tasks(the source fields, employee_id?,search?,status?,view?,limit?,cursor?); get_task(the source fields,employee_id,task_id); get_run(the source fields,employee_id,task_id,run_id); run_task(the source fields,employee_id,task_id); create_task(the source fields,employee_id,name,description,delegation_message,complexity?,priority?,project_id?); continue_task(the source fields,employee_id,task_id,objective,employee_instructions,user_summary?,session_id?,run_id?). Unknown fields are rejected.',
-    async execute(rawInput, signal) {
+    async execute(rawInput, signal, metadata) {
       if (signal?.aborted) throw new Error('Manager action stopped');
       validateNativeInput(schema, rawInput);
       const input = rawInput as ManagerInput;
@@ -82,14 +83,14 @@ export function createMobileRemoteManagerTasks(
 
       // Personal registration comes from the signed-in account catalog, never a name or role.
       if (isOwnedPersonalEmployee(roster().find(employee => employee.id === source.deviceId))) {
-        return executePersonalTeamTask(input, { getContext: currentContext, initialContext: context, ensureSession, roster, source, signal });
+        return executePersonalTeamTask(input, { getContext: currentContext, initialContext: context, ensureSession, roster, source, signal, callMetadata: metadata });
       }
       if (input.action === 'run_task') throw new Error('Use managed team continuation for this computer; run_task is available for Personal Team tasks');
       const call = async (argumentsValue: Record<string, unknown>, reason: string) => {
         const tool = buildMobileMcpToolCall({
           toolName: 'p1_employee',
-          args: argumentsValue as ToolInput<'p1_employee'> & Record<string, unknown>,
-          reason,
+          args: { ...argumentsValue, ...(metadata?.riskScore !== undefined ? { x_aglit_ai_risk_score: metadata.riskScore } : {}) } as ToolInput<'p1_employee'> & Record<string, unknown>,
+          reason: metadata?.toolReason || reason,
           idPrefix: 'mobile-manager',
         });
         const request = {

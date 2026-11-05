@@ -1,4 +1,5 @@
-import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
+import { MobilePairingComputerSelector } from '../components/aglit/MobileComputerEmployees';
+import { authenticateRemoteDevicePairing, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
 import { useTypedTranslation } from '@/i18n';
 
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -176,7 +177,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
         }).catch(() => {});
         let { ok, payload } = await checkRemoteSurfaceAuth({
           deviceId,
-          pairDevice: Boolean(deviceId && requiresRemoteDevicePairing(deviceId, account)),
+          pairDevice: Boolean(deviceId),
           resetChallenge: options?.resetChallenge === true,
           headers,
         });
@@ -520,6 +521,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
         <TwoFactorHeader title={t('security.twoFactor.verifyDevice')} description={targetName
           ? t('security.twoFactor.enterCodeForDeviceDescription', { deviceName: targetName })
           : t('security.twoFactor.enterCodeDescription')} />
+        <MobilePairingComputerSelector />
 
         {twoFactorChallenge ? (
           <form data-aglit-auth-challenge="true" className="space-y-6" onSubmit={handleSubmitTwoFactor}>

@@ -42,7 +42,9 @@ import {
 import { ProviderDeviceCodePanel } from './ProviderDeviceCodePanel';
 import { useProviderSetup } from './useProviderSetup';
 
-import { customChatProviderSettings, readEndpointModels } from './custom-endpoint-config';
+import { readEndpointModels } from './custom-endpoint-config';
+
+import { saveCustomChatEndpoint } from './save-custom-chat-endpoint';
 
 type ProviderMode = 'builtin' | 'custom';
 
@@ -51,9 +53,10 @@ interface ProviderSetupDialogProps {
   onClose: () => void;
   accountSetupOnly?: boolean;
   zIndex?: number;
+  initialProvider?: Provider;
 }
 
-export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, zIndex }: ProviderSetupDialogProps) {
+export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, zIndex, initialProvider }: ProviderSetupDialogProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('ProviderSetupDialog');
   useWhyDidYouUpdate('ProviderSetupDialog', { isOpen });
@@ -120,6 +123,7 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
     setIsRefreshing(true);
     refresh()
       .then(updated => {
+        if (initialProvider) { setProviderSelection(initialProvider); setUserModifiedProvider(true); return; }
         const settings = updated?.providerSettings;
         const endpoint = settings?.customEndpoints?.find(value => value.id === settings.chatEndpointId);
         if (!endpoint || settings?.chatProvider !== 'custom' || endpoint.id === 'aglit-model-proxy') return;
@@ -133,7 +137,7 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
         /* handled */
       })
       .finally(() => setIsRefreshing(false));
-  }, [isOpen, refresh, setProviderStepError]);
+  }, [isOpen, refresh, setProviderStepError, initialProvider, setProviderSelection, setUserModifiedProvider]);
 
   const authProviderSettings = providerStatus?.providerSettings ?? null;
   const selectedProviderAuthenticated = providerSelection
@@ -443,9 +447,7 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
         return;
       }
       try {
-        const current = await typedApi.get('/system/user-settings');
-        const endpointSettings=customChatProviderSettings(customChatConfig,current.settings?.providerSettings?.customEndpoints??[]);
-        await typedApi.put('/system/user-settings',{providerSettings:accountSetupOnly?{customEndpoints:endpointSettings.customEndpoints}:endpointSettings});
+        await saveCustomChatEndpoint(customChatConfig, accountSetupOnly);
         addToast(
           `Custom endpoint configured: ${customChatConfig.providerName || customChatConfig.endpointUrl}`,
           'success'

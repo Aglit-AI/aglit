@@ -19,7 +19,7 @@ export function validateModelOperation(operation: keyof typeof RUNTIME_API_ROUTE
 }
 const validateResponse = ajv.compile(RUNTIME_API_COMPONENT_SCHEMAS.ModelResponseRequest);
 export function validateNativeModelResponse(body: unknown) {
-  if (!validateResponse(body)) throw Error('Invalid or unknown model response inputs');
+  if (!validateResponse(body)) throw Error('Invalid or unknown model response inputs: ' + JSON.stringify(validateResponse.errors));
 }
 export function createModelConnectionsRouter(deps: { service(email: string): Promise<ModelConnectionService> } = {
   service: async email => {

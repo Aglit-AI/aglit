@@ -99,7 +99,7 @@ export async function prepareUserModelConnectionBroker(storage: FileStorageManag
       for await(const bytes of result.response.body as any){if(!res.write(bytes))await new Promise<void>((resolve,reject)=>{
         const done=()=>{res.off('drain',drain);res.off('close',close)},drain=()=>{done();resolve()},close=()=>{done();reject(Error('Closed'))};res.once('drain',drain);res.once('close',close);
       })}res.end();
-    }catch{if(!res.headersSent){res.writeHead(503,{'content-type':'application/json'});res.end(JSON.stringify({error:'Model connection unavailable'}))}else res.destroy()}
+    }catch(error){console.error('[ModelConnectionBroker] Native response failed', error instanceof Error ? error.message : 'Unknown error');if(!res.headersSent){res.writeHead(503,{'content-type':'application/json'});res.end(JSON.stringify({error:'Model connection unavailable'}))}else res.destroy()}
     finally{clearInterval(timer);caller.abort();res.off('close',stop);lifetime.signal.removeEventListener('abort',stop);await result?.release()}
   });
   server.on('upgrade', realtime.upgrade);

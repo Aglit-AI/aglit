@@ -1,3 +1,4 @@
+import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
 import { useEffect, useRef, useState } from 'react';
 import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { GlassSelectMenu } from '../shared/GlassSelectMenu';
@@ -63,14 +64,14 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
     return () => { alive.current = false; void adapter?.resetProviderSelection?.().catch(() => {}); };
   }, [adapter, agentId]);
   if (!adapter) return <p role="status" className="text-sm text-neutral-500">Open this mini computer in the mobile app to manage its provider accounts.</p>;
-  const accounts = (catalog?.accounts ?? []).filter(account => account.kind === 'remote' && account.available);
+  const accounts = (catalog?.accounts ?? []).filter(account => account.kind === 'remote');
   const connection = accounts.find(account => account.id === connectionId);
   const localProvider = saved?.useModelProxy ? saved.provider : state?.account.provider ?? saved?.provider;
   const models = useModelProxy ? connection?.models ?? [] : catalog?.catalog?.models.filter(value => value.provider === localProvider) ?? [];
   const connected = !useModelProxy && !saved?.useModelProxy && state?.account.status === 'connected';
   const supported = mobileOAuthProviders.filter(provider => state?.capabilities?.some(value => value.provider === provider && value.supported) ?? provider === 'codex');
   const localAccountControls = !saved?.useModelProxy;
-  const valid = Boolean(saved && (useModelProxy ? connection : saved.useModelProxy || connected) && models.some(value => value.id === model));
+  const valid = Boolean(saved && (useModelProxy ? connection?.available : saved.useModelProxy || connected) && models.some(value => value.id === model));
   const selectSource = (shared: boolean) => void run(async () => {
     setUseModelProxy(shared); setConnectionId(null); setModel(''); setCatalog(undefined);
     if (!shared) { await loadLocal(saved?.provider as MobileOAuthProvider); return; }
@@ -79,7 +80,7 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
     if (alive.current) setCatalog(value);
   });
   return <div className="space-y-5">
-    <p className="text-sm text-neutral-500">Choose the provider and model for new chats.</p>
+    <p className="text-sm text-neutral-500">Choose the provider and model for new chats. <ExistingModelsLoginLink />.</p>
     <label className="block space-y-2 text-sm font-medium">Model source
       <GlassSelectMenu ariaLabel="Model source" value={useModelProxy ? 'shared' : 'local'}
         options={[{ value: 'local', label: 'This phone’s accounts' }, { value: 'shared', label: 'Shared models', disabled: saved?.provider !== 'codex',
@@ -89,7 +90,7 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
     </label>
     {useModelProxy ? <label className="block space-y-2 text-sm font-medium">Connection
       <GlassSelectMenu ariaLabel="Shared model connection" value={connectionId}
-        options={accounts.map(account => ({ value: account.id, label: account.name }))}
+        options={accounts.map(account => ({ value: account.id, label: account.name, description: account.available ? undefined : 'Connect to verify and load shared models.' }))}
         disabled={busy || !catalog} buttonClassName="w-full !border-neutral-200 !bg-none !bg-white !text-neutral-950"
         placeholder="Choose a connection" onChange={id => void run(async () => {
           setConnectionId(id); setModel(''); setCatalog(undefined);

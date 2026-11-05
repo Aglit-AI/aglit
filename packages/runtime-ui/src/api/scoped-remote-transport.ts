@@ -1,7 +1,8 @@
 import type { SessionConversation } from '@aglit-ai/types';
+import { getRemoteSessionClientId } from '../config/api-auth-storage';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
-import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
+import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, getRemoteClientEnrollmentKeys, prepareRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
 import { createRemoteBootstrapNonce, openPublicApiSecurityBootstrapResponse } from '@aglit-ai/public-api-client/browser-remote-session-manager';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
@@ -136,8 +137,13 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
     if (getAuthorizationEpoch() !== authorizationEpoch) throw new Error('Remote authorization changed; refresh to retry.');
   };
   assertAccount();
-  const [encryption, signing] = await Promise.all([generateEncryptionKeyPair(), generateKeyPair()]);
-  const clientInstanceId = crypto.randomUUID();
+  const sharedClientId = getRemoteSessionClientId();
+  const enrollmentKeys = await getRemoteClientEnrollmentKeys(scope.deviceId, account, sharedClientId);
+  assertAccount();
+  const [encryption, signing] = enrollmentKeys
+    ? [enrollmentKeys.encryption, enrollmentKeys.signing] as const
+    : await Promise.all([generateEncryptionKeyPair(), generateKeyPair()]);
+  const clientInstanceId = enrollmentKeys ? sharedClientId : crypto.randomUUID();
   const url = new URL(
     buildRuntimeApiPath(RuntimeApiEndpoint.AUTHENTICATE, {}, 'remote'),
     window.location.origin
@@ -148,6 +154,9 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
     signingPublicKey: signing.publicKeyBase64, signingKeyAlgorithm: signing.algorithm,
     encryptionPublicKey: encryption.publicKeyBase64, encryptionKeyAlgorithm: 'ECDH-P256',
   };
+  const enrollment = await prepareRemoteClientEnrollment(scope.deviceId, account, authBody, signing.privateKey);
+  assertAccount();
+  const initialAuthBody = enrollment ? { ...authBody, enrollment } : authBody;
   let bootstrapNonce: string | null = null;
   let bootstrapStatus: number | null = null;
   const request = async (body?: Record<string, unknown>, pairingChallenge = false) => {
@@ -174,8 +183,8 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
     return payload;
   };
   const registeredFingerprint = dependencies.getRegisteredDeviceFingerprint?.(scope.deviceId) ?? null;
-  const needsPairing = !registeredFingerprint && requiresRemoteDevicePairing(scope.deviceId, account);
-  let payload = await request(needsPairing ? undefined : authBody, needsPairing);
+  const needsPairing = !enrollment && !registeredFingerprint && requiresRemoteDevicePairing(scope.deviceId, account);
+  let payload = await request(needsPairing ? undefined : initialAuthBody, needsPairing);
   if (payload?.requiresTwoFactor === true && payload.challenge?.challengeId) {
     if (!dependencies.requestDevicePairingCode)
       throw Object.assign(new Error('Pair this computer using the code shown on the target computer.'), { status: 401 });

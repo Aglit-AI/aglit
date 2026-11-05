@@ -163,6 +163,20 @@ const getCurrentLoopbackPublicApiOrigin = (): string => {
   return getLocalPublicApiOrigin('localhost');
 };
 
+// Native owns the account API independently of the renderer's origin. Capture
+// legacy injection before route bootstrap updates the general runtime global.
+const legacyNativeApiBaseUrl = typeof window !== 'undefined' ? (window as any).__API_BASE_URL__ : null;
+const configuredNativeApiOrigin = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  const native = window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean; __AGLIT_BROWSER_NATIVE_SCOPE__?: unknown; __AGLIT_MOBILE_CRYPTO_REQUEST__?: unknown; __AGLIT_NATIVE_API_BASE_URL__?: string; __API_BASE_URL__?: string };
+  if (!(native.__AGLIT_MOBILE_CLIENT__ === true || native.__AGLIT_BROWSER_NATIVE_SCOPE__) ||
+      typeof native.__AGLIT_MOBILE_CRYPTO_REQUEST__ !== 'function') return null;
+  try {
+    const url = new URL(native.__AGLIT_NATIVE_API_BASE_URL__ || legacyNativeApiBaseUrl || '');
+    return url.protocol === 'https:' && isBrowserHostedAppHostname(url.hostname) ? url.origin : null;
+  } catch { return null; }
+};
+
 export const resolveRemoteRuntimeApiBaseUrl = (remoteRuntimeApiBasePath: string): string => {
   if (typeof window === 'undefined') {
     return remoteRuntimeApiBasePath;
@@ -173,6 +187,8 @@ export const resolveRemoteRuntimeApiBaseUrl = (remoteRuntimeApiBasePath: string)
   }
 
   const normalizedPath = remoteRuntimeApiBasePath.trim().replace(/\/$/, '');
+  const nativeOrigin = configuredNativeApiOrigin();
+  if (nativeOrigin) return nativeOrigin + normalizedPath;
   // console.aglit.app is the canonical local public-app origin. Keep scoped API requests on that
   // origin so its auth cookies and the Public API host proxy remain in the request path. Vanity
   // local development hosts still use the direct loopback Public API origin.

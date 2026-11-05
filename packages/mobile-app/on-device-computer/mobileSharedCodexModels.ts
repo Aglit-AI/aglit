@@ -11,14 +11,14 @@ const validId = (value: unknown, maximum = 256): value is string =>
 /** Native capability only. Credentials never enter a WebView, tool response, or persisted setting. */
 export function createMobileSharedCodexModels(
   getContext: () => NativeDeviceAssetContext, roster: () => Employee[],
-  ensureSession: (deviceId: string, signal?: AbortSignal) => Promise<void>
+  ensureSession: (deviceId: string, signal?: AbortSignal, interactive?: boolean) => Promise<void>
 ) {
-  const request = async (deviceId: string, operation: 'catalog' | 'credential', body: unknown, signal?: AbortSignal) => {
+  const request = async (deviceId: string, operation: 'catalog' | 'credential', body: unknown, signal?: AbortSignal, interactive = true) => {
     if (signal?.aborted) throw new Error('Shared model request stopped');
     const captured = getContext();
     if (!captured.accountId || !captured.deviceIds.includes(deviceId) || !roster().some(row => row.id === deviceId))
       throw new Error('Shared model computer unavailable');
-    await ensureSession(deviceId, signal);
+    await ensureSession(deviceId, signal, interactive);
     if (signal?.aborted) throw new Error('Shared model request stopped');
     const current = getContext();
     if (current.accountId !== captured.accountId || current.scopeId !== captured.scopeId)
@@ -33,8 +33,8 @@ export function createMobileSharedCodexModels(
       throw new Error('Shared model account changed');
     return result;
   };
-  const catalog = async (deviceId: string) => {
-    const result = await request(deviceId, 'catalog', {});
+  const catalog = async (deviceId: string, signal?: AbortSignal, interactive = true) => {
+    const result = await request(deviceId, 'catalog', {}, signal, interactive);
     if (result.object !== 'list' || !Array.isArray(result.data) || result.data.length > 512)
       throw new Error('Shared model catalog unavailable');
     const models = result.data.filter((row: any) => row?.provider === 'codex' && row.transport === 'provider-credential');
@@ -45,16 +45,31 @@ export function createMobileSharedCodexModels(
   return {
     catalog,
     async connections() {
-      const context = getContext();
-      // Discovery never creates pairing challenges. Only already verified native sessions are queried.
-      const employees = roster().filter(row => context.sessions[row.id]?.verifiedAccountId === context.accountId).slice(0, 64);
-      const rows = [];
-      for (const employee of employees) {
-        try { const models = await catalog(employee.id); if (models.length) rows.push({
-          id: 'remote:' + employee.id, name: employee.name + ' shared models', kind: 'remote' as const,
-          device_id: employee.id, available: true, models,
-        }); } catch { /* Unavailable devices cannot select an account or a fallback. */ }
-      }
+      // Reuse native pins/enrollment even when login restored no live device session.
+      // Discovery never opens a verification UI or changes the selected computer.
+      const captured = getContext();
+      const employees = roster().slice(0, 64);
+      const rows = employees.map(employee => ({ id: 'remote:' + employee.id,
+        name: employee.name + ' shared models', kind: 'remote' as const,
+        device_id: employee.id, available: false,
+        models: [] as Array<{ id: string; name: string; provider: 'codex' }> }));
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      let next = 0;
+      const discover = async () => {
+        while (!controller.signal.aborted && next < employees.length) {
+          const index = next++;
+          try {
+            const models = await catalog(employees[index].id, controller.signal, false);
+            rows[index] = { ...rows[index], available: models.length > 0, models };
+          } catch { /* Keep the connection visible; never bypass failed verification. */ }
+        }
+      };
+      try { await Promise.all([discover(), discover(), discover(), discover()]); }
+      finally { clearTimeout(timer); }
+      const current = getContext();
+      if (current.accountId !== captured.accountId || current.scopeId !== captured.scopeId)
+        throw new Error('Shared model account changed');
       return rows;
     },
     async tokens(deviceId: string, model: string, requestId: string, expected?: { ownerId: string; accountId: string; upstreamId: string }, signal?: AbortSignal) {

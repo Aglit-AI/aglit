@@ -87,16 +87,6 @@
 	<string>Aglit AI uses Face ID to secure access to the mobile app.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Aglit AI connects to the local development server on your network for physical-device testing and Fast Refresh.</string>
-	<key>WKAppBoundDomains</key>
-	<array>
-		<string>remotedesktop.google.com</string>
-		<string>accounts.google.com</string>
-		<string>aglit.ai</string>
-		<string>aglit.app</string>
-		<string>aglit.invalid</string>
-		<string>localhost</string>
-		<string>127.0.0.1</string>
-	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Aglit AI needs microphone access for voice input and recording features in your agents.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

@@ -86,7 +86,8 @@ fn allowed(value: &Value) -> bool {
             } else { false }
         },
         Some("account/read" | "account/login/cancel" | "account/logout" | "model/list" |
-             "thread/start" | "thread/resume" | "turn/start" | "turn/interrupt" |
+             "thread/start" | "thread/resume" | "thread/name/set" |
+             "turn/start" | "turn/steer" | "turn/interrupt" |
              "thread/realtime/start" | "thread/realtime/stop") => true,
         _ => false,
     }

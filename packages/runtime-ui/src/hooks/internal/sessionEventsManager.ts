@@ -1486,6 +1486,14 @@ class SessionEventsManager {
       const id = typeof message?.id === 'string' ? message.id.trim() : '';
       const clientId =
         typeof message?.clientMessageId === 'string' ? message.clientMessageId.trim() : '';
+      const metadata = message?.metadata as Record<string, unknown> | undefined;
+      if (id && metadata?.source === 'native_voice_transcript' && metadata.nativeItemId === id) {
+        // A speech card keeps its ID while its text grows. The same native cursor
+        // still suppresses delivery through both global and per-session streams.
+        return typeof cursor === 'string' ? 'cursor:' + cursor :
+          JSON.stringify([type, id, 'speech', typeof message.content === 'string' ? message.content.length : 0,
+            metadata.nativeVoicePartial === true]);
+      }
       // One message may arrive through both global and per-session streams.
       // Identity survives transport timestamps and distinguishes equal-text messages.
       if (id || clientId) {

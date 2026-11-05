@@ -11,20 +11,20 @@ export function CustomerSetupNameInput({ value, onChange }: { value: string; onC
   return <label className="block"><span className="sr-only">Name</span><input className="block w-full rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-2xl font-medium tracking-tight transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-neutral-100"
     value={value} maxLength={100} onChange={event => onChange(event.target.value)} /></label>;
 }
-export function CustomerSetupModelSelect({ value, onChange, disabled, children, mobile = false, fullWidth = false }: { value: string; onChange(value: string): void; disabled: boolean; children: ReactNode; mobile?: boolean; fullWidth?: boolean }) {
-  return <label className={`aglit-setup-step block text-left text-sm text-neutral-500 ${fullWidth ? 'w-full' : 'mx-auto max-w-sm'}`}>Model<select className={`mt-2 block w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 ${mobile ? 'text-base' : 'text-sm'} text-neutral-950 transition-colors focus:border-neutral-400 focus:outline-none focus:ring-4 focus:ring-neutral-100`}
+export function CustomerSetupModelSelect({ value, onChange, disabled, children, mobile = false, fullWidth = false, appearance = 'light' }: { value: string; onChange(value: string): void; disabled: boolean; children: ReactNode; mobile?: boolean; fullWidth?: boolean; appearance?: 'light' | 'dark' }) {
+  return <label className={`aglit-setup-step block text-left text-sm ${appearance === 'dark' ? 'text-slate-300' : 'text-neutral-500'} ${fullWidth ? 'w-full' : 'mx-auto max-w-sm'}`}>Model<select className={`mt-2 block w-full rounded-xl border ${appearance === 'dark' ? 'border-slate-600 bg-slate-900 text-slate-100' : 'border-neutral-200 bg-white text-neutral-950'} px-4 py-3 ${mobile ? 'text-base' : 'text-sm'} transition-colors focus:border-neutral-400 focus:outline-none focus:ring-4 focus:ring-neutral-100`}
     disabled={disabled} value={value} onChange={event => onChange(event.target.value)}>{children}</select></label>;
 }
-export function CustomerSetupProviderButton({ id, label, connected, selected, unsupported, accountSetupRequired, disabled, onSelect, unavailableLabel }: {
-  id: CustomerLocalProvider; label: string; connected: boolean; selected: boolean; unsupported: boolean; accountSetupRequired: boolean; disabled: boolean; onSelect(): void; unavailableLabel?: string;
+export function CustomerSetupProviderButton({ id, label, connected, selected, unsupported, accountSetupRequired, disabled, onSelect, unavailableLabel, icon, appearance = 'light' }: {
+  id: string; label: string; connected: boolean; selected: boolean; unsupported: boolean; accountSetupRequired: boolean; disabled: boolean; onSelect(): void; unavailableLabel?: string; icon?: ReactNode; appearance?: 'light' | 'dark';
 }) {
   return <button type="button" role="radio" aria-checked={selected}
     aria-label={`${id === 'codex' ? 'ChatGPT, recommended' : label}${unsupported ? ', unavailable' : connected ? ', enabled' : id !== 'codex' && accountSetupRequired ? ', account setup required' : ''}`}
-    disabled={disabled} className={`relative flex flex-col items-center justify-center gap-3 rounded-2xl border px-1 py-5 text-xs transition duration-200 motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-50 ${selected ? 'border-neutral-950 bg-neutral-50' : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50'}`}
+    disabled={disabled} className={`relative flex flex-col items-center justify-center gap-3 rounded-2xl border px-1 py-5 text-xs transition duration-200 motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-50 ${appearance === 'dark' ? selected ? 'border-slate-300 bg-slate-800' : 'border-transparent hover:border-slate-600 hover:bg-slate-800' : selected ? 'border-neutral-950 bg-neutral-50' : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50'}`}
     onClick={onSelect}>
     {id === 'codex' && <span aria-hidden="true" className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-neutral-950 px-2 py-0.5 text-[10px] font-medium text-white">Recommended</span>}
-    <img src={customerProviderImages[id]} alt="" className={`h-8 w-8 object-contain ${id === 'antigravity' ? 'scale-150' : id === 'codex' ? 'scale-125' : ''}`} />
-    <span className="font-medium text-neutral-950">{id === 'codex' ? 'ChatGPT' : label}</span>
+    <span className="flex h-8 w-8 items-center justify-center [&>svg]:h-8 [&>svg]:w-8 [&>img]:h-8 [&>img]:w-8">{icon ?? <img src={customerProviderImages[id as CustomerLocalProvider]} alt="" className={`h-8 w-8 object-contain ${id === 'antigravity' ? 'scale-150' : id === 'codex' ? 'scale-125' : ''}`} />}</span>
+    <span className={`font-medium ${appearance === 'dark' ? 'text-slate-100' : 'text-neutral-950'}`}>{id === 'codex' ? 'ChatGPT' : label}</span>
     <span className="flex h-4 items-center">{connected ? <span aria-hidden="true" className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">Enabled</span> : unavailableLabel ? <span className="text-[10px] text-neutral-500">{unavailableLabel}</span> : null}</span>
   </button>;
 }

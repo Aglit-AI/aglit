@@ -43,6 +43,7 @@ import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '../utils/remote-auth-h
 export { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '../utils/remote-auth-headers';
 const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 export const AUTH_ROUTE = '/auth';
+const AUTH_BOOTSTRAP_ROUTE = '/auth/bootstrap';
 const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
 const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
@@ -197,6 +198,7 @@ export interface PublicAuthRequestBody {
   challengeId?: string;
   pairing?: DevicePairingRequest;
   enrollment?: RemoteClientEnrollmentRequest;
+  resume?: { sessionToken: string; nonce: string; timestamp: string; signature: string };
   teamEnrollment?: TeamEnrollmentProposal;
   teamApprovals?: RemoteClientEnrollment[];
   deviceId?: string;
@@ -309,7 +311,7 @@ const normalizeSurfaceRoutePath = (value: string | null | undefined): string => 
 
 export const isRemoteAccessAuthPath = (value: string | null | undefined): boolean => {
   const normalized = normalizeSurfaceRoutePath(value);
-  return normalized === AUTH_ROUTE;
+  return normalized === AUTH_ROUTE || normalized === AUTH_BOOTSTRAP_ROUTE;
 };
 
 const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
@@ -323,6 +325,7 @@ const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
   '/system/user-settings',
   '/system/user-settings/setup-status',
   AUTH_ROUTE,
+  AUTH_BOOTSTRAP_ROUTE,
   '/auth/session',
 ]);
 
@@ -947,6 +950,62 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   if (body?.pairing !== undefined && await handleRemoteDevicePairing(req, res, body,
     trustedOAuthEmail, await resolveWorkspaceAuthAgentId(req), await resolveReferenceAccessForRequest(req, body))) return true;
 
+  if (body?.resume !== undefined) {
+    let stage = 'scope';
+    try {
+      const { resume, ...signedBody } = body;
+      if (!resume || Object.keys(resume).sort().join(',') !== 'nonce,sessionToken,signature,timestamp' ||
+          Object.keys(signedBody).some(key => !['deviceId', 'clientInstanceId', 'deviceLabel',
+            'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'encryptionKeyAlgorithm'].includes(key)) ||
+          ![resume.sessionToken, resume.nonce, resume.signature, resume.timestamp].every(value => typeof value === 'string' && value.length > 0) ||
+          req.remoteUser?.email?.trim().toLowerCase() !== trustedOAuthEmail)
+        throw new Error('Session resume scope denied');
+      stage = 'destination';
+      const deviceId = await getRemoteAccessService().getRegisteredDeviceId();
+      if (!deviceId || extractExpectedDeviceId(req, body) !== deviceId) throw new Error('Session resume destination mismatch');
+      const service = getRemoteSessionService();
+      stage = 'session';
+      const validation = await service.validateSessionToken({ userEmail: trustedOAuthEmail,
+        sessionToken: resume.sessionToken, userAgent: req.get('user-agent'), ipAddress: getClientIpAddress(req) });
+      const session = validation.session;
+      if (!session) throw new Error('Session resume grant unavailable');
+      stage = 'missing_server_key';
+      if (!session.encryptionServerPublicKey) throw new Error('Session resume server key unavailable');
+      stage = 'signing_key';
+      if (body.signingPublicKey !== session.signingPublicKey) throw new Error('Session resume signing key changed');
+      stage = 'signing_algorithm';
+      if (body.signingKeyAlgorithm !== session.signingKeyAlgorithm) throw new Error('Session resume signing algorithm changed');
+      stage = 'encryption_key';
+      if (body.encryptionPublicKey !== session.encryptionPublicKey) throw new Error('Session resume encryption key changed');
+      stage = 'encryption_algorithm';
+      if (body.encryptionKeyAlgorithm !== 'ECDH-P256') throw new Error('Session resume encryption algorithm changed');
+      stage = 'possession';
+      const proof = await service.verifyRequestSignature(session.sessionId,
+        { ...signedBody, bootstrapNonce: readRemoteBootstrapNonce(req) }, resume.nonce, resume.signature,
+        { version: '2', timestamp: resume.timestamp, method: 'POST', path: '/auth/resume', sessionToken: resume.sessionToken });
+      if (!proof.valid) {
+        if (['invalid_signature', 'signature_expired', 'nonce_reused'].includes(proof.reason ?? '')) stage = 'possession_' + proof.reason;
+        throw new Error('Session resume possession proof failed');
+      }
+      stage = 'account';
+      const referenceAccess = await resolveReferenceAccessForRequest(req, body);
+      if (!(await isCurrentEmailAllowed(req, trustedOAuthEmail, normalizeAllowedEmailPatterns({
+        allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
+      })))) throw new Error('Session resume account denied');
+      stage = 'context';
+      // Reuse the completed 2FA grant; never mint a session or replace its keys.
+      res.json({ ...buildRemoteSessionAuthSuccessPayload(session, resume.sessionToken,
+        await resolveScopedOwnerSessionPayload(req)),
+        ...(await buildRemoteResolvedContextPayload({ authenticatedEmail: trustedOAuthEmail, deviceId,
+          resolvedAgentId: await resolveWorkspaceAuthAgentId(req), referenceAccess })), aglitAccess: referenceAccess });
+    } catch {
+      // Closed stage identifiers only: no accounts, tokens, keys or exception text.
+      console.warn('[RemoteAccessAuth] session_resume_denied:' + stage);
+      res.status(401).json({ authenticated: false, reason: 'session_resume_denied_' + stage });
+    }
+    return true;
+  }
+
   if (body?.enrollment !== undefined) {
     try {
       if (Object.keys(body).some(key => !['enrollment', 'teamEnrollment', 'teamApprovals', 'deviceId', 'clientInstanceId', 'deviceLabel',
@@ -1539,25 +1598,9 @@ const fetchPublicApiEmailAuth = async (
   payload: Record<string, unknown>
 ): Promise<void> => {
   const input = payload as { email: string } | { email: string; code: string };
-  try {
-    await createDesktopPublicApiClient().invoke(path, input);
-    return;
-  } catch (error) {
-    const isDevelopmentRuntime =
-      process.env.AGLIT_RUNTIME_MODE === 'development' || process.env.NODE_ENV === 'development';
-    if (!isDevelopmentRuntime) {
-      throw error;
-    }
-
-    console.warn(
-      '[PublicChat] Local public API email auth failed; retrying against canonical API',
-      {
-        path,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    );
-    await createDesktopPublicApiClient('https://console.aglit.ai').invoke(path, input);
-  }
+  // Authentication stays on the configured environment. Never retry an email
+  // challenge or verification against a different account authority.
+  await createDesktopPublicApiClient().invoke(path, input);
 };
 
 const requestPublicApiEmailChallengeCode = async (email: string): Promise<void> => {
@@ -2361,7 +2404,7 @@ const identityProofResponse = (req: RemoteAccessRequest, res: Response): void =>
       const transcript = deviceIdentityProof.transcript;
       const requestBody = req.body as PublicAuthRequestBody | undefined;
       const nonce = readRemoteBootstrapNonce(req);
-      if (req.baseUrl !== REMOTE_ACCESS_API_PREFIX || req.path !== AUTH_ROUTE ||
+      if (req.baseUrl !== REMOTE_ACCESS_API_PREFIX || !isRemoteAccessAuthPath(req.path) ||
           !nonce || !transcript ||
           transcript.deviceId !== deviceId || transcript.sessionId !== sessionId ||
           (body.serverEncryptionPublicKey && body.serverEncryptionPublicKey !== transcript.serverEncryptionPublicKey) ||
@@ -2427,7 +2470,7 @@ export const handleCreatePublicRouteAuthSession = async (
   }
   if (isRemoteScopedAuthRequest(req, body) &&
       (req.method !== 'POST' || req.baseUrl !== REMOTE_ACCESS_API_PREFIX ||
-        req.path !== AUTH_ROUTE || !readRemoteBootstrapNonce(req))) {
+        !isRemoteAccessAuthPath(req.path) || !readRemoteBootstrapNonce(req))) {
     res.setHeader('Cache-Control', 'no-store');
     res.status(426).json({ authenticated: false, reason: 'encrypted_bootstrap_required' });
     return;

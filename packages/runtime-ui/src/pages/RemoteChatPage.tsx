@@ -3262,7 +3262,7 @@ function ResolvedRemoteChatPage({
             : remoteChatAuthPath;
         const identityDeviceId = remoteRouteDeviceId || getRemoteDeviceId();
         const needsDevicePairing = Boolean(
-          identityDeviceId && requiresRemoteDevicePairing(identityDeviceId, getRemoteUserEmail())
+          identityDeviceId && ((window as any).__AGLIT_NATIVE_REVERIFICATION_DEVICE__ === identityDeviceId || requiresRemoteDevicePairing(identityDeviceId, getRemoteUserEmail()))
         );
         if (needsDevicePairing) {
           authUrl += `${authUrl.includes('?') ? '&' : '?'}pairDevice=1`;
@@ -4530,8 +4530,18 @@ function ResolvedRemoteChatPage({
       void runSessionValidation({ silent: true });
     };
 
+    const requestNativeVerification = () => {
+      if ((window as any).__AGLIT_NATIVE_REVERIFICATION_DEVICE__ !== getRemoteDeviceId()) return;
+      clearRemoteSessionToken();
+      setRemoteSessionId(null);
+      setIsAuthenticated(false);
+      setShowLoginDialog(false);
+      void runSessionValidation({ forceChallengeReset: true });
+    };
+    window.addEventListener('aglitNativeDeviceVerificationRequired', requestNativeVerification);
     window.addEventListener('remoteSessionAuthRequired', handleAuthRequired);
     return () => {
+      window.removeEventListener('aglitNativeDeviceVerificationRequired', requestNativeVerification);
       window.removeEventListener('remoteSessionAuthRequired', handleAuthRequired);
     };
   }, [hasCompletedInitialAuthValidation, isPublicChat, runSessionValidation]);
@@ -6136,6 +6146,12 @@ function ResolvedRemoteChatPage({
 
   const handleLoginSuccess = (payload?: CompanyEmailLoginSuccessPayload) => {
     if (payload?.authenticated !== true) {
+      if (payload?.authenticated === false && payload.authenticatedEmail) {
+        setShowLoginDialog(false);
+        setIsAuthenticated(false);
+        setError(null);
+        void runSessionValidation({ bypassInFlightGuard: true });
+      }
       return;
     }
     setShowLoginDialog(false);

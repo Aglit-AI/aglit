@@ -511,8 +511,8 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
                 ...(deviceId ? { deviceId } : {}),
               },
             });
+            payload = authenticateResult.payload;
             if (!authenticateResult.ok) {
-              payload = authenticateResult.payload;
               return null;
             }
             return authenticateResult.payload;
@@ -530,11 +530,10 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       }
 
       if (payload?.authenticated !== true) {
-        const message =
-          payload && typeof payload.message === 'string'
-            ? payload.message
-            : 'Invalid or expired verification code.';
-        return { ok: false, message };
+        // The account code was already verified by the public API. A device
+        // challenge is a separate step and must not be reported as a bad code.
+        // The caller rechecks this device and opens its existing pairing flow.
+        return { ok: true, payload: { authenticated: false, authenticatedEmail: normalizedEmail } };
       }
 
       setRemoteUserEmail(normalizedEmail);

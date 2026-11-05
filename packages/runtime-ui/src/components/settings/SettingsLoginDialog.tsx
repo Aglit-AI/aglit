@@ -7,6 +7,7 @@ import { Dialog } from '../Dialog';
 
 interface SettingsLoginDialogProps {
   isOpen: boolean;
+  zIndex?: number;
   onClose: () => void;
   isSigningIn: boolean;
   onGoogleSignIn: () => void | Promise<void>;
@@ -18,6 +19,7 @@ interface SettingsLoginDialogProps {
 
 export const SettingsLoginDialog = memo(function SettingsLoginDialog({
   isOpen,
+  zIndex,
   onClose,
   isSigningIn,
   onGoogleSignIn,
@@ -38,6 +40,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
   return (
     <Dialog
       isOpen={isOpen}
+      zIndex={zIndex}
       onClose={onClose}
       variant="chromeless"
       maxWidth="sm"

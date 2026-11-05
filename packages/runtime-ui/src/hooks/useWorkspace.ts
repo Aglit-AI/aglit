@@ -601,7 +601,6 @@ const loadDirectRemoteReferences = async (
       path: buildWorkspacePackageReferencesPath(
         Object.fromEntries(searchParams.entries()) as Record<string, string>
       ),
-      skipRemoteContext: true,
     });
     return normalizeReferences(payload?.references);
   } catch {

@@ -718,8 +718,8 @@ enabled = true
 default_tools_approval_mode = "approve"
 command = ${JSON.stringify(PathManager.getNodeExecutablePath())}
 args = ${JSON.stringify([params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId, '--session-path', params.projectPath, '--use-desktop-approvals'])}
-env_vars = ${JSON.stringify(['NODE_ENV', 'AGLIT_USER_DATA_PATH', 'AGLIT_SESSION_ID', 'AGLIT_SESSION_PATH', 'AGLIT_SDK_HTTP_BASE_URL', 'AGLIT_SDK_IPC_DIR', 'AGLIT_SDK_TRANSPORT', 'AGLIT_SDK_BYPASS_XPC', 'AGLIT_SDK_ALLOW_SOCKET_FALLBACK', 'AGLIT_AGENT_CONFIG_FILE', 'SERVER_PORT', 'AGLIT_RUNTIME_SUPERVISOR_PORT'])}
-env = { AGLIT_CODEX_NATIVE_LIFECYCLE = "1" }
+env_vars = ${JSON.stringify(['NODE_ENV', 'NODE_PATH', 'AGLIT_RUNTIME_ROOT', 'AGLIT_AI_PATH', 'AGLIT_SDK_IPC_CONFIG_PATH', 'AGLIT_USER_DATA_PATH', 'AGLIT_SESSION_ID', 'AGLIT_SESSION_PATH', 'AGLIT_SDK_HTTP_BASE_URL', 'AGLIT_SDK_IPC_DIR', 'AGLIT_SDK_TRANSPORT', 'AGLIT_SDK_BYPASS_XPC', 'AGLIT_SDK_ALLOW_SOCKET_FALLBACK', 'AGLIT_AGENT_CONFIG_FILE', 'SERVER_PORT', 'AGLIT_RUNTIME_SUPERVISOR_PORT'])}
+env = { AGLIT_CODEX_NATIVE_LIFECYCLE = "1", AGLIT_SDK_TRANSPORT = "ipc" }
 ` : '';
             const serviceTierConfigLine = defaultSettings.serviceTier
                 ? `service_tier = "${defaultSettings.serviceTier}"\n`

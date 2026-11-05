@@ -61,9 +61,15 @@ async function provision(venv: string): Promise<string> {
     return venv;
   }
   const appRoot = PathManager.getAppInstallationPath();
-  const requirementsPath = PathManager.isDevMode()
-    ? path.resolve(appRoot, '../runtime-api/python/requirements.txt')
-    : path.join(appRoot, 'model-python-requirements.txt');
+  const sourceRoot = PathManager.isDevMode()
+    ? require('../../../shared/computer-use-development.cjs').readComputerUseDevelopment()?.sourceRoot
+      ?? PathManager.findWorkspaceRoot()
+    : null;
+  const requirementsPath = sourceRoot
+    ? path.join(sourceRoot, 'packages/runtime-api/python/requirements.txt')
+    : PathManager.isDevMode()
+      ? path.resolve(appRoot, '../runtime-api/python/requirements.txt')
+      : path.join(appRoot, 'model-python-requirements.txt');
   const requirements = fs.readFileSync(requirementsPath);
   if (requirements.length < 1 || requirements.length > 1024 * 1024) throw Error('Pinned model requirements unavailable');
   const fingerprint = createHash('sha256').update(pin.sha256).update(requirements).digest('hex');

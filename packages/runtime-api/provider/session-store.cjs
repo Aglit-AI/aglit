@@ -438,6 +438,7 @@ class NativeSessionStore {
         });
     }
     conversation(sessionId) { return restore(this.entry(sessionId).conversation); }
+    getChatTitle(sessionId) { return this.entry(sessionId).conversation.title; }
     async setVoiceMode(sessionId, voiceMode) {
         if (typeof voiceMode !== 'boolean') throw new Error('Invalid voice mode');
         await this.mutate(() => { this.entry(sessionId).conversation.sessionContext.voiceMode = voiceMode; });
@@ -496,8 +497,17 @@ class NativeSessionStore {
         const owner = this.voiceRunners.get(sessionId);
         if (!owner || owner.threadId !== threadId || threadId !== this.nativeThreadId(sessionId))
             throw new Error('Original native voice owner required');
-        await this.publish(sessionId, { type: 'message_added', message:
-            require('./codex-voice.cjs').codexVoiceMessage(threadId, transcript) });
+        const conversation = this.entry(sessionId).conversation;
+        const index = conversation.messages.findIndex(message => message.id === transcript.id);
+        const message = require('./codex-voice.cjs').codexVoiceMessage(threadId, transcript,
+            index < 0 ? new Date() : conversation.messages[index].timestamp);
+        if (transcript.finalized === false) {
+            // Live speech updates the existing card; durable history commits at completion.
+            if (index < 0) conversation.messages.push(message); else conversation.messages[index] = message;
+            this.emit(sessionId, 'message_added', { message: clone(message), data: clone(message) });
+            return;
+        }
+        await this.publish(sessionId, { type: 'message_added', message });
     }
     async observeQueuedVoiceTurn(sessionId, owner, turnId) {
         if (this.voiceRunners.get(sessionId) !== owner) return;

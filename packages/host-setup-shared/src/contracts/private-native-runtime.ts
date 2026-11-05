@@ -33,6 +33,8 @@ export type PrivateNativeRuntimeStreamEvent =
 export interface PrivateNativeVoiceGateway {
   answerOffer(input: { agentId: string; sessionId: string; callId: string; sdp: string; voice: string }): Promise<{ sdp: string }>;
   stop(callId: string): Promise<void>;
+  /** Native audio teardown must not depend on a foreground WebView. */
+  onFailure?(listener: (failure: { callId: string; message: string }) => void): () => void;
 }
 
 export type MobileAccountAuthProvider = 'google' | 'apple' | 'facebook' | 'x';
