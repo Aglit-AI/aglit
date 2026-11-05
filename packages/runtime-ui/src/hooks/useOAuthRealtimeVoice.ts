@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OAuthRealtimeVoice } from '../utils/oauthRealtimeVoice';
 import { MobileNativeRealtimeVoice } from '../utils/mobileNativeRealtimeVoice';
+import { reportDevVoice } from '../utils/devVoiceDiagnostics';
 import type {
   UseVoiceServiceOptions,
   UseVoiceServiceResult,
@@ -65,6 +66,7 @@ export function useOAuthRealtimeVoice(
   const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
   const activeSessionId = useVoiceServiceStore(state => state.activeSessionId);
   const stop = useCallback(() => {
+    if (call.current) reportDevVoice('stop');
     preferenceRequest.current += 1;
     resolvingPreference.current = false;
     const ownedScope = scope.current;
@@ -82,6 +84,11 @@ export function useOAuthRealtimeVoice(
   const startRecording = useCallback(
     async (overrideSessionId?: string) => {
       if (callbacks.current.disabled || call.current || resolvingPreference.current) return;
+      const privateWindow = window as unknown as { aglitNativeRuntime?: { voice?: unknown }; __AGLIT_NATIVE_VOICE_HOST_REVISION__?: number };
+      reportDevVoice('start', { nativeRuntime: Boolean(privateWindow.aglitNativeRuntime),
+        nativeVoice: Boolean(privateWindow.aglitNativeRuntime?.voice),
+        nativeAudio: Boolean(window.__AGLIT_NATIVE_REALTIME_VOICE__),
+        hostRevision: privateWindow.__AGLIT_NATIVE_VOICE_HOST_REVISION__ ?? null });
       const starting = callbacks.current;
       const sessionId = overrideSessionId ?? starting.sessionId;
       if (!sessionId || !starting.agentId)
@@ -137,8 +144,14 @@ export function useOAuthRealtimeVoice(
       scope.current = `${callbacks.current.agentId}:${sessionId}`;
       useVoiceServiceStore.getState().setActiveAgent(callbacks.current.agentId, sessionId);
       const nativeBridge = window.__AGLIT_NATIVE_REALTIME_VOICE__;
+      const observed = new Set<string>();
       const receive = (event: import('@aglit-ai/types').RealtimeVoiceEvent) => {
         if (call.current !== next) return;
+        if (['ready', 'partial', 'request', 'error'].includes(event.type) && !observed.has(event.type)) {
+          observed.add(event.type);
+          reportDevVoice(event.type, event.type === 'error' ? { message: event.message }
+            : event.type === 'partial' || event.type === 'request' ? { hasText: Boolean(event.text.trim()) } : {});
+        }
         switch (event.type) {
           case 'ready':
             setRecordingState('recording');
@@ -185,6 +198,7 @@ export function useOAuthRealtimeVoice(
           await next.start(callbacks.current.deviceId);
         }
       } catch (cause) {
+        reportDevVoice('start-error', { message: cause instanceof Error ? cause.message : 'Unable to start voice' });
         if (call.current === next) {
           stop();
           setError(cause instanceof Error ? cause.message : 'Unable to start voice.');

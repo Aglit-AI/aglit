@@ -57,6 +57,17 @@ microphone, audio output or device is unavailable, record Blocked rather than Pa
    chat. The cancelled start must not create a late native thread, stop the new
    call, erase its speech cards or release its tool owner. Verify the second call
    completes one spoken browser action and that End stops its microphone.
+7. In a new voice-only chat, speak once, End, restart Voice, then close and reopen
+   the chat. Require the same native thread ID and saved user/assistant cards.
+   App speech/error cards do not prove a native rollout exists. Persist the native
+   chat title before starting voice, retain the original runner through End, and
+   do not replace a thread when native resume reports a missing rollout.
+
+Verify native wire event names against the pinned app-server's actual receipts:
+`thread/realtime/transcript/done`, `thread/realtime/item/started`, and
+`thread/realtime/item/completed`. A lifecycle item alone does not disable the
+legacy transcript path. A synthetic audio/native-tool probe can isolate this
+protocol; label it separately from physical microphone and browser acceptance.
 
 In the existing focused `aglit-canary-acceptance-v2` workflows, apply only the
 corresponding checks and report exactly that workflow's case. Record new-chat and

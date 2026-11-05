@@ -26,7 +26,7 @@ export type MobileProviderEvent =
   | { type: 'tool_error'; id: string; input?: ExecuteOnDeviceComputerToolInput; error: string; toolName?: string; toolReason?: string; riskScore?: number }
   | { type: 'thread'; threadId: string }
   | { type: 'user_message'; id: string; text: string; threadId: string; turnId: string };
-export type MobileCodexSession = { employeeTool?: import('./employeeTool').MobileEmployeeTool; clientMessageId?: string; requestUserInput?: (request: CodexUserInputRequest, signal: AbortSignal) => Promise<CodexUserInputResponse>; setChatTitle?: (title: string) => Promise<Record<string, unknown>>; approveTool?: (id: string, input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>; todoTool?: { execute(input: unknown): Promise<Record<string, unknown>> }; taskTool?: { description: string; execute(input: unknown): Promise<Record<string, unknown>> }; threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
+export type MobileCodexSession = { getChatTitle?: () => string; employeeTool?: import('./employeeTool').MobileEmployeeTool; clientMessageId?: string; requestUserInput?: (request: CodexUserInputRequest, signal: AbortSignal) => Promise<CodexUserInputResponse>; setChatTitle?: (title: string) => Promise<Record<string, unknown>>; approveTool?: (id: string, input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>; todoTool?: { execute(input: unknown): Promise<Record<string, unknown>> }; taskTool?: { description: string; execute(input: unknown): Promise<Record<string, unknown>> }; threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
 // This envelope belongs to the provider transport, not the native computer API.
 // Its handler is bound by localHost to the same current-session stores as aglit tools.
 export const MOBILE_SESSION_TOOL_SCHEMA = {
@@ -429,9 +429,16 @@ export class MobileCodexAdapter {
     if (!this.session || !await this.connected() || connection.provider !== 'codex')
       throw new Error('Connect this computer’s ChatGPT account before starting voice.');
     await this.prepareThread(model, assistant, signal, true, systemPrompt);
+    // Native Codex delays an empty thread's rollout until a durable operation.
+    // Saving its existing chat title flushes it without inventing a model turn.
+    await this.harness.renameThread(this.thread!.id, this.voiceChatTitle(assistant));
     this.releaseVoice();
     this.releaseVoiceEvents = connection.watchVoiceThread(this.thread!.id);
     return this.thread!.id;
+  }
+
+  private voiceChatTitle(assistant: string) {
+    return (this.session?.getChatTitle?.().trim() || 'Chat with ' + assistant).slice(0, 100);
   }
 
   private async prepareThread(model: string, assistant: string, signal: AbortSignal, visible: boolean, systemPrompt = '', timing?: MobileTurnTiming) {
@@ -480,11 +487,20 @@ export class MobileCodexAdapter {
       // tools on resume or fork. Preserve the original thread/history: new chats get
       // the current catalog; old chats use the validated local_tool session envelope
       // and SDK todos independently of their persisted dynamic catalog.
-      const result = await this.harness.openThread({
+      const opening = {
         threadId: this.session?.threadId,
         start: startParams,
         resume: { model, sandbox: 'workspace-write', approvalPolicy: 'never', baseInstructions: startParams.baseInstructions, config: startParams.config },
-      });
+      };
+      let result;
+      try { result = await this.harness.openThread(opening); }
+      catch (error) {
+        if (!opening.threadId || !(error instanceof Error) || !/no rollout found for thread/i.test(error.message)) throw error;
+        // Repair an earlier live, unsaved voice thread using that exact ID.
+        // If it is no longer loaded, native rename fails; never fork or replace it.
+        await this.harness.renameThread(opening.threadId, this.voiceChatTitle(assistant));
+        result = await this.harness.openThread(opening);
+      }
       if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
       this.thread = { id: result.thread.id, model, assistant, tools: visible, generation: connection.generation, catalogue: startParams.dynamicTools };
       if (this.session) { this.session.threadId = result.thread.id; await this.session.publish({ type: 'thread', threadId: result.thread.id }); }

@@ -58,7 +58,7 @@ and account. A changed host implementation must be adopted through its owned
 cleanup/rebind; retaining the old closure can leave voice negotiation working
 while newly delivered transcript and tool handling code is never used. Verify
 the changed action after adoption; an HMR update receipt alone is insufficient.
-`[NativeVoiceTiming]` provides Dev-only bounded receipts: `host-bound` revision 2,
+`[NativeVoiceTiming]` provides Dev-only bounded receipts: `host-bound` revision 4,
 offer, account/thread readiness, negotiation and the first native transcript,
 turn and tool-request event types. These contain no conversation IDs, speech,
 SDP or credentials. Require a current host receipt and actual speech/tool results
@@ -68,6 +68,14 @@ exception and a retry button. A 15-second startup timeout also exposes this pane
 it clears when React mounts after a slow load. Native realtime failures after SDP
 have a separate bounded `[NativeVoiceError]` receipt, with URLs, email addresses
 and long token-like values removed. Neither receipt is an acceptance pass.
+Voice lifecycle receipts also POST over the existing private diagnostic route:
+`voice/web/<launch>` identifies a renderer document and `voice/native/<launch>`
+identifies a Metro native launch. No USB connection is needed. These ephemeral
+labels carry no device/account/chat identity. The renderer reports the native
+host revision, readiness, whether recognition text arrived, and sanitized errors;
+the native host reports thread/negotiation/turn stages. Speech and SDP are excluded.
+The gateway retains its bounded diagnostic window; renew the existing window
+with SIGUSR2 during a reproduction rather than restart a device's control service.
 
 
 The console renderer's HTML adapter (`serve-private-dev-renderer.cjs`, port

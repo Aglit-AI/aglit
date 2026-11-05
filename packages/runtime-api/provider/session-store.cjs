@@ -443,8 +443,8 @@ class NativeSessionStore {
         await this.mutate(() => { this.entry(sessionId).conversation.sessionContext.voiceMode = voiceMode; });
     }
     voiceRunners = new Map();
-    // An empty native thread has no disk rollout yet. Keep its original runner
-    // for a cancelled-call retry instead of trying to resume nonexistent history.
+    // Speech/error cards in the app do not establish a native disk rollout.
+    // Retain the original runner across End/retry until a text turn replaces it.
     preparedVoiceRunners = new Map();
     nativeThreadId(sessionId) {
         const id = this.entry(sessionId).threadId;
@@ -466,6 +466,9 @@ class NativeSessionStore {
                 prepared = { publish: event => this.publish(sessionId, event) };
                 prepared.runner = this.runner({ sessionId, threadId: entry.threadId, taskId: entry.conversation.taskId },
                     event => prepared.publish(event));
+                // Retain it before preparation yields: cancellation can arrive
+                // after native thread creation but before its receipt returns.
+                this.preparedVoiceRunners.set(sessionId, prepared);
             }
             runner = prepared.runner;
             if (!runner.prepareVoice) throw new Error('This installation needs an update to connect chat voice.');
@@ -522,7 +525,6 @@ class NativeSessionStore {
         const owner = this.voiceRunners.get(sessionId);
         if (owner) {
             this.voiceRunners.delete(sessionId); owner.controller?.abort(); owner.runner.releaseVoice?.();
-            if (this.entry(sessionId).conversation.messages.length) this.preparedVoiceRunners.delete(sessionId);
         }
     }
     summaries() {
