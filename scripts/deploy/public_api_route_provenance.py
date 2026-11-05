@@ -8,6 +8,7 @@ The fixed main/API/MCP bundles and named client/generated-metadata modules only
 select this proof; every other byte remains subject to scanning.
 """
 import hashlib
+import json
 import re
 
 SOURCE_PATHS = ('packages/types/schema/api.openapi.yaml',
@@ -18,6 +19,7 @@ _API_ROOTS = {'mac': 'Contents/Resources/app.asar.unpacked/',
               'win': 'resources/app.asar.unpacked/'}
 _API_MODULE = re.compile(r'dist-electron/desktop-app/api/src/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.js')
 _PATH = re.compile(rb'  (/[A-Za-z0-9_./{}:-]{1,1024}):[ \t]*$')
+_INLINE_PATH = re.compile(rb'  (/[A-Za-z0-9_./{}:-]{1,1024}):[ \t]*(\{.*\})[ \t]*$')
 _METHOD = re.compile(rb'    (get|head|post|put|patch|delete|options|trace):[ \t]*$')
 _USER_API_ROOT = re.compile(rb'^/(?:api/)?users/')
 _PARAM = re.compile(rb'\{([A-Za-z_][A-Za-z0-9_]*)\}')
@@ -44,7 +46,13 @@ def _routes(blob):
         if line and line[:1] not in b' \t#':
             active = False
             continue
-        path = _PATH.fullmatch(line)
+        inline = _INLINE_PATH.fullmatch(line)
+        path = _PATH.fullmatch(line) or inline
+        inline_methods = {}
+        if inline:
+            inline_methods = json.loads(inline[2])
+            if type(inline_methods) is not dict:
+                raise ValueError('Authored API path mapping required')
         if path:
             route = path[1]
             if route in declared or route.startswith(b'//'):
@@ -58,6 +66,9 @@ def _routes(blob):
             forms |= {p[4:] for p in tuple(forms) if p.startswith(b'/api/')}
             forms |= {b'/api' + p for p in tuple(forms) if not p.startswith(b'/api/')}
             result.update(forms)
+            for method in inline_methods:
+                if method in ('get', 'head', 'post', 'put', 'patch', 'delete', 'options', 'trace'):
+                    result.add(method.upper().encode('ascii') + b' ' + route)
             continue
         if line.startswith(b'  ') and not line.startswith(b'   ') and line.strip() and not line.lstrip().startswith(b'#'):
             route = None
@@ -99,6 +110,7 @@ class Provenance:
                 'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js',
                 'node_modules/@aglit-ai/public-api-client/dist/generated-routes.js',
                 'node_modules/@aglit-ai/public-api-client/dist/index.js',
+                'node_modules/@aglit-ai/public-api-client/dist/passkey-login.js',
                 'node_modules/@aglit-ai/types/dist/generated/public-api-types.js',
                 'node_modules/@aglit-ai/shared-ui/node_modules/@aglit-ai/types/dist/generated/public-api-types.js'}:
             return True
