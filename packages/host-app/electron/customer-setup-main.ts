@@ -781,6 +781,12 @@ export function mountCustomerSetup(deps: {
       qualificationOperation=qualification;
       try{return await executeRequest(request,qualification);}finally{qualificationOperation=undefined;}
     },
+    deleteComputer: custody instanceof CustomerMacStoreCustody ? async () => {
+      assertFactoryUpdateIdle();
+      await deps.stopGuest();
+      await custody.deleteComputer();
+      await deps.storage.put('customer-local-os-setup-v1', 'configuration', null);
+    } : undefined,
     async describeComputer() { const current = await custody.current(), draft = await configuration.read();
       return { name: draft?.employeeName ?? 'New employee', vmId: current.vmId ?? null, controls: current.state === 'enrolled' ? await vmControls.state() :
         { state: 'unavailable' as const, canStart: false, canStop: false, canRestart: false } }; },

@@ -10,7 +10,7 @@
 
 import {
   LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION,
-  callLocalSdkHttp,
+  callLocalSdk,
   closeLocalSdkIpcConnections,
   executeTool,
   resolveLocalSdkConfigPath,
@@ -691,7 +691,7 @@ function makeHttpRequest(pathOrUrl: string, options: any = {}): Promise<any> {
   // Tool discovery, settings, version checks, and cleanup are SDK-scoped routes too. Keep them
   // on the same authenticated, token-rotation-aware localhost transport as tool execution.
   if (isLocalSdkTarget) {
-    return callLocalSdkHttp({
+    return callLocalSdk({
       method: options.method || 'GET',
       path: parsedUrl.pathname + parsedUrl.search,
       body: options.body,

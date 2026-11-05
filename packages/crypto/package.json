@@ -43,6 +43,9 @@
       "remote-channel-binding": [
         "dist/remote-channel-binding.d.ts"
       ],
+      "remote-bootstrap-envelope": [
+        "dist/remote-bootstrap-envelope.d.ts"
+      ],
       "remote-http-channel": [
         "dist/remote-http-channel.d.ts"
       ],
@@ -144,6 +147,13 @@
       "import": "./dist/esm/remote-channel-binding.js",
       "require": "./dist/remote-channel-binding.js",
       "default": "./dist/remote-channel-binding.js"
+    },
+    "./remote-bootstrap-envelope": {
+      "types": "./dist/remote-bootstrap-envelope.d.ts",
+      "react-native": "./src/remote-bootstrap-envelope.ts",
+      "import": "./dist/esm/remote-bootstrap-envelope.js",
+      "require": "./dist/remote-bootstrap-envelope.js",
+      "default": "./dist/remote-bootstrap-envelope.js"
     },
     "./remote-http-channel": {
       "types": "./dist/remote-http-channel.d.ts",

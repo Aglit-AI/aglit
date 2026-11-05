@@ -1,5 +1,7 @@
 # Generated audio playback
 
+> Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with [current runtime tools and chat continuity](agent-guidance/current-runtime-tools.md). Use native commentary/final answers and current advertised controls; retired tools must not be invoked. Preserve recorded evidence without treating it as current operational guidance.
+
 Immediately after generating or editing requested music, or when a user asks
 to listen to a generated or downloaded song, call
 `p1_system` with `action: "play_audio"` and the local audio `path`.

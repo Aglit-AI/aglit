@@ -1,178 +1,19 @@
 package ai.aglit.mobile
 
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.util.Log
-import androidx.core.app.NotificationCompat
-import androidx.core.app.RemoteInput
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
+/** Legacy direct notification actions are retired. The normal notification path
+ * still presents verified content; its JavaScript actions use the encrypted device API.
+ */
 class AglitNotificationActionReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    val pending = goAsync()
-    Thread {
-      try {
-        execute(context, intent)
-      } finally {
-        pending.finish()
-      }
-    }.start()
-  }
-
-  private fun execute(context: Context, intent: Intent) {
-    val action = intent.getStringExtra(EXTRA_ACTION)?.trim().orEmpty()
-    val proof = intent.getStringExtra("encryptedPayload")?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
-    val verified = AglitNotificationCrypto.verifyAndDecrypt(context, proof) ?: return
-    val endpoint = verified.optString(EXTRA_ENDPOINT).trim()
-    val token = verified.optString(EXTRA_TOKEN).trim()
-    val idempotencyKey = verified.optString(EXTRA_IDEMPOTENCY_KEY).trim()
-    if (action !in SUPPORTED_ACTIONS || endpoint.isEmpty() || token.isEmpty() || idempotencyKey.isEmpty()) {
-      Log.w(TAG, "Ignoring incomplete notification action")
-      return
-    }
-
-    val input = RemoteInput.getResultsFromIntent(intent)
-      ?.getCharSequence(REMOTE_INPUT_KEY)?.toString()?.trim().orEmpty()
-    val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
-    if (action == "reopen_todo" && input.isEmpty()) {
-      Log.w(TAG, "Reopen Todo requires a reason")
-      return
-    }
-
-    val payload = JSONObject()
-      .put("action", action)
-      .put("idempotencyKey", idempotencyKey)
-    if (input.isNotEmpty()) {
-      payload.put(if (action == "reopen_todo") "reason" else "content", input)
-    }
-    for (key in SCOPE_KEYS) {
-      verified.optString(key).trim().takeIf { it.isNotEmpty() }?.let { payload.put(key, it) }
-    }
-
-    val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-      requestMethod = "POST"
-      connectTimeout = 15_000
-      readTimeout = 20_000
-      doOutput = true
-      setRequestProperty("Content-Type", "application/json")
-      setRequestProperty("Authorization", "Bearer $token")
-      setRequestProperty("Idempotency-Key", idempotencyKey)
-    }
-    try {
-      connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-      val status = connection.responseCode
-      Log.i(TAG, "Notification action $action completed with status $status")
-      if (status in 200..299) {
-        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-          .cancel(notificationId)
-      }
-    } catch (error: Exception) {
-      Log.w(TAG, "Notification action $action failed", error)
-    } finally {
-      connection.disconnect()
-    }
+    // Consume any already-delivered legacy action without a plaintext network request.
   }
 
   companion object {
-    private const val TAG = "AglitNotifActions"
-    private const val CHANNEL_ID = "default"
-    private const val REMOTE_INPUT_KEY = "aglit_notification_action_input"
-    private const val EXTRA_ACTION = "notificationAction"
-    private const val EXTRA_ENDPOINT = "notificationActionEndpoint"
-    private const val EXTRA_TOKEN = "notificationActionToken"
-    private const val EXTRA_IDEMPOTENCY_KEY = "notificationActionIdempotencyKey"
-    private const val EXTRA_NOTIFICATION_ID = "notificationId"
-    private val SCOPE_KEYS = listOf("agentId", "sessionId", "taskId", "todoId", "deviceId")
-    private val SUPPORTED_ACTIONS = setOf(
-      "reply", "approve", "reject", "add_todo", "reopen_todo", "send_clarification"
-    )
-
-    fun renderActionableNotification(context: Context, rawData: Map<String, String>): Boolean {
-      val proof = rawData["encryptedPayload"]?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return false
-      val verified = AglitNotificationCrypto.verifyAndDecrypt(context, proof) ?: return false
-      val data = HashMap<String, String>()
-      verified.keys().forEach { key -> data[key] = verified.get(key).toString() }
-      verified.optString("category").takeIf { it.isNotBlank() }?.let { data["categoryId"] = it }
-      data["body"]?.let { raw ->
-        runCatching { JSONObject(raw) }.getOrNull()?.let { body ->
-          body.keys().forEach { key -> data[key] = body.optString(key) }
-        }
-      }
-      val category = data["categoryId"] ?: data["category"] ?: return false
-      val actions = when (category) {
-        "tool_approval" -> listOf("approve" to "Approve", "reject" to "Reject")
-        "session_reply" -> listOf("reply" to "Reply")
-        "task_actions" -> listOf("add_todo" to "Add Todo", "send_clarification" to "Send Clarification")
-        "todo_actions" -> listOf(
-          "reopen_todo" to "Reopen Todo",
-          "add_todo" to "Add Todo",
-          "send_clarification" to "Send Clarification"
-        )
-        else -> return false
-      }
-      if (data[EXTRA_ENDPOINT].isNullOrBlank() || data[EXTRA_TOKEN].isNullOrBlank()) return false
-
-      val notificationId = (data["id"] ?: data["sessionId"] ?: data.hashCode().toString()).hashCode()
-      val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-        .setSmallIcon(R.drawable.notification_icon)
-        .setContentTitle(data["title"] ?: "Aglit AI")
-        .setContentText(data["message"] ?: data["body"] ?: "Action required")
-        .setPriority(NotificationCompat.PRIORITY_HIGH)
-        .setAutoCancel(false)
-
-      data["deepLink"]?.takeIf { it.isNotBlank() }?.let { deepLink ->
-        val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLink), context, MainActivity::class.java)
-        val openPendingIntent = PendingIntent.getActivity(
-          context,
-          notificationId,
-          openIntent,
-          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        builder.setContentIntent(openPendingIntent)
-        builder.addAction(0, "View Session", openPendingIntent)
-      }
-
-      actions.forEachIndexed { index, (action, title) ->
-        val intent = Intent(context, AglitNotificationActionReceiver::class.java).apply {
-          putExtra(EXTRA_ACTION, action)
-          putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-          putExtra(EXTRA_ENDPOINT, data[EXTRA_ENDPOINT])
-          putExtra(EXTRA_TOKEN, data[EXTRA_TOKEN])
-          putExtra(EXTRA_IDEMPOTENCY_KEY, data[EXTRA_IDEMPOTENCY_KEY])
-          SCOPE_KEYS.forEach { key -> putExtra(key, data[key]) }
-        }
-        intent.putExtra("encryptedPayload", proof.toString())
-        val pendingIntent = PendingIntent.getBroadcast(
-          context,
-          notificationId + index + 1,
-          intent,
-          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-        )
-        val actionBuilder = NotificationCompat.Action.Builder(0, title, pendingIntent)
-        if (action in setOf("reply", "add_todo", "reopen_todo", "send_clarification")) {
-          val placeholder = if (action == "reopen_todo") "Reason required" else title
-          actionBuilder.addRemoteInput(RemoteInput.Builder(REMOTE_INPUT_KEY).setLabel(placeholder).build())
-        }
-        builder.addAction(actionBuilder.build())
-      }
-
-      val imageUrl = listOf("imageUrl", "proofImageUrl", "thumbnailUrl")
-        .firstNotNullOfOrNull { key -> data[key]?.takeIf { it.isNotBlank() } }
-      AglitNotificationAvatar.load(context, imageUrl)?.let { image ->
-        AglitNotificationAvatar.apply(context, builder, data, image, System.currentTimeMillis())
-      }
-      // Downloads can outlive notification trust or the signed action's expiry.
-      if (AglitNotificationCrypto.verifyAndDecrypt(context, proof) == null) return true
-      (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-        .notify(notificationId, builder.build())
-      return true
-    }
-
+    @Suppress("UNUSED_PARAMETER")
+    fun renderActionableNotification(context: Context, rawData: Map<String, String>): Boolean = false
   }
 }

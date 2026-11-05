@@ -25,6 +25,7 @@ export class CodexAdapter {
   readThread(threadId: string, options?: { includeTurns?: boolean }): Promise<any>;
   listTurns(threadId: string, options?: { cursor?: string | null; limit?: number; sortDirection?: 'asc' | 'desc'; itemsView?: 'notLoaded' | 'summary' | 'full' }): Promise<any>;
   listItems(threadId: string, options?: { turnId?: string; cursor?: string | null; limit?: number; sortDirection?: 'asc' | 'desc' }): Promise<any>;
+  listTimeline(threadId: string, options?: { cursor?: string | null; limit?: number }): Promise<any>;
   renameThread(threadId: string, name: string): Promise<any>;
   archiveThread(threadId: string): Promise<any>;
   unarchiveThread(threadId: string): Promise<any>;

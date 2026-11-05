@@ -1,4 +1,5 @@
 import { previewsMobileBrowser } from './browserActions';
+import { reportMobileDevVoice } from '../voice/devVoiceDiagnostics';
 import { AppState } from 'react-native';
 import { NativeTaskStore } from './taskStore';
 import { createNativeTaskNotifications, requestNativeTaskNotificationPermission } from './taskNotifications';
@@ -12,7 +13,7 @@ import { computerStorageBinding, type LocalComputerRef } from './computerRegistr
 import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore';
 import { createMobileNativeRuntime, nativeRuntimeBase64 } from './nativeRuntime';
 import { bindNativeCodexAccount, isMobileCodexAccount, mobileComputerInstructions, mobileCodexVoiceRpc, mobileCodexVoicePlan } from './provider';
-import { createCodexVoiceGateway, codexVoicePlanEligible } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoicePlanEligible } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeVoiceGateway } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -24,6 +25,8 @@ import { snapshotMobileDesktopView } from './mobileCapture';
 export type WindowSurface = { app: 'browser' | 'terminal' | 'files'; tag: number; width: number; height: number };
 export type DesktopSurface = { tag: number; width: number; height: number; input(input: MobileStreamInput, signal: AbortSignal): Promise<boolean> };
 
+const hostRevokers = new Map<string, () => void>();
+const retiredComputers = new Set<string>();
 const computers = new Map<string, Promise<OnDeviceComputer>>();
 const taskStores = new Map<string, Promise<NativeTaskStore>>();
 const employeeTools = new Map<string, import('./employeeTool').MobileEmployeeTool>();
@@ -39,7 +42,8 @@ const cacheKey = (computer?: LocalComputerRef) => computer ? computerStorageBind
 /** No-argument access preserves the old native QA/setup entrypoint. Product callers
  * must pass a ref issued by the authenticated native account registry. */
 export function getLocalComputer(computerRef?: LocalComputerRef) {
-  const key = cacheKey(computerRef); // Validates the opaque ref before changing provider scope.
+  const key = cacheKey(computerRef);
+  if (retiredComputers.has(key)) throw new Error('This employee was permanently deleted'); // Validates the opaque ref before changing provider scope.
   bindNativeCodexAccount(computerRef?.accountNamespace);
   let opening = computers.get(key);
   if (!opening) {
@@ -47,6 +51,15 @@ export function getLocalComputer(computerRef?: LocalComputerRef) {
     computers.set(key, opening);
   }
   return opening;
+}
+export async function retireLocalComputer(key: string) {
+  retiredComputers.add(key);
+  const tasks = taskStores.get(key), sessions = sessionStores.get(key), computer = computers.get(key);
+  hostRevokers.get(key)?.(); hostRevokers.delete(key);
+  if (computer) (await computer).stop();
+  if (tasks) await (await tasks).close();
+  if (sessions) await (await sessions).close();
+  taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); sessionStores.delete(key); computers.delete(key); missingSnapshots.delete(key);
 }
 export type NativeRuntimeDiagnostic = { operationId: string; status: number; error?: string; tool?: string; action?: string };
 export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) => void, computerRef?: LocalComputerRef, employeeTool?: import('./employeeTool').MobileEmployeeTool) {
@@ -242,6 +255,8 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   let voiceCall: VoiceCall | undefined;
   const voiceReady = () => alive && runtime.state().configured && runtime.state().provider_connected &&
     isMobileCodexAccount(computerRef?.accountNamespace);
+  if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 2 }));
+  reportMobileDevVoice('host-bound', { revision: 3 });
   const voiceGateway: PrivateNativeVoiceGateway = {
     async answerOffer(input) {
       if (!input || typeof input !== 'object' || Array.isArray(input) ||
@@ -254,36 +269,82 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       if (voiceCall) throw new Error('Stop the current voice call before starting another.');
       const call: VoiceCall = { callId: input.callId, sessionId, preparing: true };
       voiceCall = call;
+      const started = performance.now();
+      const observed = new Set<string>();
+      const mark = (stage: string) => {
+        if (__DEV__ && observed.size < 16 && !observed.has(stage)) {
+          observed.add(stage);
+          console.info('[NativeVoiceTiming]', JSON.stringify({ stage, ms: Math.round(performance.now() - started) }));
+          reportMobileDevVoice(stage, { ms: Math.round(performance.now() - started) });
+        }
+      };
+      mark('offer');
       try {
         call.accountPlan = await mobileCodexVoicePlan(computerRef?.accountNamespace);
+        if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
         if (!codexVoicePlanEligible(call.accountPlan)) throw new Error('Codex voice requires an eligible paid ChatGPT account or a configured voice-capable proxy.');
+        mark('account-ready');
         const threadId = await store.prepareNativeVoiceThread(sessionId);
         call.preparing = false;
         if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
+        mark('thread-ready');
         call.owner = createCodexVoiceGateway(mobileCodexVoiceRpc,
           () => voiceReady() && voiceCall === call, OPENAI_CODEX_REALTIME_VOICES, {
+            voiceInstructions: 'You are connected to the user’s Aglit mini computer on this phone. When asked to use its browser, files or terminal, delegate the work to the backing Codex agent in this same chat, which has the mini_computer tools. Wait for its actual results before claiming an action completed. The mini computer browser is separate from other iPhone apps.',
             getThreadId: async () => {
               if (store.nativeThreadId(sessionId) !== threadId) throw new Error('The native chat changed.');
               return threadId;
             },
           });
+        const transcribe = createCodexVoiceTranscript(threadId, call.callId,
+          transcript => store.publishNativeVoiceTranscript(sessionId, threadId, transcript));
+        let failed = false;
+        const failVoice = async () => {
+          if (failed || voiceCall !== call) return;
+          failed = true;
+          try {
+            await store.publishNativeVoiceTranscript(sessionId, threadId, {
+              id: `voice:${call.callId}:error`, role: 'assistant', realtimeSessionId: call.callId, source: 'native_voice_error',
+              text: 'Voice disconnected. Check the saved actions in this chat before trying again.',
+            });
+          } finally { await voiceGateway.stop(call.callId); }
+        };
         call.unsubscribe = mobileCodexVoiceRpc.subscribe(message => {
           if (voiceCall !== call) return;
-          if (message.method === 'bridge/failed') { void voiceGateway.stop(call.callId); return; }
+          if (message.method === 'bridge/failed') { void failVoice().catch(() => {}); return; }
           if (message.params?.threadId !== threadId) return;
+          // Development receipts contain stages only, never speech, SDP or IDs.
+          if (['thread/realtime/started', 'thread/realtime/sdp', 'thread/realtime/transcriptDone',
+            'thread/realtime/itemCompleted', 'thread/realtime/error', 'thread/realtime/closed',
+            'turn/started', 'item/tool/call'].includes(message.method ?? '')) mark(message.method!);
+          void transcribe(message)?.catch(() => failVoice()).catch(() => {});
           if (message.method === 'turn/started' && typeof message.params.turn?.id === 'string')
             void store.observeNativeVoiceTurn(sessionId, threadId, message.params.turn.id).catch(() => {
               report?.({ operationId: 'nativeVoiceTurn', status: 503, error: 'The native voice turn could not be completed.' });
-              void voiceGateway.stop(call.callId);
+              void failVoice().catch(() => {});
             });
-          if (call.negotiated && ['thread/realtime/closed', 'thread/realtime/error'].includes(message.method ?? ''))
+          if (message.method === 'thread/realtime/error') {
+            reportMobileDevVoice('native-error', { message: String(message.params.message || 'Native realtime error') });
+            if (__DEV__) console.warn('[NativeVoiceError]', String(message.params.message || 'Native realtime error')
+              .replace(/https?:\/\/\S+/gi, '[URL]')
+              .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+              .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[email]')
+              .replace(/[A-Za-z0-9_+\/=-]{24,}/g, '[redacted]')
+              .slice(0, 1000));
+            void failVoice().catch(() => {});
+          } else if (call.negotiated && message.method === 'thread/realtime/closed')
             void voiceGateway.stop(call.callId);
         });
         const answer = await call.owner.gateway.answerOffer({ callId: input.callId, sdp: input.sdp, voice: input.voice });
         call.negotiated = true;
+        mark('negotiated');
         return answer;
       } catch (error) {
-        call.unsubscribe?.(); store.releaseNativeVoiceThread(sessionId);
+        mark('failed');
+        call.unsubscribe?.();
+        // A cancelled start may finish after a newer call acquired this chat.
+        // Only the current call may release the store's native voice owner.
+        if (voiceCall === call) store.releaseNativeVoiceThread(sessionId);
         call.owner?.close();
         if (voiceCall === call) voiceCall = undefined;
         throw error;
@@ -340,6 +401,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     },
     invalidate() { if (!alive) return; alive = false; voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
+  hostRevokers.set(key, () => bridge.invalidate());
   return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(),
     get storageRecoveryNotice() {
       const labels = [...(missingSnapshots.get(key) ?? [])].map(kind => ({ workspace: 'files', sessions: 'chats', tasks: 'tasks' })[kind]);

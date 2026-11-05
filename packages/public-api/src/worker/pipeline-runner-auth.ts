@@ -1,4 +1,4 @@
-import type { PipelineEnv } from './pipeline-state';
+import type { PipelineEnv } from './pipeline-env';
 export type PipelineRunnerScope = 'build-runner' | 'runner';
 export const runnerCredentialDigest = async (value: string): Promise<string> =>
   Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))))

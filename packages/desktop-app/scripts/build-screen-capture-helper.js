@@ -10,10 +10,12 @@ const { resolveLocalMacSigningIdentity } = require('./utils/macos-signing-identi
 const packageDir = path.resolve(__dirname, '..');
 const helperSourceDir = path.join(packageDir, 'native', 'screen-capture-helper');
 const helperEntitlementsPath = path.join(packageDir, 'entitlements.mac.inherit.plist');
-const outputDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'bin');
+const explicitDist = process.env.AGLIT_ELECTRON_DIST_DIR;
+if (explicitDist && !path.isAbsolute(explicitDist)) throw new Error('Absolute native helper output required');
+const outputDir = path.join(explicitDist || path.join(packageDir, 'dist-electron'), 'desktop-app', 'bin');
 const outputBinaryPath = path.join(outputDir, 'screen-capture-helper');
 const outputAppPath = path.join(outputDir, 'screen-capture-helper.app');
-const devElectronOutputDir = path.join(packageDir, 'dist-dev-electron', 'desktop-app', 'bin');
+const devElectronOutputDir = explicitDist ? outputDir : path.join(packageDir, 'dist-dev-electron', 'desktop-app', 'bin');
 const devElectronOutputBinaryPath = path.join(devElectronOutputDir, 'screen-capture-helper');
 const devElectronOutputAppPath = path.join(devElectronOutputDir, 'screen-capture-helper.app');
 const devElectronOutputAppBinaryPath = path.join(
@@ -292,6 +294,7 @@ function copyBinaryToDist() {
   copyAppBundle(cachedSignedAppPath, outputAppPath);
   log(`Helper copied to ${outputBinaryPath}`);
 
+  if (explicitDist) return;
   fs.mkdirSync(devElectronOutputDir, { recursive: true });
   fs.copyFileSync(binaryPath, devElectronOutputBinaryPath);
   fs.chmodSync(devElectronOutputBinaryPath, 0o755);

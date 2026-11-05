@@ -1,5 +1,7 @@
 # Shared provider runtime
 
+Current workflow and tool replacements: [runtime tools and chat continuity](../../docs/agent-guidance/current-runtime-tools.md). Common follow-up discovery and reuse guidance is composed by `runtime-api/provider/prompt`; platform adapters expose the available tools.
+
 `@aglit-ai/runtime-api` contains provider code that can execute in both React Native
 and the desktop Node runtime. Its source-only CommonJS entries and declarations
 require no package build and have no Node, Electron or React Native dependencies.
@@ -223,8 +225,9 @@ decisions through the existing generated approval operations, and reuse the web
 preview shell. Preserve foreground-only native interaction and exact tab,
 account, chat and tool-execution binding when doing so.
 
-Configured instructions must pass through unchanged; do not add hidden workflow
-prompts in this package. Tool wrappers must validate the generated input schema
+Configured employee instructions must pass through unchanged. Common, code-owned
+guidance is explicitly composed in `provider/prompt`; platform adapters must not
+append hidden or conflicting workflow prompts. Tool wrappers must validate the generated input schema
 before publishing an execution or invoking a platform tool. Model event adapters
 must retain provider identity rather than hardcoding Codex for proxy-backed models.
 

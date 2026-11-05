@@ -63,8 +63,50 @@ if(values.helper){
 const app=path.join(root,'source-app');fs.mkdirSync(app,{recursive:true,mode:0o700});if(fs.realpathSync(app)!==app)throw Error('Canonical source app required');fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-computer-use-source',version:'5.0.0-local.1',main:entry}),{mode:0o600});
 process.stdout.write(JSON.stringify({root,profile,ports:receipt.ports,entry,runtimeRoot:runtime.runtimeRoot,resourcesRoot:runtime.resourcesRoot,cliEnvironment:{NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root}},null,2)+'\n');
 if(!values['prepare-only']){
- const child=spawn(executable,[app,'--computer-use'],{cwd:sourceRoot,env,stdio:'inherit'});
- for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>child.kill(signal));
+ // Launch Services keeps macOS privacy grants attached to Electron, rather
+ // than attributing a source app launched over SSH to Node/sshd.
+ const publicEnvironment=['PATH','NODE_PATH','NODE_ENV','AGLIT_DEV_SOURCE_ROOT','AGLIT_DEV_COMPUTER_USE_ROOT',
+  'AGLIT_DEV_USER_DATA_PATH','AGLIT_DEV_ELECTRON_USER_DATA_PATH','AGLIT_DEV_USE_PACKAGED_USER_DATA',
+  'AGLIT_ELECTRON_DIST_DIR','AGLIT_DEV_RUNTIME_ROOT_BASE','AGLIT_RUNTIME_ROOT','AGLIT_AI_PATH',
+  'AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE','AGLIT_SCK_HELPER_PATH','AGLIT_PUBLIC_API_URL',
+  'AGLIT_PUBLIC_API_BASE_URL','AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY','AGLIT_REMOTE_DOMAIN',
+  'AGLIT_REMOTE_APP_HOST','VITE_DEV_SERVER_URL','VITE_DESKTOP_APP_PORT','AGLIT_VENV_DEST_PATH',
+  'AGLIT_LOG_FILE_LEVEL'];
+ const guiArgs=['-n','-W','-a',path.resolve(executable,'../../..')];
+ for(const key of publicEnvironment)if(env[key]!==undefined)guiArgs.push('--env',`${key}=${env[key]}`);
+ guiArgs.push('--args',app,'--computer-use');
+ const child=process.platform==='darwin'
+  ? spawn('/usr/bin/open',guiArgs,{cwd:sourceRoot,env,stdio:'inherit'})
+  : spawn(executable,[app,'--computer-use'],{cwd:sourceRoot,env,stdio:'inherit'});
+ let stopping=false;
+ const stop=async()=>{
+  if(stopping)return;stopping=true;
+  try{
+   const {control}=require('../../packages/cli/src/control.cjs');
+   const config=path.join(profile,'ipc/sdk-ipc.json');
+   const original=await control(config,'status');
+   if(!original.running||!Number.isSafeInteger(original.pid)||original.pid<=1)throw Error('Original source PID required');
+   if(process.platform!=='darwin'&&original.pid!==child.pid)throw Error('Original source child changed');
+   if(process.platform==='darwin'){
+    const {execFileSync}=require('node:child_process');
+    const command=execFileSync('/bin/ps',['-ww','-p',String(original.pid),'-o','args='],{encoding:'utf8',timeout:5000});
+    if(command.trim()!==[executable,app,'--computer-use'].join(' '))throw Error('Source process changed');
+   }
+   let warned=false;
+   for(;;){
+    const ready=await control(config,'update-status');
+    if(ready.pid!==original.pid)throw Error('Source process changed');
+    if(!ready.busy){const result=await control(config,'update-prepare');
+     if(result.pid!==original.pid)throw Error('Source process changed');
+     if(result.quitting)break;
+    }
+    if(!warned){console.error('[dev] Waiting for executing work to finish before normal source shutdown.');warned=true;}
+    await new Promise(resolve=>setTimeout(resolve,2000));
+   }
+  }catch{console.error('Could not confirm normal source shutdown; existing work was preserved.');stopping=false;}
+ };
+ for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>void stop());
+ process.on('message',message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-development-stop-v1')void stop();});
  child.on('error',error=>{process.stderr.write(error.message+'\n');process.exitCode=1});
- child.on('exit',code=>{process.exitCode=code??1});
+ child.on('exit',code=>{process.exitCode=code??1;if(process.connected)process.disconnect()});
 }

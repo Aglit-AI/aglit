@@ -269,12 +269,6 @@ export default defineConfig(({ mode, command }) => {
         secure: false,
         cookieDomainRewrite: { '*': '' },
       },
-      '/remote-access/api/session/sync': {
-        target: localPublicApiTarget,
-        changeOrigin: true,
-        secure: false,
-        cookieDomainRewrite: { '*': '' },
-      },
       '/workspaces': {
         target: localAppPublicOrigin,
         changeOrigin: true,

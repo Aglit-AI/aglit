@@ -1,4 +1,4 @@
-import { ShieldCheck } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 
@@ -23,8 +23,8 @@ export function PasskeySettings({ openExternal }: { openExternal?: (url: string)
     finally { setBusy(false); }
   };
   return <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
-    <p className="flex items-center gap-2 text-sm font-medium text-neutral-950"><ShieldCheck size={16} aria-hidden="true" />Passkey verification</p>
-    <p className="mt-1 text-xs leading-5 text-neutral-600">Require a passkey after signing in to your Aglit account.</p>
+    <p className="flex items-center gap-2 text-sm font-medium text-neutral-950"><Lock size={16} aria-hidden="true" />Passkey verification</p>
+    <p className="mt-1 text-xs leading-5 text-neutral-600">Off by default. Enable an extra passkey check after signing in with Google, Apple, or company email.</p>
     {status && <p className="mt-2 text-xs text-neutral-600">{status.enabled ? `Enabled · ${status.count} passkey${status.count === 1 ? '' : 's'}` : 'Off'}</p>}
     {status?.enabled && <p className="mt-1 text-xs text-neutral-600">Add a second passkey as a backup before signing out.</p>}
     {error && <p role="alert" className="mt-2 text-xs text-red-700">{error}</p>}

@@ -26,6 +26,7 @@ import {
 
 type PushNotificationManagementBindings = EnrolledTeamEnv & NotificationEventEnv & {
   PUSH_DEVICES: KVNamespace;
+  DOMAIN_NAME?: string;
   APNS_KEY?: string;
   APNS_KEY_ID?: string;
   APNS_TEAM_ID?: string;
@@ -88,6 +89,19 @@ const PUSH_NOTIFICATION_PREFERENCES_PREFIX = 'push-preferences:';
 const PUSH_NOTIFICATION_AUDIT_PREFIX = 'push-notification-audit:';
 const PUSH_NOTIFICATION_AUDIT_LIMIT = 100;
 const PUSH_DELIVERY_HEARTBEAT_MS = 5 * 60_000;
+const PRIVATE_PUSH_TITLE = 'Aglit AI';
+const PRIVATE_PUSH_BODY = 'Open Aglit to view this notification.';
+const PRIVATE_PUSH_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+const PRIVATE_PUSH_TYPES = new Set([
+  'tool_approval_required', 'task_clarification_required', 'task_created',
+  'task_updated', 'agent_message', 'session_completed', 'session_error',
+  'todo_completed', 'todo_cancelled',
+]);
+const PRIVATE_PUSH_DATA_KEYS = new Set([
+  'agentId', 'sessionId', 'deviceId', 'id', 'taskId', 'eventId',
+  'attentionKind', 'preferenceCategory', 'createdAt',
+  'allowedNotificationRecipientEmails', 'deepLink', 'encryptedPayload',
+]);
 export const PUSH_ENCRYPTED_ASSET_PREFIX = 'push-encrypted-asset:';
 const PUSH_ENCRYPTED_ASSET_TTL_SECONDS = 24 * 60 * 60;
 const PUSH_ENCRYPTED_ASSET_MAX_JSON_BYTES = 4 * 1024 * 1024;
@@ -168,6 +182,120 @@ const resolvePushPreferenceCategory = (
 
 const getAuthenticatedUser = (c: Context): AuthenticatedUserLike | undefined =>
   c.get('authenticatedUser') as AuthenticatedUserLike | undefined;
+
+const verifiedManagedPushSource = async (c: Context) => {
+  const device = c.get('managedDeviceAuth') as { ok?: boolean; deviceId?: string } | undefined;
+  if (device?.ok !== true || !device.deviceId) return null;
+  try {
+    return (await resolveVerifiedNotificationSource(c.env as EnrolledTeamEnv, device.deviceId)) ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const hasSignedPushCiphertext = (
+  value: unknown,
+  sourceDeviceId: string,
+  allowedKeys: ReadonlySet<string>,
+  maxCiphertextLength = 4096
+): boolean => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const encrypted = value as Record<string, unknown>;
+  const envelope = encrypted.envelope as Record<string, unknown> | undefined;
+  const authentication = encrypted.authentication as Record<string, unknown> | undefined;
+  const now = Date.now();
+  return Boolean(Object.keys(encrypted).every(key => allowedKeys.has(key)) &&
+    typeof encrypted.senderPublicKey === 'string' &&
+    /^[A-Za-z0-9+/=]{100,256}$/.test(encrypted.senderPublicKey) &&
+    envelope && !Array.isArray(envelope) && envelope._aglitEncrypted === true &&
+    Object.keys(envelope).every(key => ['_aglitEncrypted', 'algorithm', 'nonce', 'ciphertext'].includes(key)) &&
+    envelope.algorithm === 'AES-256-GCM' &&
+    typeof envelope.nonce === 'string' && /^[A-Za-z0-9+/]{16}$/.test(envelope.nonce) &&
+    typeof envelope.ciphertext === 'string' &&
+    envelope.ciphertext.length >= 24 && envelope.ciphertext.length <= maxCiphertextLength &&
+    /^[A-Za-z0-9+/=]+$/.test(envelope.ciphertext) &&
+    authentication && !Array.isArray(authentication) && authentication.version === 1 &&
+    Object.keys(authentication).every(key => [
+      'version', 'sourceDeviceId', 'recipientAccountHash', 'recipientKeyFingerprint',
+      'createdAt', 'expiresAt', 'messageId', 'signature',
+    ].includes(key)) &&
+    authentication.sourceDeviceId === sourceDeviceId &&
+    typeof authentication.recipientAccountHash === 'string' &&
+    /^[0-9a-f]{64}$/.test(authentication.recipientAccountHash) &&
+    typeof authentication.recipientKeyFingerprint === 'string' &&
+    /^[0-9a-f]{64}$/.test(authentication.recipientKeyFingerprint) &&
+    typeof authentication.createdAt === 'number' && Number.isSafeInteger(authentication.createdAt) &&
+    typeof authentication.expiresAt === 'number' && Number.isSafeInteger(authentication.expiresAt) &&
+    authentication.createdAt <= now + 60_000 && authentication.expiresAt > now &&
+    authentication.expiresAt > authentication.createdAt &&
+    authentication.expiresAt - authentication.createdAt <= 24 * 60 * 60_000 &&
+    typeof authentication.messageId === 'string' &&
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(authentication.messageId) &&
+    typeof authentication.signature === 'string' &&
+    /^[A-Za-z0-9+/=]{100,1024}$/.test(authentication.signature));
+};
+
+const isPrivatePushEnvelope = (
+  payload: PushNotificationPayload,
+  sourceDeviceId: string,
+  sourceAgentId: string,
+  allowedImageOrigins: ReadonlySet<string>
+): boolean => {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+      !PRIVATE_PUSH_TYPES.has(payload.type) ||
+      payload.title !== PRIVATE_PUSH_TITLE || payload.body !== PRIVATE_PUSH_BODY ||
+      payload.actionable !== false || payload.category !== undefined ||
+      (payload.autoDismiss !== undefined && typeof payload.autoDismiss !== 'boolean') ||
+      new TextEncoder().encode(JSON.stringify(payload)).byteLength > 8192 ||
+      Object.keys(payload).some(key =>
+        !['type', 'title', 'body', 'actionable', 'autoDismiss', 'imageUrl', 'data'].includes(key))) return false;
+  const data = payload.data as Record<string, unknown> | undefined;
+  if (!data || typeof data !== 'object' || Array.isArray(data) ||
+      (data.agentId !== sourceAgentId &&
+        !(payload.type === 'session_error' && data.agentId === undefined)) ||
+      Object.keys(data).some(key => !PRIVATE_PUSH_DATA_KEYS.has(key))) return false;
+  for (const key of ['agentId', 'sessionId', 'deviceId', 'id', 'taskId', 'eventId']) {
+    const value = data[key];
+    if (value !== undefined && (typeof value !== 'string' || !PRIVATE_PUSH_ID.test(value))) return false;
+  }
+  for (const key of ['attentionKind', 'preferenceCategory']) {
+    const value = data[key];
+    if (value !== undefined && (typeof value !== 'string' || !/^[a-z_]{1,40}$/.test(value))) return false;
+  }
+  if (data.createdAt !== undefined &&
+      (typeof data.createdAt !== 'string' || !Number.isFinite(Date.parse(data.createdAt)) ||
+        new Date(data.createdAt).toISOString() !== data.createdAt)) return false;
+  if (data.allowedNotificationRecipientEmails !== undefined &&
+      (!Array.isArray(data.allowedNotificationRecipientEmails) ||
+        data.allowedNotificationRecipientEmails.length > 50 ||
+        data.allowedNotificationRecipientEmails.some(email =>
+          typeof email !== 'string' || !NOTIFICATION_RECIPIENT_EMAIL_PATTERN.test(email)))) return false;
+  const expectedDeepLink = typeof data.deviceId === 'string' && typeof data.sessionId === 'string'
+    ? `aglit-ai://employees/${encodeURIComponent(data.deviceId)}/chats/${encodeURIComponent(data.sessionId)}`
+    : undefined;
+  if (data.deepLink !== expectedDeepLink) return false;
+  if (payload.imageUrl !== undefined) {
+    if (typeof payload.imageUrl !== 'string') return false;
+    try {
+      const imageUrl = new URL(payload.imageUrl);
+      if (imageUrl.protocol !== 'https:' ||
+          !allowedImageOrigins.has(imageUrl.origin) ||
+          imageUrl.username || imageUrl.password || imageUrl.hash ||
+          !/^\/remote-access\/api\/notification-assets\/[0-9a-f-]{36}$/i.test(imageUrl.pathname) ||
+          [...imageUrl.searchParams.keys()].some(key => key !== 'token' && key !== 'deviceId') ||
+          imageUrl.searchParams.getAll('token').length !== 1 ||
+          !/^[A-Za-z0-9_-]{32}$/.test(imageUrl.searchParams.get('token') ?? '') ||
+          imageUrl.searchParams.getAll('deviceId').length > 1 ||
+          (imageUrl.searchParams.has('deviceId') &&
+            (typeof data.deviceId !== 'string' || imageUrl.searchParams.get('deviceId') !== data.deviceId))) return false;
+    } catch { return false; }
+  }
+  return hasSignedPushCiphertext(
+    data.encryptedPayload,
+    sourceDeviceId,
+    new Set(['senderPublicKey', 'envelope', 'authentication'])
+  );
+};
 
 const buildLatestNotificationRecord = (payload: PushNotificationPayload) => ({
   type: payload.type,
@@ -775,13 +903,22 @@ export const createPushNotificationManagementWorker = (
       const recipientEmails = normalizeNotificationRecipientEmails(
         new URL(c.req.url).searchParams.getAll('recipientEmail')
       );
+      const crossRecipient = recipientEmails.some(
+        email => email !== authenticatedUser?.email?.trim().toLowerCase()
+      );
+      const source = crossRecipient ? await verifiedManagedPushSource(c as Context) : null;
+      if (crossRecipient && !source) {
+        return c.json({ success: false, error: 'Assigned managed device required for recipient discovery' }, 403);
+      }
+      const verifiedDevice = (c as Context).get('managedDeviceAuth') as
+        | { ok?: boolean; deviceId?: string }
+        | undefined;
+      const verifiedDeviceId = verifiedDevice?.ok === true ? verifiedDevice.deviceId : undefined;
       const recipients = await deps.resolveAuthorizedNotificationRecipients(
         c.env,
         authenticatedUser ?? { id: userId },
         recipientEmails,
-        (c as Context).get('managedDeviceAuth')?.ok === true
-          ? { deviceId: (c as Context).get('managedDeviceAuth').deviceId }
-          : undefined
+        verifiedDeviceId ? { deviceId: verifiedDeviceId, agentId: source?.agentId } : undefined
       );
       if (recipientEmails.length > 0 && recipients.length === 0) {
         return c.json({ success: false, error: 'No authorized recipients resolved' }, 403);
@@ -793,9 +930,19 @@ export const createPushNotificationManagementWorker = (
         recipients.map(recipient => recipient.userId)
       );
 
+      c.header('Cache-Control', 'private, no-store');
       return c.json({
         success: true,
-        devices: devices.map(entry => entry.device),
+        devices: devices.map(({ device }) => crossRecipient ? {
+          deviceId: device.deviceId,
+          userEmail: device.userEmail,
+          pushToken: device.pushToken,
+          platform: device.platform,
+          service: device.service,
+          deviceLabel: device.deviceLabel,
+          encryptionPublicKey: device.encryptionPublicKey ?? null,
+          status: device.status,
+        } : device),
       });
     } catch (error) {
       console.error('❌ [Push] List devices error:', error);
@@ -965,6 +1112,10 @@ export const createPushNotificationManagementWorker = (
       if (!userId) {
         return c.json({ success: false, error: 'Missing authentication data' }, 403);
       }
+      const source = await verifiedManagedPushSource(c as Context);
+      if (!source) {
+        return c.json({ success: false, error: 'Assigned managed device required for push delivery' }, 403);
+      }
 
       const env = c.env as {
         PUSH_DEVICES: KVNamespace;
@@ -989,43 +1140,38 @@ export const createPushNotificationManagementWorker = (
           blob: unknown;
         }>;
         recipientEmails?: string[];
-      }>();
-
-      if (!body.payload && (!body.perDevicePayloads || body.perDevicePayloads.length === 0)) {
-        return c.json({ success: false, error: 'payload or perDevicePayloads is required' }, 400);
+      }>().catch(() => null);
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          Object.keys(body).some(key => !['perDevicePayloads', 'encryptedAssets', 'recipientEmails'].includes(key)) ||
+          !Array.isArray(body.perDevicePayloads) || !body.perDevicePayloads.length ||
+          body.perDevicePayloads.length > 100 ||
+          (body.recipientEmails !== undefined &&
+            (!Array.isArray(body.recipientEmails) || body.recipientEmails.length > 50 ||
+              body.recipientEmails.some(email => typeof email !== 'string' ||
+                !NOTIFICATION_RECIPIENT_EMAIL_PATTERN.test(email.trim())))) ||
+          (body.encryptedAssets !== undefined && !Array.isArray(body.encryptedAssets))) {
+        return c.json({ success: false, error: 'Invalid push delivery request' }, 400);
       }
-
-      const verifiedDevice = (c as Context).get('managedDeviceAuth') as
-        | { ok?: boolean; deviceId?: string }
-        | undefined;
-      const verifiedDeviceId = verifiedDevice?.ok === true ? verifiedDevice.deviceId : undefined;
-      const payloads = [
-        body.payload,
-        ...(body.perDevicePayloads ?? []).map(entry => entry.payload),
-      ].filter((payload): payload is PushNotificationPayload => Boolean(payload));
-      if (new Set(payloads.map(payload => payload.data?.agentId ?? '')).size > 1) {
-        return c.json(
-          { success: false, error: 'Notification payloads must use the same source agent' },
-          400
-        );
-      }
-      // Validate every source scope before asset writes, audit persistence, or delivery.
-      try {
-        for (const payload of [
-          body.payload,
-          ...(body.perDevicePayloads ?? []).map(entry => entry.payload),
-        ]) {
-          if (payload) await resolveVerifiedNotificationSource(c.env, verifiedDeviceId, payload.data?.agentId);
+      const payloadDeviceIds = new Set<string>();
+      const domain = c.env.DOMAIN_NAME?.trim().toLowerCase() || 'aglit.ai';
+      const allowedImageOrigins = new Set([
+        new URL(c.req.url).origin,
+        `https://console.${domain}`,
+      ]);
+      for (const entry of body.perDevicePayloads) {
+        if (!entry || typeof entry.deviceId !== 'string' || !entry.deviceId.trim() ||
+            Object.keys(entry).some(key => key !== 'deviceId' && key !== 'payload') ||
+            payloadDeviceIds.has(entry.deviceId) ||
+            !isPrivatePushEnvelope(entry.payload, source.deviceId, source.agentId, allowedImageOrigins)) {
+          return c.json({ success: false, error: 'Encrypted recipient payload required' }, 400);
         }
-      } catch {
-        return c.json(
-          {
-            success: false,
-            error: 'Notification agent is not assigned to the authenticated device',
-          },
-          403
-        );
+        if (entry.payload.type === 'session_error' && entry.payload.data &&
+            entry.payload.data.agentId === undefined) {
+          entry.payload.data.agentId = source.agentId;
+        }
+        payloadDeviceIds.add(entry.deviceId);
       }
+      const verifiedDeviceId = source.deviceId;
 
       const recipientEmails = normalizeNotificationRecipientEmails(body.recipientEmails);
       const recipients = await deps.resolveAuthorizedNotificationRecipients(
@@ -1042,12 +1188,23 @@ export const createPushNotificationManagementWorker = (
       if (recipientEmails.length > 0 && recipients.length === 0) {
         return c.json({ success: false, error: 'No authorized recipients resolved' }, 403);
       }
+      // The signed request already carries the audience for authorization.
+      // Keep email addresses out of the provider payload and audit records.
+      for (const entry of body.perDevicePayloads) {
+        if (entry.payload.data) {
+          delete (entry.payload.data as Record<string, unknown>).allowedNotificationRecipientEmails;
+        }
+      }
 
       const deviceEntries = await listActivePushDevices(
         env.PUSH_DEVICES,
         deps,
         recipients.map(recipient => recipient.userId)
       );
+      const authorizedDeviceIds = new Set(deviceEntries.map(entry => entry.device.deviceId));
+      if ([...payloadDeviceIds].some(deviceId => !authorizedDeviceIds.has(deviceId))) {
+        return c.json({ success: false, error: 'Recipient device is not authorized' }, 403);
+      }
       if (deviceEntries.length === 0) {
         const auditPayload = body.payload ?? body.perDevicePayloads?.[0]?.payload;
         if (auditPayload) {
@@ -1080,9 +1237,10 @@ export const createPushNotificationManagementWorker = (
           const blob = asset?.blob;
           if (
             !asset ||
+            Object.keys(asset).some(key => !['assetId', 'token', 'blob'].includes(key)) ||
             !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(asset.assetId) ||
             typeof asset.token !== 'string' ||
-            asset.token.length < 24 ||
+            !/^[A-Za-z0-9_-]{32}$/.test(asset.token) ||
             seenAssetIds.has(asset.assetId) ||
             !blob ||
             typeof blob !== 'object' ||
@@ -1091,20 +1249,30 @@ export const createPushNotificationManagementWorker = (
             return c.json({ success: false, error: 'Invalid encrypted image' }, 400);
           }
           const image = blob as Record<string, unknown>;
+          const imageAuth = image.authentication as Record<string, unknown> | undefined;
           if (
             image._aglitEncryptedBlob !== true ||
-            typeof image.senderPublicKey !== 'string' ||
-            !image.senderPublicKey ||
-            !image.envelope ||
-            typeof image.envelope !== 'object' ||
-            typeof image.mimeType !== 'string' ||
-            !image.mimeType.startsWith('image/') ||
+            !hasSignedPushCiphertext(image, source.deviceId, new Set([
+              '_aglitEncryptedBlob', 'senderPublicKey', 'envelope',
+              'authentication', 'mimeType', 'fileName', 'expiresAt',
+            ]), PUSH_ENCRYPTED_ASSET_MAX_JSON_BYTES) ||
+            !['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(image.mimeType as string) ||
+            typeof image.fileName !== 'string' ||
+            !image.fileName.trim() ||
+            image.fileName === '.' || image.fileName === '..' ||
+            new TextEncoder().encode(image.fileName).byteLength > 255 ||
+            /[\x00-\x1f\x7f/\\]/.test(image.fileName) ||
+            typeof image.expiresAt !== 'string' ||
+            !Number.isFinite(Date.parse(image.expiresAt)) ||
+            new Date(image.expiresAt).toISOString() !== image.expiresAt ||
+            Date.parse(image.expiresAt) <= Date.now() ||
+            Date.parse(image.expiresAt) > Date.now() + PUSH_ENCRYPTED_ASSET_TTL_SECONDS * 1000 + 60_000 ||
             new TextEncoder().encode(JSON.stringify(image)).byteLength >
               PUSH_ENCRYPTED_ASSET_MAX_JSON_BYTES
           ) {
             return c.json({ success: false, error: 'Invalid encrypted image' }, 400);
           }
-          const referenced = body.perDevicePayloads?.some(entry => {
+          const referenced = body.perDevicePayloads?.find(entry => {
             try {
               const url = new URL(entry.payload.imageUrl ?? '');
               return (
@@ -1115,14 +1283,19 @@ export const createPushNotificationManagementWorker = (
               return false;
             }
           });
-          if (!referenced) {
+          const referencedAuth = (referenced?.payload.data?.encryptedPayload as
+            | { authentication?: Record<string, unknown> }
+            | undefined)?.authentication;
+          if (!referenced || !imageAuth || !referencedAuth ||
+              imageAuth.recipientAccountHash !== referencedAuth.recipientAccountHash ||
+              imageAuth.recipientKeyFingerprint !== referencedAuth.recipientKeyFingerprint) {
             return c.json({ success: false, error: 'Unreferenced encrypted image' }, 400);
           }
           seenAssetIds.add(asset.assetId);
           assetsToStore.push({
             assetId: asset.assetId,
             token: asset.token,
-            blob: image,
+            blob: { ...image, fileName: 'notification-image' },
           });
         }
         // Persist before APNs accepts the push. The notification service

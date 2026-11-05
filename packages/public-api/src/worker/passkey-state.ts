@@ -1,3 +1,4 @@
+import { ACCOUNT_PASSKEY_RP_ID, ACCOUNT_PASSKEY_WEB_ORIGINS } from '@aglit-ai/types';
 import { createAuthorizationService } from '../services/authorization-service';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import {
@@ -12,7 +13,7 @@ const ENROLLMENT_TTL = 10 * 60_000;
 const MAX_KEYS = 8;
 const MAX_TICKETS = 12;
 type Credential = Omit<WebAuthnCredential, 'publicKey'> & { publicKey: number[] };
-type Policy = { enabled: boolean; version: string; credentials: Credential[]; enrollmentSessionId?: string };
+type Policy = { enabled: boolean; version: string; credentials: Credential[]; rpID?: string; enrollmentSessionId?: string };
 type Ticket = {
   browserSecret: string; pollSecret: string; expires: number; attempts: number;
   mode: 'login' | 'enroll'; origin: string; email: string; sessionId: string; sessionToken: string;
@@ -75,7 +76,8 @@ export class PasskeyState {
     if (path === '/options') {
       if (ticket.attempts >= 5) return invalid();
       ticket.attempts++;
-      const rpID = new URL(ticket.origin).hostname;
+      const rpID = policy.rpID ?? (this.env.ENVIRONMENT === 'production' && policy.credentials.length === 0
+        ? ACCOUNT_PASSKEY_RP_ID : new URL(ticket.origin).hostname);
       const webauthnUserId = await this.ctx.storage.get<string>('webauthn-user') ?? crypto.randomUUID();
       const options = ticket.mode === 'enroll'
         ? await generateRegistrationOptions({ rpID, rpName: 'Aglit', userName: ticket.email,
@@ -99,8 +101,9 @@ export class PasskeyState {
     // Consume before crypto: failed responses cannot replay the same challenge.
     await this.ctx.storage.put(key, ticket);
     try {
-      const expected = { expectedChallenge: challenge, expectedOrigin: ticket.origin,
-        expectedRPID: new URL(ticket.origin).hostname, requireUserVerification: true };
+      const expected = { expectedChallenge: challenge, expectedOrigin: this.env.ENVIRONMENT === 'production' ? [...ACCOUNT_PASSKEY_WEB_ORIGINS] : ticket.origin,
+        expectedRPID: policy.rpID ?? (this.env.ENVIRONMENT === 'production' && policy.credentials.length === 0
+          ? ACCOUNT_PASSKEY_RP_ID : new URL(ticket.origin).hostname), requireUserVerification: true };
       if (ticket.mode === 'enroll') {
         // Logout or expiry must revoke enrollment grants before a credential is saved.
         // Policy is checked in this same serialized object; avoid a call back to itself.
@@ -113,6 +116,7 @@ export class PasskeyState {
         const credential = result.registrationInfo.credential;
         if (policy.credentials.some(c => c.id === credential.id)) return invalid();
         policy.credentials.push({ ...credential, publicKey: Array.from(credential.publicKey) });
+        policy.rpID = expected.expectedRPID;
         if (!policy.enabled) {
           policy.enabled = true;
           policy.version = crypto.randomUUID();

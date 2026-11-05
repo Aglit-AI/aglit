@@ -1,5 +1,7 @@
 # Shared provider runtime: desktop retirement map
 
+Current workflow and tool replacements: [runtime tools and chat continuity](../agent-guidance/current-runtime-tools.md). Common follow-up discovery and reuse guidance is composed by `runtime-api/provider/prompt`; platform adapters expose the available tools.
+
 The shared runtime preserves the existing UI contract: current-turn cards, tool
 pills, user injections, approvals, immediate stream updates, cached first render,
 and identity-based history reconciliation. Native Codex history can replace

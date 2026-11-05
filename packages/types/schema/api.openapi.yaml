@@ -39,10 +39,10 @@ tags:
       Authenticated user chat API with two-factor authentication (2FA).
       Requires valid user session and optional 2FA verification.
       Supports request signing and end-to-end encryption.
-  - name: Remote Access - Webhooks
+  - name: Integrations - Webhooks
     description: |
-      Webhook delivery endpoints for triggering tasks via remote access.
-      Routes are exposed via subdomain routing for published agents.
+      API-key authenticated third-party webhook delivery for task triggers.
+      These integrations are outside the remote device E2EE channel.
 
 
 # ============================================================================
@@ -828,7 +828,8 @@ paths:
                   type: boolean
                 requireTwoFactor:
                   type: boolean
-                  description: Require a security code for new remote sessions. Defaults to on when unset.
+                  enum: [true]
+                  description: Security codes are always required. Disabling verification is not supported.
               required: [enableAnywhereAccess]
               additionalProperties: false
       responses:
@@ -3545,18 +3546,18 @@ paths:
             schema:
               $ref: '#/components/schemas/RemoteAccessError'
 
-# Remote Access Webhook API
-# Routes: /remote-access/webhooks/*
-# These routes are exposed on the remote webhook server.
+# Third-party Webhook Integration API
+# Routes: /integrations/webhooks/*
+# These API-key authenticated integrations are outside the remote device E2EE channel.
 
-/remote-access/webhooks/{eventType}:
+/integrations/webhooks/{eventType}:
   post:
     operationId: remoteAccessWebhookEvent
     summary: Deliver a webhook event to tasks
     description: |
       Accepts a webhook event and triggers tasks that subscribe to the matching event type.
       Task webhook API key authentication is required.
-    tags: [Remote Access - Webhooks]
+    tags: [Integrations - Webhooks]
     parameters:
       - name: eventType
         in: path

@@ -356,9 +356,7 @@ export class SystemSettingsService {
    * Determine whether anywhere access requires two-factor verification
    */
   async isAnywhereAccessTwoFactorRequired(): Promise<boolean> {
-    const configured = await this.getSetting<boolean>('requireAnywhereAccessTwoFactor');
-    if (typeof configured === 'boolean') return configured;
-    // Default to code approval for enrollment; preserve an explicit user choice.
+    // A device-displayed code is mandatory, including for legacy saved opt-outs.
     return true;
   }
 
@@ -641,7 +639,7 @@ export class SystemSettingsService {
 
     if ('requireAnywhereAccessTwoFactor' in result) {
       if (typeof result.requireAnywhereAccessTwoFactor === 'boolean') {
-        result.requireAnywhereAccessTwoFactor = result.requireAnywhereAccessTwoFactor !== false;
+        result.requireAnywhereAccessTwoFactor = true;
       } else {
         result.requireAnywhereAccessTwoFactor = undefined;
       }

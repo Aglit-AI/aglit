@@ -26,7 +26,7 @@ export function buildTeamWelcomeEmail(
   const replyInstructions = allowReplies
     ? `Reply to this email and tell me what you’d like help with, or [email me directly](mailto:${team.managerEmail}). `
     : 'This mailbox does not accept replies. Sign in with the invited email address and review the team before accepting. No work starts on a team computer until you accept. ';
-  const markdown = `Hi, my name is ${escapeMarkdown(team.managerName)}. ${introducer} has hired me to help with any tasks you might have.\n\nI can handle long-running projects, manage sprints, do recurring work, and proactively help with issues that come up.\n\n${replyInstructions}To work with me and the rest of ${escapeMarkdown(team.teamName)} in Aglit, click **Accept invitation**. You’ll accept using this email address.\n\nGet the Aglit app: [iPhone](${IOS_APP_STORE_URL}) or [Android](${ANDROID_PLAY_STORE_URL}).`;
+  const markdown = `Hi, my name is ${escapeMarkdown(team.managerName)}. ${introducer} has hired me to help with any tasks you might have.\n\nI can handle long-running projects, manage sprints, do recurring work, and proactively help with issues that come up.\n\n${replyInstructions}To work with me and the rest of ${escapeMarkdown(team.teamName)} in Aglit, click **Accept invitation**. You’ll accept using this email address. To access the team, you’ll also need a one-time access code displayed on one of the team’s devices. Ask a team member with access to that device for the code.\n\nGet the Aglit app: [iPhone](${IOS_APP_STORE_URL}) or [Android](${ANDROID_PLAY_STORE_URL}).`;
   const subject = `Meet ${safeName(team.managerName)}, your Aglit manager`;
   // Use the configured worker environment, never a caller-supplied Origin or Host.
   const appOrigin =

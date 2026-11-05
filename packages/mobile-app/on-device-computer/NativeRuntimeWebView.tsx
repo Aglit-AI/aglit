@@ -56,6 +56,7 @@ function record(value: unknown): value is Record<string, unknown> { return value
 function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean, voice: boolean, signIn: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;
+    if(location.hostname==='console.aglit.app')window.__AGLIT_NATIVE_VOICE_HOST_REVISION__=3;
     if(window.aglitNativeRuntime){dispatchEvent(new CustomEvent('aglitNativeRuntimeBootstrap',{detail:${JSON.stringify(secret)}}));return;}
     function mobileViewport(){if(!document.documentElement)return;document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
     function mobilePresentation(){
@@ -235,7 +236,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   const computerDocument = useMemo(() => computers ? createComputerDocumentBridge({ origin, token: secret, computers,
     current: () => host.current.live && authority.current.authorized && authority.current.runtime === nativeRuntime,
     send: script => ref.current?.injectJavaScript(script),
-  }) : null, [computers, origin, secret]);
+  }) : null, [computers, origin, secret, nativeRuntime]);
 
   const computerBootstrap = computerDocument
     ? `if(window===window.top&&location.origin===${JSON.stringify(origin)}){${computerDocument.script}}true;` : '';
@@ -500,12 +501,10 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       }
       // Only user-clicked external pages may leave the trusted runtime document.
       if (request.isTopFrame !== false && request.navigationType === 'click' && openLegalDocument(request.url)) return false;
-      // Vite reloads after a dev-server restart or an unaccepted HMR update.
-      // Admit that real reload only in live development, revoking the old document
-      // while retaining the native computer, its account and running work.
-      if (__DEV__ && request.isTopFrame !== false && request.navigationType === 'reload' &&
-          isTrustedMobileWebUrl(request.url, origin)) {
-        diagnostic('development-reload');
+      // Explicit recovery (including stale development chunks) needs a new
+      // document. Normal links and task/chat routing retain the existing one.
+      if (request.isTopFrame !== false && request.navigationType === 'reload' && isTrustedMobileWebUrl(request.url, origin)) {
+        diagnostic('document-reload');
         retainedDocumentReady.current = false;
         settingsDocumentLoaded.current = false;
         reset();

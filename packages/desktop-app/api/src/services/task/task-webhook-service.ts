@@ -50,7 +50,10 @@ export class TaskWebhookService {
     if (stored?.enabled) {
       return {
         enabled: true,
-        webhookUrl: stored.webhookUrl ?? null,
+        webhookUrl: stored.webhookUrl?.replace(
+          /\/remote-access\/webhooks\/\{eventType\}$/,
+          '/integrations/webhooks/{eventType}'
+        ) ?? null,
       };
     }
     return { enabled: false, webhookUrl: null };
@@ -203,7 +206,7 @@ export class TaskWebhookService {
   private buildWebhookUrl(): string {
     const baseUrl = this.resolveWebhookBaseUrl();
     const normalized = baseUrl.replace(/\/$/, '');
-    return `${normalized}/remote-access/webhooks/{eventType}`;
+    return `${normalized}/integrations/webhooks/{eventType}`;
   }
 
   private resolveWebhookBaseUrl(): string {

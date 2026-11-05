@@ -53,6 +53,21 @@ source mismatch. A running packager status does not prove updates compile: inspe
 the current bundle response and HMR update stream. Keep source mappings for shared
 crypto exports in Metro. Do not add `@refresh reset` to the computer registry hook
 or dispose an unchanged native binding when Fast Refresh reapplies its effects.
+The binding includes the `openLocalHost` implementation, not just the computer
+and account. A changed host implementation must be adopted through its owned
+cleanup/rebind; retaining the old closure can leave voice negotiation working
+while newly delivered transcript and tool handling code is never used. Verify
+the changed action after adoption; an HMR update receipt alone is insufficient.
+`[NativeVoiceTiming]` provides Dev-only bounded receipts: `host-bound` revision 2,
+offer, account/thread readiness, negotiation and the first native transcript,
+turn and tool-request event types. These contain no conversation IDs, speech,
+SDP or credentials. Require a current host receipt and actual speech/tool results
+before attributing a user's call to the edited source.
+Dev renderer startup errors appear before React loads, with the failed module or
+exception and a retry button. A 15-second startup timeout also exposes this panel;
+it clears when React mounts after a slow load. Native realtime failures after SDP
+have a separate bounded `[NativeVoiceError]` receipt, with URLs, email addresses
+and long token-like values removed. Neither receipt is an acceptance pass.
 
 
 The console renderer's HTML adapter (`serve-private-dev-renderer.cjs`, port
@@ -62,6 +77,14 @@ HMR WebSocket retain their existing private gateway routes. Preserve Vite's
 dependency cache. Prebundle linked CommonJS leaves used by the browser (such as
 `@aglit-ai/runtime-api/provider/codex-voice`) rather than bundling React workspace
 source, which would prevent its hot updates.
+
+The private gateway strips inline data-URL source-map comments from source module
+responses before compression, using a bounded streaming transform. Vite's original
+local listener retains the debugger maps, and optimized dependencies retain their
+external map references. This changes no executable module or Fast Refresh code.
+For the November 4 new-chat regression, NewChatPage's compressed source fell from
+216,966 to 52,636 bytes when its inline map was excluded. Wire size and bundle
+preparation time are separate from measured on-device chat latency.
 
 Keep `ai.aglit.development.renderer`, the full bundle watcher, disabled during
 source iteration so each edit does not also rebuild the entire renderer.

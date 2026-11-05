@@ -50,7 +50,7 @@ export type NativeDeviceAssetContext = {
 
 /** Native callers construct closed operation requests; never expose this as a WebView HTTP proxy. */
 export async function performVerifiedMobileDeviceRequest(
-  scopeId: string, deviceId: string, request: { method: 'GET' | 'POST'; path: string; body?: unknown },
+  scopeId: string, deviceId: string, request: { method: 'GET' | 'POST'; path: string; body?: unknown; timeoutMs?: number },
   getContext: () => NativeDeviceAssetContext
 ): Promise<Record<string, unknown>> {
   const context = getContext();
@@ -88,10 +88,12 @@ export async function performVerifiedMobileDeviceRequest(
     getCachedAesKey: () => null,
   });
   assertCurrent();
+  const timeoutMs = request.timeoutMs ?? 15000;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) throw denied('invalid_device_request_timeout', 400);
   const controller = new AbortController();
   const abort = () => controller.abort();
   context.signal?.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     let response: Response;
     try {

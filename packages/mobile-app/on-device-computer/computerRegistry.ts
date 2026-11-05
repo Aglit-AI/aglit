@@ -1,5 +1,6 @@
 import { createCustomerEmployeeName } from '../../host-setup-shared/src/contracts/customer-employee-name';
 import { resolveCustomerDefaultEmployeeName } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { computerAppearance } from './computerAppearance';
 import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -13,13 +14,14 @@ export const DEVICE_LOCAL_COMPUTER_SCOPE = 'native-device-local';
 
 /** A capability issued only to the native composition. Never accept
  * a webpage's account/computer IDs as authority to construct or select this ref. */
-export type LocalComputerRef = Readonly<{ id: string; name: string; accountNamespace: string; createdAt: number }>;
-type Binding = { keyPrefix: string; directory: string; cacheKey: string };
+export type LocalComputerRef = Readonly<{ id: string; name: string; accountNamespace: string; createdAt: number; appearance?: number }>;
+type Binding = { keyPrefix: string; directory: string; cacheKey: string; deleted?: boolean };
+const deletedComputers = new Set<string>();
 const bindings = new WeakMap<LocalComputerRef, Binding>();
 
 export function computerStorageBinding(ref: LocalComputerRef): Binding {
   const binding = bindings.get(ref);
-  if (!binding) throw new Error('Select a computer through the native registry');
+  if (!binding || binding.deleted || deletedComputers.has(binding.cacheKey)) throw new Error('Select a computer through the native registry');
   return binding;
 }
 
@@ -29,6 +31,10 @@ async function read(key: string) {
 async function write(key: string, value: string) {
   if (Platform.OS === 'web') localStorage.setItem(PREFIX + key, value);
   else await SecureStore.setItemAsync(PREFIX + key, value, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
+}
+async function erase(key: string) {
+  if (Platform.OS === 'web') localStorage.removeItem(PREFIX + key);
+  else await SecureStore.deleteItemAsync(PREFIX + key);
 }
 function serial<T>(namespace: string, action: () => Promise<T>): Promise<T> {
   const result = (queues.get(namespace) ?? Promise.resolve()).catch(() => {}).then(action);
@@ -46,6 +52,7 @@ function nameOf(name: string) {
  * device-local scope for signed-out setup. Names are hashed for storage and
  * never sent through the product bridge. */
 export async function openLocalComputerRegistry(nativeAccountId: string) {
+  if (Platform.OS === 'web') throw new Error('Local employees are managed by the native mobile app');
   if (typeof nativeAccountId !== 'string' || !nativeAccountId.trim() || nativeAccountId.length > 512 || /[\u0000-\u001f]/.test(nativeAccountId)) throw new Error('A native computer scope is required');
   const namespace = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, nativeAccountId);
   const prefix = `account_${namespace}_`, root = `${FileSystem.documentDirectory}on-device-computers/${namespace}/`;
@@ -54,17 +61,18 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     await FileSystem.makeDirectoryAsync(root, { intermediates: true });
   }
   const descriptorKey = (id: string) => prefix + id + '_descriptor';
-  async function load(id: string): Promise<LocalComputerRef> {
+  async function load(id: string, deleting = false): Promise<LocalComputerRef> {
+    if (!deleting && (deletedComputers.has(namespace + ':' + id) || await read(prefix + id + '_deleted') === 'yes')) throw new Error('This computer was deleted');
     if (!validId(id)) throw new Error('Unknown local computer');
     const saved = await read(descriptorKey(id));
     if (saved === null) throw new Error('Unknown local computer');
     const value = JSON.parse(saved) as Record<string, unknown>;
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid local computer descriptor');
-    if (Object.keys(value).sort().join(',') !== 'createdAt,id,name' || value.id !== id || typeof value.name !== 'string' || nameOf(value.name) !== value.name || typeof value.createdAt !== 'number' || !Number.isSafeInteger(value.createdAt) || value.createdAt < 0) throw new Error('Invalid local computer descriptor');
+    if (Object.keys(value).some(key => !['createdAt', 'id', 'name', 'appearance'].includes(key)) || (value.appearance !== undefined && (!Number.isInteger(value.appearance) || Number(value.appearance) < 0 || Number(value.appearance) >= 32)) || value.id !== id || typeof value.name !== 'string' || nameOf(value.name) !== value.name || typeof value.createdAt !== 'number' || !Number.isSafeInteger(value.createdAt) || value.createdAt < 0) throw new Error('Invalid local computer descriptor');
     if (id === 'legacy' && (nativeAccountId === DEVICE_LOCAL_COMPUTER_SCOPE || await read('legacy_owner_v2') !== namespace)) throw new Error('Legacy computer belongs to another account');
-    const ref = Object.freeze({ id, name: value.name, createdAt: value.createdAt, accountNamespace: namespace });
+    const ref = Object.freeze({ id, name: value.name, createdAt: value.createdAt, appearance: typeof value.appearance === 'number' ? value.appearance : 0, accountNamespace: namespace });
     bindings.set(ref, { keyPrefix: id === 'legacy' ? '' : prefix + id + '_',
-      directory: id === 'legacy' ? `${FileSystem.documentDirectory}on-device-computer/` : root + id + '/', cacheKey: namespace + ':' + id });
+      directory: id === 'legacy' ? `${FileSystem.documentDirectory}on-device-computer/` : root + id + '/', cacheKey: namespace + ':' + id, deleted: await read(prefix + id + '_deleted') === 'yes' });
     return ref;
   }
   function own(ref: LocalComputerRef) {
@@ -73,8 +81,13 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
   }
   async function createRecord(id: string, name: string) {
     const displayName = nameOf(name);
+    const used = new Set<number>();
+    for (const existing of await storedIds()) {
+      if (await read(descriptorKey(existing)) !== null && await read(prefix + existing + '_deleted') !== 'yes') used.add((await load(existing)).appearance ?? 0);
+    }
+    let appearance = 0; while (used.has(appearance) && appearance < 31) appearance++;
     if (Platform.OS !== 'web') await FileSystem.makeDirectoryAsync(root + id + '/', { intermediates: true });
-    await write(descriptorKey(id), JSON.stringify({ id, name: displayName, createdAt: Date.now() }));
+    await write(descriptorKey(id), JSON.stringify({ id, name: displayName, createdAt: Date.now(), appearance }));
     return load(id);
   }
   async function legacyExists() {
@@ -83,7 +96,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     return await read('configuration') !== null || await read('workspace_slot') !== null || await read('workspace') !== null;
   }
   async function storedIds(): Promise<string[]> {
-    if (Platform.OS !== 'web') return (await FileSystem.readDirectoryAsync(root)).filter(validId).sort();
+    if (Platform.OS !== 'web') return [...new Set((await FileSystem.readDirectoryAsync(root)).map(name => /^deleting-(legacy|[a-f0-9-]{36})\.json$/.exec(name)?.[1] ?? name).filter(validId))].sort();
     const start = PREFIX + prefix, end = '_descriptor';
     return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? '')
       .filter(key => key.startsWith(start) && key.endsWith(end))
@@ -91,14 +104,79 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
   }
   const hasConfiguration = async (id: string) =>
     await read(id === 'legacy' ? 'configuration' : prefix + id + '_configuration') !== null;
+  await serial(namespace, async () => {
+    const ids = await storedIds();
+    if (ids.length > 100) throw new Error('Local employee catalog needs review');
+    const descriptors: { id: string; name: string; createdAt: number; appearance?: number }[] = [];
+    for (const id of ids) {
+      const saved = await read(descriptorKey(id));
+      if (!saved || await read(prefix + id + '_deleted') === 'yes') continue;
+      await load(id); descriptors.push(JSON.parse(saved));
+    }
+    const used = new Set(descriptors.flatMap(value => value.appearance === undefined ? [] : [value.appearance]));
+    for (const descriptor of descriptors.sort((a, b) => a.createdAt - b.createdAt)) {
+      if (descriptor.appearance !== undefined) continue;
+      let appearance = 0; while (used.has(appearance) && appearance < 31) appearance++;
+      used.add(appearance);
+      await write(descriptorKey(descriptor.id), JSON.stringify({ ...descriptor, appearance }));
+    }
+  });
   return {
     accountNamespace: namespace,
-    get: load,
+    get: (id: string) => load(id),
+    isDeleting: (id: string) => read(prefix + id + '_deleted').then(value => value === 'yes'),
+    remove(id: string, cleanup: (plan: { ref: LocalComputerRef; directory: string; keyPrefix: string; cacheKey: string; deviceId: string | null; profiles: string[] }) => Promise<void>) {
+      return serial(namespace, async () => {
+        const ref = await load(id, true), binding = bindings.get(ref)!;
+        const journal = root + 'deleting-' + id + '.json';
+        const savedPlan = await read(prefix + id + '_deletion_plan');
+        const identity = savedPlan ? JSON.parse(savedPlan) as { deviceId: string | null } : null;
+        const saved = Platform.OS !== 'web' && (await FileSystem.getInfoAsync(journal)).exists ? JSON.parse(await FileSystem.readAsStringAsync(journal)) as { keys: string[]; profiles: string[] } : null;
+        const keyFile = binding.directory + 'storage-keys.json';
+        const keys: string[] = saved?.keys ?? (Platform.OS !== 'web' && (await FileSystem.getInfoAsync(keyFile)).exists ? JSON.parse(await FileSystem.readAsStringAsync(keyFile)) : []);
+        if (!Array.isArray(keys) || keys.length > 4096 || keys.some(key => typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(key))) throw new Error('Invalid computer storage index');
+        const browserRoot = binding.directory + 'browser/';
+        const profiles = saved?.profiles ?? (Platform.OS !== 'web' && (await FileSystem.getInfoAsync(browserRoot)).exists ? (await FileSystem.readDirectoryAsync(browserRoot)).filter(value => UUID.test(value)) : []);
+        const deviceId = identity ? identity.deviceId : await read(binding.keyPrefix + 'device_id');
+        if (!Array.isArray(profiles) || profiles.length > 64 || profiles.some(value => !UUID.test(value)) || (deviceId !== null && !/^mobile-[a-f0-9-]{36}$/.test(deviceId))) throw new Error('Invalid computer deletion journal');
+        // Durable intent permits recovery after interruption; no other computer's scope is accepted.
+        await write(prefix + id + '_deletion_plan', JSON.stringify({ deviceId }));
+        if (Platform.OS !== 'web') await FileSystem.writeAsStringAsync(journal, JSON.stringify({ keys, profiles }));
+        await write(prefix + id + '_deleted', 'yes'); deletedComputers.add(binding.cacheKey); binding.deleted = true;
+        await cleanup({ ref, ...binding, deviceId, profiles });
+        const latestKeys: string[] = Platform.OS !== 'web' && (await FileSystem.getInfoAsync(keyFile)).exists ? JSON.parse(await FileSystem.readAsStringAsync(keyFile)) : [];
+        if (!Array.isArray(latestKeys) || latestKeys.length > 4096 || latestKeys.some(key => typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(key))) throw new Error('Invalid computer storage index');
+        for (const key of new Set([...keys, ...latestKeys, 'device_id', 'agent_id', 'configuration', 'workspace', 'sessions', 'tasks', 'previews', 'workspace_slot', 'sessions_slot', 'tasks_slot', 'previews_slot', 'linux_workspace_imported_v1', 'linux_workspace_imported_v2', ...profiles.flatMap(profile => ['browser_' + profile + '_browser_slot'])])) await erase(binding.keyPrefix + key);
+        if (Platform.OS !== 'web') await FileSystem.deleteAsync(binding.directory, { idempotent: true });
+        await erase(descriptorKey(id));
+        if (await read(prefix + 'default') === id) await erase(prefix + 'default');
+        if (Platform.OS !== 'web') await FileSystem.deleteAsync(journal, { idempotent: true });
+        await erase(prefix + id + '_deletion_plan');
+      });
+    },
+    create() {
+      return serial(namespace, async () => {
+        if ((await storedIds()).length >= 32) throw new Error('Employee limit reached');
+        // Do not change the saved default until the new employee finishes setup.
+        return createRecord(Crypto.randomUUID(), createCustomerEmployeeName());
+      });
+    },
+    async preview(ref: LocalComputerRef) {
+      own(ref);
+      const deviceId = await read((ref.id === 'legacy' ? '' : prefix + ref.id + '_') + 'device_id');
+      const background = computerAppearance(deviceId ?? ref.id, ref.appearance).sky;
+      const file = computerStorageBinding(ref).directory + 'employee-preview.jpg';
+      if (Platform.OS === 'web' || !(await FileSystem.getInfoAsync(file)).exists) return { background };
+      const info = await FileSystem.getInfoAsync(file);
+      if (!info.exists || info.isDirectory || info.size > 24576) return { background };
+      const base64 = await FileSystem.readAsStringAsync(file, { encoding: FileSystem.EncodingType.Base64 });
+      return { background, preview: 'data:image/jpeg;base64,' + base64 };
+    },
     rename(ref: LocalComputerRef, name: string) {
       own(ref);
       return serial(namespace, async () => {
         const current = await load(ref.id);
-        await write(descriptorKey(ref.id), JSON.stringify({ id: ref.id, name: nameOf(name), createdAt: current.createdAt }));
+        await write(descriptorKey(ref.id), JSON.stringify({ id: ref.id, name: nameOf(name), createdAt: current.createdAt, appearance: current.appearance ?? 0 }));
         return load(ref.id);
       });
     },
@@ -112,7 +190,8 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     },
     defaultComputer() {
       return serial(namespace, async () => {
-        const selected = await read(prefix + 'default');
+        let selected = await read(prefix + 'default');
+        if (selected && await read(prefix + selected + '_deleted') === 'yes') { await erase(prefix + 'default'); selected = null; }
         if (selected !== null) {
           const current = await load(selected);
           if (await hasConfiguration(selected)) return current;
@@ -122,7 +201,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
           if (ids.length > 100) return current;
           let configured: LocalComputerRef | null = null;
           for (const id of ids) {
-            if (id === selected || await read(descriptorKey(id)) === null || !await hasConfiguration(id)) continue;
+            if (id === selected || await read(prefix + id + '_deleted') === 'yes' || await read(descriptorKey(id)) === null || !await hasConfiguration(id)) continue;
             const candidate = await load(id);
             if (configured) return current;
             configured = candidate;
@@ -131,13 +210,17 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
           await write(prefix + 'default', configured.id);
           return configured;
         }
+        for (const id of await storedIds()) {
+          if (await read(prefix + id + '_deleted') === 'yes' || await read(descriptorKey(id)) === null || !await hasConfiguration(id)) continue;
+          const ref = await load(id); await write(prefix + 'default', id); return ref;
+        }
         // Adoption is an in-place claim, not a copy. Serialize the single legacy
         // claim across accounts so concurrent bootstraps cannot both adopt it.
         const legacy = await serial('legacy-claim', async () => {
           // Signed-out setup must never claim a previous account's computer.
           if (nativeAccountId === DEVICE_LOCAL_COMPUTER_SCOPE) return null;
           const owner = await read('legacy_owner_v2');
-          if ((owner !== null && owner !== namespace) || !await legacyExists()) return null;
+          if (await read(prefix + 'legacy_deleted') === 'yes' || (owner !== null && owner !== namespace) || !await legacyExists()) return null;
           if (owner === null) await write('legacy_owner_v2', namespace);
           let name = resolveCustomerDefaultEmployeeName('mobile');
           const configuration = await read('configuration');
@@ -161,7 +244,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
       const page = ids.slice(0, limit);
       const computers: LocalComputerRef[] = [];
       for (const id of page) {
-        if (await read(descriptorKey(id)) !== null) computers.push(await load(id));
+        if (await read(descriptorKey(id)) !== null) computers.push(await load(id, true));
       }
       return { computers, ...(ids.length > page.length ? { nextCursor: page[page.length - 1] } : {}) };
     },

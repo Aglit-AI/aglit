@@ -200,68 +200,9 @@ export const createNotificationCapabilityHandlers = (deps: NotificationCapabilit
     }
   };
 
-  const action = async (c: Context) => {
-    const authorization = c.req.header('authorization')?.trim() ?? '';
-    const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
-    const idempotencyKey = c.req.header('idempotency-key')?.trim() ?? '';
-    const bodyBuffer = await c.req.raw.clone().arrayBuffer();
-    if (
-      token.length < 20 ||
-      token.length > 256 ||
-      idempotencyKey.length < 20 ||
-      idempotencyKey.length > 128 ||
-      bodyBuffer.byteLength === 0 ||
-      bodyBuffer.byteLength > 64 * 1024
-    ) {
-      return c.json({ success: false, error: 'Invalid notification action credential' }, 401);
-    }
-    let body: Record<string, unknown>;
-    try {
-      body = JSON.parse(new TextDecoder().decode(bodyBuffer)) as Record<string, unknown>;
-    } catch {
-      return c.json({ success: false, error: 'Invalid notification action request' }, 400);
-    }
-    const bodyDeviceId = typeof body.deviceId === 'string' ? body.deviceId.trim() : '';
-    const queryDeviceId = c.req.query('deviceId')?.trim() ?? '';
-    const deviceId = queryDeviceId || bodyDeviceId;
-    if (!deviceId || (queryDeviceId && bodyDeviceId && queryDeviceId !== bodyDeviceId)) {
-      return c.json({ success: false, error: 'Invalid notification action device scope' }, 400);
-    }
-    const env = deps.getEnv(c) as PrivateDeviceTransportEnv;
-    const targetOrigin = deps.resolveDeviceTunnelUrl(deviceId, env);
-    if (!targetOrigin) {
-      return c.json({ success: false, error: 'Notification action target is unavailable' }, 404);
-    }
-    const target = new URL(`${targetOrigin}${deps.remoteApiPrefix}/notification-actions`);
-    try {
-      const request = await deps.createSignedRequest({
-        env,
-        target,
-        method: 'POST',
-        workerIdentityEmail: 'notification-actions@aglit.ai',
-        headers: new Headers({
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-          'Idempotency-Key': idempotencyKey,
-        }),
-        body: bodyBuffer,
-      });
-      const upstream = await fetchDeviceRequest(env, deviceId, request);
-      return new Response(upstream.body, {
-        status: upstream.status,
-        headers: {
-          'Cache-Control': 'no-store',
-          'Content-Type': upstream.headers.get('content-type') || 'application/json',
-        },
-      });
-    } catch (error) {
-      console.warn('[NotificationCapabilities] Action proxy failed', {
-        deviceId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return c.json({ success: false, error: 'Notification action target is unavailable' }, 502);
-    }
+  const action = (c: Context) => {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: 'encrypted_channel_required' }, 410);
   };
 
   return { encryptedAsset, action };

@@ -495,9 +495,10 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
           clientInstanceId,
           logPrefix: '[CompanyEmailLoginDialog]',
-          request: async authBody => {
+          request: async (authBody, { requestNonce }) => {
             const authenticateResult = await authenticateRemoteSurface({
               deviceId,
+              bootstrapNonce: requestNonce,
               includeRemoteSessionToken: false,
               headers: deviceId
                 ? {
@@ -510,7 +511,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
                 ...(deviceId ? { deviceId } : {}),
               },
             });
-            if (!authenticateResult.ok || authenticateResult.payload?.authenticated !== true) {
+            if (!authenticateResult.ok) {
               payload = authenticateResult.payload;
               return null;
             }

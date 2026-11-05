@@ -46,6 +46,13 @@ const NOTIFICATION_AUDIT_LOG_MAX_BYTES = 1024 * 1024;
 const NOTIFICATION_AUDIT_TEXT_MAX_LENGTH = 500;
 const NOTIFICATION_RELAY_TIMEOUT_MS = 15_000;
 const NOTIFICATION_PRESENTATION_TEXT_MAX_LENGTH = 768;
+const NATIVE_NOTIFICATION_ACTION_CAPABILITY_KEYS = [
+  'notificationActionEndpoint',
+  'notificationActionToken',
+  'notificationActionIdempotencyKey',
+  'notificationActionExpiresAt',
+  'notificationActionAllowed',
+] as const;
 
 // Native providers limit the entire encrypted envelope to 4KB. Commands belong
 // in the approval record/preview; copying them into the push can prevent delivery.
@@ -1011,7 +1018,9 @@ export class PushNotificationService {
       envelope: encrypted.envelope,
       authentication: encrypted.authentication,
       mimeType: localSource.mimeType,
-      fileName: localSource.fileName,
+      // The extension selects the attachment type from mimeType. Do not expose
+      // the original local basename to the relay or notification provider.
+      fileName: 'notification-image',
       expiresAt: new Date(expiresAtMs).toISOString(),
     };
 
@@ -1286,6 +1295,14 @@ export class PushNotificationService {
           : {}),
       };
     }
+    // Retired native action credentials must not reach in-app attention or audit.
+    // Keep category/actionable so the verified in-app approval flow still works.
+    if (payload.data) payload.data = { ...payload.data };
+    for (const key of NATIVE_NOTIFICATION_ACTION_CAPABILITY_KEYS) {
+      delete (payload as unknown as Record<string, unknown>)[key];
+      if (payload.data) delete payload.data[key];
+      if (sensitivePayload) delete sensitivePayload[key];
+    }
     const results: PushNotificationDeliveryResult[] = [];
     const sensitiveRecipientEmails =
       sensitivePayload && typeof sensitivePayload === 'object'
@@ -1421,7 +1438,12 @@ export class PushNotificationService {
       // private content locally and encrypt only to endpoint-enrolled recipients.
       const prepared = preparePrivatePushPayload(payload, sensitivePayload);
       payload = prepared.outer;
-      sensitivePayload = prepared.sensitive;
+      // OS notification actions sent reply text through a relay capability.
+      // The app's existing verified remote channel owns those actions now.
+      sensitivePayload = { ...prepared.sensitive, actionable: false };
+      for (const key of ['category', 'categoryId', ...NATIVE_NOTIFICATION_ACTION_CAPABILITY_KEYS]) {
+        delete sensitivePayload[key];
+      }
       let perDevicePayloads: Array<{ deviceId: string; payload: PushNotificationPayload }>;
       const relayEncryptedAssets: Array<{ assetId: string; token: string; blob: EncryptedBlobPayload }> = [];
       let relayEncryptedAssetsBytes = 0;
@@ -2525,7 +2547,7 @@ export class PushNotificationService {
       type: 'session_error',
       title: 'Aglit AI',
       body: 'Something went wrong',
-      data: {},
+      data: { agentId, sessionId },
     };
 
     return this.sendToUser(accessToken, payload, sensitivePayload);

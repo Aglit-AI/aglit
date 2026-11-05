@@ -315,6 +315,19 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   const dispose=()=>{if(released)return;released=true;child.off('close',closed);cancel.abort();};
   try{assertCurrent();return Object.freeze({enginePid:child.pid!,parentPid:process.pid,enginePath:fs.realpathSync(assets.engine),parentPath:fs.realpathSync(process.execPath),profile:fs.realpathSync(this.deps.profile),sid:record.sid,port:settings.vncPort,signal:cancel.signal,assertCurrent,dispose});}catch(error){dispose();throw error;}
  }
+ async deleteComputer(){
+  await this.native(false);
+  if(this.booting||this.opening||live.get(this.root)?.exitCode===null)throw Error('Stop this employee before deletion');
+  const record=await this.record();
+  if(record){if(await this.readControlState()!=='stopped')throw Error('Original VM shutdown must be confirmed before deletion');}
+  else await this.assertNeverCreated();
+  await ensureCustomerWindowsPrivateDirectory(this.root);
+  const original=fs.lstatSync(this.root);
+  await this.native(false);
+  const current=fs.lstatSync(this.root);
+  if(original.dev!==current.dev||original.ino!==current.ino||fs.realpathSync(this.root).toLowerCase()!==this.root.toLowerCase())throw Error('Original private VM directory changed');
+  await fs.promises.rm(this.root,{recursive:true});
+ }
  async readResources():Promise<CustomerVmResourceState>{await this.ownerRecord();const s=this.settings();return{values:s.resources,limits:this.limits(),stopped:(await this.readControlState())==='stopped',editable:true,revision:s.revision};}
  async saveResources(value:unknown){await this.native();await this.ownerRecord();if(await this.readControlState()!=='stopped')throw Error('Stop original OpenVMM guest before changing resources');const s=this.settings(),v=parseCustomerVmResources(value,this.limits());if(v.display!==null)throw Error('Experimental display changes unavailable');s.resources=v;s.revision++;this.writeSettings(s);return this.readResources();}
  async readUpdatePreservation():Promise<Awaited<ReturnType<CustomerWindowsCustody['readUpdatePreservation']>>>{throw Error('OpenVMM release update preservation not qualified');}

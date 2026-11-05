@@ -23,6 +23,7 @@ export type ComputerPersistence = {
   employeeId: string;
   openBrowserProfile(accountKey: string): Promise<import('./browserState').BrowserPersistence>;
   employeeName?: string;
+  appearance?: number;
   providerNamespace?: string;
   platform: OnDeviceComputerState['platform'];
   loadWorkspace(): Promise<unknown>;
@@ -45,6 +46,7 @@ export class OnDeviceComputer {
     }
     return profile;
   }
+  get appearance() { return this.storage.appearance; }
   readonly client;
   terminal: MobileTerminal | LinuxTerminal;
   private linux: LinuxComputer | null = null;

@@ -13,7 +13,7 @@ const DEFAULT_LOCAL_APP_HOSTNAME = `console.${DEFAULT_LOCAL_DEV_DOMAIN_ROOT}`;
 export const LEGACY_LOCAL_APP_HOSTNAME = 'app.localhost';
 const LEGACY_LOCAL_DEV_DOMAIN_ROOT = 'aglit.test';
 const DEFAULT_PRODUCTION_APP_HOST = 'console.aglit.ai';
-const DEFAULT_REMOTE_ACCESS_SESSION_SYNC_PATH = '/remote-access/api/session/sync';
+export const ACCOUNT_SESSION_SYNC_PATH = '/auth/session/sync';
 
 const trimEnvValue = (value: string | undefined | null): string | null => {
   if (typeof value !== 'string') {
@@ -113,11 +113,6 @@ export const APP_HOSTNAME = readHostnameValue(
   ['APP_HOST', 'VITE_APP_HOST', 'AGLIT_APP_HOST', 'PUBLIC_APP_HOST'],
   DEFAULT_PRODUCTION_APP_HOST
 );
-export const REMOTE_ACCESS_SESSION_SYNC_PATH = readEnvValue(
-  ['AGLIT_REMOTE_ACCESS_SESSION_SYNC_PATH'],
-  DEFAULT_REMOTE_ACCESS_SESSION_SYNC_PATH
-);
-
 const normalizeHostname = (hostname: string): string =>
   hostname
     .trim()

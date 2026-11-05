@@ -114,6 +114,7 @@ export declare class NativeSessionStore {
     nativeThreadId(sessionId: string): string;
     prepareNativeVoiceThread(sessionId: string): Promise<string>;
     observeNativeVoiceTurn(sessionId: string, threadId: string, turnId: string): Promise<void>;
+    publishNativeVoiceTranscript(sessionId: string, threadId: string, transcript: import('./codex-voice.cjs').CodexVoiceTranscript): Promise<void>;
     releaseNativeVoiceThread(sessionId: string): void;
     summaries(): {
         id: string;
@@ -138,6 +139,7 @@ export declare class NativeSessionStore {
     private followUp;
     assertCanRun(sessionId: string, text: string): void;
     run(sessionId: string, text: string, clientMessageId?: string, accepted?: () => void): Promise<void>;
+    close(): Promise<void>;
     stop(sessionId: string): void;
 }
 

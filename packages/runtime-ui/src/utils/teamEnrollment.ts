@@ -1,6 +1,7 @@
 import { createTeamEnrollmentClient, type TeamEnrollmentProgress } from '@aglit-ai/runtime-api/provider/teams';
 import { verifyClientEnrollment, type TeamEnrollmentProposal, type RemoteClientEnrollment } from '@aglit-ai/crypto/remote-client-enrollment';
 import { authenticateRemoteDevicePairing, verifyRemoteBootstrapIdentity, getOrCreateRemoteEnrollmentKeys } from '@aglit-ai/public-api-client/browser-device-identity';
+import { createRemoteBootstrapNonce, openPublicApiSecurityBootstrapResponse } from '@aglit-ai/public-api-client/browser-remote-session-manager';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { getRemoteSessionClientId } from '../config/api';
 import { fetchRemoteAuthenticatedAccountEmail } from './remoteAuthenticatedAccount';
@@ -43,16 +44,22 @@ export async function enrollTeamComputers(proposal: TeamEnrollmentProposal, code
       const state = await checkRemoteSurfaceAuth({ deviceId, pairDevice: true, includeRemoteSessionToken: false, timeoutMs: 2000 });
       const challengeId = (state.payload?.challenge as { challengeId?: string })?.challengeId;
       if (!challengeId) throw Error('Computer is unavailable. Open Anywhere Access there and retry.');
-      const payload = await authenticateRemoteDevicePairing({ code,
+      const requestNonce = createRemoteBootstrapNonce();
+      const outer = await authenticateRemoteDevicePairing({ code,
         binding: { deviceId, authenticatedEmail: account, challengeId, clientInstanceId: body.clientInstanceId,
           clientSigningPublicKey: body.signingPublicKey, clientEncryptionPublicKey: body.encryptionPublicKey },
         request: async pairing => {
           const response = await authenticateRemoteSurface({ deviceId, includeRemoteSessionToken: false,
-            body: { ...body, deviceId, challengeId, pairing } });
+            body: { ...body, deviceId, challengeId, pairing }, bootstrapNonce: requestNonce });
           if (!response.ok) throw Error('Computer rejected its code or is offline. Check the local code and retry.');
           return response.payload;
         },
       });
+      const payload = await openPublicApiSecurityBootstrapResponse(outer, {
+        requestNonce, httpStatus: 200, path: '/remote-access/api/auth', deviceId,
+        authenticatedEmail: account, clientEncryptionPublicKey: body.encryptionPublicKey,
+        clientSigningPublicKey: body.signingPublicKey,
+      }, encryption);
       const fingerprint = await verify(payload, deviceId);
       const certificate = payload?.clientEnrollment as RemoteClientEnrollment | undefined;
       if (!certificate) throw Error('This computer has no trusted team to share enrollment with.');

@@ -1762,6 +1762,7 @@ paths:
     get:
       operationId: checkAuth
       summary: Check remote auth/bootstrap status
+      description: Bootstrap and pairing status only. Established sessions must use signed, encrypted GET /auth/session. Older clients polling this route with any session token receive a generic no-store 409 and must upgrade or pair again; successful established-session reads are no longer supported here.
       tags:
         - Auth
       parameters:
@@ -1805,6 +1806,8 @@ paths:
                   keyHint:
                     type: string
                     description: Hint for the encryption key (when crypto is enabled)
+        '409':
+          description: Existing-token bootstrap poll requires a client upgrade to the encrypted session endpoint.
         '503':
           description: Authentication verification is temporarily unavailable; retry without clearing the public session.
           headers:
@@ -1818,9 +1821,20 @@ paths:
     post:
       operationId: authenticate
       summary: Create or complete a remote auth session
+      description: Remote device requests require v2 bootstrap headers. A successful remote session is returned only inside an ECDH-sealed envelope; pairing challenges and unscoped public-chat login retain their own metadata responses.
       tags:
         - Auth
       parameters:
+        - name: X-Aglit-Bootstrap-Version
+          in: header
+          required: false
+          description: Required with value 2 for remote device authentication.
+          schema: {type: string, enum: ['2']}
+        - name: X-Aglit-Bootstrap-Nonce
+          in: header
+          required: false
+          description: Required for remote device authentication; 32 random bytes encoded as unpadded base64url.
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
         - $ref: '#/components/parameters/RemoteUserEmailHeader'
         - $ref: '#/components/parameters/RemoteUserEmailQuery'
         - $ref: '#/components/parameters/RemoteSessionQuery'
@@ -1843,6 +1857,7 @@ paths:
                   type: string
                 code:
                   type: string
+                  description: Public-chat email verification only. Remote device and workspace bootstrap reject this property; use device pairing instead.
                 teamEnrollment:
                   $ref: '#/components/schemas/TeamEnrollmentProposal'
                 teamApprovals:
@@ -1899,72 +1914,75 @@ paths:
                   enum: [ECDH-P256]
       responses:
         '200':
-          description: Authentication result
+          description: Pairing metadata or sealed remote bootstrap result
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    additionalProperties: false
+                    required: [bootstrapVersion, serverEncryptionPublicKey, envelope]
+                    properties:
+                      bootstrapVersion: {const: 2}
+                      serverEncryptionPublicKey: {type: string, minLength: 1}
+                      envelope:
+                        type: object
+                        description: AES-256-GCM ciphertext containing the device-bound session, signed identity proof and request nonce.
+                        additionalProperties: false
+                        required: [_aglitEncrypted, algorithm, nonce, ciphertext]
+                        properties:
+                          _aglitEncrypted: {const: true}
+                          algorithm: {const: AES-256-GCM}
+                          nonce: {type: string}
+                          ciphertext: {type: string}
+                  - type: object
+                    additionalProperties: false
+                    required: [authenticated]
+                    properties:
+                      authenticated: {const: false}
+                      requiresTwoFactor: {type: boolean}
+                      requiresApiKey: {type: boolean}
+                      requiresEmail: {type: boolean}
+                      challenge: {type: object, additionalProperties: true}
+                      pairing:
+                        type: object
+                        additionalProperties: false
+                        required: [version, exchangeId, message]
+                        properties:
+                          version: {const: 1}
+                          exchangeId: {type: string, maxLength: 128}
+                          message: {type: string, maxLength: 2048}
+                      reason: {type: string}
+                      message: {type: string}
+                      error: {type: string}
+        '426':
+          description: Remote device bootstrap requires v2 nonce and encrypted response support.
+  /auth/session:
+    get:
+      operationId: checkEstablishedRemoteAuth
+      summary: Read an established device session over its authenticated E2E channel
+      description: Requires the existing session token, a signed request, and the bound encryption key. The complete response is encrypted to that session; this read never rotates the token or sets a session cookie.
+      tags: [Auth]
+      security: [{oauth: [], twoFactor: [], requestSigning: []}]
+      parameters:
+        - $ref: '#/components/parameters/RemoteDeviceIdQuery'
+      responses:
+        '200':
+          description: Encrypted, device-verified session state
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: true
+                required: [authenticated, sessionId, sessionToken, serverEncryptionPublicKey, deviceIdentityProof]
                 properties:
-                  authenticated:
-                    type: boolean
-                  pairing:
-                    type: object
-                    additionalProperties: false
-                    required: [version, exchangeId, message]
-                    properties:
-                      version:
-                        type: integer
-                        enum: [1]
-                      exchangeId:
-                        type: string
-                        maxLength: 128
-                      message:
-                        type: string
-                        maxLength: 2048
-                  clientEnrollment:
-                    $ref: '#/components/schemas/RemoteClientEnrollment'
-                  devicePairingProof:
-                    type: object
-                    additionalProperties: false
-                    required: [version, exchangeId, confirmation]
-                    properties:
-                      version:
-                        type: integer
-                        enum: [1]
-                      exchangeId:
-                        type: string
-                        maxLength: 128
-                      confirmation:
-                        type: string
-                        pattern: '^[a-f0-9]{64}$'
-
-                  sessionId:
-                    type: string
-                  sessionToken:
-                    type: string
-                  challenge:
-                    type: object
-                  requiresApiKey:
-                    type: boolean
-                  expiresAt:
-                    type: string
-                    format: date-time
-                    nullable: true
-                  cryptoEnabled:
-                    type: boolean
-                    description: Whether symmetric encryption is enabled for the remote auth session
-                  keyHint:
-                    type: string
-                    description: Hint for the encryption key (when crypto is enabled)
-                  authenticatedEmail:
-                    type: string
-                  serverEncryptionPublicKey:
-                    type: string
-                  deviceIdentityProof:
-                    type: object
-                    additionalProperties: true
-                  authSessionId:
-                    type: string
+                  authenticated: {const: true}
+                  sessionId: {type: string}
+                  sessionToken: {type: string}
+                  serverEncryptionPublicKey: {type: string}
+                  deviceIdentityProof: {type: object, additionalProperties: true}
+        '401': {description: Signed encrypted session required}
+        '403': {description: Device or account access denied}
   /desktop-sessions: {}
   /desktop-sessions/capture-window: {}
   /desktop-sessions/running-applications: {}

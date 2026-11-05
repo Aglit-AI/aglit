@@ -1,11 +1,12 @@
 import { createTeamEnrollmentClient } from '@aglit-ai/runtime-api/provider/teams';
 import { nodeTeamEnrollmentAdapter } from '../../runtime-api/src/node/teams-enrollment-client';
 import { getPublicApiBaseUrl } from '../api/src/config/remote-config';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
+import { decryptRemoteSessionPayload } from '@aglit-ai/crypto/remote-session-crypto';
 import { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { AgentManagementService } from '../api/src/services/agent/agent-management-service';
 import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
-import { randomUUID } from 'node:crypto';
 import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
 import { listPackageReferences, resolveManagedWorkspacePrimaryAgentId } from '../api/src/services/workspace/workspace-service';
@@ -449,6 +450,8 @@ export function initializeComputerUse(setup: NativeSetup): void {
         const codes = JSON.parse(input.codes);
         if (Object.keys(codes).some(id => !workflow.proposal.computers.some((peer: any) => peer.deviceId === id)))
           throw Error('A code targets a computer outside this team');
+        const clientSigningPublicKey = createPublicKey(client.privateKey)
+          .export({ type: 'spki', format: 'der' }).toString('base64');
         const adapter = nodeTeamEnrollmentAdapter({ account: actor.email.toLowerCase(),
           clientInstanceId: workflow.clientInstanceId, encryptionPublicKey: workflow.encryptionPublicKey,
           privateKey: client.privateKey,
@@ -459,12 +462,37 @@ export function initializeComputerUse(setup: NativeSetup): void {
             if (resetChallenge) url.searchParams.set('resetChallenge', '1');
             const current = await account();
             if (current.userId !== actor.userId) throw Error('Account changed during team enrollment');
+            const bootstrapNonce = body ? randomBytes(32).toString('base64url') : null;
             const response = await fetch(url, { method: body ? 'POST' : 'GET', redirect: 'error',
               headers: { ...current.headers, Origin: url.origin, 'Content-Type': 'application/json',
-                'X-Aglit-Client-Instance': workflow.clientInstanceId },
+                'X-Aglit-Client-Instance': workflow.clientInstanceId,
+                ...(bootstrapNonce ? { 'X-Aglit-Bootstrap-Version': '2', 'X-Aglit-Bootstrap-Nonce': bootstrapNonce } : {}) },
               ...(body ? { body: JSON.stringify({ ...body, deviceId }) } : {}), signal: AbortSignal.timeout(body ? 10000 : 2000) });
             if (!response.ok) throw Error(`Computer unavailable or approval denied (${response.status})`);
-            return response.json();
+            const payload: unknown = await response.json();
+            if (!body) return payload;
+            const pairing = body.pairing;
+            if (pairing && typeof pairing === 'object' && !Array.isArray(pairing) &&
+                (pairing as { stage?: unknown }).stage === 'start') return payload;
+            return openRemoteBootstrapEnvelope(payload, {
+              requestNonce: bootstrapNonce!, httpStatus: response.status,
+              path: '/remote-access/api/auth', deviceId,
+              authenticatedEmail: actor.email.toLowerCase(),
+              clientEncryptionPublicKey: workflow.encryptionPublicKey,
+              clientSigningPublicKey,
+            }, (envelope, serverPublicKey) => {
+              const sharedSecret = diffieHellman({
+                privateKey: createPrivateKey(client!.encryptionPrivateKey),
+                publicKey: createPublicKey({ key: Buffer.from(serverPublicKey, 'base64'), type: 'spki', format: 'der' }),
+              });
+              const key = createHash('sha256').update(sharedSecret).digest();
+              try {
+                return decryptRemoteSessionPayload(key, envelope);
+              } finally {
+                key.fill(0);
+                sharedSecret.fill(0);
+              }
+            });
           },
         });
         const result = await createTeamEnrollmentClient({ ...adapter, save: async progress => {
@@ -480,7 +508,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
       }
       case 'pipelines': {
         const current = await account();
-        const catalog = await publicRequest('/remote-access/api/pipelines', {}) as { authenticatedEmail?: string; transport?: string; devices?: unknown[] };
+        const catalog = await publicRequest('/users/me/remote-pipeline-devices', {}) as { authenticatedEmail?: string; transport?: string; devices?: unknown[] };
         if (catalog.authenticatedEmail?.toLowerCase() !== current.email.toLowerCase() || catalog.transport !== 'device-encrypted' || !Array.isArray(catalog.devices))
           throw new Error('The authenticated pipeline catalog could not be confirmed');
         return catalog;

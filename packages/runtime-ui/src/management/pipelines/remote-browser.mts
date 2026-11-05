@@ -116,7 +116,7 @@ async function discover(): Promise<Catalog> {
 }
 async function loadCatalog(): Promise<Catalog> {
   const catalogEpoch = epoch;
-  const response = await fetch(GENERATED_PUBLIC_API_ROUTE_SPECS['/remote-access/api/pipelines'].pathTemplate, {
+  const response = await fetch(GENERATED_PUBLIC_API_ROUTE_SPECS['/users/me/remote-pipeline-devices'].pathTemplate, {
     credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000),
     headers: { ...authHeaders(), 'X-Aglit-Remote-Session': '' },
   });

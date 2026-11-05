@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
-import managedRegistry from "./managed-device-registry.json";
+import managedRegistry from "../../../pipeline-app/data/managed-device-registry.json";
 import { normalizeManagedDeviceRegistry } from "./managed-device-registry-types";
 import { Hono } from "hono";
 import { JSDOM } from "jsdom";
@@ -76,9 +76,11 @@ const approvedEmail = "approved@security.invalid";
 const createKv = () => {
   const values = new Map<string, string>();
   return {
-    async get(key: string, type?: string) {
+    async get(key: string, type?: string | { type?: string }) {
       const value = values.get(key) ?? null;
-      return type === "json" && value ? JSON.parse(value) : value;
+      return (type === "json" || typeof type === 'object' && type?.type === 'json') && value
+        ? JSON.parse(value)
+        : value;
     },
     async put(key: string, value: string) {
       values.set(key, value);
@@ -145,18 +147,152 @@ const createEnv = () => {
     },
   };
 };
-const cookieFor = async (env: ReturnType<typeof createEnv>, email: string) => {
+const cookieFor = async (env: ReturnType<typeof createEnv>, email: string, userId = 'security-test-user') => {
   const service = new AuthorizationService(env.USER_SESSIONS as never, {
     sessionSigningKey: env.SESSION_HMAC_SECRET,
   });
   const session = await service.createSession({
-    id: "security-test-user",
+    id: userId,
     email,
   } as never);
   return `aglit_session_id=${service.toSessionCookieValue(session)}`;
 };
 const bootstrapFrom = (html: string) =>
   JSON.parse(html.match(/window\.__AGLIT_REMOTE_BOOTSTRAP__ = (.*?);/)![1]);
+
+const devDeviceKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey;
+const devDevicePublicKey = devDeviceKey.export({ type: 'spki', format: 'pem' }).toString();
+const devDeviceFingerprint = createHash('sha256')
+  .update(devDeviceKey.export({ type: 'spki', format: 'der' }))
+  .digest('hex');
+
+const withPasskeyAuthority = <T extends ReturnType<typeof createEnv>>(env: T) =>
+  Object.assign(env, {
+    PASSKEY_STATE: {
+      idFromName(name: string) { return name; },
+      get() {
+        return { async fetch() { return Response.json({ enabled: false, allowed: true, count: 0, version: '1' }); } };
+      },
+    },
+  });
+
+const enrollDevDevice = async (env: ReturnType<typeof createEnv>) => {
+  await env.SCOPED_REMOTE_DEVICES.put(
+    `workspace-device:global:device:${encodeURIComponent(deviceId)}`,
+    JSON.stringify({
+      deviceId,
+      enabled: true,
+      ownerUserId: 'security-test-user',
+      publicKey: devDevicePublicKey,
+      publicKeyFingerprint: devDeviceFingerprint,
+    }),
+  );
+};
+
+test('dev Vite source proxy requires a verified human before fetching', async (t) => {
+  const env = Object.assign(withPasskeyAuthority(createEnv()), {
+    ENVIRONMENT: 'development',
+    DEV_VITE_SERVER_URL: 'http://127.0.0.1:5174',
+    DEV_REMOTE_ACCESS_DEVICE_ID: deviceId,
+  });
+  await enrollDevDevice(env);
+  const fetched: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => {
+    fetched.push(String(input instanceof Request ? input.url : input));
+    return new Response('private source');
+  });
+
+  const anonymous = await publicApp.request('https://console.aglit.app/@fs/src/secret.ts', {}, env as never);
+  assert.equal(anonymous.status, 401);
+  assert.deepEqual(fetched, []);
+
+  const cookie = await cookieFor(env, approvedEmail);
+  const authorized = await publicApp.request(
+    'https://console.aglit.app/@fs/src/secret.ts',
+    { headers: { cookie } },
+    env as never,
+  );
+  assert.equal(authorized.status, 200);
+  assert.equal(await authorized.text(), 'private source');
+  assert.deepEqual(fetched, ['http://127.0.0.1:5174/@fs/src/secret.ts']);
+
+  const lowAccessCookie = await cookieFor(env, 'low-access@security.invalid', 'low-access-user');
+  const lowAccess = await publicApp.request(
+    'https://console.aglit.app/@fs/src/secret.ts',
+    { headers: { cookie: lowAccessCookie } },
+    env as never,
+  );
+  assert.equal(lowAccess.status, 403);
+  assert.deepEqual(fetched, ['http://127.0.0.1:5174/@fs/src/secret.ts']);
+});
+
+test('dev Vite source proxy refuses non-loopback origins and non-development environments', async (t) => {
+  const env = Object.assign(withPasskeyAuthority(createEnv()), {
+    ENVIRONMENT: 'development',
+    DEV_VITE_SERVER_URL: 'https://source.example.invalid',
+  });
+  const cookie = await cookieFor(env, approvedEmail);
+  let fetched = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    fetched += 1;
+    return new Response('private source');
+  });
+  for (const environment of ['development', 'staging', 'production']) {
+    env.ENVIRONMENT = environment;
+    const response = await publicApp.request(
+      'https://console.aglit.app/@fs/src/secret.ts',
+      { headers: { cookie } },
+      env as never,
+    );
+    assert.equal(response.status, 404);
+  }
+  assert.equal(fetched, 0);
+});
+
+test('dev remote-user-access stays on the canonical encrypted device route', async (t) => {
+  const env = Object.assign(withPasskeyAuthority(createEnv()), { ENVIRONMENT: 'development' });
+  const cookie = await cookieFor(env, approvedEmail);
+  const fetched: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => {
+    fetched.push(String(input instanceof Request ? input.url : input));
+    return Response.json({ unexpected: true });
+  });
+  const response = await publicApp.request(
+    `https://console.aglit.app/remote-access/api/system/remote-user-access?deviceId=${deviceId}`,
+    { headers: { cookie } },
+    env as never,
+  );
+  assert.notEqual(response.status, 403);
+  assert.ok(fetched.every(target => new URL(target).pathname !== '/system/remote-user-access'));
+});
+
+test('pipeline host dispatches only the exact authenticated account device catalog', async () => {
+  const env = withPasskeyAuthority(createEnv());
+  Object.defineProperty(env.TEAM_ACCESS_STATE, 'get', {
+    value: () => ({ directory: async () => [], fetch: async () => Response.json({ authorizedDeviceIds: [] }) }),
+  });
+  const cookie = await cookieFor(env, approvedEmail);
+  const authorized = await publicApp.request(
+    'https://pipelines.aglit.ai/users/me/remote-pipeline-devices',
+    { headers: { cookie } },
+    env as never,
+  );
+  assert.equal(authorized.status, 200);
+  assert.equal((await authorized.json() as { transport?: string }).transport, 'device-encrypted');
+
+  const anonymous = await publicApp.request(
+    'https://pipelines.aglit.ai/users/me/remote-pipeline-devices',
+    {},
+    env as never,
+  );
+  assert.equal(anonymous.status, 401);
+  const variant = await publicApp.request(
+    'https://pipelines.aglit.ai/users/me/remote-pipeline-devices/extra',
+    { headers: { cookie } },
+    env as never,
+  );
+  assert.equal(variant.status, 403);
+});
 
 test("low-access employee and chat navigation stop before bootstrap, assets or tunnels", async (t) => {
   const env = createEnv();
