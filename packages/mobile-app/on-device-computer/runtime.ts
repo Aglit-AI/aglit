@@ -191,6 +191,7 @@ export class OnDeviceComputer {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
     if (this.selectedProvider === provider) return;
     if (!this.providerSupported(provider)) throw new Error('This OAuth provider is unavailable in this native build');
+    if (!this.configuration) this.modelSelection = null;
     this.selectedProvider = provider; this.providerConnected = false; this.adapter.clear();
     bindNativeCodexAccount(this.storage.providerNamespace, provider);
   }
@@ -224,11 +225,31 @@ export class OnDeviceComputer {
     if (connectionId && !selected) throw new Error('Shared model connection unavailable');
     return { models: selected?.models ?? [], accounts, proxyingEnabled: accounts.length > 0 };
   }
-  providerAccounts() { return this.adapter.accounts(); }
+  async providerAccounts() {
+    const local = await this.adapter.accounts();
+    if (this.configuration || this.selectedProvider !== 'codex') return local;
+    const shared = await this.sharedModels?.connections() ?? [];
+    return [...local, ...shared.slice(0, Math.max(0, 32 - local.length)).map(account => ({ id: account.id, label: account.name.slice(0, 256),
+      selected: this.modelSelection?.connectionId === account.id }))];
+  }
   async selectProviderAccount(id: string) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
     this.providerBusy = true;
-    try { await this.adapter.selectAccount(id); this.providerConnected = await this.adapter.connected(); }
+    const previous = this.modelSelection;
+    try {
+      if (!this.configuration && this.selectedProvider === 'codex' && id.startsWith('remote:')) {
+        const accounts = await this.sharedModels?.connections() ?? [];
+        const account = accounts.find(row => row.id === id);
+        if (!account?.models.length) throw new Error('Shared model connection unavailable');
+        this.modelSelection = readMobileModelSelection({ provider: 'codex', model: account.models[0].id,
+          useModelProxy: true, connectionId: account.id });
+        this.adapter.clear();
+      } else {
+        if (!this.configuration) this.modelSelection = null;
+        await this.adapter.selectAccount(id);
+      }
+      this.providerConnected = await this.adapter.connected();
+    } catch (error) { this.modelSelection = previous; this.adapter.clear(); throw error; }
     finally { this.providerBusy = false; }
   }
   agentSettings() {
@@ -304,8 +325,15 @@ export class OnDeviceComputer {
     const normalized = { ...this.configuration, ...input, provider: input.provider ?? this.selectedProvider, name: input.name.trim(), assistant_name: input.assistant_name.trim(), model: input.model.trim(), ...(input.system_prompt !== undefined ? { system_prompt: input.system_prompt } : {}) };
     if (!normalized.name || !normalized.assistant_name || !normalized.model) throw new Error('Complete the computer name, assistant name and model');
     if (normalized.provider !== this.selectedProvider || !this.providerConnected) throw new Error('Connect and verify the selected provider first');
-    await this.storage.saveConfiguration(normalized);
-    if (this.modelSelection?.provider !== normalized.provider || this.modelSelection?.model !== normalized.model) this.modelSelection = null;
+    if (this.modelSelection?.useModelProxy && this.modelSelection.provider === normalized.provider) {
+      if (!this.storage.saveModelSelection) throw new Error('Update the mobile app to save shared model settings');
+      const selection = readMobileModelSelection({ ...this.modelSelection, model: normalized.model });
+      await this.storage.saveModelSelection(normalized, selection);
+      this.modelSelection = selection;
+    } else {
+      await this.storage.saveConfiguration(normalized);
+      if (this.modelSelection?.provider !== normalized.provider || this.modelSelection?.model !== normalized.model) this.modelSelection = null;
+    }
     this.configuration = normalized; this.adapter.clear();
     return this.state();
   }

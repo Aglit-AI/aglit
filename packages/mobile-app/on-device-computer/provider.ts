@@ -325,7 +325,7 @@ export class MobileCodexAdapter {
     const selected = this.selection?.();
     if (useModelProxy) {
       if (!selected?.proxyDeviceId || !selected.sharedModels) throw new Error('Shared model connection unavailable');
-      return selected.sharedModels.catalog(selected.proxyDeviceId);
+      return (await selected.sharedModels.catalog(selected.proxyDeviceId)).map(({ id, name }) => ({ id, name }));
     }
     // Catalog previews choose their auth source independently of saved settings.
     // Native startup clears ephemeral shared tokens and retains local OAuth/history.
@@ -390,7 +390,13 @@ export class MobileCodexAdapter {
   }
 
   async authorize(model: string, signal: AbortSignal, onChallenge: (challenge: LoginChallenge | null) => void, forceLogin = false) {
-    if (this.selection?.().proxyDeviceId) throw new Error('Shared model sign-in is managed on its original computer');
+    if (this.selection?.().proxyDeviceId) {
+      if (forceLogin) throw new Error('Shared model sign-in is managed on its original computer');
+      this.bindSelection();
+      if (!await this.connected()) throw new Error('Shared model connection unavailable');
+      try { await this.verifyModel(model, signal); } finally { this.clear(); onChallenge(null); }
+      return;
+    }
     console.info('[MobileProviderQA] stage=bind');
     this.bindSelection();
     console.info('[MobileProviderQA] stage=open');
