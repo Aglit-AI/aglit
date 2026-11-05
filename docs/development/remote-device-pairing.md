@@ -17,3 +17,15 @@ node --test packages/desktop-app/api/src/services/remote/remote-device-pairing.t
 ```
 
 Checks cover wrong codes, scope/key substitution, forged principals, unknown inputs, replay/concurrency, expiry/reset/restart, attempt limits after reload, plaintext downgrade, legacy-session migration, pin replacement, transcript tampering and subsequent E2E encryption. Browser acceptance must additionally exercise the actual shared 2FA page and bootstrap manager under the application CSP. The narrow `wasm-unsafe-eval` permission permits the pinned WASM crypto implementation; JavaScript `unsafe-eval` is not enabled.
+
+## Production and development isolation
+
+Development launchers reject both installed production profile roots (`Aglit AI` and `Aglit Computer Use`), including descendants and symlink aliases. They replace inherited production URL schemes, SDK IPC paths and release-channel claims with the development profile's own values. Shared-data development continues to use the authenticated API; it cannot open production storage or inherit its tool socket. Existing trusted-device records remain in their original profiles.
+
+Pairing approvals identify their owning runtime. Production loads its own local renderer even if a shell contains a development Vite URL. Each process accepts approval IPC only from its original security window; windows neither stay above other applications nor activate themselves when a request arrives.
+
+Focused regression checks:
+
+```sh
+node --test packages/desktop-app/scripts/dev-user-data.test.cjs packages/desktop-app/electron/remote-security-window.test.cjs
+```

@@ -419,7 +419,7 @@ const STARTUP_PROFILE_T0_MS = Date.now();
 // This constructs the expected Electron userData path before app is loaded
 // Shared task data uses the packaged remote API; early runtime paths stay isolated.
 function resolveUserDataAppNameEarly(): string {
-  if (isComputerUse()) return path.join('Aglit Computer Use', 'profile');
+  if (isComputerUse()) return path.join(isDevModeEarly() ? 'Aglit Computer Use (Dev)' : 'Aglit Computer Use', 'profile');
   if (isCustomerHostPackage({
     packaged: Boolean(process.versions.electron) && !process.defaultApp,
     platform: process.platform,
@@ -442,7 +442,9 @@ function rewriteManagedDevUserDataPathEarly(userDataPath: string): string {
           )
         : path.join(os.homedir(), '.config', 'Aglit AI');
   if (isDevModeEarly()) {
-    assertIsolatedDevUserDataPath(userDataPath, packaged);
+    for (const name of ['Aglit AI', 'Aglit Computer Use']) {
+      assertIsolatedDevUserDataPath(userDataPath, path.join(path.dirname(packaged), name));
+    }
   }
   return userDataPath;
 }
@@ -676,9 +678,12 @@ function isDevModeEarly(): boolean {
 
 // App URI scheme - defaults to aglit-ai-dev in development and aglit-ai in production,
 // unless explicitly overridden via AGLIT_APP_SCHEME.
-const APP_SCHEME =
-  process.env.AGLIT_APP_SCHEME ||
-  (process.env.NODE_ENV === 'development' ? 'aglit-ai-dev' : 'aglit-ai');
+const APP_SCHEME = isDevModeEarly()
+  ? process.env.AGLIT_DEV_APP_SCHEME || 'aglit-ai-dev'
+  : process.env.AGLIT_APP_SCHEME || 'aglit-ai';
+if (isDevModeEarly() && APP_SCHEME === 'aglit-ai') {
+  throw new Error('Development must use its own application URL scheme');
+}
 
 const WINDOWS_SYSTEM_ROOT = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
 const WINDOWS_SYSTEM32 =
@@ -1820,7 +1825,7 @@ try {
   }
 } catch (error) {
   // Running as pure Node.js (Claude Desktop scenario)
-  if ((error as { code?: string })?.code === 'AGLIT_CUSTOMER_PROFILE_DENIED') throw error;
+  if (['AGLIT_CUSTOMER_PROFILE_DENIED', 'AGLIT_DEV_PROFILE_DENIED'].includes((error as { code?: string })?.code || '')) throw error;
   console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
 }
 
