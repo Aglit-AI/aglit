@@ -1,6 +1,6 @@
 import type { MobileSharedCodexModels, SharedCodexTokens } from './mobileSharedCodexModels';
 import { getRemoteSurfaceHostUrl, REMOTE_ACCESS_API_URL } from '../config/mobileRuntimeConfig';
-import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
+import { describeMobileSshAccess } from './mobileSsh';
 import { dispatchToolCall, type ToolCatalogue } from '@aglit-ai/runtime-api/provider/tools';
 import { buildEmployeeSystemPrompt, visibleUserMessage } from '@aglit-ai/runtime-api/provider/prompt';
 import { runCodexTurn, createCodexTurnEventBroker } from '@aglit-ai/runtime-api/provider/codex-turn';
@@ -658,7 +658,7 @@ export class MobileCodexAdapter {
             if (params.tool === 'p1_system' && params.namespace === 'aglit' && this.session?.setChatTitle) {
               if (args.action === 'get_ssh_access') {
                 if (Object.keys(args).some(key => key !== 'action')) throw new Error('Unknown SSH discovery input');
-                const result = describeSshAccess();
+                const result = describeMobileSshAccess();
                 input = { action: args.action } as unknown as ExecuteOnDeviceComputerToolInput;
                 await publish({ type: 'tool_start', id: callId, input, toolName: 'p1_system' });
                 await publish({ type: 'tool_complete', id: callId, input, result: { text: JSON.stringify(result) }, toolName: 'p1_system' });
