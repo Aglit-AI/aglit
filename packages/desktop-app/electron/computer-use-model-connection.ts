@@ -101,9 +101,17 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
   let nativeVoice = false;
   try {
     const auth = JSON.parse(voiceCredential.toString('utf8'));
-    const claims = JSON.parse(Buffer.from(auth.tokens.id_token.split('.')[1], 'base64url').toString('utf8'));
-    // Presentation capability only; the broker still revalidates the original account.
-    nativeVoice = codexVoicePlanEligible(claims?.['https://api.openai.com/auth']?.chatgpt_plan_type);
+    // Presentation follows the freshly fetched access token, with the matching ID token as fallback.
+    // The broker still revalidates the original account before starting voice.
+    if (!auth.OPENAI_API_KEY && typeof auth.tokens?.access_token === 'string') {
+      const claims = JSON.parse(Buffer.from(auth.tokens.access_token.split('.')[1], 'base64url').toString('utf8'));
+      let plan = claims?.['https://api.openai.com/auth']?.chatgpt_plan_type;
+      if (plan == null && auth.tokens.id_token) {
+        const idClaims = JSON.parse(Buffer.from(auth.tokens.id_token.split('.')[1], 'base64url').toString('utf8'));
+        plan = idClaims?.['https://api.openai.com/auth']?.chatgpt_plan_type;
+      }
+      nativeVoice = codexVoicePlanEligible(plan);
+    }
   } catch { /* Unknown account plans do not advertise voice. */ }
   finally { voiceCredential.fill(0); }
   await assertOwner();

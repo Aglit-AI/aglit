@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { app } from 'electron';
 import { createLiteLLMAccountTransport } from '@aglit-ai/runtime-api/node/providers/litellm-account-transport';
 import { mountLocalModelConnection } from '@aglit-ai/runtime-api/node/providers/local-model-connections';
+import { codexVoicePlanEligible } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { createExpiringCredentialCache } from '@aglit-ai/runtime-api/provider/expiring-credentials';
 import { CodexAccountAuthorizationError, readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
@@ -103,9 +104,18 @@ export async function createCustomerLocalInference(deps: {
         }catch(error){await release().catch(()=>undefined);throw error}
       }};
     const connectionId='local:'+deps.provider+':'+deps.accountId;
-    unmount=mountLocalModelConnection(deps.ownerId,connectionId,async()=>{await live();const view=await catalog();admittedModels=view.models;const bytes=await credentialBytes();let revision:string,expiresAt:number|undefined;
-      try{revision=createHash('sha256').update(bytes).digest('hex');if(sdk)expiresAt=nativeInferenceBinding(deps,bytes,view.models).expiresAt}finally{bytes.fill(0)}
-      return {id:connectionId,name:deps.provider+' account',kind:'local',available:view.models.length>0&&(expiresAt??Infinity)>Date.now(),accountRevision:revision,expiresAt,native_voice:deps.provider==='codex',
+    unmount=mountLocalModelConnection(deps.ownerId,connectionId,async()=>{await live();const view=await catalog();admittedModels=view.models;const bytes=await credentialBytes();let revision:string,expiresAt:number|undefined;let nativeVoice=false;
+      try{revision=createHash('sha256').update(bytes).digest('hex');if(sdk)expiresAt=nativeInferenceBinding(deps,bytes,view.models).expiresAt;
+        if(deps.provider==='codex')try{const auth=JSON.parse(bytes.toString('utf8'));
+          if(!auth.OPENAI_API_KEY&&auth.tokens?.access_token){
+            const claims=JSON.parse(Buffer.from(auth.tokens.access_token.split('.')[1],'base64url').toString('utf8'));
+            let plan=claims?.['https://api.openai.com/auth']?.chatgpt_plan_type;
+            if(plan==null&&auth.tokens.id_token){const idClaims=JSON.parse(Buffer.from(auth.tokens.id_token.split('.')[1],'base64url').toString('utf8'));plan=idClaims?.['https://api.openai.com/auth']?.chatgpt_plan_type;}
+            nativeVoice=codexVoicePlanEligible(plan);
+          }
+        }catch{/* Unknown token capabilities do not advertise voice. */}
+      }finally{bytes.fill(0)}
+      return {id:connectionId,name:deps.provider+' account',kind:'local',available:view.models.length>0&&(expiresAt??Infinity)>Date.now(),accountRevision:revision,expiresAt,native_voice:nativeVoice,
         models:view.models.map(model=>({...model,provider:deps.provider})),async readCredential(model){await live();const current=await binding();if(!current.models.some(value=>value.id===model))throw unavailable();return current},async dispatch(request,signal){await live();const sessionId=randomUUID();ownerSessions.add(sessionId);
           try{const result=await endpoint.dispatch(sessionId,'/v1/responses',Buffer.from(JSON.stringify(request)),signal);return {response:result.response,release:async()=>{try{await result.release()}finally{ownerSessions.delete(sessionId)}}}}
           catch(error){ownerSessions.delete(sessionId);throw error}}};
