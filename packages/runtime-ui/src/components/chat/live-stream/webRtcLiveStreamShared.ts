@@ -831,141 +831,27 @@ export const shouldImmediatelyReconnectTerminalWebRtcPeer = ({
   iceConnectionState === 'failed' ||
   iceConnectionState === 'closed';
 
-export type WebRtcInputTarget = {
-  registeredDeviceId?: string;
-  streamType: 'desktop' | 'app' | 'browser';
-  chatSessionId: string;
-  streamId: string;
-  webrtcSessionId: string;
-  appId?: string;
-  windowId?: string;
-  tabId?: number;
-  displayId?: number;
+// Viewer timing metadata augments the canonical desktop/device event contract.
+import type { WebRtcInputMessage as ControlMessage, WebRtcInputTarget, WebRtcInputCoordinateSystem } from '@aglit-ai/types/device-control';
+export type { WebRtcInputTarget, WebRtcInputCoordinateSystem } from '@aglit-ai/types/device-control';
+export type WebRtcInputModifiers = NonNullable<Extract<ControlMessage, { type: 'key' }>['modifiers']>;
+type ViewerMessage<T extends ControlMessage['type']> = Extract<ControlMessage, { type: T }> & {
+  seq: number; sentAt: number; clientSentAtEpochMs?: number; inputDebugId?: string;
 };
-
-export type WebRtcInputCoordinateSystem = 'viewport' | 'window' | 'display' | 'screen';
-
-export type WebRtcInputModifiers = {
-  shift?: boolean;
-  control?: boolean;
-  option?: boolean;
-  command?: boolean;
-};
-
-type WebRtcInputMessageBase = {
-  seq: number;
-  sentAt: number;
-  clientSentAtEpochMs?: number;
-  inputDebugId?: string;
-  target: WebRtcInputTarget;
-};
-
-export type WebRtcInputFocusMessage = WebRtcInputMessageBase & {
-  type: 'focus';
-  focused: boolean;
-};
-
-export type WebRtcInputMoveMessage = WebRtcInputMessageBase & {
-  type: 'move';
-  x: number;
-  y: number;
-  coordinateSystem: WebRtcInputCoordinateSystem;
-};
-
-export type WebRtcInputClickMessage = WebRtcInputMessageBase & {
-  type: 'click';
-  x: number;
-  y: number;
-  coordinateSystem: WebRtcInputCoordinateSystem;
-  clickType: 'left' | 'right' | 'double';
-};
-
-export type WebRtcInputMouseButtonMessage = WebRtcInputMessageBase & {
-  type: 'mouseDown' | 'mouseDrag' | 'mouseUp';
-  x: number;
-  y: number;
-  coordinateSystem: WebRtcInputCoordinateSystem;
-  clickType: 'left' | 'right';
-};
-
-export type WebRtcInputDragMessage = WebRtcInputMessageBase & {
-  type: 'drag';
-  fromX: number;
-  fromY: number;
-  toX: number;
-  toY: number;
-  coordinateSystem: WebRtcInputCoordinateSystem;
-};
-
-export type WebRtcInputScrollMessage = WebRtcInputMessageBase & {
-  type: 'scroll';
-  deltaX?: number;
-  deltaY?: number;
-  x?: number;
-  y?: number;
-  coordinateSystem?: WebRtcInputCoordinateSystem;
-};
-
-export type WebRtcInputGestureMessage = WebRtcInputMessageBase & {
-  type: 'gesture';
-  gestureType: 'touchpad_expand' | 'show_desktop';
-  x?: number;
-  y?: number;
-  coordinateSystem?: WebRtcInputCoordinateSystem;
-};
-
-export type WebRtcInputTypeMessage = WebRtcInputMessageBase & {
-  type: 'type';
-  text: string;
-  sensitive?: boolean;
-};
-
-export type WebRtcInputClipboardMessage = WebRtcInputMessageBase & {
-  type: 'clipboard';
-  text: string;
-  sensitive?: boolean;
-};
-
-export type WebRtcInputKeyMessage = WebRtcInputMessageBase & {
-  type: 'key';
-  key: string;
-  keyEvent?: 'press' | 'down' | 'up';
-  keyHoldId?: string;
-  keyHoldRenew?: true;
-  modifiers?: WebRtcInputModifiers;
-};
-
-/**
- * File drop from viewer (local machine) onto the WebRTC remote stream.
- * Delivers the file to the remote FS (for the focused app/terminal to receive as input)
- * and (when attachmentSessionId is available) registers it as a chat attachment.
- */
-export type WebRtcInputFileDropMessage = WebRtcInputMessageBase & {
-  type: 'fileDrop';
-  name: string;
-  mimeType?: string;
-  size?: number;
-  // For MVP we include base64 content inline (good for audio/docs up to a few MB).
-  // Larger files or future optimization: send 'fileDropStart' JSON then binary ArrayBuffer
-  // chunks on the same reliable data channel (host onmessage can branch on instanceof ArrayBuffer).
-  dataBase64?: string;
-  x?: number;
-  y?: number;
-  coordinateSystem?: WebRtcInputCoordinateSystem;
-};
-
-export type WebRtcInputMessage =
-  | WebRtcInputFocusMessage
-  | WebRtcInputMoveMessage
-  | WebRtcInputMouseButtonMessage
-  | WebRtcInputClickMessage
-  | WebRtcInputDragMessage
-  | WebRtcInputScrollMessage
-  | WebRtcInputGestureMessage
-  | WebRtcInputTypeMessage
-  | WebRtcInputClipboardMessage
-  | WebRtcInputKeyMessage
-  | WebRtcInputFileDropMessage;
+export type WebRtcInputFocusMessage = ViewerMessage<'focus'> & { focused: boolean };
+export type WebRtcInputMoveMessage = ViewerMessage<'move'> & { coordinateSystem: WebRtcInputCoordinateSystem };
+export type WebRtcInputClickMessage = ViewerMessage<'click'> & { coordinateSystem: WebRtcInputCoordinateSystem; clickType: 'left' | 'right' | 'double' };
+export type WebRtcInputMouseButtonMessage = ViewerMessage<'mouseDown' | 'mouseDrag' | 'mouseUp'> & { coordinateSystem: WebRtcInputCoordinateSystem; clickType: 'left' | 'right' };
+export type WebRtcInputDragMessage = ViewerMessage<'drag'> & { coordinateSystem: WebRtcInputCoordinateSystem };
+export type WebRtcInputScrollMessage = ViewerMessage<'scroll'>;
+export type WebRtcInputGestureMessage = ViewerMessage<'gesture'>;
+export type WebRtcInputTypeMessage = ViewerMessage<'type'>;
+export type WebRtcInputClipboardMessage = ViewerMessage<'clipboard'>;
+export type WebRtcInputKeyMessage = ViewerMessage<'key'>;
+export type WebRtcInputFileDropMessage = ViewerMessage<'fileDrop'>;
+export type WebRtcInputMessage = WebRtcInputFocusMessage | WebRtcInputMoveMessage | WebRtcInputClickMessage |
+  WebRtcInputMouseButtonMessage | WebRtcInputDragMessage | WebRtcInputScrollMessage | WebRtcInputGestureMessage |
+  WebRtcInputTypeMessage | WebRtcInputClipboardMessage | WebRtcInputKeyMessage | WebRtcInputFileDropMessage;
 
 export const isWebRtcInputMessage = (value: unknown): value is WebRtcInputMessage => {
   if (!value || typeof value !== 'object') {

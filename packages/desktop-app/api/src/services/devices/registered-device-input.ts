@@ -11,6 +11,9 @@ import { AndroidTool } from '../tool/first-party-providers/android/tools/android
 import { getRegisteredDeviceFrameSize } from './registered-device-capture';
 import { resolveAssignedDeviceConnection } from './registered-device-service';
 import { recordRegisteredDeviceActivity } from './registered-device-availability';
+import { createDeviceControlAdapter } from './device-control-events';
+import { phoneControlInterface } from '@aglit-ai/types/device-control';
+import type { DeviceControlEvent } from '@aglit-ai/types/device-control';
 
 // Native phone adapters accept complete gestures. Keep only the start of an
 // authorized pointer sequence; never turn an orphaned release into a tap.
@@ -134,110 +137,33 @@ export async function dispatchRegisteredDeviceInput(
     }
     recordRegisteredDeviceActivity(registeredDeviceId, connection);
   };
-  const geometry = dimensions ?? { width: 0, height: 0 };
+  const platform = connection.transport === 'adb' ? 'android' : 'ios';
+  const descriptor = catalog.devices.find(entry => entry.descriptor.deviceId === registeredDeviceId)?.descriptor;
+  const adapter = createDeviceControlAdapter(phoneControlInterface(platform, descriptor?.capabilities ?? []),
+    platform, execute, dimensions);
+  const onEvent = (event: DeviceControlEvent) => adapter.onInput(event);
   switch (message.type) {
-    case 'focus':
-    case 'move':
-    case 'mouseDrag':
-      return true;
     case 'mouseDown':
-      if (message.clickType === 'right') throw new Error('This phone does not support right-click');
+      if (message.clickType === 'right') throw Error('This device does not support right-click');
       if (pointerStarts.size >= 128) pointerStarts.delete(pointerStarts.keys().next().value!);
-      pointerStarts.set(pointerKey, { x: message.x, y: message.y, at: Date.now(), ...geometry });
-      return true;
-    case 'click':
-      pointerStarts.delete(pointerKey);
-      if (message.clickType === 'right') throw new Error('This phone does not support right-click');
-      await execute('tap', { x: message.x, y: message.y });
-      if (message.clickType === 'double') await execute('tap', { x: message.x, y: message.y });
+      pointerStarts.set(pointerKey, { x: message.x, y: message.y, at: Date.now(),
+        width: dimensions?.width ?? 0, height: dimensions?.height ?? 0 });
       return true;
     case 'mouseUp': {
       const start = pointerStarts.get(pointerKey);
       pointerStarts.delete(pointerKey);
       if (!start) return true;
-      if (
-        start.width > 0 &&
-        start.height > 0 &&
-        geometry.width > 0 &&
-        geometry.height > 0 &&
-        (start.width !== geometry.width || start.height !== geometry.height)
-      ) {
-        throw new Error('Phone orientation changed during the gesture');
-      }
-      if (Math.hypot(message.x - start.x, message.y - start.y) > 3) {
-        await execute('swipe', {
-          startX: start.x,
-          startY: start.y,
-          endX: message.x,
-          endY: message.y,
-        });
-      } else {
-        await execute('tap', { x: message.x, y: message.y });
-      }
-      return true;
-    }
-    case 'drag':
-      pointerStarts.delete(pointerKey);
-      await execute('swipe', {
-        startX: message.fromX,
-        startY: message.fromY,
-        endX: message.toX,
-        endY: message.toY,
-      });
-      return true;
-    case 'scroll': {
-      if (typeof message.x !== 'number' || typeof message.y !== 'number') {
-        throw new Error('Phone scrolling requires an explicit position within its captured frame');
-      }
-      const clamp = (value: number, maximum: number) =>
-        maximum > 0 ? Math.max(0, Math.min(maximum - 1, value)) : value;
-      await execute('swipe', {
-        startX: message.x,
-        startY: message.y,
-        endX: clamp(message.x - (message.deltaX ?? 0), geometry.width),
-        endY: clamp(message.y - (message.deltaY ?? 0), geometry.height),
-      });
-      return true;
-    }
-    case 'type':
-      await execute('type', { text: message.text });
-      return true;
-    case 'gesture':
-      if (message.gestureType !== 'show_desktop') throw new Error('Unsupported phone gesture');
-      await execute('press', { button: 'home' });
-      return true;
-    case 'key': {
-      if (message.keyEvent === 'up') return true;
-      if (Object.values(message.modifiers ?? {}).some(Boolean)) {
-        throw new Error('This registered phone does not support that modifier chord');
-      }
-      const key = message.key.toLowerCase().replace(/_/g, '-');
-      const compactKey = key.replace(/-/g, '');
-      if (key === 'home' || key === 'escape') {
-        await execute('press', {
-          button: key === 'escape' && connection.transport === 'adb' ? 'back' : 'home',
-        });
-      } else if (compactKey === 'lock' || compactKey === 'power') {
-        await execute('press', { button: connection.transport === 'adb' ? 'power' : 'lock' });
-      } else if (compactKey === 'volumeup') {
-        await execute('press', { button: 'volume-up' });
-      } else if (compactKey === 'volumedown') {
-        await execute('press', { button: 'volume-down' });
-      } else if (key === 'enter' || key === 'return') {
-        await execute('type', { text: '\n' });
-      } else if (key === 'backspace') {
-        await execute(
-          connection.transport === 'adb' ? 'press' : 'type',
-          connection.transport === 'adb' ? { button: '67' } : { text: '\uE003' }
-        );
-      } else if (key === 'tab' || message.key.length === 1) {
-        await execute('type', { text: key === 'tab' ? '\t' : message.key });
-      } else {
-        throw new Error('Unsupported registered phone key');
-      }
+      if (dimensions && start.width > 0 && start.height > 0 &&
+          (start.width !== dimensions.width || start.height !== dimensions.height))
+        throw Error('Device orientation changed during the gesture');
+      await onEvent(Math.hypot(message.x - start.x, message.y - start.y) > 3
+        ? { type: 'drag', fromX: start.x, fromY: start.y, toX: message.x, toY: message.y }
+        : { type: 'click', x: message.x, y: message.y });
       return true;
     }
     default:
-      throw new Error('The registered device does not support this input action');
+      if (message.type === 'click' || message.type === 'drag') pointerStarts.delete(pointerKey);
+      await onEvent(message);
+      return true;
   }
 }

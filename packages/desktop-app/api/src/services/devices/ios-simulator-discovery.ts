@@ -8,13 +8,15 @@ export async function discoverIosSimulators(scope: DeviceSettingsScope, registry
   const response = await fetch(new URL('/simulators', origin), { redirect: 'error', headers,
     signal: AbortSignal.timeout(15000) });
   // Older bridges still support their existing physical-device inventory.
-  if (response.status === 404) return [];
+  if (response.status === 404) throw Error('Original host bridge needs simulator support; update its existing runtime when device ownership permits.');
   if (!response.ok) throw Error('Simulator inventory unavailable');
-  const payload = await response.json();
+  const raw: unknown = await response.json();
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Invalid simulator inventory');
+      const payload = raw as { ok?: unknown; devices?: unknown };
   if (payload.ok !== true || !Array.isArray(payload.devices) || payload.devices.length > 128)
     throw Error('Invalid simulator inventory');
   const seen = new Set<string>();
-  return payload.devices.map((value: Record<string, unknown>) => {
+  return payload.devices.map((value: Record<string, unknown>): Attachment | null => {
     if (!value || typeof value.udid !== 'string' || value.udid !== value.udid.toUpperCase() ||
         !/^[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}$/.test(value.udid) ||
         typeof value.runtimeId !== 'string' || !/^com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+$/.test(value.runtimeId) ||

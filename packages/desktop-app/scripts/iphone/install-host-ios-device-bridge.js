@@ -54,6 +54,7 @@ const launchAgentsDir = path.join(homeDir, 'Library', 'LaunchAgents');
 const logsDir = path.join(homeDir, 'Library', 'Logs', 'Aglit AI');
 const bridgeSource = path.join(__dirname, 'host-ios-device-bridge.js');
 const simulatorSource = path.join(__dirname, 'host-ios-simulators.js');
+const controlEventsSource = path.join(__dirname, 'host-device-control-events.cjs');
 const watchdogSource = path.join(__dirname, 'host-ios-device-watchdog.js');
 const reliabilitySource = path.join(__dirname, 'iphone-bridge-reliability.js');
 const appiumClientSource = path.join(__dirname, 'appium-mcp-client.js');
@@ -115,6 +116,7 @@ function requiredRuntimeSources() {
   return [
     bridgeSource,
     simulatorSource,
+    controlEventsSource,
     watchdogSource,
     reliabilitySource,
     appiumClientSource,
@@ -480,6 +482,7 @@ function installRuntimeFiles({ preserveVideoRuntime = false } = {}) {
   fs.copyFileSync(videoContractSource, path.join(supportDir, 'host-ios-bridge-contract.js'));
   fs.copyFileSync(bridgeSource, bridgeTarget);
   fs.copyFileSync(simulatorSource, path.join(supportDir, 'host-ios-simulators.js'));
+  fs.copyFileSync(controlEventsSource, path.join(supportDir, 'host-device-control-events.cjs'));
   fs.chmodSync(bridgeTarget, 0o755);
   fs.copyFileSync(watchdogSource, watchdogTarget);
   fs.chmodSync(watchdogTarget, 0o755);

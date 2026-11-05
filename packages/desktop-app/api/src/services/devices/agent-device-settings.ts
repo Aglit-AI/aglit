@@ -27,7 +27,7 @@ let mutation: Promise<unknown> = Promise.resolve();
 async function read(storage: FileStorageManager, workspaceId: string): Promise<Attachment[]> {
   const stored = await storage.get<Stored>(namespace, workspaceId);
   if (!stored) return [];
-  if (stored.version !== 1 || !Array.isArray(stored.phones) || stored.phones.length > 16)
+  if (stored.version !== 1 || !Array.isArray(stored.phones) || stored.phones.length > 160)
     throw Error('Phone registrations are unavailable');
   return stored.phones;
 }
@@ -57,14 +57,18 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
         JSON.stringify(existingRuntime.connection) !== JSON.stringify(runtime.connection)))
       throw Error('Phone registration conflicts with its original host');
     if (!existing) { current.devices.push(definition); current.runtimeRegistrations.push(runtime); }
+    else current.devices[current.devices.indexOf(existing)] = definition;
     if (!employee.additionalDeviceIds.includes(runtime.deviceId)) employee.additionalDeviceIds.push(runtime.deviceId);
   }
   // Validate before publishing native routing, including on a corrupt persisted record.
   const validated = normalizeRegisteredDeviceCatalog(current);
   validateEmployeeDeviceRegistrations(validated.devices.filter(entry => entry.workspaceIds.includes(workspaceId))
     .map(entry => entry.descriptor), merged, merged.map(entry => entry.employeeId));
-  for (const entry of validated.devices) if (!registry.devices.some(old => old.descriptor.deviceId === entry.descriptor.deviceId))
-    registry.devices.push(entry);
+  for (const entry of validated.devices) {
+    const existing = registry.devices.find(old => old.descriptor.deviceId === entry.descriptor.deviceId);
+    if (!existing) registry.devices.push(entry);
+    else if (phones.some(phone => phone.device.deviceId === entry.descriptor.deviceId)) existing.descriptor = entry.descriptor;
+  }
   for (const entry of validated.runtimeRegistrations) if (!registry.runtimeRegistrations.some(old => old.deviceId === entry.deviceId))
     registry.runtimeRegistrations.push(entry);
   return merged;
@@ -101,14 +105,18 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
     if (!phone) throw new DeviceSettingsError('Reconnect this phone to the employee’s original host.', 409);
     if (assignments.some(entry => entry.employeeId !== inventory.assignment.employeeId && entry.additionalDeviceIds.includes(deviceId)))
       throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
-    if (!inventory.assignment.additionalDeviceIds.includes(deviceId)) {
+    {
       const phones = await read(storage, scope.workspaceId);
       if (phones.some(entry => entry.device.deviceId === deviceId && entry.employeeId !== inventory.assignment.employeeId))
         throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
-      if (phones.length >= 16) throw new DeviceSettingsError('This workspace has reached its phone attachment limit.', 409);
+      const existing = phones.findIndex(entry => entry.device.deviceId === deviceId);
+      if (existing >= 0 && JSON.stringify(phones[existing].connection) !== JSON.stringify(phone.connection))
+        throw new DeviceSettingsError('Original device routing changed.', 409);
+      if (existing < 0 && phones.length >= 160) throw new DeviceSettingsError('This workspace has reached its phone attachment limit.', 409);
       await scope.assertCurrent();
       await storage.put<Stored>(namespace, scope.workspaceId, { version: 1,
-        phones: [...phones, { ...phone, employeeId: inventory.assignment.employeeId }] });
+        phones: existing < 0 ? [...phones, { ...phone, employeeId: inventory.assignment.employeeId }] :
+          phones.map((entry, index) => index === existing ? { ...phone, employeeId: inventory.assignment.employeeId } : entry) });
     }
     const updated = await loadAssignments();
     return getAgentDeviceSettings(storage, scope, updated, registry);

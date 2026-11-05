@@ -5528,7 +5528,7 @@ export const useWebRtcLiveStreamInteractions = ({
   }, [buildPlatformClipboardModifiers, interaction, syncBrowserClipboardToRemote]);
 
   const handleDeviceButton = useCallback(
-    (key: 'Home' | 'Escape' | 'Lock' | 'VolumeUp' | 'VolumeDown') => {
+    (key: string) => {
       if (!interaction.isReady) return;
       flushPendingKeyboardType();
       setPendingModifier(null);

@@ -50,6 +50,11 @@
       "types": "./dist/pipeline-native-execution.d.ts",
       "import": "./dist/pipeline-native-execution.js",
       "require": "./dist/pipeline-native-execution.js"
+    },
+    "./device-control": {
+      "types": "./dist/device-control.d.ts",
+      "import": "./dist/device-control.js",
+      "require": "./dist/device-control.js"
     }
   },
   "scripts": {

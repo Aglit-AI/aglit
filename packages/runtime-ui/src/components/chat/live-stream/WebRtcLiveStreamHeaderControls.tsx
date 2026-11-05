@@ -1,3 +1,4 @@
+import type { DeviceControlAction } from '@aglit-ai/types/device-control';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { useTypedTranslation } from '@/i18n';
@@ -81,11 +82,8 @@ type WebRtcLiveStreamHeaderControlsProps = {
   showAppPickerControl?: boolean;
   hidePointerMode?: boolean;
   phoneControls?: boolean;
-  deviceHardwareButtons?: Array<{
-    id: 'home' | 'back' | 'lock' | 'volume-up' | 'volume-down';
-    label: string;
-  }>;
-  onDeviceHardwareButton?: (id: 'home' | 'back' | 'lock' | 'volume-up' | 'volume-down') => void;
+  deviceHardwareButtons?: readonly DeviceControlAction[];
+  onDeviceHardwareButton?: (id: string) => void;
   onCaptureScreenshot?: () => void;
   microphoneEnabled?: boolean;
   speakerEnabled?: boolean;
@@ -602,13 +600,13 @@ export function WebRtcLiveStreamHeaderControls({
   }
   for (const button of deviceHardwareButtons ?? []) {
     const icon =
-      button.id === 'home' ? (
+      button.icon === 'home' ? (
         <Home className="h-4 w-4" aria-hidden="true" />
-      ) : button.id === 'back' ? (
+      ) : button.icon === 'back' ? (
         <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-      ) : button.id === 'lock' ? (
+      ) : button.icon === 'power' ? (
         <Power className="h-4 w-4" aria-hidden="true" />
-      ) : button.id === 'volume-up' ? (
+      ) : button.icon === 'volume-up' ? (
         <Volume2 className="h-4 w-4" aria-hidden="true" />
       ) : (
         <Volume className="h-4 w-4" aria-hidden="true" />

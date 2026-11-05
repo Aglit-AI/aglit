@@ -1,3 +1,4 @@
+import { dispatchNativeDeviceAction } from '../../../../devices/device-control-events';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -80,7 +81,7 @@ export class IphoneTool extends BaseTool {
       if (result.ok !== true) throw Error('Registered simulator input was rejected');
       return;
     }
-    const result = await this.executeAction(
+    const result = await this.executeControlAction(
       action,
       { ...args, udid: connection.udid },
       rewriteTartGuestBridgeUrl(normalizeBridgeUrl(connection.bridgeUrl)),
@@ -163,7 +164,7 @@ export class IphoneTool extends BaseTool {
       const udid = hasDeviceTarget ? await this.resolveUdid(bridgeUrl, args.udid) : undefined;
       const target = udid ? { udid, bridgeUrl } : null;
       if (target) await registerIphoneToolStream(target, context);
-      const result = await this.executeAction(
+      const result = await this.executeControlAction(
         action,
         udid ? { ...args, udid } : args,
         bridgeUrl,
@@ -240,6 +241,12 @@ export class IphoneTool extends BaseTool {
     } catch (error) {
       return this.createErrorResult(error instanceof Error ? error : String(error));
     }
+  }
+
+  private executeControlAction(action: string, args: Record<string, any>, bridgeUrl: string,
+    context?: ToolExecutionContext, resolvedUdid?: string): Promise<BridgePayload> {
+    return dispatchNativeDeviceAction('ios', action, args, (nativeAction, nativeArgs) =>
+      this.executeAction(nativeAction, nativeArgs, bridgeUrl, context, resolvedUdid));
   }
 
   private async executeAction(
