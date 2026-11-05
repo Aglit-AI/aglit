@@ -1,3 +1,4 @@
+import { REMOTE_SESSION_TOKEN_STORAGE_KEY, REMOTE_SESSION_ID_STORAGE_KEY, SIGNING_KEYS_STORAGE_KEY, ENCRYPTION_KEYS_STORAGE_KEY } from '../config/mobileStorageKeys';
 import { buildMobileSessionMaterialScript } from '../utils/mobileSessionMaterialScript';
 import { signVerifiedMobileDeviceRequest } from '../utils/signVerifiedMobileDeviceRequest';
 import { assertMobileRequestProof } from '../utils/mobileRequestProof';
@@ -32,10 +33,6 @@ import {
   shouldRecoverMobileWebViewHydration,
 } from '../utils/mobileWebViewRuntimeRecovery';
 
-const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
-const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
-const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
-const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
 const MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX = 'aglit_mobile_composer_draft_';
 
 type MobileComposerDraftWriteState = {
