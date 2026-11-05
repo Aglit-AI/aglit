@@ -67,6 +67,7 @@
         "packages/model-proxy-service/package.json",
         "packages/mobile-app/package.json",
         "packages/chrome-extension",
+        "packages/cli/src",
         "patches",
         "scripts",
         "packages/store-screenshots/images/apple/mac/01-multiple-chats.webp",
