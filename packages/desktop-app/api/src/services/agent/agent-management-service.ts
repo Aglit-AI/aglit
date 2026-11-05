@@ -6321,10 +6321,11 @@ export class AgentManagementService {
       const childAgentId = typeof responseMeta?.agentId === 'string' ? responseMeta.agentId : null;
       const childChat = childSessionId && childAgentId && childSessionId !== parentSessionId
         ? { childSessionId, childAgentId, parentSessionId, parentAgentId: agentId, parentToolExecutionId: toolUseId } : null;
+      const completedAt = new Date().toISOString();
       appendSessionTimelineEntry(sessionPath, {
         role: 'tool', tool_name: toolName, tool_use_id: toolUseId,
         content: response, arguments: sanitizeToolResponseForStorage(args),
-        is_error: response?.isError === true, timestamp: new Date().toISOString(),
+        is_error: response?.isError === true, timestamp: completedAt,
         metadata: { provider: 'mcp', agentId, ...options?.metadata,
           toolUseFilePath: null, toolUseFileName: null,
           ...(childChat ? { ...childChat, spawnedSubsession: childChat } : {}),
@@ -6336,6 +6337,9 @@ export class AgentManagementService {
           ...(options?.message ? { message: options.message } : {}),
           ...(options?.displayName ? { displayName: options.displayName } : {}),
           ...(pending ? { approvalStatus: 'pending', requiresApproval: true } : {}),
+          status: pending ? 'pending_approval' : response?.isError === true ? 'failed' :
+            options?.approvalStatus === 'rejected' ? 'rejected' : 'completed',
+          ...(!pending ? { completedAt } : {}),
           isExecuting: false,
         },
       });
