@@ -13,6 +13,14 @@ async function startLocalToolConsole({ root, transport = 'http', sourceRoot = pa
   const receipt = require(path.join(sourceRoot, 'packages/desktop-app/shared/computer-use-development.cjs'))
     .readComputerUseDevelopment({ ...process.env, NODE_ENV: 'development', AGLIT_DEV_COMPUTER_USE_ROOT: root, AGLIT_DEV_SOURCE_ROOT: sourceRoot });
   if (!receipt) throw Error('Existing source development profile required');
+  // Prepare only absent source-owned assets. Chrome installation/enabling and
+  // its shared native-host registration remain owned by normal browser setup.
+  const preparedManifest = path.join(receipt.profile, 'chrome-extension/manifest.json');
+  const managedMetadata = path.join(receipt.profile, 'deploy/chrome-extension-managed/metadata.json');
+  if (!fs.existsSync(preparedManifest) && !fs.existsSync(managedMetadata)) {
+    require(path.join(sourceRoot, 'packages/chrome-extension/managed-unpacked.cjs'))
+      .prepare(path.join(sourceRoot, 'packages/chrome-extension'), receipt.profile, false);
+  }
   const sdk = require(path.join(sourceRoot, 'packages/sdk/dist/index.js'));
   // Selection is explicit. Never silently fall back after an authorization failure.
   const invoke = transport === 'ipc' ? sdk.callLocalSdkIpc : sdk.callLocalSdkHttp;
@@ -43,9 +51,9 @@ async function startLocalToolConsole({ root, transport = 'http', sourceRoot = pa
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
+    res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
     if (!['127.0.0.1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) || req.headers.host !== new URL(origin).host ||
-        ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) return json(res, 403, { error: 'local_console_origin_required' });
+        (['cross-site', 'same-site'].includes(req.headers['sec-fetch-site']) && !(req.method === 'GET' && req.url === '/'))) return json(res, 403, { error: 'local_console_origin_required' });
     if (req.method === 'GET' && req.url === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });res.end(page);return;
     }
