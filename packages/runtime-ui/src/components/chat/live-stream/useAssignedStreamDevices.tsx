@@ -5,6 +5,7 @@ import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registra
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { getRemotePublicApiAuthHeaders } from '../../../config/api';
 import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
@@ -70,6 +71,7 @@ export function useAssignedStreamDevices(scope: {
     devices: RegisteredDeviceDescriptor[];
     participants: RuntimeApi.ChatDesktopParticipant[];
     ownerAgentId?: string;
+    primaryLaptopDeviceId?: string;
   }>({ scopeKey, devices: [], participants: [] });
   // A scope change renders before effects run. Never render the previous
   // employee's metadata during that interval.
@@ -104,7 +106,7 @@ export function useAssignedStreamDevices(scope: {
     );
     setError(null);
     if (!isVisible || !enabled || !sessionId || !agentId ||
-      (!deviceId && !isCustomerHostGuestView())) return;
+      (!deviceId && !isCustomerHostGuestView() && !isElectronDesktopContext())) return;
     const controller = new AbortController();
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
@@ -115,11 +117,13 @@ export function useAssignedStreamDevices(scope: {
             const requestController = new AbortController();
             const timeout = setTimeout(() => requestController.abort(), 12_000);
             try {
-              if (isCustomerHostGuestView()) {
+              if (isCustomerHostGuestView() || (!deviceId && isElectronDesktopContext())) {
                 const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_DEVICES,
                   { input: { agentId }, signal: requestController.signal });
-                return { devices: result.devices, participants: [], assignment: { agentId } };
+                return { devices: result.devices, participants: [], assignment: { agentId,
+                  primaryLaptopDeviceId: result.devices.find(device => device.kind === 'laptop')?.deviceId } };
               }
+              if (!deviceId) throw Error('Original desktop device required');
               return await getRuntimeAPI().requestEndpoint(
                 RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES,
                 {
@@ -139,6 +143,7 @@ export function useAssignedStreamDevices(scope: {
           devices: result.devices,
           participants: result.participants ?? [],
           ownerAgentId: result.assignment?.agentId ?? agentId,
+          primaryLaptopDeviceId: result.assignment?.primaryLaptopDeviceId,
         });
         setError(null);
       } catch {
@@ -155,9 +160,11 @@ export function useAssignedStreamDevices(scope: {
     };
   }, [isVisible, enabled, sessionId, agentId, deviceId, initialDeviceId, scopeKey]);
 
-  const selected = devices.find(device => device.deviceId === (selectedId ?? deviceId)) ?? null;
+  const primaryLaptopDeviceId = enabled && inventory.scopeKey === scopeKey ? inventory.primaryLaptopDeviceId : undefined;
+  const selected = devices.find(device => device.deviceId === (selectedId ?? deviceId ?? primaryLaptopDeviceId)) ?? null;
   return {
     devices,
+    primaryLaptopDeviceId,
     selected,
     selectedId,
     setSelectedId,
@@ -174,6 +181,7 @@ export function AssignedStreamDeviceSelector({
   devices,
   selectedId,
   onSelect,
+  error,
 }: {
   devices: readonly RegisteredDeviceDescriptor[];
   selectedId: string | null | undefined;
@@ -183,6 +191,7 @@ export function AssignedStreamDeviceSelector({
   const screens = devices.filter(device => device.capabilities.includes('screen_view'));
   const selected = screens.find(device => device.deviceId === selectedId);
   const peripherals = devices.filter(device => !device.capabilities.includes('screen_view'));
+  if (error) return <span role="status" className="text-xs text-amber-700">{error}</span>;
   if (devices.length <= 1) return null;
   return (
     <div className="flex shrink-0 items-center gap-2">
