@@ -66,7 +66,7 @@ of the model-proxy preference. Enabling Use model proxy selects that saved
 proxy connection or pool. Both run through the
 native broker; a public Console bearer is owner authentication, not a provider
 inference credential. Old sessions carrying `public-model-proxy` no longer select a transport. An
-explicit `useModelProxy` setting controls new dispatch; provider identity never selects proxying or an automatic fallback.
+explicit `useModelProxy` setting controls new dispatch; provider identity never selects proxying or an automatic fallback. Chats using system-default provider/model settings also inherit the system proxy preference and endpoint selection; an explicit session preference still takes precedence. Agent-selected settings retain their own connection configuration.
 
 Voice negotiation uses the authenticated existing chat’s runtime offer/stop routes,
 so the native conversation retains its selected model connection and account pool.
@@ -133,3 +133,7 @@ one approval decision when required, and checks cancellation before execution.
 Mobile supplies native approval presentation and Files, terminal and browser
 implementations. Desktop still owns its durable tool approvals, audit recording
 and native integrations; removing profile versioning does not bypass those checks.
+
+Personal computers authorize agent model settings through their existing native installation-owner capability and authenticated encrypted viewer channel. No workspace enrollment is required when no workspace is installed. The viewer, local owner, installed agent, registered device and current OAuth session must still match; team device-settings authorization remains bound to the enrolled workspace and key.
+
+Saved chats whose provider source is system continue to inherit the device model connection after their provider/model snapshot is dispatched as a session. An explicitly saved chat proxy preference still takes precedence.

@@ -10,6 +10,8 @@ import {
   useMemo,
   useRef,
   useState,
+  lazy,
+  Suspense,
 } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -28,7 +30,8 @@ import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { AttachmentPill } from './AttachmentPill';
 import { type AttachmentProps, ChatAttachmentControls } from './ChatAttachmentControls';
 import { ProviderSelectorChips, type ProviderSelectorOption } from './ProviderSelectorChips';
-import { TodoListDialog, type TodoListDialogProps } from './TodoListDialog';
+import type { TodoListDialogProps } from './TodoListDialog';
+const TodoListDialog = lazy(() => import('./TodoListDialog').then(module => ({ default: module.TodoListDialog })));
 import {
   buildAttachmentFromFile,
   dataTransferHasFiles,
@@ -183,6 +186,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     [placeholder]
   );
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
+  const [queueDialogMounted, setQueueDialogMounted] = useState(false);
+  useEffect(() => { if (queueDialogOpen) setQueueDialogMounted(true); }, [queueDialogOpen]);
   const lastHandledTodoDialogRequestRef = useRef<{ sessionId: string; nonce: number } | null>(null);
   const lastHandledVoiceIntentRef = useRef<string | null>(null);
 
@@ -766,13 +771,13 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         {followUpHelperText ? <p className="text-xs text-slate-400">{followUpHelperText}</p> : null}
       </div>
       {/* Todo List Dialog */}
-      {todo && (
-        <TodoListDialog
+      {todo && (queueDialogOpen || queueDialogMounted) && (
+        <Suspense fallback={null}><TodoListDialog
           isOpen={queueDialogOpen}
           onClose={handleCloseQueueDialog}
           todos={todo.queuedMessages}
           {...todo.dialogProps}
-        />
+        /></Suspense>
       )}
     </div>
   );

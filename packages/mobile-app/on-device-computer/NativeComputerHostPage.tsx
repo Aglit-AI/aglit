@@ -5,8 +5,11 @@ import type { LocalComputerRef } from './computerRegistry';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { createMobileAgentSetup } from './mobileSetup';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, findNodeHandle, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, findNodeHandle, Keyboard, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { ComputerDesktop } from './OnDeviceComputerPage';
+import { computerStorageBinding } from './computerRegistry';
+import * as FileSystem from 'expo-file-system/legacy';
+import { snapshotMobileDesktopThumbnail } from './mobileCapture';
 import { openLocalHost, type NativeRuntimeDiagnostic } from './localHost';
 import { NativeRuntimeWebView } from './NativeRuntimeWebView';
 import { DesktopInputSurface, type DesktopInputSurfaceHandle } from './DesktopInputSurface';
@@ -16,19 +19,25 @@ import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
 /** Native host shell. Chat, history and tool presentation belong to the shared product App. */
-type Props = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; authorized?: boolean; active?: boolean; employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; onSignIn?(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
+type Props = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; authorized?: boolean; active?: boolean; employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; onCancelSetup?(): void; onSignIn?(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
 
 export function NativeComputerHostPage(props: Props) {
   const [reviewTerms, setReviewTerms] = useState(false);
   return <MobileComputerTermsGate review={reviewTerms} onContinue={() => setReviewTerms(false)}><ReadyNativeComputerHostPage {...props} active={props.active !== false && !reviewTerms} onReviewTerms={() => setReviewTerms(true)} /></MobileComputerTermsGate>;
 }
 
-function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, authorized = true, active = true, editRequest = 0, sourceUrl, onClose, onSignIn, onDiagnostic, computerRef, computers, onNamed, onReviewTerms, employeeTool }: Props & { onReviewTerms(): void }) {
+function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, authorized = true, active = true, editRequest = 0, sourceUrl, onClose, onCancelSetup, onSignIn, onDiagnostic, computerRef, computers, onNamed, onReviewTerms, employeeTool }: Props & { onReviewTerms(): void }) {
   const employeeToolRef = useRef(employeeTool);
   employeeToolRef.current = employeeTool;
   const employeeToolProxy = useRef<Props['employeeTool']>(undefined);
   if (employeeTool && !employeeToolProxy.current) employeeToolProxy.current = {
     get description() { return employeeToolRef.current?.description ?? ''; },
+    get sharedModels() { return employeeToolRef.current?.sharedModels; },
+    ensureSession(deviceId, signal) {
+      const current = employeeToolRef.current;
+      if (!current) throw new Error('Employee account unavailable');
+      return current.ensureSession(deviceId, signal);
+    },
     execute(input, signal) {
       const current = employeeToolRef.current;
       if (!current) throw new Error('Employee account unavailable');
@@ -67,7 +76,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
   const surfaceSize = useRef({ width: 0, height: 0 });
   const hostLifetime = useRef<{
     epoch: number;
-    binding?: { attempt: number; authorized: boolean; computerRef?: LocalComputerRef; employeeTool?: Props['employeeTool'] };
+    binding?: { attempt: number; authorized: boolean; computerRef?: LocalComputerRef; employeeTool?: Props['employeeTool']; open: typeof openLocalHost };
     dispose?: () => void;
   }>({ epoch: 0 });
   useEffect(() => {
@@ -79,9 +88,12 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     });
     const binding = lifetime.binding;
     if (lifetime.dispose && binding?.attempt === attempt && binding.authorized === authorized &&
-      binding.computerRef === computerRef && binding.employeeTool === currentEmployeeTool) return cleanup;
+      binding.computerRef === computerRef && binding.employeeTool === currentEmployeeTool &&
+      binding.open === openLocalHost) return cleanup;
     lifetime.dispose?.(); lifetime.dispose = undefined;
-    lifetime.binding = { attempt, authorized, computerRef, employeeTool: currentEmployeeTool };
+    // Fast Refresh preserves this component's refs. Reuse the host only while
+    // its implementation is still current; otherwise it retains old voice/tools.
+    lifetime.binding = { attempt, authorized, computerRef, employeeTool: currentEmployeeTool, open: openLocalHost };
     if (!authorized) return cleanup;
     let cancelled = false, opened: Host | undefined, disposeSetup: (() => void) | undefined;
     setError(''); setStorageNotice(''); setConfigured(false);
@@ -94,7 +106,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       const setup = createMobileAgentSetup(value.computer, {
         editing: () => editing.current,
         async saved(name) { if (cancelled) throw new Error('Computer closed'); await onNamed?.(name); editing.current = false; setConfigured(value.computer.state().configured); },
-        cancelled() { linuxPreviewDiagnostic('setup-cancelled'); if (!cancelled) { if (value.computer.state().configured) onClose(); else onReviewTerms(); } },
+        cancelled() { linuxPreviewDiagnostic('setup-cancelled'); if (!cancelled) { if (value.computer.state().configured) onClose(); else if (onCancelSetup) onCancelSetup(); else onReviewTerms(); } },
       });
       disposeSetup = setup.dispose;
       const request = value.bridge.request;
@@ -113,6 +125,15 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
         return result;
       };
       Object.assign(value.bridge, { setup: setup.adapter });
+      // A retained native View need not emit onLayout when its host changes.
+      // Reattach its measured surface so the replacement can publish/control it.
+      const tag = findNodeHandle(desktopView.current);
+      const { width, height } = surfaceSize.current;
+      if (tag && width > 0 && height > 0) {
+        inputSurface.current?.invalidateGeometry();
+        value.setDesktopSurface({ tag, width, height,
+          input: (input, signal) => inputSurface.current?.dispatch(input, undefined, signal) ?? Promise.resolve(false) });
+      }
       setConfigured(value.computer.state().configured);
       setStorageNotice(value.storageRecoveryNotice ?? '');
       setHostComputer(computerRef);
@@ -120,10 +141,27 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     }).catch(failure => { linuxPreviewDiagnostic('host-open-failed'); if (!cancelled) setError(failure.message); });
     lifetime.dispose = () => { linuxPreviewDiagnostic('host-disposed'); cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
     return cleanup;
-  }, [attempt, authorized, computerRef, currentEmployeeTool]);
+  }, [attempt, authorized, computerRef, currentEmployeeTool, openLocalHost]);
   useEffect(() => { if (browserLink && active && runtimeReady) setDesktop(true); }, [browserLink, active, runtimeReady]);
+  useEffect(() => {
+    if (!host || !runtimeReady || !computerRef || !active) return;
+    let cancelled = false;
+    const save = async () => {
+      const tag = findNodeHandle(desktopView.current);
+      if (!tag || !surfaceSize.current.width) return;
+      try {
+        const image = await snapshotMobileDesktopThumbnail(tag);
+        if (cancelled) return;
+        const directory = computerStorageBinding(computerRef).directory;
+        await FileSystem.writeAsStringAsync(directory + 'employee-preview.jpg', image.base64, { encoding: FileSystem.EncodingType.Base64 });
+      } catch { /* An unavailable native snapshot leaves the wallpaper swatch. */ }
+    };
+    const timer = setTimeout(() => void save(), 1000);
+    const interval = setInterval(() => void save(), 15000);
+    return () => { cancelled = true; clearTimeout(timer); clearInterval(interval); };
+  }, [host, runtimeReady, computerRef, active, desktop]);
   const showDesktop = desktop;
-  const back = () => { if (configured) onClose(); else onReviewTerms(); };
+  const back = () => { if (configured) onClose(); else if (onCancelSetup) onCancelSetup(); else onReviewTerms(); };
   return <View pointerEvents={host && !runtimeReady ? 'none' : 'auto'} accessibilityElementsHidden={Boolean(host && !runtimeReady)} style={[s.root, host && !runtimeReady && { opacity: 0 }, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>
     {showDesktop && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: '#24485e' }]} />}
     <SafeAreaView style={[s.flex, Platform.OS === 'android' && { paddingTop: StatusBar.currentHeight ?? 0 }]}>
@@ -156,7 +194,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       </View>
       {/* Preserve the chat viewport as well as its document while the desktop is open. */}
       {<View collapsable={false} style={[s.flex, { backgroundColor: '#fff' }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
-        <NativeRuntimeWebView authorized={runtimeReady} onSignIn={onSignIn} agentSettingsRequest={configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
+        <NativeRuntimeWebView authorized={runtimeReady} onSignIn={onSignIn} agentSettingsRequest={configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); Keyboard.dismiss(); setDesktop(true); }} />
       </View>}
     </> : <View style={[s.content, { flex: 1, justifyContent: 'center', alignItems: 'center' }]}>
       {!error && <ActivityIndicator color="#171717" accessibilityLabel="Opening computer" />}

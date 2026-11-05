@@ -617,7 +617,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     throw new Error('Encryption public key is required.');
   }
 
-  // The optional destination code must be verified before enrolling new keys.
+  // The mandatory destination code must be verified before enrolling new keys.
   const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
   const codeInBody = typeof body?.code === 'string' ? body.code.trim() : '';
   const challengeIdInBody = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
@@ -634,36 +634,18 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     return null;
   }
 
-  const deviceFingerprint = remoteSessionService.computeDeviceFingerprint(
-    normalizedEmail,
+  const result = await remoteSessionService.verifyChallenge({
+    challengeId: challengeIdInBody,
+    code: codeInBody,
+    userEmail: normalizedEmail,
     userAgent,
-    clientInstanceId
-  );
-  const result = twoFactorRequired
-    ? await remoteSessionService.verifyChallenge({
-        challengeId: challengeIdInBody,
-        code: codeInBody,
-        userEmail: normalizedEmail,
-        userAgent,
-        ipAddress: clientIp,
-        signingPublicKey:
-          typeof body?.signingPublicKey === 'string' ? body.signingPublicKey.trim() : null,
-        signingKeyAlgorithm: body?.signingKeyAlgorithm ?? null,
-        encryptionPublicKey,
-        encryptionKeyAlgorithm: body?.encryptionKeyAlgorithm ?? null,
-      })
-    : await remoteSessionService.createSessionForAuthenticatedDevice({
-        userEmail: normalizedEmail,
-        deviceFingerprint,
-        deviceLabel: getRemoteDeviceLabel(req, body),
-        userAgent,
-        ipAddress: clientIp,
-        signingPublicKey:
-          typeof body?.signingPublicKey === 'string' ? body.signingPublicKey.trim() : null,
-        signingKeyAlgorithm: body?.signingKeyAlgorithm ?? null,
-        encryptionPublicKey,
-        encryptionKeyAlgorithm: body?.encryptionKeyAlgorithm ?? null,
-      });
+    ipAddress: clientIp,
+    signingPublicKey:
+      typeof body?.signingPublicKey === 'string' ? body.signingPublicKey.trim() : null,
+    signingKeyAlgorithm: body?.signingKeyAlgorithm ?? null,
+    encryptionPublicKey,
+    encryptionKeyAlgorithm: body?.encryptionKeyAlgorithm ?? null,
+  });
 
   if (!result.success || !result.session || !result.sessionToken) {
     console.warn('[RemoteAccessAuth] remote-session-bootstrap:create-failed', {
@@ -1046,7 +1028,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
     return true;
   }
 
-  // Account and device keys remain required, with an optional destination code.
+  // Account and device keys remain required, with a mandatory destination code.
   const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
 
   const encryptionPublicKey =
@@ -1064,8 +1046,6 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   // Enforce: if 2FA is required for this remote access, a valid 2FA code (via challenge)
   // must be provided *before* key exchange (the encryptionPublicKey) can occur.
   // This prevents setting up E2E keys for a binding that hasn't been 2FA-approved.
-  // When not required, key exchange happens directly and keys
-  // are generated + synced.
   // (twoFactorRequired already computed above)
   const challengeIdForCheck = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
   const codeForCheck = typeof body?.code === 'string' ? body.code.trim() : '';
@@ -1107,14 +1087,8 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
 
   const remoteSessionService = getRemoteSessionService();
   const userAgent = req.get('user-agent') ?? undefined;
-  const clientInstanceId = getClientInstanceId(req, body);
   const clientIp = getClientIpAddress(req);
   const host = req.get('Host') ?? undefined;
-  const deviceFingerprint = remoteSessionService.computeDeviceFingerprint(
-    trustedOAuthEmail,
-    userAgent,
-    clientInstanceId
-  );
 
   const challengeId = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
   const code = typeof body?.code === 'string' ? body.code.trim() : '';
@@ -1122,32 +1096,18 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   const expectedDeviceId = extractExpectedDeviceId(req, body ?? null);
   const resolvedAgentId = await resolveWorkspaceAuthAgentId(req);
 
-  const result =
-    challengeId && code
-      ? await remoteSessionService.verifyChallenge({
-          challengeId,
-          code,
-          userEmail: trustedOAuthEmail,
-          userAgent,
-          ipAddress: clientIp,
-          signingPublicKey:
-            typeof body?.signingPublicKey === 'string' ? body.signingPublicKey.trim() : null,
-          signingKeyAlgorithm: body?.signingKeyAlgorithm ?? null,
-          encryptionPublicKey,
-          encryptionKeyAlgorithm: body?.encryptionKeyAlgorithm ?? null,
-        })
-      : await remoteSessionService.createSessionForAuthenticatedDevice({
-          userEmail: trustedOAuthEmail,
-          deviceFingerprint,
-          deviceLabel: getRemoteDeviceLabel(req, body),
-          userAgent,
-          ipAddress: clientIp,
-          signingPublicKey:
-            typeof body?.signingPublicKey === 'string' ? body.signingPublicKey.trim() : null,
-          signingKeyAlgorithm: body?.signingKeyAlgorithm ?? null,
-          encryptionPublicKey,
-          encryptionKeyAlgorithm: body?.encryptionKeyAlgorithm ?? null,
-        });
+  const result = await remoteSessionService.verifyChallenge({
+    challengeId,
+    code,
+    userEmail: trustedOAuthEmail,
+    userAgent,
+    ipAddress: clientIp,
+    signingPublicKey:
+      typeof body?.signingPublicKey === 'string' ? body.signingPublicKey.trim() : null,
+    signingKeyAlgorithm: body?.signingKeyAlgorithm ?? null,
+    encryptionPublicKey,
+    encryptionKeyAlgorithm: body?.encryptionKeyAlgorithm ?? null,
+  });
 
   if (result.success && result.session && result.sessionToken) {
     const ownerSession = await resolveScopedOwnerSessionPayload(req);

@@ -9,9 +9,10 @@ const resolvePublicApiBaseUrl = (): string => {
   return '';
 };
 
-export const createDesktopPublicApiClient = () =>
+export const createDesktopPublicApiClient = (openPasskeyPage?: (url: string) => Promise<void>) =>
   createPublicApiClient({
     baseUrl: resolvePublicApiBaseUrl(),
     credentials: 'include',
+    openPasskeyPage,
     resolveHeaders: () => getRemotePublicApiAuthHeaders(),
   });

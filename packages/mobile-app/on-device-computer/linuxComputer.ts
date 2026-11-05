@@ -5,7 +5,8 @@ import { tokenizeCommand } from './terminal';
 import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 
 const native = NativeModules.MobileLinuxModule as undefined | {
-  available: boolean;
+  available: boolean; containerEngineVersion?: number;
+  deleteComputerAssets?(namespace: string, computer: string): Promise<void>;
   open(namespace: string, computer: string): Promise<{ handle: string; origin: string }>;
   waitForPreview(handle: string): Promise<void>;
   exchange(handle: string, message: string): Promise<string>;
@@ -14,6 +15,16 @@ const native = NativeModules.MobileLinuxModule as undefined | {
 /** This closure is created only after the native account registry issued its
  * storage binding. No runtime HTTP request or browser message can construct it. */
 export class LinuxComputer {
+  static get supportsMultipleComputers() { return !native?.available || native.containerEngineVersion === 2; }
+  static async delete(namespace: string, computer: string) {
+    if (!native?.available) { await native?.deleteComputerAssets?.(namespace, computer); return; }
+    if (native.containerEngineVersion !== 2) throw new Error('Update the native Linux engine before deleting this computer');
+    const guest = await native.open(namespace, computer);
+    const id = randomUUID();
+    const response = JSON.parse(await native.exchange(guest.handle, JSON.stringify({ version: 1, id, action: 'delete' })));
+    if (response.version !== 1 || response.id !== id || response.result?.deleted !== true) throw new Error(response.error || 'Linux container deletion did not finish');
+    await native.deleteComputerAssets?.(namespace, computer);
+  }
   private constructor(readonly handle: string, readonly origin: string, private readonly changed: () => void, private readonly output: (text: string) => void) {}
   static async open(namespace: string | undefined, computer: string, changed: () => void, output: (text: string) => void) {
     if (!native?.available || !namespace) return null;
@@ -25,6 +36,7 @@ export class LinuxComputer {
   private preparation: Promise<void> = Promise.resolve();
   ready() { return this.preparation; }
   async previewReady() {
+    await this.preparation;
     await native!.waitForPreview(this.handle);
   }
 

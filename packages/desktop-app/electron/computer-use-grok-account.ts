@@ -1,3 +1,4 @@
+import { ensureModelPythonRuntime } from '../api/src/utils/model-python-runtime';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -73,7 +74,7 @@ export async function localGrokModelConnection(ownerId: string, assertOwner: () 
     async dispatch(request, requestSignal) {
       await fresh();
       transport ??= createLiteLLMAccountTransport({ ownerId, accountId: account.id, provider: 'xai', signal,
-        python: getVenvPythonPath('litellm'), assertOwner: live, readBinding: fresh });
+        python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime, assertOwner: live, readBinding: fresh });
       return transport.dispatch(Buffer.from(JSON.stringify(request)), requestSignal);
     },
   };

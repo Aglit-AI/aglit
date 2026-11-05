@@ -79,3 +79,5 @@ export {
   containsXssPatterns,
   safeText,
 } from './utils/sanitize';
+
+export { AuthenticationDialogHeader } from './components/AuthenticationDialogHeader';

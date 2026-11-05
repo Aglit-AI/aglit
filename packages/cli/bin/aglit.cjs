@@ -16,20 +16,20 @@ function assertSetupRuntime(state) {
 const help = `Aglit Computer Use
 
   aglit                         Interactive setup
-  aglit init                    Install and register this computer
+  aglit init                    Set up this computer
     [--name "Computer name"] [--provider codex|claude|auto]
-    [--account EMAIL] [--channel latest|canary|embedded] [--allow-ssh on|off]
+    [--account EMAIL] [--channel latest|canary|embedded]
   aglit install                 Install the verified Desktop runtime
     --accept-unsigned-windows   Accept company-published unsigned Windows releases
   aglit ui
-  aglit ssh on|off|status|list
+  aglit ssh status|list
   aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND]
   aglit status [--json]
   aglit rename --name "Computer name"
   aglit console
   aglit update [--check] [--channel latest|canary|embedded] [--json]
   aglit updates on|off|status [--json]
-  aglit enable [--two-factor on|off] | disable
+  aglit enable | disable
   aglit teams list
   aglit teams init --name "Team name" [--team TEAM_ID] [--workspace WORKSPACE_ID]
   aglit teams enroll --team TEAM_ID [--codes-file PRIVATE_JSON_FILE]
@@ -56,7 +56,7 @@ Aglit runs in the background. Use aglit ui to open the Desktop window.
 Use --json with install, init, ui or status for non-interactive JSON output.
 Uninstall revokes access and purges only this installation. Mini Computer,
 VMs, shared browser profiles and original provider logins remain separate.
-Setup registers a Personal computer. Team invitations are separate commands.
+Local setup does not require an Aglit account. Anywhere Access and teams require sign-in.
 `;
 
 async function finishUninstall(receipt) {
@@ -91,10 +91,11 @@ async function main() {
     ssh: ['fingerprint', 'command', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
-  if (values['allow-ssh'] !== undefined && !['on','off'].includes(values['allow-ssh'])) throw Error('Choose --allow-ssh on or off.');
-  if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || !/^[a-f0-9]{64}$/.test(values.fingerprint ?? '') || values.json))) throw Error('Use aglit ssh on|off|status|list or aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND].');
-  if (values['two-factor'] !== undefined && !['on', 'off'].includes(values['two-factor']))
-    throw Error('Choose --two-factor on or off.');
+  if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
+  if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
+  if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || !/^[a-f0-9]{64}$/.test(values.fingerprint ?? '') || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND].');
+  if (values['two-factor'] !== undefined && values['two-factor'] !== 'on')
+    throw Error('Security codes are required and cannot be disabled.');
   if (installation.development && !['ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
@@ -123,7 +124,7 @@ async function main() {
   if (command === 'install') {
     const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true));
     updates.initialize(values.channel);
-    if (interactive) ui.info('Desktop installed. Run aglit init to register this computer.');
+    if (interactive) ui.info('Desktop installed. Run aglit init to set up this computer.');
     else ui.result(receipt);
     ui.finish('Ready for setup'); return;
   }
@@ -268,21 +269,24 @@ async function main() {
     const permissions = await ui.step('Waiting for screen recording and input permissions', () => control('permissions'));
     if (!interactive) ui.result(permissions);
     if (permissions.permissions?.supported && (permissions.permissions.screenRecording !== 'granted' || permissions.permissions.accessibility !== 'granted'))
-      throw Error('Grant Screen Recording and Accessibility in System Settings, then rerun aglit init. Anywhere Access has not been enabled.');
+      throw Error('Grant Screen Recording and Accessibility in System Settings, then rerun aglit init.');
     state = await control('status');
-    if (!state.enabled) {
+    const useAnywhereAccess = Boolean(state.email) &&
+      (state.enabled === true || interactive && await ui.anywhereAccess());
+    if (useAnywhereAccess && !state.enabled) {
       const window = await control('window', { mode: 'headed' });
       ui.result({ ...state, ...window, requiresLocalApproval: true });
       ui.finish('Open user settings → Anywhere Access in the desktop app and approve with Touch ID or Windows Hello.');
       return;
     }
     if (!installation.development) updates.rememberStatus(state);
-    if (typeof state.deviceId !== 'string' || !state.deviceId) throw Error('Registration returned no device ID. Check aglit status before retrying.');
-    const ssh = await require('../src/ssh.cjs').setupSsh(control, ui, values['allow-ssh']);
+    if (useAnywhereAccess && (typeof state.deviceId !== 'string' || !state.deviceId)) throw Error('Registration returned no device ID. Check aglit status before retrying.');
+    const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;
     const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive);
     state = { ...state, ...await control('window', { mode }) };
-    state = { ...state, ssh, browser, employeeUrl: new URL(`/employees/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href };
-    ui.result(state); ui.finish('Anywhere Access enabled'); return;
+    state = { ...state, ...(ssh ? {ssh} : {}), browser, ...(useAnywhereAccess ?
+      {employeeUrl: new URL(`/employees/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href} : {}) };
+    ui.result(state); ui.finish(useAnywhereAccess ? 'Anywhere Access enabled' : 'Ready for local use'); return;
   }
   if (command === 'invite') { const result = await control('invite', { teamId: values.team, email }); ui.result(result); ui.finish(result?.invitationWarning || 'Invitation sent'); return; }
   if (command === 'uninstall') {

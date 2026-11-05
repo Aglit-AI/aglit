@@ -155,7 +155,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
           </form>
           <p className="text-neutral-500">
             {policy.canManage
-              ? 'The manager sends a welcome email. New invitees gain access after clicking Accept. Delivery failures appear below.'
+              ? 'The manager sends a welcome email. New invitees must accept and enter a one-time access code displayed on one of this team’s devices to connect. Delivery failures appear below.'
               : 'Your manager reviews your reason before a welcome invitation is sent or access is granted.'}
           </p>
           <p className="text-neutral-500">Pending requests and recent decisions appear below.</p>

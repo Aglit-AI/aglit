@@ -118,7 +118,7 @@ if "android" in args.target:
                 raise SystemExit("Preserve changed Android file-lock adapter: " + relative)
             text = text[:start]
         else:
-            text, count = re.subn(r"\b(file|history_file)\.(lock|lock_shared|try_lock|try_lock_shared|unlock)\(\)",
+            text, count = re.subn(r"(?<![\w.])((?:self\.)?(?:file|history_file))\.(lock|lock_shared|try_lock|try_lock_shared|unlock)\(\)",
                                  r"aglit_android_file_lock::\2(&\1)", text)
             if count == 0:
                 raise SystemExit("Pinned Android file-lock adapter changed: " + relative)

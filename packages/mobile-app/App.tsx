@@ -1,6 +1,7 @@
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from './on-device-computer/browserLinks';
 import { createMobileEmployeeTool } from './on-device-computer/employeeTool';
-import { BrowserAccount } from './on-device-computer/browserAccount';
+import { BrowserAccount, browserAccountOrigin } from './on-device-computer/browserAccount';
+import { createBrowserNativeSessionBridge } from './on-device-computer/browserNativeSessionBridge';
 import { useMobileComputers } from './on-device-computer/useMobileComputers';
 import { MobileLegalDocuments, useMobileLegalDocuments } from './components/MobileLegalDocuments';
 import { createComputerDocumentBridge } from './on-device-computer/computerDocumentBridge';
@@ -96,6 +97,7 @@ import {
   resolveRemoteAccessApiUrlForDevice,
   resolveRemoteRuntimeBaseUrlForDevice,
 } from './config/mobileRuntimeConfig';
+import { NATIVE_RUNTIME_UI_HOST_URL } from './config/nativeRuntimeUiSource';
 import { fetchWithRetry } from './hooks/core/fetchWithRetry';
 import { type MobileAuthRefreshResult, useAuthSession } from './hooks/core/useAuthSession';
 import { useLoginPageState } from './hooks/pages/useLoginPageState';
@@ -1298,7 +1300,15 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return value.devices;
     };
     return { ...localComputers.computers,
-      async listRemote() { return { employees: roster().map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}) })) }; },
+      async listRemote() {
+        const current = mobileRosterRef.current;
+        if (current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
+        // Retry must refresh the authenticated inventory, not replay its cached error.
+        const devices = current.owner === remoteEmployeeAccount && current.loaded && !current.error
+          ? current.devices : await loadRemoteDevices();
+        if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee list unavailable');
+        return { employees: devices.map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}) })) };
+      },
       async editRemote({ id }: { id: string }) {
         const device = roster().find(device => device.deviceId === id);
         if (!device) throw new Error('Employee unavailable');
@@ -1322,7 +1332,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         localComputers.close();
       },
     };
-  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice]);
+  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice, loadRemoteDevices]);
   useEffect(() => {
     const target = pendingRemoteSettings.current;
     if (target && target.account !== remoteEmployeeAccount) { pendingRemoteSettings.current = null; return; }
@@ -1562,6 +1572,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       mobileWebRemoteSession,
       remoteSessionCookieResetKey,
       userEmail,
+      clientInstanceIdRef.current,
+      signingKeysRef.current?.publicKeyBase64,
+      encryptionKeysRef.current?.publicKeyBase64,
     ]
   );
 
@@ -2768,8 +2781,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return repairMobileWebRemoteSessionAuthViaBindings(reason);
     },
   });
+  const nativeAccountScopeId = useMemo(generateNonce, [remoteEmployeeAccount, hasSession]);
   const nativeDeviceReadContextRef = useRef<NativeDeviceAssetContext>(null!);
   nativeDeviceReadContextRef.current = {
+    accountScopeId: nativeAccountScopeId,
     scopeId: nativeSessionScopeRef.current.scopeId,
     accountId: hasSession && userEmail ? userEmail.trim().toLowerCase() : null,
     deviceIds: remoteDevices.map(device => device.deviceId),
@@ -2787,18 +2802,31 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       signing: signingKeysRef.current,
       encryption: encryptionKeysRef.current,
     }), []);
+  // Manager operations follow the account and pairing, independently of the
+  // remote document currently displayed for approvals or computer control.
+  const getNativeEmployeeContext = useCallback((): NativeDeviceAssetContext => {
+    const context = getNativeDeviceReadContext();
+    return { ...context, scopeId: context.accountScopeId ?? context.scopeId };
+  }, [getNativeDeviceReadContext]);
+  const openNativeEmployeeVerificationRef = useRef<(deviceId: string) => Promise<void>>(async () => {});
+  openNativeEmployeeVerificationRef.current = async deviceId => {
+    if (!mobileEmployeeComputers || !("selectRemote" in mobileEmployeeComputers)) throw new Error("Employee verification unavailable");
+    await mobileEmployeeComputers.selectRemote({ id: deviceId });
+  };
   const nativeEmployeeTool = useMemo(() => remoteEmployeeAccount ? createMobileEmployeeTool(
-    getNativeDeviceReadContext,
+    getNativeEmployeeContext,
     () => {
       const value = mobileRosterRef.current;
       if (value.account !== remoteEmployeeAccount || value.owner !== remoteEmployeeAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
-      return value.devices.map(device => ({ id: device.deviceId, name: device.deviceName, team: device.employeeTeam?.name || 'Personal Team' }));
+      return value.devices.map(device => ({ id: device.deviceId, name: device.deviceName,
+        team: device.employeeTeam?.name || 'Personal Team', teamId: device.employeeTeam?.id,
+        registrationType: device.registrationType, shared: device.shared }));
     },
     async (deviceId, signal) => {
       if (signal?.aborted) throw new Error('Employee action stopped');
-      const captured = getNativeDeviceReadContext();
+      const captured = getNativeEmployeeContext();
       const assertCurrent = () => {
-        const current = getNativeDeviceReadContext(), roster = mobileRosterRef.current;
+        const current = getNativeEmployeeContext(), roster = mobileRosterRef.current;
         if (captured.accountId !== remoteEmployeeAccount || current.accountId !== captured.accountId || current.scopeId !== captured.scopeId ||
             current.signing !== captured.signing || current.encryption !== captured.encryption ||
             roster.account !== remoteEmployeeAccount || roster.owner !== remoteEmployeeAccount || !roster.loaded || roster.error ||
@@ -2825,9 +2853,36 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         });
         assertCurrent();
         persistRemoteSessionMap({ ...remoteSessionByDeviceRef.current, [deviceId]: session });
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Device pairing required') {
+          assertCurrent();
+          await openNativeEmployeeVerificationRef.current(deviceId);
+          throw Object.assign(new Error('Complete this computer’s verification in the Aglit app, then retry. The browser reuses that native session.'),
+            { status: 428, code: 'MOBILE_DEVICE_VERIFICATION_REQUIRED', deviceId });
+        }
+        throw error;
       } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
     }
-  ) : undefined, [remoteEmployeeAccount, getNativeDeviceReadContext, persistRemoteSessionMap]);
+  ) : undefined, [remoteEmployeeAccount, getNativeEmployeeContext, persistRemoteSessionMap]);
+  const nativeBrowserSessionBridge = useMemo(() => {
+    const origin = browserAccountOrigin(REMOTE_SURFACE_HOST_URL);
+    if (!remoteEmployeeAccount || !nativeEmployeeTool || !origin) return undefined;
+    return createBrowserNativeSessionBridge({
+      accountId: remoteEmployeeAccount, origin, getContext: getNativeDeviceReadContext,
+      clientInstanceId: () => clientInstanceIdRef.current,
+      ensureSession: nativeEmployeeTool.ensureSession,
+      commitSession: (deviceId, previous, session) => {
+        const context = getNativeDeviceReadContext();
+        if (context.accountId !== remoteEmployeeAccount || !context.deviceIds.includes(deviceId) ||
+            context.sessions[deviceId] !== previous) return false;
+        const next = mergeMobileWebSessionMaterial(context.sessions, deviceId, deviceId, session);
+        if (next) persistRemoteSessionMap(next);
+        return true;
+      },
+    });
+  }, [remoteEmployeeAccount, nativeSessionScopeId, nativeEmployeeTool, getNativeDeviceReadContext, persistRemoteSessionMap]);
+  useEffect(() => nativeBrowserSessionBridge?.retain(), [nativeBrowserSessionBridge]);
+
   const nativeDeviceRefreshRef = useRef(new Map<string, Promise<void>>());
   const onNativeDeviceRead = useCallback(async (message: unknown) => {
     const controller = new AbortController();
@@ -3256,7 +3311,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       collapsable={false} pointerEvents={computerVisible ? 'auto' : 'none'}
       accessibilityElementsHidden={!computerVisible} importantForAccessibility={computerVisible ? 'auto' : 'no-hide-descendants'}
       style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, opacity: computerVisible ? 1 : 0, zIndex: computerVisible ? 1 : -1 }}>
-      <BrowserAccount.Provider value={hasSession && userEmail ? { account: userEmail.trim().toLowerCase(), origin: REMOTE_SURFACE_HOST_URL, cookies: {
+      <BrowserAccount.Provider value={hasSession && userEmail ? { account: userEmail.trim().toLowerCase(), origin: REMOTE_SURFACE_HOST_URL, sessionBridge: nativeBrowserSessionBridge, cookies: {
         aglit_access_token: (accessTokenRef.current ?? '').replace(/^Bearer /, ''),
         aglit_session_id: publicSessionIdRef.current ?? '',
         aglit_public_chat_session: publicSessionIdRef.current ?? '',
@@ -3267,8 +3322,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         browserLink={localComputers.browserLink} onBrowserLinkHandled={localComputers.consumeBrowserLink}
         computerRef={mountedComputer} computers={shouldShowNativeLogin ? localComputers.computers : mobileEmployeeComputers}
         onNamed={localComputers.renamed} onSignIn={!hasSession ? () => { setNativeAccountRequested(true); localComputers.close(); } : undefined}
-        sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
-        onClose={localComputers.close} /></BrowserAccount.Provider>
+        sourceUrl={`${NATIVE_RUNTIME_UI_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
+        onClose={localComputers.close} onCancelSetup={localComputers.cancelCreation} /></BrowserAccount.Provider>
     </View>}
     {invitationVisible && pendingInvitation.teamId && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 2, backgroundColor: '#fff' }}>
       <MobileTeamInvitationPage key={pendingInvitation.teamId} teamId={pendingInvitation.teamId}

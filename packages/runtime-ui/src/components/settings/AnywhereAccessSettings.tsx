@@ -10,7 +10,6 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
     (!getRemoteRuntime().enabled && typeof window.electronAPI?.invoke === 'function');
   const { user, signIn, isSigningIn } = useAuth();
   const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [requireTwoFactor, setRequireTwoFactor] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -24,12 +23,11 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
       if (current) {
         setEnabled(result.settings?.enableAnywhereAccess === true);
         onChange?.(result.settings?.enableAnywhereAccess === true);
-        setRequireTwoFactor(result.settings?.requireTwoFactor === true);
       }
     }).catch(() => { if (current) setError('Unable to load Anywhere Access.'); });
     return () => { current = false; };
   }, [user?.id, reload, localDesktop, onChange]);
-  async function toggle(twoFactor?: boolean) {
+  async function toggle() {
     if (!localDesktop || busy || isSigningIn) return;
     setBusy(true);
     setError(null);
@@ -37,8 +35,7 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
       if (!user) { await signIn(); return; }
       if (enabled === null) { setReload(value => value + 1); return; }
       const result = await typedApi.put('/system/settings/anywhere-access', {
-        enableAnywhereAccess: twoFactor === undefined ? !enabled : enabled,
-        ...(twoFactor === undefined ? {} : { requireTwoFactor: twoFactor }),
+        enableAnywhereAccess: !enabled,
       });
       if (!result.success || typeof result.enableAnywhereAccess !== 'boolean')
         throw new Error('Unable to update Anywhere Access.');
@@ -49,7 +46,6 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
         readback.settings?.requireTwoFactor !== result.requireTwoFactor)
         throw new Error('Unable to confirm the saved Anywhere Access setting.');
       setEnabled(readback.settings.enableAnywhereAccess);
-      setRequireTwoFactor(readback.settings.requireTwoFactor === true);
       onChange?.(readback.settings.enableAnywhereAccess);
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : '';
@@ -62,14 +58,8 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
   if (!localDesktop) return null;
   return <section className="space-y-3 rounded-xl border border-slate-700/50 bg-slate-900/70 p-4 text-xs text-slate-200">
     <h2 className="text-sm font-semibold text-slate-100">{securityOnly ? 'Team enrollment security' : 'Anywhere Access'}</h2>
-    {!securityOnly && <p className="text-slate-400">Connect to this computer from your other devices. Enable or disable access here on the original desktop or host.</p>}
-    <label className="flex items-center gap-2">
-      <input type="checkbox" checked={requireTwoFactor}
-        disabled={busy || isSigningIn || !user || enabled === null}
-        onChange={event => void toggle(event.target.checked)} />
-      Require a security code
-    </label>
-    <p className="text-slate-400">This security setting is shared by Anywhere Access and Teams. Enroll using the same device security code and trusted session. Enabling this signs out existing remote sessions.</p>
+    {!securityOnly && <p className="text-slate-400">Connect to this computer from your other devices, including private SSH on supported personal computers. Enable or disable access here on the original desktop or host.</p>}
+    <p className="text-slate-400">A one-time access code displayed on this computer is required when connecting a new device. To access a team, use the code displayed on one of that team’s devices. This requirement cannot be disabled.</p>
     {!securityOnly && enabled !== null && <p role="status">{enabled ? 'Enabled' : 'Disabled'}</p>}
     {error && <p role="alert" className="text-red-600">{error}</p>}
     {!securityOnly && <button type="button" disabled={busy || isSigningIn || (!!user && enabled === null && !error)}

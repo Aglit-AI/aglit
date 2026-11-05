@@ -83,6 +83,7 @@ export function useChatStars(
   const [hydrated, setHydrated] = useState<P1ChatConversationSummary[]>([]);
   const [pending, setPending] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [loadingAccountKey, setLoadingAccountKey] = useState<string | null>(null);
   const generation = useRef(0);
   const acknowledged = useRef(new Map<string, { choice: Choice; at: number }>());
   const accountRef = useRef(accountKey);
@@ -90,10 +91,13 @@ export function useChatStars(
   const refresh = useCallback(async () => {
     if (!enabled || !accountKey) return;
     const epoch = ++generation.current;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8_000);
+    setLoadingAccountKey(accountKey);
     try {
       const response = localDeviceId
         ? { choices: readNativeStarChoices(localDeviceId) }
-        : await client.invoke('/users/me/chat-stars', {});
+        : await client.invoke('/users/me/chat-stars', {}, { signal: controller.signal });
       if (!('choices' in response)) throw new Error('Invalid star list response');
       if (epoch !== generation.current || accountRef.current !== accountKey) return;
       const next = new Map(response.choices.map(choice => [chatStarIdentity(choice), choice]));
@@ -112,6 +116,9 @@ export function useChatStars(
     } catch {
       if (epoch === generation.current && accountRef.current === accountKey)
         setError('Could not load starred chats. Try again.');
+    } finally {
+      clearTimeout(timeout);
+      if (epoch === generation.current && accountRef.current === accountKey) setLoadingAccountKey(null);
     }
   }, [enabled, accountKey, localDeviceId]);
   useEffect(() => {
@@ -119,6 +126,7 @@ export function useChatStars(
     setHydrated([]);
     setPending([]);
     setError(null);
+    setLoadingAccountKey(null);
     acknowledged.current.clear();
     void refresh();
     const resume = () => {
@@ -251,5 +259,6 @@ export function useChatStars(
     },
     [ready, pending, accountKey, localDeviceId]
   );
-  return { choices, hydrated: ready ? hydrated : [], ready, pending, error, refresh, setStarred };
+  const loading = enabled && Boolean(accountKey) && loadingAccountKey === accountKey;
+  return { choices, hydrated: ready ? hydrated : [], ready, loading, pending, error, refresh, setStarred };
 }

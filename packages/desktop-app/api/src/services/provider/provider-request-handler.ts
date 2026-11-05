@@ -3756,7 +3756,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         providerSource === 'session' ? sessionConfigModel :
           providerSource === 'agent' ? agentModel : systemDefaultModel;
       await prepareSelectedUserModelConnection(storageManager);
-      const connectionSettings: ProviderModelSettings | undefined = sessionModelConnectionSource === 'device'
+      // Persisted system-selected models are dispatched as sessions, but retain
+      // the device's model connection unless the chat explicitly overrides it.
+      const useSystemConnectionSettings = sessionModelConnectionSource === 'device' ||
+        providerSource === 'system' ||
+        (providerSource === 'session' && sessionConfigProviderSource === 'system');
+      const connectionSettings: ProviderModelSettings | undefined = useSystemConnectionSettings
         ? (await (systemSettingsService ?? container.resolve(SystemSettingsService)).getSettings()).providerSettings
         : effectiveAgentProviderSettings;
       const useModelProxy=resolveModelProxyPreference({session:sessionModelConnectionSource === 'device' ? connectionSettings?.useModelProxy === true : sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});

@@ -1299,7 +1299,6 @@ const isPublicAuthPath = (path: string): boolean => {
   const normalizedPath = normalizeRequestPath(path);
   return (
     normalizedPath === '/auth' ||
-    normalizedPath.endsWith('/auth') ||
     normalizedPath === `${REMOTE_API_PREFIX}/auth`
   );
 };
@@ -3408,7 +3407,7 @@ export class RuntimeAPI {
       if (this.isSharedRemoteContext() && response.sessionOwnerToken) {
         setPublicChatSessionOwnerToken(response.sessionId, response.sessionOwnerToken);
       }
-      if (this.isSharedRemoteContext() && !hasRemoteAccessContext()) {
+      if (this.isSharedRemoteContext() && !hasRemoteAccessContext() && !isPrivateNativeRuntimeView()) {
         try {
           await this.checkAuth(response.sessionId);
         } catch (error) {

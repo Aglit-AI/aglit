@@ -1,3 +1,6 @@
+import { AUTHENTICATION_DIALOG_CSS, AUTHENTICATION_SECURITY_ICON_SVG } from './authentication-dialog';
+export { AUTHENTICATION_DIALOG_CSS, AUTHENTICATION_SECURITY_ICON_SVG } from './authentication-dialog';
+
 /**
  * Standardized HTML Templates for Enterprise Desktop
  *
@@ -173,64 +176,26 @@ export function generateSuccessPage(options: SuccessPageOptions): string {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${title}</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      font-family: 'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      background: #fff;
-      color: #000;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      min-height: 100vh;
-      min-height: 100svh;
-      padding: 24px;
-      color-scheme: light;
-    }
-    .container {
-      width: 100%;
-      max-width: 440px;
-      padding: 40px 28px;
-      text-align: center;
-      background: #fff;
-      border: 1px solid #e5e5e5;
-      border-radius: 16px;
-    }
-    .success-icon {
-      width: 56px;
-      height: 56px;
-      margin: 0 auto 24px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: #000;
-      color: #fff;
-      border-radius: 50%;
-    }
-    .icon-svg { width: 28px; height: 28px; stroke: currentColor; stroke-width: 2; fill: none; }
-    h1 { font-size: 24px; line-height: 1.3; font-weight: 600; letter-spacing: -0.04em; margin-bottom: 16px; }
-    p { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
-    .welcome-message { color: #000; }
-    .close-message { color: #000; margin-top: 12px; }
-    @media (max-width: 480px) { .container { padding: 32px 20px; } }
+  <style>${AUTHENTICATION_DIALOG_CSS}
+.icon-svg{width:48px;height:48px;stroke:currentColor;stroke-width:1.6;fill:none}
   </style>
 </head>
-<body>
-  <div class="container">
-    <div class="success-icon">
+<body class="aglit-auth-page">
+  <main class="aglit-auth-dialog">
+    <div class="auth-icon">
       ${iconSvg}
     </div>
 
     <h1>${heading}</h1>
 
-    <p class="welcome-message">
+    <p>
       ${message}
     </p>
 
-    <p class="close-message">
+    <p class="auth-footnote">
       ${closeMessage}
     </p>
-  </div>
+  </main>
 
   <script>
     // Common window handling
@@ -321,9 +286,7 @@ function getIconSvg(icon: 'checkmark' | 'star' | 'shield'): string {
       </svg>`;
 
     case 'shield':
-      return `<svg class="icon-svg" viewBox="0 0 24 24">
-        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke-linecap="round" stroke-linejoin="round"></path>
-      </svg>`;
+      return AUTHENTICATION_SECURITY_ICON_SVG;
 
     default:
       return getIconSvg('checkmark');
@@ -340,7 +303,7 @@ export const SuccessTemplates = {
       heading: 'Authentication successful',
       message: 'Welcome back! Please complete authentication in the desktop app.',
       closeMessage: 'You can close this window and return to the app.',
-      icon: 'checkmark',
+      icon: 'shield',
       customScript: `
         // Store OAuth completion data for Electron polling
         localStorage.setItem('oauth_success', JSON.stringify({

@@ -1,3 +1,5 @@
+import { completePasskeyLogin } from '@aglit-ai/public-api-client';
+import * as Linking from 'expo-linking';
 import { Platform } from 'react-native';
 
 export type FetchRetryOptions = {
@@ -67,6 +69,10 @@ export async function fetchWithRetry(
       }
 
       response = await fetch(input, requestInit);
+      // Native OAuth exchanges and email refresh use this shared transport.
+      if (response.status === 428) response = await completePasskeyLogin(response,
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+        async url => { await Linking.openURL(url); }, fetch, requestInit?.signal ?? undefined);
 
       if (response.status === 403 && typeof options.onAccountDeleted === 'function') {
         try {
@@ -100,6 +106,8 @@ export async function fetchWithRetry(
         `[fetchWithRetry] Attempt ${attempt + 1} for ${typeof input === 'string' ? input : 'request'} failed with status ${response.status}, retrying...`
       );
     } catch (error) {
+      // OAuth codes are single-use; never repeat the exchange after a passkey flow.
+      if (response?.status === 428) throw error;
       lastError = error;
       const isLastAttempt = attempt === attempts - 1;
       if (isLastAttempt) {

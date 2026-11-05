@@ -21,7 +21,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawnSync, spawn } = require('child_process');
 const os = require('os');
-const { bundlePython } = require('./bundle-python');
+const { bundlePython, getBundledPythonPath } = require('./bundle-python');
 const { path7za } = require('7zip-bin');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -765,6 +765,22 @@ async function createManifest(bundles, platform) {
   return manifest;
 }
 
+function prepareModelVenv(platform) {
+  if (platform !== process.platform) throw new Error('Build the model environment on its native platform');
+  const venvPath = path.join(getVenvSource(platform), 'litellm');
+  const run = (python, args) => {
+    const result = spawnSync(python, args, { stdio: 'inherit', windowsHide: true, timeout: 10 * 60 * 1000 });
+    if (result.error || result.status !== 0) throw new Error('Pinned model environment preparation failed');
+  };
+  if (!fs.existsSync(venvPath)) {
+    run(getBundledPythonPath(), ['-m', 'venv', venvPath]);
+  }
+  const python = getVenvPythonCandidates(venvPath, platform).find(candidate => fs.existsSync(candidate));
+  if (!python) throw new Error('Existing model environment is invalid; preserve it for diagnosis');
+  run(python, ['-m', 'pip', 'install', '--quiet', '--require-hashes',
+    '-r', path.join(ROOT, '..', 'runtime-api', 'python', 'requirements.txt')]);
+}
+
 async function main() {
   const platform = getPlatform();
   const bundleDest = getBundleDest(platform);
@@ -779,6 +795,7 @@ async function main() {
   // Bundle standalone Python first
   log(`🐍 Ensuring standalone Python is bundled...`);
   await bundlePython();
+  prepareModelVenv(platform);
 
   // Determine which venvs to bundle
   const venvsToBunble = Object.keys(VENV_CONFIGS).filter(name => shouldBundleVenv(name, platform));

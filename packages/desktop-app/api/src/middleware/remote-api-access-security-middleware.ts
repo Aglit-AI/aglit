@@ -17,6 +17,8 @@ import { managedRuntimeCatalog as registeredDeviceCatalogSource } from '../servi
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { resolveAssignedDeviceConnection } from '../services/devices/registered-device-service';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
+import { readComputerUseHistoryOwner } from '../services/provider/computer-use-history-owner';
+import { listPackageReferences } from '../services/workspace/workspace-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -84,7 +86,11 @@ export type RemoteAccessSecurityMode = 'mcp' | 'remote';
  * Extended request with agent information
  */
 export interface RemoteAccessRequest extends SubdomainRequest {
-  /** Minted after owner authentication; never accepted from JSON or routing headers. */
+  /** Native installation owner; never accepted from JSON or routing headers. */
+  authorizedAgentSettingsScope?: Readonly<{
+    agentId: string; primaryLaptopDeviceId: string; assertCurrent(): Promise<void>;
+  }>;
+  /** Minted after owner authentication against the enrolled workspace and key. */
   authorizedDeviceSettingsScope?: Readonly<{
     workspaceId: string; agentId: string; primaryLaptopDeviceId: string;
     assertCurrent(): Promise<void>;
@@ -2121,24 +2127,44 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           const actorEmail = req.remoteUser?.email?.trim().toLowerCase();
           const originalDeviceId = getLocalSessionDeviceId();
           const employee = await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId);
-          if (mode !== 'remote' || !actorEmail || actorEmail === WORKER_API_KEY_IDENTITY_EMAIL ||
-              getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !localOwnerEmail ||
-              actorEmail !== localOwnerEmail.trim().toLowerCase() || !employee ||
-              requestedDeviceId !== originalDeviceId || agentId !== employee.agentId ||
-              !getWorkspaceReferenceIdAliases(employee.workspaceId).has(requestedWorkspaceId ?? '')) {
-            res.status(403).json({ error: 'The original employee device owner is required.' });
-            return;
+          const personalOwner = isAgentSettingsOwnerRequest && !employee && !requestedWorkspaceId &&
+            (await listPackageReferences(attentionStorage)).filter(reference => reference.enabled !== false).length === 0
+            ? await readComputerUseHistoryOwner(attentionStorage.userDataPath, originalDeviceId, agentId ?? '')
+            : null;
+          if (personalOwner && mode === 'remote' && actorEmail && actorEmail !== WORKER_API_KEY_IDENTITY_EMAIL &&
+              getAuthenticatedRemoteChannel(req)?.kind === 'viewer' && localOwnerEmail &&
+              actorEmail === localOwnerEmail.trim().toLowerCase() &&
+              actorEmail === personalOwner.email.trim().toLowerCase() && requestedDeviceId === originalDeviceId) {
+            const binding = JSON.stringify(personalOwner);
+            req.authorizedAgentSettingsScope = Object.freeze({ agentId: personalOwner.agentId,
+              primaryLaptopDeviceId: originalDeviceId, assertCurrent: async () => {
+                if (getLocalSessionDeviceId() !== originalDeviceId ||
+                    (await listPackageReferences(attentionStorage)).some(reference => reference.enabled !== false) ||
+                    JSON.stringify(await readComputerUseHistoryOwner(attentionStorage.userDataPath,
+                      originalDeviceId, personalOwner.agentId)) !== binding)
+                  throw Error('Personal computer ownership changed.');
+              },
+            });
+          } else {
+            if (mode !== 'remote' || !actorEmail || actorEmail === WORKER_API_KEY_IDENTITY_EMAIL ||
+                getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !localOwnerEmail ||
+                actorEmail !== localOwnerEmail.trim().toLowerCase() || !employee ||
+                requestedDeviceId !== originalDeviceId || agentId !== employee.agentId ||
+                !getWorkspaceReferenceIdAliases(employee.workspaceId).has(requestedWorkspaceId ?? '')) {
+              res.status(403).json({ error: 'The original employee device owner is required.' });
+              return;
+            }
+            const binding = JSON.stringify(employee);
+            req.authorizedDeviceSettingsScope = Object.freeze({ workspaceId: employee.workspaceId,
+              agentId: employee.agentId, primaryLaptopDeviceId: originalDeviceId,
+              assertCurrent: async () => {
+                if (getLocalSessionDeviceId() !== originalDeviceId ||
+                    JSON.stringify(await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId)) !== binding ||
+                    (await resolveLocalAttentionOwner(attentionStorage, originalDeviceId))?.trim().toLowerCase() !== actorEmail)
+                  throw Error('Employee device ownership changed.');
+              },
+            });
           }
-          const binding = JSON.stringify(employee);
-          req.authorizedDeviceSettingsScope = Object.freeze({ workspaceId: employee.workspaceId,
-            agentId: employee.agentId, primaryLaptopDeviceId: originalDeviceId,
-            assertCurrent: async () => {
-              if (getLocalSessionDeviceId() !== originalDeviceId ||
-                  JSON.stringify(await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId)) !== binding ||
-                  (await resolveLocalAttentionOwner(attentionStorage, originalDeviceId))?.trim().toLowerCase() !== actorEmail)
-                throw Error('Employee device ownership changed.');
-            },
-          });
         }
         if (viewedUpdateMatch) {
           const participantEmail = req.remoteUser?.email?.trim().toLowerCase();

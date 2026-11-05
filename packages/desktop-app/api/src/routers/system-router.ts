@@ -421,8 +421,12 @@ export function createSystemRouter(
       ...(requireTwoFactor === undefined ? {} : { requireAnywhereAccessTwoFactor: requireTwoFactor }),
     });
 
-    if (!enableAnywhereAccess || requireTwoFactor === true)
-      await container.resolve(RemoteSessionService).revokeAllSessions();
+    if (!enableAnywhereAccess || requireTwoFactor === true) {
+      const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+      const { sshTunnels } = await import('../services/remote/ssh-tunnel-service');
+      try { await sshTunnels(storage).stop(); }
+      finally { await container.resolve(RemoteSessionService).revokeAllSessions(); }
+    }
     const updateResult = await remoteAccessService.updateUserRemoteAccessSetting(
       userId,
       enableAnywhereAccess
@@ -1864,8 +1868,8 @@ export function createSystemRouter(
             Object.keys(req.body).some(key => key !== 'enableAnywhereAccess' && key !== 'requireTwoFactor'))
           return res.status(400).json({ success: false, error: 'Unknown Anywhere Access setting' });
         const { enableAnywhereAccess, requireTwoFactor } = req.body;
-        if (requireTwoFactor !== undefined && typeof requireTwoFactor !== 'boolean')
-          return res.status(400).json({ success: false, error: 'Invalid requireTwoFactor. Must be a boolean' });
+        if (requireTwoFactor !== undefined && requireTwoFactor !== true)
+          return res.status(400).json({ success: false, error: 'Security codes are required and cannot be disabled' });
 
         if (typeof enableAnywhereAccess !== 'boolean') {
           return res.status(400).json({

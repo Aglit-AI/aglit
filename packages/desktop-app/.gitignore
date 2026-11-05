@@ -5,6 +5,8 @@ resources/python-venvs/**/*
 !resources/python-venvs/**/manifest.json
 # Windows packaging generates its manifest inside the frozen source tree.
 /resources/python-venvs/win32/manifest.json
+# macOS packaging also generates its source-bound runtime manifest.
+/resources/python-venvs/darwin/manifest.json
 resources/python-venvs/**/*.hash
 /python-venvs/
 python-standalone-packaged

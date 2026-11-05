@@ -8084,9 +8084,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   }
 
   if (platform === 'darwin' && !noSign) {
-    // Ship runtime Python through the runtime asset channels instead of embedding the venv
-    // archives inside the notarized .app bundle. Apple scans nested archives,
-    // which makes notarization fail on bundled native Python extensions.
+    // Local inference provisions its private Python environment from pinned public packages.
     env.AGLIT_BUNDLE_RUNTIME_PYTHON = '0';
     if (githubRelease) {
       // Public prebuild signs native helpers before electron-builder runs. Give

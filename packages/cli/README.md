@@ -1,7 +1,7 @@
 # Aglit Computer Use
 
-Computer Use makes a signed-in desktop remotely controllable from the user's Aglit
-account. Aglit Mini Computer remains the separate VM host application.
+Computer Use sets up a computer for local use without an Aglit account. Signing in
+adds access to teams and other computers; Anywhere Access is a separate opt-in. Aglit Mini Computer remains the separate VM host application.
 
 License agreement: [Aglit AI Terms of Service](https://aglit.ai/terms/).
 
@@ -19,12 +19,13 @@ aglit uninstall
 
 Run `aglit` in an interactive terminal to open the guided setup. `aglit init`
 also runs this flow and installs the verified runtime if it is missing. Setup asks
-for a computer name and AI provider, then enables Anywhere Access. It runs in
+for a computer name and AI provider. Aglit sign-in is optional; signed-out setup
+skips Anywhere Access. Signed-in users can choose Not now and finish locally. It runs in
 the background during setup, then opens the Desktop window when setup succeeds.
 `aglit ui` opens the window using the same app and profile.
 Close the window to leave Aglit running in the background; quit explicitly from its tray/menu icon. `aglit --help` (or `aglit -h`) lists commands.
 
-Setup opens Aglit's Google login in the browser,
+Choosing Aglit sign-in opens its login in the browser. Provider setup
 detects existing Codex/Claude logins, and uses a configured authenticated provider
 or the sole available provider. Multiple usable providers prompt for a choice.
 Provider login detection is not an inference acceptance check. Original provider
@@ -42,22 +43,24 @@ aglit pipelines --open
 aglit teams invite USER_EMAIL --team TEAM_ID
 ```
 
-Setup registers a Personal computer with your signed-in account. It asks for its
-name and AI provider, requests the required OS permissions, enables Anywhere
-Access, then offers the Aglit AI Chrome extension. Team selection and
+Setup saves the computer name and AI provider, requests the required OS
+permissions, and offers the Aglit AI Chrome extension. It reuses a valid saved
+Aglit account. If you choose Anywhere Access, approve it in local user settings
+with Touch ID or Windows Hello. You can also enable it later from those settings. Team selection and
 pipeline discovery are separate from setup.
 Use `aglit teams init --name "My team"` to associate this computer with a team on your account. The CLI derives its installed workspace; no server-side workspace record or private-key provisioning is required. Manage invitations in Console → User Settings → Teams.
 Use `aglit teams list` to inspect memberships and `aglit pipelines list` to inspect the
 encrypted pipeline viewer. A listed device does not prove its pipelines are connected.
 
 For unattended setup, use `aglit init --json --name "Office Mac" --provider codex
---account YOUR_EMAIL`. `--account` checks the actual signed-in
+--account YOUR_EMAIL` when account sign-in is wanted; omit `--account` for local
+setup. `--account` checks the actual signed-in
 account before configuration or remote access is enabled; it never selects or
 impersonates an account. JSON mode and redirected input skip interactive prompts.
 Provide an explicit `--provider` when detection
 cannot select a single provider. Initial account login and OS consent still need
 the user. On macOS, Screen Recording and Accessibility must be granted before
-`init` enables access. The native tray offers status, enable/disable, Console and
+local setup completes. The native tray offers status, enable/disable, Console and
 quit while the application shell stays hidden. Login-item registration starts
 the same private profile on the next user login.
 
@@ -66,7 +69,7 @@ waiting up to 110 seconds for each grant before continuing. If macOS previously
 denied access, enable the application in the opened System Settings pane. An
 unapproved permission stops setup with remote access disabled; rerun `aglit init`
 to resume. macOS may require an application restart after a screen-capture grant.
-Successful registration prints the direct employee link at
+Setup with Anywhere Access enabled prints the direct employee link at
 `https://console.aglit.ai/employees/<device-id>` and includes it as `employeeUrl`
 in JSON output.
 
@@ -147,7 +150,7 @@ Google currently rejects this proposed callback with `redirect_uri_mismatch`.
 No port change has shipped; provider registration and native acceptance remain
 required before qualifying coexistence.
 
-Anywhere Access defaults to no two-factor security code; an explicit on preference is preserved. When enabled, incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
+Anywhere Access requires a one-time security code and this requirement cannot be disabled. Incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
 
 After computer-use permissions, setup enables Anywhere Access before offering
 the Aglit AI Chrome extension. Browser setup failures do not undo computer
@@ -181,16 +184,17 @@ a downloaded Desktop runtime.
 
 ## Private SSH (source implementation; native release required)
 
-Setup includes **Allow SSH between your devices**, off by default. Enable it on
-both Macs with `aglit ssh on`. On the target, `aglit ssh status --json` reports
-its device ID and identity fingerprint. Obtain those locally or through a trusted
-channel, then connect with `aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256`.
-`aglit ssh off` closes SSH access. Unattended setup accepts `--allow-ssh on|off`.
+**Anywhere Access** controls private SSH on supported personal Macs. Enable it in
+local user settings on both Macs with the existing OS approval; there is no
+separate SSH prompt or switch. Disabling Anywhere Access closes SSH sessions.
+On the target, `aglit ssh status --json` reports its device ID and identity
+fingerprint. Obtain those locally or through a trusted channel, then connect with
+`aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256`.
 
 Standard OpenSSH runs over the existing authenticated private Cloudflare WebSocket
 route. No public SSH hostname, public tunnel ingress, LAN SSH listener or router
 forwarding is added. The Worker requires private transport and current personal
-ownership; the destination verifies a one-use signed viewer session and opt-in.
+ownership; the destination verifies a one-use signed viewer session and Anywhere Access.
 Host verification stays strict and forwarding is disabled. System Remote Login
 and existing SSH keys/configuration are untouched. Existing Anywhere Access
 security-code preferences still apply.

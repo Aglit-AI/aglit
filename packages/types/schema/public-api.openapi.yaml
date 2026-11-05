@@ -945,7 +945,7 @@ paths:
   /api/companies/email-access:
     post:
       operationId: check_managed_employee_email_access
-      summary: Check current team access for inbound email using a signed managed-device principal
+      summary: Check personal-owner or accepted-team email access using a signed registered-device principal
       requestBody:
         required: true
         content:
@@ -958,7 +958,7 @@ paths:
                 email: { type: string, format: email, maxLength: 254 }
       responses:
         '200':
-          description: Current accepted team access; pending invitations grant no task execution
+          description: Personal-device owner or current accepted team access; pending invitations grant no task execution
           content:
             application/json:
               schema:
@@ -2451,6 +2451,350 @@ paths:
           description: An enrolled computer signature is required.
         '503':
           description: Device transport unavailable.
+  /api/users/auth/passkeys/page:
+    get:
+      operationId: get_api_users_auth_passkeys_page
+      summary: Hosted passkey enrollment and verification
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            text/html:
+              schema:
+                type: string
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /api/users/auth/passkeys/options:
+    post:
+      operationId: post_api_users_auth_passkeys_options
+      summary: Get one-time passkey ceremony options
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                ticket:
+                  type: string
+              required: [ticket]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /api/users/auth/passkeys/verify:
+    post:
+      operationId: post_api_users_auth_passkeys_verify
+      summary: Verify a passkey ceremony
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                ticket:
+                  type: string
+                credential:
+                  type: object
+              required: [ticket, credential]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /api/users/auth/passkeys/complete:
+    post:
+      operationId: post_api_users_auth_passkeys_complete
+      summary: Consume a verified login ticket
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                ticket:
+                  type: string
+              required: [ticket]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /api/users/me/passkeys:
+    get:
+      operationId: get_api_users_me_passkeys
+      summary: Read account passkey security status
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /api/users/me/passkeys/enroll:
+    post:
+      operationId: post_api_users_me_passkeys_enroll
+      summary: Create a fresh authenticated passkey enrollment ticket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '428':
+          description: First factor accepted; complete passkey verification before receiving a session.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code, message, verificationUrl, ticket, expiresIn]
+                properties:
+                  code: { type: string, const: passkey_required }
+                  message: { type: string }
+                  verificationUrl: { type: string, format: uri }
+                  ticket: { type: string, description: One-time completion secret retained only by the originating app. }
+                  expiresIn: { type: integer, enum: [300, 600] }
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /api/users/me/passkeys/disable:
+    post:
+      operationId: post_api_users_me_passkeys_disable
+      summary: Disable passkey verification after recent passkey authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /auth/passkeys/page:
+    get:
+      operationId: get_root_auth_passkeys_page
+      summary: Hosted passkey enrollment and verification
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            text/html:
+              schema:
+                type: string
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /auth/passkeys/options:
+    post:
+      operationId: post_root_auth_passkeys_options
+      summary: Get one-time passkey ceremony options
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                ticket:
+                  type: string
+              required: [ticket]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /auth/passkeys/verify:
+    post:
+      operationId: post_root_auth_passkeys_verify
+      summary: Verify a passkey ceremony
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                ticket:
+                  type: string
+                credential:
+                  type: object
+              required: [ticket, credential]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /auth/passkeys/complete:
+    post:
+      operationId: post_root_auth_passkeys_complete
+      summary: Consume a verified login ticket
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                ticket:
+                  type: string
+              required: [ticket]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /me/passkeys:
+    get:
+      operationId: get_root_me_passkeys
+      summary: Read account passkey security status
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /me/passkeys/enroll:
+    post:
+      operationId: post_root_me_passkeys_enroll
+      summary: Create a fresh authenticated passkey enrollment ticket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '428':
+          description: First factor accepted; complete passkey verification before receiving a session.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code, message, verificationUrl, ticket, expiresIn]
+                properties:
+                  code: { type: string, const: passkey_required }
+                  message: { type: string }
+                  verificationUrl: { type: string, format: uri }
+                  ticket: { type: string, description: One-time completion secret retained only by the originating app. }
+                  expiresIn: { type: integer, enum: [300, 600] }
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
+  /me/passkeys/disable:
+    post:
+      operationId: post_root_me_passkeys_disable
+      summary: Disable passkey verification after recent passkey authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Invalid request or credential
+        '401':
+          description: Authentication required or ticket expired
   /api/users/auth/email/demo-eligibility:
     post:
       operationId: post_api_users_auth_email_demo_eligibility
@@ -2481,6 +2825,20 @@ paths:
       summary: POST /api/users/auth/email/verify-code
       description: Schema entry for POST /api/users/auth/email/verify-code.
       responses:
+        '428':
+          description: First factor accepted; complete passkey verification before receiving a session.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code, message, verificationUrl, ticket, expiresIn]
+                properties:
+                  code: { type: string, const: passkey_required }
+                  message: { type: string }
+                  verificationUrl: { type: string, format: uri }
+                  ticket: { type: string, description: One-time completion secret retained only by the originating app. }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:
@@ -2499,6 +2857,20 @@ paths:
             schema:
               $ref: '#/components/schemas/PublicApiCreateUserWithOAuthRequest'
       responses:
+        '428':
+          description: First factor accepted; complete passkey verification before receiving a session.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code, message, verificationUrl, ticket, expiresIn]
+                properties:
+                  code: { type: string, const: passkey_required }
+                  message: { type: string }
+                  verificationUrl: { type: string, format: uri }
+                  ticket: { type: string, description: One-time completion secret retained only by the originating app. }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:
@@ -3102,6 +3474,20 @@ paths:
             schema:
               $ref: '#/components/schemas/PublicApiRefreshTokenRequest'
       responses:
+        '428':
+          description: First factor accepted; complete passkey verification before receiving a session.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code, message, verificationUrl, ticket, expiresIn]
+                properties:
+                  code: { type: string, const: passkey_required }
+                  message: { type: string }
+                  verificationUrl: { type: string, format: uri }
+                  ticket: { type: string, description: One-time completion secret retained only by the originating app. }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:
@@ -3180,6 +3566,20 @@ paths:
             schema:
               $ref: '#/components/schemas/PublicApiEmailVerifyCodeRequest'
       responses:
+        '428':
+          description: First factor accepted; complete passkey verification before receiving a session.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code, message, verificationUrl, ticket, expiresIn]
+                properties:
+                  code: { type: string, const: passkey_required }
+                  message: { type: string }
+                  verificationUrl: { type: string, format: uri }
+                  ticket: { type: string, description: One-time completion secret retained only by the originating app. }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:
@@ -3192,6 +3592,20 @@ paths:
       summary: POST /create-with-oauth
       description: Schema entry for POST /create-with-oauth.
       responses:
+        '428':
+          description: First factor accepted; complete passkey verification before receiving a session.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code, message, verificationUrl, ticket, expiresIn]
+                properties:
+                  code: { type: string, const: passkey_required }
+                  message: { type: string }
+                  verificationUrl: { type: string, format: uri }
+                  ticket: { type: string, description: One-time completion secret retained only by the originating app. }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:
@@ -3625,6 +4039,20 @@ paths:
       summary: POST /refresh-token
       description: Schema entry for POST /refresh-token.
       responses:
+        '428':
+          description: First factor accepted; complete passkey verification before receiving a session.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code, message, verificationUrl, ticket, expiresIn]
+                properties:
+                  code: { type: string, const: passkey_required }
+                  message: { type: string }
+                  verificationUrl: { type: string, format: uri }
+                  ticket: { type: string, description: One-time completion secret retained only by the originating app. }
+                  expiresIn: { type: integer, enum: [300, 600] }
         '200':
           description: Success
           content:

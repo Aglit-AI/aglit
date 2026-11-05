@@ -1,3 +1,5 @@
+import type { MobileSharedCodexModels, SharedCodexTokens } from './mobileSharedCodexModels';
+import { getRemoteSurfaceHostUrl } from '../config/mobileRuntimeConfig';
 import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
 import { dispatchToolCall, type ToolCatalogue } from '@aglit-ai/runtime-api/provider/tools';
 import { buildEmployeeSystemPrompt, visibleUserMessage } from '@aglit-ai/runtime-api/provider/prompt';
@@ -50,6 +52,8 @@ export function mobileComputerInstructions(assistant: string, systemPrompt = '')
           `Browser debugging is privileged by default. Call browser_capabilities for the actual native catalog and limitations. browser_evaluate runs a JavaScript expression (Promises supported) with the page’s authority and can read secrets or mutate the page; assess its actual risk and return bounded JSON. It is not a protected-field sandbox. Prefer ordinary refs for routine input; do not collect credentials. browser_debug_console/network begin bounded page capture when first called; earlier events are unavailable. Network capture covers page fetch/XHR and resource timing, not full DevTools traffic or bodies. browser_debug_frames returns opaque refs for same-origin frame debugging; cross-origin frames are metadata only. browser_debug_scripts lists DOM scripts; browser_script_source reads current inline text or re-fetches same-origin source, which may differ from executed bytes. No breakpoints/stepping or native protocol debugger is exposed. Cancellation stops waiting and cannot undo submitted page JavaScript.\n` +
           `Workspace file writes and edits run directly. Include x_aglit_ai_risk_score (integer 0-100) for each local tool call, assessing the exact inputs and user intent. Routine reversible actions score at most 75 and run directly; actions above 75 require approval once. Missing scores require approval for browser interaction and commands. External app links and destructive file removal retain confirmation. Never enter passwords, payment fields or verification codes; those require manual input. Ask the user to finish login and CAPTCHAs manually.\n` +
           `Report real paths and completed actions. Provider credentials are never part of the virtual filesystem.\n`;
+  platformInstructions += 'Your coordination role on this phone is manager. Treat other authorized employee computers as ICs: discover their agents and existing chats, search paginated history across every relevant device, delegate clear user-authorized outcomes, add follow-ups to original chats, and review original results before reporting completion. Reuse existing tasks and chats. Role labels never grant access or authorize unrelated work. Delegate builds and implementation to capable IC computers; keep the phone available for coordination. Do not claim this phone has native SSH execution: get_ssh_access is discovery only unless the actual local terminal proves a usable client and authorized connection. Report missing/offline/unsearched devices and incomplete search pages.\n';
+  platformInstructions += `For direct control of another computer, use the signed-in Aglit Console at ${JSON.stringify(getRemoteSurfaceHostUrl())}. This URL comes from the native app's resolved runtime environment (EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL and its platform override, with the canonical runtime fallback). Use this configured URL rather than guessing a Console domain or reading the phone's virtual-shell environment. Configuration identifies the route, not an access grant. Select the exact authorized employee computer, enter full screen with the Console control, and verify the visible device identity and a live desktop stream before sending remote input. Keep the remote Console in full screen while working; leave full screen when needed to select a different device. Reuse the existing native Aglit account/session only on trusted Aglit pages; never copy credentials to another site or bypass pairing or permissions. The phone browser and terminal are local until a verified Console session or authorized remote connection targets an IC. Employee chat delegation and follow-ups use p1_employee; an accepted assignment is not proof of direct desktop control or task completion.\n`;
   platformInstructions += 'Use aglit.p1_employee to discover and communicate with authorized employees. For an existing chat whose catalogue lacks it, use mini_computer.local_tool with request_json encoding {action: "session_tool", tool: "p1_employee", arguments: {...}}. If mini_computer.browser is absent in an existing chat, use its local_tool for browser_* actions. These fallbacks use the same validated actions and account permissions.\n';
   return buildEmployeeSystemPrompt({systemPrompt,platformInstructions,includeRootAndIC:true});
 }
@@ -110,12 +114,30 @@ class MobileCodexConnection {
   provider: MobileOAuthProvider = 'codex';
   verifiedProxy = false;
   private proxyBinding: Promise<void> = Promise.resolve();
+  private authSource = '';
+  private externalAuth?: { accountId: string; read(): Promise<SharedCodexTokens> };
+  setExternalAuth(accountId: string, read: () => Promise<SharedCodexTokens>) { this.externalAuth = { accountId, read }; }
+  private async refreshExternalAuth(message: RpcMessage) {
+    const owner = this.externalAuth, generation = this.generation;
+    try {
+      if (!owner || message.id === undefined || message.params?.reason !== 'unauthorized' ||
+          message.params.previousAccountId !== owner.accountId) throw new Error('Original shared account required');
+      const tokens = await owner.read();
+      if (this.externalAuth !== owner || generation !== this.generation || tokens.chatgptAccountId !== owner.accountId)
+        throw new Error('Shared account changed');
+      await this.reply(message.id, { ...tokens, chatgptPlanType: null });
+    } catch {
+      if (message.id !== undefined && this.externalAuth === owner && generation === this.generation)
+        await native!.send(JSON.stringify({ id: message.id, error: { code: -32000, message: 'Original shared Codex account unavailable' } }));
+    }
+  }
+
   private startupTimer: ReturnType<typeof setTimeout> | undefined;
   private rejectStartup: ((error: Error) => void) | undefined;
-  bind(namespace = '', provider?: MobileOAuthProvider, restart = false) {
+  bind(namespace = '', provider?: MobileOAuthProvider, restart = false, authSource = '') {
     provider ??= this.namespace === namespace ? this.provider : 'codex';
     if (namespace && !/^[a-f0-9]{64}$/.test(namespace)) throw new Error('Native provider account scope required');
-    if (!restart && this.namespace === namespace && this.provider === provider) return;
+    if (!restart && this.namespace === namespace && this.provider === provider && this.authSource === authSource) return;
     this.bindingEpoch++;
     this.generation++;
     this.voiceEvents?.broker.close(); this.voiceEvents = undefined;
@@ -126,6 +148,7 @@ class MobileCodexConnection {
     this.listeners.clear();
     this.subscription?.remove(); this.subscription = null; this.ready = null;
     native?.closeSignIn(); native?.stop(); pendingAuthURL = null; this.namespace = namespace; this.provider = provider; this.verifiedProxy = false;
+    this.externalAuth = undefined; this.authSource = authSource;
     this.proxyBinding = prepareMobileProviderProxy(namespace, provider);
     void this.proxyBinding.catch(() => {});
   }
@@ -164,6 +187,7 @@ class MobileCodexConnection {
           this.rpc.receive(message);
           return;
         }
+        if (message.id !== undefined && message.method === 'account/chatgptAuthTokens/refresh') { void this.refreshExternalAuth(message).catch(() => {}); return; }
         this.voiceEvents?.broker.receive(message);
         for (const listener of this.listeners) listener(message);
       });
@@ -192,16 +216,23 @@ export const bindNativeCodexAccount = (namespace?: string, provider?: MobileOAut
 export const isMobileCodexAccount = (namespace?: string) => connection.isBound(namespace);
 
 /** Account metadata stays inside the original native host; no credential export. */
+let voicePlanRead: { generation: number; at: number; pending: Promise<string> } | undefined;
 export async function mobileCodexVoicePlan(namespace?: string): Promise<string> {
   if (!connection.isBound(namespace)) throw new Error('Original ChatGPT account required.');
   await connection.open();
   if (!connection.isBound(namespace)) throw new Error('The ChatGPT account changed.');
   const generation = connection.generation;
-  const result = await connection.request('account/read', { refreshToken: false });
-  if (!connection.isBound(namespace) || connection.generation !== generation || result.account?.type !== 'chatgpt')
-    throw new Error('The ChatGPT account changed.');
-  const plan = result.account.planType;
-  return typeof plan === 'string' && /^[a-z0-9_]{1,48}$/.test(plan) ? plan : 'unknown';
+  if (voicePlanRead?.generation === generation && Date.now() - voicePlanRead.at < 15000)
+    return voicePlanRead.pending;
+  const read = { generation, at: Date.now(), pending: connection.request('account/read', { refreshToken: false }).then(result => {
+    if (!connection.isBound(namespace) || connection.generation !== generation || result.account?.type !== 'chatgpt')
+      throw new Error('The ChatGPT account changed.');
+    const plan = result.account.planType;
+    return typeof plan === 'string' && /^[a-z0-9_]{1,48}$/.test(plan) ? plan : 'unknown';
+  }) };
+  voicePlanRead = read;
+  void read.pending.catch(() => { if (voicePlanRead === read) voicePlanRead = undefined; });
+  return read.pending;
 }
 
 
@@ -226,19 +257,57 @@ export class MobileCodexAdapter {
     private readonly execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal, execution?: MobileComputerExecution, toolExecutionId?: string, riskScore?: number) => Promise<{ text: string }>,
     private readonly event: (event: AgentEvent) => void,
     private readonly session?: MobileCodexSession,
-    private readonly selection?: () => { namespace?: string; provider: MobileOAuthProvider },
+    private readonly selection?: () => { namespace?: string; provider: MobileOAuthProvider; proxyDeviceId?: string; sharedModels?: MobileSharedCodexModels },
   ) {}
-  private bindSelection() { if (this.selection) { const selected = this.selection(); connection.bind(selected.namespace, selected.provider); } }
+  private bindSelection() {
+    if (!this.selection) return;
+    const selected = this.selection();
+    if (selected.proxyDeviceId && selected.provider !== 'codex') throw new Error('Shared account requires Codex');
+    if (selected.proxyDeviceId && !/^[a-f0-9]{64}$/.test(selected.namespace ?? '')) throw new Error('Native shared-account owner scope unavailable');
+    // Keep the original native history home. Restart on auth-source changes;
+    // native startup clears only ephemeral credentials, preserving local OAuth.
+    connection.bind(selected.namespace, selected.provider, false, selected.proxyDeviceId ?? '');
+  }
+  private async authenticateSharedModel(model: string, signal: AbortSignal) {
+    const selected = this.selection?.();
+    if (!selected?.proxyDeviceId) return;
+    if (!selected.sharedModels || selected.provider !== 'codex') throw new Error('Shared model connection unavailable');
+    const current = () => {
+      const latest = this.selection?.();
+      if (signal.aborted || !latest || latest.namespace !== selected.namespace || latest.proxyDeviceId !== selected.proxyDeviceId ||
+          latest.sharedModels !== selected.sharedModels) throw new Error('Shared model selection changed');
+    };
+    const requestId = selected.sharedModels.requestId();
+    await connection.open(); current();
+    const generation = connection.generation;
+    const first = await selected.sharedModels.tokens(selected.proxyDeviceId, model, requestId, undefined, signal); current();
+    if (generation !== connection.generation) throw new Error('Shared model account changed');
+    const identity = first.identity;
+    try {
+      const login = await connection.request('account/login/start', { type: 'chatgptAuthTokens', ...first.tokens });
+      current();
+      if (generation !== connection.generation || login?.type !== 'chatgptAuthTokens') throw new Error('Unexpected shared login mode');
+    } catch { throw new Error('Shared Codex account login failed'); }
+    finally { first.tokens.accessToken = ''; }
+    console.info('[MobileSharedModel]', JSON.stringify({ stage: 'account-ready', provider: 'codex', model, deviceId: selected.proxyDeviceId, source: 'verified-shared-account' }));
+    connection.setExternalAuth(identity.upstreamId, async () => {
+      current();
+      const fresh = await selected.sharedModels!.tokens(selected.proxyDeviceId!, model, requestId, identity, signal);
+      current(); return fresh.tokens;
+    });
+  }
   get available() { return connection.available; }
   supports(provider: MobileOAuthProvider) { return this.available && (provider === 'codex' || mobileProxyAvailable); }
   clear() { this.thread = null; }
   async accounts() {
+    if (this.selection?.().proxyDeviceId) return [];
     this.bindSelection(); await connection.open();
     return connection.provider === 'codex'
       ? native?.accounts ? parseMobileProviderAccounts(await native.accounts(this.selection?.().namespace ?? '')) : []
       : mobileProxyAccounts();
   }
   async selectAccount(id: string) {
+    if (this.selection?.().proxyDeviceId) throw new Error('Choose a local model connection before changing this phone’s local account');
     this.bindSelection(); await connection.open();
     if (connection.provider === 'codex') {
       if (!native?.selectAccount) throw new Error('Update the mobile app to select a saved account.');
@@ -252,8 +321,16 @@ export class MobileCodexAdapter {
     }
     this.clear();
   }
-  async models(): Promise<Array<{ id: string; name: string }>> {
-    this.bindSelection(); await connection.open();
+  async models(useModelProxy = Boolean(this.selection?.().proxyDeviceId)): Promise<Array<{ id: string; name: string }>> {
+    const selected = this.selection?.();
+    if (useModelProxy) {
+      if (!selected?.proxyDeviceId || !selected.sharedModels) throw new Error('Shared model connection unavailable');
+      return selected.sharedModels.catalog(selected.proxyDeviceId);
+    }
+    // Catalog previews choose their auth source independently of saved settings.
+    // Native startup clears ephemeral shared tokens and retains local OAuth/history.
+    if (selected) connection.bind(selected.namespace, selected.provider);
+    await connection.open();
     const generation = connection.generation, provider = connection.provider;
     let models: Array<{ id: string; name: string }>;
     if (provider !== 'codex') models = await mobileProxyModels();
@@ -266,15 +343,25 @@ export class MobileCodexAdapter {
   async connected(timing?: MobileTurnTiming) {
     this.bindSelection();
     if (!this.available) return false;
+    const selected = this.selection?.();
+    if (selected?.proxyDeviceId) return Boolean(selected.sharedModels && (await selected.sharedModels.connections()).some(row => row.device_id === selected.proxyDeviceId));
     await connection.open();
+    const generation = connection.generation;
     timing?.mark('runtime_ready');
     const connected = connection.provider !== 'codex'
       ? connection.verifiedProxy && (await mobileProxyModels()).length > 0
       : (await connection.request('account/read', { refreshToken: false })).account?.type === 'chatgpt';
+    if (generation !== connection.generation) throw new Error('Provider account changed');
     timing?.mark('account_ready');
     return connected;
   }
   async disconnect() {
+    const selected = this.selection?.();
+    if (selected?.proxyDeviceId) {
+      connection.bind(selected.namespace, selected.provider, true, selected.proxyDeviceId);
+      await connection.open(); // Clears only native ephemeral shared tokens.
+      this.clear(); return;
+    }
     this.bindSelection();
     if (connection.provider === 'codex') await connection.request('account/logout');
     else { connection.verifiedProxy = false; await stopMobileProviderProxy(); }
@@ -303,8 +390,12 @@ export class MobileCodexAdapter {
   }
 
   async authorize(model: string, signal: AbortSignal, onChallenge: (challenge: LoginChallenge | null) => void, forceLogin = false) {
+    if (this.selection?.().proxyDeviceId) throw new Error('Shared model sign-in is managed on its original computer');
+    console.info('[MobileProviderQA] stage=bind');
     this.bindSelection();
+    console.info('[MobileProviderQA] stage=open');
     await connection.open();
+    console.info('[MobileProviderQA] stage=open-ok');
     if (signal.aborted) throw new Error('Sign-in cancelled');
     if (connection.provider !== 'codex') {
       connection.verifiedProxy = false;
@@ -323,9 +414,12 @@ export class MobileCodexAdapter {
       return;
     }
     const epoch = connection.generation;
+    console.info('[MobileProviderQA] stage=connected-check');
     if (forceLogin && await this.connected() && !native?.accounts)
       throw new Error('Update the mobile app before adding another saved ChatGPT account.');
+    console.info('[MobileProviderQA] stage=accounts');
     if (native?.accounts) await native.accounts(this.selection?.().namespace ?? '');
+    console.info('[MobileProviderQA] stage=accounts-ok');
     let loginId: string | null = null;
     let signInState: string | null = null;
     let settled = false;
@@ -357,7 +451,9 @@ export class MobileCodexAdapter {
     const timer = setTimeout(abort, MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS);
     signal.addEventListener('abort', abort, { once: true });
     try {
+      console.info('[MobileProviderQA] stage=login-start');
       const result = await connection.request('account/login/start', { type: 'chatgpt' });
+      console.info('[MobileProviderQA] stage=login-start-ok');
       loginId = result.loginId;
       if (typeof loginId !== 'string' || typeof result.authUrl !== 'string') throw new Error('Invalid ChatGPT sign-in response');
       const authURL = new URL(result.authUrl);
@@ -365,11 +461,14 @@ export class MobileCodexAdapter {
       if (authURL.origin !== 'https://auth.openai.com' || authURL.pathname !== '/oauth/authorize' ||
           redirect.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(redirect.hostname) || redirect.username || redirect.password || redirect.pathname !== '/auth/callback' ||
           !['1455', '1457'].includes(redirect.port) || !authURL.searchParams.get('state')) throw new Error('Invalid ChatGPT sign-in URL');
+      console.info('[MobileProviderQA] stage=url-ok');
       signInState = authURL.searchParams.get('state');
       pendingAuthURL = authURL;
       if (signal.aborted) { abort(); await completed; }
       onChallenge({ url: result.authUrl });
+      console.info('[MobileProviderQA] stage=native-present');
       await openCodexSignIn(result.authUrl);
+      console.info('[MobileProviderQA] stage=native-present-ok');
       await completed;
       // OAuth is complete. Return to setup before the separate model-access check,
       // so a slow verification turn does not leave the success page covering the app.
@@ -408,8 +507,12 @@ export class MobileCodexAdapter {
     try {
       const output = await withMobileComputerExecution(`${assistant}: computer task`, signal, async execution => {
         if (!await this.connected(timing)) throw new Error('Connect your provider account in computer settings first.');
+        await this.authenticateSharedModel(model, execution.signal);
         execution.progress();
-        return this.turn(message, model, assistant, execution.signal, true, systemPrompt, timing, execution);
+        const output = await this.turn(message, model, assistant, execution.signal, true, systemPrompt, timing, execution);
+        const selected = this.selection?.();
+        if (selected?.proxyDeviceId) console.info('[MobileSharedModel]', JSON.stringify({ stage: 'turn-complete', model, deviceId: selected.proxyDeviceId }));
+        return output;
       });
       timing.mark('provider_complete');
       return output;
@@ -511,7 +614,10 @@ export class MobileCodexAdapter {
       subscribe: receive => mode.observeTurnId
         ? connection.subscribeVoiceTurn(threadId, mode.observeTurnId, receive) : connection.subscribe(receive),
       reply: (id, result) => connection.reply(id, result),
-      publish: event => this.session?.publish(event.type === 'user_message' ? { ...event, text: visibleUserMessage(event.text) } : event) ?? Promise.resolve(),
+      // Speech cards come from the realtime transcript. The backing turn's
+      // delegation envelope is internal input, not another spoken user message.
+      publish: event => mode.observeTurnId && event.type === 'user_message' ? Promise.resolve()
+        : this.session?.publish(event.type === 'user_message' ? { ...event, text: visibleUserMessage(event.text) } : event) ?? Promise.resolve(),
       progress: () => execution?.progress(),
       firstResponse: () => timing?.mark('first_response'),
       started: () => timing?.mark('turn_started'),
@@ -584,8 +690,8 @@ export class MobileCodexAdapter {
               if (!handler) throw new Error('This session tool is unavailable in this chat.');
               input = sessionInput as ExecuteOnDeviceComputerToolInput;
               await publish({ type: 'tool_start', id: callId, input, toolName: eventToolName, toolReason, riskScore });
-              if (eventToolName === 'p1_employee' && (sessionInput as Record<string, unknown>)?.action === 'continue' && (riskScore === undefined || riskScore > 75)) {
-                if (!this.session?.approveTool || !await this.session.approveTool(callId, input, toolSignal)) throw new Error('Employee follow-up was not approved');
+              if (eventToolName === 'p1_employee' && ['continue', 'create_chat', 'create_task', 'continue_task', 'execute_command'].includes(String((sessionInput as Record<string, unknown>)?.action)) && (riskScore === undefined || riskScore > 75)) {
+                if (!this.session?.approveTool || !await this.session.approveTool(callId, input, toolSignal)) throw new Error('Employee action was not approved');
               }
               const result = eventToolName === 'p1_employee'
                 ? await this.session!.employeeTool!.execute(sessionInput, toolSignal)

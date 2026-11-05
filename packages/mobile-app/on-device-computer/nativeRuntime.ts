@@ -15,13 +15,16 @@ type RuntimeOptions = {
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
   models?(): Promise<Array<{ id: string; name: string }>>;
+  modelSettings?(): { useModelProxy: boolean; connectionId: string | null };
+  modelCatalog?(useModelProxy?: boolean, connectionId?: string | null): Promise<{ models: Array<{ id: string; name: string; provider?: string }>; accounts: unknown[]; proxyingEnabled: boolean }>;
   voiceAvailable?(): Promise<boolean>;
+  voiceGeneration?(): number;
   settings?(): { enableAutopilotByDefault: boolean; riskInstructions: string; skillNotes: string };
   updateApprovalSettings?(settings: { enableAutopilotByDefault: boolean; riskInstructions: string }): Promise<void>;
   updateSkillNotes?(text: string): Promise<void>;
   updateSystemPrompt?(systemPrompt: string): Promise<void>;
   updateName?(name: string): Promise<void>;
-  updateModelSelection?(provider: string, model: string): Promise<void>;
+  updateModelSelection?(provider: string, model: string, proxy?: { useModelProxy?: boolean; connectionId?: string | null }): Promise<void>;
   report?(event: { operationId: string; status: number; error?: string }): void;
   state(): { configured: boolean; assistant_name: string; model: string; provider?: string; provider_connected?: boolean; system_prompt?: string };
   validate(schema: Schema, input: unknown): void;
@@ -66,13 +69,14 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
   let invalidated = false;
   const invalidationListeners = new Set<() => void>();
   const openStreams = new Set<() => void>();
+  let voiceCheck: { generation: number; available: boolean; pending: boolean; checkedAt: number } | undefined;
   const agent = () => ({ id: sessions.agentId, name: options.state().assistant_name,
     shortDescription: 'Assistant on this phone',
     systemPrompt: options.state().system_prompt ?? '',
     enableAutopilotByDefault: options.settings?.().enableAutopilotByDefault ?? false,
     riskInstructions: options.settings?.().riskInstructions ?? '',
     examplePhrases: DEFAULT_AGENT_EXAMPLE_PHRASES.map(example => ({ ...example })),
-    providerSettings: { chatProvider: options.state().provider ?? 'codex', chatModel: options.state().model } });
+    providerSettings: { chatProvider: options.state().provider ?? 'codex', chatModel: options.state().model, ...options.modelSettings?.() } });
   function admit(input: PrivateNativeRuntimeRequest) {
     if (invalidated || !options.state().configured) throw new Error('Mobile runtime is unavailable');
     if (!object(input) || input.version !== 1 || !operations.has(input.operationId) ||
@@ -138,11 +142,21 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
   return {
     version: 1, kind: 'mobile',
     async getConnectionState() {
-      let voiceAvailable = false;
-      if (!invalidated && options.state().configured && options.state().provider === 'codex' && options.state().provider_connected === true) {
-        try { voiceAvailable = await options.voiceAvailable?.() === true; } catch { /* Unverified account capability stays hidden. */ }
+      const state = options.state();
+      const generation = options.voiceGeneration?.() ?? 0;
+      if (!invalidated && state.configured && state.provider === 'codex' && state.provider_connected === true) {
+        if (!voiceCheck || voiceCheck.generation !== generation || (!voiceCheck.pending && Date.now() - voiceCheck.checkedAt >= 30000)) {
+          const check: NonNullable<typeof voiceCheck> = { generation, available: voiceCheck?.generation === generation && voiceCheck.available, pending: true, checkedAt: Date.now() };
+          voiceCheck = check;
+          // Voice discovery cannot hold local chat readiness behind an account RPC.
+          void Promise.resolve().then(() => options.voiceAvailable?.()).then(available => {
+            if (!invalidated && voiceCheck === check && (options.voiceGeneration?.() ?? 0) === generation) check.available = available === true;
+          }).catch(() => { check.available = false; }).finally(() => { check.pending = false; check.checkedAt = Date.now(); });
+        }
+      } else {
+        voiceCheck = undefined;
       }
-      return { version: 1, state: invalidated ? 'disconnected' : options.state().configured ? 'ready' : 'setup', deviceId: sessions.deviceId, voiceAvailable: !invalidated && voiceAvailable };
+      return { version: 1, state: invalidated ? 'disconnected' : state.configured ? 'ready' : 'setup', deviceId: sessions.deviceId, voiceAvailable: !invalidated && voiceCheck?.generation === generation && voiceCheck.available === true };
     },
     onInvalidated(listener) { invalidationListeners.add(listener); return () => { invalidationListeners.delete(listener); }; },
     invalidate() {
@@ -241,11 +255,16 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           }
           case 'getAgentCodexMemories': return response(200, options.memories ? await options.memories() : { status: 'unavailable', documents: [] });
           case 'getAgentModelCatalog': {
-            if (!options.models || input.query.connectionId !== undefined || input.query.useModelProxy === 'true') throw new Error('Account model catalog unavailable');
-            const models = await options.models();
-            return response(200, { success: true,
-              settings: { provider: options.state().provider ?? 'codex', model: options.state().model },
-              catalog: { defaultModel: options.state().model, models: models.map(model => ({ ...model, provider: options.state().provider ?? 'codex' })) } });
+            const saved = options.modelSettings?.() ?? { useModelProxy: false, connectionId: null };
+            const useModelProxy = bool(input.query.useModelProxy, saved.useModelProxy);
+            const requestedConnection = input.query.connectionId;
+            if (Array.isArray(requestedConnection)) throw new Error('One model connection required');
+            const connectionId = useModelProxy ? requestedConnection ?? saved.connectionId : null;
+            if (!options.models || !options.modelCatalog && (connectionId !== null || useModelProxy)) throw new Error('Account model catalog unavailable');
+            const value = options.modelCatalog ? await options.modelCatalog(useModelProxy, connectionId) : { models: await options.models(), accounts: [], proxyingEnabled: false };
+            return response(200, { success: true, accounts: value.accounts, proxyingEnabled: value.proxyingEnabled,
+              settings: { provider: options.state().provider ?? 'codex', model: options.state().model, ...saved },
+              catalog: { defaultModel: options.state().model, models: value.models.map(model => ({ ...model, provider: ('provider' in model ? model.provider : undefined) ?? options.state().provider ?? 'codex' })) } });
           }
           case 'getAgentSkillOverview': return response(200, { success: true, agentId: sessions.agentId, skills: { text: options.settings?.().skillNotes ?? '', globalSkills: [] } });
           case 'updateAgentSkills': {
@@ -273,8 +292,8 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           }
           case 'updateAgentModelSelection': {
             const body = input.body as { provider: string; model: string; useModelProxy?: boolean; connectionId?: string | null };
-            if (!options.updateModelSelection || body.connectionId != null || body.useModelProxy === true) throw new Error('Account model selection unavailable');
-            await options.updateModelSelection(body.provider, body.model);
+            if (!options.updateModelSelection) throw new Error('Account model selection unavailable');
+            await options.updateModelSelection(body.provider, body.model, { useModelProxy: body.useModelProxy, connectionId: body.connectionId });
             return response(200, { success: true });
           }
 

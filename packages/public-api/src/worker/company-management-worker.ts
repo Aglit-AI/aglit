@@ -2,6 +2,7 @@
  * Public API - Company / Organization / Team role management and scoped Aglit proposals.
  */
 
+import { accountPasskeyPolicy } from '../services/passkey-service';
 import { Hono, type Context, type Next } from 'hono';
 
 import { UserInformationService } from '../core/services/user-information-service';
@@ -59,6 +60,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, TeamAccessEnv, GmailSen
   USER_REGISTRY: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
   USER_SESSIONS: KVNamespace;
+  PASSKEY_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
@@ -834,6 +836,8 @@ const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
     return c.json({ success: false, error: 'Invalid or expired access token' }, 401);
   }
 
+  if ((await accountPasskeyPolicy(c.env, googleUserInfo.email)).enabled)
+    return c.json({ success: false, error: 'Passkey verification required. Sign in to Aglit again.' }, 401);
   const existingUser = await userService.getUserByEmail(googleUserInfo.email);
   if (!existingUser) {
     return c.json({ success: false, error: 'User account not found' }, 404);

@@ -1,3 +1,4 @@
+import { mobileAppBoundDomains } from '../../config/mobileBrowserPolicy';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import {
@@ -416,7 +417,7 @@ export function MobileAuthenticatedWebViewPage({
       behavior={Platform.OS === 'android' ? 'padding' : undefined}
       enabled={Platform.OS === 'android' && nativeKeyboardVisible}
     >
-      <WebView
+      <WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains}
         key={processGeneration}
         ref={webViewRef}
         source={documentSource}

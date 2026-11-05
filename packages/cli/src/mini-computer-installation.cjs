@@ -62,7 +62,7 @@ foreach($p in $paths){
 [Console]::Write('verified')`;
     const output = execFileSync(path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
       ['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
-      {input:JSON.stringify({...locations,file,owner}),encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:4096});
+      {input:JSON.stringify({...locations,file,owner}),encoding:'utf8',windowsHide:true,timeout:60000,maxBuffer:4096});
     need(output === 'verified');
   }
   need(stamp(before) === stamp(fs.lstatSync(file)));

@@ -27,7 +27,6 @@ async function createUi(interactive) {
   }
   return {
     interactive: true,
-    ssh: initialValue => answer(p.confirm({ message: 'Allow SSH between your devices', initialValue, active: 'Yes', inactive: 'No' })),
     name: initialValue => answer(p.text({ message: 'Name this computer', placeholder: initialValue, defaultValue: initialValue,
       validate: value => value && (!value.trim() || value.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(value)) ? 'Use 1–100 printable characters.' : undefined })),
     provider: (providers, preferred) => answer(p.select({ message: 'Choose your AI provider', initialValue: preferred,
@@ -43,8 +42,10 @@ async function createUi(interactive) {
     pipelines(value) {
       p.note((value.devices.length ? value.devices.map(device => `${clean(device.name)}${device.platform ? ' · ' + clean(device.platform) : ''}`).join('\n') + '\n\n' : 'No authorized pipeline devices.\n\n'), 'Pipeline devices');
     },
-    account: email => answer(p.select({ message: 'Aglit account', initialValue: 'keep',
-      options: [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] })),
+    account: email => answer(p.select({ message: 'Aglit account', initialValue: email ? 'keep' : 'local',
+      options: email ? [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] :
+        [{value:'local',label:'Continue locally'},{value:'login',label:'Sign in to Aglit',hint:'Access your teams and other computers'}] })),
+    anywhereAccess: () => answer(p.confirm({message:'Enable Anywhere Access',initialValue:false,active:'Yes',inactive:'Not now'})),
     modelConnection: (connections, preferred) => answer(p.select({ message:'AI provider', initialValue:preferred,
       options:connections.map(value=>({value:value.id,label:clean(value.name),hint:value.kind==='remote'?'Shared account':'This computer'})) })),
     async step(label, action) {

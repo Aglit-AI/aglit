@@ -1,3 +1,4 @@
+import * as Linking from 'expo-linking';
 import type {
   HeadersInput,
   PublicApiHeaderResolver,
@@ -20,6 +21,7 @@ export const createMobilePublicApiClient = (
   options?: MobilePublicApiClientOptions
 ) =>
   createPublicApiClient({
+    openPasskeyPage: async url => { await Linking.openURL(url); },
     baseUrl: apiBaseUrl.replace(/\/+$/, ''),
     credentials: options?.credentials ?? 'include',
     headers: options?.headers,

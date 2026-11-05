@@ -1,3 +1,4 @@
+import { mobileAppBoundDomains } from '../config/mobileBrowserPolicy';
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Asset } from 'expo-asset';
@@ -110,7 +111,7 @@ export function StartupSplash({ onPlaybackComplete }: StartupSplashProps): React
   return (
     <View style={styles.container}>
       {videoHtml ? (
-        <WebView
+        <WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains}
           source={{ html: videoHtml }}
           style={styles.video}
           originWhitelist={['*']}

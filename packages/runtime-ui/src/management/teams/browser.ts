@@ -106,7 +106,10 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const form = el('form'); form.className = 'access-add';
         const email = el('input'); email.type = 'email'; email.required = true; email.maxLength = 254; email.placeholder = 'person@example.com'; email.setAttribute('aria-label', team.teamName + ' email');
         const save = el('button', 'Send invitation'); save.type = 'submit'; save.className = 'primary';
-        append(form, email, save); append(card, form);
+        const accessCodeNotice = el('p', 'Invitees must accept the email invitation and enter a one-time access code displayed on one of this team’s devices before connecting. Ask someone with access to a team device for the code.');
+        accessCodeNotice.className = 'muted'; accessCodeNotice.id = 'team-access-code-' + team.teamId;
+        email.setAttribute('aria-describedby', accessCodeNotice.id);
+        append(form, email, save); append(card, form, accessCodeNotice);
         form.onsubmit = async event => {
           event.preventDefault();
           const recipient = email.value.trim().toLowerCase();
