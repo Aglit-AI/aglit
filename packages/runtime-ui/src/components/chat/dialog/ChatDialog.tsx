@@ -7349,7 +7349,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           isFullscreenOverride={
             isPersistentLiveStreamExpanded && shouldRenderPublicStreamOnlyLayout
           }
-          showControls={isPersistentLiveStreamExpanded && !shouldRenderPublicSplitLayout}
+          showControls={isPersistentLiveStreamExpanded}
           showFooter={isPersistentLiveStreamExpanded}
           borderless={true}
           className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
@@ -7372,9 +7372,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             void handleOpenComputerWithSplitReveal();
           }}
           onOpenTerminal={handleOpenTerminal}
-          showDesktopActionControls={
-            isPersistentLiveStreamExpanded && shouldRenderPublicStreamOnlyLayout
-          }
+          showDesktopActionControls={isPersistentLiveStreamExpanded}
           showAppPickerControl={false}
         />
       </PersistentLiveStreamSurface>
