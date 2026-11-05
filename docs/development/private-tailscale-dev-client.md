@@ -50,7 +50,15 @@ Live-development WebViews admit a trusted top-frame reload requested by Vite aft
 A prepared Metro working directory can still serve live source through symlinks.
 Check the real path of the entry, App and changed module before diagnosing a
 source mismatch. A running packager status does not prove updates compile: inspect
-the current bundle response and HMR update stream. Keep source mappings for shared
+the current bundle response and HMR update stream. React Native's Metro HMR client
+does not reconnect its closed socket after a Metro restart. A connected Vite
+WebView does not establish native Fast Refresh adoption: after restarting Metro,
+reload the native Dev runtime and confirm its current host revision and actual
+changed behavior before asking for acceptance. The private gateway records bounded
+`private-dev-hmr-socket` upgrade/close receipts separately for Metro `/hot` and Vite;
+an upgrade alone does not prove that a phone applied an update. Manifest request
+receipts include only the numeric native app build when its User-Agent supplies it.
+Keep source mappings for shared
 crypto exports in Metro. Do not add `@refresh reset` to the computer registry hook
 or dispose an unchanged native binding when Fast Refresh reapplies its effects.
 Metro's disabled package-export resolver must still honor the crypto package's
@@ -141,8 +149,13 @@ URL and throw for an embedded file bundle; the private Metro source still uses
 development JavaScript and Fast Refresh. The normal native packager provider is
 also pinned to private HTTPS rather than guessing a LAN address.
 After React loads, the connection adapter checks the private manifest, admits
-only HTTPS Metro assets on `metro.aglit.app`, and uses React Native reload to
-connect live source. It retries while active and records connection state in native logs without an on-screen banner.
+only HTTPS Metro assets on `metro.aglit.app`, and downloads the complete JavaScript
+into React Native's shared URL cache before switching. A successful manifest must
+not replace the working installed UI while its bundle is failing or downloading.
+Manifest/bundle failures keep that UI, show the bounded Dev error with Retry Metro,
+and remain eligible for retry. This native adapter change requires a signed Dev
+build; renderer HMR cannot install it. It retries while active and records
+connection state in native logs.
 An unreachable private server keeps the bundled UI; private API operations still
 require Tailscale. A manifest alone does not prove a visible Aglit window. Verify native startup on a
 physical phone before uploading, and distinguish its OS from the reporting phone.

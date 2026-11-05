@@ -15,6 +15,14 @@ For Metro repairs, also verify native-host adoption: unchanged screen updates
 retain the host, while a changed host implementation replaces the stale binding.
 Then exercise speech and its actual tool receipt in that adopted host. Receiving
 updated JavaScript without replacing an outdated runtime closure is not a pass.
+After a Metro restart, require native reload and a new current host receipt;
+React Native's closed HMR socket does not reconnect automatically. A Vite
+WebView update cannot satisfy that gate. Record the installed Dev build and
+distinguish an installed fallback from the actual live native bundle. Exercise
+the cold bundle-failure case in the owning Mobile `reconnect` workflow: retain
+the usable installed UI, surface the Metro error and retry, then verify native
+adoption and the spoken browser action after recovery. Keep native adapter
+checks pending until that exact signed candidate has been exercised.
 After that replacement, verify the retained desktop/browser surface still has
 valid geometry and can be controlled without reopening or resizing its view.
 For a Dev startup failure, capture the module/Metro error on the device and verify

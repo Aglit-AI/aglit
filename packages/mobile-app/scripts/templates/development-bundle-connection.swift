@@ -7,6 +7,7 @@ private final class AglitDevConnection {
   private var probing = false
   private var timer: Timer?
   private var observers: [NSObjectProtocol] = []
+  private var lastFailure: String?
   private weak var window: UIWindow?
 
   private init() {
@@ -40,7 +41,7 @@ private final class AglitDevConnection {
     var request = URLRequest(url: origin, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
     request.setValue("ios", forHTTPHeaderField: "expo-platform")
     request.setValue("application/expo+json,application/json", forHTTPHeaderField: "accept")
-    URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+    URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
       var bundle: URL?
       if (response as? HTTPURLResponse)?.statusCode == 200,
          let data, let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -49,18 +50,57 @@ private final class AglitDevConnection {
          url.scheme == "https", url.host == "metro.aglit.app" {
         bundle = url
       }
-      let selected = bundle
-      DispatchQueue.main.async {
-        guard let self else { return }
-        self.probing = false
-        guard let selected else {
-          NSLog("[AglitDev] Private Metro unavailable; keeping bundled UI")
+      guard let selected = bundle else {
+        self?.finishFailure("Metro manifest: " + (error?.localizedDescription ?? "HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)"))
+        return
+      }
+      // A valid manifest does not establish that its bundle can load. Keep the
+      // working installed UI until the complete JavaScript is in the URL cache
+      // used by React Native, rather than switching into a long white screen.
+      var source = URLRequest(url: selected, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 120)
+      source.setValue("application/javascript", forHTTPHeaderField: "accept")
+      URLSession.shared.dataTask(with: source) { [weak self] bytes, response, error in
+        guard let response = response as? HTTPURLResponse, response.statusCode == 200,
+              response.url?.scheme == "https", response.url?.host == "metro.aglit.app",
+              let bytes, !bytes.isEmpty else {
+          let metroError = bytes.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["message"] as? String
+          self?.finishFailure("Metro bundle: " + (metroError ?? error?.localizedDescription ?? "HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)"))
           return
         }
-        self.liveBundleURL = selected
-        NSLog("[AglitDev] Switching from bundled UI to private Metro")
-        RCTTriggerReloadCommandListeners("Private development server connected")
-      }
+        // Store explicitly as well: the bridge uses a separate URLSession.
+        URLCache.shared.storeCachedResponse(CachedURLResponse(response: response, data: bytes), for: source)
+        DispatchQueue.main.async {
+          guard let self else { return }
+          self.probing = false
+          guard UIApplication.shared.applicationState == .active else { return }
+          self.lastFailure = nil
+          self.liveBundleURL = selected
+          NSLog("[AglitDev] Switching from bundled UI to private Metro")
+          RCTTriggerReloadCommandListeners("Private development server connected")
+        }
+      }.resume()
     }.resume()
+  }
+
+  private func finishFailure(_ failure: String) {
+    let safe = String(failure
+      .replacingOccurrences(of: "https?://[^\\s\"'<>]+", with: "[URL]", options: .regularExpression)
+      .replacingOccurrences(of: "(?i)Bearer\\s+[^\\s\"'<>]+", with: "Bearer [redacted]", options: .regularExpression)
+      .prefix(1600))
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.probing = false
+      NSLog("[AglitDev] %@; keeping bundled UI", safe)
+      guard self.lastFailure != safe, UIApplication.shared.applicationState == .active,
+            let root = self.window?.rootViewController, root.presentedViewController == nil else { return }
+      self.lastFailure = safe
+      let alert = UIAlertController(title: "Development source failed", message: safe, preferredStyle: .alert)
+      alert.addAction(UIAlertAction(title: "Keep installed UI", style: .cancel))
+      alert.addAction(UIAlertAction(title: "Retry Metro", style: .default) { [weak self] _ in
+        self?.lastFailure = nil
+        self?.probe()
+      })
+      root.present(alert, animated: true)
+    }
   }
 }
