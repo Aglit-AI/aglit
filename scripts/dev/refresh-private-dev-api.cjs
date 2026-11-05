@@ -46,9 +46,9 @@ async function refresh(){
  const deadline=Date.now()+30000;
  while(Date.now()<deadline){
   try{
-   const response=await fetch('http://127.0.0.1:58887/favicon.png',{headers:{Host:'console.aglit.app'},signal:AbortSignal.timeout(3000)});
-   const bytes=new Uint8Array(await response.arrayBuffer());
-   if(response.status===200&&bytes[0]===137&&bytes[1]===80){console.log('Private Dev API rebuilt and responding; no Worker was deployed.');return;}
+   const response=await fetch('http://127.0.0.1:58887/health',{headers:{Host:'console.aglit.app'},signal:AbortSignal.timeout(3000)});
+   const health=await response.json();
+   if(response.status===200&&health.status==='healthy'&&health.environment==='development'){console.log('Private Dev API rebuilt and responding; no Worker was deployed.');return;}
   }catch{}
   await new Promise(resolve=>setTimeout(resolve,500));
  }

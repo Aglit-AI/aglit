@@ -113,6 +113,10 @@ const externalModules = [
 ];
 
 function stageMainRuntimeResources(outputDir) {
+  // Automerge's Node entry loads this pinned vendor asset beside its bundled JS.
+  const automergeWasm = path.join(path.dirname(require.resolve('@automerge/automerge')), 'automerge_wasm_bg.wasm');
+  fs.copyFileSync(automergeWasm, path.join(outputDir, 'automerge_wasm_bg.wasm'));
+
   assertWindowsReleaseInputCoverage(packageDir, [
     ...rootSkillRuntimeResources.map(relative => path.resolve(packageDir, '../root-workspace', relative)),
     path.resolve(packageDir, '../../scripts/deploy/original-launch-context.py'),
@@ -280,6 +284,9 @@ async function build() {
           setup(build) {
             build.onResolve({ filter: /^@aglit-ai\/types$/ }, () => ({
               path: path.resolve(packageDir, '../types/src/index.ts'),
+            }));
+            build.onResolve({ filter: /^@aglit-ai\/types\/generated\/runtime-api-types$/ }, () => ({
+              path: path.resolve(packageDir, '../types/src/generated/runtime-api-types.ts'),
             }));
             build.onResolve({ filter: /^@aglit-ai\/runtime-api\/node\/approvals\// }, args => ({
               path: path.resolve(packageDir, '../runtime-api/src/node',

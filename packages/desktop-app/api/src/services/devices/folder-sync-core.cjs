@@ -396,9 +396,9 @@ class FolderSyncCore {
         delete context.receipt.auth_challenge_id;delete context.receipt.console_url;await this.persist(context);});
       if(pending&&this.timer)this.wake();
     } catch(error) {
-      const receipt=await json(location.receipt,{});receipt.status=/budget/i.test(error.message)?'limited':'blocked';receipt.message=error.message;
+      const receipt=await json(location.receipt,{}),message=error instanceof Error?error.message:String(error);receipt.status=/budget/i.test(message)?'limited':'blocked';receipt.message=message||'Synchronization failed';receipt.configuration_hash=hash(JSON.stringify(record.folder));
       receipt.failures=Math.min(8,(receipt.failures||0)+1);receipt.retry_at=this.now()+Math.min(300000,30000*2**receipt.failures)+Math.floor(Math.random()*5000);
-      if(error.code==='MODEL_AUTHENTICATION_REQUIRED'){receipt.message='Complete the peer computer’s existing Remote Access verification, then sync again.';if(error.challengeId)receipt.auth_challenge_id=error.challengeId;if(error.consoleUrl)receipt.console_url=error.consoleUrl;}
+      if(error?.code==='MODEL_AUTHENTICATION_REQUIRED'){receipt.message='Complete the peer computer’s existing Remote Access verification, then sync again.';if(error.challengeId)receipt.auth_challenge_id=error.challengeId;if(error.consoleUrl)receipt.console_url=error.consoleUrl;}
       await atomic(location.receipt,JSON.stringify(receipt));
     }
   }

@@ -6,6 +6,7 @@ import { NativeHistoryAccessError } from '../services/provider/codex-session-his
 import { createModelConnectionsRouter } from './model-connections-router';
 import { createNativePipelinesRouter } from './native-pipelines-router';
 import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
+import { createRemoteAgentFolderSyncRouter } from './agent-folder-sync-handlers';
 import { createRemotePipelinesRouter } from './remote-pipelines-router';
 import { createRemoteAccessBootstrapRouter } from './remote-access-bootstrap-router';
 import { createPrivateSitesRouter } from './private-sites-router';
@@ -1009,6 +1010,8 @@ const createSurfaceApiRouter = (): Router => {
   router.use(admitNativeHistoryRoute);
   // Express only exposes URL selectors after matching the custom route.
   router.param('sessionId', (req, res, next) => { void admitNativeHistoryRoute(req, res, next); });
+  router.use('/agents', lazyMount(() => createRemoteAgentFolderSyncRouter(
+    container.resolve<FileStorageManager>('StorageManager'))));
   router.use('/ssh', lazyMount(createSshTunnelRouter));
   router.use('/models', lazyMount(() => createModelConnectionsRouter()));
   router.use('/system', lazyMount(createRemoteSystemSettingsRouter));

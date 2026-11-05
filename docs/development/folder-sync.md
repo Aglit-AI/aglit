@@ -136,6 +136,23 @@ and a Windows case-only rename propagated. Native filesystem notifications
 also propagated edits automatically in both directions. These used an injected in-process channel with no
 subprocesses/listening ports; no development repository was synchronized.
 
-Authenticated cross-computer Tailscale/Cloudflare operation, installed settings
-UI and macOS filesystem acceptance remain unverified. No deployment, native
-build, repository synchronization or automatic fleet enrollment was performed.
+On November 5, 2026, a disposable folder also exercised the real native Dev
+runtimes on Agle and Mike through the existing private Aglit gateway and HTTPS
+Tailscale Serve transport. Normal owner pairing, pinned device identity and the
+encrypted channel remained required. Mike-to-Agle transfer and an automatic
+Agle-to-Mike filesystem edit matched SHA-256 hashes. Independent edits remained
+as two conflict versions, both were retained in recovery on both Macs, and the
+explicit resolution converged to the same file hash after a Dev runtime restart.
+Membership was configured separately on the two runtimes for this check.
+
+The native surface mounts these routes directly behind remote channel and owner
+admission; they must not fall through to the localhost SDK proxy. Runtime schema
+imports use the same generated source as route matching, and Electron bundles
+include Automerge's pinned WASM asset beside their JavaScript. Native bootstrap
+does not send the legacy optional `cryptoEnabled` flag; encryption is enforced
+by the existing channel. Private Dev gateway refresh uses its development health
+endpoint rather than requiring a favicon asset.
+
+Production Cloudflare operation, installed settings UI save/reopen, full repository
+synchronization and automatic account-wide enrollment remain unverified or
+unfinished. No production deployment or native binary build was performed.

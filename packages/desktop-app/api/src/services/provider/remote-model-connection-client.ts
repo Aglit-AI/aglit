@@ -66,8 +66,8 @@ export async function requestPrivateDevice(deps: {
         const bootstrap = await fetch(url('/auth'), { method: 'POST', redirect: 'error', signal: AbortSignal.any([lifetime,AbortSignal.timeout(15000)]),
           headers: { authorization:'Bearer '+owner.token,'content-type':'application/json','x-aglit-user-email':owner.email,
             'x-aglit-bootstrap-version':'2','x-aglit-bootstrap-nonce':requestNonce },
-          body: JSON.stringify({cryptoEnabled:true,clientInstanceId:held.clientId,signingPublicKey,signingKeyAlgorithm:'Ed25519',encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256',...verification}) });
-        if (!bootstrap.ok || Number(bootstrap.headers.get('content-length') ?? 0)>65536) { await bootstrap.body?.cancel(); throw Error('Model endpoint authentication denied'); }
+          body: JSON.stringify({clientInstanceId:held.clientId,signingPublicKey,signingKeyAlgorithm:'Ed25519',encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256',...verification}) });
+        if (!bootstrap.ok || Number(bootstrap.headers.get('content-length') ?? 0)>65536) { await bootstrap.body?.cancel(); throw Error('Model endpoint authentication denied (HTTP '+bootstrap.status+')'); }
         const reader=bootstrap.body?.getReader(); if(!reader)throw Error('Invalid model authentication response');
         const chunks:Uint8Array[]=[];let size=0;
         try { for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>65536)throw Error('Invalid model authentication response');chunks.push(next.value)} }
@@ -149,10 +149,26 @@ export async function requestPrivateDevice(deps: {
     } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
     response = new Response(Buffer.concat(chunks), { status: response.status, headers: response.headers });
   }
-  if (response.status===401) { held.auth=undefined; await response.body?.cancel(); throw Error('Model endpoint session expired; reconnect the endpoint'); }
+  let rejectionCode='';
+  if(response.status===401)try{
+    const denial=await response.clone().json() as {code?:unknown;reason?:unknown;error?:unknown};
+    const value=denial.code??denial.reason??denial.error;
+    if(typeof value==='string'&&/^[a-zA-Z][a-zA-Z0-9_]{0,95}$/.test(value))rejectionCode=value;
+  }catch{ /* Encrypted denials are inspected only after verified decoding. */ }
   const key = deriveRemoteSessionAesKeyFromEcdh(encryption);
-  return decodeRemoteHttpResponse(response, { requestNonce: prepared.headers['x-aglit-request-nonce'], isEnvelope: isRemoteSessionEncryptedPayload,
+  response = await decodeRemoteHttpResponse(response, { requestNonce: prepared.headers['x-aglit-request-nonce'], isEnvelope: isRemoteSessionEncryptedPayload,
     decrypt: envelope => decryptRemoteSessionPayload(key, envelope) });
+  if (response.status===401) {
+    held.auth=undefined;
+    // Only machine-readable denial identifiers, never response bodies or secrets.
+    let reason=rejectionCode?' ('+rejectionCode+')':'';
+    try { const denial=await response.json() as {code?:unknown;reason?:unknown;error?:unknown};
+      const value=denial.code??denial.reason??denial.error;
+      if(typeof value==='string'&&/^[a-zA-Z][a-zA-Z0-9_]{0,95}$/.test(value))reason=' ('+value+')';
+    } catch { await response.body?.cancel().catch(()=>undefined); }
+    throw Error('Private device request unauthorized'+reason+'; reconnect the endpoint');
+  }
+  return response;
 }
 
 /** Models and SSH share the same verified viewer bootstrap and encrypted channel. */
