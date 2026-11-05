@@ -3753,7 +3753,6 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
   }
 
   routeApp.get(WORKSPACE_BRANDING_LOGO_PATH, handleWorkspaceBrandingLogoRequest);
-  routeApp.get('/remote-access/api/workspace-branding/logo', handleWorkspaceBrandingLogoRequest);
   // Account-level discovery stays outside the encrypted remote-access namespace.
   // Pipeline contents remain on each device's encrypted transport.
   routeApp.get(REMOTE_PIPELINE_DEVICE_CATALOG_PATH, async c => {
