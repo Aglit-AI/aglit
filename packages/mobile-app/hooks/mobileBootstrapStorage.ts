@@ -4,6 +4,7 @@ export type MobileBootstrapStorageKeys = {
   refreshToken: string;
   userEmail: string;
   oauthProvider: string;
+  publicSessionId: string;
   csrfToken: string;
   remoteSessionToken: string;
   remoteSessionId: string;
@@ -35,7 +36,7 @@ export const readMobileBootstrapStorage = async (
     readItem(keys.refreshToken),
     readItem(keys.userEmail),
     readItem(keys.oauthProvider),
-    readItem('aglit_public_session_id'),
+    readItem(keys.publicSessionId),
     readItem(keys.csrfToken),
     readItem(keys.remoteSessionToken),
     readItem(keys.remoteSessionId),

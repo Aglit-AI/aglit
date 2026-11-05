@@ -1,3 +1,4 @@
+import { scopedMobileStorageKey } from '../config/mobileStorageKeys';
 import { sha256 } from '@noble/hashes/sha256';
 // @ts-ignore -- node-forge has no bundled declarations in the mobile workspace.
 import forge from 'node-forge';
@@ -15,7 +16,7 @@ import {
 const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 export const mobileDeviceIdentityStorageKey = (accountId: string, deviceId: string) =>
-  `aglit_verified_device_identity_${hex(sha256(JSON.stringify([accountId.trim().toLowerCase(), deviceId])))}`;
+  scopedMobileStorageKey(`aglit_verified_device_identity_${hex(sha256(JSON.stringify([accountId.trim().toLowerCase(), deviceId])))}`);
 
 export function verifyMobileDeviceIdentitySignature(
   publicKeyBase64: string,
@@ -56,7 +57,7 @@ const nativeIdentityCrypto = {
   verifyRsa: verifyMobileDeviceIdentitySignature,
 };
 
-const enrollmentStorageKey = (account: string) => `aglit_client_enrollment_${hex(sha256(account))}`;
+const enrollmentStorageKey = (account: string) => scopedMobileStorageKey(`aglit_client_enrollment_${hex(sha256(account))}`);
 export async function verifyNativeClientEnrollment(certificate: RemoteClientEnrollment, input: {
   account: string; targetDeviceId: string; signingPublicKey: string; encryptionPublicKey: string;
 }) {

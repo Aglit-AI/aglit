@@ -51,3 +51,5 @@ node --test packages/desktop-app/scripts/dev-user-data.test.cjs packages/desktop
 ```
 
 Mobile saved sign-in, pairing keys, remote sessions and the selected device are scoped to the configured API origin. The production origin retains its original storage names; development origins use lossless SecureStore-compatible suffixes and never import production values. Switching a QA shell to `.app` therefore requires that environment’s ordinary sign-in and pairing while leaving production records intact.
+
+Native authentication, WebView session writes and bootstrap restoration consume the same scoped key definitions. Public-session IDs, verified identity pins, enrollment certificates and pending invitations follow that origin scope too; no legacy hardcoded storage read may import production records into development. OAuth callback defaults derive from the configured API host rather than the production hostname.
