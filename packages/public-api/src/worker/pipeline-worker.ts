@@ -66,8 +66,9 @@ pipelineApp.get('/api/pipeline/retirement-archive', async c => {
   return new Response(result.body as unknown as BodyInit, { status: result.status, headers });
 });
 
-// Current UI uses /remote-access/api/pipelines and the existing encrypted device
-// transport. Old cloud callers get a terminal response without any KV/DO access.
+// Current UI discovers devices through /users/me/remote-pipeline-devices and reads
+// /remote-access/api/pipelines with an explicit device over the encrypted transport.
+// Old cloud callers get a terminal response without any KV/DO access.
 for (const route of PUBLIC_API_SCHEMA_ROUTE_DEFINITIONS) {
   if (route.externalPath !== '/api/pipeline' && !route.externalPath.startsWith('/api/pipeline/')) continue;
   if (route.externalPath === '/api/pipeline/retirement-archive') continue;

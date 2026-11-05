@@ -278,7 +278,6 @@ const normalizeRuntimeAgentId = (value: string | null | undefined): string | nul
 import {
   getApiBaseUrl,
   getDesktopLocalApiBaseUrl,
-  getApiUrl,
   clearPublicChatAuthSessionId,
   clearRemoteSessionId,
   clearRemoteSessionToken,
@@ -294,7 +293,6 @@ import {
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
   REMOTE_SESSION_TOKEN_STORAGE_KEY,
   REMOTE_API_PREFIX,
-  getRemoteUserAuthHeaders,
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
   setRemoteSessionId,
@@ -3944,7 +3942,9 @@ export class RuntimeAPI {
       // route creates an error/toast loop that can saturate the renderer.
       return { authenticated: true };
     }
-    const routePath = this.getRoutePath(RuntimeApiEndpoint.CHECK_AUTH);
+    const routePath = effectiveContext === 'remote' && getRemoteSessionToken()
+      ? this.getRoutePath(RuntimeApiEndpoint.CHECK_ESTABLISHED_REMOTE_AUTH)
+      : this.getRoutePath(RuntimeApiEndpoint.CHECK_AUTH);
     const path = routePath;
     const pathWithSession = (() => {
       if (typeof window === 'undefined') {
@@ -4151,24 +4151,12 @@ export class RuntimeAPI {
           throw new Error('Remote account or device changed during identity verification');
         }
       };
-      const authUrl = getApiUrl('/auth');
-      const headers: Record<string, string> = {
-        ...getRemoteUserAuthHeaders(),
-        'X-Requested-With': 'XMLHttpRequest',
-        'Cache-Control': 'no-cache',
-      };
-      if (sessionToken) {
-        headers['X-Aglit-Remote-Session'] = sessionToken;
-      }
-
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000);
       let payload: any = null;
       try {
-        const response = await fetch(authUrl, {
-          method: 'GET',
-          credentials: 'include',
-          headers,
+        const response = await this.fetchRaw('GET', '/auth/session', undefined, {
+          cache: 'no-store',
           signal: controller.signal,
         });
         if (!response.ok) {

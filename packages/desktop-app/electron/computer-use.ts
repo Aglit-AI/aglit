@@ -480,7 +480,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
       }
       case 'pipelines': {
         const current = await account();
-        const catalog = await publicRequest('/remote-access/api/pipelines', {}) as { authenticatedEmail?: string; transport?: string; devices?: unknown[] };
+        const catalog = await publicRequest('/users/me/remote-pipeline-devices', {}) as { authenticatedEmail?: string; transport?: string; devices?: unknown[] };
         if (catalog.authenticatedEmail?.toLowerCase() !== current.email.toLowerCase() || catalog.transport !== 'device-encrypted' || !Array.isArray(catalog.devices))
           throw new Error('The authenticated pipeline catalog could not be confirmed');
         return catalog;

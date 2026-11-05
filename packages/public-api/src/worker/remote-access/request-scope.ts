@@ -12,6 +12,7 @@ import { isVoiceWebSocketPath, readVoiceWebSocketProtocol } from './voice-websoc
 
 export class InvalidRemoteRequestScope extends Error {}
 export class RetiredWorkspaceVanity extends InvalidRemoteRequestScope {}
+export const REMOTE_PIPELINE_DEVICE_CATALOG_PATH = "/users/me/remote-pipeline-devices";
 export type RemoteRequestScope = {
   deviceIds: readonly string[];
   workspaceIds: readonly string[];
@@ -91,9 +92,11 @@ const id = (value: string): string => {
 export const isRemoteRequest = (request: Request): boolean => {
   const url = new URL(request.url);
   if (url.hostname.toLowerCase() === 'pipelines.aglit.ai' &&
+      url.pathname !== REMOTE_PIPELINE_DEVICE_CATALOG_PATH &&
       !/^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$|session\/sync$)/.test(url.pathname)) return false;
   const safe = request.method === "GET" || request.method === "HEAD";
-  return url.pathname === "/" ||
+  return url.pathname === REMOTE_PIPELINE_DEVICE_CATALOG_PATH ||
+    url.pathname === "/" ||
     /^\/(?:remote-access|employees|workspaces)(?:\/|$)/.test(url.pathname) ||
     (safe && [
       "/api/workspace-branding/logo",
@@ -210,7 +213,9 @@ export const resolveRemoteRouteInputs = (
     headerDevice?.trim() ||
     null;
   const cookieDevice =
-    !explicitDevice && !isExplicitLogin && pathname !== "/remote-access/api/pipelines"
+    !explicitDevice && !isExplicitLogin &&
+      pathname !== "/remote-access/api/pipelines" &&
+      pathname !== REMOTE_PIPELINE_DEVICE_CATALOG_PATH
       ? cookies["aglit_chat_device_id"]?.trim() || null
       : null;
   if (cookieDevice) add(devices, cookieDevice);

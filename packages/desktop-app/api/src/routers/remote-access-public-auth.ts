@@ -15,6 +15,7 @@ import {
   resolveManagedWorkspacePrimaryAgentId,
 } from '../services/workspace/workspace-service';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import type {
   RemoteAccessChatConfig,
   PublicChatAuthMode,
@@ -312,6 +313,7 @@ const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
   '/system/user-settings',
   '/system/user-settings/setup-status',
   AUTH_ROUTE,
+  '/auth/session',
 ]);
 
 export const isRemoteAccessAgentOptionalPath = (value: string | null | undefined): boolean =>
@@ -364,27 +366,6 @@ const buildRemoteSessionAuthSuccessPayload = (
   signingKeyRegistered: Boolean(session.signingPublicKey),
   encryptionKeyRegistered: Boolean(session.encryptionPublicKey),
 });
-
-const ensureSessionEncryptionBootstrap = async (
-  remoteSessionService: RemoteSessionService,
-  session: {
-    sessionId: string;
-    encryptionPublicKey?: string | null;
-    encryptionServerPublicKey?: string | null;
-  }
-): Promise<string | null> => {
-  if (!session.encryptionPublicKey || session.encryptionServerPublicKey) {
-    return session.encryptionServerPublicKey ?? null;
-  }
-
-  const repair = await remoteSessionService.repairEncryptionKeys(session.sessionId);
-  if (repair.repaired && repair.serverPublicKey) {
-    session.encryptionServerPublicKey = repair.serverPublicKey;
-    return repair.serverPublicKey;
-  }
-
-  return session.encryptionServerPublicKey ?? null;
-};
 
 const buildWorkspaceRemoteSessionBootstrapPayload = (
   session: {
@@ -706,6 +687,18 @@ const handleDeviceRemoteRouteAuthState = async (
     return false;
   }
 
+  // Retired clients polling the bootstrap URL get one metadata-free response.
+  // Token validity is deliberately not checked, and no challenge or cookie is issued.
+  const shouldResetChallenge =
+    req.query?.resetChallenge === '1' ||
+    sanitizeHeaderValue(req.headers?.['x-aglit-force-challenge-reset']) === '1';
+  const requirePairing = req.query?.pairDevice === '1';
+  if (!shouldResetChallenge && !requirePairing && getRemoteSessionToken(req)) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(409).json({ authenticated: false, reason: 'encrypted_session_required' });
+    return true;
+  }
+
   const trustedOAuthEmail = getTrustedOAuthEmail(req);
   if (!trustedOAuthEmail) {
     res.status(401).json({
@@ -720,8 +713,6 @@ const handleDeviceRemoteRouteAuthState = async (
   const userAgent = req.get('user-agent') ?? undefined;
   const clientInstanceId = getClientInstanceId(req);
   const clientIp = getClientIpAddress(req);
-  const host = req.get('Host') ?? undefined;
-  const existingToken = getRemoteSessionToken(req);
   const referenceAccess = await resolveReferenceAccessForRequest(req);
   const allowedEmailPatterns = normalizeAllowedEmailPatterns({
     allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
@@ -741,70 +732,10 @@ const handleDeviceRemoteRouteAuthState = async (
   }
   const expectedDeviceId = extractExpectedDeviceId(req, null);
   const resolvedAgentId = await resolveWorkspaceAuthAgentId(req);
-  const shouldResetChallenge =
-    req.query?.resetChallenge === '1' ||
-    sanitizeHeaderValue(req.headers?.['x-aglit-force-challenge-reset']) === '1';
-
-  const requirePairing = req.query?.pairDevice === '1';
   if (requirePairing && (req.remoteUser?.email?.trim().toLowerCase() !== trustedOAuthEmail ||
       !(await getSystemSettingsService().isAnywhereAccessEnabled()))) {
     res.status(403).json({ authenticated: false, error: 'device_pairing_scope_denied' });
     return true;
-  }
-
-  if (!shouldResetChallenge && !requirePairing && existingToken) {
-    const tokenResult = await remoteSessionService.validateSessionToken({
-      userEmail: trustedOAuthEmail,
-      sessionToken: existingToken,
-      userAgent,
-      ipAddress: clientIp,
-    });
-    if (tokenResult.session) {
-      await ensureSessionEncryptionBootstrap(remoteSessionService, tokenResult.session);
-      const ownerSession = await resolveScopedOwnerSessionPayload(req);
-      RemoteAccessAssetsServer.setRemoteSessionCookie(res, existingToken, host);
-      res.json({
-        ...buildRemoteSessionAuthSuccessPayload(tokenResult.session, existingToken, ownerSession),
-        ...(await buildRemoteResolvedContextPayload({
-          authenticatedEmail: trustedOAuthEmail,
-          deviceId: expectedDeviceId,
-          resolvedAgentId,
-          referenceAccess,
-        })),
-        aglitAccess: referenceAccess,
-      });
-      return true;
-    }
-  }
-
-  if (!shouldResetChallenge && !requirePairing) {
-    const deviceResult = await remoteSessionService.findActiveSessionForDevice({
-      userEmail: trustedOAuthEmail,
-      userAgent,
-      clientInstanceId,
-      ipAddress: clientIp,
-    });
-    if (deviceResult.session) {
-      await ensureSessionEncryptionBootstrap(remoteSessionService, deviceResult.session);
-      const rotatedToken = await remoteSessionService.rotateSessionToken(
-        deviceResult.session.sessionId
-      );
-      const ownerSession = await resolveScopedOwnerSessionPayload(req);
-      if (rotatedToken) {
-        RemoteAccessAssetsServer.setRemoteSessionCookie(res, rotatedToken, host);
-      }
-      res.json({
-        ...buildRemoteSessionAuthSuccessPayload(deviceResult.session, rotatedToken, ownerSession),
-        ...(await buildRemoteResolvedContextPayload({
-          authenticatedEmail: trustedOAuthEmail,
-          deviceId: expectedDeviceId,
-          resolvedAgentId,
-          referenceAccess,
-        })),
-        aglitAccess: referenceAccess,
-      });
-      return true;
-    }
   }
 
   const twoFactorRequired = requirePairing || await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
@@ -818,13 +749,6 @@ const handleDeviceRemoteRouteAuthState = async (
       requiresApiKey: false,
       requiresEmail: false,
       requiresTwoFactor: false,
-      ...(await buildRemoteResolvedContextPayload({
-        authenticatedEmail: trustedOAuthEmail,
-        deviceId: expectedDeviceId,
-        resolvedAgentId,
-        referenceAccess,
-      })),
-      aglitAccess: referenceAccess,
     });
     return true;
   }
@@ -2399,14 +2323,23 @@ export const handleCreatePublicRouteAuthSession = async (
   req: RemoteAccessRequest,
   res: Response
 ): Promise<void> => {
+  const body = req.body as PublicAuthRequestBody | undefined;
+  if (body && typeof body === 'object' &&
+      Object.prototype.hasOwnProperty.call(body, 'code') &&
+      isRemoteScopedAuthRequest(req, body)) {
+    // A plaintext code cannot establish or repair an encrypted device session.
+    // Public-chat email verification remains a separate, unscoped flow.
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(400).json({ authenticated: false, reason: 'device_pairing_required' });
+    return;
+  }
   identityProofResponse(req, res);
   try {
-    if (isDeviceRemoteAuthRequest(req, req.body ?? null) &&
+    if (isDeviceRemoteAuthRequest(req, body ?? null) &&
         !(await getSystemSettingsService().isAnywhereAccessEnabled())) {
       res.status(403).json({ authenticated: false, error: 'anywhere_access_disabled' });
       return;
     }
-    const body = req.body as PublicAuthRequestBody | undefined;
     if (await handleDeviceRemoteRouteAuthSessionCreate(req, res, body)) {
       return;
     }
@@ -2434,10 +2367,66 @@ export const handleCreatePublicRouteAuthSession = async (
   }
 };
 
+export const handleGetEstablishedRemoteAuthSession = async (
+  req: RemoteAccessRequest,
+  res: Response
+): Promise<void> => {
+  try {
+    const session = req.remoteSession;
+    const token = getRemoteSessionToken(req);
+    const authenticatedEmail = getTrustedOAuthEmail(req);
+    if (getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !req.encryptionKey ||
+        !session || !token || !authenticatedEmail ||
+        session.userEmail.trim().toLowerCase() !== authenticatedEmail) {
+      res.status(401).json({ authenticated: false, reason: 'encrypted_session_required' });
+      return;
+    }
+    if (!session.encryptionServerPublicKey || !session.encryptionPublicKey || !session.signingPublicKey) {
+      res.status(401).json({ authenticated: false, reason: 'key_bound_session_required' });
+      return;
+    }
+    const deviceId = extractExpectedDeviceId(req, null);
+    if (!deviceId) {
+      res.status(400).json({ authenticated: false, reason: 'explicit_device_required' });
+      return;
+    }
+    const referenceAccess = await resolveReferenceAccessForRequest(req);
+    const allowedEmailPatterns = normalizeAllowedEmailPatterns({
+      allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
+    });
+    if (!(await isCurrentEmailAllowed(req, authenticatedEmail, allowedEmailPatterns))) {
+      res.status(403).json({ authenticated: false, reason: 'email_not_allowed' });
+      return;
+    }
+    const resolvedAgentId = await resolveWorkspaceAuthAgentId(req);
+    const ownerSession = await resolveScopedOwnerSessionPayload(req);
+    identityProofResponse(req, res);
+    res.json({
+      ...buildRemoteSessionAuthSuccessPayload(session, token, ownerSession),
+      ...(await buildRemoteResolvedContextPayload({
+        authenticatedEmail, deviceId, resolvedAgentId, referenceAccess,
+      })),
+      aglitAccess: referenceAccess,
+    });
+  } catch (error) {
+    console.error('[RemoteAccessAuth] Failed to read encrypted established session:', error);
+    res.status(503).json({ authenticated: false, reason: 'session_validation_failed' });
+  }
+};
+
 export const handleGetPublicRouteAuthState = async (
   remoteReq: RemoteAccessRequest,
   res: Response
 ): Promise<void> => {
+  // Reference-scoped legacy GETs must not restore or rotate a device token through
+  // this plaintext bootstrap route. The device-scoped branch applies the same rule.
+  if (isRemoteScopedAuthRequest(remoteReq) &&
+      !isDeviceRemoteAuthRequest(remoteReq) &&
+      getRemoteSessionToken(remoteReq)) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(409).json({ authenticated: false, reason: 'encrypted_session_required' });
+    return;
+  }
   identityProofResponse(remoteReq, res);
   try {
     if (await handleDeviceRemoteRouteAuthState(remoteReq, res)) {
@@ -2460,46 +2449,22 @@ export const handleGetPublicRouteAuthState = async (
     const isRemoteScopedRequest = isRemoteScopedAuthRequest(remoteReq);
 
     if (isRemoteScopedRequest) {
-      const authResult = await ensurePublicRouteAuth(remoteReq, res, chatConfig);
-      if (!authResult) {
+      const authenticatedEmail = getTrustedOAuthEmail(remoteReq);
+      if (!authenticatedEmail ||
+          !(await isCurrentEmailAllowed(remoteReq, authenticatedEmail, allowedEmailPatterns))) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(401).json({ authenticated: false, authMode: 'email', requiresEmail: true });
         return;
       }
-      const sessionOwnerToken =
-        authResult.sessionId != null
-          ? getRemoteAccessService().createPublicChatSessionOwner(agentId, authResult.sessionId)
-          : null;
-
-      const remoteSessionBootstrap = authResult.authenticatedEmail
-        ? await resolveWorkspaceRemoteSessionBootstrap(
-            remoteReq,
-            res,
-            authResult.authenticatedEmail
-          )
-        : null;
-
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
-        authenticated: true,
+        authenticated: false,
+        viewerAuthorized: true,
         authMode: 'email',
         requiresApiKey: false,
         requiresEmail: false,
-        ...(await buildRemoteResolvedContextPayload({
-          authenticatedEmail: authResult.authenticatedEmail,
-          deviceId: extractExpectedDeviceId(remoteReq, null),
-          resolvedAgentId: agentId,
-          referenceAccess: authResult.aglitAccess ?? referenceAccess ?? null,
-        })),
-        ...(authResult.sessionId ? { sessionId: authResult.sessionId } : {}),
-        ...(authResult.sessionId && sessionOwnerToken
-          ? {
-              sessionOwnerSessionId: authResult.sessionId,
-              sessionOwnerToken,
-            }
-          : {}),
-        ...(authResult.authenticatedEmail
-          ? { authenticatedEmail: authResult.authenticatedEmail }
-          : {}),
-        aglitAccess: authResult.aglitAccess ?? referenceAccess ?? null,
-        ...(remoteSessionBootstrap ?? {}),
+        requiresKeyEnrollment: true,
+        reason: 'key_enrollment_required',
       });
       return;
     }

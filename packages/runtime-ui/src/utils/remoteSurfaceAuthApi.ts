@@ -114,7 +114,16 @@ const requestRemoteSurfaceAuthEndpoint = async (
   try {
     const includeRemoteSessionToken =
       options.includeRemoteSessionToken ?? endpoint !== RuntimeApiEndpoint.AUTHENTICATE;
-    const payload = (await runtimeAPI.requestEndpoint(endpoint, {
+    const establishedSessionRead =
+      endpoint === RuntimeApiEndpoint.CHECK_AUTH &&
+      includeRemoteSessionToken &&
+      !options.pairDevice &&
+      !options.resetChallenge &&
+      Boolean(getRemoteSessionToken());
+    const requestEndpoint = establishedSessionRead
+      ? RuntimeApiEndpoint.CHECK_ESTABLISHED_REMOTE_AUTH
+      : endpoint;
+    const payload = (await runtimeAPI.requestEndpoint(requestEndpoint, {
       method: endpoint === RuntimeApiEndpoint.AUTHENTICATE ? 'POST' : 'GET',
       params: {},
       query: { ...buildRemoteDeviceAuthQuery({ deviceId: options.deviceId ?? undefined }),
