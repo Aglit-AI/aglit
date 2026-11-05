@@ -3276,7 +3276,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         computerRef={mountedComputer} computers={shouldShowNativeLogin ? localComputers.computers : mobileEmployeeComputers}
         onNamed={localComputers.renamed} onSignIn={!hasSession ? () => { setNativeAccountRequested(true); localComputers.close(); } : undefined}
         sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
-        onClose={localComputers.close} /></BrowserAccount.Provider>
+        onClose={localComputers.close} onCancelSetup={localComputers.cancelCreation} /></BrowserAccount.Provider>
     </View>}
     {invitationVisible && pendingInvitation.teamId && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 2, backgroundColor: '#fff' }}>
       <MobileTeamInvitationPage key={pendingInvitation.teamId} teamId={pendingInvitation.teamId}

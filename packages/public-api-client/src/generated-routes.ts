@@ -535,7 +535,9 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/users/me/push/devices': {
-    input: {} | components['schemas']['PublicApiPushDeviceRegistrationRequest'];
+    input: {
+  "recipientEmail"?: string;
+} | components['schemas']['PublicApiPushDeviceRegistrationRequest'];
     output: components['schemas']['GenericObject'] | components['schemas']['PublicApiPushDeviceRegistrationResponse'];
   };
   '/users/me/push/devices/:deviceId': {
@@ -710,7 +712,9 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/me/push/devices': {
-    input: {} | components['schemas']['PublicApiPushDeviceRegistrationRequest'];
+    input: {
+  "recipientEmail"?: string;
+} | components['schemas']['PublicApiPushDeviceRegistrationRequest'];
     output: components['schemas']['GenericObject'] | components['schemas']['PublicApiPushDeviceRegistrationResponse'];
   };
   '/me/push/devices/:deviceId': {

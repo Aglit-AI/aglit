@@ -1,5 +1,7 @@
 # Browser read response contract
 
+> Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with [current runtime tools and chat continuity](../agent-guidance/current-runtime-tools.md). Use native commentary/final answers and current advertised controls; retired tools must not be invoked. Preserve recorded evidence without treating it as current operational guidance.
+
 `p1_browser` read actions are shaped at the final `BaseBrowserTool` response boundary, after capture,
 live-stream annotation, and proof-frame publication. This keeps the audit pipeline rich while making
 the model-facing response deterministic and small.

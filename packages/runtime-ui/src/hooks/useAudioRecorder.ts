@@ -8,6 +8,7 @@ import {
   getRemoteSessionToken,
   getAccessTokenFromCookie,
 } from '../config/api';
+import { voiceWebSocketProtocols } from '../config/voice-websocket-auth';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 
 /**
@@ -827,8 +828,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   );
 
   // Get WebSocket URL based on context
-  const getWebSocketUrl = useCallback(async (): Promise<string> => {
-  if(isCustomerHostGuestView())return 'native-guest-voice:';
+  const getWebSocketConnection = useCallback(async (): Promise<{ url: string; protocols: string[] }> => {
+  if(isCustomerHostGuestView())return { url: 'native-guest-voice:', protocols: [] };
     // Build the WebSocket path based on context
     const wsPath = '/voice/ws';
 
@@ -836,25 +837,14 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     const httpUrl = runtimeAPI.getStreamUrl(wsPath);
     const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
     const baseUrl = new URL(httpUrl, baseOrigin);
-    if (runtimeAPI.isRemote()) {
+    const isRemote = runtimeAPI.isRemote();
+    const sessionToken = isRemote ? getRemoteSessionToken() : null;
+    const accessToken = isRemote ? getAccessTokenFromCookie() : null;
+    if (isRemote) {
       // Add agentId for routing
       if (agentId) {
         baseUrl.searchParams.set('agentId', agentId);
       }
-      // Add remote session token for authentication
-      // This is the 2FA-verified session token, not the raw OAuth credential
-      const sessionToken = getRemoteSessionToken();
-      if (sessionToken) {
-        baseUrl.searchParams.set('session', sessionToken);
-        baseUrl.searchParams.set('remoteSession', sessionToken);
-      }
-
-      // Add OAuth access token for mobile WebSocket auth (cookies may not be sent)
-      const accessToken = getAccessTokenFromCookie();
-      if (accessToken) {
-        baseUrl.searchParams.set('token', accessToken);
-      }
-
       // Signal E2E encryption if enabled
       if (e2eEnabledRef.current) {
         baseUrl.searchParams.set('e2e', '1');
@@ -872,7 +862,10 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     const signedUrl = runtimeAPI.isUserRemoteContext()
       ? await runtimeAPI.signSecurityUrl(unsignedUrl)
       : unsignedUrl;
-    return signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
+    return {
+      url: signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:'),
+      protocols: isRemote ? voiceWebSocketProtocols(sessionToken, accessToken) : [],
+    };
   }, [agentId]);
 
   // Connect WebSocket (independent of mic)
@@ -915,7 +908,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           });
           if (!isCurrentConnection()) return;
           e2eEnabledRef.current = encryptionStatus.e2eEnabled;
-          if (!encryptionStatus.ready) {
+          if (!encryptionStatus.ready || !encryptionStatus.e2eEnabled) {
             throw new Error(
               encryptionStatus.reason === 'client_key_mismatch'
                 ? 'Voice encryption keys need to be re-verified. Please re-authenticate.'
@@ -927,14 +920,15 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         }
 
         if (!isCurrentConnection()) return;
-        const wsUrl = await getWebSocketUrl();
+        const connection = await getWebSocketConnection();
+        const wsUrl = connection.url;
         if (!isCurrentConnection()) return;
         const maxRetries = 3;
         const retryDelays = [1000, 2000, 4000];
 
         const connectWithRetry = async (attempt: number): Promise<WebSocket> => {
           return new Promise((resolve, reject) => {
-            const ws = isCustomerHostGuestView()?createCustomerHostVoiceSocket():new WebSocket(wsUrl);
+            const ws = isCustomerHostGuestView()?createCustomerHostVoiceSocket():new WebSocket(wsUrl, connection.protocols);
             ws.binaryType = 'arraybuffer';
 
             let settled = false;
@@ -1134,7 +1128,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     serverLoop,
     disabled,
     log,
-    getWebSocketUrl,
+    getWebSocketConnection,
     handleWebSocketMessage,
     cleanupMic,
   ]);

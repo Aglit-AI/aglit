@@ -1,4 +1,5 @@
-import { Platform, Share } from 'react-native';
+import { writeComputerRecord } from './computerStorage';
+import { NativeModules, Platform, Share } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
@@ -63,8 +64,8 @@ function nativeSnapshot(root: string, kind: MissingSnapshotKind | 'previews' | '
 export async function openComputerPersistence(computer?: LocalComputerRef, onMissing?: MissingSnapshotHandler): Promise<ComputerPersistence> {
   const binding = computer ? computerStorageBinding(computer) : null;
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
-  const readValue = (value: string) => read(key(value));
-  const writeValue = (value: string, text: string) => write(key(value), text);
+  const readValue = (value: string) => { if (computer) computerStorageBinding(computer); return read(key(value)); };
+  const writeValue = (value: string, text: string) => writeComputerRecord(computer, value, () => write(key(value), text));
   let deviceId = await readValue('device_id');
   if (!deviceId) { deviceId = `mobile-${Crypto.randomUUID()}`; await writeValue('device_id', deviceId); }
   // This is the same employee ID used by the native chat/session store.
@@ -78,7 +79,7 @@ export async function openComputerPersistence(computer?: LocalComputerRef, onMis
   const workspace = nativeSnapshot(root, 'workspace', readValue, writeValue, onMissing, 12 * 1024 * 1024);
   return {
     ...(computer ? { providerNamespace: computer.accountNamespace } : {}),
-    ...(computer ? { employeeName: computer.name } : {}),
+    ...(computer ? { employeeName: computer.name, appearance: computer.appearance } : {}),
     deviceId, employeeId, platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
     async openBrowserProfile(accountKey: string): Promise<BrowserPersistence> {
       // The caller supplies the native account context, never a tool/page value.
@@ -119,8 +120,8 @@ export async function openComputerPersistence(computer?: LocalComputerRef, onMis
       if (Platform.OS === 'web') { await writeValue('workspace', JSON.stringify(snapshot)); return; }
       await workspace.save(snapshot);
     },
-    async loadLinuxMigration() { return await readValue('linux_workspace_imported_v1') === 'yes'; },
-    saveLinuxMigration: () => writeValue('linux_workspace_imported_v1', 'yes'),
+    async loadLinuxMigration() { return await readValue(NativeModules.MobileLinuxModule?.containerEngineVersion === 2 ? 'linux_workspace_imported_v2' : 'linux_workspace_imported_v1') === 'yes'; },
+    saveLinuxMigration: () => writeValue(NativeModules.MobileLinuxModule?.containerEngineVersion === 2 ? 'linux_workspace_imported_v2' : 'linux_workspace_imported_v1', 'yes'),
     async loadConfiguration() {
       const saved = await readValue('configuration');
       return saved === null ? null : JSON.parse(saved) as ConfigureOnDeviceComputerInput;
@@ -148,8 +149,8 @@ export async function shareComputerFile(name: string, content: string) {
 export async function openNativeSessionPersistence(computer?: LocalComputerRef, onMissing?: MissingSnapshotHandler) {
   const binding = computer ? computerStorageBinding(computer) : null;
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
-  const readValue = (value: string) => read(key(value));
-  const writeValue = (value: string, text: string) => write(key(value), text);
+  const readValue = (value: string) => { if (computer) computerStorageBinding(computer); return read(key(value)); };
+  const writeValue = (value: string, text: string) => writeComputerRecord(computer, value, () => write(key(value), text));
   let agentId = await readValue('agent_id');
   if (!agentId) { agentId = Crypto.randomUUID(); await writeValue('agent_id', agentId); }
   const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
@@ -174,8 +175,8 @@ export async function openNativeSessionPersistence(computer?: LocalComputerRef, 
 export async function openNativeTaskPersistence(computer?: LocalComputerRef, onMissing?: MissingSnapshotHandler) {
   const binding = computer ? computerStorageBinding(computer) : null;
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
-  const readValue = (value: string) => read(key(value));
-  const writeValue = (value: string, text: string) => write(key(value), text);
+  const readValue = (value: string) => { if (computer) computerStorageBinding(computer); return read(key(value)); };
+  const writeValue = (value: string, text: string) => writeComputerRecord(computer, value, () => write(key(value), text));
   const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
   if (Platform.OS !== 'web') {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
@@ -202,5 +203,5 @@ export async function openNativePreviewPersistence(computer?: LocalComputerRef) 
   if (Platform.OS === 'web') return { load: async () => null, save: async (_value: unknown) => {} };
   if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
   await FileSystem.makeDirectoryAsync(root, { intermediates: true });
-  return nativeSnapshot(root, 'previews', value => read(key(value)), (value, text) => write(key(value), text), undefined, 6 * 1024 * 1024);
+  return nativeSnapshot(root, 'previews', value => read(key(value)), (value, text) => writeComputerRecord(computer, value, () => write(key(value), text)), undefined, 6 * 1024 * 1024);
 }

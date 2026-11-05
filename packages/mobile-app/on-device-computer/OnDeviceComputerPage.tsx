@@ -107,7 +107,7 @@ export function ComputerDesktop({ browserLink, onBrowserLinkHandled, computer, o
   return <View style={s.flex}>
     <View collapsable={false} style={[s.flex, setup && { opacity: 0 }]} pointerEvents={setup ? 'none' : 'auto'} accessibilityElementsHidden={setup} importantForAccessibility={setup ? 'no-hide-descendants' : 'auto'}>
     <KeyboardAvoidingView enabled={active && !setup} style={desktopStyles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-    <DesktopWallpaper />
+    <DesktopWallpaper identity={computer.state().device_id} variant={computer.appearance} />
     {!tab && <DesktopHome open={openApp} closeFullScreen={active ? onMinimize ?? onClose : undefined} />}
     <View ref={windowView} collapsable={false} onLayout={event => {
       const { width, height } = event.nativeEvent.layout;

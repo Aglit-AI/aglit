@@ -221,6 +221,7 @@ export const typedApi = {
     headers?: Record<string, string>;
     rawResponse?: boolean;
     isFormData?: boolean;
+    skipCache?: boolean;
   }): Promise<T> {
     return api.call<T>(request);
   },

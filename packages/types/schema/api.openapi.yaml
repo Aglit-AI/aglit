@@ -828,7 +828,8 @@ paths:
                   type: boolean
                 requireTwoFactor:
                   type: boolean
-                  description: Require a security code for new remote sessions. Defaults to on when unset.
+                  enum: [true]
+                  description: Security codes are always required. Disabling verification is not supported.
               required: [enableAnywhereAccess]
               additionalProperties: false
       responses:

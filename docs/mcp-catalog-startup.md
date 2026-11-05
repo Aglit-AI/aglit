@@ -1,5 +1,7 @@
 # MCP catalog startup
 
+> Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with [current runtime tools and chat continuity](agent-guidance/current-runtime-tools.md). Use native commentary/final answers and current advertised controls; retired tools must not be invoked. Preserve recorded evidence without treating it as current operational guidance.
+
 The standalone MCP bridge connects to the authenticated localhost HTTP runtime endpoint supplied
 by its launcher, normally the stable supervisor. Agent and session IDs remain routing context;
 catalog/settings reads and tool execution continue through the SDK's authenticated transport.

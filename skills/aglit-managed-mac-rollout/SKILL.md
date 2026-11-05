@@ -134,15 +134,11 @@ The October 18 GUI-context package sealed in 252.344 seconds after SSH-context
 attempts failed. That proves the signed package only; notarization, physical
 acceptance and native execution remain separate gates.
 
-Six successful `tooling.isolatedTool` admissions do not prove a complete package
-input. Before the customer identify build, run the existing esbuild bundle with
-`write:false`, then `tooling.bundleSourceClosure` and `tooling.frozen` for the exact
-revision. Materialize missing tracked imports from that revision in the owned
-checkout: `packages/desktop-app/electron/customer-mac-factory-contract.ts` and
-`packages/desktop-app/electron/customer-tart-lifetime.ts` were required by
-`customer-factory-qualification/input.ts`. Verify the host-app importer's canonical
-dependency projection/link as well; the six root tool links did not supply its
-`protobufjs` import. Preserve frozen-lock/COPY/integrity checks and old outputs.
+Tool admissions alone do not prove a complete package input. Before a native
+build, inspect the exact compiler source closure and frozen inputs, including the
+host-app importer's canonical dependency projection. Preserve frozen-lock,
+COPY/integrity checks and old outputs. The standalone Tart factory qualification
+and identify-recovery apps are retired; use the native Host setup path.
 
 Admit the sealed native vendor-bootstrap packet before the full guest archive
 scan. The current vendor-bootstrap resource bundle uses four detached `_CodeSignature`

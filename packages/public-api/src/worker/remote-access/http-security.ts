@@ -5,6 +5,7 @@ import {
 import type { Context } from 'hono';
 
 import type { RemoteChatEnv } from './contracts';
+import { VOICE_WEBSOCKET_PATHS } from './voice-websocket-protocol';
 
 type HonoRequestContext = Context;
 
@@ -16,7 +17,7 @@ export const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * Allowed WebSocket paths for remote access.
  * WebSocket upgrades to paths not in this list will be rejected.
  */
-export const ALLOWED_WEBSOCKET_PATHS = new Set(['/voice/ws', '/remote-access/api/voice/ws', '/ssh/stream', '/remote-access/api/ssh/stream']);
+export const ALLOWED_WEBSOCKET_PATHS = new Set([...VOICE_WEBSOCKET_PATHS, '/ssh/stream', '/remote-access/api/ssh/stream']);
 
 /**
  * Check if a WebSocket path is allowed.

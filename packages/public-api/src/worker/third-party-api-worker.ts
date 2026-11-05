@@ -5,12 +5,14 @@ import {
   verifyThirdPartyDeviceRequest,
   type ThirdPartyDeviceAuthEnv,
 } from './third-party-api/device-signature-auth';
+import type { R2Bucket } from '@cloudflare/workers-types';
 
 type ThirdPartyAPIWorkerEnv = CartesiaProxyEnv &
   MeshyProxyEnv &
   XaiProxyEnv &
   ThirdPartyDeviceAuthEnv & {
     ENVIRONMENT?: string;
+    AGLIT_ARTIFACTS?: R2Bucket;
   };
 
 const sha256Hex = async (value: ArrayBuffer): Promise<string> => {
@@ -102,6 +104,24 @@ export default {
       });
       if (!auth.ok) {
         return withCors(jsonError(auth.status, auth.code, auth.message));
+      }
+
+      if (!env.AGLIT_ARTIFACTS) {
+        return withCors(jsonError(503, 'replay_protection_unavailable', 'Device request replay protection is unavailable.'));
+      }
+      try {
+        const nonce = request.headers.get('x-aglit-request-nonce')?.trim() ?? '';
+        const nonceKey = await sha256Hex(
+          new TextEncoder().encode(JSON.stringify([auth.deviceId, nonce])).buffer as ArrayBuffer
+        );
+        const claimed = await env.AGLIT_ARTIFACTS.put(`third-party-api/nonces/${nonceKey}`, '1', {
+          onlyIf: { etagDoesNotMatch: '*' },
+        });
+        if (!claimed) {
+          return withCors(jsonError(409, 'device_signature_replayed', 'Device request signature was already used.'));
+        }
+      } catch {
+        return withCors(jsonError(503, 'replay_protection_unavailable', 'Device request replay protection is unavailable.'));
       }
 
       const response = await service.handle(request, body);

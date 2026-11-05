@@ -16,10 +16,12 @@ export function MobileComputerEmployees({ onClose }: { onClose(): void }) {
       async list(cursor) {
         const page: MobileComputerPage = await bridge.list(cursor ? { cursor } : undefined);
         if (!page || Object.keys(page).some(key => !['computers', 'nextCursor'].includes(key)) || !Array.isArray(page.computers) || page.computers.length > 100 ||
-            page.computers.some(item => !item || Object.keys(item).sort().join(',') !== 'id,name' || typeof item.id !== 'string' || !/^(legacy|[a-f0-9-]{36})$/.test(item.id) || typeof item.name !== 'string' || item.name.length > 120) ||
+            page.computers.some(item => !item || Object.keys(item).some(key => !['id', 'name', 'preview', 'background', 'canDelete', 'canSelect'].includes(key)) || (item.preview !== undefined && (typeof item.preview !== 'string' || item.preview.length > 32792 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(item.preview))) || (item.background !== undefined && (typeof item.background !== 'string' || !/^#[a-f0-9]{6}$/i.test(item.background))) || (item.canDelete !== undefined && typeof item.canDelete !== 'boolean') || (item.canSelect !== undefined && typeof item.canSelect !== 'boolean') || typeof item.id !== 'string' || !/^(legacy|[a-f0-9-]{36})$/.test(item.id) || typeof item.name !== 'string' || item.name.length > 120) ||
             (page.nextCursor !== undefined && (typeof page.nextCursor !== 'string' || !/^(legacy|[a-f0-9-]{36})$/.test(page.nextCursor)))) throw new Error('Mobile employee list unavailable');
         return { ...page, computers: page.computers.map(computer => ({ ...computer, name: computer.id === 'legacy' && computer.name === 'This phone' ? 'Lucas' : computer.name })) };
       },
+      ...(bridge.create ? { create: () => bridge.create!() } : {}),
+      ...(bridge.delete ? { delete: (id: string) => bridge.delete!({ id }) } : {}),
       select: id => bridge.select({ id }),
       ...(bridge.edit ? { edit: (id: string) => bridge.edit!({ id }) } : {}),
     };

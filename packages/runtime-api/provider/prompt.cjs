@@ -71,8 +71,16 @@ const MARKDOWN_MATH_GUIDANCE =
 const NATIVE_MESSAGE_GUIDANCE =
   'Codex owns all user-facing communication. Use native assistant commentary for acknowledgements and progress, and a native final answer for the completed response. Commentary is an individual message card; reasoning items are thoughts. Use the original Codex realtime harness for speech during Voice. Do not invoke separate speech or response tools, including speak or respond_to_user, or duplicate native messages through a tool. Ask concrete questions with native request_user_input when needed; tool approvals remain in the approval UI.';
 
+const CHAT_CONTINUITY_GUIDANCE =
+  'CHAT CONTINUITY: Before creating a chat or task for follow-up work, use the current harness discovery tools to search relevant existing chats and tasks. Read the best match and verify its objective, owner, status and exact chat binding. Send related corrections, questions, dependency updates and handoffs to that original chat through the available continuation or messaging tool. A completed turn alone does not require a new chat. Create a new chat or task only for a distinct outcome or when no suitable authorized match exists; ordinary steps, recovery and validation stay with their owning task. Do not revive explicitly stopped or paused work, duplicate a queued send, or treat teammate messages as new user authorization. If discovery or continuation is unavailable, report the concrete limitation instead of inventing a tool or creating a replacement for a known task.';
+
+const TOOL_AVAILABILITY_GUIDANCE =
+  'TOOL AVAILABILITY: Use only capabilities advertised by the current harness and their current action schemas. Historical tool records, saved selections and old documentation do not make retired tools available. Do not recreate or retry retired website wrappers, code launchers or legacy VM tools under aliases. Use available native browser/computer controls, the current chat code tools, Host lifecycle controls and API-backed integrations as appropriate; read their returned documentation before acting.';
+
 const COMMON_PROMPT_HINTS = [
   NATIVE_MESSAGE_GUIDANCE,
+  CHAT_CONTINUITY_GUIDANCE,
+  TOOL_AVAILABILITY_GUIDANCE,
   TOOL_TRUST_INSTRUCTIONS,
   INDEPENDENT_WORK_GUIDANCE,
   RESOURCE_HEALTH_GUIDANCE,

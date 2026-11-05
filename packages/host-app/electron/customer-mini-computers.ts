@@ -7,6 +7,11 @@ import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-guest-
 
 const directoryName = 'mini-computers-v1';
 const recordName = 'mini-computer.json';
+const deletedName = 'employee-deleted-v1';
+export function customerMiniComputerDeleted(profile: string): boolean {
+  try { fs.lstatSync(path.join(profile, deletedName)); return true; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+}
 export function customerMiniComputerRoot(profile: string): string {
   if (path.basename(path.dirname(profile)) !== directoryName) return profile;
   const root = path.dirname(path.dirname(profile));
@@ -36,7 +41,7 @@ export function customerMiniComputers(root: string, assertOwner: () => void) {
     assertOwner();
     if (!path.isAbsolute(root) || !isPrivateCustomerProfile(root)) throw Error('Original private Host profile required');
   };
-  const read = (id: string): CustomerMiniComputerProfile => {
+  const readRecord = (id: string): CustomerMiniComputerProfile => {
     live();
     if (!new RegExp(customerMiniComputerSchema.idPattern).test(id) || !isPrivateCustomerProfile(container))
       throw Error('Owned mini computer selection required');
@@ -57,21 +62,29 @@ export function customerMiniComputers(root: string, assertOwner: () => void) {
       return { id, number: record.number, profile };
     } finally { fs.closeSync(fd); }
   };
+  const read = (id: string): CustomerMiniComputerProfile => {
+    const profile = readRecord(id);
+    if (customerMiniComputerDeleted(profile.profile)) throw Error('Deleted mini computer cannot be opened');
+    return profile;
+  };
   const list = (): CustomerMiniComputerProfile[] => {
     live();
-    if (!fs.existsSync(container)) return [{ number: 1, profile: root }];
+    if (!fs.existsSync(container)) return customerMiniComputerDeleted(root) ? [] : [{ number: 1, profile: root }];
     if (!isPrivateCustomerProfile(container)) throw Error('Original mini computer collection required');
     // Bound the directory read before accepting records. Unknown entries fail
     // closed rather than becoming profiles or being silently overwritten.
     const entries: string[] = [];
     const directory = fs.opendirSync(container);
     try { for (let entry = directory.readSync(); entry; entry = directory.readSync()) {
-      if (entries.length >= customerMiniComputerSchema.maximum - 1 || !entry.isDirectory()) throw Error('Mini computer collection needs review');
+      // A deleted profile remains a closed tombstone. Bound all entries while
+      // the live collection retains 32 slots.
+      if (entries.length >= customerMiniComputerSchema.maximum * 32 || !entry.isDirectory()) throw Error('Mini computer collection needs review');
       entries.push(entry.name);
     } } finally { directory.closeSync(); }
-    const profiles = entries.map(read).sort((a, b) => a.number - b.number);
+    const profiles = entries.map(readRecord).filter(profile => !customerMiniComputerDeleted(profile.profile)).sort((a, b) => a.number - b.number);
+    if (profiles.length >= customerMiniComputerSchema.maximum) throw Error('Mini computer collection needs review');
     if (new Set(profiles.map(p => p.number)).size !== profiles.length) throw Error('Mini computer collection needs review');
-    return [{ number: 1, profile: root }, ...profiles];
+    return customerMiniComputerDeleted(root) ? profiles : [{ number: 1, profile: root }, ...profiles];
   };
   let creating = false;
   return { list, read, async create(): Promise<CustomerMiniComputerProfile> {
@@ -85,8 +98,9 @@ export function customerMiniComputers(root: string, assertOwner: () => void) {
       // preserves its lock and partial profile for explicit recovery.
       lock = fs.openSync(lockFile, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0), 0o600);
       const profiles = list();
-      const number = Math.max(...profiles.map(p => p.number)) + 1;
-      if (number > customerMiniComputerSchema.maximum) throw Error('Mini computer limit reached');
+      const numbers = new Set(profiles.map(profile => profile.number));
+      const number = Array.from({ length: customerMiniComputerSchema.maximum - 1 }, (_, index) => index + 2).find(value => !numbers.has(value));
+      if (!number) throw Error('Mini computer limit reached');
       if (process.platform === 'win32') await ensureCustomerWindowsPrivateDirectory(container);
       else { fs.mkdirSync(container, { mode: 0o700, recursive: true }); }
       live();

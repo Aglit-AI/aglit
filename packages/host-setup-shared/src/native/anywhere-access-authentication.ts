@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import * as path from 'node:path';
+import * as fs from 'node:fs';
 import { systemPreferences, type BrowserWindow } from 'electron';
 import { anywhereAccessChange } from './anywhere-access-approval';
 
@@ -17,13 +18,38 @@ function verificationResultIid(): string {
 }
 
 /** Native OS authentication; no success cache and no renderer-supplied result. */
-async function requestAuthentication(window: BrowserWindow, body: unknown): Promise<void> {
+async function requestAuthentication(window: BrowserWindow, body: unknown, macAuthenticationHelper?: string): Promise<void> {
   const change = JSON.parse(anywhereAccessChange(body)) as [boolean, boolean | null];
   if (window.isDestroyed() || window.webContents.isDestroyed()) throw Error('Original desktop window required');
   window.show(); window.focus();
   const reason = `${change[0] ? 'enable' : 'disable'} Anywhere Access${change[1] === null ? '' :
     change[1] ? ' and require security codes' : ' without requiring security codes'}`;
   if (process.platform === 'darwin') {
+    if (macAuthenticationHelper) {
+      const suffix = path.join('screen-capture-helper.app', 'Contents', 'MacOS', 'screen-capture-helper');
+      if (!path.isAbsolute(macAuthenticationHelper) || !macAuthenticationHelper.endsWith(path.sep + suffix) ||
+          fs.realpathSync(macAuthenticationHelper) !== macAuthenticationHelper || !fs.statSync(macAuthenticationHelper).isFile())
+        throw Error('Original signed OS authentication helper required');
+      const bundle = path.resolve(macAuthenticationHelper, '../../..');
+      await new Promise<void>((resolve, reject) => {
+        execFile('/usr/bin/codesign', ['--verify', '--strict', '-R',
+          '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', bundle],
+          { timeout: 15000, maxBuffer: 4096 }, (error, _stdout, stderr) => {
+            if (error) {
+              console.warn('[AnywhereAccess] Native helper signature check failed', { code: error.code, detail: stderr.slice(0, 1024) });
+              reject(Error('Signed OS authentication helper verification failed'));
+            } else resolve();
+          });
+      });
+      await new Promise<void>((resolve, reject) => {
+        execFile(macAuthenticationHelper, ['--authenticate-owner', reason],
+          { timeout: 60000, maxBuffer: 4096 }, (error, stdout) => {
+            if (error || stdout.trim() !== 'verified') reject(Error('Local OS authentication was cancelled or unavailable; a compatible native Desktop helper is required'));
+            else resolve();
+          });
+      });
+      return;
+    }
     if (!systemPreferences.canPromptTouchID()) throw Error('Configure Touch ID on this Mac before changing Anywhere Access');
     await systemPreferences.promptTouchID(reason);
     return;
@@ -84,9 +110,9 @@ if([AglitLocalConsent]::Verify([long]${hwnd},'${reason}',[guid]'${verificationRe
 }
 
 let authenticationPending = false;
-export async function authenticateAnywhereAccessChange(window: BrowserWindow, body: unknown): Promise<void> {
+export async function authenticateAnywhereAccessChange(window: BrowserWindow, body: unknown, macAuthenticationHelper?: string): Promise<void> {
   if (authenticationPending) throw Error('An OS authentication request is already open');
   authenticationPending = true;
-  try { await requestAuthentication(window, body); }
+  try { await requestAuthentication(window, body, macAuthenticationHelper); }
   finally { authenticationPending = false; }
 }

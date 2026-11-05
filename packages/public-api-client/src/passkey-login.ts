@@ -1,5 +1,11 @@
-import { AUTHENTICATION_SECURITY_ICON_SVG, AUTHENTICATION_DIALOG_CSS } from '@aglit-ai/types';
+import { AUTHENTICATION_SECURITY_ICON_SVG, AUTHENTICATION_DIALOG_CSS, ACCOUNT_PASSKEY_WEB_ORIGINS } from '@aglit-ai/types';
 export type OpenPasskeyPage = (url: string) => Promise<void | { close(): void; isCanceled?(): boolean }>;
+
+function canVerifyInline(url: string): boolean {
+  const origin = new URL(url).origin;
+  return origin === location.origin || origin === 'https://console.aglit.ai' &&
+    ACCOUNT_PASSKEY_WEB_ORIGINS.some(allowed => allowed === location.origin);
+}
 
 /** Web ceremonies stay in the auth dialog; native clients provide a browser opener. */
 export const openBrowserPasskeyPage: OpenPasskeyPage = async url => {
@@ -11,7 +17,7 @@ export const openBrowserPasskeyPage: OpenPasskeyPage = async url => {
   const enrolling = new URL(url).searchParams.get('mode') === 'enroll';
   const title = document.createElement('h2'); title.textContent = enrolling ? 'Enable passkey verification' : 'Verify your passkey';
   const text = document.createElement('p'); text.textContent = enrolling ? 'Create a passkey to protect your Aglit account.' : 'Use your passkey to finish signing in.';
-  const inline = new URL(url).origin === location.origin;
+  const inline = canVerifyInline(url);
   const link = document.createElement(inline ? 'button' : 'a');
   if (link instanceof HTMLButtonElement) link.type = 'button';
   if (link instanceof HTMLAnchorElement) { link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; }
@@ -27,7 +33,16 @@ export const openBrowserPasskeyPage: OpenPasskeyPage = async url => {
     link.disabled = true;
     text.textContent = enrolling ? 'Follow your browser’s prompt to create a passkey.' : 'Confirm with your passkey to continue.';
     try {
-      await runBrowserPasskeyCeremony(url, controller.signal);
+      const verified = await runBrowserPasskeyCeremony(url, controller.signal);
+      if (!verified) {
+        // Existing console-scoped credentials retain their original RP until replaced.
+        const fallback = document.createElement('a');
+        fallback.href = url; fallback.target = '_blank'; fallback.rel = 'noopener noreferrer';
+        fallback.className = 'auth-primary'; fallback.textContent = 'Continue';
+        actions.prepend(fallback); link.hidden = true;
+        text.textContent = 'Continue in your browser to use this existing passkey.';
+        return;
+      }
       text.textContent = enrolling ? 'Passkey enabled.' : 'Verified. Signing you in…';
       link.hidden = true;
     } catch (error) {
@@ -46,9 +61,9 @@ export const openBrowserPasskeyPage: OpenPasskeyPage = async url => {
   return { close: () => { controller.abort(); dialog.remove(); }, isCanceled: () => canceled };
 };
 
-async function runBrowserPasskeyCeremony(url: string, signal: AbortSignal): Promise<void> {
+async function runBrowserPasskeyCeremony(url: string, signal: AbortSignal): Promise<boolean> {
   const target = new URL(url);
-  if (target.origin !== location.origin) throw new Error('Open Aglit on the authentication domain to use your passkey.');
+  if (!canVerifyInline(url)) throw new Error('Open Aglit on the authentication domain to use your passkey.');
   if (!isSecureContext || !navigator.credentials) throw new Error('This browser does not support passkeys.');
   const ticket = target.hash.slice(1);
   const call = async (action: string, extra = {}) => {
@@ -63,6 +78,12 @@ async function runBrowserPasskeyCeremony(url: string, signal: AbortSignal): Prom
   const decode = (value: string): ArrayBuffer => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)).buffer;
   const encode = (value: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(value))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const { mode, options } = await call('options');
+  const rpID = mode === 'enroll' ? options.rp?.id : options.rpId;
+  if (typeof rpID !== 'string') throw new Error('Invalid passkey relying party.');
+  if (location.hostname !== rpID && !location.hostname.endsWith('.' + rpID)) {
+    if (target.origin === location.origin) throw new Error('Passkey domain does not match this page.');
+    return false;
+  }
   options.challenge = decode(options.challenge);
   let credential: PublicKeyCredential | null;
   if (mode === 'enroll') {
@@ -89,6 +110,7 @@ async function runBrowserPasskeyCeremony(url: string, signal: AbortSignal): Prom
     id: credential.id, rawId: encode(credential.rawId), type: credential.type, response,
     clientExtensionResults: credential.getClientExtensionResults(), authenticatorAttachment: credential.authenticatorAttachment,
   } });
+  return true;
 }
 
 /** Browser ticket cannot retrieve credentials; the originating app alone holds the poll secret. */
