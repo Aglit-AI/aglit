@@ -311,6 +311,38 @@
     <script>
       (function() {
         var startupTimeoutMs = 15000;
+        var development = !!document.querySelector('script[type="module"][src*="/@vite/client"]');
+        var startupFinished = false;
+        var inspectedFailedModule = false;
+        function developmentError(error, source) {
+          if (!development || startupFinished) return;
+          var detail = String(error && (error.stack || error.message) || error || 'Module load failed');
+          detail = detail.replace(/https?:\/\/[^\s"'<>]+/g, function(value) {
+            try { var url = new URL(value); return url.origin + url.pathname; } catch (_) { return '[URL]'; }
+          }).slice(0, 6000);
+          var panel = document.getElementById('aglit-development-startup-error');
+          if (!panel) {
+            panel = document.createElement('section');
+            panel.id = 'aglit-development-startup-error';
+            panel.setAttribute('role', 'alert');
+            panel.style.cssText = 'position:fixed;inset:0;z-index:2147483647;overflow:auto;background:#fff;color:#171717;padding:48px 24px;box-sizing:border-box;font:15px system-ui';
+            var title = document.createElement('h1');
+            title.textContent = 'Development load failed';
+            title.style.cssText = 'font-size:24px;margin:0 0 20px';
+            var details = document.createElement('pre');
+            details.id = 'aglit-development-startup-details';
+            details.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;font:13px ui-monospace,monospace;line-height:1.6;padding:16px;background:#f5f5f5;border-radius:10px';
+            var retry = document.createElement('button');
+            retry.textContent = 'Retry loading';
+            retry.style.cssText = 'font:600 15px system-ui;padding:12px 20px;background:#171717;color:#fff;border:0;border-radius:10px;margin-top:16px';
+            retry.onclick = function() { window.location.reload(); };
+            panel.append(title, details, retry); document.body.appendChild(panel);
+          }
+          var file = '';
+          try { if (source) { var url = new URL(source, location.href); file = url.origin + url.pathname + '\n\n'; } } catch (_) {}
+          document.getElementById('aglit-development-startup-details').textContent = file + detail;
+          if (window.__AGLIT_REPORT_STARTUP_ERROR__) window.__AGLIT_REPORT_STARTUP_ERROR__(detail, file);
+        }
         // Capture module-graph failures before main.tsx can install its local diagnostics.
         if (window.location.hostname === 'console.aglit.app') {
           performance.setResourceTimingBufferSize(2000);
@@ -348,8 +380,18 @@
         window.addEventListener('error', function(event) {
           if (event.target && event.target.tagName === 'SCRIPT' && event.target.type === 'module') {
             showStartupFailure();
+            developmentError('The entry module or one of its imports failed to load.', event.target.src);
+            // WebKit's script error omits the underlying module-link exception.
+            // Importing the same URL exposes its cached failure without replaying a completed module.
+            if (development && !inspectedFailedModule && event.target.src) {
+              inspectedFailedModule = true;
+              import(event.target.src).catch(function(error) { developmentError(error, event.target.src); });
+            }
+          } else if (development && event.message) {
+            developmentError(event.error || event.message, event.filename);
           }
         }, true);
+        window.addEventListener('unhandledrejection', function(event) { developmentError(event.reason); });
 
         function hideStartupScreen() {
           var splash = document.getElementById('initial-startup-screen');
@@ -365,8 +407,22 @@
         }
 
         window.__AGLIT_REQUEST_STARTUP_HIDE__ = function() {
+          startupFinished = true;
+          var errorPanel = document.getElementById('aglit-development-startup-error');
+          if (errorPanel) errorPanel.remove();
           hideStartupScreen();
         };
+
+        // Some entry routes hide their splash directly. Clear a slow-load
+        // diagnostic as soon as React actually mounts on those routes too.
+        var startupRoot = document.getElementById('root');
+        var startupObserver = new MutationObserver(function() {
+          if (startupRoot && startupRoot.hasChildNodes()) {
+            startupObserver.disconnect();
+            window.__AGLIT_REQUEST_STARTUP_HIDE__();
+          }
+        });
+        if (development && startupRoot) startupObserver.observe(startupRoot, { childList: true });
 
         window.setTimeout(function() {
           var root = document.getElementById('root');
@@ -374,6 +430,7 @@
             hideStartupScreen();
           } else {
             showStartupFailure('Aglit is taking longer than usual to load. You can wait or reload.');
+            developmentError('Startup did not finish within 15 seconds. Check the Metro/Vite connection, then retry.');
           }
         }, startupTimeoutMs);
       })();

@@ -464,3 +464,5 @@ export { RETIRED_WEBSITE_TOOL_IDS, isRetiredWebsiteTool } from './retired-websit
 
 export { RETIRED_CUSTOM_TOOL_IDS, isRetiredCustomTool, retiredCustomToolMessage } from './retired-custom-tools';
 export * from './private-sites';
+
+export { isPipelineDeviceId } from './pipeline-native-execution';

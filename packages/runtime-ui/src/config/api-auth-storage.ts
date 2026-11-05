@@ -799,7 +799,7 @@ export const clearRemoteSessionOwnerToken = clearPublicChatSessionOwnerToken;
 /**
  * Get the OAuth access token for remote user authentication.
  * This is the same token used for Authorization headers, but returned as a raw string
- * for use cases like WebSocket query parameters where headers can't be set.
+ * for use cases like WebSocket credential subprotocols where headers can't be set.
  */
 export const getRemoteUserToken = (): string | null => {
   if (typeof window === 'undefined') {
@@ -837,16 +837,6 @@ export const getRemoteUserEmail = (): string | null => {
 
   if (explicit) {
     return explicit.toLowerCase();
-  }
-
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const paramEmail = params.get('email')?.trim();
-    if (paramEmail) {
-      return paramEmail.toLowerCase();
-    }
-  } catch {
-    // Ignore URL parsing errors
   }
 
   return null;

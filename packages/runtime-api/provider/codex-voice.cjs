@@ -108,7 +108,8 @@ function createCodexVoiceTranscript(threadId, callId, publish) {
   return message => {
     if (message.params?.threadId !== threadId) return;
     const { method, params } = message;
-    if (method === 'thread/realtime/itemStarted' || method === 'thread/realtime/itemCompleted') canonical = true;
+    if ((method === 'thread/realtime/itemStarted' || method === 'thread/realtime/itemCompleted') &&
+        params.item?.type === 'transcriptSegment') canonical = true;
     const item = method === 'thread/realtime/itemCompleted' ? params.item : null;
     const legacy = !canonical && method === 'thread/realtime/transcriptDone';
     if (!(item?.type === 'transcriptSegment' || legacy)) return;

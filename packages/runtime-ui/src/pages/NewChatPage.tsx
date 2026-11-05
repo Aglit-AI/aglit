@@ -4384,16 +4384,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
       clientInstanceId,
       logPrefix: '[NewChatPage]',
-      request: async authBody => {
+      request: async (authBody, { requestNonce }) => {
         const { ok, payload } = await authenticateRemoteSurface({
           deviceId,
+          bootstrapNonce: requestNonce,
           headers: deviceId ? { 'X-Aglit-Device-Label': `remote-device:${deviceId}` } : undefined,
           body: {
             ...authBody,
             ...(deviceId ? { deviceId } : {}),
           },
         });
-        if (!ok || payload?.authenticated !== true) {
+        if (!ok || !payload) {
           throw new Error(
             payload && typeof payload.message === 'string'
               ? payload.message

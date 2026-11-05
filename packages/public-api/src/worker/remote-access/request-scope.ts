@@ -12,6 +12,7 @@ import { isVoiceWebSocketPath, readVoiceWebSocketProtocol } from './voice-websoc
 
 export class InvalidRemoteRequestScope extends Error {}
 export class RetiredWorkspaceVanity extends InvalidRemoteRequestScope {}
+export const REMOTE_PIPELINE_DEVICE_CATALOG_PATH = "/users/me/remote-pipeline-devices";
 export type RemoteRequestScope = {
   deviceIds: readonly string[];
   workspaceIds: readonly string[];
@@ -91,9 +92,13 @@ const id = (value: string): string => {
 export const isRemoteRequest = (request: Request): boolean => {
   const url = new URL(request.url);
   if (url.hostname.toLowerCase() === 'pipelines.aglit.ai' &&
+      url.pathname !== REMOTE_PIPELINE_DEVICE_CATALOG_PATH &&
+      url.pathname !== '/auth/session/sync' &&
       !/^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$|session\/sync$)/.test(url.pathname)) return false;
   const safe = request.method === "GET" || request.method === "HEAD";
-  return url.pathname === "/" ||
+  return url.pathname === REMOTE_PIPELINE_DEVICE_CATALOG_PATH ||
+    url.pathname === '/auth/session/sync' ||
+    url.pathname === "/" ||
     /^\/(?:remote-access|employees|workspaces)(?:\/|$)/.test(url.pathname) ||
     (safe && [
       "/api/workspace-branding/logo",
@@ -119,6 +124,8 @@ export const resolveRemoteRouteInputs = (
   let voiceSessionToken: string | null = null;
   if (request.headers.get('upgrade')?.toLowerCase() === 'websocket' &&
       isVoiceWebSocketPath(pathname)) {
+    if (['remoteSession', 'session', 'token', 'email'].some(name => url.searchParams.has(name)))
+      throw new InvalidRemoteRequestScope();
     try {
       voiceSessionToken = readVoiceWebSocketProtocol(
         request.headers.get('sec-websocket-protocol')
@@ -126,11 +133,8 @@ export const resolveRemoteRouteInputs = (
     } catch {
       throw new InvalidRemoteRequestScope();
     }
-    if (voiceSessionToken && [
-      url.searchParams.get('remoteSession'),
-      url.searchParams.get('session'),
-      request.headers.get('x-aglit-remote-session'),
-    ].some(value => value && value.trim() !== voiceSessionToken))
+    if (voiceSessionToken && request.headers.get('x-aglit-remote-session')?.trim() &&
+        request.headers.get('x-aglit-remote-session')?.trim() !== voiceSessionToken)
       throw new InvalidRemoteRequestScope();
   }
   const realtime = matchManagedDeviceRealtimeAuthRoute(method, pathname);
@@ -210,7 +214,9 @@ export const resolveRemoteRouteInputs = (
     headerDevice?.trim() ||
     null;
   const cookieDevice =
-    !explicitDevice && !isExplicitLogin && pathname !== "/remote-access/api/pipelines"
+    !explicitDevice && !isExplicitLogin &&
+      pathname !== "/remote-access/api/pipelines" &&
+      pathname !== REMOTE_PIPELINE_DEVICE_CATALOG_PATH
       ? cookies["aglit_chat_device_id"]?.trim() || null
       : null;
   if (cookieDevice) add(devices, cookieDevice);
@@ -227,11 +233,7 @@ export const resolveRemoteRouteInputs = (
   else if (safe && rawPathname === "/health") publicCapability = "health";
   else if (
     method === "POST" &&
-    [
-      "/remote-access/api/session/sync",
-      "/remote-access/user/api/session/sync",
-      "/remote-access/public/api/session/sync",
-    ].includes(pathname)
+    pathname === "/auth/session/sync"
   )
     publicCapability = "session-sync";
   else if (
@@ -317,7 +319,6 @@ export const resolveRemoteRouteInputs = (
         request.headers.get("upgrade")?.toLowerCase() === "websocket",
       remoteSessionToken:
         voiceSessionToken ||
-        url.searchParams.get("remoteSession")?.trim() ||
         request.headers.get("x-aglit-remote-session")?.trim() ||
         cookies["aglit_remote_session"] ||
         cookies["aglit_remote_session_token"] ||

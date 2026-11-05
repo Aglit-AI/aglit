@@ -194,13 +194,17 @@ Webhook triggers use:
 
 ## Send a Webhook Event
 
-Webhook triggers listen on the remote access webhook service:
+Webhook triggers use a separate third-party integration endpoint. Payloads sent by
+providers are visible to the provider and HTTPS termination; they do not use the
+remote device end-to-end encrypted channel.
 
 ```
-POST /remote-access/webhooks/{eventType}
+POST /integrations/webhooks/{eventType}
 ```
 
 Send the API key as `X-API-Key` (or `Authorization: Bearer`). Tasks are matched by event type.
+Previously configured `/remote-access/webhooks/{eventType}` URLs return `410`; update
+provider webhook settings to the URL shown in the app.
 
 ## Tools in the App
 

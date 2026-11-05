@@ -2,6 +2,7 @@ import type { SessionConversation } from '@aglit-ai/types';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
+import { createRemoteBootstrapNonce, openPublicApiSecurityBootstrapResponse } from '@aglit-ai/public-api-client/browser-remote-session-manager';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
 import { buildRuntimeApiPath, RuntimeApiEndpoint, privateAssetRequest } from '@aglit-ai/types';
@@ -147,20 +148,28 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
     signingPublicKey: signing.publicKeyBase64, signingKeyAlgorithm: signing.algorithm,
     encryptionPublicKey: encryption.publicKeyBase64, encryptionKeyAlgorithm: 'ECDH-P256',
   };
+  let bootstrapNonce: string | null = null;
+  let bootstrapStatus: number | null = null;
   const request = async (body?: Record<string, unknown>, pairingChallenge = false) => {
     assertAccount();
     const endpoint = new URL(url);
     if (pairingChallenge) endpoint.searchParams.set('pairDevice', '1');
+    const requestNonce = body ? createRemoteBootstrapNonce() : null;
     const response = await fetch(endpoint, {
       method: body ? 'POST' : 'GET', ...remoteRequestPriority(endpoint.pathname),
       credentials: 'include', signal: AbortSignal.timeout(30_000),
       headers: { ...publicHeaders(), 'Content-Type': 'application/json',
         'X-Aglit-Client-Instance': clientInstanceId,
+        ...(requestNonce ? { 'X-Aglit-Bootstrap-Version': '2', 'X-Aglit-Bootstrap-Nonce': requestNonce } : {}),
         ...(runtimeSessionId ? { 'X-Aglit-Runtime-Session-Id': runtimeSessionId } : {}),
         'X-Aglit-Remote-Session': '', 'X-Requested-With': 'XMLHttpRequest' },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     const payload = await responsePayload(response);
+    if (requestNonce) {
+      bootstrapNonce = requestNonce;
+      bootstrapStatus = response.status;
+    }
     assertAccount();
     return payload;
   };
@@ -182,6 +191,14 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
       request: pairing => request({ ...authBody, challengeId, pairing }),
     });
   }
+  assertAccount();
+  if (!bootstrapNonce || !bootstrapStatus) throw new Error('Encrypted remote bootstrap required.');
+  payload = await openPublicApiSecurityBootstrapResponse(payload, {
+    requestNonce: bootstrapNonce, httpStatus: bootstrapStatus,
+    path: '/remote-access/api/auth', deviceId: scope.deviceId,
+    authenticatedEmail: account, clientEncryptionPublicKey: encryption.publicKeyBase64,
+    clientSigningPublicKey: signing.publicKeyBase64,
+  }, encryption);
   assertAccount();
   if (
     payload.authenticated !== true ||

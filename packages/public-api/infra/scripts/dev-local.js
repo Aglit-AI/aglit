@@ -575,7 +575,7 @@ const LOCAL_PUBLIC_API_PREFIXES = [
   '/workspace-branding',
 ];
 const LOCAL_PUBLIC_API_EXACT_PATHS = new Set([
-  '/remote-access/api/session/sync',
+  '/auth/session/sync',
   '/users/me/devices',
   '/companies/me/roles',
   '/company/roles',

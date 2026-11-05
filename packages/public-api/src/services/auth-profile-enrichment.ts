@@ -7,7 +7,7 @@ const AUTH_PROFILE_PATHS = new Set([
   '/api/users/me',
   '/me/session-transfer',
   '/api/users/me/session-transfer',
-  '/remote-access/api/session/sync',
+  '/auth/session/sync',
 ]);
 
 export const shouldLoadOptionalAuthUserProfile = (pathname: string): boolean => {

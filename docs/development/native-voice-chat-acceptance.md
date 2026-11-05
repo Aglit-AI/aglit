@@ -11,6 +11,17 @@ the shared WebView Vite renderer on mobile, and the selected native JavaScript
 generation plus renderer on Desktop. Keep source and installed-candidate results
 separate. Acquire the physical phone before input; preserve its app, accounts,
 mini computer, tabs, original chat IDs and active work. Do not use a simulator.
+For Metro repairs, also verify native-host adoption: unchanged screen updates
+retain the host, while a changed host implementation replaces the stale binding.
+Then exercise speech and its actual tool receipt in that adopted host. Receiving
+updated JavaScript without replacing an outdated runtime closure is not a pass.
+After that replacement, verify the retained desktop/browser surface still has
+valid geometry and can be controlled without reopening or resizing its view.
+For a Dev startup failure, capture the module/Metro error on the device and verify
+that its error panel clears if loading recovers. A cached warm launch does not
+establish that the original uncached startup failure is fixed. After SDP succeeds,
+continue observing native realtime errors: negotiation followed by disconnection
+before speech or tool events fails the voice case.
 
 Record the installed native/Codex versions, served source, original device,
 agent and native thread IDs, and the original screenshots and tool receipts.

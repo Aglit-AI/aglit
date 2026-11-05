@@ -53,6 +53,7 @@ import {
 } from '../services/workspace/workspace-service';
 import {
   handleCreatePublicRouteAuthSession,
+  handleGetEstablishedRemoteAuthSession,
   handleGetPublicRouteAuthState,
 } from './remote-access-public-auth';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
@@ -990,6 +991,8 @@ const createSurfaceApiRouter = (): Router => {
   const sharedChatsRouter = lazyMount(() => createChatsRouter());
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
   router.use(requireAuthenticatedRemoteChannel);
+  router.get('/auth/session', (req, res) =>
+    handleGetEstablishedRemoteAuthSession(req as RemoteAccessRequest, res));
   // Custom remote tool/voice/approval routes also need the native-thread binding;
   // canonical BaseRouter routes alone do not cover this authenticated surface.
   const admitNativeHistoryRoute: RequestHandler = async (req, res, next) => {

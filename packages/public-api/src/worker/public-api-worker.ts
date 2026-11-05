@@ -1,5 +1,5 @@
 import { getAppBaseUrl } from './remote-access/http-security';
-import { loadStaticChatTemplate } from './remote-access/static-shell';
+import { isLoopbackHostname, loadStaticChatTemplate } from './remote-access/static-shell';
 import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
 import type { MobileBillingEnv } from './mobile-subscription-service';
 import { handlePrivateSites, normalizeSitesLoginCookies } from './sites-integration';
@@ -31,7 +31,6 @@ import {
   getAllowedLocalDesktopOrigins,
   getAllowedLocalPublicApiOrigins,
   getLocalAppPublicOrigin,
-  getLocalDesktopRuntimeOrigin,
   isLocalDevHostname,
   isBrowserHostedAppHostname,
 } from '@aglit-ai/types';
@@ -88,9 +87,12 @@ import {
 } from './middleware/default-deny-auth-policy';
 import { verifyThirdPartyDeviceRequest } from './third-party-api/device-signature-auth';
 import { handleDeviceHeartbeat } from './device-heartbeat-handler';
-import { createRemoteRequestMiddleware } from './remote-access/worker-app';
+import { createRemoteRequestMiddleware, RETIRED_SESSION_SYNC_PATHS } from './remote-access/worker-app';
+import { authenticateRemotePrincipal } from './remote-access/principal-adapter';
+import { resolveRemoteRouteInputs } from './remote-access/request-scope';
 import { hasAuthorizedRemoteContext } from './remote-access/authorized-context';
 import { authenticateVmRestartRequest } from './vm-restart-auth';
+import { enrolledComputerIdentity } from './computer-identity';
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBillingEnv {
   SITES_STATE?: DurableObjectNamespace;
@@ -222,6 +224,9 @@ const API_NAMESPACE_PREFIXES = [
 
 const isApiNamespacePath = (pathname: string): boolean =>
   API_NAMESPACE_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`));
+
+const isRemotePipelineDevicesCatalogRequest = (url: URL, method: string): boolean =>
+  method === 'GET' && url.pathname === '/users/me/remote-pipeline-devices';
 
 const isBrowserOAuthCallbackPageRequest = (request: Request): boolean => {
   const url = new URL(request.url);
@@ -484,13 +489,15 @@ const isDevRemoteSurfaceApiPath = (pathname: string): boolean =>
 
 const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
   if (isLocalViteAssetPath(url.pathname)) {
-    const viteOrigin = env.DEV_VITE_SERVER_URL?.trim() || 'http://127.0.0.1:5174';
-    return new URL(`${viteOrigin}${url.pathname}${url.search}`);
-  }
-  if (url.pathname === '/remote-access/api/system/remote-user-access') {
-    return new URL(
-      `${getLocalDesktopRuntimeOrigin('localhost')}/system/remote-user-access${url.search}`
-    );
+    try {
+      const viteOrigin = new URL(env.DEV_VITE_SERVER_URL?.trim() || 'http://127.0.0.1:5174');
+      if (!['http:', 'https:'].includes(viteOrigin.protocol) ||
+          !isLoopbackHostname(viteOrigin.hostname) || viteOrigin.username || viteOrigin.password ||
+          viteOrigin.pathname !== '/' || viteOrigin.search || viteOrigin.hash) return null;
+      return new URL(`${url.pathname}${url.search}`, viteOrigin);
+    } catch {
+      return null;
+    }
   }
   // Remote-access API requests must continue through applyRemoteAccessApiRoutes below.
   // That shared route layer authenticates the user, authorizes device/workspace scope,
@@ -572,7 +579,8 @@ app.use('*', async (c, next) => {
   const isAllowed = isAllowedCorsOrigin(origin, c.env);
 
   // Handle preflight
-  if (c.req.method === 'OPTIONS') {
+  if (c.req.method === 'OPTIONS' && !RETIRED_SESSION_SYNC_PATHS.some(path =>
+    c.req.path === path || c.req.path.startsWith(`${path}/`))) {
     if (isAllowed) {
       return new Response(null, {
         status: 204,
@@ -611,6 +619,16 @@ app.use(
 );
 
 // The same request-bound remote boundary is installed in parent and standalone.
+for (const path of RETIRED_SESSION_SYNC_PATHS) {
+  app.use(path, c => {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: 'session_sync_route_retired' }, 410);
+  });
+  app.use(`${path}/*`, c => {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: 'session_sync_route_retired' }, 410);
+  });
+}
 app.use('*', createRemoteRequestMiddleware());
 
 // Consolidated pre-dispatch boundary. Scoped/API requests initialize the same
@@ -644,13 +662,14 @@ app.use('*', async (c, next) => {
   }
   if (isPipelineRequest(url,c.req.path)) {
     if (url.hostname === 'pipelines.aglit.ai' &&
-        (/^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(url.pathname) ||
+        (isRemotePipelineDevicesCatalogRequest(url, c.req.method) ||
+         /^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(url.pathname) ||
          url.pathname === '/remote-access/api/assets/read' && c.req.method === 'POST')) return next();
     if (!(url.pathname==='/api/pipeline/runner/connection' && c.req.header('Upgrade')?.toLowerCase()==='websocket')) c.header('Cache-Control', 'private, no-store');
     if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();
     // Reuse the existing homepage session handoff; it validates source origin,
     // persisted session and CSRF before setting host-only cookies. Data stays operator-only.
-    if (url.hostname === 'pipelines.aglit.ai' && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
+    if (url.hostname === 'pipelines.aglit.ai' && c.req.path === '/auth/session/sync' && c.req.method === 'POST') return next();
     if (['/api/pipeline/runner','/api/pipeline/runner/connection'].includes(url.pathname)) {
       if (!await macPackagePublicationPrincipal(c.req.raw,c.env)&&!await isPipelineRunner(c.req.raw,c.env)) { c.header('Cache-Control','private, no-store');return c.json({error:'Runner authentication required'},401); }
       return next();
@@ -674,7 +693,7 @@ app.use('*', async (c, next) => {
 
 app.use('*', async (c, next) => {
   const env = c.env;
-  if (env.ENVIRONMENT === 'production') {
+  if (env.ENVIRONMENT !== 'development') {
     return next();
   }
   const url = new URL(c.req.url);
@@ -684,6 +703,30 @@ app.use('*', async (c, next) => {
   const proxyUrl = buildDevRemoteSurfaceProxyUrl(url, env);
   if (!proxyUrl) {
     return next();
+  }
+  if (isLocalViteAssetPath(url.pathname)) {
+    ensureUserManagementAuthServices(c as never);
+    let inputs;
+    try {
+      inputs = resolveRemoteRouteInputs(c.req.raw);
+    } catch {
+      return c.json({ error: 'Invalid request scope' }, 400);
+    }
+    const principal = await authenticateRemotePrincipal(c, inputs);
+    if (principal instanceof Response) return principal;
+    if (principal.kind !== 'human' || principal.mechanism === 'impersonation') {
+      return c.json({ error: 'Human authentication required' }, 403);
+    }
+    const devDeviceId = env.DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
+    if (!devDeviceId) return c.json({ error: 'Vite asset not found' }, 404);
+    try {
+      const identity = await enrolledComputerIdentity(env, devDeviceId, { requireEnabled: true });
+      if (!identity || identity.ownerUserId !== (principal.user.registeredUserId || principal.user.id)) {
+        return c.json({ error: 'Device access denied' }, 403);
+      }
+    } catch {
+      return c.json({ error: 'Device authorization unavailable' }, 503);
+    }
   }
   const headers = new Headers(c.req.raw.headers);
   headers.delete('host');
@@ -750,10 +793,12 @@ app.all('/remote-access/api/notification-assets/*', async c => {
 app.route('/', teamManagementApp);
 app.route('/', pipelineApp);
 app.use('*', async (c,next) => {
-  if (new URL(c.req.url).hostname === 'pipelines.aglit.ai' &&
-      (/^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(c.req.path) ||
+  const url = new URL(c.req.url);
+  if (url.hostname === 'pipelines.aglit.ai' &&
+      (isRemotePipelineDevicesCatalogRequest(url, c.req.method) ||
+       /^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(c.req.path) ||
        c.req.path === '/remote-access/api/assets/read' && c.req.method === 'POST')) return next();
-  if (new URL(c.req.url).hostname === 'pipelines.aglit.ai' && !isStandaloneEmailLoginRequest(new URL(c.req.url),c.req.method) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
+  if (url.hostname === 'pipelines.aglit.ai' && !isStandaloneEmailLoginRequest(url,c.req.method) && !(c.req.path === '/auth/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
   return next();
 });
 

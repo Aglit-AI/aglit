@@ -681,6 +681,18 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['GenericObject'];
   };
+  '/auth/session/sync': {
+    input: {
+  "sessionId": string;
+  "csrfToken": string;
+  "accessToken"?: string;
+  "refreshToken"?: string;
+  "accessTokenExpiresAt"?: unknown;
+};
+    output: {
+  "success": boolean;
+};
+  };
   '/me/delete-account': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -845,6 +857,17 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['RemoteDesktopRealtimeTracksResponse'];
   };
   '/remote-access/api/pipelines': {
+    input: {
+  "deviceId": string;
+};
+    output: {
+  "_aglitEncrypted": true;
+  "algorithm": "AES-256-GCM";
+  "nonce": string;
+  "ciphertext": string;
+};
+  };
+  '/users/me/remote-pipeline-devices': {
     input: {};
     output: components['schemas']['RemotePipelineCatalog'];
   };
@@ -1740,6 +1763,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["ticket","credential"],
   },
+  '/auth/session/sync': {
+    pathTemplate: '/auth/session/sync',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: ["sessionId","csrfToken","accessToken","refreshToken","accessTokenExpiresAt"],
+  },
   '/me/delete-account': {
     pathTemplate: '/me/delete-account',
     method: 'POST',
@@ -1958,6 +1989,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   },
   '/remote-access/api/pipelines': {
     pathTemplate: '/remote-access/api/pipelines',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/remote-pipeline-devices': {
+    pathTemplate: '/users/me/remote-pipeline-devices',
     method: 'GET',
     methods: ["GET"],
     target: 'root',

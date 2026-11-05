@@ -624,7 +624,7 @@ function computePcmEnergy(pcmData: Int16Array): number {
   return Math.sqrt(sumSquares / pcmData.length);
 }
 
-async function getWebSocketConnection(options?: { e2eEnabled?: boolean; legacyQueryCredentials?: boolean }): Promise<{
+async function getWebSocketConnection(options?: { e2eEnabled?: boolean }): Promise<{
   url: string;
   protocols: string[];
 }> {
@@ -640,15 +640,6 @@ async function getWebSocketConnection(options?: { e2eEnabled?: boolean; legacyQu
   const sessionToken = isRemote ? getRemoteSessionToken() : null;
   const accessToken = isRemote ? getAccessTokenFromCookie() || getRemoteUserToken() : null;
   if (isRemote) {
-    // Older installed mobile bridges only accept a URL. Keep that path until the
-    // updated native bridge advertises scoped voice headers.
-    if (options?.legacyQueryCredentials && sessionToken) {
-      baseUrl.searchParams.set('session', sessionToken);
-      baseUrl.searchParams.set('remoteSession', sessionToken);
-    }
-    if (options?.legacyQueryCredentials && accessToken) {
-      baseUrl.searchParams.set('token', accessToken);
-    }
     if (options?.e2eEnabled) {
       baseUrl.searchParams.set('e2e', '1');
     }
@@ -666,9 +657,7 @@ async function getWebSocketConnection(options?: { e2eEnabled?: boolean; legacyQu
     : unsignedUrl;
   return {
     url: signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:'),
-    protocols: isRemote && !options?.legacyQueryCredentials
-      ? voiceWebSocketProtocols(sessionToken, accessToken)
-      : [],
+    protocols: isRemote ? voiceWebSocketProtocols(sessionToken, accessToken) : [],
   };
 }
 
@@ -1268,9 +1257,16 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           const configJson = JSON.stringify(
             buildConfigPayload(latestState, prepared.subscription, uniqueWakeWords)
           );
+          if (isRemoteContext && nativeTransport.supportsVoiceHeaders !== true) {
+            set({
+              error: 'Update Aglit to use encrypted remote voice.',
+              connectionState: 'error',
+              _captureInProgress: false,
+            });
+            return;
+          }
           const connection = await getWebSocketConnection({
             e2eEnabled,
-            legacyQueryCredentials: nativeTransport.supportsVoiceHeaders !== true,
           });
           const wsUrl = connection.url;
           if (!isCurrentTransport()) return;
