@@ -38,3 +38,5 @@ export declare function getCodeManagedRootSkills(agentId?: string): CodeManagedR
 export declare function isCodeManagedRootSkillId(id: unknown): boolean;
 /** Known reserved root IDs are refreshed from code; differing bare-ID custom skills are preserved. */
 export declare function withRootWorkspaceSkills<T extends { id?: string }>(custom?: readonly T[]): Array<T | RootSkill>;
+
+export declare const ROOT_DEVICE_CONTROL_SKILL: RootSkill;

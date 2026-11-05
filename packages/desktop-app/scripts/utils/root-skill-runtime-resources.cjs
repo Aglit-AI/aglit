@@ -14,7 +14,7 @@ exports.rootSkillRuntimePlugin = packageDir => ({
     const path = require('node:path');
     const root = path.resolve(packageDir, '../root-workspace');
     const modules = new Set(['agent-configuration.cjs', 'employee-email-setup.cjs',
-      'completion-proof.cjs', 'music-creation.cjs', 'task-experiments.cjs', 'private-sites.cjs']);
+      'completion-proof.cjs', 'music-creation.cjs', 'task-experiments.cjs', 'private-sites.cjs', 'device-control.cjs']);
     build.onLoad({ filter: /\.cjs$/ }, args => {
       const file = path.resolve(args.path);
       if (path.dirname(file) !== root || !modules.has(path.basename(file))) return undefined;

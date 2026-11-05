@@ -1,0 +1,21 @@
+---
+name: device-control
+description: Discover an employee's registered physical phones, iOS simulators and Android emulators, prepare simulator keyboard input, and control supported devices through the existing shared viewer.
+---
+
+Read the installed schema, then use `p1_employee` with `action: list_devices` to list the authenticated employee roster and each employee's registered devices. An employee ID, native serial, simulator UDID or localhost port only selects a target; none grants access. Keep the original employee, host and registration together. Use the existing private tunnel, trusted-device verification and revocation. Do not enroll a replacement identity or invent credentials to work around an error.
+
+In the employee's Agent Settings → Equipment, use Phones and simulators to discover and register existing devices on that employee's original host. Registration does not boot a simulator or reserve input. In a chat, use the Assigned device menu to switch the existing viewer between the computer and a registered device. Offline devices must be started on their original host before viewing. A screenshot-capable simulator can remain view-only until input is configured.
+
+Use the installed native tool only when its schema supports the selected target. Do not pass a simulator UDID to a physical-iPhone-only selector. Otherwise use the registered viewer. Devices declare supported desktop events: click, drag, scroll, type and key; toolbar buttons declare their label, icon and key event. The same UI dispatches those events to the existing backend. Unsupported inputs stay unavailable. Current viewer pinch zooms the image locally; it does not provide native multitouch.
+
+For simulator setup or creation:
+
+- First inspect existing runtimes, boot state, ownership, memory and disk. Reuse an idle configured device. If creation is necessary and authorized, use an already-installed runtime and record the resulting exact UDID/AVD identity. Creation never authorizes downloading another runtime or taking over another task.
+- iOS screenshots from simctl do not provide typing. The existing host bridge needs an installed idb client and an explicitly configured companion for the exact uppercase UDID: `AGLIT_IOS_SIMULATOR_IDB_PATH` and `AGLIT_IOS_SIMULATOR_COMPANIONS`. Keep the companion on its Unix socket or existing loopback transport; verify its described UDID, runtime and geometry. Update a shared bridge only after its current owner releases it.
+- When using Simulator.app keyboard input, check Connect Hardware Keyboard and Send Keyboard Input to Device. When using idb, verify native HID text/key delivery directly; a GUI keyboard preference is not evidence that the bridge can type. A simulator diagnostic app using Keychain also needs its actual simulator app/Keychain entitlements; re-signing alone may not embed missing entitlement sections.
+- Android requires the original authorized ADB serial and verified AVD identity. Do not substitute an arbitrary emulator port or reset accounts.
+- After configuring input, refresh/re-register the same device to persist its current capabilities. Verify settled visible readback of spaces/punctuation, Backspace, Enter, Tab, tap, drag/scroll and declared hardware buttons. Do not retry a timed-out input without inspecting its outcome.
+- Release the reservation and stop only the companion/runtime started for this task. Preserve shared accounts, data, physical-phone ownership and other active sessions.
+
+When an installed action or skill is missing, report the serving runtime generation and observed schema. A repository edit or registered-device badge does not prove that generation adopted it.

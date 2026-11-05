@@ -18,6 +18,8 @@
     "guidance.cjs",
     "roles.cjs",
     "skills.cjs",
+    "device-control.cjs",
+    "skills/device-control/SKILL.md",
     "code-managed-skills.cjs",
     "agent-configuration.cjs",
     "skills/agent-configuration/SKILL.md",
