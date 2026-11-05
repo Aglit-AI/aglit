@@ -4,6 +4,7 @@ import { LogBox } from 'react-native';
 import App from './App';
 import { initMobileDatadog, trackMobileError } from './datadog';
 import { configureMobileNotificationSetup } from './notifications/mobileNotificationSetup';
+import { connectPrivateMetroRefresh } from './voice/privateMetroRefresh';
 // Initialize i18n before rendering - must be imported early
 import './i18n';
 
@@ -11,6 +12,7 @@ initMobileDatadog();
 configureMobileNotificationSetup();
 
 if (__DEV__) {
+  connectPrivateMetroRefresh();
   LogBox.ignoreLogs([
     'The app is running using the Legacy Architecture.',
     'has a shadow set but cannot calculate shadow efficiently',

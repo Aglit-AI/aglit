@@ -58,6 +58,15 @@ changed behavior before asking for acceptance. The private gateway records bound
 `private-dev-hmr-socket` upgrade/close receipts separately for Metro `/hot` and Vite;
 an upgrade alone does not prove that a phone applied an update. Manifest request
 receipts include only the numeric native app build when its User-Agent supplies it.
+The private native entry also checks RN's actual HMR client after startup and
+on foreground, enabling it or initializing it only when RN reports missing setup.
+Its full-refresh hook uses Expo's signed-build reload API. A disconnected client
+surfaces a Dev alert with Reload native source instead of silently keeping stale
+code. `hmr-enabled` records setup, while `hmr-applied` records React Refresh's
+completion callback; neither is a voice/browser acceptance receipt. An instance
+whose refresh path is already broken needs one native reload to receive this
+repair. The private voice UI detects a host older than revision 5 before starting
+audio and explains that native source has not updated.
 Keep source mappings for shared
 crypto exports in Metro. Do not add `@refresh reset` to the computer registry hook
 or dispose an unchanged native binding when Fast Refresh reapplies its effects.

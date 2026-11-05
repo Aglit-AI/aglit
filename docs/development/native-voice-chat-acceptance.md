@@ -23,6 +23,11 @@ the cold bundle-failure case in the owning Mobile `reconnect` workflow: retain
 the usable installed UI, surface the Metro error and retry, then verify native
 adoption and the spoken browser action after recovery. Keep native adapter
 checks pending until that exact signed candidate has been exercised.
+For private Dev HMR, require an actual changed-source refresh and `hmr-applied`
+receipt from the native entry, plus the current host revision in the WebView.
+An enabled HMR client, served bundle or Vite update alone is insufficient. Verify
+that source older than the voice compatibility fix produces the explicit native
+source message before audio starts, and that a native reload adopts the fix.
 After that replacement, verify the retained desktop/browser surface still has
 valid geometry and can be controlled without reopening or resizing its view.
 For a Dev startup failure, capture the module/Metro error on the device and verify
