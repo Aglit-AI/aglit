@@ -103,7 +103,6 @@ export const isRemoteRequest = (request: Request): boolean => {
     (safe && [
       "/api/workspace-branding/logo",
       "/workspace-branding/logo",
-      "/remote-access/api/workspace-branding/logo",
     ].includes(url.pathname));
 };
 
@@ -241,7 +240,6 @@ export const resolveRemoteRouteInputs = (
     [
       "/api/workspace-branding/logo",
       "/workspace-branding/logo",
-      "/remote-access/api/workspace-branding/logo",
     ].includes(pathname)
   )
     publicCapability = "branding";
