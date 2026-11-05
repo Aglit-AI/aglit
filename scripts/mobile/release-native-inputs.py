@@ -361,6 +361,8 @@ def main():
     parser.add_argument('--consumer-pid', type=int, default=os.getppid())
     parser.add_argument('--java-home', type=Path)
     parser.add_argument('--reuse-closed-codex-build', type=Path)
+    parser.add_argument('--reuse-failed-cargo-cache', type=Path,
+                        help='Move only Cargo downloads from an explicitly closed failed sibling cohort')
     args = parser.parse_args()
     cache = args.cache_root.absolute()
     if cache != cache.resolve() or cache == ROOT or ROOT in cache.parents:
@@ -440,6 +442,35 @@ def main():
         prune(cohorts, current)
         current.mkdir(exist_ok=True)
         (current / 'owner.json').write_text(json.dumps({'owner': OWNER, 'fingerprint': fingerprint}) + '\n')
+        if args.reuse_failed_cargo_cache:
+            previous = args.reuse_failed_cargo_cache.absolute()
+            if previous != previous.resolve() or previous.parent != cohorts or previous == current or not owned_cohort(previous) or (previous / 'manifest.json').exists() or pinned(previous):
+                raise RuntimeError('Unpinned failed sibling cohort required for Cargo download recovery')
+            receipt_path = previous / 'codex-build.process.json'
+            if receipt_path.is_symlink() or not receipt_path.is_file() or receipt_path.stat().st_size > 8192 or receipt_path.stat().st_uid != os.getuid():
+                raise RuntimeError('Owned failed builder receipt required')
+            receipt = json.loads(receipt_path.read_text())
+            native = receipt.get('startedOccurrence')
+            group = receipt.get('pgid')
+            if receipt.get('owner') != OWNER or type(receipt.get('returncode')) is not int or receipt['returncode'] == 0 or receipt.get('observedGroupAbsent') is not True or not isinstance(native, dict) or type(native.get('pid')) is not int or type(group) is not int or group < 1:
+                raise RuntimeError('Failed Cargo builder closure required')
+            if occurrence(native['pid']) == native:
+                raise RuntimeError('Original Cargo builder still live')
+            try:
+                os.killpg(group, 0)
+            except ProcessLookupError:
+                pass
+            else:
+                raise RuntimeError('Original Cargo process group still live or unknown')
+            downloads, destination = previous / 'cargo-cache', current / 'cargo-cache'
+            if downloads.is_symlink() or not downloads.is_dir() or downloads.stat().st_uid != os.getuid() or destination.exists():
+                raise RuntimeError('Owned unused Cargo download cache required')
+            # Cargo validates registry checksums and pinned Git revisions again.
+            # Never transfer compiled archives, source transforms or manifests.
+            downloads.rename(destination)
+            (current / 'cargo-download-recovery.json').write_text(json.dumps({
+                'previousCohort': str(previous), 'builderReceiptSha256': digest(receipt_path),
+                'scope': 'Cargo downloads only; native code rebuilt and inspected'}) + '\n')
         prune(cohorts, current)
         codex = current / 'rust-target/aarch64-apple-ios/release/libaglit_mobile_codex.a'
         framework = current / 'vitre/aglit-vitre-embed/build/bin/iosArm64/debugFramework/AglitVitre.framework'
