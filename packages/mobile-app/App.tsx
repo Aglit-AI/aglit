@@ -1309,8 +1309,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const current = mobileRosterRef.current;
         if (current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
         // Retry must refresh the authenticated inventory, not replay its cached error.
-        const devices = current.owner === remoteEmployeeAccount && current.loaded && !current.error
-          ? current.devices : await loadRemoteDevices();
+        const devices = await loadRemoteDevices();
         if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee list unavailable');
         return { employees: devices.map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}) })) };
       },
@@ -1455,7 +1454,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const uri = QA_NATIVE_RUNTIME_UI_ORIGIN && haveSameOrigin(QA_NATIVE_RUNTIME_UI_ORIGIN, REMOTE_SURFACE_HOST_URL)
       ? new URL('/remote-access/?client=mobile', QA_NATIVE_RUNTIME_UI_ORIGIN).toString()
       : scopedUri;
-    const sessionSyncSource = haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)
+    // Android uses the verified native account bridge; an inline session form can remain at about:blank.
+    const sessionSyncSource = Platform.OS !== 'android' && haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)
       ? buildMobileWebSessionSyncSource({
           targetUrl: uri,
           publicSessionId: publicSessionIdRef.current,
@@ -1594,9 +1594,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
 
   useEffect(() => {
     const cached = webViewSourceCacheRef.current;
-    if (!cached || cached.launchRevision === externalLaunchRevision || !isMobileWebViewRenderReady || !mobileWebChatDeviceId) return;
+    if (!cached || cached.launchRevision === externalLaunchRevision || !mobileWebChatDeviceId) return;
     const target = notificationChatTarget ?? launchScopedChatTarget;
-    if (!target || !matchesNotificationChatScope(target, mobileWebChatDeviceId)) return;
+    if (!target || target.deviceId?.trim() !== mobileWebChatDeviceId) return;
     const url = buildMobileRemoteChatUrl(target.agentId ?? effectiveMobileWebRouteAgentId, {
       deviceId: mobileWebChatDeviceId, sessionId: target.sessionId, mode: target.mode,
       audit: target.audit, loginToken: target.loginToken,
