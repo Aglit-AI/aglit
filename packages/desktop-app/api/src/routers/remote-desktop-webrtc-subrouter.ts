@@ -610,9 +610,10 @@ export function addRemoteDesktopWebRtcRoutes(
   const routePath = (suffix: string): string =>
     buildRemoteDesktopWebRtcRoutePath(routePrefix, suffix);
 
-  // JSON signaling shares the normal IPC/HTTP controller. Binary capture stays HTTP.
+  // JSON signaling and PNG frame payloads share the authenticated IPC/HTTP controller.
+  // Continuous binary video stays on the HTTP streaming transport.
   const register = (method: 'GET' | 'POST' | 'DELETE', path: string, ...handlers: RequestHandler[]) => {
-    if (!localRouter || path.endsWith('/device-video') || path.endsWith('/device-frame')) {
+    if (!localRouter || path.endsWith('/device-video')) {
       router[method.toLowerCase() as 'get'](path, ...handlers);
       return;
     }
