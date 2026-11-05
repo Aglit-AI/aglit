@@ -9,9 +9,9 @@ const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const key = name => Buffer.from(name).toString('base64url');
 const encode = value => new Uint8Array(Buffer.from(JSON.stringify(value)));
 function decode(value) {
-  if(!(value instanceof Uint8Array)||value.length>32768)throw Error('Invalid synchronized file version');
+  if(!(value instanceof Uint8Array))throw Error('Invalid synchronized file version');
   const result=JSON.parse(Buffer.from(value).toString('utf8'));
-  if(typeof result.path!=='string'||typeof result.deleted!=='boolean'||typeof result.executable!=='boolean'||!Number.isSafeInteger(result.size)||result.size<0||result.size>16777216||typeof result.hash!=='string'||!Array.isArray(result.blocks)||result.blocks.length!==Math.ceil(result.size/65536)||result.blocks.some(block=>!/^[a-f0-9]{64}$/.test(block))||!result.deleted&&!/^[a-f0-9]{64}$/.test(result.hash)||result.deleted&&(result.size!==0||result.hash!==''))throw Error('Invalid synchronized file version');
+  if(typeof result.path!=='string'||typeof result.deleted!=='boolean'||typeof result.executable!=='boolean'||!Number.isSafeInteger(result.size)||result.size<0||typeof result.hash!=='string'||!Array.isArray(result.blocks)||result.blocks.length!==Math.ceil(result.size/65536)||result.blocks.some(block=>!/^[a-f0-9]{64}$/.test(block))||!result.deleted&&!/^[a-f0-9]{64}$/.test(result.hash)||result.deleted&&(result.size!==0||result.hash!==''))throw Error('Invalid synchronized file version');
   return result;
 }
 // Every replica starts with exactly the same root object identities. Separately
@@ -26,7 +26,7 @@ class FolderDocument {
     return JSON.parse(Buffer.from(value).toString('utf8'));
   });}
   entries(){
-    const entries=Object.entries(this.doc.files);if(entries.length>50000)throw Error('Synchronized document exceeds 50,000 paths');
+    const entries=Object.entries(this.doc.files);
     return entries.map(([name,value])=>{const entry=decode(value);if(key(entry.path)!==name)throw Error('Synchronized path binding changed');
       const versions=Object.values(A.getConflicts(this.doc.files,name)||{}).map(decode);
       if(versions.some(version=>version.path!==entry.path))throw Error('Conflicting path binding');

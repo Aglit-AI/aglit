@@ -94,26 +94,28 @@ Other paths continue synchronizing. To resolve, place the intended version in
 this computer's folder and choose **Resolve using this computer's files**. This
 explicitly replaces the conflicting registers, including intentional deletions;
 resolution then propagates. Replaced/deleted local content is archived before
-application. Recovery is capped at 256 MiB per folder and pauses on exhaustion;
-it is never automatically pruned.
+application. Recovery copies are retained until the user deliberately removes them; disk-space
+checks stop new writes safely.
 
-Every runtime profile shares a persistent 512 MiB/day payload allowance and a
-serialized 1 MiB/s payload pace and 50,000-request/day ceiling, covering both sending and receiving, including
-failed/uncertain attempts. Base64, encryption, metadata and HTTP framing add
-overhead; this is not a Cloudflare billing ceiling. A peer pass transfers about
-16 MiB, with at most 128 KiB per frame and two foreground/automatic folder jobs.
-Partial library messages resume in later passes while the runtime remains alive;
-restarts or expired sessions renegotiate against saved document history. Idle
-completed sessions are released; at most four incoming and four partial outgoing
-sessions are retained. Incomplete sessions expire after ten minutes.
+There is no fixed per-file, folder-byte, saved-history, recovery-byte,
+daily-transfer or daily-request quota, and no artificial bandwidth throttle.
+Usage counters remain for observation; old exhausted daily counters do not block
+new transfers. Native filesystem and runtime allocation constraints still apply.
+Automerge retains the document/history in memory, so removing application caps
+does not make memory consumption independent of repository size.
 
-Individual files are limited to 16 MiB, folders to 50,000 recorded paths, and
-saved library history/messages to 128 MiB. History is intentionally retained;
-a group reaching that limit requires deliberate archival rather than silent
-history truncation. Applying content requires 256 MiB of disk headroom. Failures
-back off with jitter to five minutes; an exhausted daily allowance resumes after
-the next UTC boundary. Idle polling backs off to five minutes; active peers can
-still push into an idle participant. These limits also apply to manual sync.
+Transport frames remain at most 128 KiB and are sent one request at a time per
+peer, providing backpressure. Fair scheduling yields after roughly five seconds,
+then resumes automatically; this is a scheduling slice, not a transfer quota.
+Partial library messages survive those yields while the runtime remains alive;
+restarts or expired sessions renegotiate against saved document history.
+Completed sessions are released and incomplete sessions expire after ten minutes.
+Concurrency bounds, input validation, owner admission and the authenticated tunnel
+remain unchanged. Retained versions are never automatically pruned. State writes,
+recovery copies and replacements check available disk space and reserve 256 MiB
+of headroom; failed atomic writes clean up their own temporary file.
+Failures back off with jitter to five minutes. Idle polling backs off to five
+minutes; active peers can still push into an idle participant.
 
 Filesystem writers are not OS-locked. Content is rechecked before replacements;
 a race retains the local file for another pass. A synchronized working directory
