@@ -390,7 +390,13 @@ export class MobileCodexAdapter {
   }
 
   async authorize(model: string, signal: AbortSignal, onChallenge: (challenge: LoginChallenge | null) => void, forceLogin = false) {
-    if (this.selection?.().proxyDeviceId) throw new Error('Shared model sign-in is managed on its original computer');
+    if (this.selection?.().proxyDeviceId) {
+      if (forceLogin) throw new Error('Shared model sign-in is managed on its original computer');
+      this.bindSelection();
+      if (!await this.connected()) throw new Error('Shared model connection unavailable');
+      try { await this.verifyModel(model, signal); } finally { this.clear(); onChallenge(null); }
+      return;
+    }
     console.info('[MobileProviderQA] stage=bind');
     this.bindSelection();
     console.info('[MobileProviderQA] stage=open');
