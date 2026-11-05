@@ -30,7 +30,8 @@ export async function requestPrivateDevice(deps: {
   endpoint: Pick<RegisteredModelEndpoint, 'device_id' | 'identity_fingerprint'>; origin: string; consoleOrigin?: string;
   identity(): Promise<{ ownerId: string; email: string; token: string; sessionId?: string }>;
   assertDevice(deviceId: string): Promise<void>;
-}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
+  routeParameters?: Record<string, string>;
+}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'getFolderSyncManifest' | 'readFolderSyncBlocks', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
   const owner = await deps.identity(); await deps.assertDevice(deps.endpoint.device_id);
   const original = new URL(deps.origin);
   if (original.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && original.protocol === 'http:' && original.hostname === '127.0.0.1')) throw Error('Secure Aglit origin required');
@@ -121,7 +122,13 @@ export async function requestPrivateDevice(deps: {
   }
   const auth=held.auth!;
   const current = await deps.identity(); if (current.ownerId !== owner.ownerId || current.email !== owner.email || current.token !== owner.token) throw Error('Model account changed');
-  const target = url(buildRuntimeApiPath(operation, {}));
+  const target = url(buildRuntimeApiPath(operation, deps.routeParameters ?? {}));
+  // These are routing context only; the destination's consolidated middleware
+  // independently authenticates the original employee and workspace owner.
+  for (const key of ['agentId', 'workspaceId']) {
+    const value = deps.routeParameters?.[key];
+    if (value) target.searchParams.set(key, value);
+  }
   const encryption = { privateKeyBase64: Buffer.from(ecdh.getPrivateKey().toString('hex').padStart(64, '0'), 'hex').toString('base64'), serverPublicKeyBase64: auth.serverEncryptionPublicKey };
   const prepared = prepareEncryptedRemoteSessionRequest(body, {
     encryption, signing: { privateKeyBase64: signing.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'), algorithm: 'Ed25519' },
@@ -132,12 +139,13 @@ export async function requestPrivateDevice(deps: {
   let response = await fetch(target, { method: 'POST', redirect: 'error', signal: lifetime,
     headers: { ...prepared.headers, 'content-type': 'application/json',
       accept: operation === 'proxyModelResponses' && (body as { stream?: boolean })?.stream === true ? 'text/event-stream' : 'application/json' }, body: JSON.stringify(prepared.jsonBody) });
-  if (operation === 'openSshTunnel' || operation === 'closeSshTunnel') {
+  const folderTransfer = operation === 'getFolderSyncManifest' || operation === 'readFolderSyncBlocks';
+  if (operation === 'openSshTunnel' || operation === 'closeSshTunnel' || folderTransfer) {
     const reader = response.body?.getReader(), chunks: Uint8Array[] = []; let size = 0;
-    if (!reader) throw Error('Missing SSH channel response');
+    if (!reader) throw Error('Missing private channel response');
     try {
       for (;;) { const next = await reader.read(); if (next.done) break;
-        size += next.value.byteLength; if (size > 128 * 1024) throw Error('SSH channel response too large'); chunks.push(next.value); }
+        size += next.value.byteLength; if (size > (folderTransfer ? 1024 * 1024 : 128 * 1024)) throw Error('Private channel response too large'); chunks.push(next.value); }
     } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
     response = new Response(Buffer.concat(chunks), { status: response.status, headers: response.headers });
   }

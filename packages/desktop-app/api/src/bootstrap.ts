@@ -21,6 +21,7 @@ import { LinkedInOAuthProvider } from './services/tool/auth/linkedin-oauth-provi
 import { MicrosoftOAuthProvider } from './services/tool/auth/microsoft-oauth-provider';
 
 import { FileStorageManager } from './services/core/file-storage-manager';
+import { folderSync } from './services/devices/folder-sync-service';
 import path from 'node:path';
 import { readCustomerGuestLocalOwner } from './services/user/customer-guest-local-owner';
 import { initializeWindowsSystemPromptRuntime } from './services/core/system-prompt/windows-system-prompt-runtime';
@@ -259,6 +260,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('SystemSettingsService', systemSettingsService);
   container.registerInstance(SystemSettingsService, systemSettingsService);
   systemSettingsService.registerExecutionAdmission(new NativeExecutionAdmission(storageManager, systemSettingsService));
+  folderSync(storageManager); // Device-local supervisor resumes configured followers after restart.
 
   // Stamp install date on first ever launch
   await systemSettingsService.ensureInstalledAt();

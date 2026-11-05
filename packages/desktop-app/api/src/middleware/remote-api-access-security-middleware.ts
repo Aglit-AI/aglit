@@ -2107,7 +2107,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const viewedUpdateMatch = normalizedSecurityPath.match(
           /^\/chats\/([^/]+)\/viewed-update\/?$/
         );
-        const isAgentSettingsOwnerRequest = (req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings|name|system-prompt|skills(?:\/[^/]+)?|codex-memories)\/?$/.test(normalizedSecurityPath)) ||
+        const isAgentSettingsOwnerRequest = (/^\/agents\/[^/]+\/folder-sync(?:\/(?:run|manifest|blocks))?\/?$/.test(normalizedSecurityPath) && ['GET', 'PUT', 'POST'].includes(req.method)) || (req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings|name|system-prompt|skills(?:\/[^/]+)?|codex-memories)\/?$/.test(normalizedSecurityPath)) ||
           (req.method === 'GET' && /^\/agents\/[^/]+\/model-catalog\/?$/.test(normalizedSecurityPath));
         let localOwnerEmail: string | undefined;
         try {
