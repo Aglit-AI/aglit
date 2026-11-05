@@ -617,11 +617,11 @@ app.use(
 
 // The same request-bound remote boundary is installed in parent and standalone.
 for (const path of RETIRED_SESSION_SYNC_PATHS) {
-  app.use(path, c => {
+  app.use(path, async c => {
     c.header('Cache-Control', 'no-store');
     return c.json({ error: 'session_sync_route_retired' }, 410);
   });
-  app.use(`${path}/*`, c => {
+  app.use(`${path}/*`, async c => {
     c.header('Cache-Control', 'no-store');
     return c.json({ error: 'session_sync_route_retired' }, 410);
   });
