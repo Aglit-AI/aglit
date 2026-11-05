@@ -58,15 +58,18 @@ async function nativeHistoryOwner(storage: FileStorageManager, agentId: string,
     if (!matchesCustomerGuestLocalConfigurationReceipt(configured, local) || configured.agentId !== agentId) throw scopeDenied('Native history installation owner changed');
     return { namespace: `installation:${local.installationId}`, evidence: JSON.stringify(local) };
   }
-  if (isSourceDevelopmentSdkRuntime()) {
-    assertSourceDevelopmentSdkOwner();
-    return { namespace: `source:${digest(profileRoot + ':' + originalDeviceId)}`, evidence: profileRoot };
-  }
   const computerUse = await readComputerUseHistoryOwner(profileRoot, originalDeviceId, agentId);
   if (computerUse) return {
     namespace: `computer-use:${digest(JSON.stringify([profileRoot, originalDeviceId, computerUse.ownerId]))}`,
     evidence: JSON.stringify(computerUse),
   };
+  // A source Computer Use app still requires its enrolled native owner. Never
+  // create a catalogue under the temporary pre-enrollment device identity.
+  if (process.argv.includes('--computer-use')) throw scopeDenied('Native history Computer Use owner unavailable');
+  if (isSourceDevelopmentSdkRuntime()) {
+    assertSourceDevelopmentSdkOwner();
+    return { namespace: `source:${digest(profileRoot + ':' + originalDeviceId)}`, evidence: profileRoot };
+  }
   const managed = await resolveKeyBoundEmployeeScope(storage, originalDeviceId);
   if (!managed || managed.agentId !== agentId || config.workspaceId && config.workspaceId !== managed.workspaceId)
     throw scopeDenied('Native history employee assignment unavailable');

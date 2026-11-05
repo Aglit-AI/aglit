@@ -1,3 +1,4 @@
+import { getPublicAppOrigin } from '../../../config/service-endpoints';
 import {
   createPublicApiClient,
   type PublicApiClient,
@@ -127,7 +128,7 @@ export const normalizeCloudflareRealtimePublicApiBaseUrl = (baseUrl: string): st
   try {
     const parsed = new URL(
       baseUrl,
-      typeof window !== 'undefined' ? window.location.origin : 'https://console.aglit.ai'
+      getPublicAppOrigin()
     );
     if (parsed.pathname.startsWith('/remote-access/')) {
       return parsed.origin;
@@ -366,7 +367,7 @@ export const createCloudflareRealtimeViewerBindings = (
     scope,
   }),
   async getViewerSource(requestScope) {
-    const origin = new URL(apiBaseUrl || 'https://console.aglit.ai').origin;
+    const origin = new URL(apiBaseUrl || getPublicAppOrigin()).origin;
     const fromSocket = await waitForSharedPublisherPresence(
       origin, requestScope, 12_000, getRemotePublicApiAuthHeaders()
     );

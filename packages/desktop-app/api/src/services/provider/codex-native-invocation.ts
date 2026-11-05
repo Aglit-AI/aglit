@@ -1,7 +1,7 @@
 import { projectCodexResponse } from '@aglit-ai/runtime-api/provider/codex-response-stream';
 import { formatUntrustedToolData } from '@aglit-ai/runtime-api/provider/prompt';
 import { holdClosingCodexHistoryHome, releaseCodexHistoryHomeLaunch } from './codex-history-home-custody';
-import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoiceMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoiceMessage, codexVoiceFailureMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
 import type { CodexHistoryOwner } from '@aglit-ai/runtime-api/provider/codex-history';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import type { CodexRuntimeTools } from './codex-runtime-tools';
@@ -280,6 +280,7 @@ export class CodexNativeConversation {
       sessionId: string;
       agentId: string;
       codexHome?: string;
+      historyHome?: string;
       modelConnectionApiKey?: string;
       cwd?: string;
       guard?: CodexNativeGuard;
@@ -380,7 +381,7 @@ export class CodexNativeConversation {
       this.rolloutPath = response.thread.path ?? null;
       await this.options.onHistoryBinding?.(this.threadId!, this.rolloutPath ?? undefined);
       this.emit({ type: 'thread.started', thread_id: this.threadId });
-      if (this.rolloutPath) this.emit({ type: 'native.history_binding', threadId: this.threadId, rolloutPath: this.rolloutPath, originalCodexHome: this.options.codexHome });
+      if (this.rolloutPath) this.emit({ type: 'native.history_binding', threadId: this.threadId, rolloutPath: this.rolloutPath, originalCodexHome: this.options.historyHome });
       this.options.mailbox.registerNativeUserDelivery?.(this.options.sessionId);
       // Recover the crash window between native persistence and outbox acknowledgement.
       // Compare both identity and full content; matching a preview is never delivery.
@@ -403,7 +404,7 @@ export class CodexNativeConversation {
           ? Object.values(server.tools) as Array<{ inputSchema?: unknown }> : [];
         if (!server || server.error || server.toolsError || server.runtimeStatus && server.runtimeStatus !== 'connected' || !tools.length || tools.some(tool =>
           !tool?.inputSchema || typeof tool.inputSchema !== 'object' || Array.isArray(tool.inputSchema)))
-          throw new Error('Aglit MCP tools are unavailable for the original Codex thread. Resume again after restoring the local tool connection.');
+          throw new Error('Aglit MCP attachment failed: ' + JSON.stringify({ statusKeys: Object.keys(status ?? {}), serverKeys: Object.keys(server ?? {}), runtimeStatus: server?.runtimeStatus, toolCount: tools.length, error: server?.error, toolsError: server?.toolsError }));
       }
       await this.startInputTurn(resumed);
     } catch (error) {
@@ -841,8 +842,9 @@ export class CodexNativeConversation {
     if (message.params?.threadId === this.threadId &&
         ['thread/realtime/closed', 'thread/realtime/error'].includes(message.method ?? '')) {
       clearInterval(this.voiceAuthorityTimer); this.voiceAuthorityTimer = undefined;
-      if (message.method === 'thread/realtime/error') this.voiceBroker?.emitEventToSession(this.options.sessionId,
-        { type: 'provider_error', message: 'Native voice disconnected. Check the saved actions before retrying.' }, this.options.agentId);
+      if (this.voiceCallId) this.voiceBroker?.emitEventToSession(this.options.sessionId,
+        { type: 'provider_error', source: 'native_voice_error', nativeVoiceCallId: this.voiceCallId,
+          message: codexVoiceFailureMessage(message.params?.message) }, this.options.agentId);
       this.voiceLease = false; this.voiceCallId = undefined; this.voiceTranscript = undefined;
       this.voice?.close();
       this.voice = undefined;
@@ -1211,7 +1213,7 @@ export class CodexNativeConversation {
 
   assertHistoryOwner(agentId: string, codexHome: string): void {
     if (this.stopped || !this.nativeChildIsLive?.() || !this.threadId ||
-        this.options.agentId !== agentId || this.options.codexHome !== codexHome)
+        this.options.agentId !== agentId || this.options.historyHome !== codexHome)
       throw new Error('Original live native history owner unavailable');
   }
 
@@ -1434,6 +1436,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     sessionId: options.sessionId,
     agentId: options.agentId,
     codexHome: typeof nativeCommand.env.CODEX_HOME === 'string' ? nativeCommand.env.CODEX_HOME : undefined,
+    historyHome: nativeCommand.env.CODEX_SQLITE_HOME ?? nativeCommand.env.CODEX_HOME,
     cwd: options.cwd,
     guard: options.guard,
     nativeControlEnabled: options.env.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1',

@@ -1,3 +1,4 @@
+import { createMobileSsh, mobileSshDescription } from './mobileSsh';
 import { createMobileRemoteManagerTasks } from './remoteManagerTasks';
 import schema from '@aglit-ai/types/schema/mobile-native-employee-tool.schema.json';
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
@@ -47,7 +48,7 @@ function scopedConversation(result: Record<string, unknown>, row: ChatSummary) {
   return conversation as { id?: string; agentId?: string; sessionContext?: { hasOlderMessages?: boolean; nextMessageOffset?: number; nextMessageCursor?: string | null } };
 }
 
-export type MobileEmployeeTool = { description: string; execute(input: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> };
+export type MobileEmployeeTool = { ssh: ReturnType<typeof createMobileSsh>; description: string; execute(input: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> };
 
 /** Uses the signed-in account's existing employee grants and pinned device sessions. */
 export function createMobileEmployeeTool(
@@ -56,12 +57,15 @@ export function createMobileEmployeeTool(
   ensureSession: (deviceId: string, signal?: AbortSignal) => Promise<void>
 ): MobileEmployeeTool {
   const managerTasks = createMobileRemoteManagerTasks(getContext, ensureSession, roster);
+  const ssh = createMobileSsh(getContext, ensureSession);
   return {
-    description: 'Coordinate ICs authorized by the signed-in account. list returns all available employee computers; list_agents discovers the explicit agent_id for a target. list_chats pages authorized chat history with offset/limit; paginationConsistent=false means the page cannot establish exhaustion. search_chats searches one employee page, including message content by default; iterate every listed employee and every next_offset to cover all accessible history, and report failed/truncated pages. search_chat searches a chat message window; follow next_message_cursor with next_message_offset for older messages, reducing message_limit if text is truncated. get_chat reads original evidence with message_offset/message_cursor/message_limit. create_chat initializes an empty chat on an explicit employee_id/agent_id; continue sends an ordinary chat follow-up. Use create_task/continue_task below for durable delegated implementation tasks. Initialization/send timeouts have unknown outcomes: inspect chats before retrying. An acknowledgement is not completion. Roles grant no access; no account, employee or permission changes. ' + managerTasks.description + ' Other request_json actions must match: ' + JSON.stringify(schema),
+    ssh,
+    description: 'Coordinate ICs authorized by the signed-in account. list returns all available employee computers; list_agents discovers the explicit agent_id for a target. list_chats pages authorized chat history with offset/limit; paginationConsistent=false means the page cannot establish exhaustion. search_chats searches one employee page, including message content by default; iterate every listed employee and every next_offset to cover all accessible history, and report failed/truncated pages. search_chat searches a chat message window; follow next_message_cursor with next_message_offset for older messages, reducing message_limit if text is truncated. get_chat reads original evidence with message_offset/message_cursor/message_limit. create_chat initializes an empty chat on an explicit employee_id/agent_id; continue sends an ordinary chat follow-up. Use create_task/continue_task below for durable delegated implementation tasks. Initialization/send timeouts have unknown outcomes: inspect chats before retrying. An acknowledgement is not completion. Roles grant no access; no account, employee or permission changes. ' + mobileSshDescription + ' ' + managerTasks.description + ' Other request_json actions must match: ' + JSON.stringify(schema),
     async execute(input, signal) {
       if (signal?.aborted) throw new Error('Employee action stopped');
       if (input && typeof input === 'object' && !Array.isArray(input)) {
         const action = String((input as Record<string, unknown>).action);
+        if (action === 'ssh_execute') return ssh(input, signal);
         if (['list_roster', 'list_tasks', 'get_task', 'get_run', 'create_task', 'continue_task'].includes(action))
           return managerTasks.execute(input, signal);
       }

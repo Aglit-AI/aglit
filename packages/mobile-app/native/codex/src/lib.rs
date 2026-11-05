@@ -69,7 +69,8 @@ fn allowed(value: &Value) -> bool {
     match value.get("method").and_then(Value::as_str) {
         Some("account/login/start") => value["params"]["type"] == "chatgpt",
         Some("account/read" | "account/login/cancel" | "account/logout" | "model/list" |
-             "thread/start" | "thread/resume" | "turn/start" | "turn/interrupt" |
+             "thread/start" | "thread/resume" | "thread/name/set" |
+             "turn/start" | "turn/steer" | "turn/interrupt" |
              "thread/realtime/start" | "thread/realtime/stop") => true,
         _ => false,
     }

@@ -374,6 +374,16 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         return false;
       }
 
+      if (event.source === 'native_voice_error' && typeof event.nativeVoiceCallId === 'string') {
+        // This event is already scoped by the owned chat stream. The voice hook
+        // also checks the call ID, so a replay cannot stop a later call.
+        window.dispatchEvent(new CustomEvent('aglitNativeCodexVoiceFailed', { detail: {
+          sessionId: trackedSessionId, callId: event.nativeVoiceCallId,
+          message: typeof event.message === 'string' ? event.message : 'Native voice disconnected.',
+        } }));
+        return true;
+      }
+
       const eventTimestamp =
         typeof event.timestamp === 'number'
           ? event.timestamp

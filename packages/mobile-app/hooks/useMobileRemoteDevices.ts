@@ -229,6 +229,7 @@ export function useMobileRemoteDevices(props: any) {
   const [remoteDevicesAccountId, setRemoteDevicesAccountId] = useState<string | null>(null);
   const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
   const remoteDevicesRequestGenerationRef = useRef(0);
+  const loadedInventoryAccountRef = useRef<string | null>(null);
   const currentAccountRef = useRef<string | null>(accountId);
   currentAccountRef.current = accountId;
   const publicApiClient = useMemo(
@@ -244,6 +245,7 @@ export function useMobileRemoteDevices(props: any) {
   const loadRemoteDevices = useCallback(async () => {
     const requestGeneration = ++remoteDevicesRequestGenerationRef.current;
     if (!hasSession) {
+      loadedInventoryAccountRef.current = null;
       setRemoteDevices([]);
       setRemoteDevicesLoaded(false);
       setRemoteDevicesAccountId(null);
@@ -259,7 +261,13 @@ export function useMobileRemoteDevices(props: any) {
       return;
     }
     setRemoteDevicesLoading(true);
-    setRemoteDevicesLoaded(false);
+    // A same-account refresh does not revoke an already authenticated roster.
+    // Account switches and failed refreshes still discard it immediately.
+    if (loadedInventoryAccountRef.current !== accountId) {
+      setRemoteDevicesLoaded(false);
+      setRemoteDevicesAccountId(null);
+      setRemoteDevices([]);
+    }
     setRemoteDevicesError(null);
     try {
       const fetchDevices = () => {
@@ -300,6 +308,7 @@ export function useMobileRemoteDevices(props: any) {
       }
       const devices = fetchedDevices;
       const availableDeviceIds = new Set(devices.map(device => device.deviceId));
+      loadedInventoryAccountRef.current = accountId;
       setRemoteDevices(devices);
       setRemoteDevicesLoaded(true);
       setRemoteDevicesAccountId(accountId);
@@ -361,6 +370,7 @@ export function useMobileRemoteDevices(props: any) {
         return;
       }
       console.warn('[remote-access] Failed to load devices:', error);
+      loadedInventoryAccountRef.current = null;
       setRemoteDevicesError('Failed to load devices');
       setRemoteDevicesLoaded(false);
       setRemoteDevicesAccountId(null);

@@ -24,7 +24,8 @@ const receipt={kind:'aglit-computer-use-development-v1',root,profile,sourceRoot,
 const file=path.join(root,'installation.json');
 if(fs.existsSync(file)){const previous=JSON.parse(fs.readFileSync(file,'utf8'));if(JSON.stringify(previous)!==JSON.stringify(receipt))throw Error('Existing development receipt differs; preserve it and choose another source root');}
 else fs.writeFileSync(file,JSON.stringify(receipt),{flag:'wx',mode:0o600});
-const env={...process.env,NODE_PATH:[path.join(sourceRoot,'node_modules'),process.env.NODE_PATH].filter(Boolean).join(path.delimiter),NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root,AGLIT_DEV_USER_DATA_PATH:profile,AGLIT_DEV_ELECTRON_USER_DATA_PATH:profile,AGLIT_DEV_USE_PACKAGED_USER_DATA:'0'};
+const publicOrigin=require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentPublicOrigin();
+const env={...process.env,AGLIT_PUBLIC_API_URL:publicOrigin,AGLIT_PUBLIC_API_BASE_URL:publicOrigin,AGLIT_LOCAL_PUBLIC_API_ORIGIN:publicOrigin,AGLIT_REMOTE_TUNNELS_ENABLED:process.env.AGLIT_DEV_REMOTE_TUNNELS_ENABLED || '0',AGLIT_TUNNEL_PROVIDER:process.env.AGLIT_DEV_TUNNEL_PROVIDER || 'disabled',AGLIT_REMOTE_APP_HOST:new URL(publicOrigin).host,AGLIT_REMOTE_DOMAIN:process.env.AGLIT_DEV_REMOTE_DOMAIN || new URL(publicOrigin).hostname.replace(/^console\./,''),NODE_PATH:[path.join(sourceRoot,'node_modules'),process.env.NODE_PATH].filter(Boolean).join(path.delimiter),NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root,AGLIT_DEV_USER_DATA_PATH:profile,AGLIT_DEV_ELECTRON_USER_DATA_PATH:profile,AGLIT_DEV_USE_PACKAGED_USER_DATA:'0'};
 // Trust the same private Dev Worker as the web launcher. Import only its public
 // identity; the Worker's private signing key never enters the Desktop process.
 const publicApi=(env.AGLIT_PUBLIC_API_URL||env.PUBLIC_API_URL||'').replace(/\/$/,'');
@@ -69,7 +70,8 @@ if(!values['prepare-only']){
   'AGLIT_DEV_USER_DATA_PATH','AGLIT_DEV_ELECTRON_USER_DATA_PATH','AGLIT_DEV_USE_PACKAGED_USER_DATA',
   'AGLIT_ELECTRON_DIST_DIR','AGLIT_DEV_RUNTIME_ROOT_BASE','AGLIT_RUNTIME_ROOT','AGLIT_AI_PATH',
   'AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE','AGLIT_SCK_HELPER_PATH','AGLIT_PUBLIC_API_URL',
-  'AGLIT_PUBLIC_API_BASE_URL','AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY','AGLIT_REMOTE_DOMAIN',
+  'AGLIT_PUBLIC_API_BASE_URL','AGLIT_LOCAL_PUBLIC_API_ORIGIN','AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN',
+  'AGLIT_REMOTE_TUNNELS_ENABLED','AGLIT_TUNNEL_PROVIDER','AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY','AGLIT_REMOTE_DOMAIN',
   'AGLIT_REMOTE_APP_HOST','VITE_DEV_SERVER_URL','VITE_DESKTOP_APP_PORT','AGLIT_VENV_DEST_PATH',
   'AGLIT_LOG_FILE_LEVEL'];
  const guiArgs=['-n','-W','-a',path.resolve(executable,'../../..')];

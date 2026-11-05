@@ -89,6 +89,15 @@ export function useOAuthRealtimeVoice(
         nativeVoice: Boolean(privateWindow.aglitNativeRuntime?.voice),
         nativeAudio: Boolean(window.__AGLIT_NATIVE_REALTIME_VOICE__),
         hostRevision: privateWindow.__AGLIT_NATIVE_VOICE_HOST_REVISION__ ?? null });
+      if (location.hostname === 'console.aglit.app' && privateWindow.aglitNativeRuntime?.voice &&
+          ((privateWindow.__AGLIT_NATIVE_VOICE_HOST_REVISION__ ?? 0) < 6 || !window.__AGLIT_NATIVE_REALTIME_VOICE__)) {
+        const error = new Error('Native voice source has not updated. Fully close Aglit (Dev), reopen it, then start Voice again.');
+        reportDevVoice('native-source-stale', { expectedRevision: 6,
+          hostRevision: privateWindow.__AGLIT_NATIVE_VOICE_HOST_REVISION__ ?? null });
+        setError(error.message);
+        setRecordingState('error');
+        throw error;
+      }
       const starting = callbacks.current;
       const sessionId = overrideSessionId ?? starting.sessionId;
       if (!sessionId || !starting.agentId)
@@ -198,6 +207,7 @@ export function useOAuthRealtimeVoice(
           await next.start(callbacks.current.deviceId);
         }
       } catch (cause) {
+        reportDevVoice('start-error', { message: cause instanceof Error ? cause.message : 'Unable to start voice' });
         if (call.current === next) {
           stop();
           setError(cause instanceof Error ? cause.message : 'Unable to start voice.');
@@ -211,6 +221,21 @@ export function useOAuthRealtimeVoice(
   useEffect(() => {
     return stop;
   }, [options.runtimeDeviceId, stop]);
+  useEffect(() => {
+    const nativeFailed = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      const owned = call.current;
+      if (!(owned instanceof OAuthRealtimeVoice) || !owned.callId || detail?.callId !== owned.callId ||
+          scope.current !== `${callbacks.current.agentId}:${detail?.sessionId}`) return;
+      const message = typeof detail.message === 'string' ? detail.message : 'Native voice disconnected.';
+      reportDevVoice('native-call-failed', { message });
+      stop();
+      setError(message);
+      setRecordingState('error');
+    };
+    window.addEventListener('aglitNativeCodexVoiceFailed', nativeFailed);
+    return () => window.removeEventListener('aglitNativeCodexVoiceFailed', nativeFailed);
+  }, [stop]);
   useEffect(() => {
     const endWhenHidden = () => {
       if (

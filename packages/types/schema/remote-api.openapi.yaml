@@ -1762,7 +1762,7 @@ paths:
     get:
       operationId: checkAuth
       summary: Check remote auth/bootstrap status
-      description: Bootstrap and pairing status only. Established sessions must use signed, encrypted GET /auth/session. Older clients polling this route with any session token receive a generic no-store 409 and must upgrade or pair again; successful established-session reads are no longer supported here.
+      description: Account-authorized preflight is answered by the public API without contacting the device. Explicit-device pairDevice=1 may request a local pairing challenge. Established sessions use signed, encrypted GET /auth/session; this route never returns session credentials.
       tags:
         - Auth
       parameters:
@@ -1786,28 +1786,40 @@ paths:
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
       responses:
         '200':
-          description: Remote auth status
+          description: Preflight or pairing metadata without device session credentials
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
+                required: [authenticated]
                 properties:
                   authenticated:
-                    type: boolean
+                    const: false
+                  viewerAuthorized: {type: boolean}
+                  requiresKeyEnrollment: {type: boolean}
                   requiresTwoFactor:
                     type: boolean
                   requiresApiKey:
                     type: boolean
-                  sessionId:
-                    type: string
-                  cryptoEnabled:
-                    type: boolean
-                    description: Whether symmetric encryption is enabled for the remote auth session
-                  keyHint:
-                    type: string
-                    description: Hint for the encryption key (when crypto is enabled)
+                  requiresEmail: {type: boolean}
+                  authMode: {const: email}
+                  selectedDeviceId: {type: string}
+                  challenge:
+                    type: object
+                    additionalProperties: false
+                    required: [challengeId, deviceLabel, userAgentSummary, createdAt, expiresAt]
+                    properties:
+                      challengeId: {type: string}
+                      deviceLabel: {type: string}
+                      userAgentSummary: {type: string, nullable: true}
+                      createdAt: {type: string}
+                      expiresAt: {type: string}
+                  reason: {type: string}
+                  message: {type: string}
+                  error: {type: string}
         '409':
-          description: Existing-token bootstrap poll requires a client upgrade to the encrypted session endpoint.
+          description: Pairing or session precondition not met.
         '503':
           description: Authentication verification is temporarily unavailable; retry without clearing the public session.
           headers:
@@ -1940,10 +1952,22 @@ paths:
                     required: [authenticated]
                     properties:
                       authenticated: {const: false}
+                      viewerAuthorized: {type: boolean}
+                      requiresKeyEnrollment: {type: boolean}
                       requiresTwoFactor: {type: boolean}
                       requiresApiKey: {type: boolean}
                       requiresEmail: {type: boolean}
-                      challenge: {type: object, additionalProperties: true}
+                      authMode: {const: email}
+                      challenge:
+                        type: object
+                        additionalProperties: false
+                        required: [challengeId, deviceLabel, userAgentSummary, createdAt, expiresAt]
+                        properties:
+                          challengeId: {type: string}
+                          deviceLabel: {type: string}
+                          userAgentSummary: {type: string, nullable: true}
+                          createdAt: {type: string}
+                          expiresAt: {type: string}
                       pairing:
                         type: object
                         additionalProperties: false
@@ -1973,14 +1997,15 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties: true
-                required: [authenticated, sessionId, sessionToken, serverEncryptionPublicKey, deviceIdentityProof]
+                additionalProperties: false
+                required: [_aglitEncrypted, algorithm, nonce, ciphertext]
                 properties:
-                  authenticated: {const: true}
-                  sessionId: {type: string}
-                  sessionToken: {type: string}
-                  serverEncryptionPublicKey: {type: string}
-                  deviceIdentityProof: {type: object, additionalProperties: true}
+                  _aglitEncrypted: {const: true}
+                  algorithm: {const: AES-256-GCM}
+                  nonce: {type: string}
+                  ciphertext:
+                    type: string
+                    description: Authenticated ciphertext containing the session state, signed device identity proof, and request/response binding.
         '401': {description: Signed encrypted session required}
         '403': {description: Device or account access denied}
   /desktop-sessions: {}

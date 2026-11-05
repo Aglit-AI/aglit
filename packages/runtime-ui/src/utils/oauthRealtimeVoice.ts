@@ -17,6 +17,7 @@ export type { RealtimeVoiceEvent } from '@aglit-ai/types';
 
 /** Browser adapter. Native calls use the same protocol with native audio and auth adapters. */
 export class OAuthRealtimeVoice extends RealtimeVoiceSession {
+  readonly callId: string | null;
   private stopNativeCall: (() => void) | undefined;
   constructor(
     emit: (event: RealtimeVoiceEvent) => void,
@@ -81,6 +82,7 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
         );
       },
     });
+    this.callId = callId ?? transport?.callId ?? null;
     this.stopNativeCall = native || transport ? stopNative : undefined;
   }
 

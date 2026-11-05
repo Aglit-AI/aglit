@@ -108,10 +108,12 @@ function createCodexVoiceTranscript(threadId, callId, publish) {
   return message => {
     if (message.params?.threadId !== threadId) return;
     const { method, params } = message;
-    if ((method === 'thread/realtime/itemStarted' || method === 'thread/realtime/itemCompleted') &&
+    const completed = method === 'thread/realtime/item/completed' || method === 'thread/realtime/itemCompleted';
+    const started = method === 'thread/realtime/item/started' || method === 'thread/realtime/itemStarted';
+    if ((started || completed) &&
         params.item?.type === 'transcriptSegment') canonical = true;
-    const item = method === 'thread/realtime/itemCompleted' ? params.item : null;
-    const legacy = !canonical && method === 'thread/realtime/transcriptDone';
+    const item = completed ? params.item : null;
+    const legacy = !canonical && (method === 'thread/realtime/transcript/done' || method === 'thread/realtime/transcriptDone');
     if (!(item?.type === 'transcriptSegment' || legacy)) return;
     const { role, text } = item ?? params;
     if (!['user', 'assistant'].includes(role) || typeof text !== 'string' || !text.trim() || text.length > 32000) return;
@@ -134,3 +136,11 @@ function codexVoiceMessage(threadId, transcript, timestamp = new Date()) {
       nativeItemId: transcript.id, source: transcript.source ?? 'native_voice_transcript' } };
 }
 module.exports.codexVoiceMessage = codexVoiceMessage;
+
+/** Closed user-facing failures; native transport errors can contain private data. */
+function codexVoiceFailureMessage(message) {
+  return typeof message === 'string' && /no native root CA certificates/i.test(message)
+    ? 'Voice could not connect to its native agent because the app’s certificate trust store is unavailable.'
+    : 'Native voice disconnected. Check the saved actions in this chat before trying again.';
+}
+module.exports.codexVoiceFailureMessage = codexVoiceFailureMessage;

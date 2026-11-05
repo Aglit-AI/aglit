@@ -6,15 +6,15 @@
   "prdReferences": ["PRD.md:Active Product Quality Program (AGLI-35)"],
   "preconditions": [
     "An authorized account can open the target chat on the candidate app.",
-    "On mobile, select an authorized remote desktop employee so browser actions target that employee, not the phone's local computer.",
+    "Record the selected authorized computer. For a phone-local browser or voice repair, retain that local computer; do not substitute a remote employee.",
     "The existing browser tool is available in that chat.",
     "The candidate build and device identity are observable."
   ],
-  "prompt": "In one existing authorized chat, use the browser tool to open a harmless public page and perform one visible page action, such as clicking a page link. Inspect the tool result and its proof image: confirm the image depicts the resulting page, inspect its original dimensions and content, and confirm its execution is bound to this chat and browser session. Reopen the same chat, open the saved tool detail, and verify that the same high-quality proof visibly renders there. Capture the product screen and record the installed candidate version/build. Do not use a thumbnail, URL, or HTTP status alone as proof.",
+  "prompt": "In one authorized chat on the selected computer, ask the browser tool to open a harmless public page and perform one visible page action. For a native voice repair, make this request through Voice and require the user transcription, native tool invocation, actual browser action, and assistant text card; audio or a promise is insufficient. Preserve normal tool approvals. Inspect the matching tool result and original proof image, its dimensions and content, and its chat/browser-session binding. End Voice if active. Reopen this same chat, open the saved tool detail, and verify the cards and high-quality proof still render with the original native thread identity. Capture the product screen and installed candidate version/build. Do not substitute another computer or use a thumbnail, URL, or HTTP status alone as proof.",
   "passCriteria": [
     "The browser tool visibly completes the harmless page action and its execution/proof is scoped to the same chat and browser session.",
     "The original proof image has inspectable dimensions and content showing the resulting page; the saved tool detail visibly renders it after chat reopen.",
-    "The original device tool execution, same-task screenshot, and installed candidate version/build are recorded."
+    "The original device execution, same-task screenshot, and installed candidate version/build are recorded. For native voice repairs, the spoken request causes the actual browser action on the selected computer, and both transcript cards and the matching tool receipt survive End/reopen."
   ],
   "failureCriteria": [
     "The tool action fails, targets an unowned browser session, or has no matching execution proof.",

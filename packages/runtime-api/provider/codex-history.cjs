@@ -121,7 +121,7 @@ class CodexHistory {
       const item = entry?.item;
       if (nativeTimeline && entry.type === 'realtime') {
         speechTimestamp = typeof item?.startedAtMs === 'number' ? new Date(item.startedAtMs).toISOString() : date(thread.createdAt);
-        await transcribe({ method: 'thread/realtime/itemCompleted', params: { threadId, item } });
+        await transcribe({ method: 'thread/realtime/item/completed', params: { threadId, item } });
         continue;
       }
       if (item?.type !== 'userMessage' && item?.type !== 'agentMessage') continue;

@@ -91,6 +91,44 @@ if realtime_replacement not in realtime_source:
         raise SystemExit("Pinned Codex client-managed voice routing changed")
     realtime.write_text(realtime_source.replace(realtime_anchor, realtime_replacement))
 
+# iOS has no OpenSSL CA directory for rustls-native-certs to enumerate. Keep
+# mobile WebSockets on Codex's shared CA policy, with Mozilla roots only when
+# platform roots are empty and no explicit root-location override was selected.
+# This also covers Responses sockets; do not weaken verification or special-case
+# only the realtime URL. Desktop builds and custom-CA error paths stay upstream.
+mobile_tls_patches = [
+    ("http-client/Cargo.toml",
+     '[target.\'cfg(target_os = "macos")\'.dependencies]',
+     '[target.\'cfg(any(target_os = "ios", target_os = "android"))\'.dependencies]\n'
+     'webpki-roots = "=1.0.10"\n\n'
+     '[target.\'cfg(target_os = "macos")\'.dependencies]'),
+    ("http-client/src/native_roots.rs",
+     '    let _ = roots.add_parsable_certificates(certs);\n    roots\n',
+     '    let _ = roots.add_parsable_certificates(certs);\n'
+     '    #[cfg(any(target_os = "ios", target_os = "android"))]\n'
+     '    if roots.is_empty()\n'
+     '        && std::env::var_os("SSL_CERT_FILE").is_none()\n'
+     '        && std::env::var_os("SSL_CERT_DIR").is_none()\n'
+     '    {\n'
+     '        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());\n'
+     '    }\n    roots\n'),
+    ("websocket-client/src/lib.rs",
+     '            WebSocketTlsMode::TungsteniteDefault => None,',
+     '            WebSocketTlsMode::TungsteniteDefault => {\n'
+     '                #[cfg(any(target_os = "ios", target_os = "android"))]\n'
+     '                { Some(build_rustls_client_config_with_custom_ca()?) }\n'
+     '                #[cfg(not(any(target_os = "ios", target_os = "android")))]\n'
+     '                { None }\n'
+     '            },'),
+]
+for relative, anchor, replacement in mobile_tls_patches:
+    path = upstream / "codex-rs" / relative
+    text = path.read_text()
+    if replacement not in text:
+        if text.count(anchor) != 1:
+            raise SystemExit("Pinned Codex mobile WebSocket TLS changed: " + relative)
+        path.write_text(text.replace(anchor, replacement, 1))
+
 if "android" in args.target:
     # Android ARM32 stat uses a wider field than libc::mode_t. Normalize before
     # masking so the same no-follow checks compile on every Android ABI.

@@ -1,4 +1,4 @@
-import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
+import { describeMobileSshAccess } from './mobileSsh';
 import { dispatchToolCall, type ToolCatalogue } from '@aglit-ai/runtime-api/provider/tools';
 import { buildEmployeeSystemPrompt, visibleUserMessage } from '@aglit-ai/runtime-api/provider/prompt';
 import { runCodexTurn, createCodexTurnEventBroker } from '@aglit-ai/runtime-api/provider/codex-turn';
@@ -8,6 +8,7 @@ import { selectCodexAccountModel } from '@aglit-ai/runtime-api/provider/account-
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { validateNativeInput } from './schemaValidation';
 import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
+import { reportMobileDevVoice } from '../voice/devVoiceDiagnostics';
 import { formatMobileToolData, mobileToolRiskScore, MOBILE_TOOL_APPROVAL_TIMEOUT_MS } from './toolTrust';
 import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS, parseMobileProviderAccounts, type MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
@@ -26,7 +27,7 @@ export type MobileProviderEvent =
   | { type: 'tool_error'; id: string; input?: ExecuteOnDeviceComputerToolInput; error: string; toolName?: string; toolReason?: string; riskScore?: number }
   | { type: 'thread'; threadId: string }
   | { type: 'user_message'; id: string; text: string; threadId: string; turnId: string };
-export type MobileCodexSession = { employeeTool?: import('./employeeTool').MobileEmployeeTool; clientMessageId?: string; requestUserInput?: (request: CodexUserInputRequest, signal: AbortSignal) => Promise<CodexUserInputResponse>; setChatTitle?: (title: string) => Promise<Record<string, unknown>>; approveTool?: (id: string, input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>; todoTool?: { execute(input: unknown): Promise<Record<string, unknown>> }; taskTool?: { description: string; execute(input: unknown): Promise<Record<string, unknown>> }; threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
+export type MobileCodexSession = { getChatTitle?: () => string; employeeTool?: import('./employeeTool').MobileEmployeeTool; clientMessageId?: string; requestUserInput?: (request: CodexUserInputRequest, signal: AbortSignal) => Promise<CodexUserInputResponse>; setChatTitle?: (title: string) => Promise<Record<string, unknown>>; approveTool?: (id: string, input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>; todoTool?: { execute(input: unknown): Promise<Record<string, unknown>> }; taskTool?: { description: string; execute(input: unknown): Promise<Record<string, unknown>> }; threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
 // This envelope belongs to the provider transport, not the native computer API.
 // Its handler is bound by localHost to the same current-session stores as aglit tools.
 export const MOBILE_SESSION_TOOL_SCHEMA = {
@@ -180,7 +181,13 @@ class MobileCodexConnection {
     const bindingEpoch = this.bindingEpoch;
     await this.open();
     if (bindingEpoch !== this.bindingEpoch) throw new Error('Provider account changed');
-    return this.rpc.request(method, params, { timeoutMs: 60000, onLateResult });
+    try { return await this.rpc.request(method, params, { timeoutMs: 60000, onLateResult }); }
+    catch (error) {
+      reportMobileDevVoice('native-rpc-error', { method,
+        code: error instanceof Error && typeof (error as Error & { code?: number }).code === 'number'
+          ? (error as Error & { code: number }).code : null });
+      throw error;
+    }
   }
 
   async reply(id: string | number, result?: unknown) {
@@ -188,6 +195,7 @@ class MobileCodexConnection {
   }
 }
 const connection = new MobileCodexConnection();
+let threadNamingUnavailableGeneration: number | undefined;
 export const bindNativeCodexAccount = (namespace?: string, provider?: MobileOAuthProvider) => connection.bind(namespace, provider);
 export const isMobileCodexAccount = (namespace?: string) => connection.isBound(namespace);
 
@@ -429,9 +437,36 @@ export class MobileCodexAdapter {
     if (!this.session || !await this.connected() || connection.provider !== 'codex')
       throw new Error('Connect this computer’s ChatGPT account before starting voice.');
     await this.prepareThread(model, assistant, signal, true, systemPrompt);
+    const thread = this.thread!;
+    // Native Codex delays an empty thread's rollout until a durable operation.
+    // Saving its existing chat title flushes it without inventing a model turn.
+    await this.persistVoiceThread(thread.id, assistant);
+    if (signal.aborted || this.thread !== thread || thread.generation !== connection.generation)
+      throw new Error('Voice start was cancelled.');
     this.releaseVoice();
-    this.releaseVoiceEvents = connection.watchVoiceThread(this.thread!.id);
-    return this.thread!.id;
+    this.releaseVoiceEvents = connection.watchVoiceThread(thread.id);
+    return thread.id;
+  }
+
+  private voiceChatTitle(assistant: string) {
+    return (this.session?.getChatTitle?.().trim() || 'Chat with ' + assistant).slice(0, 100);
+  }
+
+  private async persistVoiceThread(threadId: string, assistant: string): Promise<boolean> {
+    const generation = connection.generation;
+    if (threadNamingUnavailableGeneration === generation) return false;
+    try {
+      await this.harness.renameThread(threadId, this.voiceChatTitle(assistant));
+      return true;
+    } catch (error) {
+      // Older signed bridges reject this method before reaching Codex. Keep
+      // their original live runner usable; no other persistence error is optional.
+      if (!(error instanceof Error) || (error as Error & { code?: number }).code !== -32601) throw error;
+      if (generation !== connection.generation) throw new Error('Provider account changed');
+      threadNamingUnavailableGeneration = generation;
+      reportMobileDevVoice('thread-title-unsupported', { method: 'thread/name/set', code: -32601 });
+      return false;
+    }
   }
 
   private async prepareThread(model: string, assistant: string, signal: AbortSignal, visible: boolean, systemPrompt = '', timing?: MobileTurnTiming) {
@@ -480,11 +515,20 @@ export class MobileCodexAdapter {
       // tools on resume or fork. Preserve the original thread/history: new chats get
       // the current catalog; old chats use the validated local_tool session envelope
       // and SDK todos independently of their persisted dynamic catalog.
-      const result = await this.harness.openThread({
+      const opening = {
         threadId: this.session?.threadId,
         start: startParams,
         resume: { model, sandbox: 'workspace-write', approvalPolicy: 'never', baseInstructions: startParams.baseInstructions, config: startParams.config },
-      });
+      };
+      let result;
+      try { result = await this.harness.openThread(opening); }
+      catch (error) {
+        if (!opening.threadId || !(error instanceof Error) || !/no rollout found for thread/i.test(error.message)) throw error;
+        // Repair an earlier live, unsaved voice thread using that exact ID.
+        // If it is no longer loaded, native rename fails; never fork or replace it.
+        if (!await this.persistVoiceThread(opening.threadId, assistant)) throw error;
+        result = await this.harness.openThread(opening);
+      }
       if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
       this.thread = { id: result.thread.id, model, assistant, tools: visible, generation: connection.generation, catalogue: startParams.dynamicTools };
       if (this.session) { this.session.threadId = result.thread.id; await this.session.publish({ type: 'thread', threadId: result.thread.id }); }
@@ -548,7 +592,7 @@ export class MobileCodexAdapter {
             if (params.tool === 'p1_system' && params.namespace === 'aglit' && this.session?.setChatTitle) {
               if (args.action === 'get_ssh_access') {
                 if (Object.keys(args).some(key => key !== 'action')) throw new Error('Unknown SSH discovery input');
-                const result = describeSshAccess();
+                const result = describeMobileSshAccess();
                 input = { action: args.action } as unknown as ExecuteOnDeviceComputerToolInput;
                 await publish({ type: 'tool_start', id: callId, input, toolName: 'p1_system' });
                 await publish({ type: 'tool_complete', id: callId, input, result: { text: JSON.stringify(result) }, toolName: 'p1_system' });

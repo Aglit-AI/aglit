@@ -1307,8 +1307,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const current = mobileRosterRef.current;
         if (current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
         // Retry must refresh the authenticated inventory, not replay its cached error.
-        const devices = current.owner === remoteEmployeeAccount && current.loaded && !current.error
-          ? current.devices : await loadRemoteDevices();
+        const devices = await loadRemoteDevices();
         if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee list unavailable');
         return { employees: devices.map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}) })) };
       },
@@ -1444,7 +1443,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       loginToken: routeTarget?.loginToken,
       cacheBust: `${APP_VERSION}-${webViewRuntimeCacheBustRef.current}-${webViewReloadKey}`,
     });
-    const sessionSyncSource = haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)
+    const sessionSyncSource = Platform.OS !== 'android' && haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)
       ? buildMobileWebSessionSyncSource({
           targetUrl: uri,
           publicSessionId: publicSessionIdRef.current,
@@ -1580,9 +1579,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
 
   useEffect(() => {
     const cached = webViewSourceCacheRef.current;
-    if (!cached || cached.launchRevision === externalLaunchRevision || !isMobileWebViewRenderReady || !mobileWebChatDeviceId) return;
+    if (!cached || cached.launchRevision === externalLaunchRevision || !mobileWebChatDeviceId) return;
     const target = notificationChatTarget ?? launchScopedChatTarget;
-    if (!target || !matchesNotificationChatScope(target, mobileWebChatDeviceId)) return;
+    if (!target || target.deviceId?.trim() !== mobileWebChatDeviceId) return;
     const url = buildMobileRemoteChatUrl(target.agentId ?? effectiveMobileWebRouteAgentId, {
       deviceId: mobileWebChatDeviceId, sessionId: target.sessionId, mode: target.mode,
       audit: target.audit, loginToken: target.loginToken,
@@ -3212,7 +3211,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       pointerEvents={remoteSurfaceVisible ? 'auto' : 'none'}
       accessibilityElementsHidden={!remoteSurfaceVisible}
       importantForAccessibility={remoteSurfaceVisible ? 'auto' : 'no-hide-descendants'}
-      style={{ position: 'absolute', inset: 0, opacity: remoteSurfaceVisible ? 1 : 0 }}>
+      style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: remoteSurfaceVisible ? 1 : 0 }}>
       {renderRemoteSurface()}
     </View>}
     <View style={{ flex: 1 }} pointerEvents={computerVisible || invitationVisible || remoteSurfaceVisible ? 'none' : 'auto'} accessibilityElementsHidden={computerVisible || invitationVisible} importantForAccessibility={computerVisible || invitationVisible ? 'no-hide-descendants' : 'auto'}>{renderSurface()}</View>

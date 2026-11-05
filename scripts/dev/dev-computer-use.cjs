@@ -41,6 +41,7 @@ async function main() {
   process.env.NODE_ENV = 'development';
   process.env.AGLIT_DEV_SOURCE_ROOT = sourceRoot;
   const receipt = require('../../packages/desktop-app/shared/computer-use-development.cjs').readComputerUseDevelopment();
+  const publicOrigin = require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentPublicOrigin();
   const config = path.join(receipt.profile,'ipc/sdk-ipc.json');
   const rendererPort = Number(process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || process.env.VITE_DESKTOP_APP_PORT || 5174);
   if (!Number.isSafeInteger(rendererPort) || rendererPort<1024 || rendererPort>65535 || receipt.ports.includes(rendererPort))
@@ -53,6 +54,8 @@ async function main() {
     try { status=await control(config,'status'); }
     catch(error) { if(!['ENOENT','ECONNREFUSED'].includes(error.code))throw error; }
   }
+  if (status?.running && new URL(status.consoleUrl).origin !== publicOrigin)
+    throw Error('Existing source app uses a different Public API environment; its profile and services were preserved');
   const rendererListening = await connected(rendererPort);
   if (rendererListening) {
     const response = await fetch(renderer+'/@vite/client',{signal:AbortSignal.timeout(5000)});
@@ -73,9 +76,10 @@ async function main() {
   if (!path.isAbsolute(entry || '') || !fs.existsSync(entry))
     throw Error('The selected source generation is unavailable; prepare it with scripts/dev/run-computer-use.cjs --prepare-only');
   const env={...process.env, AGLIT_SOURCE_HOST_UI:'0', AGLIT_DEV_WITH_PUBLIC_API:'0', AGLIT_DEV_WITH_WEB:'0',
-    AGLIT_LOCAL_PUBLIC_API_ORIGIN:process.env.AGLIT_PUBLIC_API_URL || process.env.AGLIT_PUBLIC_API_BASE_URL || 'https://console.aglit.ai',
+    AGLIT_PUBLIC_API_URL:publicOrigin, AGLIT_PUBLIC_API_BASE_URL:publicOrigin, AGLIT_LOCAL_PUBLIC_API_ORIGIN:publicOrigin,
     SERVER_PORT:String(receipt.ports[0]), REMOTE_ACCESS_SERVER_PORT:String(receipt.ports[1]),
     AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN:remote, AGLIT_DEV_REMOTE_ACCESS_SERVER_PORT:String(receipt.ports[1]),
+    VITE_APP_HOST:publicOrigin, VITE_PUBLIC_CHAT_BASE_URL:publicOrigin, VITE_PUBLIC_API_BASE_URL:publicOrigin + "/api",
     VITE_API_BASE_URL:api, VITE_DESKTOP_APP_PORT:String(rendererPort), AGLIT_LOCAL_DESKTOP_VITE_PORT:String(rendererPort),
     VITE_DEV_SERVER_URL:renderer, AGLIT_DEV_USER_DATA_PATH:receipt.profile, AGLIT_DEV_ELECTRON_USER_DATA_PATH:receipt.profile,
     AGLIT_DEV_USE_PACKAGED_USER_DATA:'0'};

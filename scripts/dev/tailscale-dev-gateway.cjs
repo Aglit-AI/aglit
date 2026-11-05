@@ -82,12 +82,16 @@ function start(filename) {
       } catch {response.writeHead(400).end();}});
       return;
     }
-    const metroBundle = String(forwardedHost).replace(/:443$/, '') === 'metro.aglit.app' &&
-      new URL(request.url, 'https://metro.aglit.app').pathname.endsWith('.bundle');
+    const metro = String(forwardedHost).replace(/:443$/, '') === 'metro.aglit.app';
+    const metroPath = metro ? new URL(request.url, 'https://metro.aglit.app').pathname : null;
+    const metroBundle = metro && metroPath.endsWith('.bundle');
+    const metroManifest = metro && metroPath === '/' && request.headers['expo-platform'] === 'ios';
     const started = performance.now();
     let upstreamMs = null, sentBytes = 0, logged = false;
     const phone = /iphone|aglit-mobile/i.test(request.headers['user-agent'] || '');
-    const client = phone ? 'phone' : metroBundle ? 'metro' : 'other';
+    const client = phone ? 'phone' : metroBundle || metroManifest ? 'metro' : 'other';
+    // Only retain the numeric native build, never the full User-Agent or headers.
+    const nativeBuild = /\b(?:AglitAI|Aglit-Mobile-Dev)\/([0-9.]{1,40})(?:\s|$)/i.exec(request.headers['user-agent'] || '')?.[1];
     const pendingTimer = setTimeout(() => {
       if ((metroBundle || /^\/remote-access\/(?:@|src\/|node_modules\/)/.test(request.url.split('?')[0])) &&
           Date.now() < diagnosticUntil && pendingRemaining-- > 0)
@@ -98,8 +102,8 @@ function start(filename) {
     pendingTimer.unref();
     response.once('finish', () => clearTimeout(pendingTimer));
     response.once('close', () => clearTimeout(pendingTimer));
-    if (phone && Date.now() < diagnosticUntil && requestBudget.phone > 0)
-      console.log(JSON.stringify({event:'private-dev-request-start',at:new Date().toISOString(),host:forwardedHost,path:request.url.split('?')[0],client}));
+    if ((phone || metroManifest) && Date.now() < diagnosticUntil && requestBudget[client] > 0)
+      console.log(JSON.stringify({event:'private-dev-request-start',at:new Date().toISOString(),host:forwardedHost,path:request.url.split('?')[0],client,nativeBuild}));
     for (const name of ['write', 'end']) {
       const original = response[name].bind(response);
       response[name] = (chunk, ...args) => {
@@ -119,10 +123,10 @@ function start(filename) {
           complete, ms, upstreamMs, sentBytes, contentType: response.getHeader('content-type') || null}));
       }
       if (Date.now() > diagnosticUntil || requestBudget[client] <= 0 ||
-          !(phone || metroBundle || response.statusCode >= 500 || ms > 1500 && /\.(?:js|mjs|css)$/.test(request.url.split('?')[0]))) return;
+          !(phone || metroBundle || metroManifest || response.statusCode >= 500 || ms > 1500 && /\.(?:js|mjs|css)$/.test(request.url.split('?')[0]))) return;
       requestBudget[client]--;
       console.log(JSON.stringify({event: 'private-dev-request', at: new Date().toISOString(), host: forwardedHost,
-        path: request.url.split('?')[0], client: phone ? 'phone' : metroBundle ? 'metro' : 'other',
+        path: request.url.split('?')[0], client, nativeBuild,
         status: response.statusCode, complete, ms, upstreamMs, sentBytes,
         stream: String(response.getHeader('content-type') || '').includes('event-stream')}));
     };
@@ -161,7 +165,12 @@ function start(filename) {
       if (location) {
         let redirect;
         try {redirect = new URL(location);} catch {}
-        if (redirect && ['127.0.0.1', 'localhost'].includes(redirect.hostname) && ports.filter(name => name !== 'tlsPort').some(name => String(config[name]) === redirect.port)) {
+        const loopbackRedirect = redirect && ['127.0.0.1', 'localhost'].includes(redirect.hostname) &&
+          ports.filter(name => name !== 'tlsPort').some(name => String(config[name]) === redirect.port);
+        // Local Worker redirects may inherit HTTP; the caller's private origin remains HTTPS.
+        const samePrivateHostRedirect = redirect?.protocol === 'http:' && !redirect.port &&
+          redirect.hostname === new URL(`https://${forwardedHost}`).hostname;
+        if (redirect && (loopbackRedirect || samePrivateHostRedirect)) {
           redirect.protocol = 'https:'; redirect.host = forwardedHost; redirect.port = '';
           result.headers.location = redirect.toString();
         }
@@ -249,6 +258,18 @@ function start(filename) {
   server.on('upgrade', (request, socket, head) => {
     const destination = target(request);
     if (!destination) {socket.destroy();return;}
+    const host = request.headers.host;
+    const pathname = request.url.split('?')[0];
+    const hmr = host === 'metro.aglit.app' && pathname === '/hot' ||
+      host === 'console.aglit.app' && pathname.includes('__vite_hmr');
+    const started = performance.now();
+    const logSocket = stage => {
+      if (hmr && Date.now() < diagnosticUntil && diagnosticRemaining-- > 0)
+        console.log(JSON.stringify({event:'private-dev-hmr-socket',at:new Date().toISOString(),
+          host,path:pathname,stage,ms:Math.round(performance.now()-started)}));
+    };
+    logSocket('upgrade');
+    socket.once('close', () => logSocket('closed'));
     const upstream = net.connect({host: destination.host, port: destination.port}, () => {
       const headers = request.rawHeaders;
       const forwarded = Array.from({length: headers.length / 2}, (_, i) => [headers[i * 2], headers[i * 2 + 1]])

@@ -13,7 +13,7 @@ import { computerStorageBinding, type LocalComputerRef } from './computerRegistr
 import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore';
 import { createMobileNativeRuntime, nativeRuntimeBase64 } from './nativeRuntime';
 import { bindNativeCodexAccount, isMobileCodexAccount, mobileComputerInstructions, mobileCodexVoiceRpc, mobileCodexVoicePlan } from './provider';
-import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoicePlanEligible } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoicePlanEligible, codexVoiceFailureMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeVoiceGateway } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -68,6 +68,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   const key = cacheKey(computerRef);
   if (employeeTool) employeeTools.set(key, employeeTool); else employeeTools.delete(key);
   const runtime = await getLocalComputer(computerRef);
+  runtime.setSsh(employeeTool?.ssh);
   let sessions = sessionStores.get(key);
   if (!sessions) { sessions = (async () => {
     const persistence = await openNativeSessionPersistence(computerRef, kind => rememberMissingSnapshot(key, kind));
@@ -75,6 +76,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       agentId: persistence.agentId, deviceId: runtime.state().device_id,
       state: () => runtime.state(), persistence, uuid: Crypto.randomUUID,
       runner: ({ sessionId, clientMessageId, threadId, timing, taskId }, publish) => runtime.createSessionRunner({
+        getChatTitle: () => store.getChatTitle(sessionId),
         approveTool: (id, input, signal): Promise<boolean> => store.requestToolApproval(sessionId, id, input, signal),
         requestUserInput: (request, signal) => store.requestUserInput(sessionId, request, signal),
         setChatTitle: title => store.setChatTitle(sessionId, title),
@@ -253,11 +255,14 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   type VoiceCall = { callId: string; sessionId: string; preparing: boolean; negotiated?: boolean; accountPlan?: string;
     owner?: ReturnType<typeof createCodexVoiceGateway>; unsubscribe?: () => void };
   let voiceCall: VoiceCall | undefined;
+  let voiceStop: Promise<void> = Promise.resolve();
+  const voiceFailureListeners = new Set<(failure: { callId: string; message: string }) => void>();
   const voiceReady = () => alive && runtime.state().configured && runtime.state().provider_connected &&
     isMobileCodexAccount(computerRef?.accountNamespace);
-  if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 2 }));
-  reportMobileDevVoice('host-bound', { revision: 3 });
+  if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 6 }));
+  reportMobileDevVoice('host-bound', { revision: 6 });
   const voiceGateway: PrivateNativeVoiceGateway = {
+    onFailure(listener) { voiceFailureListeners.add(listener); return () => { voiceFailureListeners.delete(listener); }; },
     async answerOffer(input) {
       if (!input || typeof input !== 'object' || Array.isArray(input) ||
           Object.keys(input).some(key => !['agentId', 'sessionId', 'callId', 'sdp', 'voice'].includes(key)) ||
@@ -280,6 +285,10 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       };
       mark('offer');
       try {
+        // End is synchronous in the UI, while native stop is asynchronous.
+        // Finish that stop before starting another call on the same thread.
+        await voiceStop;
+        if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
         call.accountPlan = await mobileCodexVoicePlan(computerRef?.accountNamespace);
         if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
         if (!codexVoicePlanEligible(call.accountPlan)) throw new Error('Codex voice requires an eligible paid ChatGPT account or a configured voice-capable proxy.');
@@ -299,23 +308,28 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         const transcribe = createCodexVoiceTranscript(threadId, call.callId,
           transcript => store.publishNativeVoiceTranscript(sessionId, threadId, transcript));
         let failed = false;
-        const failVoice = async () => {
+        const failVoice = async (message?: string) => {
           if (failed || voiceCall !== call) return;
           failed = true;
           try {
             await store.publishNativeVoiceTranscript(sessionId, threadId, {
               id: `voice:${call.callId}:error`, role: 'assistant', realtimeSessionId: call.callId, source: 'native_voice_error',
-              text: 'Voice disconnected. Check the saved actions in this chat before trying again.',
+              text: codexVoiceFailureMessage(message),
             });
-          } finally { await voiceGateway.stop(call.callId); }
+          } finally {
+            for (const listener of voiceFailureListeners) {
+              try { listener({ callId: call.callId, message: codexVoiceFailureMessage(message) }); } catch {}
+            }
+            await voiceGateway.stop(call.callId);
+          }
         };
         call.unsubscribe = mobileCodexVoiceRpc.subscribe(message => {
           if (voiceCall !== call) return;
           if (message.method === 'bridge/failed') { void failVoice().catch(() => {}); return; }
           if (message.params?.threadId !== threadId) return;
           // Development receipts contain stages only, never speech, SDP or IDs.
-          if (['thread/realtime/started', 'thread/realtime/sdp', 'thread/realtime/transcriptDone',
-            'thread/realtime/itemCompleted', 'thread/realtime/error', 'thread/realtime/closed',
+          if (['thread/realtime/started', 'thread/realtime/sdp', 'thread/realtime/transcript/done',
+            'thread/realtime/item/completed', 'thread/realtime/error', 'thread/realtime/closed',
             'turn/started', 'item/tool/call'].includes(message.method ?? '')) mark(message.method!);
           void transcribe(message)?.catch(() => failVoice()).catch(() => {});
           if (message.method === 'turn/started' && typeof message.params.turn?.id === 'string')
@@ -331,9 +345,9 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
               .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[email]')
               .replace(/[A-Za-z0-9_+\/=-]{24,}/g, '[redacted]')
               .slice(0, 1000));
-            void failVoice().catch(() => {});
+            void failVoice(String(message.params.message || '')).catch(() => {});
           } else if (call.negotiated && message.method === 'thread/realtime/closed')
-            void voiceGateway.stop(call.callId);
+            void failVoice().catch(() => {});
         });
         const answer = await call.owner.gateway.answerOffer({ callId: input.callId, sdp: input.sdp, voice: input.voice });
         call.negotiated = true;
@@ -356,8 +370,12 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       voiceCall = undefined;
       call.unsubscribe?.(); store.releaseNativeVoiceThread(call.sessionId);
       if (call.preparing) store.stop(call.sessionId);
-      await call.owner?.gateway.stop(callId);
-      call.owner?.close();
+      const stopping = voiceStop.then(async () => {
+        try { await call.owner?.gateway.stop(callId); }
+        finally { call.owner?.close(); }
+      });
+      voiceStop = stopping.catch(() => {});
+      await stopping;
       if (voiceCall === call) voiceCall = undefined;
     },
   };

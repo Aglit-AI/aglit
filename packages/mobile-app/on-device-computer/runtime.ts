@@ -72,6 +72,8 @@ export class OnDeviceComputer {
   private events: ComputerEvent[] = [];
   private browser: ((action: BrowserAction, signal?: AbortSignal) => Promise<OnDeviceComputerToolResult>) | null = null;
 
+  private ssh?: import('./employeeTool').MobileEmployeeTool['ssh'];
+  setSsh(ssh?: import('./employeeTool').MobileEmployeeTool['ssh']) { this.ssh = ssh; }
   private constructor(private readonly storage: ComputerPersistence, saved: unknown, configuration: ConfigureOnDeviceComputerInput | null) {
     this.configuration = configuration; this.selectedProvider = configuration?.provider ?? 'codex';
     this.workspace = new MobileWorkspace(saved, snapshot => storage.saveWorkspace(snapshot), () => this.workspaceListeners.forEach(listener => listener()));
@@ -338,8 +340,14 @@ export class OnDeviceComputer {
             // The wrapper is a model turn; allow that turn's own terminal tools to run.
             this.activeTerminal = null;
             text = await this.run(words[2], controller.signal);
+          } else if (/^ssh(?:\s|$)/.test(input.command.trim())) {
+            const words = tokenizeCommand(input.command);
+            if (words.length !== 4 || words[2] !== '--command' || !words[3].trim()) throw new Error('Use ssh DEVICE_ID --command "command"');
+            if (!this.ssh) throw new Error('Sign in and pair the target computer before SSH');
+            const result = await this.ssh({ action: 'ssh_execute', device_id: words[1], command: words[3] }, controller.signal);
+            text = String(result.output ?? '') + `\n[SSH exit ${result.exit_code}]`;
           } else text = await this.terminal.execute(input.command, controller.signal);
-          this.appendTerminal(this.linux && !/^(help|open|codex)(?:\s|$)/.test(input.command.trim()) ? '' : `${text}\n`, input.command.trim() === 'clear');
+          this.appendTerminal(this.linux && !/^(help|open|codex|ssh)(?:\s|$)/.test(input.command.trim()) ? '' : `${text}\n`, input.command.trim() === 'clear');
           return { text };
         } catch (error) { this.appendTerminal(`${(error as Error).message}\n`); throw error; }
         finally { signal?.removeEventListener('abort', cancel); if (this.activeTerminal === controller) this.activeTerminal = null; this.publishDesktop(); }

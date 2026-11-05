@@ -1,8 +1,9 @@
+import { getAppBaseUrl } from '../../config/remote-config';
 import type { FileStorageManager } from '../core/file-storage-manager';
 
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 
-const DEFAULT_PUBLIC_MODEL_PROXY_BASE_URL = 'https://console.aglit.ai/api/models/v1';
+const defaultPublicModelProxyBaseUrl = () => `${getAppBaseUrl()}/api/models/v1`;
 const TEAM_ENERGY_REQUEST_TIMEOUT_MS = 10_000;
 const TEAM_ENERGY_ERROR_BODY_LIMIT = 240;
 
@@ -48,7 +49,7 @@ const formatRemaining = (usedPercent: number | null): string | null =>
   usedPercent === null ? null : `${Math.max(0, Math.round(100 - usedPercent))}% remaining`;
 
 export const resolveTeamEnergyStatusUrl = (baseUrl?: string): string => {
-  const normalizedBase = (baseUrl || DEFAULT_PUBLIC_MODEL_PROXY_BASE_URL)
+  const normalizedBase = (baseUrl || defaultPublicModelProxyBaseUrl())
     .trim()
     .replace(/\/+$/, '');
   const statusBase = normalizedBase.replace(/\/v1$/i, '');

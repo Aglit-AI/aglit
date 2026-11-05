@@ -24,7 +24,7 @@ export type LiteLLMAccountTransport = {
   close(): void;
 };
 
-const denied = () => new Error('Connected account inference unavailable');
+const denied = (reason = '') => Object.assign(new Error('Connected account inference unavailable' + (reason ? ': ' + reason : '')), { code: 'ACCOUNT_INFERENCE_DENIED' });
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 // Credentials, routing and callbacks are exclusively native configuration.
@@ -46,7 +46,14 @@ function assertHarnessTools(tools: unknown, depth = 0, budget = { count: 0 }): v
     const value = record(tool);
     if (!value || ++budget.count > 512) throw denied();
     if (value.type === 'namespace') { if (!validId(value.name)) throw denied(); assertHarnessTools(value.tools, depth + 1, budget); }
-    else if (value.type !== 'function' || !validId(value.name) || !record(value.parameters)) throw denied();
+    else if (value.type === 'custom') {
+      const format = value.format === undefined ? { type: 'text' } : record(value.format);
+      if (!validId(value.name) || !format || (format.type !== 'text' &&
+          (format.type !== 'grammar' || !['lark', 'regex'].includes(String(format.syntax)) ||
+           typeof format.definition !== 'string' || !format.definition.length))) throw denied('invalid custom harness tool');
+    }
+    else if (value.type !== 'function' || !validId(value.name) || !record(value.parameters))
+      throw denied('unsupported harness tool type ' + (/^[a-z_]{1,40}$/.test(String(value.type)) ? value.type : 'unknown'));
     else value.parameters = objectToolParameters(value.parameters);
   }
 }
@@ -105,22 +112,26 @@ export function createLiteLLMAccountTransport(deps: {
     close() { stop(); deps.signal.removeEventListener('abort', stop); },
     async dispatch(body, signal, protocol='responses') {
       let release: (() => Promise<void>) | undefined;
+      let stage = 'request-validation';
       try {
         if (!Buffer.isBuffer(body) || body.length === 0 || body.length > 4 * 1048576) throw denied();
         // Snapshot before the first await: callers cannot change the admitted model.
         const payload = record(JSON.parse(body.toString('utf8')));
         if (!['responses','chat-completions'].includes(protocol)||!payload || !validId(payload.model) || Object.keys(payload).some(key => !(protocol==='responses'?responseFields:chatFields).has(key))) throw denied();
         // LiteLLM can execute remote MCP tools itself. The Codex harness is the
-        // sole tool/approval owner; only its declared function tools may enter.
+        // sole tool/approval owner; its declared function/custom tools may enter.
+        stage = 'harness-tools';
         if(protocol==='responses')assertHarnessTools(payload.tools);
         else if(payload.tools!==undefined){if(!Array.isArray(payload.tools)||payload.tools.length>512)throw denied();
           for(const tool of payload.tools){const value=record(tool),fn=record(value?.function);if(value?.type!=='function'||!fn||!validId(fn.name)||!record(fn.parameters))throw denied();fn.parameters=objectToolParameters(fn.parameters);}}
         if (signal?.aborted) throw denied();
+        stage = 'account-binding';
         await live();
         let admitted = connection(await deps.readBinding(), deps);
         let model = admitted.models.get(payload.model);
         if (!model) throw denied();
         if (deps.prepare) {
+          stage = 'runtime-preparation';
           await deps.prepare();
           await live();
           admitted = connection(await deps.readBinding(), deps);
@@ -134,6 +145,7 @@ export function createLiteLLMAccountTransport(deps: {
         signal?.addEventListener('abort', abort, { once: true });
         if (lifetime.signal.aborted || signal?.aborted) abort();
         const timeout = setTimeout(abort, 300000);
+        stage = 'worker-start';
         const child = spawn(deps.python, ['-I', '-u', '-c', litellmWorkerSource], {
           stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
           // No ambient API keys, OAuth tokens, proxy configuration or user Python modules.
@@ -168,6 +180,7 @@ export function createLiteLLMAccountTransport(deps: {
         };
         child.stdin.end(JSON.stringify({ binding: { provider: deps.provider, model, baseUrl: admitted.url,
           apiKey: admitted.apiKey, upstreamAccountId: admitted.upstreamAccountId, credentialKind: admitted.credentialKind }, protocol, request: payload }));
+        stage = 'worker-response';
         const output = child.stdout[Symbol.asyncIterator]();
         let pending = Buffer.alloc(0), split = -1;
         while ((split = pending.indexOf(10)) < 0) {
@@ -180,6 +193,7 @@ export function createLiteLLMAccountTransport(deps: {
         if (!Number.isInteger(head.status) || head.status < 200 || head.status > 599 ||
             !record(head.headers) || Object.keys(head.headers).some(key => !['content-type', 'retry-after'].includes(key))) throw denied();
         const initial = pending.subarray(split + 1);
+        stage = 'account-revalidation';
         await assertCurrent();
         const stream = Readable.from((async function* () {
           try {
@@ -192,9 +206,10 @@ export function createLiteLLMAccountTransport(deps: {
         })());
         const response = new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { status: head.status, headers: head.headers });
         return { response, release };
-      } catch {
+      } catch (error) {
         await release?.();
-        throw denied();
+        if ((error as { code?: string })?.code === 'ACCOUNT_INFERENCE_DENIED' && error instanceof Error && error.message.includes(': ')) throw error;
+        throw denied(stage);
       }
     },
   };

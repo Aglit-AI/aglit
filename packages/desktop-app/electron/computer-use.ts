@@ -26,7 +26,7 @@ import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../api/src/service
 import { SystemSettingsService } from '../api/src/services/system-settings-service';
 import { RemoteAccessService } from '../api/src/services/remote/remote-access-service';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
-import { getAppBaseUrl } from '../api/src/config/remote-config';
+import { getAppBaseUrl, getRemoteInfraConfig } from '../api/src/config/remote-config';
 import { UserOAuthRouter } from '../api/src/routers/user-oauth-router';
 import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../api/src/utils/public-api-client';
 import { registerComputerUseNativeControl } from '../api/src/services/sdk/computer-use-control';
@@ -398,8 +398,8 @@ export function initializeComputerUse(setup: NativeSetup): void {
       }
       case 'open-teams': {
         await account();
-        await shell.openExternal('https://console.aglit.ai/?settings=teams');
-        return { opened: true, url: 'https://console.aglit.ai/?settings=teams' };
+        await shell.openExternal(`${getAppBaseUrl()}/?settings=teams`);
+        return { opened: true, url: `${getAppBaseUrl()}/?settings=teams` };
       }
       case 'teams': return createTeamAccessClient(body => publicRequest('/team/access', body ?? {}, body ? 'POST' : 'GET')).list();
       case 'setup-team': {
@@ -425,7 +425,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
         const team = await publicRequest('/team/setup', { ...payload, requestId }, 'POST') as { teamId: string };
         await storage.put('computer-use', 'team', { teamId: team.teamId });
         await storage.delete('computer-use', 'pending-team-setup');
-        return { ...team, managementUrl: 'https://console.aglit.ai/?settings=teams' };
+        return { ...team, managementUrl: `${getAppBaseUrl()}/?settings=teams` };
       }
       case 'enroll-team': {
         const actor = await account();
@@ -504,7 +504,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
         }
         return { complete: result.complete, activated: result.activated,
           pending: result.pending.map(value => ({ computer: workflow.computerNames[value.deviceId] || value.deviceId, reason: value.reason })),
-          managementUrl: 'https://console.aglit.ai/?settings=teams' };
+          managementUrl: `${getAppBaseUrl()}/?settings=teams` };
       }
       case 'pipelines': {
         const current = await account();
@@ -515,8 +515,8 @@ export function initializeComputerUse(setup: NativeSetup): void {
       }
       case 'open-pipelines': {
         await account();
-        await shell.openExternal('https://pipelines.aglit.ai/');
-        return { opened: true, url: 'https://pipelines.aglit.ai/' };
+        await shell.openExternal(process.env.AGLIT_PIPELINES_APP_URL || `https://pipelines.${getRemoteInfraConfig().domainRoot}/`);
+        return { opened: true, url: process.env.AGLIT_PIPELINES_APP_URL || `https://pipelines.${getRemoteInfraConfig().domainRoot}/` };
       }
       case 'invite': return createTeamAccessClient(body => publicRequest('/team/access', body ?? {}, body ? 'POST' : 'GET'))
         .invite(input.teamId, input.email);

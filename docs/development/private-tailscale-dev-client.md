@@ -50,15 +50,43 @@ Live-development WebViews admit a trusted top-frame reload requested by Vite aft
 A prepared Metro working directory can still serve live source through symlinks.
 Check the real path of the entry, App and changed module before diagnosing a
 source mismatch. A running packager status does not prove updates compile: inspect
-the current bundle response and HMR update stream. Keep source mappings for shared
+the current bundle response and HMR update stream. React Native's Metro HMR client
+does not reconnect its closed socket after a Metro restart. A connected Vite
+WebView does not establish native Fast Refresh adoption: after restarting Metro,
+reload the native Dev runtime and confirm its current host revision and actual
+changed behavior before asking for acceptance. The private gateway records bounded
+`private-dev-hmr-socket` upgrade/close receipts separately for Metro `/hot` and Vite;
+an upgrade alone does not prove that a phone applied an update. Manifest request
+receipts include only the numeric native app build when its User-Agent supplies it.
+The private native entry also checks RN's actual HMR client after startup and
+on foreground, enabling it or initializing it only when RN reports missing setup.
+Its full-refresh hook uses Expo's signed-build reload API. A disconnected client
+surfaces a Dev alert with Reload native source instead of silently keeping stale
+code. `hmr-enabled` records setup, while `hmr-applied` records React Refresh's
+completion callback; neither is a voice/browser acceptance receipt. An instance
+whose refresh path is already broken needs one native reload to receive this
+repair. The private voice UI detects a host older than revision 6 before starting
+audio and explains that native source has not updated.
+Keep source mappings for shared
 crypto exports in Metro. Do not add `@refresh reset` to the computer registry hook
 or dispose an unchanged native binding when Fast Refresh reapplies its effects.
+Metro's disabled package-export resolver must still honor the crypto package's
+explicit `react-native` export entries. Missing a newly added shared subpath can
+leave `/status` healthy while the iOS bundle returns HTTP 500. Check the current
+real bundle response after a config change, then reload only the owning Metro
+LaunchAgent so its native source mapping is actually adopted.
 The binding includes the `openLocalHost` implementation, not just the computer
 and account. A changed host implementation must be adopted through its owned
 cleanup/rebind; retaining the old closure can leave voice negotiation working
 while newly delivered transcript and tool handling code is never used. Verify
 the changed action after adoption; an HMR update receipt alone is insufficient.
-`[NativeVoiceTiming]` provides Dev-only bounded receipts: `host-bound` revision 2,
+Phone-local voice uses the existing native WebRTC and background audio-session
+adapters. The WebView displays status; the original local Codex thread owns
+transcripts, turns, tools and approvals. Backgrounding a retained document does
+not revoke its native call. Native errors and device-level End stop that exact
+audio owner directly, without waiting for foreground WebView event delivery.
+
+`[NativeVoiceTiming]` provides Dev-only bounded receipts: `host-bound` revision 6,
 offer, account/thread readiness, negotiation and the first native transcript,
 turn and tool-request event types. These contain no conversation IDs, speech,
 SDP or credentials. Require a current host receipt and actual speech/tool results
@@ -68,6 +96,14 @@ exception and a retry button. A 15-second startup timeout also exposes this pane
 it clears when React mounts after a slow load. Native realtime failures after SDP
 have a separate bounded `[NativeVoiceError]` receipt, with URLs, email addresses
 and long token-like values removed. Neither receipt is an acceptance pass.
+Voice lifecycle receipts also POST over the existing private diagnostic route:
+`voice/web/<launch>` identifies a renderer document and `voice/native/<launch>`
+identifies a Metro native launch. No USB connection is needed. These ephemeral
+labels carry no device/account/chat identity. The renderer reports the native
+host revision, readiness, whether recognition text arrived, and sanitized errors;
+the native host reports thread/negotiation/turn stages. Speech and SDP are excluded.
+The gateway retains its bounded diagnostic window; renew the existing window
+with SIGUSR2 during a reproduction rather than restart a device's control service.
 
 
 The console renderer's HTML adapter (`serve-private-dev-renderer.cjs`, port
@@ -128,8 +164,13 @@ URL and throw for an embedded file bundle; the private Metro source still uses
 development JavaScript and Fast Refresh. The normal native packager provider is
 also pinned to private HTTPS rather than guessing a LAN address.
 After React loads, the connection adapter checks the private manifest, admits
-only HTTPS Metro assets on `metro.aglit.app`, and uses React Native reload to
-connect live source. It retries while active and records connection state in native logs without an on-screen banner.
+only HTTPS Metro assets on `metro.aglit.app`, and downloads the complete JavaScript
+into React Native's shared URL cache before switching. A successful manifest must
+not replace the working installed UI while its bundle is failing or downloading.
+Manifest/bundle failures keep that UI, show the bounded Dev error with Retry Metro,
+and remain eligible for retry. This native adapter change requires a signed Dev
+build; renderer HMR cannot install it. It retries while active and records
+connection state in native logs.
 An unreachable private server keeps the bundled UI; private API operations still
 require Tailscale. A manifest alone does not prove a visible Aglit window. Verify native startup on a
 physical phone before uploading, and distinguish its OS from the reporting phone.
