@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent as ReactDragEvent, TouchEvent, WheelEvent } from 'react';
 
 import { FitAddon } from '@xterm/addon-fit';
@@ -238,6 +238,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   const defaultAttachmentStorageKey = useAttachmentStorageKey(attachmentSessionId ?? '', deviceId);
   const storageKey = attachmentStorageKey ?? defaultAttachmentStorageKey;
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const compactPreviewRef = useRef<HTMLPreElement | null>(null);
   const [terminal, setTerminal] = useState<Terminal | null>(null);
   const terminalRef = useRef<Terminal | null>(null); // Keep ref for non-render usage
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -265,6 +266,16 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   }, [content, isCompact, variant]);
   const memoizedContent = useMemo(() => normalizedContent, [normalizedContent]);
   const compactPreviewContent = useMemo(() => getCompactTerminalPreviewContent(content), [content]);
+  useLayoutEffect(() => {
+    if (!isCompact) return;
+    const preview = compactPreviewRef.current;
+    if (!preview) return;
+    const followOutput = () => { preview.scrollTop = preview.scrollHeight; };
+    followOutput();
+    const observer = new ResizeObserver(followOutput);
+    observer.observe(preview);
+    return () => observer.disconnect();
+  }, [isCompact, compactPreviewContent]);
   const resolvedStreamId = streamId ?? 'terminal';
   const shouldLogPreviewDebug = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -871,6 +882,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       >
         {isCompact ? (
           <pre
+            ref={compactPreviewRef}
             data-testid="terminal-compact-preview-content"
             className="h-full w-full overflow-hidden whitespace-pre-wrap break-words px-2 py-1 text-left font-mono text-[10px] leading-[14px] text-neutral-100"
           >
