@@ -15,5 +15,6 @@ function configuredQaOrigin(): string | undefined {
   return url.origin;
 }
 
-export const NATIVE_RUNTIME_UI_HOST_URL = configuredQaOrigin() ||
+export const QA_NATIVE_RUNTIME_UI_ORIGIN = configuredQaOrigin();
+export const NATIVE_RUNTIME_UI_HOST_URL = QA_NATIVE_RUNTIME_UI_ORIGIN ||
   (__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL;

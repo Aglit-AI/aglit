@@ -38,10 +38,10 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       if (!current) throw new Error('Employee account unavailable');
       return current.ensureSession(deviceId, signal);
     },
-    execute(input, signal) {
+    execute(input, signal, metadata) {
       const current = employeeToolRef.current;
       if (!current) throw new Error('Employee account unavailable');
-      return current.execute(input, signal);
+      return current.execute(input, signal, metadata);
     },
   };
   const currentEmployeeTool = employeeTool ? employeeToolProxy.current : undefined;
@@ -121,7 +121,10 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       const readState = value.bridge.getConnectionState;
       value.bridge.getConnectionState = async () => {
         const state = await readState();
-        const result = state.state === 'ready' && (editing.current || !value.computer.state().provider_connected) ? { ...state, state: 'setup' as const } : state;
+        // A configured computer keeps its chat/history while an account or
+        // shared-model discovery reconnects. Invocation still verifies the
+        // selected provider; only an explicit setup edit reopens onboarding.
+        const result = state.state === 'ready' && editing.current ? { ...state, state: 'setup' as const } : state;
         return result;
       };
       Object.assign(value.bridge, { setup: setup.adapter });

@@ -1,3 +1,4 @@
+import type { MobileEmployeeExecutionMetadata } from './employeeTool';
 import { createRuntimeApiClient, RuntimeApiEndpoint, type ToolInput } from '@aglit-ai/types';
 import { buildMobileMcpToolCall } from '../lib/mobileMcpToolCall';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
@@ -20,6 +21,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
   roster(): MobileEmployee[];
   source: { deviceId: string; agentId: string; sessionId: string };
   signal?: AbortSignal;
+  callMetadata?: MobileEmployeeExecutionMetadata;
 }): Promise<Record<string, unknown>> {
   const { getContext, ensureSession, roster, source, signal } = dependencies;
   const initial = dependencies.initialContext;
@@ -111,8 +113,8 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
   };
   const call = async (argumentsValue: Record<string, unknown>, mutation = false) => {
     assertTarget();
-    const tool = buildMobileMcpToolCall({ toolName: 'p1_task', args: argumentsValue as ToolInput<'p1_task'> & Record<string, unknown>,
-      reason: 'Manage the requested task on this paired Personal Team computer', idPrefix: 'mobile-personal-task' });
+    const tool = buildMobileMcpToolCall({ toolName: 'p1_task', args: { ...argumentsValue, ...(dependencies.callMetadata?.riskScore !== undefined ? { x_aglit_ai_risk_score: dependencies.callMetadata.riskScore } : {}) } as ToolInput<'p1_task'> & Record<string, unknown>,
+      reason: dependencies.callMetadata?.toolReason || 'Manage the requested task on this paired Personal Team computer', idPrefix: 'mobile-personal-task' });
     let reply: Record<string, unknown>;
     const startedAt = Date.now();
     try {

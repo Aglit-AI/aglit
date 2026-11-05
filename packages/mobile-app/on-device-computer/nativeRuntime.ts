@@ -220,7 +220,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const args = (params as Record<string, unknown>).arguments;
             if (!object(args)) throw new Error('Task arguments required');
             const values = { ...args };
-            if (values.x_aglit_ai_tool_reason !== undefined && typeof values.x_aglit_ai_tool_reason !== 'string' || values.x_aglit_ai_risk_score !== undefined && (typeof values.x_aglit_ai_risk_score !== 'number' || !Number.isFinite(values.x_aglit_ai_risk_score)) || values.__userInitiated !== undefined && typeof values.__userInitiated !== 'boolean') throw new Error('Invalid task metadata');
+            if (values.x_aglit_ai_tool_reason !== undefined && typeof values.x_aglit_ai_tool_reason !== 'string' || values.x_aglit_ai_risk_score !== undefined && (typeof values.x_aglit_ai_risk_score !== 'number' || !Number.isInteger(values.x_aglit_ai_risk_score) || values.x_aglit_ai_risk_score < 0 || values.x_aglit_ai_risk_score > 100) || values.__userInitiated !== undefined && typeof values.__userInitiated !== 'boolean') throw new Error('Invalid task metadata');
             delete values.x_aglit_ai_tool_reason; delete values.x_aglit_ai_risk_score; delete values.__userInitiated;
             const name = (params as Record<string, unknown>).name;
             const selectors = [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId, ...(name === 'p1_system' && values.action === 'stop_session' ? [values.sessionId] : [])].filter(value => value !== undefined && value !== 'hidden');
