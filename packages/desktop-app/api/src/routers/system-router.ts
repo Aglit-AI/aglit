@@ -46,16 +46,13 @@ import { getLocalSdkAuthorizationHeaders } from '../services/sdk/local-sdk-autho
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { hasRetiredLearningSettings, SystemSettings, SystemSettingsService } from '../services/system-settings-service';
 import { resolveToolDirectory, touchToolIndexEntry } from '../services/tool/shared/tool-filesystem';
-import {
-  CARTESIA_DEFAULT_VOICE_ID,
-  speak,
-  transcribeWithCartesia,
-} from '../services/voice/cartesia-speech-service';
+import { transcribeWithCartesia } from '../services/voice/cartesia-speech-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RouteRegistry } from '../utils/route-registry';
 import { createTypedHandler } from '../utils/typed-handler';
 import { getRuntimeDrainStatus } from '../services/deploy/deployment-continuity';
+import { synthesizeConfiguredSpeech } from '../services/voice/configured-speech';
 
 type DeveloperAwareUserSettingsRequest = UpdateUserSettingsRequest & {
   developerModeEnabled?: boolean;
@@ -4064,12 +4061,8 @@ export function createSystemRouter(
     }
 
     try {
-      const result = await speak({
-        text,
-        voice: voice || CARTESIA_DEFAULT_VOICE_ID,
-        speed: 1.0,
-        lang: 'en',
-      });
+      const settings = await container.resolve(SystemSettingsService).getSettings();
+      const result = await synthesizeConfiguredSpeech(text, settings.providerSettings ?? {}, voice);
 
       if (result.error || !result.path) {
         res.status(500).json({ success: false, error: result.error || 'TTS returned no audio' });

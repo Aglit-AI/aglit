@@ -3,9 +3,11 @@ import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
+import { useLocalSpeechAvailability } from './useLocalSpeechVoice';
 
 /** Render the selected account's backend capability; provider identity is insufficient. */
 export function useCodexVoiceAvailability(provider: string | null | undefined, nativeAvailable?: boolean) {
+  const localSpeechAvailable = useLocalSpeechAvailability();
   const deviceId = useRemoteScopeStore(state => state.deviceId);
   const [capability, setCapability] = useState<{ deviceId: string | null; provider: string | null | undefined; available: boolean }>();
   useEffect(() => {
@@ -30,5 +32,5 @@ export function useCodexVoiceAvailability(provider: string | null | undefined, n
     return () => { controller.abort(); window.removeEventListener('focus', refresh); };
   }, [provider, nativeAvailable, deviceId]);
   const available = capability?.deviceId === deviceId && capability?.provider === provider && capability.available;
-  return provider === 'codex' && (nativeAvailable ?? Boolean(available));
+  return localSpeechAvailable || (provider === 'codex' && (nativeAvailable ?? Boolean(available)));
 }
