@@ -73,6 +73,7 @@ export class CodexNativeIoService implements NativeIoBackend {
   private nativeCommand?: string;
   private applyPatchAlias?: string;
   private closing = false;
+  private cleanup = Promise.resolve();
 
   private async start(): Promise<void> {
     if (this.closing) throw new Error('Native I/O backend is shutting down');
@@ -174,7 +175,7 @@ export class CodexNativeIoService implements NativeIoBackend {
       while ([...this.pending.values()].some(pending => pending.method === 'command/exec') && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 20));
       }
-    } finally { this.stop(); }
+    } finally { this.stop(); await this.cleanup; }
   }
   stop(): void {
     const child = this.child; this.child = undefined; this.startup = undefined;
@@ -182,13 +183,29 @@ export class CodexNativeIoService implements NativeIoBackend {
     this.pending.clear();
     this.buffer = ''; this.wireDecoder = new StringDecoder('utf8'); this.nativeCommand = undefined; this.applyPatchAlias = undefined;
     if (this.idle) clearTimeout(this.idle);
-    if (child && !child.killed) {
-      if (process.platform !== 'win32' && child.pid) { try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill(); } }
-      else child.kill();
-    }
     const home = this.home; this.home = undefined;
-    if (home) fs.rmSync(home, { recursive: true, force: true });
+    const removeHome = () => {
+      if (home) fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    };
+    // TerminateProcess is asynchronous on Windows. Keep the private home until
+    // the actual child closes, rather than deleting its still-open cwd.
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
+      const cleanup = closed.then(removeHome);
+      this.cleanup = Promise.all([this.cleanup, cleanup]).then(() => {});
+      // stop() also serves synchronous failure/idle callers; shutdown awaits it.
+      this.cleanup.catch(() => console.warn('[CodexNativeIo] Temporary home cleanup failed after native exit.'));
+      if (!child.killed) {
+        if (process.platform !== 'win32' && child.pid) { try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill(); } }
+        else child.kill();
+      }
+    } else {
+      const cleanup = Promise.resolve().then(removeHome);
+      this.cleanup = Promise.all([this.cleanup, cleanup]).then(() => {});
+      this.cleanup.catch(() => console.warn('[CodexNativeIo] Temporary home cleanup failed after native exit.'));
+    }
   }
+
   private release(): void {
     this.active--;
     if (this.active === 0) { this.idle = setTimeout(() => this.stop(), 30000); this.idle.unref(); }

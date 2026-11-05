@@ -3,7 +3,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { createRequire } from 'module';
 
-// Exact reviewed contracts only; 0.159.2 native I/O is verified on darwin:arm64 and win32:x64.
+// Exact reviewed contracts only; 0.159.2 and 0.166.0 native I/O are verified on darwin:arm64 and win32:x64.
 const LAUNCHER_SHA256: Record<string, string> = {
   '0.153.4': '61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70',
   '0.159.2': '61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70',
@@ -67,7 +67,10 @@ export function resolveCodexNativeCommand(command: string, args: string[], env: 
     const root = fs.realpathSync(path.join(path.dirname(entry),'..'));
     const metadata = JSON.parse(small(path.join(root,'package.json')).toString());
     const reviewedVersion = metadata.version === '0.153.4' ||
-      (metadata.version === '0.166.0' && process.platform === 'darwin' && process.arch === 'arm64') ||
+      (metadata.version === '0.166.0' && (
+        (process.platform === 'darwin' && process.arch === 'arm64') ||
+        (process.platform === 'win32' && process.arch === 'x64')
+      )) ||
       (metadata.version === '0.159.2' && (
         (process.platform === 'darwin' && process.arch === 'arm64') ||
         (process.platform === 'win32' && process.arch === 'x64')
