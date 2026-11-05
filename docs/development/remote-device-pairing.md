@@ -2,7 +2,27 @@
 
 A new browser verifies the target computer with the existing six-digit code. It no longer asks the user to copy the computer's identity fingerprint. Account and device authorization still happen through the existing remote-access middleware before the pairing handler. Neither an email header, a device ID nor a pairing response field grants access.
 
-The code stays on the target and in the requesting client's memory. OPAQUE (`@serenity-kit/opaque` 1.1.0, based on opaque-ke) authenticates both endpoints without sending the code or a registration record through the relay. Registration occurs locally on the target. The protocol identifiers bind the authenticated account, target device, challenge, client instance, signing public key and encryption public key. A standard HMAC with the resulting session key authenticates the returned device identity, signature and complete bootstrap transcript. Existing RSA identity verification and ECDH/AES-GCM remain in force.
+The code stays on the target and in the requesting client's memory, with an encrypted copy available to already-enrolled mobile apps as described below. OPAQUE (`@serenity-kit/opaque` 1.1.0, based on opaque-ke) authenticates both endpoints without sending the code or a registration record through the relay. Registration occurs locally on the target. The protocol identifiers bind the authenticated account, target device, challenge, client instance, signing public key and encryption public key. A standard HMAC with the resulting session key authenticates the returned device identity, signature and complete bootstrap transcript. Existing RSA identity verification and ECDH/AES-GCM remain in force.
+
+## Mobile sign-in code delivery
+
+New pending challenges also emit `sign_in_requested` through the existing signed, encrypted push transport. Only the challenge account's mobile installations with an active, endpoint-enrolled notification key and a previously verified session on the destination computer can receive it. A new phone cannot receive its own initial pairing code. Delivery uses the existing approval notification preference and requires notifications to be enabled; desktop approval remains available independently.
+
+The banner asks the user to open Aglit. The challenge is encrypted separately inside the signed notification so native notification extensions cannot copy the plaintext code into OS notification history. The app verifies the current account and pinned sender, decrypts the challenge in memory, and requires **Approve sign-in** before revealing selectable code text. Switching accounts clears the dialog; backgrounding hides it and requires approval again. The original five-minute expiry applies, and the destination remains authoritative for verification, cancellation, reset and one-time consumption. Closing the phone dialog only dismisses it; it does not revoke the destination's pending challenge. A notification already delivered before cancellation/reset may remain visible, but its old code cannot verify.
+
+```mermaid
+sequenceDiagram
+  participant Computer as Destination computer
+  participant Relay as Existing push relay
+  participant Phone as Previously enrolled mobile app
+  Computer->>Computer: Create pending challenge locally
+  Computer->>Relay: Signed notification with sealed challenge for enrolled phone
+  Relay->>Phone: Generic sign-in notification
+  Phone->>Phone: Verify account and pinned computer identity
+  Phone->>Phone: Approve sign-in to reveal code until original expiry
+```
+
+Local development verification on November 4, 2026 used the actual destination session service, file storage, push service and mobile dialog source, with isolated development accounts/keys and a loopback notification receiver. Enrolled iOS and Android recipients decrypted matching codes with valid sender signatures; an unenrolled recipient was excluded. The plaintext code was absent from relay envelopes and native presentation JSON. The browser preview required approval before revealing the code, and entering that displayed code at the destination created an active session; reuse was rejected. The dialog also closed when a shortened preview expiry elapsed. Replaying the summary did not duplicate delivery, and cancellation during delayed recipient lookup suppressed delivery. The mobile parser rejected another account and an expired challenge. Physical APNs/FCM delivery, installed-app notification tapping, foreground/background restoration and account switching remain unverified; the shared QA iPhone was reserved by another chat.
 
 The client pins an identity only after mutual code authentication, confirmation verification and signature/transcript verification. Pairing state is local and cannot be asserted by a response boolean. Existing pins and independently bundled managed-device anchors cannot be silently replaced. Unpinned legacy sessions fail closed and request code pairing. When recurring 2FA is disabled, first-time identity pairing still requires a code; a verified browser can subsequently reuse its trust normally.
 

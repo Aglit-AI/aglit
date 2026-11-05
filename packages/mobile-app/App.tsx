@@ -63,6 +63,8 @@ import { buildWebSessionSyncFormSource } from './auth/webSessionSyncSource';
 import { MobileAuthenticatedWebViewPage } from './components/pages/MobileAuthenticatedWebViewPage';
 import { MobileAdaptiveViewport } from './components/common/MobileAdaptiveViewport';
 import { MobileAppModal } from './components/common/MobileAppModal';
+import { MobileSignInCodeDialog } from './components/dialogs/MobileSignInCodeDialog';
+import { readMobileSignInChallenge, type MobileSignInChallenge } from './notifications/mobileSignInChallenge';
 import { MobileLoginPage } from './components/pages/MobileLoginPage';
 import { MobileTeamInvitationPage } from './components/pages/MobileTeamInvitationPage';
 import { usePendingTeamInvitation } from './hooks/usePendingTeamInvitation';
@@ -465,6 +467,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   } | null>(null);
   const [notificationEnrollmentRevision, setNotificationEnrollmentRevision] = useState(0);
   const [notificationSourceRevision, setNotificationSourceRevision] = useState(0);
+  const [mobileSignInChallenge, setMobileSignInChallenge] = useState<MobileSignInChallenge | null>(null);
+  const closeMobileSignInChallenge = useCallback(() => setMobileSignInChallenge(null), []);
   const notificationResponsesInFlightRef = useRef(new Set<string>());
   const activeRemoteDeviceId = useMobileRemoteSelectionStore(state => state.selectedDeviceId);
   const setActiveRemoteDeviceId = useMobileRemoteSelectionStore(state => state.setSelectedDeviceId);
@@ -522,6 +526,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const [initialLinkHydrationReady, setInitialLinkHydrationReady] = useState(false);
   const initialScopedLaunchHydratedRef = useRef(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  useEffect(closeMobileSignInChallenge, [hasSession, userEmail, isSwitchingAccount, closeMobileSignInChallenge]);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isAppleAuthAvailable, setIsAppleAuthAvailable] = useState(false);
@@ -2153,7 +2158,15 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const decrypted = decryptPayload(aesKey, encryptedPayload.envelope);
         if (!decrypted || typeof decrypted !== 'object' || Array.isArray(decrypted) ||
             !isCurrent()) return null;
-        return { ...(decrypted as Record<string, unknown>), deviceId: auth.sourceDeviceId };
+        const data = decrypted as Record<string, unknown>;
+        if (data.type === 'sign_in_requested') {
+          const sealed = data.encryptedSignInChallenge as { senderPublicKey?: unknown; envelope?: unknown } | undefined;
+          if (typeof sealed?.senderPublicKey !== 'string' || !isEncryptedEnvelope(sealed.envelope)) return null;
+          const inner = decryptPayload(deriveAESKey(privateKeyBase64, sealed.senderPublicKey), sealed.envelope);
+          if (!inner || typeof inner !== 'object' || Array.isArray(inner) || !isCurrent()) return null;
+          return { ...data, signInChallenge: (inner as Record<string, unknown>).signInChallenge, deviceId: auth.sourceDeviceId };
+        }
+        return { ...data, deviceId: auth.sourceDeviceId };
       } catch {
         return null;
       }
@@ -2197,6 +2210,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         handledNotificationResponsesRef.current.set(responseKey, Date.now());
       }
       const isDefaultTap = actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER;
+      if (notificationData.type === 'sign_in_requested') {
+        if (isDefaultTap) setMobileSignInChallenge(readMobileSignInChallenge(
+          notificationData, nativeSessionScopeRef.current.accountId
+        ));
+        return false;
+      }
       const notificationAgentId =
         typeof notificationData.agentId === 'string' ? notificationData.agentId.trim() : '';
       const notificationSessionId =
@@ -2551,6 +2570,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const subscription = Notifications.addNotificationResponseReceivedListener(response => {
       void handleResponseOnce(response);
     });
+    const receivedSubscription = Notifications.addNotificationReceivedListener(notification => {
+      const trigger = notification.request.trigger as { payload?: Record<string, unknown> } | undefined;
+      void decryptNotificationData({ ...notification.request.content.data, ...trigger?.payload }).then(data => {
+        if (data?.type === 'sign_in_requested') setMobileSignInChallenge(readMobileSignInChallenge(
+          data, nativeSessionScopeRef.current.accountId
+        ));
+      });
+    });
     void Notifications.getLastNotificationResponseAsync().then(response => {
       const pending = pendingNotificationResponseRef.current?.response ?? response;
       if (pending) {
@@ -2558,7 +2585,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       }
     });
 
-    return () => subscription.remove();
+    return () => { subscription.remove(); receivedSubscription.remove(); };
   }, [
     activeRemoteDeviceIdRef,
     deriveAESKey,
@@ -3231,6 +3258,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   // Keep the remote document below native login/loading/computer overlays.
   // Native auth/crypto handlers still reject stale account scopes.
   return <View style={{ flex: 1 }}>
+    {hasSession && !isSwitchingAccount && mobileSignInChallenge &&
+      mobileSignInChallenge.userEmail === userEmail?.trim().toLowerCase() &&
+      <MobileSignInCodeDialog key={mobileSignInChallenge.challengeId}
+        challenge={mobileSignInChallenge} onClose={closeMobileSignInChallenge} />}
     {remoteSurfaceMounted.current && <View collapsable={false}
       pointerEvents={remoteSurfaceVisible ? 'auto' : 'none'}
       accessibilityElementsHidden={!remoteSurfaceVisible}

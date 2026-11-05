@@ -1,0 +1,41 @@
+import type { PushNotificationPayload, RemoteSessionSummary } from '@aglit-ai/types';
+
+/** Subscribe once per runtime. The push service encrypts only to mobile keys
+ * enrolled through an existing verified session on this destination computer. */
+export function subscribeMobileSignInNotifications(
+  sessions: { subscribe(listener: (summary: RemoteSessionSummary) => void): () => void },
+  send: (payload: PushNotificationPayload, sensitive: Record<string, unknown>,
+    options: { recipientEmails: string[]; shouldDeliver(): boolean }) => Promise<unknown>
+): () => void {
+  const sent = new Set<string>();
+  let pending = new Set<string>();
+  return sessions.subscribe(summary => {
+    const challenges = summary.challenges.filter(challenge => challenge.status === 'pending' &&
+      challenge.code && Date.parse(challenge.expiresAt) > Date.now());
+    pending = new Set(challenges.map(challenge => challenge.challengeId));
+    for (const id of sent) if (!pending.has(id)) sent.delete(id);
+    for (const challenge of challenges) {
+      if (sent.has(challenge.challengeId)) continue;
+      sent.add(challenge.challengeId);
+      // Keep the code out of banner text, routing metadata and notification logs.
+      void send({
+        type: 'sign_in_requested', title: 'Approve sign-in',
+        body: 'Open Aglit to review a sign-in request and reveal its security code.',
+        data: { preferenceCategory: 'approvals' },
+      }, {
+        signInChallenge: {
+          challengeId: challenge.challengeId, userEmail: challenge.userEmail,
+          deviceLabel: Array.from(challenge.deviceLabel || challenge.userAgentSummary || 'New device').slice(0, 96).join(''),
+          code: challenge.code, expiresAt: challenge.expiresAt,
+        },
+      }, {
+        recipientEmails: [challenge.userEmail],
+        shouldDeliver: () => pending.has(challenge.challengeId) &&
+          Date.parse(challenge.expiresAt) > Date.now(),
+      }).catch(() => {
+        // The desktop approval remains available when mobile delivery is offline.
+        console.warn('[MobileSignIn] Notification delivery unavailable');
+      });
+    }
+  });
+}

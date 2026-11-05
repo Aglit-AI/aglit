@@ -285,6 +285,7 @@ const NOTIFICATION_AUDIT_OUTCOME_LABELS: Record<PushNotificationAuditRecord['out
 };
 
 const PUSH_NOTIFICATION_TYPES = new Set<PushNotificationType>([
+  'sign_in_requested',
   'tool_approval_required',
   'task_clarification_required',
   'task_created',
