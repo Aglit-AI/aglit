@@ -242,3 +242,15 @@ at Connecting. The running Dev API did not advertise the new protocol. No normal
 browser-to-owner Revoke journey, distinct physical-device acceptance, deployed
 Worker path or installed-release security acceptance is claimed. Those remain
 release gates; source/manual service checks are not a substitute for them.
+
+
+Active SSH revocation is also delivered directly to the native SSH service. Its
+awaited revocation handler closes incoming streams whose account/session binding
+is no longer active, joins their native SSH process and removes their ephemeral
+material before the Revoke operation acknowledges. Periodic trust checks remain
+as fallback for missed/cross-process notifications. A bounded actual-source check
+opened native OpenSSH, exercised the real SSH service constructor's handler,
+confirmed the revoked stream had finished teardown before acknowledgement, kept
+a second client's SSH stream available and denied a new tunnel for the revoked
+client. This strengthens service qualification; it does not turn the idle-client
+live UI check into an active-stream end-to-end result.

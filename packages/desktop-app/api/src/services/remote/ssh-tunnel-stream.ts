@@ -162,6 +162,14 @@ export class SshTunnelStreams {
     this.closing.set(id, { binding, pending });
     await pending;
   }
+  /** Await every revoked principal's socket/process teardown before acknowledging. */
+  async closeRevokedSessions(activeBindings: ReadonlySet<string>) {
+    await Promise.all([...this.entries.values()]
+      .filter(entry => !activeBindings.has(entry.binding))
+      .map(entry => this.close(entry.id, entry.binding)));
+    await Promise.all([...this.closing.values()]
+      .filter(entry => !activeBindings.has(entry.binding)).map(entry => entry.pending));
+  }
   async closeAll() { await Promise.all([
     ...[...this.entries.values()].map(entry => this.close(entry.id, entry.binding)),
     ...[...this.closing.values()].map(value => value.pending),

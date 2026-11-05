@@ -27,6 +27,11 @@ export class SshTunnelService {
   private registrationCheck?: { scope: string; expires: number; pending?: Promise<void> };
   constructor(private readonly storage: FileStorageManager) {
     this.incoming = new SshTunnelStreams(storage.userDataPath);
+    container.resolve(RemoteSessionService).onClientRevoked(summary =>
+      this.incoming.closeRevokedSessions(new Set(summary.sessions
+        .filter(session => session.status === 'active')
+        .map(session => JSON.stringify([session.userEmail, session.sessionId])))));
+
     const timer = setInterval(() => {
       for (const value of this.outgoing.values()) if (Date.now() - value.touched > 30_000) void this.closeOutgoing(value.id);
     }, 1000); timer.unref();
