@@ -1,6 +1,5 @@
+import { agentSettingsAction } from './agent-settings-action';
 import { useEffect, useRef, useState } from 'react';
-import { RuntimeApiEndpoint } from '@aglit-ai/types';
-import { getRuntimeAPI } from '../../api/runtime-api';
 import { isPrivateNativeRuntimeView } from '../../api/private-native-runtime';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useAgentStore } from '../../stores/agentStore';
@@ -20,9 +19,7 @@ export function AgentNameSettingsPanel({ agentId, name, onSaved }: {
     const controller = new AbortController(); pending.current = controller;
     setSaving(true); setError(null); setSaved(false);
     try {
-      const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_NAME, {
-        input: { agentId, name: draft.trim() }, transport: 'http', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
-      });
+      const result = await agentSettingsAction('name',agentId,{name:draft.trim()});
       if (controller.signal.aborted) return;
       onSaved(result.name);
       if (isPrivateNativeRuntimeView() || !getRemoteRuntime().enabled) useAgentStore.getState().renameAgent(agentId, result.name);

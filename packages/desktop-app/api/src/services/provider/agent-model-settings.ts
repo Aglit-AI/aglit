@@ -1,0 +1,67 @@
+import type { RuntimeApi } from '@aglit-ai/types';
+import { container } from 'tsyringe';
+import { AgentManagementService } from '../agent/agent-management-service';
+import type { FileStorageManager } from '../core/file-storage-manager';
+import { prepareSelectedUserModelConnection, hasUserModelConnectionBroker, resolveUserModelConnectionId } from './model-connection-broker';
+import { userModelConnections } from './user-model-connections';
+import { readCustomerModelCatalog } from './customer-model-catalog';
+import { validateModelOperation } from '../../routers/model-connections-router';
+
+export async function readAgentModelCatalog(storageManager: FileStorageManager,agentId:string,options:{useModelProxy?:boolean;connectionId?:string|null},assertCurrent:()=>Promise<unknown>) {
+  await assertCurrent();
+  const query = {useModelProxy:options.useModelProxy === undefined ? undefined : String(options.useModelProxy),connectionId:options.connectionId};
+  const agentManagementService = container.resolve(AgentManagementService);
+  const agent = await agentManagementService.getAgent(agentId,{skipProviderHydration:true});
+  if (!agent) throw Error('Agent unavailable');
+  const settings = agent.providerSettings;
+  const useModelProxy = query.useModelProxy===undefined ? settings?.useModelProxy===true : query.useModelProxy==='true';
+  await prepareSelectedUserModelConnection(storageManager);
+  let proxyingEnabled = false;
+  let accounts: RuntimeApi.ModelConnectionSnapshot['connections'] | undefined;
+  let selectedConnectionId: string | null = typeof query.connectionId === 'string'
+    ? query.connectionId : settings?.chatEndpointId || null;
+  let catalog = hasUserModelConnectionBroker() ? null : await readCustomerModelCatalog();
+  if (hasUserModelConnectionBroker()) {
+    const snapshot = await (await userModelConnections(storageManager)).snapshot();
+    proxyingEnabled = snapshot.proxying_enabled;
+    accounts = snapshot.connections;
+    const eligible = accounts.filter(account => account.available && (useModelProxy
+      ? proxyingEnabled : account.kind === 'local' && !account.id.startsWith('local:pool:')));
+    const requested = selectedConnectionId || (useModelProxy ? snapshot.selection.connection_id : null);
+    const selected = eligible.find(account => account.id === requested || account.id === 'local:custom:' + requested);
+    selectedConnectionId = selected?.id ?? requested;
+    const models = [...new Map((selected ? [selected] : eligible).flatMap(account => account.models)
+      .map(model => [model.provider + ':' + model.id, { id: model.id, name: model.name, provider: model.provider }])).values()];
+    catalog = { models, defaultModel: models.find(model => model.id === settings?.chatModel)?.id ?? models[0]?.id ?? null };
+  }
+  const provider=settings?.chatProvider??null;
+  await assertCurrent();
+  return ({success:true,catalog,proxyingEnabled,...(accounts ? {accounts} : {}),settings:{provider,model:settings?.chatModel??null,useModelProxy,connectionId:selectedConnectionId}});
+}
+export async function saveAgentModelSelection(storageManager:FileStorageManager,agentId:string,input:any,assertCurrent:()=>Promise<unknown>,nativeScope:boolean) {
+  validateModelOperation('updateAgentModelSelection',input);
+  await assertCurrent();
+  const agentManagementService = container.resolve(AgentManagementService);
+  const agent = await agentManagementService.getAgent(agentId, { skipProviderHydration: true });
+  if (!agent) throw Error('Agent unavailable');
+  const saved = agent.providerSettings;
+  const requestedConnection = input.connectionId === null ? undefined : input.connectionId ?? (saved?.chatProvider === input.provider ? saved?.chatEndpointId : undefined);
+  await prepareSelectedUserModelConnection(storageManager);
+  const connectionId=hasUserModelConnectionBroker()?await resolveUserModelConnectionId(storageManager,input.provider,input.useModelProxy===true,requestedConnection):undefined;
+  const catalog = await readCustomerModelCatalog(connectionId);
+  if (catalog && !catalog.models.some(model => model.id === input.model && model.provider === input.provider))
+    throw Error('Selected account model unavailable');
+  if (!catalog && nativeScope) throw Error('Connected account model required');
+  await assertCurrent();
+  const selection = { chatProvider: input.provider, chatModel: input.model, useModelProxy: input.useModelProxy===true, chatEndpointId: connectionId ?? requestedConnection ?? '' };
+  await agentManagementService.updateAgent(agentId, {
+    providerSettings: { ...agent.providerSettings, ...selection },
+  });
+  await assertCurrent();
+
+  const confirmed = await agentManagementService.getAgent(agentId,{skipProviderHydration:true});
+  await assertCurrent();
+  if (Object.entries(selection).some(([key,value]) => (confirmed?.providerSettings as Record<string,unknown> | undefined)?.[key] !== value))
+    throw Error('Model selection persistence could not be verified');
+  return { success: true };
+}

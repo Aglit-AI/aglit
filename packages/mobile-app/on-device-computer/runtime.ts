@@ -288,7 +288,12 @@ export class OnDeviceComputer {
     await this.storage.saveConfiguration(next); this.configuration = next;
   }
   async updateModelSelection(provider: string, model: string, proxy?: { useModelProxy?: boolean; connectionId?: string | null }) {
-    if (!this.configuration || provider !== this.configuredProvider) throw new Error('Connect the selected provider in computer setup first');
+    if(!this.configuration)throw new Error('Connect the selected provider in computer setup first');
+    if(provider!==this.configuredProvider){
+      if(proxy?.useModelProxy||provider!==this.selectedProvider||!this.providerConnected)throw new Error('Connect and verify the selected provider first');
+      await this.configure({...this.configuration,provider:this.selectedProvider,model});
+      return;
+    }
     if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing models');
     const selection = readMobileModelSelection({ provider, model,
       useModelProxy: proxy?.useModelProxy ?? this.modelSettings().useModelProxy,

@@ -76,7 +76,7 @@ if(!values['prepare-only']){
   'AGLIT_PUBLIC_API_BASE_URL','AGLIT_LOCAL_PUBLIC_API_ORIGIN','AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN',
   'AGLIT_DEV_TAILSCALE_ORIGIN','AGLIT_REMOTE_ACCESS_ENABLED','AGLIT_REMOTE_TUNNELS_ENABLED','AGLIT_TUNNEL_PROVIDER','AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY','AGLIT_REMOTE_DOMAIN',
   'AGLIT_REMOTE_APP_HOST','VITE_DEV_SERVER_URL','VITE_DESKTOP_APP_PORT','AGLIT_VENV_DEST_PATH',
-  'AGLIT_LOG_FILE_LEVEL'];
+  'AGLIT_LOG_FILE_LEVEL','AGLIT_MANAGED_CREATE_LOCAL_WINDOW'];
  const guiArgs=['-n','-W','-a',path.resolve(executable,'../../..')];
  if(env.AGLIT_DEV_CAPTURE_STARTUP==='1')guiArgs.push('--stdout',path.join(profile,'logs','source-stdout.log'),'--stderr',path.join(profile,'logs','source-stderr.log'));
  for(const key of publicEnvironment)if(env[key]!==undefined)guiArgs.push('--env',`${key}=${env[key]}`);

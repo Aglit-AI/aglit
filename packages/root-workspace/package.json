@@ -49,6 +49,7 @@
     "skills/task-experiments/SKILL.md",
     "private-sites.cjs",
     "skills/private-sites/SKILL.md",
+    "skills/custom-model-endpoints/SKILL.md",
     "scripts"
   ],
   "dependencies": {

@@ -1,3 +1,4 @@
+import { modelProxyAction } from '../setup/model-proxy-action';
 import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
 import { AdvancedApiKeySettings } from '../setup/AdvancedApiKeySettings';
 import { ProviderSetupDialog } from '../setup/ProviderSetupDialog';
@@ -8,8 +9,7 @@ import type { ApiAgent } from '../../types/api';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
 import { useEffect, useState } from 'react';
-import { RuntimeApiEndpoint, type Provider } from '@aglit-ai/types';
-import { getRuntimeAPI } from '../../api/runtime-api';
+import { type Provider } from '@aglit-ai/types';
 import { ProviderModelSelector } from './ProviderModelSelector';
 
 function DesktopAgentModelsSettings({ agentId, providerSettings }: {
@@ -34,13 +34,13 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
   useEffect(() => {
     let current = true;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    const timeout = setTimeout(() => {
+      current = false; controller.abort(); setError('Couldn’t load model settings. Try again.');
+    }, 12000);
     setReady(false);
     setValid(false);
     setError(null);
-    void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_MODEL_CATALOG, {
-      input: { agentId }, cache: 'no-store', signal: controller.signal,
-    }).then(result => {
+    void modelProxyAction({model_action:'catalog',agent_id:agentId}).then(({catalog_result:result}) => {
       if (!current) return;
       const savedModelProviders = [...new Set(result.catalog?.models.filter(value => value.id === result.settings.model).map(value => value.provider) ?? [])];
       setProvider((result.settings.provider ?? (savedModelProviders.length === 1 ? savedModelProviders[0] : null)) as Provider | null);
@@ -61,10 +61,15 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
     setError(null);
     setMessage(null);
     try {
-      const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_MODEL_SELECTION, {
-        input: { agentId, provider, model, ...(proxySettingsSupported?{useModelProxy}:{}), ...(accountSelectionSupported ? {connectionId} : {}) }, transport: 'http', signal: AbortSignal.timeout(12000),
-      });
+      const result = await modelProxyAction({model_action:'select',agent_id:agentId,provider,model_id:model,
+        ...(proxySettingsSupported?{use_model_proxy:useModelProxy}:{}),...(accountSelectionSupported?{connection_id:connectionId}:{})});
       if (!result.success) throw new Error('Couldn’t save model settings.');
+      const { catalog_result: confirmed } = await modelProxyAction({model_action:'catalog',agent_id:agentId});
+      if (!confirmed?.success || confirmed.settings.provider !== provider || confirmed.settings.model !== model ||
+          proxySettingsSupported && (confirmed.settings.useModelProxy === true) !== useModelProxy ||
+          accountSelectionSupported && (confirmed.settings.connectionId ?? null) !== (connectionId ?? null)) {
+        throw new Error('Model settings could not be confirmed. Reopen settings to check the saved selection.');
+      }
       setMessage('Model saved for chats.');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Couldn’t save model settings.');

@@ -3,6 +3,13 @@
 Keep shared context small. Use the relevant discoverable skill in `skills/`; read only the reference needed for the task. Aglit runtime `p1_*` instructions apply only when operating that runtime, not to ordinary Codex chat bookkeeping.
 For device control interfaces, toolbar actions or simulator input setup, use [device control](skills/aglit-device-control/SKILL.md).
 
+## Shared UI operations use tools
+
+- Shared UI is a presentation layer. Product operations must invoke the same canonical `p1_*` tool actions available to agents, using the shared tool-execution client. Tools own validation, authorization, persistence and platform dispatch; OS implementations sit behind that boundary.
+- Do not implement UI-only product behavior with direct settings writes, renderer fetches, IPC handlers or parallel REST endpoints. Extend the existing tool schema and implementation, regenerate contracts, then wire the UI to it. Existing transport APIs may remain adapters to the same service; they must not become a second implementation.
+- Keep device routing explicit and preserve authentication, approvals and owner scope for both callers. UI origin does not grant an agent OS authentication or authority to enable remote access. Credential entry, account bootstrap, billing and OS-authentication handoffs retain their protected transports; document concrete exceptions rather than treating all direct API calls as permitted.
+- Verify the UI and agent calls reach the same implementation and confirm persisted readback. A tool-shaped wrapper around separate UI logic does not satisfy this convention.
+
 ## Canonical shared development checkout: Agle
 
 - All agents developing `Aglit-AI/monorepo`, regardless of the computer or chat they run on, must author changes in Agle's existing shared checkout at `/Users/allen/Projects/monorepo` through an existing authorized connection. Verify Agle's current device identity, original physical host, OS user and Git root before writing; see [development environment identity](docs/agent-guidance/development-environment.md). This rule takes precedence over generic instructions to reuse the caller's local checkout or to develop on another authorized runner. Do not create or synchronize parallel development checkouts as a workaround.

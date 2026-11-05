@@ -1,3 +1,6 @@
+import type { ReactNode } from 'react';
+import { selectedAccountModel } from '../contracts/provider-selection';
+import { CustomerProviderModelSelection } from './CustomerProviderModelSelection';
 import { useEffect, useRef, useState } from 'react';
 import { customerDefaultEmployeeName, customerMacLocalProviders } from '../contracts/customer-local-setup-contract';
 import {
@@ -5,12 +8,12 @@ import {
   type MobileAgentSetupAdapter, type MobileAgentSetupState, type MobileOAuthProvider,
 } from '../contracts/mobile-agent-setup';
 import { CustomerProgressRing } from './CustomerProgressRing';
-import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProviderButton, customerSetupButton, customerSetupPrimaryButton, customerProviderLabels } from './CustomerSetupFields';
+import { CustomerSetupNameInput, customerSetupButton, customerSetupPrimaryButton, customerProviderLabels } from './CustomerSetupFields';
 import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from './customerSetupFailureMessage';
 
 /** The Host account/name presentation, backed by an actual private phone computer. */
-export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
-  adapter: MobileAgentSetupAdapter; onComplete?(): void; onCancel?(): void;
+export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existingModelsLogin }: {
+  adapter: MobileAgentSetupAdapter; onComplete?(): void; onCancel?(): void; existingModelsLogin?: ReactNode;
 }) {
   const [state, setState] = useState<MobileAgentSetupState | null>(null);
   const [step, setStep] = useState<'provider' | 'name'>('provider');
@@ -78,12 +81,16 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
       </header>
       {step === 'provider' ? <section className="aglit-setup-step space-y-8 text-center" aria-label="AI provider">
         <fieldset disabled={busyNow} className="space-y-7">
-          <div role="radiogroup" aria-label="AI provider" className="mx-auto grid max-w-xl grid-cols-2 gap-3 pb-1 pt-3 sm:grid-cols-3">
-            {customerMacLocalProviders.filter(supportsProvider).map(provider => {
-              const unavailable = !supportsProvider(provider);
-              return <CustomerSetupProviderButton key={provider} id={provider} label={customerProviderLabels[provider]} selected={provider === selectedProvider} connected={provider === selectedProvider && Boolean(connected)} unsupported={unavailable} accountSetupRequired={provider === selectedProvider && state?.account.issue === 'provider-setup-required'} disabled={busyNow || unavailable} unavailableLabel={unavailable ? 'Unavailable on mobile' : undefined} onSelect={() => { if (mobileOAuthProviders.some(item => item === provider)) void run('Checking account…', async () => { const value = await adapter.getState({ provider: provider as MobileOAuthProvider }); if (generation.current === currentGeneration) apply(value); }); }} />;
-            })}
-          </div>
+          <CustomerProviderModelSelection providers={customerMacLocalProviders.map(id => ({
+            id, label: customerProviderLabels[id], available: supportsProvider(id),
+            connected: id === selectedProvider && connected,
+            accountSetupRequired: id === selectedProvider && state?.account.issue === 'provider-setup-required',
+          }))} provider={selectedProvider} disabled={busyNow} models={availableModels} model={model ?? ''}
+            optionalModel showModels={connected} onModelChange={value => { providerModels.current[selectedProvider] = value || null; setModel(value || null); }}
+            onProviderChange={provider => void run('Checking account...', async () => {
+              const value = await adapter.getState({ provider: provider as MobileOAuthProvider });
+              if (generation.current === currentGeneration) apply(value);
+            })}>
           {adapter.selectAccount && Boolean(state?.accounts?.length) && <label className="mx-auto block max-w-sm text-left text-sm text-neutral-700">
             AI account
             <select className="mt-2 block min-h-11 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base" value={state?.accounts?.find(account => account.selected)?.id ?? ''} disabled={busyNow} onChange={event => {
@@ -103,12 +110,12 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
             await adapter.connectProvider({ provider: selectedProvider, source: 'new-login' });
             const value = await adapter.getState({ provider: selectedProvider }); if (generation.current === currentGeneration) apply(value);
           })}>Connect {selectedProvider === 'codex' ? 'OpenAI' : customerProviderLabels[selectedProvider]}</button>}
-          {connected && <CustomerSetupModelSelect mobile value={model ?? ''} disabled={busyNow || !availableModels.length} onChange={value => { providerModels.current[selectedProvider] = value || null; setModel(value || null); }}>
-            <option value="">Choose a model</option>{availableModels.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </CustomerSetupModelSelect>}
+          {!connected && existingModelsLogin && <p className="text-sm text-neutral-500">{existingModelsLogin}</p>}
+          </CustomerProviderModelSelection>
           {connected && !availableModels.length && <p role="status" className="text-sm text-neutral-500">No models are available for this account. Check its connection and try again.</p>}
           {connected && <button type="button" className={customerSetupPrimaryButton} disabled={busyNow || !modelAvailable} onClick={() => setStep('name')}>Continue</button>}
         </fieldset>
+        {connected && existingModelsLogin && <p className="text-sm text-neutral-500">{existingModelsLogin}</p>}
       </section> : <section className="aglit-setup-step mx-auto max-w-sm space-y-8 text-center" aria-label="Name your AI">
         <fieldset disabled={busyNow} className="space-y-8">
           <CustomerSetupNameInput value={name} onChange={setName} />
@@ -126,7 +133,6 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
     </div>
   </main>;
   function availableModel(value: MobileAgentSetupState, selected: string | null) {
-    if (value.account.status !== 'connected') return null;
-    return value.account.models.some(item => item.id === selected) ? selected : value.account.defaultModel ?? null;
+    return selectedAccountModel(value.account, selected);
   }
 }

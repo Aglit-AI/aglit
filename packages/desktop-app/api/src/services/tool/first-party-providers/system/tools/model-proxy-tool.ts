@@ -1,0 +1,162 @@
+import { readAgentModelCatalog, saveAgentModelSelection } from '../../../../provider/agent-model-settings';
+import { randomUUID } from 'node:crypto';
+import { container } from 'tsyringe';
+import type { RegisteredEndpoint } from '@aglit-ai/types';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { SystemSettingsService } from '../../../../system-settings-service';
+import { currentModelOwner, userModelConnections } from '../../../../provider/user-model-connections';
+import { RemoteAccessService } from '../../../../remote/remote-access-service';
+import { getAppBaseUrl } from '../../../../../config/remote-config';
+import { prepareSelectedUserModelConnection } from '../../../../provider/model-connection-broker';
+
+const fields: Record<string, string[]> = {
+  catalog: ['agent_id','use_model_proxy','connection_id'],
+  select: ['agent_id','provider','model_id','use_model_proxy','connection_id'],
+  list: [], discover: ['endpoint_url'], save: ['endpoint_url','model_id','endpoint_id','name','select_model'],
+  delete: ['connection_id','model_id','expected_revision'],
+  configure: ['enabled','connection_id','expected_revision'],
+  publish: ['connection_id','model_id','published','expected_revision'],
+  register: ['device_id','name','identity_fingerprint','expected_revision'],
+};
+function endpointUrl(value: unknown) {
+  if (typeof value !== 'string') throw Error('Endpoint URL required');
+  const url = new URL(value);
+  if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash ||
+      !['localhost','127.0.0.1','[::1]'].includes(url.hostname))
+    throw Error('Custom endpoints must run locally and handle their own authentication.');
+  url.pathname = url.pathname.replace(/\/+$/,'').replace(/\/v1$/,'');
+  return url.href.replace(/\/+$/,'');
+}
+function modelId(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > 128) throw Error('Invalid model ID');
+  return value;
+}
+async function discover(url: string) {
+  const response = await fetch(url + '/v1/models', {redirect:'error',signal:AbortSignal.timeout(15000)});
+  if (!response.ok) throw Error('Unable to load endpoint models (HTTP ' + response.status + ')');
+  const text = await response.text();
+  if (Buffer.byteLength(text) > 262144) throw Error('Model catalog response too large');
+  const catalog = JSON.parse(text);
+  const source = catalog?.models?.chat ?? (catalog?.object === 'list' ? catalog.data : null);
+  if (!Array.isArray(source)) throw Error('Invalid model catalog');
+  const models = source.map(value => ({id:modelId(value?.id),displayName:typeof value.displayName === 'string' ? value.displayName : typeof value.name === 'string' ? value.name : value.id}));
+  if (new Set(models.map(value => value.id)).size !== models.length) throw Error('Duplicate model IDs');
+  return {models,name:typeof catalog.displayName === 'string' ? catalog.displayName : new URL(url).host};
+}
+
+/** UI and agents share this owner-scoped implementation. No endpoint secrets
+ * enter the tool contract; the local endpoint owns authentication. */
+async function performModelProxy(args: Record<string, any>) {
+  const operation = args.model_action;
+  if (args.action === 'model_proxy_read' && !['list','catalog','discover'].includes(operation)) throw Error('Read-only model action required');
+  const allowed = fields[operation];
+  const metadata = ['action','model_action','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'];
+  if (!allowed || Object.keys(args).some(key => !metadata.includes(key) && !allowed.includes(key)))
+    throw Error('Invalid or unknown model proxy input');
+  const storage = container.resolve(FileStorageManager);
+  const owner = await currentModelOwner(storage);
+  const assertOwner = async () => {
+    const current = await currentModelOwner(storage);
+    if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId) throw Error('Model account changed');
+  };
+  const settings = container.resolve(SystemSettingsService);
+  if (operation === 'catalog' || operation === 'select') {
+    if (typeof args.agent_id !== 'string' || !args.agent_id) throw Error('Agent required');
+    if (operation === 'catalog') return {action:'model_proxy',catalog_result:await readAgentModelCatalog(storage,args.agent_id,{
+      useModelProxy:args.use_model_proxy,connectionId:args.connection_id,
+    },assertOwner)};
+    const input = {provider:args.provider,model:args.model_id,useModelProxy:args.use_model_proxy,connectionId:args.connection_id};
+    await saveAgentModelSelection(storage,args.agent_id,input,assertOwner,true);
+    return {action:'model_proxy',success:true};
+  }
+  if (operation === 'discover') {
+    const catalog = await discover(endpointUrl(args.endpoint_url));
+    await assertOwner();
+    return {action:'model_proxy',...catalog};
+  }
+  await prepareSelectedUserModelConnection(storage);
+  const service = await userModelConnections(storage,owner.email);
+  if (operation === 'list') {
+    const config = await settings.getSettings();
+    const access = await container.resolve<RemoteAccessService>('RemoteAccessService').getUserRemoteAccessInfo({repairManagedTunnel:false});
+    return {action:'model_proxy',snapshot:await service.snapshot(),anywhere_access:{
+      enabled:config.enableAnywhereAccess === true,connected:config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),
+      require_two_factor:await settings.isAnywhereAccessTwoFactorRequired(),
+      console_url:new URL('/employees/'+encodeURIComponent(config.remoteAccessDeviceId || ''),getAppBaseUrl()).href,
+    }};
+  }
+  if (operation === 'configure') {
+    if (typeof args.expected_revision !== 'number' || (typeof args.enabled === 'boolean') === ('connection_id' in args))
+      throw Error('Choose either enabled or connection_id and supply expected_revision');
+    if ('connection_id' in args && args.connection_id !== null && typeof args.connection_id !== 'string') throw Error('Invalid connection');
+    return {action:'model_proxy',snapshot:typeof args.enabled === 'boolean' ? await service.setProxying(args.enabled,args.expected_revision) : await service.prefer(args.connection_id,args.expected_revision)};
+  }
+  if (operation === 'publish') {
+    if (typeof args.published !== 'boolean' || typeof args.expected_revision !== 'number' || typeof args.connection_id !== 'string') throw Error('Invalid publication');
+    modelId(args.model_id);
+    if (args.published && !(await settings.getSettings()).enableAnywhereAccess) throw Error('Enable Anywhere Access in local settings before sharing models.');
+    return {action:'model_proxy',snapshot:await service.publish({connection_id:args.connection_id,model_id:args.model_id,published:args.published,expected_revision:args.expected_revision})};
+  }
+  if (operation === 'register') {
+    for (const key of ['device_id','name','identity_fingerprint']) if (typeof args[key] !== 'string' || !args[key]) throw Error('Invalid proxy registration');
+    if (typeof args.expected_revision !== 'number') throw Error('Revision required');
+    return {action:'model_proxy',snapshot:await service.register({device_id:args.device_id,name:args.name,identity_fingerprint:args.identity_fingerprint,expected_revision:args.expected_revision})};
+  }
+  const config = await settings.getSettings();
+  const existing = config.providerSettings?.customEndpoints ?? [];
+  let endpoints: RegisteredEndpoint[];
+  let selection: Record<string,string> = {};
+  if (operation === 'save') {
+    const url = endpointUrl(args.endpoint_url), id = modelId(args.model_id);
+    const previous = args.endpoint_id ? existing.find(value => value.id === args.endpoint_id) :
+      existing.find(value => { try { return !value.headers?.length && endpointUrl(value.endpointUrl) === url; } catch { return false; } });
+    if (args.endpoint_id && !previous) throw Error('Endpoint changed. Refresh and retry.');
+    if (previous?.headers?.length) throw Error('Credential endpoints must be managed through provider sign-in.');
+    if (!args.endpoint_id && previous?.models?.chat?.some(value => value.id === id)) throw Error('This model is already registered for that endpoint.');
+    let catalog: Awaited<ReturnType<typeof discover>> | undefined;
+    try { catalog = await discover(url); } catch { /* Manual model IDs are supported. */ }
+    const models = new Map((previous?.models?.chat ?? []).map(value => [value.id,value]));
+    for (const value of catalog?.models ?? [{id,displayName:id}]) models.set(value.id,value);
+    if (!models.has(id)) models.set(id,{id,displayName:id});
+    const baseName = previous?.name || args.name || catalog?.name || new URL(url).host;
+    if (typeof baseName !== 'string' || !baseName.trim() || baseName.length > 200) throw Error('Invalid endpoint name');
+    let name = baseName, suffix = 2;
+    while (existing.some(value => value.id !== previous?.id && value.name.toLowerCase() === name.toLowerCase())) name = baseName + ' (' + suffix++ + ')';
+    const endpoint: RegisteredEndpoint = {...previous,id:previous?.id ?? randomUUID(),name,endpointUrl:url,
+      capabilities:[...new Set([...(previous?.capabilities ?? []),'chat' as const])],headers:[],
+      models:{...previous?.models,chat:[...models.values()]},createdAt:previous?.createdAt ?? new Date().toISOString()};
+    endpoints = [...existing.filter(value => value.id !== endpoint.id),endpoint];
+    if (args.select_model === true) selection = {chatProvider:'custom',chatModel:id,chatEndpointId:endpoint.id};
+  } else {
+    if (typeof args.connection_id !== 'string' || !args.connection_id.startsWith('local:custom:') || typeof args.expected_revision !== 'number') throw Error('Invalid custom model deletion');
+    const id = args.connection_id.slice('local:custom:'.length), model = modelId(args.model_id);
+    const endpoint = existing.find(value => value.id === id);
+    if (!endpoint?.models?.chat?.some(value => value.id === model)) throw Error('Custom model no longer exists');
+    let snapshot = await service.snapshot();
+    if (snapshot.revision !== args.expected_revision) throw Error('Model connections changed. Refresh and retry.');
+    if (snapshot.published_models.some(value => value.connection_id === args.connection_id && value.model_id === model))
+      snapshot = await service.publish({connection_id:args.connection_id,model_id:model,published:false,expected_revision:snapshot.revision});
+    const models = endpoint.models.chat.filter(value => value.id !== model);
+    if (!models.length && snapshot.preferred_connection_id === args.connection_id) await service.prefer(null,snapshot.revision);
+    endpoints = existing.flatMap(value => {
+      if (value.id !== id) return [value];
+      const capabilities = models.length ? value.capabilities : value.capabilities.filter(value => value !== 'chat');
+      return capabilities.length ? [{...value,capabilities,models:{...value.models,chat:models}}] : [];
+    });
+  }
+  await assertOwner();
+  await settings.updateSettings({providerSettings:{...config.providerSettings,...selection,customEndpoints:endpoints}});
+  await assertOwner();
+  const saved = (await settings.getSettings()).providerSettings?.customEndpoints ?? [];
+  if (JSON.stringify(saved.map(value => [value.id,value.name,value.endpointUrl,value.models?.chat?.map(model => [model.id,model.displayName])])) !==
+      JSON.stringify(endpoints.map(value => [value.id,value.name,value.endpointUrl,value.models?.chat?.map(model => [model.id,model.displayName])]))) throw Error('Custom model persistence could not be verified');
+  return {action:'model_proxy',snapshot:await service.snapshot()};
+}
+
+// Serialize registry read/modify/write operations to preserve simultaneous UI and agent saves.
+let pending: Promise<unknown> = Promise.resolve();
+export function manageModelProxy(args: Record<string, any>) {
+  const result = pending.then(async () => ({...await performModelProxy(args),action:args.action}));
+  pending = result.catch(() => undefined);
+  return result;
+}

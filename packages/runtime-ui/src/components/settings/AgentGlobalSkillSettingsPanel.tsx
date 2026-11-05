@@ -1,6 +1,6 @@
+import { agentSettingsAction } from './agent-settings-action';
 import { useEffect, useRef, useState } from 'react';
-import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
-import { getRuntimeAPI } from '../../api/runtime-api';
+import { type RuntimeApi } from '@aglit-ai/types';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
 type Skill = RuntimeApi.GetAgentSkillOverviewOutput['skills']['globalSkills'][number];
@@ -18,15 +18,10 @@ export function AgentGlobalSkillSettingsPanel({ agentId, skill, onSaved }: {
   async function save() {
     if (saving || !draft.name.trim()) return;
     const controller = new AbortController(); pending.current = controller;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
     setSaving(true); setError(''); setSaved(false);
     try {
-      await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_SKILL, {
-        input: { agentId, skillId: skill.id, ...draft }, transport: 'http', signal,
-      });
-      const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_SKILL_OVERVIEW, {
-        input: { agentId }, cache: 'no-store', signal,
-      });
+      await agentSettingsAction('skill',agentId,{skill_id:skill.id,...draft});
+      const result=await agentSettingsAction('skills',agentId);
       const actual = result.skills.globalSkills.find(value => value.id === skill.id);
       if (!actual || actual.content !== draft.content || actual.name !== draft.name.trim() || actual.description !== draft.description.trim() || JSON.stringify((actual.actions ?? []).map(action => ({ id: action.id, name: action.name, description: action.description ?? '', content: action.content ?? '', tags: action.tags ?? [] }))) !== JSON.stringify(draft.actions.map(action => ({ ...action, name: action.name.trim(), description: action.description.trim() })))) throw new Error('Saved skill could not be verified. Reopen settings to check it.');
       if (!controller.signal.aborted) { onSaved(actual); setSaved(true); }

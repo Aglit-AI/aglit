@@ -24,7 +24,10 @@ function desktopContractPrebundle(root) {
         clearTimeout(timer);
         timer = setTimeout(() => {
           // Linked optimized dependencies need a new fingerprint after source edits.
-          void server.restart(true).catch(error => server.config.logger.error(error.message));
+          void server.restart(true).then(() => {
+            // A lazy settings import must not mix a newly optimized React with the mounted renderer.
+            server.ws.send({type:'full-reload',path:'*'});
+          }).catch(error => server.config.logger.error(error.message));
         }, 100);
       };
       server.watcher.add(source);

@@ -1,6 +1,5 @@
+import { agentSettingsAction } from './agent-settings-action';
 import { useEffect, useRef, useState } from 'react';
-import { RuntimeApiEndpoint } from '@aglit-ai/types';
-import { getRuntimeAPI } from '../../api/runtime-api';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
 export function AgentSystemPromptSettingsPanel({ agentId, systemPrompt, onSaved }: {
@@ -15,17 +14,12 @@ export function AgentSystemPromptSettingsPanel({ agentId, systemPrompt, onSaved 
   const save = async () => {
     if (saving || systemPrompt === undefined) return;
     const controller = new AbortController(); pending.current = controller;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
     setSaving(true); setError(null); setSaved(false);
     try {
-      await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_SYSTEM_PROMPT, {
-        input: { agentId, systemPrompt: draft }, transport: 'http', signal,
-      });
-      const { agent } = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT, {
-        input: { agentId }, cache: 'no-store', signal,
-      });
+      await agentSettingsAction('prompt',agentId,{system_prompt:draft});
+      const actual = await agentSettingsAction('prompt',agentId);
       if (controller.signal.aborted) return;
-      if (agent?.id !== agentId || agent.systemPrompt !== draft) throw new Error('Saved system prompt could not be verified. Reopen settings to check it.');
+      if (actual.agentId !== agentId || actual.systemPrompt !== draft) throw new Error('Saved system prompt could not be verified. Reopen settings to check it.');
       onSaved(draft); setSaved(true);
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Couldn’t save system prompt.');

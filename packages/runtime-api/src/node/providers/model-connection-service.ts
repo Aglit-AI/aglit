@@ -88,8 +88,8 @@ export class ModelConnectionService {
   private async state() { await this.deps.assertOwner(); return this.deps.state('read', { ownerId: this.deps.ownerId }); }
   private async local() {
     await this.deps.assertOwner(); const values = await this.deps.local(); await this.deps.assertOwner();
-    if (values.length > 32 || new Set(values.map(value => value.id)).size !== values.length ||
-        values.some(value => value.kind !== 'local' || !value.id.startsWith('local:') || value.models.length > 512)) throw unavailable();
+    if (new Set(values.map(value => value.id)).size !== values.length ||
+        values.some(value => value.kind !== 'local' || !value.id.startsWith('local:'))) throw unavailable();
     const state = await this.state();
     return [...values, ...localModelPools({ ownerId: this.deps.ownerId, scopeId: this.deps.scopeId, pools: state.pools ?? [], accounts: values,
       assertOwner: this.deps.assertOwner, readAccounts: this.deps.local,
@@ -119,7 +119,7 @@ export class ModelConnectionService {
     try { for (;;) { const next = await reader.read(); if (next.done) break;
       size += next.value.byteLength; if (size > 262144) throw unavailable(); chunks.push(next.value); }
       const data = JSON.parse(Buffer.concat(chunks).toString('utf8')) as ModelEndpointCatalog;
-      if (data.object !== 'list' || !Array.isArray(data.data) || data.data.length > 512 ||
+      if (data.object !== 'list' || !Array.isArray(data.data) ||
           data.data.some(value => !value || typeof value.id !== 'string' || !value.id || value.id.length > 256 ||
             typeof value.name !== 'string' || value.name.length > 200 || typeof value.provider !== 'string' || value.provider.length > 200 ||
             !['provider-credential','private-endpoint'].includes(value.transport ?? '')) ||

@@ -1,3 +1,4 @@
+import { LocalModelEndpointDialog } from './LocalModelEndpointDialog';
 import { typedApi } from '@/api/desktop-api';
 import { Dialog } from '@/components/Dialog';
 import { DocsButton } from '@/components/DocsButton';
@@ -483,6 +484,8 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
     }
     onClose();
   };
+
+  if (accountSetupOnly && providerMode === 'custom') return <LocalModelEndpointDialog isOpen={isOpen} onClose={onClose} zIndex={zIndex} />;
 
   return (
     <div>
