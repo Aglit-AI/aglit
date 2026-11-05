@@ -158,3 +158,7 @@ includes the source SHA-256. Check the actually served module URL and run the re
 changed action after reload; a fresh renderer file alone does not establish that
 its imported provider is current. Do not keep rebuilding native code to repair a
 renderer dependency cache.
+
+## Built-in browser access to source Dev
+
+Use the opt-in [local Dev tool console](../../../docs/agent-guidance/local-development-console.md) for an already authenticated source Computer Use profile. Verify actual canonical tool execution, not just page load or inventory. Terminal `open` requires a name; retain the returned window ID, verify completed output, and close only your terminal. Browser-only `p1_codex_browser` also requires that profile’s installed, enabled Aglit extension and native registration; missing `chrome-extension/manifest.json` is a concrete setup failure, not a reason to bypass extension admission or fall back to desktop clicks. Preserve other profiles and their native-host registrations.
