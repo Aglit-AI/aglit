@@ -11,6 +11,8 @@ For Pipeline installer/native-app regression workflows, follow [canary acceptanc
 
 For mobile account-login or auth-restoration changes, run [login return continuity](references/mobile-startup-and-switching.md#account-login-return-continuity). An authenticated session alone is insufficient: compare the destination with the page recorded before login and reject an unsolicited provider-setup redirect.
 
+For a focused mobile-browser MCP remote-control check, use [browser remote control](references/browser-remote-control.md). It covers an authorized emulator/simulator, actual pointer and keyboard input, and inspected remote effects without expanding into chat or release QA.
+
 ## Verification scope
 
 For a requested full Web and Mobile QA sweep, use the [journey checklist](references/journey-checklist.md) and represent every row in the existing task's acceptance record. For a focused fix, run only affected journeys and label the rest Not verified; this skill does not make a full E2E sweep a default coding gate. A native-app pass, mobile-browser pass, and desktop-browser pass are separate results. A simulator cannot establish physical-device acceptance.
