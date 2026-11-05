@@ -28,6 +28,7 @@ const BROWSER_ACCOUNT_BOOTSTRAP_SOURCE = String.raw`function(config) {
   const w = window;
   if (w !== w.top || location.origin !== config.origin) return;
   if (w.__AGLIT_BROWSER_NATIVE_SCOPE__ === config.scope_id) {
+    w.__API_BASE_URL__ = config.api_base_url;
     w.__AGLIT_REMOTE_USER_TOKEN__ = config.access_token;
     if (typeof w.__AGLIT_BROWSER_NATIVE_REHELLO__ === 'function') w.__AGLIT_BROWSER_NATIVE_REHELLO__();
     return;
@@ -37,6 +38,7 @@ const BROWSER_ACCOUNT_BOOTSTRAP_SOURCE = String.raw`function(config) {
   w.__AGLIT_BROWSER_NATIVE_DOCUMENT__ = documentId;
   w.__AGLIT_NATIVE_SESSION_SCOPE__ = config.scope_id;
   w.__AGLIT_MOBILE_CLIENT__ = true;
+  w.__API_BASE_URL__ = config.api_base_url;
   // Gate site authentication until the approved device material arrives.
   w.__AGLIT_MOBILE_BRIDGE_READY__ = false;
   w.__AGLIT_REMOTE_USER_EMAIL__ = config.account;
@@ -141,6 +143,7 @@ export function createBrowserNativeSessionBridge(options: Options) {
       const context = active();
       const authorization = Object.entries(context.headers).find(([key]) => key.toLowerCase() === 'authorization')?.[1] ?? '';
       const config = { origin: options.origin, scope_id: scopeId, account: options.accountId,
+        api_base_url: context.runtimeBaseUrl,
         access_token: authorization.replace(/^Bearer /i, ''), client_id: options.clientInstanceId(),
         signing: publicMobileSigningMaterial(context.signing),
         encryption: publicMobileEncryptionMaterial(context.encryption ? { publicKeyBase64: context.encryption.publicKeyBase64 } : null) };

@@ -556,12 +556,21 @@ export class MobileCodexAdapter {
         ] },
       }] : [];
       const todoTools = this.session?.todoTool ? [{ type: 'function', name: 'p1_todo', description: 'Manage this chat’s saved todos. request_json: {action:"add",items:["Outcome"]}, {action:"view",statusFilter?:"pending"|"in_progress"|"completed"|"not_possible"|"unresolved"|"resolved"}, or {action:"mark_done",todoId,completionSummary,proof:{toolExecutionId,caption?}}. Completion requires an earlier successful source tool in this chat. Cancel with cancelledType (not_possible/no_longer_needed/error/other) and cancelledReason instead of summary/proof. Keep blocked work open.', inputSchema: toolInputSchema }] : [];
+      const currentManagerContract = visible && this.session?.employeeTool
+        ? '\nCurrent native manager tool contract (older persisted tool descriptions may omit these actions):\n' +
+          this.session.employeeTool.description +
+          '\nUse the current actions above even when an older aglit.p1_employee description only lists chat operations. ' +
+          'If its saved catalogue is incomplete, call mini_computer.local_tool with request_json encoding ' +
+          '{action:"session_tool",tool:"p1_employee",arguments:{...}}. Include the assessed x_aglit_ai_risk_score ' +
+          'on the outer call. This is the same validated native handler and account authority. ' +
+          'These mobile tools are directly available; do not call tool_search or tool_search_tool to discover them.\n'
+        : '';
       const startParams = {
         // The embedded store has no paginated turn index. Keep persisted
         // threads resumable through its supported rollout history.
         model, historyMode: 'legacy', sandbox: 'workspace-write', ephemeral: !this.session, approvalPolicy: 'never', environments: [],
         config: { 'features.default_mode_request_user_input': visible && Boolean(this.session?.requestUserInput) },
-        baseInstructions: this.session?.instructions ?? mobileComputerInstructions(assistant, systemPrompt),
+        baseInstructions: (this.session?.instructions ?? mobileComputerInstructions(assistant, systemPrompt)) + currentManagerContract,
         dynamicTools: visible ? [...(this.session?.employeeTool || this.session?.taskTool || titleTool.length || todoTools.length ? [{ type: 'namespace', name: 'aglit', description: 'Chat and tasks saved on this phone', tools: [...titleTool, ...todoTools, ...(this.session?.employeeTool ? [{ type: 'function', name: 'p1_employee', description: this.session.employeeTool.description, inputSchema: toolInputSchema }] : []), ...(this.session?.taskTool ? [{ type: 'function', name: 'p1_task', description: this.session.taskTool.description, inputSchema: toolInputSchema }] : [])] }] : []), { type: 'namespace', name: 'mini_computer', description: 'This phone’s local computer', tools: [{
           type: 'function', name: 'local_tool', description: 'Use the on-device files and bounded terminal. Use mini_computer.browser for on-device browser actions.',
           inputSchema: { ...toolInputSchema, required: [...toolInputSchema.required, 'x_aglit_ai_risk_score'] },
@@ -690,11 +699,11 @@ export class MobileCodexAdapter {
               if (!handler) throw new Error('This session tool is unavailable in this chat.');
               input = sessionInput as ExecuteOnDeviceComputerToolInput;
               await publish({ type: 'tool_start', id: callId, input, toolName: eventToolName, toolReason, riskScore });
-              if (eventToolName === 'p1_employee' && ['continue', 'create_chat', 'create_task', 'continue_task', 'execute_command'].includes(String((sessionInput as Record<string, unknown>)?.action)) && (riskScore === undefined || riskScore > 75)) {
+              if (eventToolName === 'p1_employee' && ['continue', 'create_chat', 'create_task', 'continue_task', 'run_task', 'execute_command', 'close_terminal'].includes(String((sessionInput as Record<string, unknown>)?.action)) && (riskScore === undefined || riskScore > 75)) {
                 if (!this.session?.approveTool || !await this.session.approveTool(callId, input, toolSignal)) throw new Error('Employee action was not approved');
               }
               const result = eventToolName === 'p1_employee'
-                ? await this.session!.employeeTool!.execute(sessionInput, toolSignal)
+                ? await this.session!.employeeTool!.execute(sessionInput, toolSignal, { riskScore, toolReason })
                 : await handler.execute(sessionInput);
               await publish({ type: 'tool_complete', id: callId, input, result: { text: JSON.stringify(result) }, toolName: eventToolName, toolReason, riskScore });
               return { contentItems: [{ type: 'inputText', text: formatMobileToolData(JSON.stringify(result)) }], success: true };

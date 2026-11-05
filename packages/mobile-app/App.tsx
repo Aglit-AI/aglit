@@ -97,7 +97,7 @@ import {
   resolveRemoteAccessApiUrlForDevice,
   resolveRemoteRuntimeBaseUrlForDevice,
 } from './config/mobileRuntimeConfig';
-import { NATIVE_RUNTIME_UI_HOST_URL } from './config/nativeRuntimeUiSource';
+import { NATIVE_RUNTIME_UI_HOST_URL, QA_NATIVE_RUNTIME_UI_ORIGIN } from './config/nativeRuntimeUiSource';
 import { fetchWithRetry } from './hooks/core/fetchWithRetry';
 import { type MobileAuthRefreshResult, useAuthSession } from './hooks/core/useAuthSession';
 import { useLoginPageState } from './hooks/pages/useLoginPageState';
@@ -1321,6 +1321,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const device = roster().find(device => device.deviceId === id);
         if (!device) throw new Error('Employee unavailable');
         const target: ScopedMobileChatTarget = { deviceId: id, agentId: device.agentEmailBoxes?.[0]?.agentId || ROOT_AGENT_ID, title: 'Chat', surface: 'chat' };
+        activeRemoteDeviceIdRef.current = id;
+        setActiveRemoteDeviceId(id);
+        void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, id).catch(() => {});
         const session = remoteSessionByDeviceRef.current[id];
         applyRemoteSessionForDevice(id, session?.serverPublicKey ? { sessionId: session.sessionId, sessionToken: session.sessionToken, serverPublicKey: session.serverPublicKey } : null, { reloadWebView: false, updateWebView: false });
         scopedChatTargetRef.current = target;
@@ -1332,7 +1335,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         localComputers.close();
       },
     };
-  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice, loadRemoteDevices]);
+  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice, loadRemoteDevices, setActiveRemoteDeviceId]);
   useEffect(() => {
     const target = pendingRemoteSettings.current;
     if (target && target.account !== remoteEmployeeAccount) { pendingRemoteSettings.current = null; return; }
@@ -1433,7 +1436,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       launchTarget,
       deviceId: mobileWebChatDeviceId,
     });
-    const uri = buildMobileRemoteChatUrl(routeTarget?.agentId ?? effectiveMobileWebRouteAgentId, {
+    const scopedUri = buildMobileRemoteChatUrl(routeTarget?.agentId ?? effectiveMobileWebRouteAgentId, {
       deviceId: mobileWebChatDeviceId,
       sessionId: routeTarget?.sessionId,
       mode: routeTarget?.mode,
@@ -1441,6 +1444,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       loginToken: routeTarget?.loginToken,
       cacheBust: `${APP_VERSION}-${webViewRuntimeCacheBustRef.current}-${webViewReloadKey}`,
     });
+    // The QA renderer is static source; its development worker does not own
+    // production device registrations. Native scope and the existing SPA launch
+    // bridge select the authorized account/device after this document loads.
+    const uri = QA_NATIVE_RUNTIME_UI_ORIGIN && haveSameOrigin(QA_NATIVE_RUNTIME_UI_ORIGIN, REMOTE_SURFACE_HOST_URL)
+      ? new URL('/remote-access/?client=mobile', QA_NATIVE_RUNTIME_UI_ORIGIN).toString()
+      : scopedUri;
     const sessionSyncSource = haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)
       ? buildMobileWebSessionSyncSource({
           targetUrl: uri,
