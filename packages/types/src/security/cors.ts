@@ -24,6 +24,8 @@ export const REMOTE_ACCESS_CORS_ALLOWED_HEADERS = [
   'X-Aglit-Runtime-Session-Id',
   'X-Aglit-User-Email',
   'X-Aglit-Workspace-Id',
+  'X-Aglit-Request-Version',
+  'X-Aglit-Request-Timestamp',
   'X-Aglit-Request-Nonce',
   'X-Aglit-Request-Signature',
   'X-Requested-With',
