@@ -93,6 +93,7 @@ const PRIVATE_PUSH_TITLE = 'Aglit AI';
 const PRIVATE_PUSH_BODY = 'Open Aglit to view this notification.';
 const PRIVATE_PUSH_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 const PRIVATE_PUSH_TYPES = new Set([
+  'sign_in_requested',
   'tool_approval_required', 'task_clarification_required', 'task_created',
   'task_updated', 'agent_message', 'session_completed', 'session_error',
   'todo_completed', 'todo_cancelled',
@@ -252,7 +253,7 @@ const isPrivatePushEnvelope = (
   const data = payload.data as Record<string, unknown> | undefined;
   if (!data || typeof data !== 'object' || Array.isArray(data) ||
       (data.agentId !== sourceAgentId &&
-        !(payload.type === 'session_error' && data.agentId === undefined)) ||
+        !(['session_error', 'sign_in_requested'].includes(payload.type) && data.agentId === undefined)) ||
       Object.keys(data).some(key => !PRIVATE_PUSH_DATA_KEYS.has(key))) return false;
   for (const key of ['agentId', 'sessionId', 'deviceId', 'id', 'taskId', 'eventId']) {
     const value = data[key];
@@ -1165,7 +1166,7 @@ export const createPushNotificationManagementWorker = (
             !isPrivatePushEnvelope(entry.payload, source.deviceId, source.agentId, allowedImageOrigins)) {
           return c.json({ success: false, error: 'Encrypted recipient payload required' }, 400);
         }
-        if (entry.payload.type === 'session_error' && entry.payload.data &&
+        if (['session_error', 'sign_in_requested'].includes(entry.payload.type) && entry.payload.data &&
             entry.payload.data.agentId === undefined) {
           entry.payload.data.agentId = source.agentId;
         }

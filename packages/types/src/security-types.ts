@@ -181,6 +181,7 @@ export interface RegisteredPushDevice {
 }
 
 export type PushNotificationType =
+  | 'sign_in_requested'
   | 'tool_approval_required'
   | 'task_clarification_required'
   | 'task_created'

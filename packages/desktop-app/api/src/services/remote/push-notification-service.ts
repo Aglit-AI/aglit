@@ -1,5 +1,6 @@
 import { resolveNotificationSessionScope, resolveLocalAttentionOwner } from './notification-session-scope';
 import { preparePrivatePushPayload } from './private-push-payload';
+import { subscribeMobileSignInNotifications } from './mobile-sign-in-notification';
 import { RemoteSessionService } from './remote-session-service';
 import { resolveTrustedNotificationRecipient } from './trusted-notification-recipient';
 import type {
@@ -481,6 +482,8 @@ export class PushNotificationService {
     @inject(RemoteSessionService) private remoteSessionService: RemoteSessionService
   ) {
     console.log('🔔 [PushNotificationService] Initialized');
+    subscribeMobileSignInNotifications(remoteSessionService, (payload, sensitive, options) =>
+      this.sendToUser(null, payload, sensitive, options));
   }
 
   private authenticateNotificationEnvelope(
@@ -1574,6 +1577,17 @@ export class PushNotificationService {
                 }
               }
 
+              if (payload.type === 'sign_in_requested') {
+                const { signInChallenge, ...presentation } = deviceSensitivePayload;
+                // Native notification extensions persist decrypted presentation
+                // in OS userInfo. Keep the code sealed until the app opens it.
+                deviceSensitivePayload = {
+                  ...presentation,
+                  encryptedSignInChallenge: encryptNotificationPayload(
+                    device.encryptionPublicKey, { signInChallenge }
+                  ),
+                };
+              }
               let encryptedPayload = this.authenticateNotificationEnvelope(
                 encryptNotificationPayload(
                   device.encryptionPublicKey,
