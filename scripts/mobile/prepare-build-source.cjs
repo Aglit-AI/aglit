@@ -84,6 +84,7 @@ function prepareBuildSource(root, { bundleOutput } = {}) {
   expand('generate:interfaces');
   const env = { ...process.env, EXPO_NO_DOTENV: '1', CI: '1' };
   for (const file of commands) execFileSync(process.execPath, [file], { cwd: types, env, stdio: 'inherit', timeout: 120000 });
+  execFileSync(process.execPath, [path.join(root, 'scripts/mobile/build-local-ui-assets.cjs')], { cwd: root, env, stdio: 'inherit', timeout: 120000 });
   if (bundleOutput !== undefined) {
     if (!path.isAbsolute(bundleOutput) || path.resolve(bundleOutput).startsWith(root + path.sep) || fs.existsSync(bundleOutput)) throw Error('New external mobile bundle preflight directory required');
     fs.mkdirSync(bundleOutput, { mode: 0o700 });
