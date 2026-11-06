@@ -32,6 +32,9 @@ import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.UUID
 
+private fun profileOwners(context: android.content.Context): android.content.SharedPreferences =
+  context.getSharedPreferences("aglit.browser-profile-owners.v1", android.content.Context.MODE_PRIVATE)
+
 private fun profileUUID(value: String): Boolean = runCatching {
   UUID.fromString(value).toString().equals(value, ignoreCase = true)
 }.getOrDefault(false)
