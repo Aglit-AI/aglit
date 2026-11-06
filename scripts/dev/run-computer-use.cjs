@@ -7,7 +7,7 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const sourceRoot = path.resolve(__dirname, '../..');
-const {values} = parseArgs({options:{root:{type:'string'},entry:{type:'string'},executable:{type:'string'},port:{type:'string'},helper:{type:'string'},'prepare-only':{type:'boolean'}}});
+const {values} = parseArgs({options:{root:{type:'string'},entry:{type:'string'},executable:{type:'string'},port:{type:'string'},helper:{type:'string'},'prepare-only':{type:'boolean'},'relocate-source-from':{type:'string'}}});
 if (!values.root || !values.entry || !values.executable) throw Error('Use --root ABSOLUTE_ISOLATED_ROOT --entry ABSOLUTE_SOURCE_MAIN --executable ABSOLUTE_ELECTRON [--port 57317] [--prepare-only]');
 if (['AGLIT_MANAGED_DEVICE','AGLIT_LOCAL_GUEST','AGLIT_MANAGED_RUNTIME'].some(key=>process.env[key]==='1')) throw Error('Source Computer Use requires an original development host');
 for (const name of ['root','entry','executable']) if (!path.isAbsolute(values[name])) throw Error('Absolute source paths required');
@@ -19,10 +19,15 @@ const base = process.platform==='darwin'?path.join(os.homedir(),'Library/Applica
 const {assertIsolatedDevUserDataPath}=require('../../packages/desktop-app/shared/user-data-isolation');
 for(const name of ['Aglit Computer Use','Aglit AI'])assertIsolatedDevUserDataPath(root,path.join(base,name));
 if(fs.realpathSync(path.dirname(root))!==path.dirname(root) || fs.existsSync(root)&&fs.realpathSync(root)!==root)throw Error('Canonical source parent required');
+if(values['relocate-source-from']&&(!values['prepare-only']||!fs.existsSync(path.join(root,'installation.json'))||!fs.existsSync(profile)))throw Error('Relocation requires original existing receipt/profile and --prepare-only');
 fs.mkdirSync(profile,{recursive:true,mode:0o700});fs.chmodSync(root,0o700);
 const receipt={kind:'aglit-computer-use-development-v1',root,profile,sourceRoot,executable,ports:Array.from({length:5},(_,i)=>port+i),sha256:crypto.createHash('sha256').update(fs.readFileSync(executable)).digest('hex')};
 const file=path.join(root,'installation.json');
-if(fs.existsSync(file)){const previous=JSON.parse(fs.readFileSync(file,'utf8'));if(JSON.stringify(previous)!==JSON.stringify(receipt))throw Error('Existing development receipt differs; preserve it and choose another source root');}
+if(values['relocate-source-from']&&!values['prepare-only'])throw Error('Source relocation requires --prepare-only after original native shutdown');
+if(fs.existsSync(file)){const previous=JSON.parse(fs.readFileSync(file,'utf8'));if(JSON.stringify(previous)!==JSON.stringify(receipt)){
+ if(!values['relocate-source-from'])throw Error('Existing development receipt differs; preserve it and use explicit source relocation');
+ require('./relocate-computer-use-receipt.cjs').relocateReceipt({file,previous,receipt,from:values['relocate-source-from']});
+}}
 else fs.writeFileSync(file,JSON.stringify(receipt),{flag:'wx',mode:0o600});
 const publicOrigin=require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentPublicOrigin();
 const tailscaleOrigin=require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentTailscaleOrigin();
