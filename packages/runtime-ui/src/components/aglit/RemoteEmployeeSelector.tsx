@@ -617,8 +617,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                     const tooltip = getDeviceTooltip(device, option.email, metaLine);
                     const href = getEmployeeOptionHref(device.deviceId);
                     return (
-                      <div key={`${device.deviceId}:${workspace.id}`} className="group">
-                        <div className="relative">
+                      <div key={`${device.deviceId}:${workspace.id}`} className="group relative">
                         <a
                           href={href}
                           title={tooltip}
@@ -681,7 +680,9 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                                   platform={device.platform}
                                   className="h-3 w-3 shrink-0 text-neutral-500"
                                 />
-                                <span className="truncate">{deviceTypeLine}</span>
+                                <span className="min-w-0 flex-1 truncate">{deviceTypeLine}</span>
+                                <EmployeeDeviceList deviceId={device.deviceId} employeeName={option.label}
+                                  selected={isSelected} knownDevices={device.attachedDevices} />
                               </span>
                             ) : null}
                             {option.email ? (
@@ -730,9 +731,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                             <Trash2 size={14} aria-hidden="true" />
                           </button>
                         )}
-                        </div>
-                        <EmployeeDeviceList deviceId={device.deviceId} employeeName={option.label}
-                          selected={isSelected} onSelect={() => setIsOpen(false)} />
+
                       </div>
                     );
                   })}
