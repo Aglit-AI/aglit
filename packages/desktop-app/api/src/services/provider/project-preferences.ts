@@ -44,7 +44,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   await assertOwner();
   const response = await fetch(url,{method:choice?'POST':'GET',headers:{...createBearerAuthHeaders(principal.token),...(choice?{'Content-Type':'application/json'}:{})},
     ...(choice?{body:JSON.stringify(choice)}:{}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
-  if (!response.ok) throw Error('Unable to sync project selection. Your local choice is retained.');
+  if (!response.ok) throw Error(`Unable to sync project selection (HTTP ${response.status}). Your local choice is retained.`);
   const text = await response.text();
   if (text.length > 120000) throw Error('Invalid project preferences');
   const data = JSON.parse(text) as {projects?:Choice[]};
