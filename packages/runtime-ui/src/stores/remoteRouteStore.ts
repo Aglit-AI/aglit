@@ -63,6 +63,7 @@ export type RemoteRouteState = {
 type RemoteRouteSnapshot = RemoteRouteIdentity;
 
 const MOBILE_REMOTE_ROUTE_STORAGE_KEY = 'aglit.mobile.remote-route.v1';
+const dispatchingRemoteRoutes = new Set<string>();
 
 const dispatchRemoteRouteChanged = (
   route: RemoteRouteSnapshot,
@@ -72,7 +73,16 @@ const dispatchRemoteRouteChanged = (
     return;
   }
   const detail: RemoteRouteChangedEventDetail = { route, navigation };
-  window.dispatchEvent(new CustomEvent(REMOTE_ROUTE_CHANGED_EVENT, { detail }));
+  // Bridge listeners may synchronously rehydrate before native acknowledges the
+  // route. Do not redispatch that same pending notification recursively.
+  const key = JSON.stringify(detail);
+  if (dispatchingRemoteRoutes.has(key)) return;
+  dispatchingRemoteRoutes.add(key);
+  try {
+    window.dispatchEvent(new CustomEvent(REMOTE_ROUTE_CHANGED_EVENT, { detail }));
+  } finally {
+    dispatchingRemoteRoutes.delete(key);
+  }
 };
 
 const writeRemoteRouteDebug = (action: string, payload: Record<string, unknown>): void => {

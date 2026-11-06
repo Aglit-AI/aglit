@@ -23,7 +23,7 @@ function connection(v,map){
  need(typeof v.folder_id==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(v.folder_id),'Original member folder required');
  need(!(Object.hasOwn(v,'agent_id')&&Object.hasOwn(v,'employee_id')),'Ambiguous original member ownership');
  const old=v.agent_id??v.employee_id;need(old==='root-agent'||old===r.employeeId,'Unexpected original member employee');
- need(v.workspace_id===undefined||typeof v.workspace_id==='string','Invalid original workspace metadata');
+ need(!Object.hasOwn(v,'workspace_id'),'Original workspace metadata requires separately reviewed team migration');
  return {device_id:v.device_id,employee_id:r.employeeId,folder_id:v.folder_id,identity_fingerprint:v.identity_fingerprint};
 }
 function record(v,{profile,folderId,deviceId,employeeId},map){
@@ -33,6 +33,7 @@ function record(v,{profile,folderId,deviceId,employeeId},map){
  need((s.agentId??s.employeeId)===v.employeeId&&(!s.agentId||!s.employeeId||s.agentId===s.employeeId),'Conflicting original folder scope');
  need(map.get(deviceId)?.employeeId===employeeId,'Installed local identity differs from map');
  need(Object.keys(s).every(k=>['employeeId','agentId','deviceId','ownerId','workspaceId'].includes(k)),'Unknown original scope requires review');
+ need(!Object.hasOwn(s,'workspaceId'),'Original workspace metadata requires separately reviewed team migration');
  const result={...v,employeeId,scope:{employeeId,deviceId,ownerId:s.ownerId},folder:{...v.folder}};
  if(v.folder.source)result.folder.source=connection(v.folder.source,map);
  return result;
@@ -65,4 +66,3 @@ function document(bytes,map){
  return {bytes:Buffer.from(A.save(doc)),members:updates.size,beforeChanges:changes.length,afterChanges:A.getAllChanges(doc).length};
 }
 module.exports={identities,connection,record,document};
-

@@ -382,6 +382,11 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       setScreenReady(false);
       console.error('[mini-computer] Shared UI render failed', {
         message: value.message.slice(0, 2400),
+        errorName: typeof value.errorName === 'string' ? value.errorName.slice(0, 128) : null,
+        stack: typeof value.stack === 'string' ? value.stack.replace(/https?:\/\/[^\s"'<>]+/g, source => {
+          try { const url = new URL(source); return url.origin + url.pathname; } catch { return '[URL]'; }
+        }).slice(0, 4800) : null,
+        rendererOrigin: origin,
         componentStack: typeof value.componentStack === 'string' ? value.componentStack.slice(0, 2400) : null,
       });
       return;

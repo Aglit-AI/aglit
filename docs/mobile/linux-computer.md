@@ -58,6 +58,54 @@ inside the guest. It requires the existing `mobile` user, Python 3 and
 `/usr/local/bin/node`; it enables the two services without starting a control
 agent outside the actual app's private virtio transport.
 
+## Android Linux development integration
+
+Android has an opt-in `MobileLinuxModule` implementing the shared v2 container
+protocol, persistent backup-excluded disk, native-only handles and exact-origin
+browser previews. It uses the same unprivileged guest agent and container broker
+as iOS; provider credentials and native storage stay outside Linux. Preview
+readiness has a separate worker so it cannot block commands or cancellation.
+Normal builds retain their fallback until release acceptance is qualified.
+
+```mermaid
+flowchart LR
+  App[Existing mobile tools] --> Native[Android private Linux capability]
+  Native --> QEMU[Packaged ARM64 QEMU]
+  QEMU --> Broker[Shared virtio container broker]
+  Broker --> Worker[Unprivileged per-computer Bash / Node / files]
+  Worker --> Preview[Project server on guest port 8000]
+  Preview --> Browser[Native cookie-bound loopback preview]
+```
+
+`native/linux/android-runtime.lock.json` pins official Termux package versions,
+URLs and SHA256 values. `scripts/mobile/prepare-android-linux.py` verifies them,
+resolves the actual ELF dependency closure and stages generated inputs outside
+source. QEMU is an extracted APK native executable; its versioned libraries and
+firmware are packaged assets. No native executable is downloaded on the phone.
+Use `--build-dir`, `--linux-image` and `--image-sha256` with an admitted standalone
+QCOW2 v3 image. The preparer rejects backing/external or encrypted image files.
+QEMU GPL source-offer obligations and full native provenance require separate
+production release qualification; local preparation does not establish it.
+
+Provision a fresh sufficiently sized Debian ARM64 guest with
+`scripts/mobile/provision-linux-container-image.sh`, reviewed same-source inputs
+for the shared installer/guest scripts, and the pinned Node 24.22.2 Linux archive.
+Retain the base-image checksum and guest-source hashes alongside the generated
+image. The recipe locks root, removes SSH host keys and disables serial login.
+Do not provision inside the phone or host operating system.
+
+Build using `-PaglitLinuxEnabled=true`; `-PAGLIT_ANDROID_LINUX_ROOT=/absolute/input/root` selects the
+prepared inputs. Linux debug builds use `ai.aglit.mobile.linuxdev`, preserving
+the production installation. `scripts/mobile/android-linux-dev.init.gradle`
+reuses the existing public Firebase options for this isolated development package;
+it creates no cloud app and does not qualify Google/provider sign-in. Preserve
+native engine source/ABI/cache verification rather than bypassing its guards.
+
+Acceptance requires actual app terminal execution, file readback after restart,
+a project HTTP server rendered in the native browser, cancellation, employee
+isolation and rejection of foreign/expired preview capabilities. Compilation or
+standalone QEMU execution alone does not establish app acceptance.
+
 ## Architecture to ship
 
 Keep the existing React Native desktop, Terminal, Files, editor and native browser.

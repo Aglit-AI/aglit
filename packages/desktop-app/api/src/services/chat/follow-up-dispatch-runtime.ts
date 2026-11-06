@@ -40,6 +40,11 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
       const taskRunIdentity = await container
         .resolve(TaskSchedulerService)
         .resumePausedTaskRunForSession(intent.sessionId);
+      if (!taskRunIdentity) {
+        const { ChatAideAdmissionService } = await import('../task/chat-aide-admission-service');
+        if (await container.resolve(ChatAideAdmissionService).willControl(intent.employeeId, intent.sessionId))
+          throw new Error('Original controller owns this continuation; direct provider launch is not permitted');
+      }
       if (taskRunIdentity) {
         await writeSessionConfigFile(path.join(intent.sessionPath, 'session-config.json'), {
           ...readSessionConfig(intent.sessionPath),

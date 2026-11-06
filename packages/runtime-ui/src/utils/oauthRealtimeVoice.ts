@@ -1,3 +1,4 @@
+import { captureVoiceMicrophone } from './browserVoiceMicrophone';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import {
   RealtimeVoiceSession,
@@ -38,7 +39,7 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
     };
     super(emit, {
       nativeConversation: Boolean(scope),
-      capture: constraints => navigator.mediaDevices.getUserMedia(constraints),
+      capture: constraints => captureVoiceMicrophone(constraints),
       createPeer: () => new RTCPeerConnection() as unknown as RealtimeVoicePeer,
       createOutput: () => {
         const output = document.createElement('audio');

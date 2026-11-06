@@ -95,21 +95,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 
   return guardMobileWebViewScript(`
 (function () {
-  // MOBILE_E2E_DIAGNOSTIC_START (temporary; paths/status only, never headers or bodies)
-  if (!window.__mobileE2eFetch) {
-    window.__mobileE2eFetch = true;
-    var originalE2eFetch = window.fetch;
-    window.fetch = function() {
-      var args = arguments;
-      var report = function(status) {
-        try { var url = new URL(typeof args[0] === 'string' ? args[0] : args[0].url, location.href);
-          window.ReactNativeWebView.postMessage(JSON.stringify({type:'webViewRuntimeError',message:'E2E_FETCH '+status+' '+url.origin+url.pathname}));
-        } catch (_) {}
-      };
-      return originalE2eFetch.apply(this,args).then(function(response){report(response.status);return response;},function(error){report('NETWORK_'+error.name);throw error;});
-    };
-  }
-  // MOBILE_E2E_DIAGNOSTIC_END
 
   var nextAccount = ${JSON.stringify(userEmailToInject.trim().toLowerCase() || null)};
   var accountChanged = window.__AGLIT_MOBILE_ACCOUNT__ !== undefined &&

@@ -1,25 +1,99 @@
 #!/usr/bin/env node
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),{spawn,execFileSync}=require('node:child_process'),{randomUUID}=require('node:crypto');
-const source=path.resolve(__dirname,'../..');
-const {readDevelopmentInputs}=require('./development-source-inputs.cjs');
+const fs=require('node:fs'),path=require('node:path'),{spawn,execFileSync}=require('node:child_process'),{randomUUID,createHash}=require('node:crypto');
 const {parseArgs}=require('node:util');
-const {values}=parseArgs({options:{root:{type:'string'},'reload-native':{type:'boolean',default:false}}});
+const windows=process.platform==='win32';
+function powershell(script, extra={}) {
+ return JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';"+script],{encoding:'utf8',windowsHide:true,timeout:15000,env:{...process.env,...extra}}).trim()||'[]');
+}
+function listenerPids(){
+ if(windows)return [...new Set(powershell("ConvertTo-Json -Compress -InputObject @(Get-NetTCPConnection -State Listen -LocalPort $env:AGLIT_WATCH_PORT -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess)",{AGLIT_WATCH_PORT:String(receipt.ports[0])}))];
+ try{return [...new Set(execFileSync(process.platform==='darwin'?'/usr/sbin/lsof':'lsof',['-nP','-a','-iTCP:'+receipt.ports[0],'-sTCP:LISTEN','-t'],{encoding:'utf8',timeout:5000}).trim().split(/\s+/).filter(Boolean).map(Number))];}catch(error){if(error.status===1)return [];throw error;}
+}
+const {values}=parseArgs({options:{root:{type:'string'},'reload-native':{type:'boolean',default:false},'inspect-profile':{type:'boolean',default:false}}});
 if(!values.root||!path.isAbsolute(values.root)||fs.realpathSync(values.root)!==values.root)throw Error('Canonical existing source root required');
 const root=values.root,receipt=JSON.parse(fs.readFileSync(path.join(root,'installation.json'),'utf8'));
+// Inspection may run a reviewed copy outside the projection, but only the
+// receipt's original source can supply dependencies. It never compiles/reloads.
+const source=values['inspect-profile']?receipt.sourceRoot:path.resolve(__dirname,'../..');
 const env={...process.env,NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:source,AGLIT_DEV_COMPUTER_USE_ROOT:root};
-require('../../packages/desktop-app/shared/computer-use-development.cjs').readComputerUseDevelopment(env);
+require(path.join(source,'packages/desktop-app/shared/computer-use-development.cjs')).readComputerUseDevelopment(env);
 if(receipt.sourceRoot!==source)throw Error('Original source checkout required');
-const {control}=require('../../packages/cli/src/control.cjs');
+const {control}=require(path.join(source,'packages/cli/src/control.cjs'));
 const config=path.join(root,'profile/ipc/sdk-ipc.json');
 const log=value=>console.log('[source-watch] '+new Date().toISOString()+' '+value);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+if(values['inspect-profile']){
+ void (async()=>{const state=await current();const originals=originalPids(),listeners=listenerPids();
+  console.log(JSON.stringify({source,profile:receipt.profile,pid:state?.pid,busy:state?.busy,originalPids:originals,listenerPids:listeners,ready:Boolean(state&&originals.includes(state.pid)&&listeners.length===1&&listeners[0]===state.pid)}));
+ })().catch(error=>{console.error(error.message);process.exitCode=1;});
+}else startWatcher();
+function startWatcher(){
+const {readDevelopmentInputs}=require(path.join(source,'scripts/dev/development-source-inputs.cjs'));
 let pending=true,running=false,closing=false,timer,launcher;
 let servingInputs=null,buildingInputs=null;
+const ownedGenerations=[];
+function reclaim(directory){
+ const base=path.join(root,'watched-generations');
+ if(path.dirname(directory)!==base||!ownedGenerations.includes(directory)||fs.lstatSync(directory).isSymbolicLink()||fs.realpathSync(directory)!==directory)throw Error('Owned inactive generation required');
+ fs.rmSync(directory,{recursive:true});
+ ownedGenerations.splice(ownedGenerations.indexOf(directory),1);
+}
 try {
  const entry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
  servingInputs=readDevelopmentInputs(path.resolve(path.dirname(entry),'../../source-inputs.json'));
 } catch { /* Older generations acquire their graph on the next successful compilation. */ }
+// A profile has one watcher owner. A recovery lock serializes stale-owner
+// cleanup; an existing/live PID is always preserved, including PID reuse.
+const lock=path.join(root,'source-watch.json'),recovery=lock+'.recovery';
+const ownership={pid:process.pid,id:randomUUID(),source};
+function alive(pid){try{process.kill(pid,0);return true;}catch(error){if(error.code==='ESRCH')return false;throw error;}}
+function claim(file){
+ const temporary=file+'.'+ownership.id;
+ fs.writeFileSync(temporary,JSON.stringify(ownership),{flag:'wx',mode:0o600});
+ try{fs.linkSync(temporary,file);return true;}catch(error){if(error.code==='EEXIST')return false;throw error;}
+ finally{fs.unlinkSync(temporary);}
+}
+function acquire(){
+ if(claim(lock))return true;
+ try{if(!claim(recovery))throw Object.assign(Error('Recovery owned'),{code:'EEXIST'});}
+ catch(error){
+  if(error.code!=='EEXIST')throw error;
+  let stale;try{stale=JSON.parse(fs.readFileSync(recovery,'utf8'));}catch{return false;}
+  if(!Number.isSafeInteger(stale.pid)||stale.pid<=0||alive(stale.pid))return false;
+  if(JSON.parse(fs.readFileSync(recovery,'utf8')).id!==stale.id)return false;
+  fs.unlinkSync(recovery);
+  return acquire();
+ }
+ try{
+  let owner;try{owner=JSON.parse(fs.readFileSync(lock,'utf8'));}catch(error){if(error.code==='ENOENT')return acquire();return false;}
+  if(!Number.isSafeInteger(owner.pid)||owner.pid<=0||alive(owner.pid))return false;
+  fs.unlinkSync(lock);
+  return claim(lock);
+ }finally{if(JSON.parse(fs.readFileSync(recovery,'utf8')).id===ownership.id)fs.unlinkSync(recovery);}
+}
+if(!acquire()){log('Existing source watcher preserved');process.exit(0);}
+process.on('exit',()=>{try{if(JSON.parse(fs.readFileSync(lock,'utf8')).id===ownership.id)fs.unlinkSync(lock);}catch{}});
+function inputHashes(inputs){
+ const files=new Set(inputs);
+ const scan=directory=>{for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
+  if(['node_modules','dist','.git'].includes(entry.name))continue;
+  const file=path.join(directory,entry.name);
+  if(entry.isDirectory())scan(file);else if(entry.isFile())files.add(file);
+ }};
+ // Compiler scripts and schemas are control inputs, although esbuild does not
+ // list its own configuration in the application import graph.
+ for(const relative of ['packages/desktop-app/scripts','packages/desktop-app/shared','packages/types/schema'])scan(path.join(source,relative));
+ files.add(__filename);files.add(path.join(source,'scripts/dev/run-computer-use.cjs'));
+ return Object.fromEntries([...files].sort().map(file=>[file,createHash('sha256').update(fs.readFileSync(file)).digest('hex')]));
+}
+function currentSourceMatches(){
+ if(!servingInputs)return false;
+ try{const entry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
+  const saved=JSON.parse(fs.readFileSync(path.resolve(path.dirname(entry),'../../source-input-hashes.json'),'utf8'));
+  return JSON.stringify(saved)===JSON.stringify(inputHashes(servingInputs));
+ }catch{return false;}
+}
 const changedDuringBuild=new Set();
 function isBuildControl(file){
  const relative=path.relative(source,file).split(path.sep).join('/');
@@ -29,12 +103,17 @@ function isBuildControl(file){
 function affectsGeneration(file){return !servingInputs || servingInputs.has(path.normalize(file)) ||
  (buildingInputs&&buildingInputs.has(path.normalize(file))) || isBuildControl(file);}
 
-function command(args,buildEnv){return new Promise((resolve,reject)=>{const child=spawn(process.execPath,args,{cwd:source,env:buildEnv,stdio:'inherit'});child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error('Source compilation failed ('+code+')')));});}
-async function current(starting=false){try{const state=await control(config,'update-status');if(state.supported!==true||!Number.isSafeInteger(state.pid)||typeof state.busy!=='boolean')throw Error('Invalid source update status');return state;}catch(error){const expected=[receipt.executable,path.join(root,'source-app'),'--computer-use'].join(' ');const live=execFileSync('/bin/ps',['-axo','args='],{encoding:'utf8'}).split('\n').some(row=>row.trim()===expected);if(live&&!starting)throw Error('Source control unavailable; existing process preserved');return null;}}
+function command(args,buildEnv){return new Promise((resolve,reject)=>{const child=spawn(process.execPath,args,{cwd:source,env:buildEnv,stdio:'inherit',windowsHide:true});child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error('Source compilation failed ('+code+')')));});}
 // Each native process has its own authenticated socket; the shared descriptor can
 // point at a newer process that failed to acquire the API listener.
 async function nativeControl(endpoint,action){
  const net=require('node:net'),crypto=require('node:crypto');
+ if(windows){
+  // Windows named pipes are authenticated by the same private native SDK client.
+  // Never select a guessed pipe or retire a PID from a different descriptor.
+  if(JSON.parse(fs.readFileSync(config,'utf8')).endpoint!==endpoint)throw Error('Native pipe descriptor changed');
+  return control(config,action);
+ }
  const stat=fs.lstatSync(endpoint);if(!stat.isSocket()||stat.uid!==process.getuid())throw Error('Native socket owner differs');
  const token=JSON.parse(fs.readFileSync(config,'utf8')).token;
  return new Promise((resolve,reject)=>{const socket=net.createConnection(endpoint),id=crypto.randomUUID();let buffer='',authenticated=false,settled=false;
@@ -50,13 +129,15 @@ async function nativeControl(endpoint,action){
   });
  });
 }
-function originalPids(){const expected=[receipt.executable,path.join(root,'source-app'),'--computer-use'].join(' ');return execFileSync('/bin/ps',['-axo','pid=,args='],{encoding:'utf8'}).split('\n').flatMap(row=>{const match=/^\s*(\d+)\s+(.+)$/.exec(row);return match&&match[2]===expected?[Number(match[1])]:[];});}
 async function retire(){
  for(const pid of originalPids()){
   const prefix='sdk-'+pid.toString(36)+'-',dir=path.dirname(config);
   const matches=fs.readdirSync(dir).filter(name=>name.startsWith(prefix)&&name.endsWith('.sock'));
   let endpoint;
-  if(matches.length===1)endpoint=path.join(dir,matches[0]);
+  if(windows){
+   if(originalPids().length!==1)throw Error('Multiple source processes require original-owner reconciliation');
+   endpoint=JSON.parse(fs.readFileSync(config,'utf8')).endpoint;
+  }else if(matches.length===1)endpoint=path.join(dir,matches[0]);
   else if(matches.length===0){
    // Older source runtimes expose one fixed socket. Authenticate it normally,
    // then require update-status to identify this exact original PID below.
@@ -75,25 +156,37 @@ async function retire(){
  return originalPids().length > 0;
 }
 async function rebuild(){if(running||closing)return;running=true;pending=false;
- try{const directory=path.join(root,'watched-generations',randomUUID());
+ let directory,prepared=false;
+ try{directory=path.join(root,'watched-generations',randomUUID());
+  ownedGenerations.push(directory);
   log('Compiling current checkout; running app remains available');
   const inputFile=path.join(directory,'source-inputs.json');
   const buildEnv={...env,AGLIT_DEV_SOURCE_INPUTS_FILE:inputFile,AGLIT_ELECTRON_DIST_DIR:directory,AGLIT_SKIP_ELECTRON_TYPE_CHECK:'1'};
   for(const script of ['build-electron-main.js','build-mcp-stdio-server.js','sync-runtime-scripts.js'])await command([path.join(source,'packages/desktop-app/scripts',script)],buildEnv);
   buildingInputs=readDevelopmentInputs(inputFile);
+  fs.writeFileSync(path.join(directory,'source-input-hashes.json'),JSON.stringify(inputHashes(buildingInputs)));
+  if([...changedDuringBuild].some(affectsGeneration))throw Error('Source changed during compilation; retrying a coherent generation');
   const previousEntry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
-  const runtime=path.join(directory,'runtime');fs.mkdirSync(runtime,{recursive:true});fs.copyFileSync(path.resolve(path.dirname(previousEntry),'../../runtime/node'),path.join(runtime,'node'),fs.constants.COPYFILE_FICLONE);
+  const runtime=path.join(directory,'runtime'),nodeName=windows?'node.exe':'node';fs.mkdirSync(runtime,{recursive:true});fs.copyFileSync(path.resolve(path.dirname(previousEntry),'../../runtime/'+nodeName),path.join(runtime,nodeName),fs.constants.COPYFILE_FICLONE);
   if(closing)return;
   const launchEnv={...env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.join(directory,'runtime-emulation'),VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884/remote-access/',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'};
   const args=[path.join(source,'scripts/dev/run-computer-use.cjs'),'--root',root,'--entry',path.join(directory,'desktop-app/electron/main.js'),'--executable',receipt.executable,'--port',String(receipt.ports[0])];
-  await command([...args,'--prepare-only'],launchEnv);const relaunched=await retire();
-  if(!relaunched)launcher=spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:'inherit'});
+  prepared=true;await command([...args,'--prepare-only'],launchEnv);const relaunched=await retire();
+  if(!relaunched)launcher=spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:'inherit',windowsHide:true});
   if(!relaunched)launcher.on('error',e=>log('Launch failed: '+e.message));
   const deadline=Date.now()+90000;let ready=false;
-  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=execFileSync('/usr/sbin/lsof',['-nP','-a','-iTCP:'+receipt.ports[0],'-sTCP:LISTEN','-t'],{encoding:'utf8'}).trim().split(/\s+/).map(Number);if(owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));const response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
+  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=listenerPids();if(owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));const response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
   if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
   servingInputs=buildingInputs;
- }catch(e){log(e.message);}finally{for(const file of changedDuringBuild)if(affectsGeneration(file))pending=true;changedDuringBuild.clear();buildingInputs=null;running=false;if(pending&&!closing)timer=setTimeout(rebuild,1000);}
+  // Only this watcher's retired payloads are reclaimed, after exact native PID
+  // and listener readiness. Keep one preceding successful candidate for review.
+  while(ownedGenerations.length>2)reclaim(ownedGenerations[0]);
+ }catch(e){log(e.message);
+  // A compiler failure before preparation cannot have selected this payload.
+  try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
+   if(!prepared&&directory&&fs.existsSync(directory)&&!path.resolve(selected).startsWith(directory+path.sep))reclaim(directory);
+  }catch(error){log('Candidate retained: '+error.message);}
+ }finally{for(const file of changedDuringBuild)if(affectsGeneration(file))pending=true;changedDuringBuild.clear();buildingInputs=null;running=false;if(pending&&!closing)timer=setTimeout(rebuild,1000);}
 }
 // Renderer changes remain on Vite Fast Refresh; server/native changes compile before normal reload.
 const roots=['packages/desktop-app/api/src','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
@@ -102,5 +195,17 @@ watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))re
 watcher.on('error',e=>log('Watch error: '+e.message));
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,async()=>{closing=true;clearTimeout(timer);await watcher.close();log('Watcher stopped; running app preserved');});
 log('Watching canonical source '+source);
-if(values['reload-native'])void rebuild();
+if(values['reload-native']){if(currentSourceMatches()){pending=false;log('Current native source already adopted');}else void rebuild();}
 else log('Automatic generation replacement disabled. Registered source-API paths own HMR; use --reload-native only for an explicit native restart.');
+
+}
+async function current(starting=false){try{const state=await control(config,'update-status');if(state.supported!==true||!Number.isSafeInteger(state.pid)||typeof state.busy!=='boolean')throw Error('Invalid source update status');const originals=originalPids();if(originals.length!==1||originals[0]!==state.pid)throw Error('Native control process differs');return state;}catch(error){if(originalPids().length&&!starting)throw Error('Source control unavailable; existing process preserved');return null;}}
+function originalPids(){
+ const expected=[receipt.executable,path.join(root,'source-app'),'--computer-use'].join(' ');
+ if(windows){
+  const rows=powershell("ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $env:AGLIT_WATCH_EXECUTABLE } | Select-Object ProcessId,ExecutablePath,CommandLine)",{AGLIT_WATCH_EXECUTABLE:receipt.executable});
+  return rows.filter(row=>typeof row.ExecutablePath==='string'&&path.resolve(row.ExecutablePath).toLowerCase()===receipt.executable.toLowerCase()&&
+   typeof row.CommandLine==='string'&&row.CommandLine.replace(/"/g,'').trim().toLowerCase()===expected.toLowerCase()).map(row=>Number(row.ProcessId));
+ }
+ return execFileSync('/bin/ps',['-axo','pid=,args='],{encoding:'utf8'}).split('\n').flatMap(row=>{const match=/^\s*(\d+)\s+(.+)$/.exec(row);return match&&match[2]===expected?[Number(match[1])]:[];});
+}

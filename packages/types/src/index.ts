@@ -467,3 +467,5 @@ export * from './private-sites';
 export { isPipelineDeviceId } from './pipeline-native-execution';
 
 export * from './storybook-avatar';
+
+export * from './employee-persona-defaults';

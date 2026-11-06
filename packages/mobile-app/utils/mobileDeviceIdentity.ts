@@ -58,6 +58,19 @@ const nativeIdentityCrypto = {
 };
 
 const enrollmentStorageKey = (account: string) => scopedMobileStorageKey(`aglit_client_enrollment_${hex(sha256(account))}`);
+async function cachedNativeEnrollments(account: string, storage: Pick<typeof SecureStore, 'getItemAsync'> = SecureStore): Promise<RemoteClientEnrollment[]> {
+  try {
+    const raw = await storage.getItemAsync(enrollmentStorageKey(account));
+    if (!raw || raw.length > 1500000) return [];
+    const saved = JSON.parse(raw);
+    // Read the original single-certificate format without discarding its grant.
+    const values = Array.isArray(saved) ? saved : [saved];
+    return values.length <= 4 ? values.filter(value => {
+      try { enrollmentData(value); return value.account === account; } catch { return false; }
+    }) : [];
+  } catch { return []; }
+}
+
 export async function verifyNativeClientEnrollment(certificate: RemoteClientEnrollment, input: {
   account: string; targetDeviceId: string; signingPublicKey: string; encryptionPublicKey: string;
 }) {
@@ -75,20 +88,20 @@ export async function prepareMobileClientEnrollment(input: {
   signingPublicKey: string; encryptionPublicKey: string; privateKey: string;
   algorithm: 'Ed25519' | 'RSA-SHA256';
 }) {
-  try {
-    const raw = await SecureStore.getItemAsync(enrollmentStorageKey(input.account));
-    if (!raw || raw.length > 100000) return null;
-    const certificate = JSON.parse(raw) as RemoteClientEnrollment;
-    if (certificate.clientInstanceId !== input.clientInstanceId) return null;
-    const fingerprint = await verifyNativeClientEnrollment(certificate, input);
-    const body = { certificate, targetDeviceId: input.targetDeviceId };
-    const timestamp = String(Date.now()), nonce = generateNonce();
-    const data = buildRemoteRequestProof({ version: '2', method: 'POST', path: '/auth/enrollment',
-      timestamp, sessionToken: certificate.signature }, nonce,
-      hex(sha256(JSON.stringify(body))), hex(sha256(certificate.signature)));
-    return { fingerprint, request: { certificate, proof: { timestamp, nonce,
-      signature: signRaw(input.privateKey, data, input.algorithm) } } };
-  } catch { return null; }
+  for (const certificate of await cachedNativeEnrollments(input.account)) {
+    if (certificate.clientInstanceId !== input.clientInstanceId) continue;
+    try {
+      const fingerprint = await verifyNativeClientEnrollment(certificate, input);
+      const body = { certificate, targetDeviceId: input.targetDeviceId };
+      const timestamp = String(Date.now()), nonce = generateNonce();
+      const data = buildRemoteRequestProof({ version: '2', method: 'POST', path: '/auth/enrollment',
+        timestamp, sessionToken: certificate.signature }, nonce,
+        hex(sha256(JSON.stringify(body))), hex(sha256(certificate.signature)));
+      return { fingerprint, request: { certificate, proof: { timestamp, nonce,
+        signature: signRaw(input.privateKey, data, input.algorithm) } } };
+    } catch { /* Try another existing grant; none can expand the signed roster. */ }
+  }
+  return null;
 }
 
 export function createMobileDeviceIdentityVerifier(
@@ -147,7 +160,12 @@ export function createMobileDeviceIdentityVerifier(
             issuerFingerprint: candidate,
           }, nativeIdentityCrypto);
           enrollmentData(input.clientEnrollment);
-          await storage.setItemAsync(enrollmentStorageKey(input.accountId.trim().toLowerCase()), JSON.stringify(input.clientEnrollment));
+          const account = input.accountId.trim().toLowerCase();
+          const previous = (await cachedNativeEnrollments(account, storage)).filter(value =>
+            value.issuerDeviceId !== input.clientEnrollment!.issuerDeviceId ||
+            value.signingPublicKey !== input.clientEnrollment!.signingPublicKey);
+          await storage.setItemAsync(enrollmentStorageKey(account),
+            JSON.stringify([input.clientEnrollment, ...previous].slice(0, 4)));
         }
         if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
         return candidate;

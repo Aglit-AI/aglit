@@ -14,7 +14,7 @@ import {
   createPublicApiClient,
 } from '@aglit-ai/public-api-client';
 import { type PublicApiSecurityBootstrapResult } from '@aglit-ai/public-api-client';
-import { requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
+import { hasRemoteClientEnrollment, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import {
   getLocalPublicApiOrigin,
   getProductionAppOrigin,
@@ -2111,6 +2111,33 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       );
       if (payloadDeviceId) {
         setRemoteHeaderSelectedDeviceId(payloadDeviceId);
+      }
+
+      // A reload may outlive the runtime session while its signed client grant
+      // remains valid. Let the server verify that grant before asking for a code.
+      // Failed verification still follows the ordinary device-approval flow.
+      if (ok && payload?.requiresTwoFactor === true && effectiveDeviceId) {
+        const account = await fetchRemoteAuthenticatedAccountEmail({ isCurrent: isCurrentAuthCheck });
+        if (!isCurrentAuthCheck()) return;
+        if (account && hasRemoteClientEnrollment(effectiveDeviceId, account)) {
+          const restored = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
+            clientInstanceId: getRemoteSessionClientId(),
+            authenticatedEmail: account,
+            logPrefix: '[RemoteSurface restore]',
+            request: async (body, { requestNonce }) => {
+              if (!isCurrentAuthCheck() || !body.enrollment) return null;
+              const response = await authenticateRemoteSurface({
+                deviceId: effectiveDeviceId, includeRemoteSessionToken: false,
+                bootstrapNonce: requestNonce, body: { ...body, deviceId: effectiveDeviceId },
+              });
+              return isCurrentAuthCheck() && response.ok ? response.payload : null;
+            },
+          });
+          if (!isCurrentAuthCheck()) return;
+          if (restored?.bootstrap && restored.payload?.authenticated === true) {
+            payload = restored.payload as RemoteSurfaceAuthPayload;
+          }
+        }
       }
 
       // A challenge response can be HTTP 200 and carry authenticated=true because the

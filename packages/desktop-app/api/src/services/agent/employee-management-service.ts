@@ -12,7 +12,7 @@ import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 import { inject, singleton } from 'tsyringe';
 import type { ToolId } from '@aglit-ai/types';
-import { AgentConfig, AgentToolContext, ALWAYS_ENABLED_TOOL_IDS, CallToolResult, CARTESIA_VOICE_AGENT_VOICE_IDS, getToolSchema, normalizeProviderInput, withDefaultAgentExamplePhrases, resolveProviderModelSelection } from '@aglit-ai/types';
+import { AgentConfig, AgentToolContext, ALWAYS_ENABLED_TOOL_IDS, CallToolResult, withEmployeeVoiceDefaults, getToolSchema, normalizeProviderInput, withDefaultAgentExamplePhrases, resolveProviderModelSelection } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { type ToolExecutionContext } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
@@ -952,15 +952,8 @@ export class EmployeeManagementService {
       Array.isArray(agentConfig.toolIds) ? (agentConfig.toolIds as ToolId[]) : []
     );
 
-    // Apply default voice settings for new agents
-    // These can be overridden by explicit providerSettings in agentConfig
-    const defaultProviderSettings = {
-      ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.feminine,
-    };
-    const mergedProviderSettings = {
-      ...defaultProviderSettings,
-      ...(agentConfig.providerSettings || {}),
-    };
+    // Persist one name-aligned Codex default; existing profiles and explicit choices are unchanged.
+    const mergedProviderSettings = withEmployeeVoiceDefaults(agentConfig.name, agentConfig.providerSettings);
 
     const newAgent: AgentConfig = {
       ...agentConfig,

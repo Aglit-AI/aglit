@@ -15,9 +15,17 @@ function fixture(native) {
     '@aglit-ai/public-api-client': { createPublicApiClient: () => ({ invoke: async () => { calls.push('public-gateway'); return { sdp: 'public-answer' }; } }) },
     '../config/api-auth-storage': { getRemotePublicApiAuthHeaders: () => ({}) },
   };
+  const browserGlobals = {
+    window: { isSecureContext: true, aglitNativeRuntime: native, location: { origin: 'https://console.example' } },
+    document: {},
+    navigator: { mediaDevices: { getUserMedia: async () => ({}) } },
+  };
+  const microphone = { exports: {} };
+  vm.runInNewContext(transformSync(fs.readFileSync(path.join(__dirname, 'browserVoiceMicrophone.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code,
+    { module: microphone, exports: microphone.exports, ...browserGlobals });
+  imports['./browserVoiceMicrophone'] = microphone.exports;
   vm.runInNewContext(transformSync(fs.readFileSync(path.join(__dirname, 'oauthRealtimeVoice.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code,
-    { module, exports: module.exports, require: name => imports[name], window: { aglitNativeRuntime: native, location: { origin: 'https://console.example' } },
-      navigator: { mediaDevices: { getUserMedia: async () => ({}) } }, crypto: { randomUUID: () => 'owned-call' } });
+    { module, exports: module.exports, require: name => imports[name], ...browserGlobals, crypto: { randomUUID: () => 'owned-call' } });
   return { voice: new module.exports.OAuthRealtimeVoice(() => {}, undefined,
     native?.voice ? { employeeId: 'agent', sessionId: 'chat' } : undefined), calls };
 }

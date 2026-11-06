@@ -24,6 +24,8 @@ import {
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { resolveEmployeeActor } from './employee-directory';
+import { customerPhoneScope } from './customer-phone-scope';
+import { EmployeeManagementService } from '../agent/employee-management-service';
 
 const catalog = normalizeRegisteredDeviceCatalog(registeredDevices);
 const taskFields = [
@@ -151,14 +153,19 @@ export async function listEmployeeTasks(
     throw new Error('Employee discovery requires the original authenticated agent session');
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
-  if (!workspace.workspaceId)
-    throw new Error('Employee discovery requires an authenticated workspace');
+  // Personal native installations have an authenticated owner without a company
+  // package. Reuse the same verified enrollment as employee/device discovery;
+  // this partition authorizes only the original local employee, never peers.
+  const personal = !workspace.workspaceId
+    ? await customerPhoneScope(storage, context.employeeId)
+    : null;
+  if (!workspace.workspaceId && !personal)
+    throw new Error('Employee task discovery requires a configured team or verified native owner');
+  const workspaceId = workspace.workspaceId ?? personal!.scope.workspaceId;
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
-  const assignments = await getManagedWorkspaceDeviceAssignments(
-    storage,
-    workspace.workspaceId,
-    sourceDeviceId
-  );
+  const assignments = personal
+    ? personal.assignments
+    : await getManagedWorkspaceDeviceAssignments(storage, workspaceId, sourceDeviceId);
   const self = resolveEmployeeActor(assignments, context.employeeId, sourceDeviceId);
   if (!self) throw new Error('Employee signing source is not assigned to this session');
   const scopeFor = (employee: typeof self) => ({
@@ -174,7 +181,9 @@ export async function listEmployeeTasks(
     .filter(hasEmployeeTaskHost)
     .filter(
       entry =>
-        isEmployeeTaskDiscoveryAuthorized(scopeFor(entry), assignments, catalog) &&
+        (personal
+          ? entry.employeeId === context.employeeId && entry.primaryLaptopDeviceId === sourceDeviceId
+          : isEmployeeTaskDiscoveryAuthorized(scopeFor(entry), assignments, catalog)) &&
         (args.employee_id === undefined || args.employee_id === entry.employeeId)
     )
     .sort((a, b) => a.employeeId.localeCompare(b.employeeId));
@@ -201,7 +210,7 @@ export async function listEmployeeTasks(
   const signature = createHash('sha256')
     .update(
       JSON.stringify([
-        workspace.workspaceId,
+        workspaceId,
         self.employeeId,
         sourceDeviceId,
         owners.map(owner => [owner.employeeId, owner.employeeId, owner.primaryLaptopDeviceId]),
@@ -243,11 +252,9 @@ export async function listEmployeeTasks(
     ownersRead++;
     context.abortSignal?.throwIfAborted();
     const owner = owners[ownerIndex];
-    const profile = await getManagedWorkspaceAgent(
-      storage,
-      workspace.workspaceId,
-      owner.employeeId
-    ).catch(() => null);
+    const profile = await (personal
+      ? container.resolve(EmployeeManagementService).getAgent(owner.employeeId, { skipProviderHydration: true })
+      : getManagedWorkspaceAgent(storage, workspaceId, owner.employeeId)).catch(() => null);
     const ownerInfo = {
 
       employee_name: profile?.name ?? null,
@@ -282,7 +289,20 @@ export async function listEmployeeTasks(
     };
     let page: Awaited<ReturnType<typeof readEmployeeTaskDiscovery>>;
     try {
-      if (owner.primaryLaptopDeviceId === sourceDeviceId) {
+      if (personal) {
+        await personal.scope.assertCurrent();
+        page = {
+          ...await storage.queryTaskDiscovery({
+            teamConfigurationId: workspaceId,
+            employeeId: context.employeeId,
+            authorizedEmployeeIds: [context.employeeId],
+            query: request.query,
+          }),
+          observed_at: new Date().toISOString(),
+          availability: 'available' as const,
+        };
+        await personal.scope.assertCurrent();
+      } else if (owner.primaryLaptopDeviceId === sourceDeviceId) {
         page = await readEmployeeTaskDiscovery(request);
       } else {
         if (!owner.primaryLaptopPublicKey) throw new Error('Employee task host enrollment unavailable');
@@ -436,6 +456,7 @@ export async function listEmployeeTasks(
     ownerIndex++;
     ownerCursor = undefined;
   }
+  await personal?.scope.assertCurrent();
   const hasMore = ownerIndex < owners.length;
   return {
     success: true,

@@ -18,6 +18,43 @@ id mobile >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash mobile
 tar -xJf "$node_archive" --strip-components=1 -C /usr/local
 /usr/local/bin/node --version
 sh "$inputs/install.sh" "$inputs/agent.py" "$inputs/server.cjs" "$inputs/dist" "$inputs/containers.py"
+# This is a fixed virtio appliance. Avoid probing every unrelated hardware bus
+# inside the emulated initramfs before loading its actual disk/network drivers.
+printf 'MODULES=dep\n' > /etc/initramfs-tools/conf.d/aglit-virtio
+for module in virtio_pci virtio_mmio virtio_blk virtio_net virtio_console virtio_rng; do
+  grep -qxF "$module" /etc/initramfs-tools/modules || echo "$module" >> /etc/initramfs-tools/modules
+done
+cat > /etc/initramfs-tools/hooks/aglit-virtio-udev <<'HOOK'
+#!/bin/sh
+set -eu
+case "${1:-}" in prereqs) exit 0 ;; esac
+[ -n "${DESTDIR:-}" ]
+script="$DESTDIR/scripts/init-top/udev"
+[ -f "$script" ]
+sed -i '/^udevadm trigger --type=subsystems --action=add$/d;s/^udevadm trigger --type=devices --action=add$/udevadm trigger --type=devices --action=add --subsystem-match=block --subsystem-match=virtio --subsystem-match=pci/' "$script"
+HOOK
+chmod 755 /etc/initramfs-tools/hooks/aglit-virtio-udev
+update-initramfs -u
+# Firmware reads EFI before Linux starts. Runtime does not need to wait for that
+# maintenance-only mount or scan unrelated hardware in this fixed appliance.
+python3 - <<'FSTAB'
+from pathlib import Path
+path = Path('/etc/fstab')
+lines = []
+for line in path.read_text().splitlines():
+    fields = line.split()
+    if len(fields) >= 4 and fields[1] == '/boot/efi':
+        fields[3] += ',noauto,nofail'
+        line = ' '.join(fields)
+    lines.append(line)
+path.write_text('\n'.join(lines) + '\n')
+FSTAB
+install -d -m 755 /etc/systemd/system/systemd-udev-trigger.service.d
+cat > /etc/systemd/system/systemd-udev-trigger.service.d/aglit-virtio.conf <<'UNIT'
+[Service]
+ExecStart=
+ExecStart=udevadm trigger --type=devices --action=add --subsystem-match=block --subsystem-match=virtio --subsystem-match=pci --subsystem-match=net --subsystem-match=tty
+UNIT
 # Images contain software and empty project directories, never SSH grants or login accounts.
 usermod -L root
 systemctl disable ssh.service ssh.socket 2>/dev/null || true

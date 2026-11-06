@@ -37,7 +37,7 @@ function clip(value: unknown): AvatarClip {
   return { name: text(c.name, 'action name', 60), motion: c.motion, durationMs: c.durationMs, ...(c.url ? { url: assetUrl(c.url) } : {}) };
 }
 
-export async function runAvatarAction(input: Record<string, unknown>, scope: { employeeId: string; sessionId: string; userData: string; signal?: AbortSignal }) {
+export async function runAvatarAction(input: Record<string, unknown>, scope: { employeeId: string; sessionId: string; userData: string; signal?: AbortSignal; defaults?: StorybookSettings }) {
   const agent = identifier(scope.employeeId);
   const session = identifier(scope.sessionId);
   const userData = scope.userData;
@@ -49,7 +49,7 @@ export async function runAvatarAction(input: Record<string, unknown>, scope: { e
   const lock = file + '.lock';
   const fd = input.action === 'get' ? null : fs.openSync(lock, 'wx', 0o600);
   try {
-    let state: StorybookSettings = structuredClone(DEFAULT_STORYBOOK);
+    let state: StorybookSettings = structuredClone(scope.defaults ?? DEFAULT_STORYBOOK);
     if (fs.existsSync(file)) {
       if (fs.lstatSync(file).isSymbolicLink() || fs.statSync(file).size > 131072) throw Error('Invalid storybook settings file.');
       state = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -105,6 +105,6 @@ export async function runAvatarAction(input: Record<string, unknown>, scope: { e
       const temporary = file + '.' + crypto.randomUUID() + '.tmp';
       try { fs.writeFileSync(temporary, JSON.stringify(state, null, 2), { mode: 0o600, flag: 'wx' }); fs.renameSync(temporary, file); } finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); }
     }
-    return { success: true, state, ...extra };
+    return { success: true, state, configured: fs.existsSync(file), ...extra };
   } finally { if (fd !== null) { fs.closeSync(fd); fs.unlinkSync(lock); } }
 }

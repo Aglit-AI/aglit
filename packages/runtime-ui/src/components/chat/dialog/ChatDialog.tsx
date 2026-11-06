@@ -1,3 +1,6 @@
+import { AvatarBackdrop } from '../avatar/AvatarBackdrop';
+import { resolveAvatarVoice } from '../avatar/resolveAvatarVoice';
+import { defaultStorybookForEmployee, generatedEmployeeVoiceGender } from '@aglit-ai/types';
 import { LucasAvatarScene } from '../avatar/LucasAvatarScene';
 import { useStorybook } from '../avatar/useStorybook';
 import { useCodexVoiceAvailability } from '../../../hooks/useCodexVoiceAvailability';
@@ -3769,9 +3772,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const voiceTeamId = managedVoiceSource?.teamId ?? effectiveRemoteDevice?.employeeTeam?.id;
   const sourceManagedVoice = Boolean(managedVoiceSource);
   const [avatarVisible, setAvatarVisible] = useState(false);
-  const { settings: avatarSettings } = useStorybook(
+  const avatarDefaults = useMemo(() => defaultStorybookForEmployee(resolvedAgentName, agent?.providerSettings?.voiceGender), [resolvedAgentName, agent?.providerSettings?.voiceGender]);
+  const { settings: avatarSettings, run: runAvatarTool } = useStorybook(
     sessionIdForStreams ? { employeeId, sessionId: sessionIdForStreams, deviceId: effectiveRemoteDeviceId } : null,
-    isVoiceMode && avatarVisible
+    isVoiceMode,
+    avatarDefaults
   );
   useEffect(() => { setAvatarVisible(false); }, [employeeId, sessionIdForStreams, isVoiceMode]);
   const resolveVoiceProviderSettings = useCallback(
@@ -3782,9 +3787,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           '/companies/teams/:teamId/voice-preference', { teamId, action: 'read' }
         )
       );
-      return provider;
+      // Read the same scoped snapshot used by the scene before opening the call.
+      // Missing avatar tools must not prevent ordinary voice on phone-local runtimes.
+      const avatarVoice = await resolveAvatarVoice(() => runAvatarTool({ action: 'get' }), avatarSettings.voice);
+      return {
+        ...provider,
+        voiceGender: provider?.voiceGender ?? generatedEmployeeVoiceGender(resolvedAgentName),
+        ...(avatarVoice ? { realtimeVoice: avatarVoice } : {}),
+      };
     },
-    [agent?.providerSettings, voiceTeamId, sourceManagedVoice]
+    [agent?.providerSettings, voiceTeamId, sourceManagedVoice, resolvedAgentName, runAvatarTool, avatarSettings.voice]
   );
 
   const {
@@ -5281,6 +5293,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     prevVoiceModeSessionRef.current = activeSessionId;
   }, [currentSession?.id, currentSession?.sessionContext?.voiceMode, mode]);
+
+  // A peer timeout/disconnect happens after startRecording resolves. Leave voice
+  // mode on that failure too, so its controls never imply an active call.
+  useEffect(() => {
+    if (!isVoiceMode || recordingState !== 'error') return;
+    showError(voiceError || 'Voice disconnected. Start Voice again to reconnect.');
+    setIsVoiceMode(false);
+  }, [isVoiceMode, recordingState, voiceError, showError, setIsVoiceMode]);
 
   const prevIsAvatarModeRef = useRef(false);
   useEffect(() => {
@@ -6912,13 +6932,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const chatPaneContent = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Reserve the same thumbnail space in voice and text modes. */}
+      <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {isVoiceMode && avatarVisible && <AvatarBackdrop background={avatarSettings.background} />}
+        {/* Keep previews above the same continuous avatar backdrop. */}
         {visibleCollapsedStreams.length > 0 || props.additionalStreamPreview ? (
           <div
             className={
               isPublicLayout || windowed
-                ? 'flex shrink-0 items-center justify-start px-3 pt-2 pb-1'
-                : 'flex shrink-0 items-center justify-start pl-2 pr-2 pt-2 pb-1'
+                ? 'relative flex shrink-0 items-center justify-start px-3 pt-2 pb-1'
+                : 'relative flex shrink-0 items-center justify-start pl-2 pr-2 pt-2 pb-1'
             }
           >
             <div className="flex min-w-0 max-w-full items-center justify-start gap-2">
@@ -6991,7 +7013,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           aria-checked={avatarVisible}
           title="Avatar mode"
           onClick={() => setAvatarVisible(value => !value)}
-          className="absolute right-3 top-3 z-20 inline-flex h-6 w-10 items-center rounded-full border border-black/15 p-0.5 shadow-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+          className="absolute right-3 bottom-3 z-20 inline-flex h-6 w-10 items-center rounded-full border border-black/15 p-0.5 shadow-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
           style={{ backgroundColor: avatarVisible ? '#111' : '#d4d4d4' }}
         >
           <span
@@ -7003,7 +7025,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       )}
       {isVoiceMode && avatarVisible && (
         <div className="absolute inset-0 z-10 flex flex-col overflow-hidden">
-          <LucasAvatarScene asset={avatarSettings.avatar} background={avatarSettings.background} speaking={effectiveTTSPlaying} listening={recordingState === 'recording'} audioLevel={outputAudioLevel} />
+          <LucasAvatarScene asset={avatarSettings.avatar} background={{ color: 'transparent' }} speaking={effectiveTTSPlaying} listening={recordingState === 'recording'} audioLevel={outputAudioLevel} />
         </div>
       )}
       <div className={isVoiceMode && avatarVisible ? 'invisible pointer-events-none relative flex flex-1 min-h-0 flex-col' : 'relative flex flex-1 min-h-0 flex-col'} aria-hidden={isVoiceMode && avatarVisible || undefined} inert={isVoiceMode && avatarVisible || undefined}>
@@ -7022,6 +7044,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             {timelinePane}
           </div>
         </div>
+      </div>
       </div>
       </div>
 

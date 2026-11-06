@@ -1,7 +1,7 @@
 # Talking avatar integration
 
 ChatDialog keeps the standard header and ChatInputPanel. In speech mode a black
-switch floating at the top right below the header covers only the timeline. It defaults off and
+switch floating at the bottom right just above the standard composer covers only the timeline. It defaults off and
 resets when the chat or speech mode changes. The mounted timeline retains its
 scroll position; while covered it is invisible, inert and hidden from accessibility.
 Live-stream navigation thumbnails remain outside the covered area. In voice mode
@@ -56,3 +56,35 @@ A phone-local runtime must advertise/implement the tool before offering mutation
 do not infer local-native tool availability from the renderer's supported formats.
 New Chat shows Voice while empty, or Send for text/attachments. Existing chat keeps
 Voice alongside Send when a draft or attachment exists.
+
+
+## Consistent default personas
+The computer name generator chooses from the explicit masculine/feminine catalog
+in types/employee-persona-defaults.ts. Names are persisted once, never rerolled on
+render. generatedEmployeeVoiceGender recognizes only this catalog; custom names
+are not assigned a gender. Explicit employee voiceGender and realtimeVoice win.
+The same gender chooses defaultStorybookForEmployee and the existing Codex voice
+catalog (masculine=cove, feminine=juniper). Saved per-chat p1_avatar set_voice wins
+on the next voice call. The scene reads through the same tool, including when
+the avatar is toggled off. A missing avatar tool never disables ordinary voice.
+Male Lucas uses the approved transparent GIF; female Lucas uses its matching
+transparent GIF encoding of its portrait and the same output-driven animated mouth. Happy is a default
+1200ms bounce action; play_action keeps speech mouth movement active.
+Persisted custom avatars/backgrounds/actions remain untouched.
+
+
+AvatarBackdrop is shared by the chat body while the avatar is visible. It spans
+the stream-thumbnail row and the covered timeline, with one cover-scaled office
+image; header and composer keep their standard surfaces. The backdrop wrapper ends before the footer so it cannot tint the standard chat input. The child AvatarScene
+receives a transparent background to avoid a second crop or a seam. Older hosts
+that return the original unconfigured gray Lucas snapshot are normalized to the
+office default. Explicit configured scenes and custom backgrounds are preserved.
+
+
+New ordinary employee profiles now persist withEmployeeVoiceDefaults before saving,
+rather than inheriting a hardcoded Cartesia female ID. Duplicate display names
+retain the original selected gender through persisted provider settings. Both Lucas
+defaults use real transparent GIF assets; female idle is a portrait GIF with runtime
+speech mouth movement, not a claimed blinking clip.
+Raw Live2D model3.json/moc3 models are not supported by the current renderer contract;
+set_avatar rejects that format rather than interpreting it as a GIF or VRM.

@@ -3141,14 +3141,36 @@ async function runWdaAction(udid, payload) {
 }
 
 async function readDeviceKey(udid, key) {
-  const result = await run('/opt/homebrew/bin/ideviceinfo', ['-u', udid, '-k', key]);
+  const result = await run('/opt/homebrew/bin/ideviceinfo', ['-u', udid, '-k', key], { timeoutMs: 5000 });
   if (result.code !== 0) {
     return null;
   }
   return result.stdout.trim() || null;
 }
 
+// Share overlapping discovery requests and briefly cache their completed result.
+// Polling clients must not spawn a Python/device probe for every HTTP request.
+let deviceDiscoveryInFlight = null;
+let deviceDiscoveryCache = null;
+let deviceDiscoveryCacheUntil = 0;
+
 async function listDevices() {
+  if (deviceDiscoveryCache && Date.now() < deviceDiscoveryCacheUntil) {
+    return deviceDiscoveryCache;
+  }
+  if (!deviceDiscoveryInFlight) {
+    deviceDiscoveryInFlight = discoverDevices()
+      .then(result => {
+        deviceDiscoveryCache = result;
+        deviceDiscoveryCacheUntil = Date.now() + 5000;
+        return result;
+      })
+      .finally(() => { deviceDiscoveryInFlight = null; });
+  }
+  return deviceDiscoveryInFlight;
+}
+
+async function discoverDevices() {
   if (process.env.AGLIT_HOST_IOS_SIMULATORS_ONLY === '1') return { ok: true, devices: [] };
   const ideviceId = fs.existsSync('/opt/homebrew/bin/idevice_id')
     ? '/opt/homebrew/bin/idevice_id'
@@ -3171,7 +3193,7 @@ async function listDevices() {
         }
       : undefined,
   };
-  const result = await run(ideviceId, ['-l']);
+  const result = await run(ideviceId, ['-l'], { timeoutMs: 5000 });
   if (result.code !== 0) {
     return {
       ok: false,

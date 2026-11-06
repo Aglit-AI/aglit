@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { Keyboard, Platform } from 'react-native';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Linking from 'expo-linking';
@@ -940,6 +940,7 @@ export function useMobileAuthSignIn(props: any) {
 
   const handleSignIn = useCallback(async () => {
     try {
+      Keyboard.dismiss();
       const isAndroid = Platform.OS === 'android';
       pendingGoogleBrowserOAuthStateRef.current = null;
       setAuthError(null);
@@ -959,37 +960,8 @@ export function useMobileAuthSignIn(props: any) {
         await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
       }
 
-      const resetGoogleSignInState = async (): Promise<void> => {
-        try {
-          if (typeof (GoogleSignin as any).revokeAccess === 'function') {
-            await (GoogleSignin as any).revokeAccess();
-          }
-        } catch (revokeError) {
-          console.warn('[auth] revokeAccess failed while clearing stale Google grant', revokeError);
-        }
-        try {
-          await GoogleSignin.signOut();
-        } catch (signOutError) {
-          console.warn('[auth] signOut failed while clearing stale Google grant', signOutError);
-        }
-      };
-
-      const hasPreviousGoogleGrant = (() => {
-        try {
-          return typeof (GoogleSignin as any).hasPreviousSignIn === 'function'
-            ? Boolean((GoogleSignin as any).hasPreviousSignIn())
-            : false;
-        } catch (grantCheckError) {
-          console.warn('[auth] Failed to inspect previous Google sign-in state', grantCheckError);
-          return false;
-        }
-      })();
-
-      if (hasPreviousGoogleGrant) {
-        console.log('[auth] Clearing previous Google grant before sign-in to avoid stale scopes');
-        await resetGoogleSignInState();
-      }
-
+      // Reuse the SDK's existing account grant. A normal sign-in must not revoke
+      // the user's Google authorization or sign them out first.
       const runGoogleSignIn = async () => {
         const account = await GoogleSignin.signIn();
         const parsed = parseGoogleSignInResult(account);

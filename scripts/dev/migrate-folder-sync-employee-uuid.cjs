@@ -21,10 +21,28 @@ async function stopped(receipt,pid){
   s.once('error',e=>{s.destroy();e.code==='ECONNREFUSED'?resolve():reject(e);});
  });
 }
+
+async function paused(receipt,identity,v){
+ const pid=Number(v['--paused-runtime-pid']);need(Number.isSafeInteger(pid)&&pid>1,'Original paused native PID required');
+ const cp=require('node:child_process'),args=cp.execFileSync('/bin/ps',['-ww','-p',String(pid),'-o','args='],{encoding:'utf8',timeout:5000}).trim();
+ need(args===[receipt.executable,path.join(receipt.root,'source-app'),'--computer-use'].join(' '),'Original paused native process changed');
+ const env=cp.execFileSync('/bin/ps',['eww','-p',String(pid),'-o','command='],{encoding:'utf8',timeout:5000});
+ need(/(?:^| )AGLIT_FOLDER_SYNC_PAUSED=1(?: |$)/.test(env),'Original native sync pause is absent');
+ const entry=JSON.parse(read(path.join(receipt.root,'source-app/package.json'),true,16384)).main;
+ need(typeof entry==='string'&&path.isAbsolute(entry),'Original compiled native entry required');
+ const supervisor=path.join(path.dirname(entry),'runtime-generation-supervisor.js');
+ need(hash(read(entry,false))===v['--runtime-main-sha256']&&hash(read(supervisor,false))===v['--runtime-supervisor-sha256'],'Qualified native pause closure changed');
+ const {callLocalSdkIpc,closeLocalSdkIpcConnections}=require('@aglit-ai/sdk');let rejected=false;
+ try{await callLocalSdkIpc({method:'GET',path:'/agents/'+identity.employeeId+'/folder-sync'},{configPath:path.join(receipt.profile,'ipc/sdk-ipc.json'),timeoutMs:10000});}
+ catch(e){rejected=e.message==='HTTP 409: Folder synchronization is paused for migration (AGLIT_FOLDER_SYNC_PAUSED=1)';}
+ finally{closeLocalSdkIpcConnections();}
+ need(rejected,'Original native folder service is not provably paused before allocation');
+ need(cp.execFileSync('/bin/ps',['-ww','-p',String(pid),'-o','args='],{encoding:'utf8',timeout:5000}).trim()===args,'Paused native process changed during admission');
+}
 async function main(){
  need(process.platform==='darwin','This operator requires the qualified original Mac custody boundary');
  const args=process.argv.slice(2),v={};
- for(let i=0;i<args.length;i++){const k=args[i];need(['--profile','--device-id','--map','--map-sha256','--folder-id','--receipt-sha256','--executable-sha256','--expected-plan','--stopped-runtime-pid','--apply'].includes(k)&&v[k]===undefined,'Unknown or repeated migration option');v[k]=k==='--apply'?true:args[++i];}
+ for(let i=0;i<args.length;i++){const k=args[i];need(['--profile','--device-id','--map','--map-sha256','--folder-id','--receipt-sha256','--executable-sha256','--expected-plan','--stopped-runtime-pid','--apply','--paused-runtime-pid','--runtime-main-sha256','--runtime-supervisor-sha256'].includes(k)&&v[k]===undefined,'Unknown or repeated migration option');v[k]=k==='--apply'?true:args[++i];}
  for(const k of ['--profile','--device-id','--map','--map-sha256','--receipt-sha256','--executable-sha256'])need(typeof v[k]==='string','Missing migration provenance: '+k);
  const profile=path.resolve(v['--profile']);need(profile===v['--profile']&&path.basename(profile)==='profile','Original absolute native profile required');directory(profile);
  const installation=path.join(path.dirname(profile),'installation.json'),receiptBytes=read(installation,true,16384),receipt=JSON.parse(receiptBytes);
@@ -55,10 +73,11 @@ async function main(){
  }
  need(folders>0,'Selected original folder is unavailable');if(JSON.stringify(index)!==JSON.stringify(nextIndex))writes.push({path:indexPath,before:indexBytes,after:Buffer.from(JSON.stringify(nextIndex))});
  const plan={kind:'aglit-folder-sync-employee-uuid-plan-v1',profile,deviceId:identity.deviceId,employeeId:identity.employeeId,receiptSha256:hash(receiptBytes),identitySha256:hash(identityBytes),identityJournalSha256:hash(journalBytes),mapSha256:hash(mapBytes),folders,members,moves,writes:writes.map(r=>({path:r.path,beforeSha256:hash(r.before),afterSha256:hash(r.after)}))};
+ if(v['--paused-runtime-pid']){need(v['--stopped-runtime-pid']===undefined,'Select one original writer-exclusion mode');await paused(receipt,identity,v);plan.pausedNative={pid:Number(v['--paused-runtime-pid']),mainSha256:v['--runtime-main-sha256'],supervisorSha256:v['--runtime-supervisor-sha256']};}
  const planHash=hash(JSON.stringify(plan));
  if(v['--apply']){
   need(v['--expected-plan']===planHash,'Review the exact stopped-profile migration plan');
-  const pid=Number(v['--stopped-runtime-pid']);await stopped(receipt,pid);
+  const pid=Number(v['--stopped-runtime-pid']),quiet=()=>v['--paused-runtime-pid']?paused(receipt,identity,v):stopped(receipt,pid);await quiet();
   need(read(installation,true).equals(receiptBytes)&&read(identityPath,true).equals(identityBytes)&&read(journalPath,true).equals(journalBytes)&&read(mapPath,true).equals(mapBytes),'Original custody changed after preflight');
   const lock=path.join(root,'.profiles',fingerprint+'.employee-uuid.lock'),fd=fs.openSync(lock,'wx',0o600);
   try{
@@ -69,7 +88,7 @@ async function main(){
    for(let i=0;i<writes.length;i++)fs.writeFileSync(path.join(backup,i+'.before'),writes[i].before,{flag:'wx',mode:0o600});
    for(const r of writes)need(read(r.path).equals(r.before),'Original state changed after plan');
    for(const r of moves){const stat=fs.statSync(r.from);need(stat.dev===r.dev&&stat.ino===r.ino&&!fs.existsSync(r.to),'Original namespace changed');}
-   await stopped(receipt,pid);
+   await quiet();
    // Journal plus byte-exact preimages permit explicit recovery after any interrupted step.
    atomic(path.join(backup,'state.json'),Buffer.from(JSON.stringify({state:'applying',planHash})));
    for(const r of writes.filter(r=>r.path!==indexPath)){need(read(r.path).equals(r.before),'Concurrent folder writer');atomic(r.path,r.after);}
@@ -86,4 +105,3 @@ async function main(){
  console.log(JSON.stringify({applied:!!v['--apply'],planHash,plan}));
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});
-

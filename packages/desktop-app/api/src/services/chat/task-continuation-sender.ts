@@ -20,7 +20,7 @@ export async function resolveTaskContinuationSender(
 ): Promise<TaskContinuationSender> {
   const author = getTaskContinuationAuthor(context);
   if (author) return { author };
-  if (context?.metadata?.userInitiated === true) {
+  if (context?.metadata?.userInitiated === true || context?.metadata?.localSdkOperator === true) {
     const remoteAuth = context.metadata.remoteAuth as { userEmail?: unknown } | undefined;
     const email = typeof remoteAuth?.userEmail === 'string' ? remoteAuth.userEmail.trim() : '';
     return {

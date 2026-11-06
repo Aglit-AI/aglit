@@ -40,18 +40,44 @@ endpoints that share one router factory.
 
 ## Bundled Computer Use profile
 
-`scripts/dev/watch-computer-use.cjs` does not automatically replace the running
-Electron generation. It reports relevant changes and preserves the app. Native
-generation replacement requires an explicit `--reload-native` invocation, retains
-normal busy-work checks, and records the compiler's actual esbuild inputs in
-`source-inputs.json`. This avoids native rebuilds for unused files once a graph is
-available. Renderer changes continue through Vite.
+The normal `scripts/dev/dev-computer-use.cjs` entry starts and retains the
+profile's backend watcher, including when it reuses an existing app and Vite
+server. The managed private Dev runtime selects the same guarded reload mode.
+Each original profile has one watcher owner; another Dev invocation reuses that
+owner rather than starting competing replacements.
+
+The watcher reconciles the selected generation's recorded input hashes at startup
+and recompiles relevant loaded backend inputs when they change. It constructs a
+candidate before waiting for executing work to finish, then uses authenticated
+native update controls for normal shutdown and verifies the replacement listener
+and original process identity. It preserves the profile, enrollment and accounts.
+Renderer changes continue through Vite without rebuilding the native generation.
+
+Running `scripts/dev/watch-computer-use.cjs` directly without `--reload-native`
+remains observation-only. The normal Dev launcher supplies that option; it is not
+an instruction to enable automatic replacement for installed production apps.
 
 The bundled profile has no mutable source-API boundary in its current generation;
 it must adopt that boundary before it can use registered-path HMR in process.
-Disabling automatic generation replacement is not proof that the bundled API has
-adopted new backend source. Do not restart the running profile solely to claim a
-hot replacement passed.
+An automatic guarded generation reload is distinct from in-process route HMR.
+Verify the replacement PID, selected input hashes, original identity and changed
+behavior before claiming backend source adoption. A synced source file or live
+renderer alone does not prove that the bundled API changed.
 
 The private Public API has a separate owner and compiled snapshot. Desktop path
 HMR must not restart that owner or the model service.
+
+## Registered Dev devices
+
+Backend watching starts only after the normal source launcher verifies its
+original profile and renderer. A one-shot `run-computer-use.cjs` invocation does
+not install a watcher. Existing fleet services must invoke the normal Dev entry
+with their own source root, profile and renderer ports; a running Vite process
+alone is insufficient.
+
+Source synchronization and runtime adoption are separate. If a device's source
+projection is paused, stale or blocked by employee-identity migration, repair its
+original admitted synchronization path before compiling it. Do not overwrite a
+projection, unpause a migration group, or copy account credentials to manufacture
+HMR acceptance. Check the source revision, watcher ownership and serving native
+generation on each original device.

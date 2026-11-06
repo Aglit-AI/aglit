@@ -1,11 +1,15 @@
 import { getAssetPath } from '../../../utils/assets';
 import { resolveSessionAssetSrc, fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 const bundledLucasGif = new URL('../../../assets/avatars/lucas-transparent-idle-v2.gif', import.meta.url).href;
+const bundledFemaleLucasGif = new URL('../../../assets/avatars/lucas-female-idle-v1.gif', import.meta.url).href;
+const bundledFemaleLucas = new URL('../../../assets/avatars/lucas-female-v1.png', import.meta.url).href;
 const bundledOfficeBackground = new URL('../../../assets/avatars/lucas-office-v1.png', import.meta.url).href;
 
 export function avatarAssetSource(url: string): string {
   // The shared UI bundles its default character on web, Desktop, Host and mobile.
   if (url === '/models/lucas-transparent-idle-v2.gif') return bundledLucasGif;
+  if (url === '/models/lucas-female-idle-v1.gif') return bundledFemaleLucasGif;
+  if (url === '/models/lucas-female-v1.png') return bundledFemaleLucas;
   if (url === '/models/lucas-office-v1.png') return bundledOfficeBackground;
   if (url.startsWith('/models/')) {
     const resolved = getAssetPath(url);

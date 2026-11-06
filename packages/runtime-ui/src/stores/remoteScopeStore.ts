@@ -74,10 +74,7 @@ const normalizeRemoteResolvedContext = (payload: unknown): RemoteResolvedContext
   const resolvedEmployeeId =
     readTrimmedString(record.resolvedEmployeeId) ??
     readTrimmedString(record.primaryAssistantEmployeeId) ??
-    readTrimmedString(aglitAccess?.primaryAssistantEmployeeId) ??
-    // Older authenticated desktop bootstraps use this field name. Preserve the
-    // server-issued value; this is presentation metadata, never an ID alias or grant.
-    (record.authenticated === true ? readTrimmedString(record.resolvedAgentId) : undefined);
+    readTrimmedString(aglitAccess?.primaryAssistantEmployeeId);
 
   const primaryEmployeeId =
     readTrimmedString(record.primaryAssistantEmployeeId) ??

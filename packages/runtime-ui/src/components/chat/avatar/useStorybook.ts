@@ -1,20 +1,22 @@
+import { normalizeStorybookDefaults } from './normalizeStorybookDefaults';
 import type { P1AvatarInput } from '@aglit-ai/types';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { DEFAULT_STORYBOOK, type StorybookSettings } from './avatarPresentation';
 export type StorybookArguments = Record<string, unknown> & { action: P1AvatarInput['action'] };
 export type StorybookScope = { employeeId: string; sessionId: string; deviceId?: string | null };
-export type StorybookResult = { success: boolean; state: StorybookSettings; error?: string; url?: string; format?: 'image' | 'gif' | 'vrm'; downloadUrl?: string };
-export function useStorybook(scope: StorybookScope | null, enabled: boolean) {
+export type StorybookResult = { success: boolean; state: StorybookSettings; configured?: boolean; error?: string; url?: string; format?: 'image' | 'gif' | 'vrm'; downloadUrl?: string };
+export function useStorybook(scope: StorybookScope | null, enabled: boolean, defaults: StorybookSettings = DEFAULT_STORYBOOK) {
   const scopeKey = JSON.stringify([scope?.employeeId, scope?.sessionId, scope?.deviceId]);
   const activeScope = useRef(scopeKey); activeScope.current = scopeKey;
   const stateScope = useRef(scopeKey);
-  const [settings, setSettings] = useState<StorybookSettings>(DEFAULT_STORYBOOK);
+  const [settings, setSettings] = useState<StorybookSettings>(defaults);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
   const revision = useRef(0);
   const mutating = useRef(false);
+  const defaultSettings = useRef(defaults); defaultSettings.current = defaults;
   const latest = useRef(settings); latest.current = settings;
   const run = useCallback(async (args: StorybookArguments): Promise<StorybookResult> => {
     if (!scope) throw Error('Open a chat before changing its avatar.');
@@ -34,12 +36,13 @@ export function useStorybook(scope: StorybookScope | null, enabled: boolean) {
         for (const block of (response.raw as { content?: { type: string; text?: string }[] } | undefined)?.content ?? []) if (block.type === 'text' && block.text) { try { const parsed = JSON.parse(block.text); if (parsed.state || parsed.error) data = parsed; } catch {} }
       }
       if (!data?.success || !data.state) throw Error(data?.error ?? 'The storybook tool is unavailable in this runtime.');
+      data = { ...data, state: normalizeStorybookDefaults(data.state, data.configured, defaultSettings.current) };
       if (activeScope.current === scopeKey && owned === generation.current && startedRevision === revision.current) { latest.current = data.state; setSettings(data.state); setError(null); }
       return data;
     } catch (failure) { if (activeScope.current === scopeKey && owned === generation.current) setError(failure instanceof Error ? failure.message : 'Unable to update avatar.'); throw failure; }
     finally { if (mutation && owned === generation.current) { mutating.current = false; setBusy(false); } }
   }, [scope?.employeeId, scope?.sessionId, scope?.deviceId]);
-  useEffect(() => { generation.current++; revision.current++; stateScope.current = scopeKey; mutating.current = false; latest.current = DEFAULT_STORYBOOK; setSettings(DEFAULT_STORYBOOK); setError(null); setBusy(false); return () => { generation.current++; }; }, [scope?.employeeId, scope?.sessionId, scope?.deviceId]);
+  useEffect(() => { generation.current++; revision.current++; stateScope.current = scopeKey; mutating.current = false; latest.current = defaultSettings.current; setSettings(defaultSettings.current); setError(null); setBusy(false); return () => { generation.current++; }; }, [scope?.employeeId, scope?.sessionId, scope?.deviceId]);
   useEffect(() => {
     if (!enabled || !scope) return;
     let disposed = false, reading = false;
@@ -50,5 +53,5 @@ export function useStorybook(scope: StorybookScope | null, enabled: boolean) {
     return () => { disposed = true; clearInterval(timer); };
   }, [run, enabled]);
   const current = stateScope.current === scopeKey;
-  return { settings: current ? settings : DEFAULT_STORYBOOK, run, busy: current && busy, error: current ? error : null };
+  return { settings: current ? settings : defaults, run, busy: current && busy, error: current ? error : null };
 }

@@ -20,6 +20,9 @@ async function stop(signal = 'SIGTERM') {
   if (stopping) return; stopping = true;
   // Only children launched by this invocation are stopped. Borrowed services
   // and a previously running authenticated source app remain untouched.
+  // Stop this invocation's watcher before retiring its native child, so a
+  // source event cannot start a replacement during shutdown.
+  for (const child of children) if (child.backendWatcher && child.exitCode === null) child.kill(signal);
   const native=[...children].find(child=>child.nativeSource && child.exitCode===null);
   if(native){
     native.send({kind:'aglit-development-stop-v1'},()=>{});
@@ -27,14 +30,33 @@ async function stop(signal = 'SIGTERM') {
   }
   for (const child of children) if (child.exitCode === null) child.kill(signal);
 }
-function start(args, cwd, env, nativeSource = false) {
+function start(args, cwd, env, nativeSource = false, backendWatcher = false) {
   const child = spawn(process.execPath,args,{cwd,env,stdio:nativeSource?['inherit','inherit','inherit','ipc']:'inherit',windowsHide:true});
   child.nativeSource=nativeSource;
+  child.backendWatcher=backendWatcher;
   children.add(child);
   child.once('error',error=>{ console.error(error.message); process.exitCode=1; void stop(); });
-  child.once('close',code=>{children.delete(child);if(!stopping){process.exitCode=code??1;void stop();}if(!children.size&&process.connected)process.disconnect();});
+  child.once('close',code=>{
+    children.delete(child);
+    const replacementOwned = nativeSource && code === 0 &&
+      [...children].some(owner=>owner.backendWatcher && owner.exitCode === null);
+    // A native generation exits normally during an owned reload. A duplicate
+    // watcher also exits successfully after finding the original profile owner.
+    if(!stopping && !replacementOwned && !(backendWatcher && code === 0)){
+      process.exitCode=code??1;void stop();
+    }
+    if(!children.size&&process.connected)process.disconnect();
+  });
   return child;
 }
+function startBackendWatcher(root, rendererPort) {
+  const env={...process.env, VITE_DEV_SERVER_URL:`http://127.0.0.1:${rendererPort}`,
+    VITE_DESKTOP_APP_PORT:String(rendererPort), AGLIT_LOCAL_DESKTOP_VITE_PORT:String(rendererPort)};
+  start([path.join(__dirname,'watch-computer-use.cjs'),'--root',root,'--reload-native'],
+    sourceRoot,env,false,true);
+  console.log('[dev] Backend source watching enabled; executing work is preserved before reload.');
+}
+
 async function main() {
   const root = process.env.AGLIT_DEV_COMPUTER_USE_ROOT;
   if (!root || !path.isAbsolute(root)) throw Error('Configure AGLIT_DEV_COMPUTER_USE_ROOT with the existing isolated source profile');
@@ -74,7 +96,7 @@ async function main() {
   if (status?.running && rendererListening) {
     await control(config,'window',{mode:'headed'});
     console.log(`[dev] Reusing existing source app (${status.pid}), ${renderer}. Login: ${status.email || 'not signed in'}.`);
-    if(process.connected)process.disconnect();
+    startBackendWatcher(root,rendererPort);
     return;
   }
   if (!status?.running && (await Promise.all(receipt.ports.map(connected))).some(Boolean))
@@ -121,6 +143,7 @@ async function main() {
   }
   await control(config,'window',{mode:'headed'});
   console.log(`[dev] Source app ready at ${renderer}; login ${status.email || 'through the normal app sign-in'}.`);
+  startBackendWatcher(root,rendererPort);
 }
 for(const signal of ['SIGINT','SIGTERM','SIGHUP'])process.once(signal,()=>void stop(signal));
 process.on('message',message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-development-stop-v1')void stop();});

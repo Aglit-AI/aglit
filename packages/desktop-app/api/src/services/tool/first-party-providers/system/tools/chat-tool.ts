@@ -1355,7 +1355,11 @@ export class ChatTool extends ChatInvocationTool {
     message: string, employeeId: string, sessionId: string,
     messageId: string, attachments: readonly unknown[], context?: ToolExecutionContext
   ): Promise<CallToolResult | null> {
-    if (this.resolveTaskRuntimeIdentity(context) || getScheduledTaskOrigin(context) ||
+    const operatorContinuation = context?.metadata?.explicitTaskContinuation === true &&
+      (context.metadata.localSdkOperator === true || context.metadata.userInitiated === true);
+    // Scheduler leaf launches carry runtime identity. An authenticated operator's
+    // continuation of a controller root must instead reach its original admission.
+    if ((!operatorContinuation && (this.resolveTaskRuntimeIdentity(context) || getScheduledTaskOrigin(context))) ||
         context?.metadata?.completionProofVerifier === true) return null;
     const signedAuthor = getTaskContinuationAuthor(context) ?? getEmployeeReportAuthor(context);
     // Signed agent provenance wins over a human account token or delivery flags.

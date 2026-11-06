@@ -419,6 +419,27 @@
           hideStartupScreen();
         };
 
+        // main.tsx cannot install recovery when one of its static imports fails.
+        // The independent Vite listener below retries only an unmounted startup.
+        var retryStartupPending = false;
+        window.__AGLIT_RETRY_FAILED_STARTUP__ = function() {
+          var root = document.getElementById('root');
+          if (!development || !startupFailed || startupFinished ||
+              window.__AGLIT_MAIN_STAGE__ || !root || root.hasChildNodes()) return;
+          retryStartupPending = true;
+          var active = document.activeElement;
+          if (document.visibilityState === 'hidden' ||
+              ['inactive', 'background'].includes(window.__AGLIT_MOBILE_APP_STATE__) ||
+              (active && (active.matches('input,textarea') || active.isContentEditable))) return;
+          retryStartupPending = false;
+          window.location.reload();
+        };
+        ['visibilitychange', 'focusout', 'aglitMobileAppStateChange'].forEach(function(type) {
+          window.addEventListener(type, function() {
+            if (retryStartupPending) window.setTimeout(window.__AGLIT_RETRY_FAILED_STARTUP__, 0);
+          });
+        });
+
         // Some entry routes hide their splash directly. Clear a slow-load
         // diagnostic as soon as React actually mounts on those routes too.
         var startupRoot = document.getElementById('root');
@@ -538,6 +559,14 @@
           document.body.classList.add('mobile-embedded-mode');
         }
       })();
+    </script>
+    <script type="module">
+      // Keep this entry independent of the application's failed import graph.
+      if (import.meta.hot) {
+        const retry = () => window.__AGLIT_RETRY_FAILED_STARTUP__?.();
+        import.meta.hot.on('vite:afterUpdate', retry);
+        import.meta.hot.dispose(() => import.meta.hot.off('vite:afterUpdate', retry));
+      }
     </script>
     <script type="module" src="/src/main.tsx"></script>
 

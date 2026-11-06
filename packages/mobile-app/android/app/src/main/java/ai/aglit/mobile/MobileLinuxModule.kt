@@ -107,8 +107,8 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     check(socket.absolutePath.toByteArray().size < 104) { "Linux socket path exceeds native limit" }
     socket.delete()
     val network = "user,id=net0" + (0..31).joinToString("") { ",hostfwd=tcp:127.0.0.1:${18976 + it}-:${8000 + it}" }
-    val arguments = listOf(executable.absolutePath, "-nodefaults", "-machine", "virt", "-cpu", "max,sve=off",
-      "-accel", "tcg,thread=single,tb-size=32", "-m", "768", "-smp", "1", "-bios", firmware.absolutePath,
+    val arguments = listOf(executable.absolutePath, "-nodefaults", "-machine", "virt", "-cpu", "cortex-a72",
+      "-accel", "tcg,thread=multi,tb-size=64", "-m", "768", "-smp", "2", "-bios", firmware.absolutePath,
       "-drive", "file=${disk.absolutePath},format=qcow2,if=virtio", "-display", "none", "-serial", "stdio",
       "-monitor", "none", "-netdev", network, "-device", "virtio-net-pci,netdev=net0,romfile=",
       "-device", "virtio-rng-pci", "-device", "virtio-serial-pci", "-chardev",
@@ -152,7 +152,7 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
       try {
         candidate.connect(LocalSocketAddress(File(context.cacheDir, "aglit-linux-control.sock").absolutePath,
           LocalSocketAddress.Namespace.FILESYSTEM))
-        candidate.soTimeout = 240000; channelInput = BufferedInputStream(candidate.inputStream); channel = candidate; return candidate
+        candidate.soTimeout = 600000; channelInput = BufferedInputStream(candidate.inputStream); channel = candidate; return candidate
       } catch (error: Exception) { candidate.close(); Thread.sleep(200) }
     }
     error("Linux did not open its private control channel")
@@ -178,6 +178,8 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
       }
       val text = response.toString("UTF-8"); val reply = JSONObject(text)
       check(reply.getInt("version") == 1 && reply.getString("id") == id) { "Foreign Linux response" }
+      // Cold software-emulated boots need a longer first reply; established commands stay bounded.
+      socket.soTimeout = 240000
       if (request.optString("action") == "delete" && reply.optJSONObject("result")?.optBoolean("deleted") == true)
         synchronized(computers) { computer.deleted = true }
       text

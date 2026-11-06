@@ -1,4 +1,5 @@
-import { getToolSchema, type CallToolResult } from '@aglit-ai/types';
+import { FileStorageManager } from '../../../core/file-storage-manager';
+import { getToolSchema, defaultStorybookForEmployee, type AgentConfig, type CallToolResult } from '@aglit-ai/types';
 import { singleton } from 'tsyringe';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import { type ProviderTool, type ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
@@ -7,6 +8,7 @@ import { runAvatarAction } from '@aglit-ai/runtime-api/node/avatar/avatar-state'
 
 @singleton()
 export class AvatarProvider implements FirstPartyToolProvider {
+  constructor(private readonly storage: FileStorageManager) {}
   name = 'avatar';
   requiresAuth = false;
   getTools(): ProviderTool[] {
@@ -19,7 +21,10 @@ export class AvatarProvider implements FirstPartyToolProvider {
     try {
       if (toolName !== 'p1_avatar' || !context?.employeeId || !context.sessionId) throw Error('An authenticated agent and existing chat session are required.');
       if (context.persistExecution === false && args.action !== 'get') throw Error('Read-only hydration cannot change an avatar.');
-      const result = await runAvatarAction(args, { employeeId: context.employeeId, sessionId: context.sessionId, userData: PathManager.getUserDataPath(), signal: context.abortSignal });
+      const profiles = await this.storage.get<AgentConfig[]>('agents', 'list');
+      const employee = profiles?.find(profile => profile.id === context.employeeId);
+      const defaults = defaultStorybookForEmployee(employee?.name, employee?.providerSettings?.voiceGender);
+      const result = await runAvatarAction(args, { employeeId: context.employeeId, sessionId: context.sessionId, userData: PathManager.getUserDataPath(), signal: context.abortSignal, defaults });
       return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Avatar action failed.';

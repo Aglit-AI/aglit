@@ -504,12 +504,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const pendingInvitation = usePendingTeamInvitation();
   const openInvitationConversationRef = useRef<((target: ScopedMobileChatTarget) => Promise<void>) | null>(null);
   const [isPublicLoginRequired, setIsPublicLoginRequired] = useState(false);
+  const shouldShowNativeLogin = shouldShowNativeLoginScreen(hasSession, isPublicLoginRequired);
   const [nativeAccountRequested, setNativeAccountRequested] = useState(false);
-  useEffect(() => { if (hasSession) setNativeAccountRequested(false); }, [hasSession]);
+  useEffect(() => { if (!shouldShowNativeLogin) setNativeAccountRequested(false); }, [shouldShowNativeLogin]);
   useEffect(() => {
     let current = true;
     const openNativeAccount = (address: string | null) => {
-      if (!current || hasSession || !address) return;
+      if (!current || !shouldShowNativeLogin || !address) return;
       try {
         const url = new URL(address);
         if ((url.protocol === 'aglit-ai:' || url.protocol === 'aglit-ai-dev:') &&
@@ -520,7 +521,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     void getInitialMobileLaunchURL().then(openNativeAccount).catch(() => {});
     const listener = Linking.addEventListener('url', event => openNativeAccount(event.url));
     return () => { current = false; listener.remove(); };
-  }, [hasSession]);
+  }, [shouldShowNativeLogin]);
   const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
   const accountSwitchInFlightRef = useRef(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
@@ -559,6 +560,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const webViewSourceCacheRef = useRef<{
     source: { uri: string; html?: string; baseUrl?: string; headers?: Record<string, string> };
     reloadKey: number;
+    rendererEntry: string | null;
     launchRevision: number;
   } | null>(null);
   const scopedChatTargetRef = useRef<ActiveChatTarget | null>(null);
@@ -967,7 +969,6 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   // mount the authenticated WebView until public auth is ready. Otherwise the
   // web shell renders its own login page inside the WebView.
   const [showSignedOutPlans, setShowSignedOutPlans] = useState(false);
-  const shouldShowNativeLogin = shouldShowNativeLoginScreen(hasSession, isPublicLoginRequired);
 
   useEffect(() => {
     if (orientationViewTag === null) return;
@@ -1314,7 +1315,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const pendingRemoteSettings = useRef<{ account: string; deviceId: string; employeeId: string } | null>(null);
   const nativeEmployeeToolRef = useRef<ReturnType<typeof createMobileEmployeeTool> | undefined>(undefined);
   const mobileEmployeeComputers = useMemo(() => {
-    if (!localComputers.computers || !remoteEmployeeAccount) return localComputers.computers;
+    if (!localComputers.computers) return localComputers.computers;
+    if (!remoteEmployeeAccount) return shouldShowNativeLogin ? {
+      ...localComputers.computers,
+      async signIn() { setNativeAccountRequested(true); localComputers.close(); },
+    } : localComputers.computers;
     const roster = () => {
       const value = mobileRosterRef.current;
       if (value.account !== remoteEmployeeAccount || value.owner !== remoteEmployeeAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
@@ -1322,9 +1327,6 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     };
     const openRemoteEmployee = (id: string, employeeId: string) => {
       const target: ScopedMobileChatTarget = { deviceId: id, employeeId, title: 'Chat', surface: 'chat' };
-      activeRemoteDeviceIdRef.current = id;
-      setActiveRemoteDeviceId(id);
-      void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, id).catch(() => {});
       const session = remoteSessionByDeviceRef.current[id];
       applyRemoteSessionForDevice(id, session?.serverPublicKey ? { sessionId: session.sessionId, sessionToken: session.sessionToken, serverPublicKey: session.serverPublicKey } : null, { reloadWebView: false, updateWebView: false });
       scopedChatTargetRef.current = target;
@@ -1375,7 +1377,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount || devices.some(device => device.deviceId === id)) throw new Error('Employee removal could not be verified');
       },
     };
-  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice, loadRemoteDevices, setActiveRemoteDeviceId]);
+  }, [localComputers.computers, remoteEmployeeAccount, shouldShowNativeLogin, applyRemoteSessionForDevice, loadRemoteDevices, setActiveRemoteDeviceId]);
   useEffect(() => {
     const target = pendingRemoteSettings.current;
     if (target && target.account !== remoteEmployeeAccount) { pendingRemoteSettings.current = null; return; }
@@ -1442,10 +1444,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (!hasSession || hasNoAccessibleEmployees) {
       return null;
     }
+    const rendererEntry = (QA_NATIVE_RUNTIME_UI_ORIGIN || __DEV__) && haveSameOrigin(NATIVE_RUNTIME_UI_HOST_URL, REMOTE_SURFACE_HOST_URL)
+      ? new URL('/remote-access/?client=mobile', NATIVE_RUNTIME_UI_HOST_URL).toString()
+      : null;
     const cachedSource = webViewSourceCacheRef.current;
     // Keep the document stable during native state updates, but let an explicit
     // recovery reload build a fresh source and cache-busting URL.
-    if (cachedSource && cachedSource.reloadKey === webViewReloadKey) {
+    if (cachedSource && cachedSource.reloadKey === webViewReloadKey && cachedSource.rendererEntry === rendererEntry) {
       return cachedSource.source;
     }
     if (!initialLinkHydrationReady || !mobileWebChatDeviceId) {
@@ -1484,12 +1489,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       loginToken: routeTarget?.loginToken,
       cacheBust: `${APP_VERSION}-${webViewRuntimeCacheBustRef.current}-${webViewReloadKey}`,
     });
-    // The QA renderer is static source; its development worker does not own
+    // The Dev/QA renderer is static source; its worker does not own
     // production device registrations. Native scope and the existing SPA launch
     // bridge select the authorized account/device after this document loads.
-    const uri = QA_NATIVE_RUNTIME_UI_ORIGIN && haveSameOrigin(QA_NATIVE_RUNTIME_UI_ORIGIN, REMOTE_SURFACE_HOST_URL)
-      ? new URL('/remote-access/?client=mobile', QA_NATIVE_RUNTIME_UI_ORIGIN).toString()
-      : scopedUri;
+    const rendererLaunchUrl = rendererEntry ? new URL(rendererEntry) : null;
+    // Root discovery must not replace the native device restored from the vault.
+    // This URL is cached once; employee swaps still use the retained route bridge.
+    if (rendererLaunchUrl) rendererLaunchUrl.searchParams.set('deviceId', mobileWebChatDeviceId);
+    const uri = rendererLaunchUrl?.toString() ?? scopedUri;
     // Android uses the verified native account bridge; an inline session form can remain at about:blank.
     const sessionSyncSource = Platform.OS !== 'android' && haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)
       ? buildMobileWebSessionSyncSource({
@@ -1511,6 +1518,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     webViewSourceCacheRef.current = {
       source,
       reloadKey: webViewReloadKey,
+      rendererEntry,
       launchRevision: externalLaunchRevision,
     };
     return source;
@@ -3362,7 +3370,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: remoteSurfaceVisible ? 1 : 0 }}>
       {renderRemoteSurface()}
     </View>}
-    <View style={{ flex: 1 }} pointerEvents={computerVisible || invitationVisible || remoteSurfaceVisible ? 'none' : 'auto'} accessibilityElementsHidden={computerVisible || invitationVisible} importantForAccessibility={computerVisible || invitationVisible ? 'no-hide-descendants' : 'auto'}>{renderSurface()}</View>
+    {/* Native login/loading must not paint underneath another foreground screen. */}
+    <View style={{ flex: 1 }} pointerEvents={computerVisible || invitationVisible || remoteSurfaceVisible ? 'none' : 'auto'} accessibilityElementsHidden={computerVisible || invitationVisible || remoteSurfaceVisible} importantForAccessibility={computerVisible || invitationVisible || remoteSurfaceVisible ? 'no-hide-descendants' : 'auto'}>
+      {!computerVisible && !invitationVisible && !remoteSurfaceVisible && renderSurface()}
+    </View>
     {mountedComputer && <View
       collapsable={false} pointerEvents={computerVisible ? 'auto' : 'none'}
       accessibilityElementsHidden={!computerVisible} importantForAccessibility={computerVisible ? 'auto' : 'no-hide-descendants'}
@@ -3376,8 +3387,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         authorized={Boolean(mobileComputerAccount && localComputers.active && localComputers.computers)}
         onDiagnostic={reportNativeComputerDiagnostic} editRequest={localComputers.editRequest}
         browserLink={localComputers.browserLink} onBrowserLinkHandled={localComputers.consumeBrowserLink}
-        computerRef={mountedComputer} computers={shouldShowNativeLogin ? localComputers.computers : mobileEmployeeComputers}
-        onNamed={localComputers.renamed} onSignIn={!hasSession ? () => { setNativeAccountRequested(true); localComputers.close(); } : undefined}
+        computerRef={mountedComputer} computers={mobileEmployeeComputers}
+        onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? () => { setNativeAccountRequested(true); localComputers.close(); } : undefined}
         sourceUrl={`${NATIVE_RUNTIME_UI_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} onCancelSetup={localComputers.cancelCreation} /></BrowserAccount.Provider>
     </View>}

@@ -23,7 +23,12 @@ export function connectPrivateMetroRefresh() {
   const raw = NativeModules.SourceCode?.scriptURL ?? NativeModules.SourceCode?.getConstants?.()?.scriptURL;
   let source;
   try { source = new URL(raw); } catch { return; }
-  if (source.protocol !== 'https:' || source.hostname !== 'metro.aglit.app') return;
+  // Signed simulator clients can use the authorized local Metro listener too.
+  // They have the same no-op native DevSettings as the private HTTPS shell.
+  const privateMetro = source.protocol === 'https:' && source.hostname === 'metro.aglit.app';
+  const loopbackMetro = ['http:', 'https:'].includes(source.protocol) &&
+    ['localhost', '127.0.0.1', '[::1]', '::1'].includes(source.hostname);
+  if (!privateMetro && !loopbackMetro) return;
   const HMRClient = require('react-native/Libraries/Utilities/HMRClient').default;
   const DevSettings = require('react-native/Libraries/Utilities/DevSettings').default;
   const key = '__aglitPrivateMetroRefresh';
@@ -65,7 +70,7 @@ export function connectPrivateMetroRefresh() {
         // Native initialization runs after the entry module. The delayed check
         // only supplies setup if RN explicitly reports that it never ran.
         if (!String(error?.message).includes('Expected HMRClient.setup() call at startup.')) throw error;
-        HMRClient.setup(Platform.OS, source.pathname.slice(1), source.hostname, source.port || null, !isPaused(), 'https');
+        HMRClient.setup(Platform.OS, source.pathname.slice(1), source.hostname, source.port || null, !isPaused(), source.protocol.slice(0, -1));
         reportMobileDevVoice('hmr-initialized');
       }
       if (!ready) reportMobileDevVoice('hmr-enabled');

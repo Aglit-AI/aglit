@@ -867,6 +867,10 @@ export function useMobileChatWebViewBridge(props: any) {
           remoteSessionId,
           remoteSessionToken,
           clientInstanceId: runtime.clientInstanceIdRef?.current ?? null,
+          verifiedIdentity: deviceRemoteSession?.verifiedAccountId === nativeSessionScopeRef.current.accountId &&
+            /^[0-9a-f]{64}$/.test(deviceRemoteSession.verifiedIdentityFingerprint ?? '')
+            ? { accountId: deviceRemoteSession.verifiedAccountId, fingerprint: deviceRemoteSession.verifiedIdentityFingerprint! }
+            : undefined,
           signingKeys: publicMobileSigningMaterial(signingKeysRef.current),
           encryptionKeys: publicMobileEncryptionMaterial(encryptionKeysWithServer),
         };
