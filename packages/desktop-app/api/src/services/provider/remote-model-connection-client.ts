@@ -19,7 +19,14 @@ type ClientSession = {
   auth?: { sessionToken: string; serverEncryptionPublicKey: string };
   pending?: Promise<void>; usedAt: number;
   challenge?: RemoteModelAuthenticationRequired;
+  challengeExpiresAt?: number;
 };
+// A remote challenge has a bounded lifetime; an expired code must not pin this client forever.
+function remoteChallengeExpiry(expiresAt: unknown, now = Date.now()): number {
+  const fallback = now + 5 * 60 * 1000;
+  const parsed = typeof expiresAt === 'string' ? Date.parse(expiresAt) : NaN;
+  return Number.isFinite(parsed) ? Math.min(fallback, Math.max(now + 1000, parsed)) : fallback;
+}
 // Native process memory only. No provider credentials or viewer private keys are
 // written to the model registry. A source OAuth session change drops old clients.
 const clients = new Map<string, ClientSession>();
@@ -67,7 +74,13 @@ export async function requestPrivateDevice(deps: {
   const { ecdh, encryptionPublicKey, signing, signingPublicKey } = held;
   const lifetime = signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000);
   if (!held.auth) {
-    if (held.challenge && !authentication) throw held.challenge;
+    if (held.challenge && !authentication) {
+      if (!held.challengeExpiresAt || Date.now() < held.challengeExpiresAt) throw held.challenge;
+      // This folder/endpoint was already selected by its owner. Re-run the normal
+      // bootstrap after expiry; the fresh challenge still requires its pairing proof.
+      held.challenge = undefined;
+      held.challengeExpiresAt = undefined;
+    }
     held.pending ??= (async () => {
       const postBootstrap = async (verification?: Record<string, unknown>): Promise<any> => {
         const requestNonce = randomBytes(32).toString('base64url');
@@ -116,6 +129,7 @@ export async function requestPrivateDevice(deps: {
       const sessionId=auth.remoteSessionId??auth.sessionId;
       if(auth.requiresTwoFactor===true) {
         const challengeId = typeof auth.challenge?.challengeId==='string' ? auth.challenge.challengeId : typeof auth.challenge?.id==='string' ? auth.challenge.id : undefined;
+        held.challengeExpiresAt = remoteChallengeExpiry(auth.challenge?.expiresAt);
         held.challenge = new RemoteModelAuthenticationRequired(challengeId, consoleUrl);
         throw held.challenge;
       }
@@ -125,6 +139,7 @@ export async function requestPrivateDevice(deps: {
         clientEncryptionPublicKey:encryptionPublicKey,clientSigningPublicKey:signingPublicKey,serverEncryptionPublicKey:auth.serverEncryptionPublicKey},deps.endpoint.identity_fingerprint);
       held.auth={sessionToken:auth.sessionToken,serverEncryptionPublicKey:auth.serverEncryptionPublicKey};
       held.challenge=undefined;
+      held.challengeExpiresAt=undefined;
     })().finally(()=>{held.pending=undefined});
     await held.pending;
   }
