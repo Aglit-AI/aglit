@@ -1,4 +1,3 @@
-import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { isCustomerHostGuestView, customerHostChatReadAvailable } from '../../../api/customer-host-transport';
 import { nativeChatReadScope } from '../../../utils/warmChatRead';
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';

@@ -3,19 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import {
-  Download,
-  Eye,
-  GitCompare,
-  Key,
-  Link,
-  List,
-  Plus,
-  RefreshCw,
-  Search,
-  Trash2,
-  Upload,
-} from 'lucide-react';
+import { Download, Eye, Key, List, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
 
 import {
   ExecuteToolsBatchIcons,
@@ -37,8 +25,7 @@ export { MarkTodoDoneRequest } from './MarkTodoDoneRequest';
 export { ViewTodosRequest } from './ViewTodosRequest';
 export { WaitRequest } from './WaitRequest';
 
-const truncateText = (value: string, maxLength: number) =>
-  value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
+
 
 const formatInlineValue = (value: unknown, maxLength = 180) => {
   if (value === null || value === undefined || value === '') return null;
@@ -95,33 +82,7 @@ const KeyValueGrid = ({
   );
 };
 
-const extractToolScript = (args: Record<string, unknown>): string | null => {
-  if (typeof args.script === 'string' && args.script.trim()) {
-    return args.script;
-  }
 
-  const proposedTool =
-    args.proposedTool && typeof args.proposedTool === 'object'
-      ? (args.proposedTool as Record<string, unknown>)
-      : null;
-
-  const files =
-    proposedTool?.files && typeof proposedTool.files === 'object'
-      ? (proposedTool.files as Record<string, unknown>)
-      : null;
-
-  if (!files) return null;
-
-  const mainScript = files['main.sh'];
-  if (typeof mainScript === 'string' && mainScript.trim()) {
-    return mainScript;
-  }
-
-  const firstScript = Object.values(files).find(
-    value => typeof value === 'string' && value.trim().length > 0
-  );
-  return typeof firstScript === 'string' ? firstScript : null;
-};
 
 // p1_system respond_to_user
 export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {

@@ -92,7 +92,7 @@ test('actual Pipeline admission takes current device model settings instead of e
  const filename=path.resolve(__dirname,'../../desktop-app/api/src/services/core/device-pipeline-agent-adapter.ts'),source=fs.readFileSync(filename,'utf8');
  const method=source.slice(source.indexOf('    async start('),source.indexOf('    async notifyRepair('));
  const js=require('esbuild').transformSync('const adapter={'+method+'};this.start=adapter.start;', {loader:'ts'}).code;
- const owner={deviceId:'original-device',employeeId:'employee-agent',workspaceId:'workspace',ownerEmail:'owner@example.test'},created=[],queued=[];
+ const owner={deviceId:'original-device',employeeId:'original-worker',workspaceId:'workspace',ownerEmail:'owner@example.test'},created=[],queued=[];
  let configured={chatProvider:'grok',chatModel:'device-model',reasoningEffort:'high'};
  const scope={storage:{},localOwner:async()=>owner,systemSettings:{getSettings:async()=>({providerSettings:configured})},
   getManagedWorkspaceAgent:async()=>({id:owner.employeeId,providerSettings:{chatProvider:'codex',chatModel:'employee-model'}}),
@@ -112,6 +112,7 @@ test('actual Pipeline admission takes current device model settings instead of e
  assert.equal(created[1].name,'Repair blocked pipeline');
  configured={};
  await assert.rejects(scope.start({...context,instruction:'No provider configured',admissionKey:'third'}),error=>error.pipelineAgentAdmissionNotStarted===true);
+ await assert.rejects(scope.start({...context,node:{employeeId:'other-employee'},instruction:'Wrong employee',admissionKey:'mismatch'}),/original laptop/);
  assert.equal(created.length,2);assert.equal(queued.length,2);
 });
 test('repair task owns routine unblocking without asking the owner to coordinate viewers',async()=>{
@@ -138,8 +139,8 @@ test('Pipeline connection source persists and uses the device pool rather than e
  const brokerScope={userModelConnections:async()=>({snapshot:async()=>snapshot})};
  vm.runInNewContext(esbuild.transformSync(broker.slice(begin,end).replace(/^export /,'')+';this.resolve=resolveUserModelConnectionId;',{loader:'ts'}).code,brokerScope);
  const handler=fs.readFileSync(path.resolve(__dirname,'../../desktop-app/api/src/services/provider/provider-request-handler.ts'),'utf8');
- const block=handler.slice(handler.indexOf('      const connectionSettings: ProviderModelSettings'),handler.indexOf('      const catalogSelection = await resolveCustomerHarnessSelection('));
- const routing={sessionModelConnectionSource:saved.modelConnectionSource,systemSettingsService:{getSettings:async()=>({providerSettings:{useModelProxy:true}})},
+ const block=handler.slice(handler.indexOf('      const useSystemConnectionSettings ='),handler.indexOf('      const catalogSelection = await resolveCustomerHarnessSelection('));
+ const routing={providerSource:'agent',sessionConfigProviderSource:undefined,sessionModelConnectionSource:saved.modelConnectionSource,systemSettingsService:{getSettings:async()=>({providerSettings:{useModelProxy:true}})},
   sessionConfigUseModelProxy:undefined,effectiveAgentProviderSettings:{useModelProxy:false,chatEndpointId:'local:codex:employee'},
   effectiveProviderForAgent:'codex',storageManager:{},hasUserModelConnectionBroker:()=>true,
   resolveUserModelConnectionId:brokerScope.resolve,resolveModelProxyPreference:require('../../runtime-api/provider/account-model.cjs').resolveModelProxyPreference};

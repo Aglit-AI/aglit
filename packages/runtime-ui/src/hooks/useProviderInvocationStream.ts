@@ -83,7 +83,7 @@ export async function streamProviderInvocation(
     const streamId = crypto.randomUUID();
     notifyStart(streamId);
 
-    let loggedCount = 0;
+
     const listener = (payload: any) => {
       try {
         const event = typeof payload === 'string' ? JSON.parse(payload) : payload;

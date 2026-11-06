@@ -1,4 +1,3 @@
-import { ROOT_EMPLOYEE_ID } from '../components/chat/dialog/types';
 import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
 /* eslint-disable max-lines */
 import React from 'react';
@@ -28,11 +27,7 @@ import { RecentConversationsPanel } from '../components/RecentConversationsPanel
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '../components/aglit/RemoteEmployeeSelector';
 import { RemoteWorkspaceHeader } from '../components/aglit/RemoteWorkspaceHeader';
-import {
-  type AglitWorkspace,
-  deriveWorkspaceTaskIdPrefix,
-  normalizePrimaryAssistantEmployeeId,
-} from '../components/aglit/aglitWorkspaceModel';
+import { type AglitWorkspace, deriveWorkspaceTaskIdPrefix } from '../components/aglit/aglitWorkspaceModel';
 import { PendingApprovalsButton } from '../components/chat/PendingApprovalsButton';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { matchesRecentChatParticipants } from '../components/recentChatFilters';

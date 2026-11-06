@@ -5,22 +5,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import {
-  CheckCircle2,
-  Download,
-  Eye,
-  GitCompare,
-  Key,
-  Layers,
-  List,
-  Plus,
-  RefreshCw,
-  Trash2,
-  Upload,
-  Volume2,
-  Wrench,
-  XCircle,
-} from 'lucide-react';
+import { CheckCircle2, Download, Eye, Key, Layers, List, Plus, RefreshCw, Trash2, Upload, Volume2, Wrench, XCircle } from 'lucide-react';
 
 import {
   ExecuteToolsBatchIcons,
@@ -47,19 +32,7 @@ export { WaitResponse } from './WaitResponse';
 const truncateText = (value: string, maxLength: number) =>
   value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
 
-const formatChangeValue = (value: unknown, maxLength = 80) => {
-  if (value === null) return 'null';
-  if (value === undefined) return 'undefined';
-  if (typeof value === 'string') {
-    return value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
-  }
-  try {
-    const json = JSON.stringify(value);
-    return json.length > maxLength ? `${json.slice(0, maxLength)}...` : json;
-  } catch {
-    return String(value);
-  }
-};
+
 
 const formatInlineValue = (value: unknown, maxLength = 180) => {
   if (value === null || value === undefined || value === '') return null;
@@ -77,16 +50,7 @@ const formatInlineValue = (value: unknown, maxLength = 180) => {
   return normalized.length > maxLength ? `${normalized.slice(0, maxLength)}...` : normalized;
 };
 
-const formatJsonBlock = (value: unknown, maxLength = 1400) => {
-  if (value === null || value === undefined || value === '') return null;
-  try {
-    const json = JSON.stringify(value, null, 2);
-    if (!json) return null;
-    return json.length > maxLength ? `${json.slice(0, maxLength)}...` : json;
-  } catch {
-    return String(value);
-  }
-};
+
 
 const extractContentText = (content: unknown): string | null => {
   if (!Array.isArray(content)) return null;
@@ -322,33 +286,7 @@ const TaskCard = ({
 const toRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 
-const extractToolScript = (args: Record<string, unknown>): string | null => {
-  if (typeof args.script === 'string' && args.script.trim()) {
-    return args.script;
-  }
 
-  const proposedTool =
-    args.proposedTool && typeof args.proposedTool === 'object'
-      ? (args.proposedTool as Record<string, unknown>)
-      : null;
-
-  const files =
-    proposedTool?.files && typeof proposedTool.files === 'object'
-      ? (proposedTool.files as Record<string, unknown>)
-      : null;
-
-  if (!files) return null;
-
-  const mainScript = files['main.sh'];
-  if (typeof mainScript === 'string' && mainScript.trim()) {
-    return mainScript;
-  }
-
-  const firstScript = Object.values(files).find(
-    value => typeof value === 'string' && value.trim().length > 0
-  );
-  return typeof firstScript === 'string' ? firstScript : null;
-};
 
 // p1_system respond_to_user
 export const FinalizeMessageResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {

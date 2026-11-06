@@ -3366,13 +3366,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     employeeId,
   ]);
 
-  const hasRemoteChatSessionContext = Boolean(
-    typeof window !== 'undefined' &&
-    /\/devices\/[^/]+\/workspaces\/[^/]+\/(?:chats\/[^/?#]+|desktop|terminal|files)(?:[/?#]|$)/.test(
-      window.location.pathname
-    ) &&
-    (sessionIdForStreams ?? currentSession?.id ?? initialSession?.id ?? sessionId)
-  );
+
 
   const voiceStoreSessionId = useMemo(() => {
     if (sessionIdForStreams) {

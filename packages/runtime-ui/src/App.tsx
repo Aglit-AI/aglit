@@ -26,7 +26,6 @@ import type { ScreenOverlayState } from '../../desktop-app/shared/native/screen-
 import analyticsService from './analytics';
 import { typedApi } from './api/desktop-api';
 import { CompanyEmailLoginDialog } from './components/CompanyEmailLoginDialog';
-import { Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { installEmployeeChatLinkInterceptor } from './components/employeeChatLinkNavigation';
 import { ToastContainer } from './components/ToastNotification';
