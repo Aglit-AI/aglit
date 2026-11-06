@@ -23,3 +23,15 @@ When an installed action or skill is missing, report the serving runtime generat
 On a source-development Mac with existing simulators and no installed Host bridge, `node packages/desktop-app/scripts/iphone/install-host-ios-device-bridge.js --simulators-only` installs the existing authenticated bridge on loopback without USB capture, Appium, physical-phone prewarming or a watchdog. Set `DEVELOPER_DIR` to the installed Xcode. It refuses to overwrite an existing bridge; refresh discovery and attach the exact available devices afterward. Keyboard input still requires the exact idb companion configuration above.
 
 Use `p1_employee` actions `discover_devices`, `attach_device` (`device_id`) and `detach_device` (`device_id`) for the current original employee's peripheral registry. Discovery and UI share the same service and return connection setup guidance. Detach only forgets an explicitly attached peripheral; it never deletes a simulator, changes phone trust or removes the primary computer. Do not treat an offline definition as a running simulator, or registration as input-driver setup. Purge disposable native simulator definitions only after verifying original-host identity, inactivity, reservations and installed-app ownership; then explicitly detach their stale registry entries.
+
+For an isolated source Computer Use Mac, simulator input can run locally behind the same admitted registered-device API without restarting a shared physical iPhone bridge. Reserve and boot the exact idle simulator first, then run:
+
+```sh
+node packages/desktop-app/scripts/iphone/setup-source-simulator-input.cjs \
+  --udid '<EXACT-UPPERCASE-UDID>' \
+  --developer-dir '<INSTALLED-XCODE>/Contents/Developer' \
+  --idb '<INSTALLED-IDB-CLIENT>' \
+  --companion '<INSTALLED-IDB-COMPANION>'
+```
+
+This verifies the original physical Mac and the described simulator/runtime, starts or reuses its private Unix-socket companion, and records only local tool paths and native IDs in `~/.aglit-ai/ios-simulator-input/config.json`. It does not boot/create devices, install dependencies, grant trust, open a TCP listener, or restart the USB bridge. The companion exits when the simulator stops or after 30 idle minutes; rerun setup after it exits. Refresh `discover_devices` and `attach_device` for the same registration to persist input capabilities. Only verified original-host source profiles use this adapter; installed/managed guests retain their existing bridge. Preserve reservation and headroom checks. Keep the physical phone owner untouched.

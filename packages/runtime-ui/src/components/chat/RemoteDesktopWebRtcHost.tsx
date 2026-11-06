@@ -896,7 +896,6 @@ const dispatchWebRtcInputMessage = async (
       deviceId: request.primaryLaptopDeviceId,
     };
     await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
-      transport: 'http',
       input: {
         sessionId,
         body: inputBody,

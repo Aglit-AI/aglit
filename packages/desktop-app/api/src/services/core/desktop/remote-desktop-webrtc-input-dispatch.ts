@@ -1574,8 +1574,8 @@ export const dispatchWebRtcInput = (
     },
     error => {
       // A native timeout may follow a completed mutation. Preserve its failed
-      // receipt so the HTTP fallback cannot replay this exact browser action.
-      if (message.target.streamType === 'browser') entry.completedAt = Date.now();
+      // receipt so HTTP fallback cannot replay this exact browser/device action.
+      if (message.target.streamType === 'browser' || message.target.registeredDeviceId) entry.completedAt = Date.now();
       else if (recentInputDispatches.get(dedupKey) === entry) recentInputDispatches.delete(dedupKey);
       throw error;
     }
