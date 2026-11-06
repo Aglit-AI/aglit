@@ -26,7 +26,6 @@ import { useTaskQueryIdentity } from '../../../hooks/useTaskQueryIdentity';
 import { useRemoteWorkspaceSelection } from '../../../hooks/useRemoteWorkspaceSelection';
 import { Dialog } from '../../Dialog';
 import { AgentDevicesSettings } from '../../settings/AgentDevicesSettings';
-import { AgentFolderSyncSettings } from '../../settings/AgentFolderSyncSettings';
 import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
 import { AgentApprovalSettingsPanel } from '../../settings/AgentApprovalSettingsPanel';
 import { AgentGlobalSkillSettingsPanel } from '../../settings/AgentGlobalSkillSettingsPanel';
@@ -67,7 +66,6 @@ export type AgentMemoryTab =
   | 'memory'
   | 'skills'
   | 'equipment'
-  | 'synced-folders'
   | 'virtual-machine'
   | 'passwords'
   | 'approvals'
@@ -467,7 +465,6 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     { id: 'passwords', label: 'Passwords', icon: <KeyRound className="h-3.5 w-3.5" /> },
     { id: 'approvals', label: 'Approval Settings', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
     { id: 'equipment', label: 'Equipment', icon: <Laptop className="h-3.5 w-3.5" /> },
-    { id: 'synced-folders', label: 'Synced folders', icon: <Laptop className="h-3.5 w-3.5" /> },
     ...(localVmSettingsAvailable ? [{ id: 'virtual-machine' as const, label: 'Virtual machine', icon: <Laptop className="h-3.5 w-3.5" /> }] : []),
     { id: 'memory', label: 'Memory', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'skills', label: 'Skills', icon: <Wrench className="h-3.5 w-3.5" /> },
@@ -1034,7 +1031,6 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
             {activeTab === 'memory' && (usesCodexMemories ? <CodexMemorySettings key={skillsScope} agentId={agentId} /> : renderLearningsTab())}
             {activeTab === 'skills' && renderSkillsTab()}
             {activeTab === 'equipment' && renderEquipmentTab()}
-            {activeTab === 'synced-folders' && <AgentFolderSyncSettings key={skillsScope} agentId={agentId} />}
             {activeTab === 'passwords' && renderPasswordsTab()}
             {activeTab === 'approvals' && renderApprovalSettingsTab()}
             {activeTab === 'models' && <AgentModelsSettings key={skillsScope} agentId={agentId} providerSettings={agentConfig?.providerSettings} />}
