@@ -850,16 +850,14 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         baseUrl.searchParams.set('e2e', '1');
       }
 
-      if (runtimeAPI.isUserRemoteContext()) {
-        const clientInstanceId = getRemoteSessionClientId();
-        if (clientInstanceId) {
-          baseUrl.searchParams.set('clientInstanceId', clientInstanceId);
-        }
+      const clientInstanceId = getRemoteSessionClientId();
+      if (clientInstanceId) {
+        baseUrl.searchParams.set('clientInstanceId', clientInstanceId);
       }
     }
 
     const unsignedUrl = baseUrl.toString();
-    const signedUrl = runtimeAPI.isUserRemoteContext()
+    const signedUrl = isRemote
       ? await runtimeAPI.signSecurityUrl(unsignedUrl)
       : unsignedUrl;
     return {

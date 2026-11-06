@@ -643,11 +643,9 @@ async function getWebSocketConnection(options?: { e2eEnabled?: boolean }): Promi
     if (options?.e2eEnabled) {
       baseUrl.searchParams.set('e2e', '1');
     }
-    if (runtimeAPI.isUserRemoteContext()) {
-      const clientInstanceId = getRemoteSessionClientId();
-      if (clientInstanceId) {
-        baseUrl.searchParams.set('clientInstanceId', clientInstanceId);
-      }
+    const clientInstanceId = getRemoteSessionClientId();
+    if (clientInstanceId) {
+      baseUrl.searchParams.set('clientInstanceId', clientInstanceId);
     }
   }
 

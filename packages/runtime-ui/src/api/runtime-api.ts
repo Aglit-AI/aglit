@@ -4140,12 +4140,8 @@ export class RuntimeAPI {
     }
 
     const source = options?.source ?? 'runtime-api';
-    const requiresUserSessionEncryption =
-      this.isUserRemoteContext() && !hasRemoteWorkspaceContext(getRemoteRuntime());
-    if (!requiresUserSessionEncryption) {
-      return { ready: true, e2eEnabled: false, aesKeyBase64: null };
-    }
-
+    // Every remote device route uses the verified endpoint session, including
+    // device-scoped mobile/workspace surfaces. Route classification is not crypto readiness.
     let sessionToken = getRemoteSessionToken();
     if (!sessionToken && isMobileRemoteEmbedContext()) {
       await requestMobileRemoteSessionMaterial();
@@ -4161,7 +4157,7 @@ export class RuntimeAPI {
       };
     }
 
-    if (this.isUserRemoteContext()) {
+    {
       const identityAccount = getRemoteUserEmail()?.trim().toLowerCase();
       const identityDeviceId = getRemoteDeviceId();
       if (!identityAccount || !identityDeviceId) {
