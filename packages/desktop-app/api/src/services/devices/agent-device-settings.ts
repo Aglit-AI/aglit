@@ -7,6 +7,7 @@ import {
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { managedRuntimeCatalog } from '../core/managed-runtime-data';
+import { prepareAppDevice } from './app-device-surfaces';
 import { discoverAgentPhones } from './agent-phone-discovery';
 import { resolveEmployeeDeviceInventory, type RegisteredDeviceScope } from './registered-device-service';
 
@@ -164,4 +165,46 @@ export function detachAgentDevice(storage: FileStorageManager, scope: DeviceSett
   });
   mutation = operation;
   return operation;
+}
+
+/** Register any already-authorized visual device surface through the same serialized
+ * attachment store. Stable logical identity survives a control-app window relaunch. */
+export function registerAgentDevice(storage: FileStorageManager, scope: DeviceSettingsScope,
+  loadAssignments: () => Promise<EmployeeDeviceAssignment[]>, input: Record<string,unknown>,
+  registry: RegisteredDeviceCatalog = catalog) {
+  const operation = mutation.catch(() => {}).then(async () => {
+    await scope.assertCurrent();
+    const assignments = await loadAssignments();
+    const {assignment} = resolveEmployeeDeviceInventory(registry, assignments, scope);
+    const device = await prepareAppDevice(scope, input);
+    const phones = await read(storage, scope.workspaceId);
+    const existing = phones.findIndex(entry => entry.device.deviceId === device.device.deviceId);
+    if (existing >= 0 && (phones[existing].employeeId !== assignment.employeeId ||
+        phones[existing].agentId !== scope.agentId || phones[existing].primaryLaptopDeviceId !== scope.primaryLaptopDeviceId ||
+        phones[existing].connection.transport !== 'app'))
+      throw new DeviceSettingsError('Original device owner required.', 409);
+    if (existing < 0 && (phones.length >= 160 || registry.devices.some(entry => entry.descriptor.deviceId === device.device.deviceId) ||
+        assignments.some(entry => entry.additionalDeviceIds.includes(device.device.deviceId))))
+      throw new DeviceSettingsError('Device identity is already registered or the attachment limit was reached.', 409);
+    const attachment = {...device,employeeId:assignment.employeeId};
+    const definition = {descriptor:device.device,workspaceIds:[scope.workspaceId]};
+    const runtime = {deviceId:device.device.deviceId,connection:device.connection,availability:'unknown' as const};
+    const candidate = normalizeRegisteredDeviceCatalog({
+      devices:[...registry.devices.filter(entry => entry.descriptor.deviceId !== runtime.deviceId),definition],
+      runtimeRegistrations:[...registry.runtimeRegistrations.filter(entry => entry.deviceId !== runtime.deviceId),runtime]});
+    const updatedAssignments = assignments.map(entry => entry.employeeId === assignment.employeeId
+      ? {...entry,additionalDeviceIds:[...new Set([...entry.additionalDeviceIds,runtime.deviceId])]} : entry);
+    validateEmployeeDeviceRegistrations(candidate.devices.filter(entry => entry.workspaceIds.includes(scope.workspaceId))
+      .map(entry => entry.descriptor),updatedAssignments,updatedAssignments.map(entry => entry.employeeId));
+    // Revalidate the exact native window and employee immediately before committing metadata.
+    await prepareAppDevice(scope,input); await scope.assertCurrent();
+    await storage.put<Stored>(namespace,scope.workspaceId,{version:1,phones:existing < 0 ? [...phones,attachment] :
+      phones.map((entry,index) => index === existing ? attachment : entry)});
+    const definitionIndex = registry.devices.findIndex(entry => entry.descriptor.deviceId === runtime.deviceId);
+    if (definitionIndex < 0) registry.devices.push(definition); else registry.devices[definitionIndex] = definition;
+    const runtimeIndex = registry.runtimeRegistrations.findIndex(entry => entry.deviceId === runtime.deviceId);
+    if (runtimeIndex < 0) registry.runtimeRegistrations.push(runtime); else registry.runtimeRegistrations[runtimeIndex] = runtime;
+    return getAgentDeviceSettings(storage,scope,await loadAssignments(),registry);
+  });
+  mutation = operation; return operation;
 }

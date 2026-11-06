@@ -608,8 +608,18 @@ export function WebRtcLiveStreamHeaderControls({
         <Power className="h-4 w-4" aria-hidden="true" />
       ) : button.icon === 'volume-up' ? (
         <Volume2 className="h-4 w-4" aria-hidden="true" />
-      ) : (
+      ) : button.icon === 'volume-down' ? (
         <Volume className="h-4 w-4" aria-hidden="true" />
+      ) : (
+        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          {button.icon === 'camera' ? <><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6l2-3h4l2 3"/></> :
+            button.icon === 'play' ? <path d="M7 4l14 8-14 8z"/> :
+            button.icon === 'pause' ? <><path d="M8 4v16M16 4v16"/></> :
+            button.icon === 'stop' ? <rect x="5" y="5" width="14" height="14" rx="1"/> :
+            button.icon === 'refresh' ? <><path d="M20 10a8 8 0 10-1 8M20 3v7h-7"/></> :
+            button.icon === 'settings' ? <><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></> :
+            <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>}
+        </svg>
       );
     pushAction(
       button.id,

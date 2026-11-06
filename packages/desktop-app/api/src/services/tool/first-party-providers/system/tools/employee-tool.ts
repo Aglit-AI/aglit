@@ -105,7 +105,7 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    if (['discover_devices', 'attach_device', 'detach_device'].includes(String(args.action))) {
+    if (['discover_devices', 'attach_device', 'detach_device', 'list_device_interfaces', 'register_device'].includes(String(args.action))) {
       if (!validateGeneratedToolInput('p1_employee', args).ok)
         return this.createErrorResult('Invalid employee device input.');
       return this.createSuccessResult(await employeeDeviceSettings(args, context));

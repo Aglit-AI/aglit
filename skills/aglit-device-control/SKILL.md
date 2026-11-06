@@ -1,6 +1,6 @@
 ---
 name: aglit-device-control
-description: Integrate or control physical devices, simulators and emulators through the shared desktop WebRTC event contract and existing device transports. Use for device controls, custom toolbar actions/icons and missing keyboard, touch or scrolling support.
+description: Integrate physical devices, simulators and app-backed peripherals with the shared desktop WebRTC interface. Use for registration, device controls, custom toolbar actions/icons and keyboard, touch or scrolling support.
 ---
 
 Use `packages/types/src/device-control.ts` as the shared command and action contract. `DeviceControlEvent` is the existing desktop WebRTC message without routing. A device declares supported inputs and actions (ID, label, icon and key event); do not add an enabled flag or a second UI command vocabulary.
@@ -32,3 +32,10 @@ node packages/desktop-app/scripts/iphone/setup-source-simulator-input.cjs \
 This verifies the original physical Mac and the described simulator/runtime, starts or reuses its private Unix-socket companion, and records only local tool paths and native IDs in `~/.aglit-ai/ios-simulator-input/config.json`. It does not boot/create devices, install dependencies, grant trust, open a TCP listener, or restart the USB bridge. The companion exits when the simulator stops or after 30 idle minutes; rerun setup after it exits. Refresh `discover_devices` and `attach_device` for the same registration to persist input capabilities. Only verified original-host source profiles use this adapter; installed/managed guests retain their existing bridge. Preserve reservation and headroom checks. Keep the physical phone owner untouched.
 
 Original native Android discovery can reuse an already-authorized loopback ADB server when platform tools are installed. It never starts ADB or enables network listening. Continuous video can use the explicitly installed pinned artifact from node packages/desktop-app/scripts/android/install-video-server.cjs; explicit encoder environment configuration remains authoritative. Follow the packaged device-control skill for setup and actual viewer verification.
+
+
+For arbitrary devices, use p1_employee list_device_interfaces to choose an exact live native app/window and inspect its declared control interface. register_device takes a stable device_key, display_name, kind (printer or peripheral), app_id, window_id and control_interface. Read back inventory; re-register the same logical key when its control window changes. Equipment → Register another device invokes this same service and authorization; Phone or existing simulator remains the selector for native devices.
+
+Use an existing vendor app, or create a full-screen localhost video/status UI with controls and open it in a dedicated native browser window. Register that exact window through the existing app capture/input transport; a raw endpoint is not an admitted URL proxy. appControlInterface declares the supported desktop events; custom buttons send verified key-press events through the shared dispatcher. Native gesture, fileDrop and held-key events remain unsupported. An icon does not implement its corresponding action.
+
+For Bambu, use Studio's existing paired printer view, register its live com.bambulab.bambu-studio window as Bambu Studio (printer control), and verify status/camera while preserving any active print. There is no special native Bambu tool to install. The packaged device-control skill contains the full registration procedure, interface example and action icons; preserve its simulator setup, authenticated URL and expand-before-input guidance.

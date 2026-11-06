@@ -130,8 +130,8 @@ export type DeviceControlEvent = WebRtcInputMessage extends infer E
 export type DeviceControlAction = {
   id: string;
   label: string;
-  icon: 'home' | 'back' | 'power' | 'volume-up' | 'volume-down';
-  event: Extract<DeviceControlEvent, { type: 'key' }>;
+  icon: 'home' | 'back' | 'power' | 'volume-up' | 'volume-down' | 'camera' | 'play' | 'pause' | 'stop' | 'refresh' | 'settings' | 'custom';
+  event: Pick<Extract<DeviceControlEvent, { type: 'key' }>, 'type' | 'key' | 'repeat' | 'modifiers'> & { keyEvent?: 'press' };
 };
 export interface DeviceControlInterface {
   inputs: readonly DeviceControlEvent['type'][];
@@ -167,4 +167,43 @@ export function appControlInterface(capabilities: readonly string[]): DeviceCont
     inputs.push('move', 'mouseDown', 'mouseUp', 'mouseDrag', 'click', 'drag', 'scroll');
   if (capabilities.includes('text_input')) inputs.push('type', 'key', 'clipboard');
   return { inputs, actions: [] };
+}
+
+/** Validate declarations at persistence and public projection boundaries. No routing or code. */
+export function parseDeviceControlInterface(value: unknown): {inputs: DeviceControlEvent['type'][]; actions: DeviceControlAction[]} {
+  const fail = (): never => { throw Error('Invalid device control interface'); };
+  const object = (entry: unknown): Record<string, unknown> =>
+    entry && typeof entry === 'object' && !Array.isArray(entry) ? entry as Record<string, unknown> : fail();
+  const fields = (entry: Record<string, unknown>, allowed: string[]) => {
+    if (Object.keys(entry).some(key => !allowed.includes(key))) fail();
+  };
+  const source = object(value); fields(source, ['inputs', 'actions']);
+  const events = ['focus','move','mouseDown','mouseUp','mouseDrag','click','drag','scroll','gesture','type','key','clipboard','fileDrop'];
+  if (!Array.isArray(source.inputs) || source.inputs.length > events.length ||
+      source.inputs.some(input => typeof input !== 'string' || !events.includes(input)) ||
+      new Set(source.inputs).size !== source.inputs.length || !Array.isArray(source.actions) || source.actions.length > 16) fail();
+  const ids = new Set<string>();
+  const actions = (source.actions as unknown[]).map(value => {
+    const action = object(value); fields(action, ['id','label','icon','event']);
+    if (typeof action.id !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(action.id) || ids.has(action.id) ||
+        typeof action.label !== 'string' || !action.label.trim() || action.label.length > 80 ||
+        !['home','back','power','volume-up','volume-down','camera','play','pause','stop','refresh','settings','custom'].includes(String(action.icon))) fail();
+    ids.add(action.id as string);
+    const event = object(action.event); fields(event, ['type','key','repeat','keyEvent','modifiers']);
+    if (event.type !== 'key' || typeof event.key !== 'string' || !event.key.trim() || event.key.length > 128 ||
+        event.keyEvent !== undefined && event.keyEvent !== 'press' ||
+        event.repeat !== undefined && (!Number.isInteger(event.repeat) || Number(event.repeat) < 1 || Number(event.repeat) > 32)) fail();
+    let modifiers: Extract<DeviceControlEvent,{type:'key'}>['modifiers'];
+    if (event.modifiers !== undefined) {
+      const value = object(event.modifiers); fields(value, ['shift','control','option','command']);
+      if (Object.values(value).some(flag => typeof flag !== 'boolean')) fail();
+      modifiers = { ...value };
+    }
+    return {id:action.id as string, label:action.label as string, icon:action.icon as DeviceControlAction['icon'],
+      event:{type:'key' as const,key:event.key as string,
+        ...(event.keyEvent ? {keyEvent:'press' as const} : {}),
+        ...(event.repeat !== undefined ? {repeat:Number(event.repeat)} : {}), ...(modifiers ? {modifiers} : {})}};
+  });
+  if (actions.length && !(source.inputs as string[]).includes('key')) fail();
+  return {inputs:[...source.inputs as DeviceControlEvent['type'][]], actions};
 }

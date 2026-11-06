@@ -1,3 +1,4 @@
+import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { registeredAppWindow } from './app-device-surfaces';
 import { customerPhoneScope } from './customer-phone-scope';
 import { randomUUID } from 'node:crypto';
@@ -84,8 +85,8 @@ export async function dispatchRegisteredDeviceInput(
   if (connection.transport === 'app') {
     actionCapability = message.type === 'type' || message.type === 'clipboard' || message.type === 'key'
       ? 'text_input' : 'pointer_input';
-    const descriptor = catalog.devices.find(entry => entry.descriptor.deviceId === registeredDeviceId)?.descriptor;
-    const control = appControlInterface(descriptor?.capabilities ?? []);
+    const descriptor = normalizeRegisteredDeviceCatalog(catalog).devices.find(entry => entry.descriptor.deviceId === registeredDeviceId)?.descriptor;
+    const control = descriptor?.controlInterface ?? appControlInterface(descriptor?.capabilities ?? []);
     if (message.type !== 'focus')
       resolveAssignedDeviceConnection(catalog, assignments, {agentId,workspaceId,primaryLaptopDeviceId},
         registeredDeviceId, actionCapability, primaryLaptopDeviceId);

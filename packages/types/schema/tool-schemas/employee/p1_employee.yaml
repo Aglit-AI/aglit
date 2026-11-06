@@ -7,6 +7,8 @@ p1_employee:
     - reject_pending_tool
     - list
     - list_devices
+    - list_device_interfaces
+    - register_device
     - discover_devices
     - attach_device
     - detach_device
@@ -17,6 +19,8 @@ p1_employee:
     - get_run
   inputSchema:
     oneOf:
+      - $ref: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesInput
+      - $ref: ./device_settings.yaml#/$defs/P1EmployeeRegisterDeviceInput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeDiscoverDevicesInput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeAttachDeviceInput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeDetachDeviceInput
@@ -41,6 +45,8 @@ p1_employee:
     discriminator:
       propertyName: action
       mapping:
+        list_device_interfaces: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesInput
+        register_device: ./device_settings.yaml#/$defs/P1EmployeeRegisterDeviceInput
         discover_devices: ./device_settings.yaml#/$defs/P1EmployeeDiscoverDevicesInput
         attach_device: ./device_settings.yaml#/$defs/P1EmployeeAttachDeviceInput
         detach_device: ./device_settings.yaml#/$defs/P1EmployeeDetachDeviceInput
@@ -64,6 +70,7 @@ p1_employee:
         pause_until: ./pause_until.yaml#/$defs/P1EmployeePauseUntilInput
   outputSchema:
     oneOf:
+      - $ref: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesOutput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeDeviceSettingsOutput
       - $ref: ./restart_vm.yaml#/$defs/P1EmployeeRestartVmOutput
       - $ref: ./list.yaml#/$defs/P1EmployeeListOutput

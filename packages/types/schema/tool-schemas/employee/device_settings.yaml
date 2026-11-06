@@ -31,6 +31,49 @@ $defs:
     required: [success, action, inventory]
     properties:
       success: {type: boolean, const: true}
-      action: {type: string, enum: [discover_devices, attach_device, detach_device]}
+      action: {type: string, enum: [discover_devices, attach_device, detach_device, register_device]}
       inventory:
         $ref: ../../runtime-api.openapi.yaml#/components/schemas/AgentDeviceSettings
+
+  P1EmployeeListDeviceInterfacesInput:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action:
+        type: string
+        const: list_device_interfaces
+        description: List live native control windows on this employee's original host. Select an exact window to register a vendor app or a dedicated localhost UI; does not enroll hardware or grant access.
+  P1EmployeeRegisterDeviceInput:
+    type: object
+    additionalProperties: false
+    required: [action, device_key, display_name, kind, app_id, window_id, control_interface]
+    properties:
+      action: {type: string, const: register_device}
+      device_key: {type: string, pattern: '^[A-Za-z0-9._-]{1,80}$', description: Stable logical device key on this original host. Reuse it when updating the same device after its control window changes.}
+      display_name: {type: string, minLength: 1, maxLength: 120}
+      kind: {type: string, enum: [printer, peripheral]}
+      app_id: {type: string, minLength: 1, maxLength: 1024, description: Exact app_id from list_device_interfaces.}
+      window_id: {type: string, pattern: '^[1-9][0-9]{0,15}$', description: Exact live window_id from list_device_interfaces.}
+      control_interface:
+        $ref: ../../runtime-api.openapi.yaml#/components/schemas/DeviceControlInterface
+  P1EmployeeListDeviceInterfacesOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, interfaces]
+    properties:
+      success: {type: boolean, const: true}
+      action: {type: string, const: list_device_interfaces}
+      interfaces:
+        type: array
+        maxItems: 80
+        items:
+          type: object
+          additionalProperties: false
+          required: [app_id, window_id, display_name, control_interface]
+          properties:
+            app_id: {type: string}
+            window_id: {type: string}
+            display_name: {type: string}
+            control_interface:
+              $ref: ../../runtime-api.openapi.yaml#/components/schemas/DeviceControlInterface

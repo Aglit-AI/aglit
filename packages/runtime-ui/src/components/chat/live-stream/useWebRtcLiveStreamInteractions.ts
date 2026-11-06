@@ -5545,11 +5545,12 @@ export const useWebRtcLiveStreamInteractions = ({
   }, [buildPlatformClipboardModifiers, interaction, syncBrowserClipboardToRemote]);
 
   const handleDeviceButton = useCallback(
-    (key: string) => {
-      if (!interaction.isReady) return;
+    (event: Extract<DeviceControlEvent,{type:'key'}>) => {
+      if (!interaction.isReady || (event.keyEvent && event.keyEvent !== 'press')) return;
       flushPendingKeyboardType();
       setPendingModifier(null);
-      void interaction.key({ key, reason: 'User device navigation button', modifiers: {} });
+      void interaction.key({ key:event.key, repeat:event.repeat, reason: 'User device action',
+        modifiers:event.modifiers ?? {} });
     },
     [flushPendingKeyboardType, interaction]
   );

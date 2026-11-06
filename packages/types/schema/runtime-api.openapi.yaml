@@ -1404,6 +1404,47 @@ components:
         receiver verifies its existing session owner and workspace, and an exact task/run for
         employee destinations. sourceRunId is absent for unticketed manager senders; targetTaskId is
         absent for manager inboxes.
+    DeviceControlInterface:
+      type: object
+      additionalProperties: false
+      required: [inputs, actions]
+      description: Supported existing desktop events and declarative toolbar key actions. Contains no transport, credentials or executable code.
+      properties:
+        inputs:
+          type: array
+          uniqueItems: true
+          maxItems: 13
+          items:
+            type: string
+            enum: [focus, move, mouseDown, mouseUp, mouseDrag, click, drag, scroll, gesture, type, key, clipboard, fileDrop]
+        actions:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, label, icon, event]
+            properties:
+              id: {type: string, pattern: '^[A-Za-z0-9._-]{1,64}$'}
+              label: {type: string, minLength: 1, maxLength: 80}
+              icon: {type: string, enum: [home, back, power, volume-up, volume-down, camera, play, pause, stop, refresh, settings, custom]}
+              event:
+                type: object
+                additionalProperties: false
+                required: [type, key]
+                properties:
+                  type: {type: string, enum: [key]}
+                  key: {type: string, minLength: 1, maxLength: 128}
+                  keyEvent: {type: string, enum: [press]}
+                  repeat: {type: integer, minimum: 1, maximum: 32}
+                  modifiers:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                      shift: {type: boolean}
+                      control: {type: boolean}
+                      option: {type: boolean}
+                      command: {type: boolean}
     RegisteredDeviceDescriptor:
       type: object
       additionalProperties: false
@@ -1420,6 +1461,8 @@ components:
         kind:
           type: string
           enum: [laptop, phone, tablet, printer, peripheral]
+        controlInterface:
+          $ref: '#/components/schemas/DeviceControlInterface'
         runtime:
           type: object
           additionalProperties: false

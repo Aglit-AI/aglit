@@ -312,10 +312,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     registeredDeviceId && assignedDevices.selected?.kind !== 'laptop'
   );
   const selectedDeviceInterface = selectedPeripheral && assignedDevices.selected
-    ? ['ios', 'android'].includes(assignedDevices.selected.platform ?? '')
+    ? assignedDevices.selected.controlInterface ?? (['ios', 'android'].includes(assignedDevices.selected.platform ?? '')
       ? phoneControlInterface(assignedDevices.selected.platform === 'android' ? 'android' : 'ios',
           assignedDevices.selected.capabilities)
-      : appControlInterface(assignedDevices.selected.capabilities)
+      : appControlInterface(assignedDevices.selected.capabilities))
     : undefined;
   const desktopWebAuthn = useDesktopWebAuthnViewer(JSON.stringify([
     mediaScopeKey, webrtcStreamId, agentId, streamType, selectedPeripheral,
@@ -1356,14 +1356,11 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
   const selectedPhone = selectedPeripheral &&
     (assignedDevices.selected?.platform === 'ios' || assignedDevices.selected?.platform === 'android');
-  const phoneHardwareButtons = selectedPhone && assignedDevices.selected
-    ? phoneControlInterface(assignedDevices.selected.platform === 'android' ? 'android' : 'ios',
-        assignedDevices.selected.capabilities).actions
-    : undefined;
+  const phoneHardwareButtons = selectedDeviceInterface?.actions;
 
   const handlePhoneHardwareButton = useCallback((id: string) => {
     const action = phoneHardwareButtons?.find(action => action.id === id);
-    if (action) handleDeviceButton(action.event.key);
+    if (action) handleDeviceButton(action.event);
   }, [phoneHardwareButtons, handleDeviceButton]);
 
   const deviceSelector = streamType === 'desktop' ? (

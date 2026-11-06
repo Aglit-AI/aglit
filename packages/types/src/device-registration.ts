@@ -1,3 +1,4 @@
+import { parseDeviceControlInterface } from './device-control';
 import type {
   EmployeeDeviceAssignment,
   RegisteredDeviceDescriptor,
@@ -145,6 +146,7 @@ export function getEmployeeRegisteredDevices(
       kind: device.kind,
       capabilities: [...device.capabilities],
       ...(device.runtime ? { runtime: { ...device.runtime } } : {}),
+      ...(device.controlInterface ? { controlInterface: parseDeviceControlInterface(device.controlInterface) } : {}),
       capabilityLabels: device.capabilities.map(capability => capabilityLabels[capability]),
       ...(device.platform ? { platform: device.platform } : {}),
       ...(device.icon ? { icon: device.icon } : {}),
@@ -213,6 +215,7 @@ export function projectRegisteredDevice(value: unknown): RegisteredDeviceDescrip
     displayName,
     kind: device.kind as RegisteredDeviceDescriptor['kind'],
     ...(runtime ? { runtime } : {}),
+    ...(device.controlInterface !== undefined ? { controlInterface: parseDeviceControlInterface(device.controlInterface) } : {}),
     capabilities: [...new Set(device.capabilities)] as RegisteredDeviceDescriptor['capabilities'],
     capabilityLabels: [
       ...new Set(device.capabilities as RegisteredDeviceDescriptor['capabilities']),
@@ -234,7 +237,7 @@ export interface RegisteredDeviceDefinition {
 /** Private runtime routing. Never serialize this structure into an inventory response. */
 export type RegisteredDeviceConnection =
   | { transport: 'desktop'; hostDeviceId: string }
-  | { transport: 'app'; hostDeviceId: string; appId: string }
+  | { transport: 'app'; hostDeviceId: string; appId: string; windowId?: string }
   | { transport: 'ios_bridge'; hostDeviceId: string; udid: string; bridgeUrl: string; simulatorRuntimeId?: string }
   | { transport: 'adb'; hostDeviceId: string; serial: string; host: string; port: number; avdName?: string };
 
@@ -347,9 +350,11 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
     } else if (connection.transport === 'app') {
       const appId = requiredString(connection.appId, 'control app identity');
       if (!['printer', 'peripheral'].includes(target.descriptor.kind) ||
-          target.descriptor.platform !== 'other' || !/^[A-Za-z0-9][A-Za-z0-9._-]{2,255}$/.test(appId))
+          target.descriptor.platform !== 'other' || appId.length > 1024 || /[\x00-\x1f]/.test(appId))
         throw Error('App control requires an explicit peripheral and native app identity');
-      routing = { transport: 'app', hostDeviceId, appId };
+      const windowId = connection.windowId === undefined ? undefined : requiredString(connection.windowId, 'control window');
+      if (windowId !== undefined && !/^[1-9][0-9]{0,15}$/.test(windowId)) throw Error('Invalid registered control window');
+      routing = { transport: 'app', hostDeviceId, appId, ...(windowId ? {windowId} : {}) };
     } else if (connection.transport === 'ios_bridge') {
       if (target.descriptor.platform !== 'ios')
         throw new Error('iOS transport requires an iOS device');
@@ -397,7 +402,7 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
     if (routing.transport === 'adb' && /^emulator-/.test(routing.serial) && !target.descriptor.runtime)
       throw new Error('Android emulator registration requires explicit runtime identity');
     if (routing.transport !== 'desktop') {
-      const nativeId = routing.transport === 'ios_bridge' ? routing.udid.toLowerCase().replace(/-/g, '') : routing.transport === 'app' ? 'app:' + routing.appId : routing.serial;
+      const nativeId = routing.transport === 'ios_bridge' ? routing.udid.toLowerCase().replace(/-/g, '') : routing.transport === 'app' ? 'app:' + JSON.stringify([routing.appId,routing.windowId ?? null]) : routing.serial;
       const identity = JSON.stringify([hostDeviceId, nativeId]);
       if (nativeIdentities.has(identity)) throw Error('Duplicate native device registration on original host');
       nativeIdentities.add(identity);
