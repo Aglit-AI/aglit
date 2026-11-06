@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type RuntimeApi } from '@aglit-ai/types';
+import { type RuntimeApi, type ToolInput } from '@aglit-ai/types';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useCreateTask, useRunTask } from '../../hooks/useTasks';
 
@@ -20,8 +20,12 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
   const createSetupTask = useCreateTask(taskScope, Boolean(hostId));
   const runSetupTask = useRunTask(taskScope, Boolean(hostId));
   const deviceAction = useCallback(async (action: 'discover_devices' | 'attach_device' | 'detach_device', device_id?: string) => {
+    type DeviceArgs = Extract<ToolInput<'p1_employee'>, { action: 'discover_devices' | 'attach_device' | 'detach_device' }>;
+    if (action !== 'discover_devices' && !device_id) throw Error('Select a detected device first.');
+    const args: DeviceArgs = action === 'discover_devices' ? { action } :
+      action === 'attach_device' ? { action, device_id: device_id! } : { action, device_id: device_id! };
     const result = await executeTool({ toolName: 'p1_employee', agentId, persistExecution: action !== 'discover_devices',
-      args: { action, ...(device_id ? { device_id } : {}) },
+      args,
       x_aglit_ai_tool_reason: action === 'discover_devices' ? 'Discover connected devices' :
         action === 'attach_device' ? 'Register selected device' : 'Remove selected device registration' });
     const response = result.data as unknown as { inventory?: Inventory } | undefined;
