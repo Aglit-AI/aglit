@@ -8,7 +8,7 @@ export const DEFAULT_BROWSER_HOME = getRemoteSurfaceHostUrl().replace(/\/+$/, ''
 export function browserAccountOrigin(value: string): string | undefined {
   try {
     const origin = new URL(value).origin;
-    return ['https://console.aglit.ai', 'https://console.aglit.app',readMobileAccountServer().origin].includes(origin) ? origin : undefined;
+    return [new URL(getRemoteSurfaceHostUrl()).origin, readMobileAccountServer().origin].includes(origin) ? origin : undefined;
   } catch { return undefined; }
 }
 
