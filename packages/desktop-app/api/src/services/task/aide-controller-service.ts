@@ -292,7 +292,7 @@ export class AideControllerService {
   /** Only the admission service's persisted authenticated chat amendment may replace
    * criteria. Its acceptedManagedGoal preserves a package's immutable definition.
    * Existing leaves settle first; pauses/failures never authorize a new worker. */
-  async reconcileAcceptedChatGoal(task: Task, runId: string, occurrence: AideControllerHost['occurrence'], nativeRun: AideControllerHost['run'], acceptedManagedGoal?: string): Promise<boolean> {
+  async reconcileAcceptedChatGoal(task: Task, runId: string, occurrence: AideControllerHost['occurrence'], nativeRun: AideControllerHost['run'], acceptedManagedGoal?: string, persistAcceptedDefinition?: () => Promise<unknown>): Promise<boolean> {
     return this.serialized(runId, async () => {
       const journal = await this.read(runId, task.id);
       const managedSource = (task as Task & { managedSource?: unknown }).managedSource;
@@ -318,6 +318,9 @@ export class AideControllerService {
         if (current.taskId !== child.taskId || current.sessionId !== child.sessionId)
           throw new Error('Original child occurrence binding changed during goal reconciliation');
       }
+      // Do not replace the live definition while a prior child still owns work.
+      // The authenticated admission projects it only after every child settles.
+      await persistAcceptedDefinition?.();
       journal.goalRevisions = [...journal.goalRevisions ?? [], {
         goal: journal.goal, goalSha256: journal.goalSha256, definitionSha256: journal.definitionSha256,
         criteria: journal.criteria, records: journal.records, intent: journal.intent, reviewer: journal.reviewer,
