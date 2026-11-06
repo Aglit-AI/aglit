@@ -264,7 +264,9 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
   if(firstBoot)directLogFd=fs.openSync(logPath,fs.constants.O_CREAT|fs.constants.O_RDWR|fs.constants.O_APPEND,0o600);
   // The OS writes first-boot output directly: a blocked Electron event loop must
   // not delay the Worker's native resume/failure observations.
-  const c:OwnedEngine=firstBoot?spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:['pipe',directLogFd!,directLogFd!]}):spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:'pipe'});
+  const spawned=firstBoot?spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:['pipe',directLogFd!,directLogFd!]}):spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:'pipe'});
+  if(!spawned.stdin){spawned.kill();throw Error('Original native engine input pipe unavailable');}
+  const c:OwnedEngine=Object.assign(spawned,{stdin:spawned.stdin});
   const runningFile=path.join(paths.machine,'running.json'),runningJson=JSON.stringify({pid:c.pid,vmId:r.vmId,sshPort:s.sshPort,vncPort:s.vncPort});
   let launchFailure:Error|undefined;c.once('error',error=>{launchFailure=error;});c.stdin.on('error',()=>{});live.set(this.root,c);if(process.env.NODE_ENV==='development')sourceConsoleOwnership.set(c,{record:recordBytes,settings:settingsBytes,diskDev:original.dev,diskIno:original.ino});
   const log=firstBoot?undefined:fs.createWriteStream(logPath,{flags:'a',mode:0o600});if(log){c.stdout!.pipe(log,{end:false});c.stderr!.pipe(log,{end:false});}

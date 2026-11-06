@@ -334,7 +334,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
         }
         const result = await service.dispatch({ model: input.model_id, ...(input.connection_id ? { connection_id: input.connection_id } : {}),
           store: false, stream: true, instructions: 'Reply concisely.',
-          input: [{ role: 'user', content: [{ type: 'input_text', text: 'Reply exactly AGLIT_MODEL_OK' }] }] }, AbortSignal.timeout(90000));
+          input: 'Reply exactly AGLIT_MODEL_OK' }, AbortSignal.timeout(90000));
         try {
           let output = '', size = 0;
           const decoder = new TextDecoder();

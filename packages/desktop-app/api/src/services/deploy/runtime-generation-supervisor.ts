@@ -245,7 +245,7 @@ type SupervisorState = {
 /** Readback from the original native supervisor's status endpoint. */
 export type RuntimeSupervisorStatusResponse = {
   success: boolean;
-  supervisor: SupervisorState & { capabilities?: { warmUpdaterPolicyVersion?: number } };
+  supervisor: SupervisorState & { capabilities?: { warmUpdaterPolicyVersion?: number; ordinaryQuitVersion?: number }; process?: { pid: number } };
 };
 
 export type SupervisorOptions = {

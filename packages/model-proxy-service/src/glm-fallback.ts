@@ -308,7 +308,7 @@ export async function forwardGlmFallback(
         authorization: `Bearer ${config.glmFallbackApiKey.trim()}`,
         'x-session-affinity': affinity,
       },
-      body,
+      body: new Uint8Array(body),
       signal,
       redirect: 'error',
     });

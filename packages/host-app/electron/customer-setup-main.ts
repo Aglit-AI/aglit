@@ -361,7 +361,7 @@ export function mountCustomerSetup(deps: {
           await deps.storage.put(completionNamespace, completionKey(enrollment), receipt);
           expectedCompletion = JSON.stringify(receipt);
           await assertSavedSetup();
-        } else if (result.employeeId !== completed.employeeId) {
+        } else if (!completed || result.employeeId !== completed.employeeId) {
           throw Error('Mini computer enrollment receipt does not match its original identity');
         }
         nativeValidation.set(enrollment.options.vmId, validation);
@@ -576,7 +576,7 @@ export function mountCustomerSetup(deps: {
           await deps.accounts.oauthAccount(scope, input.provider, 'connect', controller.signal,
             async owner => { await assertScope(owner); await assertBeforeHandoff(); });
         await assertBeforeHandoff();
-        if (input.mode === 'connect' && result.status === 'connected' && result.accountId)
+        if (input.mode === 'connect' && result.status === 'connected' && 'accountId' in result && result.accountId)
           await providerCopies.recordHostSession(scope, input.provider, result.accountId);
         recordModelAccount(result); return result;
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); }
@@ -824,4 +824,12 @@ export function mountCustomerSetup(deps: {
         guest:{vmId:held.enrollment.options.vmId,enrollmentSha256:acceptanceContract.hash(acceptanceContract.canonical({owner:{...held.enrollment.owner,nativeSessionId:null},hostEnrollmentId:held.enrollment.hostEnrollmentId,restoreId:held.enrollment.restoreId,revision:held.enrollment.revision,options:held.enrollment.options,artifact:held.enrollment.artifact,publisherTeamId:held.enrollment.publisherTeamId})),guestOwnerSha256:result.ownerSha256,guestIdentitySha256:result.guestIdentitySha256,providerIdentitySha256:result.providerIdentitySha256,guestSourceCommit:buildIdentity.sourceCommit,guestFingerprint:buildIdentity.fingerprint,modelSelectionSha256:result.selectionSha256,providerAccountSha256:result.accountSha256,configurationSha256:result.configurationSha256,...source},runtime:{...result.runtime,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt},...(result.input?{input:{...result.input,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt}}:{})};
     },
   };
+}
+
+/** Discriminate the native Mac factory result before retaining its custody in callbacks. */
+export type CustomerMacSetup = Extract<ReturnType<typeof mountCustomerSetup>, { custody: unknown }>;
+export function isCustomerMacSetup(
+  value: ReturnType<typeof mountCustomerSetup> | ReturnType<typeof mountCustomerWindowsFirstPartySetup> | undefined
+): value is CustomerMacSetup {
+  return Boolean(value && 'custody' in value && value.custody && 'authority' in value && value.authority);
 }

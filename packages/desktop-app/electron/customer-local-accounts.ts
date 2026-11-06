@@ -1,3 +1,4 @@
+import { mountCustomerControllerAccounts } from '../../host-app/electron/customer-controller-accounts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, safeStorage } from 'electron';
@@ -14,7 +15,7 @@ import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import type { CustomerLocalProvider } from './customer-account-discovery';
 
 /** Customer main-process composition. HTTP callers never receive keys or login completion. */
-export function mountCustomerLocalAccounts(storageManager: FileStorageManager, assertRuntime: () => void) {
+export function mountCustomerLocalAccounts(storageManager: FileStorageManager, assertRuntime: () => void, options: { oauthWindow?(): import('electron').BrowserWindow | null } = {}) {
   let vault: LocalAccountVault | undefined;
   let logins: LocalProviderLoginCustody | undefined;
   let key: Buffer | undefined;
@@ -48,6 +49,9 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
       throw new Error('Protected customer accounts unavailable');
     }
   };
+  const controllerAccounts = mountCustomerControllerAccounts(assertRuntime, {
+    borrowedVault: () => ensure().vault, oauthWindow: options.oauthWindow,
+  });
   const router = createLocalModelAccountsRouter({
     storageManager,
     vault: {
@@ -57,6 +61,7 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
     logins: { consume: (ownerId, provider, loginSessionId) => ensure().logins.consume(ownerId, provider, loginSessionId) },
   });
   return {
+    ...controllerAccounts,
     router,
     list: (ownerId: string) => ensure().vault.list(ownerId).map(publicLocalModelAccountReference),
     // Native inference composition only. Never mount these adapters on IPC or HTTP.
@@ -77,7 +82,7 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
         return assertLive(owner);
       };
       await assertOwner();
-      if (!['codex', 'claude', 'grok'].includes(provider)) throw new Error('Local provider unavailable');
+      if (provider !== 'codex' && provider !== 'claude' && provider !== 'grok') throw new Error('Local provider unavailable');
       const protectedAccounts = ensure();
       if (activeLogin) throw new Error('A provider login is already running');
       const existing = protectedAccounts.vault.list(owner.installationId).find(account => account.provider === provider);
@@ -155,10 +160,11 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
         if (activeLogin === controller) activeLogin = undefined;
       }
     },
-    dispose: () => {
+    dispose: async () => {
       closed = true;
       activeLogin?.abort();
       logins?.dispose();
+      await controllerAccounts.dispose();
       key?.fill(0);
       key = undefined;
       vault = undefined;

@@ -81,9 +81,11 @@ export function customerWindowsConsommeMedia(deps: {
       else if (details.isMainFrame && selected) admittedMainOrigin = origin(details.url);
     } catch { reset(); }
   };
-  const frameCreated = (_event: Electron.Event, details: { frame: Electron.WebFrameMain }) => {
+  const frameCreated = (_event: Electron.Event, details: Electron.FrameCreatedDetails) => {
     try {
-      const frame = details.frame, url = frame.url, target = origin(url);
+      const frame = details.frame;
+      if (!frame) { reset(); return; }
+      const url = frame.url, target = origin(url);
       // A cross-process main-frame creation belongs to the already admitted
       // navigation. Keep its policy before module scripts can create a peer.
       // New child/foreign frames still restore privacy before their code runs.

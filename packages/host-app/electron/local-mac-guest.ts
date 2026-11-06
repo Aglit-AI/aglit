@@ -176,6 +176,7 @@ export class LocalMacGuestController {
   private readonly connections = new Set<net.Socket>();
   private socketDirectory: string | null = null;
   private token: Buffer | null = null;
+  private clearToken(): void { this.token?.fill(0); this.token = null; }
   private pending: Promise<{ status: LocalMacGuestStatus; url: string; token: string }> | null =
     null;
 
@@ -210,7 +211,7 @@ export class LocalMacGuestController {
     if(this.activation)closeManagedViewerAuthorization(this.activation);this.viewerAuthorized=false;
     this.generation += 1;
     this.cancellation?.abort();
-    this.token?.fill(0); this.token = null;
+    this.clearToken();
     for (const connection of this.connections) connection.destroy();
     this.tunnel?.kill();
     void this.stop().catch(() => undefined);
@@ -717,7 +718,7 @@ export class LocalMacGuestController {
     if(this.activation)closeManagedViewerAuthorization(this.activation);this.viewerAuthorized=false;
     this.generation += 1;
     this.cancellation?.abort();
-    this.token?.fill(0); this.token = null;
+    this.clearToken();
     if (this.pending) await this.pending.catch(() => undefined);
     let cleanupError: unknown;
     try { await this.cleanup(intent); } catch (error) { cleanupError = error; }
@@ -736,7 +737,7 @@ export class LocalMacGuestController {
   }
 
   private async cleanup(intent?:CustomerHostVmCloseIntent): Promise<void> {
-    this.token?.fill(0); this.token = null;
+    this.clearToken();
     if (this.authorizationTimer) clearInterval(this.authorizationTimer);
     this.authorizationTimer = null;
     this.unsubscribe?.();
@@ -758,7 +759,7 @@ export class LocalMacGuestController {
     this.tunnel = null;
     if (this.socketDirectory) fs.rmSync(this.socketDirectory, { recursive: true, force: true });
     this.socketDirectory = null;
-    this.token?.fill(0); this.token = null;
+    this.clearToken();
     await activation?.close(intent);
     if (this.cleanupActivation === activation) this.cleanupActivation = null;
   }

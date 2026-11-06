@@ -29,7 +29,7 @@ import {parseCustomerCliBootstrap} from '../../host-setup-shared/src/contracts/c
 import {installCustomerGuestLocalOwner} from './customer-guest-local-owner';
 import {customerMacHostTransportCommand} from './customer-mac-cli-bootstrap';
 import type { NativeCustomerGuestCustody, NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
-import { validateLocalMacGuestOptions } from './local-mac-guest';
+import { validateLocalMacGuestOptions, type LocalMacGuestOptions } from './local-mac-guest';
 import {
   customerGuestSshOptions, customerGuestStopCommand, installCustomerGuestApp,
   shellQuote,runCustomerGuestCommand,type CustomerGuestArtifact,

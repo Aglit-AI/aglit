@@ -12,7 +12,7 @@ export async function readCustomerCliGuestBuildInfo(profile:string,nativeControl
     if(process.platform==='win32'){
       const script=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$a=Get-Acl -LiteralPath $r.file;if($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid -or ($r.directory -and !$a.AreAccessRulesProtected)){throw 'Private original CLI metadata required'};foreach($rule in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private original CLI metadata required'}};[Console]::Write('private')`;
       need(cp.execFileSync(path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{input:JSON.stringify({file,directory}),encoding:'utf8',timeout:10000,maxBuffer:1024,windowsHide:true})==='private');
-    }else need(stat.uid===process.getuid()&&!(stat.mode&0o077));
+    }else need(stat.uid===process.getuid?.()&&!(stat.mode&0o077));
   };
   const read=(file:string,limit:number)=>{
     canonical(file);const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));

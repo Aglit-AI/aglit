@@ -48,7 +48,7 @@ async function sourceCliBootstrap(capability:Readonly<{sessionId:string;port:num
   await fs.promises.mkdir(root,{mode:0o700,recursive:true});
   const st=await fs.promises.lstat(root);
   if(!st.isDirectory()||st.isSymbolicLink()||await fs.promises.realpath(root)!==root)throw Error('Original Host source directory required');
-  if(process.platform==='darwin'&&(st.uid!==process.getuid()||(st.mode&0o077)))throw Error('Private Host source directory required');
+  if(process.platform==='darwin'&&(st.uid!==process.getuid?.()||(st.mode&0o077)))throw Error('Private Host source directory required');
   const file=path.join(root,descriptor.archiveSha256+'.zip');
   if(!fs.existsSync(file)){
     const temporary=path.join(root,randomUUID()+'.partial');await fs.promises.writeFile(temporary,bytes,{flag:'wx',mode:0o600});

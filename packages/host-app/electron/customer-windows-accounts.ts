@@ -197,6 +197,7 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
     },
     async importSelected(selected:readonly Provider[],vmId:string,signal?:AbortSignal):Promise<CustomerWindowsAccountReference[]>{
       if(!uuid.test(vmId)||!Array.isArray(selected)||selected.length!==1||selected[0]!=='codex')throw new Error('Explicit Codex selection required');
+      const providers: readonly Provider[] = selected;
       if(importing)throw new Error('Provider import already pending');
       importing=true;
       try{
@@ -205,9 +206,9 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
       if(signal?.aborted)throw new Error('Provider import cancelled');
       await ensureCustomerWindowsPrivateDirectory(directory);
       const index=await readIndex(vmId);
-      if(selected.some(provider=>!index.accounts[provider])){await deps.assertImportConsent(selected,vmId);await live();await deps.assertEnrolledVm(vmId);if(signal?.aborted)throw Error('Provider import cancelled');}
+      if(providers.some(provider=>!index.accounts[provider])){await deps.assertImportConsent(selected,vmId);await live();await deps.assertEnrolledVm(vmId);if(signal?.aborted)throw Error('Provider import cancelled');}
       const result:CustomerWindowsAccountReference[]=[];
-      for(const provider of selected){
+      for(const provider of providers){
         if(signal?.aborted)throw new Error('Provider import cancelled');
         const existing=index.accounts[provider];if(existing){const reference={provider,accountId:existing,vmId};const verified=await api.credential(reference);verified.fill(0);result.push(reference);continue;}
         const login=await readLogin();

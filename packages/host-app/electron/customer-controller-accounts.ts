@@ -16,7 +16,7 @@ import {projectCustomerCodexOAuthCredential} from './customer-codex-oauth-projec
 import type { CustomerOAuthProvider } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
 /** Account access is bound to the original local OS principal. */
-export function mountCustomerControllerAccounts(assertRuntime: () => void, options: { oauthLibraryPath?: string; profile?: string; oauthWindow?(): import('electron').BrowserWindow | null } = {}) {
+export function mountCustomerControllerAccounts(assertRuntime: () => void, options: { oauthLibraryPath?: string; profile?: string; oauthWindow?(): import('electron').BrowserWindow | null; /** Native composition may retain its existing protected vault owner. */ borrowedVault?(): LocalAccountVault } = {}) {
   // Source-held context selection; a renderer never supplies this profile.
   const profile = options.profile ?? app.getPath('userData');
   if (!path.isAbsolute(profile) || path.resolve(profile) !== profile) throw new Error('Original absolute account profile required');
@@ -27,6 +27,7 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
     assertRuntime();
     if (closed || disposing || !app.isReady() || process.platform !== 'darwin') throw new Error('Protected account import unavailable');
     if (vault) return vault;
+    if (options.borrowedVault) { vault = options.borrowedVault(); return vault; }
     const root = path.join(profile, 'protected-local-accounts');
     const store = new LocalAccountKeyStore(root, safeStorage);
     try {

@@ -85,7 +85,11 @@ async function main() {
   if (action === 'build') execFileSync(process.execPath, [path.join(root, 'scripts/mobile/build-product-welcome.cjs'), '--check'], { cwd: root, stdio: 'inherit' });
   if (action === 'build' && !process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID) {
     const result = spawnSync(process.execPath, [path.join(root, 'scripts/deploy/with-heavy-deploy-lease.js'), '--label', 'mobile-package-build', '--', process.execPath, __filename, ...process.argv.slice(2)], { cwd: pkg, stdio: 'inherit', env: process.env });
-    if (result.error || result.status !== 0) throw Error(`Mobile package build admission failed (${result.status ?? 'start failure'})`);
+    if (result.error || result.status !== 0) {
+      const error = Error('Mobile package build admission failed (' + (result.status ?? 'start failure') + ')');
+      if (!result.error && !result.signal && result.status === 75) error.exitCode = 75;
+      throw error;
+    }
     return;
   }
   const source = git('rev-parse', 'HEAD');

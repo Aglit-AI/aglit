@@ -4,7 +4,7 @@ import { isSharedAdmin, type CustomerMacCredentialPolicy } from './customer-mac-
 
 type PublicObject = Record<string, unknown>;
 type Rule = { type?: string; const?: unknown; enum?: unknown[]; pattern?: string; format?: string;
-  minimum?: number; maximum?: number; maxLength?: number; required?: string[]; properties?: Record<string, Rule>;
+  minimum?: number; maximum?: number; maxLength?: number; required?: string[]; properties?: Record<string, Rule | undefined>;
   additionalProperties?: boolean; $ref?: string; allOf?: Rule[]; if?: Rule; then?: Rule; not?: Rule; anyOf?: Rule[] };
 const object = (v: unknown): v is PublicObject => Boolean(v && typeof v === 'object' && !Array.isArray(v));
 const closed = () => new Error('Closed source-bound Mac factory contract required');
@@ -58,7 +58,10 @@ function check(value: unknown, rule: Rule, source: { $defs: unknown } = schema):
     if (!object(value)) throw closed();
     if (rule.required?.some(k => !Object.hasOwn(value, k)) ||
         (rule.additionalProperties === false && Object.keys(value).some(k => !Object.hasOwn(rule.properties ?? {}, k)))) throw closed();
-    for (const [key, child] of Object.entries(rule.properties ?? {})) if (Object.hasOwn(value, key)) check(value[key], child, source);
+    for (const [key, child] of Object.entries(rule.properties ?? {})) if (Object.hasOwn(value, key)) {
+      if (!child) throw closed();
+      check(value[key], child, source);
+    }
   }
   if (rule.type === 'string') {
     if (typeof value !== 'string' || value.includes('\0') || (rule.maxLength && value.length > rule.maxLength) ||

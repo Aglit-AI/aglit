@@ -89,7 +89,7 @@ export class AutoUpdaterService extends EventEmitter {
   public createPipelineControllerUpdateAdapter() {
     return {
       qualify: () => this.qualifyPipelineControllerParent(),
-      current: () => ({version:app.getVersion(),sourceCommit:getDesktopBuildInfo()?.gitCommit}),
+      current: () => ({version:app.getVersion(),sourceCommit:getDesktopBuildInfo()?.gitCommit ?? undefined}),
       stage: async () => {
         if (!this.autoUpdaterEnabled || !this.isSupervisedRuntimeUpdate() || !await this.isServingUpdaterOwner())
           throw new Error('Original serving native supervisor is required for controller bootstrap adoption.');

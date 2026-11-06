@@ -613,6 +613,9 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
           if(state.vm.state!=='enrolled'||!vmId||!state.vm.configuration?.employeeId)throw Error('Original configured qualification guest required');
           await setup.assertEnrolledVm(vmId);await qualification.assert();
           const connection=await setup.getConnection();
+          if (typeof draft.primaryProvider !== 'string' || !draft.primaryProvider ||
+              typeof draft.model !== 'string' || !draft.model.trim())
+            throw Error('Select and save a model before release verification');
           for(;;){
             assertWindow();await qualificationConsent();await setup.assertEnrolledVm(vmId);
             if((await setup.getState()).vm.vmId!==vmId)throw Error('Original qualification guest changed');
@@ -658,7 +661,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertRuntime();assertNoQualificationOwner();if((await setup.getState()).vm.configuration?.employeeId!==result.employeeId)throw Error('Original configured agent changed');return result;
     },
     readDownloadObservation,
-    refreshDevelopmentProductUi:async(connection:CustomerHostProductConnection)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development application required');if(!await setup.refreshDevelopmentApplication(()=>connection.detach()))return connection;return (await setup.getConnection()).openProductUi();},
+    refreshDevelopmentProductUi:async(connection:CustomerHostProductConnection)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development application required');if(!setup.refreshDevelopmentApplication)throw Error('Original development application refresh unavailable');const detach=connection.detach;if(typeof detach!=='function')throw Error('Original development connection detach unavailable');if(!await setup.refreshDevelopmentApplication(()=>detach.call(connection)))return connection;const updated=await setup.getConnection();if(!updated.openProductUi)throw Error('Original development product UI unavailable');return updated.openProductUi();},
     readDevelopmentRuntimeDiagnostics:(identityOnly=false,detail:'complete'|'native-tabs'='complete')=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development runtime required');return setup.readDevelopmentRuntimeDiagnostics(identityOnly,false,false,false,detail);},
     originalDevelopmentGuest:()=>{assertRuntime();assertNoQualificationOwner();return setup.originalDevelopmentGuest();},
     reloadDevelopmentRuntime:(input:import('../../host-setup-shared/src/contracts/customer-windows-original-source-request').CustomerWindowsRuntimeReload)=>{assertRuntime();assertNoQualificationOwner();if(customerWindowsStoreMode()!=='local-test')throw Error('Original local-test Host required');return setup.reloadDevelopmentRuntime(input);},

@@ -4511,7 +4511,7 @@ const waitForRemoteDesktopHostRendererBoot = async (
 ): Promise<RemoteDesktopHostRendererBootProbe> => {
   const contents = hostWindow.webContents;
   void contents.executeJavaScript(`JSON.stringify({stage:window.__AGLIT_MAIN_STAGE__??null,readyState:document.readyState,hasElectronInvoke:Boolean(window.electronAPI?.invoke),hostMounted:Boolean(document.getElementById('aglit-remote-desktop-host-debug'))})`).then(
-    snapshot=>console.info('[RemoteDesktopWebRtc] Initial host boot state',snapshot),
+    (snapshot: unknown)=>console.info('[RemoteDesktopWebRtc] Initial host boot state',snapshot),
     ()=>console.warn('[RemoteDesktopWebRtc] Initial host boot state unavailable'));
   const result = await new Promise<Partial<RemoteDesktopHostRendererBootProbe> | null>((resolve, reject) => {
     const timer = setTimeout(() => fail('Isolated WebRTC host renderer did not become ready within 35 seconds'), 35000);
@@ -5577,8 +5577,8 @@ const activateEmergencyKillSwitchFromTray = async (): Promise<void> => {
       throw new Error(`HTTP ${response.status}${errorBody ? ` - ${errorBody}` : ''}`);
     }
 
-    const payload = await response.json().catch(() => ({}));
-    if (!payload?.success) {
+    const payload = (await response.json()) as { success?: boolean; error?: string };
+    if (payload.success !== true) {
       throw new Error(payload?.error || 'Emergency kill switch failed');
     }
   } catch (error) {
@@ -8383,7 +8383,7 @@ async function initializeServices() {
       const customerAccounts = customerRuntime && customerHostModule
         ? (await import('./customer-local-accounts')).mountCustomerLocalAccounts(storageManager, () => {
             if (!customerHostModule.isCustomerHostRuntime()) throw new Error('Packaged customer owner runtime required');
-          })
+          }, { oauthWindow: () => mainWindow })
         : undefined;
       const customerHostSession = customerRuntime && customerHostModule
         ? customerHostModule.mountCustomerHostSession({
@@ -8430,6 +8430,18 @@ async function initializeServices() {
         ? (await import('../api/src/routers/customer-guest-configuration-router')).createCustomerGuestConfigurationRouter(
             new (await import('../api/src/services/user/customer-guest-configuration-service')).CustomerGuestConfigurationService(
               storageManager, agentManagementService)) : undefined;
+      const focusCustomerGuestWindow = async (): Promise<boolean> => {
+              if (!customerSetup?.custody) return false;
+              const enrolled = await customerSetup.custody.current();
+              const status = localMacGuest.getStatus();
+              const window = localGuestWindow;
+              if (enrolled.state !== 'enrolled' || !enrolled.vmId || status.vmId !== enrolled.vmId ||
+                  status.state === 'stopped' || !window || window.isDestroyed() ||
+                  window.webContents.isDestroyed()) return false;
+              window.show();
+              window.focus();
+              return true;
+      };
       const customerSetup = customerAccounts && customerRuntime
         ? (await import('./customer-setup-main')).mountCustomerSetup({
             storage: storageManager,
@@ -8447,23 +8459,16 @@ async function initializeServices() {
               const window = localGuestWindow; localGuestWindow = null; window?.close();
               return status;
             },
-            focusGuestWindow: async (): Promise<boolean> => {
-              if (!customerSetup || !('custody' in customerSetup)) return false;
-              const enrolled = await customerSetup.custody.current();
-              const status = localMacGuest.getStatus();
-              const window = localGuestWindow;
-              if (enrolled.state !== 'enrolled' || !enrolled.vmId || status.vmId !== enrolled.vmId ||
-                  status.state === 'stopped' || !window || window.isDestroyed() ||
-                  window.webContents.isDestroyed()) return false;
-              window.show();
-              window.focus();
-              return true;
+            focusGuestWindow: focusCustomerGuestWindow,
+            openProduct: async () => {
+              if (!await focusCustomerGuestWindow()) throw new Error('Start the original mini computer before opening its desktop');
             },
           })
         : undefined;
       if (customerSetup && 'authority' in customerSetup) {
         customerGuestAuthority = customerSetup.authority;
-        customerTartResolver = () => customerSetup.custody.tartExecutable();
+        const custody = customerSetup.custody;
+        if (custody && 'tartExecutable' in custody) customerTartResolver = () => custody.tartExecutable();
       }
 
       // Create user settings router
@@ -12793,12 +12798,12 @@ if (shouldStartElectronApp) {
           headers, redirect: 'error', signal: AbortSignal.timeout(15000),
         });
         if (!statusResponse.ok) throw new Error('Original local supervisor status unavailable');
-        const status = await statusResponse.json();
+        const status = (await statusResponse.json()) as import('../api/src/services/deploy/runtime-generation-supervisor').RuntimeSupervisorStatusResponse;
         const supervisor = status.supervisor;
         const generationId = process.env.AGLIT_DEPLOY_GENERATION_ID;
         if (status.success !== true || supervisor?.capabilities?.ordinaryQuitVersion !== 1 ||
             supervisor.activeGenerationId !== generationId || supervisor.generations?.[generationId || '']?.pid !== process.pid ||
-            !Number.isSafeInteger(supervisor.process?.pid) || supervisor.process.pid < 2) {
+            typeof supervisor.process?.pid !== 'number' || !Number.isSafeInteger(supervisor.process.pid) || supervisor.process.pid < 2) {
           throw new Error('Original ordinary Desktop quit owner unavailable');
         }
         ordinaryQuitAttempt = { requestId: randomUUID(), sent: true };
@@ -12808,7 +12813,7 @@ if (shouldStartElectronApp) {
             expectedGenerationPid: process.pid, expectedSupervisorPid: supervisor.process.pid }),
         });
       }
-      const result = await response.json();
+      const result = (await response.json()) as { success?: boolean; accepted?: boolean; status?: string; requestId?: string };
       if (response.ok && result.success === true && result.accepted === true && result.status === 'blocked' &&
           result.requestId === ordinaryQuitAttempt?.requestId) {
         await inform('The original process has not finished quitting.',
