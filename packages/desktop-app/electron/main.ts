@@ -2066,6 +2066,9 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     typeof params.displayId === 'number' && Number.isFinite(params.displayId)
       ? String(params.displayId)
       : null;
+  // Registered device streams represent one control surface, so an app target
+  // must capture its exact window rather than the display underneath it.
+  const exactWindowCapture = params.streamType === 'app' && streamId.startsWith('device:');
   const explicitWindowId =
     typeof params.windowId === 'string' && params.windowId.trim().length > 0
       ? params.windowId.trim()
@@ -2282,10 +2285,11 @@ const resolveDesktopCaptureSourceForStream = async (params: {
               typeof source?.name === 'string' ? source.name.trim().toLowerCase() : '';
             return sourceName.length > 0 && sourceName.includes(normalizedWindowTitle);
           }) ?? null);
-    return idMatch ?? titleExactMatch ?? titleContainsMatch ?? null;
+    return exactWindowCapture ? idMatch : idMatch ?? titleExactMatch ?? titleContainsMatch ?? null;
   };
 
   if (
+    !exactWindowCapture &&
     (params.streamType === 'app' || params.streamType === 'browser') &&
     resolvedTargetWindowBounds &&
     resolvedTargetWindowBounds.width > 0 &&
@@ -2728,7 +2732,9 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
               resolvedSources.find((candidate: any) => String(candidate?.id) === source.sourceId) ??
               null;
           }
-          if (!selectedSource && electronDesktopCapturer?.getSources) {
+          const exactWindowCapture = pendingTarget?.streamType === 'app' &&
+            pendingTarget.streamId.startsWith('device:');
+          if (!selectedSource && !exactWindowCapture && electronDesktopCapturer?.getSources) {
             try {
               const fallbackSources = await getDesktopCaptureSourcesForDisplayMediaHandler({
                 types: ['screen'],

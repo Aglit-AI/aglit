@@ -1598,6 +1598,12 @@ export const useWebRtcLiveStreamViewer = ({
       // an app target. Keep this separate from viewer request props so the
       // authoritative binding cannot trigger a reconnect loop.
       const admittedTarget = (createBody as { target?: Record<string, unknown> }).target;
+      if (registeredDeviceId &&
+          (admittedTarget?.registeredDeviceId !== registeredDeviceId ||
+           admittedTarget.primaryLaptopDeviceId !== deviceId ||
+           typeof admittedTarget.workspaceId !== 'string' || !admittedTarget.workspaceId.trim())) {
+        throw new Error('The host did not admit the selected device media. Update the host and reconnect.');
+      }
       const registeredAppTarget = registeredDeviceId && admittedTarget?.streamType === 'app'
         ? (() => {
             if (admittedTarget.registeredDeviceId !== registeredDeviceId ||
