@@ -24,6 +24,7 @@ export class FolderSyncService {
   readonly account: AccountFolderSync;
   private inventory?: { ownerId: string; sessionId: string; expires: number; devices: Set<string> };
   constructor(private readonly storage: FileStorageManager) {
+    if (process.env.AGLIT_FOLDER_SYNC_PAUSED === '1') throw Error('Folder synchronization is paused for migration (AGLIT_FOLDER_SYNC_PAUSED=1)');
     this.engine = new FolderSyncCore({ profile: storage.userDataPath,
       authorize: scope => this.authorize(scope),
       connection: async (scope, folderId) => ({ device_id: scope.deviceId, employee_id: scope.employeeId, folder_id: folderId,
@@ -128,6 +129,11 @@ export class FolderSyncService {
 
 export function folderSync(storage: FileStorageManager) {
   const services = registry[registryKey] ??= new Map();
+  if (process.env.AGLIT_FOLDER_SYNC_PAUSED === '1') {
+    const active = services.get(storage.userDataPath);
+    if (active) { active.account.stop(); active.engine.stop(); services.delete(storage.userDataPath); }
+    throw Error('Folder synchronization is paused for migration (AGLIT_FOLDER_SYNC_PAUSED=1)');
+  }
   let service = services.get(storage.userDataPath);
   if (service && service.engineVersion !== 'automerge-account-disk-v11') { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
   if (!service) { service = new FolderSyncService(storage); services.set(storage.userDataPath, service); }
