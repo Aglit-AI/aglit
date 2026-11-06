@@ -173,7 +173,7 @@ export const resolveDesktopDisplayId = ({
 export const hasVisualStreamInteractionContext = ({
   captureTransport,
   sessionId,
-  agentId,
+  employeeId,
   streamType,
   appId,
   browserInteractionWindowId,
@@ -181,7 +181,7 @@ export const hasVisualStreamInteractionContext = ({
 }: {
   captureTransport?: LiveStream['captureTransport'];
   sessionId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
   streamType: VisualStreamType;
   appId?: string | null;
   browserInteractionWindowId?: string | null;
@@ -199,12 +199,12 @@ export const hasVisualStreamInteractionContext = ({
     case 'desktop':
       return true;
     case 'app':
-      if (!agentId) {
+      if (!employeeId) {
         return false;
       }
       return Boolean(appId && hasWindowId);
     case 'browser':
-      if (!agentId) {
+      if (!employeeId) {
         return false;
       }
       return Boolean(hasWindowId || browserTabId != null);

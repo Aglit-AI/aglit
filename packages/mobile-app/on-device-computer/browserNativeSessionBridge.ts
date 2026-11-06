@@ -94,7 +94,7 @@ const BROWSER_ACCOUNT_BOOTSTRAP_SOURCE = String.raw`function(config) {
   };
   function hello() {
     post({ type: 'browserAccountHello' });
-    const target = /^\/employees\/([A-Za-z0-9._:-]+)(?:\/|$)/.exec(location.pathname);
+    const target = /^\/devices\/([A-Za-z0-9._:-]+)(?:\/|$)/.exec(location.pathname);
     const deviceId = w.__AGLIT_REMOTE_DEVICE_ID__ || (target && target[1]);
     if (deviceId) post({ type: 'requestRemoteSessionMaterial', deviceId });
   }

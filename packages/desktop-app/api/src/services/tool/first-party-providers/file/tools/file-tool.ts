@@ -1,5 +1,5 @@
 import { container } from 'tsyringe';
-import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import { browseProjectDirectory, resolveProjectDirectory } from '../../../../chat/project-directory';
 import { assertPathAllowedForRead, ensureTerminalSessionForFileOps } from '../file-tool-service';
 import { resolveAglitWorkspaceRoot, resolveProviderWorkingDirectory } from '../../../../../utils/workspace-root';
@@ -209,8 +209,8 @@ export class FileTool implements FileToolInterface {
     try {
       switch (action) {
         case 'browse': {
-          if (!context?.agentId) throw new Error('An authenticated agent context is required.');
-          const agent = await container.resolve(AgentManagementService).getAgent(context.agentId, { skipProviderHydration: true });
+          if (!context?.employeeId) throw new Error('An authenticated agent context is required.');
+          const agent = await container.resolve(EmployeeManagementService).getAgent(context.employeeId, { skipProviderHydration: true });
           if (!agent) throw new Error('Agent unavailable');
           const { windowId } = await ensureTerminalSessionForFileOps(terminalService, context);
           const target = await resolveProjectDirectory(args.path ?? agent.startDirectory ?? resolveAglitWorkspaceRoot() ?? resolveProviderWorkingDirectory());

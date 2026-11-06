@@ -39,7 +39,7 @@ export interface FirstPartyToolProvider {
 /** Context for preview computation */
 export interface PreviewContext {
   sessionId?: string;
-  agentId?: string;
+  employeeId?: string;
 }
 
 export type RegisteredTool = ProviderTool & {
@@ -97,6 +97,11 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     },
 
     {
+      key: 'avatar',
+      matchPaths: ['avatar'],
+      loader: async () => require('./first-party-providers/avatar/avatar-provider').AvatarProvider,
+    },
+    {
       key: 'pdf',
       matchPaths: ['pdf'],
       loader: async () => require('./first-party-providers/pdf/pdf-provider').PdfProvider,
@@ -122,6 +127,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   > = {
     system: 'System',
     asset: 'System',
+    avatar: 'System',
     agent: 'System',
     appbuilder: 'System',
     apple: 'App',
@@ -142,7 +148,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     // 'osa-browser': 'Browser', // Removed - OSA browser is now integrated into the unified BrowserProvider
   };
 
-  constructor(@inject('AgentManagementService') private readonly agentManagementService?: any) {}
+  constructor(@inject('EmployeeManagementService') private readonly employeeManagementService?: any) {}
 
   private async ensureInitialized(): Promise<void> {
     if (this.initialized) {
@@ -408,11 +414,11 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
           if (
             shouldInjectBrowserProfile &&
-            context?.agentId &&
-            this.agentManagementService
+            context?.employeeId &&
+            this.employeeManagementService
           ) {
             try {
-              const agent = await this.agentManagementService.getAgent(context.agentId);
+              const agent = await this.employeeManagementService.getAgent(context.employeeId);
               const agentSecurity =
                 (agent?.securityConfig &&
                 typeof agent.securityConfig === 'object' &&

@@ -49,7 +49,7 @@ const fetchRegisteredFrame = async (
       input: {
         sessionId: target.chatSessionId,
         webrtcSessionId: target.webrtcSessionId,
-        agentId: target.agentId,
+        employeeId: target.employeeId,
         deviceId: target.primaryLaptopDeviceId,
         registeredDeviceId: target.registeredDeviceId,
       },

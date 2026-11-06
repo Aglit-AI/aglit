@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const agentManagementPath = path.join(__dirname, '../packages/desktop-app/api/src/services/agent/agent-management-service.ts');
+const agentManagementPath = path.join(__dirname, '../packages/desktop-app/api/src/services/agent/employee-management-service.ts');
 
 // Map of old tool IDs to new tool IDs
 const toolIdMapping = {

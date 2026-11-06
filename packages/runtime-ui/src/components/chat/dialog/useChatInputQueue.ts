@@ -18,7 +18,7 @@ import {
   persistQueuedMessage,
   removePersistedQueuedMessage,
 } from './durableQueuedMessages';
-import { resolveSessionActionAgentId } from './resolveInvocationAgentId';
+import { resolveSessionActionEmployeeId } from './resolveInvocationEmployeeId';
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
 import { resolveRuntimeChatConversation } from './runtimeChatResponse';
 
@@ -61,7 +61,7 @@ export const isQueueSubmissionLatchStale = (startedAt: number | undefined, now: 
 
 type QueueMessageOptions = {
   sessionId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
   clearInput?: boolean;
   toast?: string;
   noSessionMessage?: string;
@@ -182,13 +182,13 @@ export const useChatInputQueue = (runtime: any) => {
         showError('Unable to send message because the session device could not be resolved.');
         return false;
       }
-      const activeAgentId = resolveSessionActionAgentId(
+      const activeEmployeeId = resolveSessionActionEmployeeId(
         activeSessionId,
         storeConversation,
         currentSession,
         null
       );
-      if (!activeAgentId) {
+      if (!activeEmployeeId) {
         showError('Unable to send message because the session agent could not be resolved.');
         return false;
       }
@@ -196,7 +196,7 @@ export const useChatInputQueue = (runtime: any) => {
         actionDeviceId
           ? scopedConversationKey(activeSessionId, {
               deviceId: actionDeviceId,
-              agentId: activeAgentId,
+              employeeId: activeEmployeeId,
             })
           : activeSessionId;
       // The submission latch above protects one in-flight draft. A new submission gets
@@ -210,12 +210,12 @@ export const useChatInputQueue = (runtime: any) => {
       setQueueSubmitting(true);
       const rollbackLocalTurn = sseSubscriptionManager.beginLocalTurn(
         activeSessionId,
-        activeAgentId
+        activeEmployeeId
       );
       useSessionStreamingStore.getState().clearLocalStoppedSession(activeSessionId);
       markSessionActive(activeSessionId, {
-        agentId: activeAgentId ?? undefined,
-        agentName: currentSession?.agentName ?? resolvedAgent?.name ?? activeAgentId ?? undefined,
+        employeeId: activeEmployeeId ?? undefined,
+        agentName: currentSession?.agentName ?? resolvedAgent?.name ?? activeEmployeeId ?? undefined,
         lastActivity: now,
         isStreaming: true,
         awaitingUserMessage: false,
@@ -239,7 +239,7 @@ export const useChatInputQueue = (runtime: any) => {
       replayedPersistedMessageIdsRef.current.add(clientMessageId);
       persistQueuedMessage({
         sessionId: activeSessionId,
-        agentId: activeAgentId,
+        employeeId: activeEmployeeId,
         clientMessageId,
         message: trimmed,
         createdAt: now,
@@ -269,14 +269,14 @@ export const useChatInputQueue = (runtime: any) => {
         });
       }
       storeState.appendMessage(activeSessionId, queuedMessage, {
-        agentId: activeAgentId,
+        employeeId: activeEmployeeId,
         deviceId: actionDeviceId,
       });
       const voiceSessionState = useVoiceSessionStore.getState().sessions[activeSessionId];
       if (voiceSessionState?.isVoiceMode) {
         const queuedPhraseSource =
-          (activeAgentId
-            ? useAgentStore.getState().agents.find(candidate => candidate.id === activeAgentId)
+          (activeEmployeeId
+            ? useAgentStore.getState().agents.find(candidate => candidate.id === activeEmployeeId)
             : null) ?? resolvedApiAgent;
         const rawQueuedPhrases = queuedPhraseSource?.queuedMessagePhrases;
         const configuredQueuedPhrases = Array.isArray(rawQueuedPhrases)
@@ -382,7 +382,7 @@ export const useChatInputQueue = (runtime: any) => {
           // A failed acknowledgement can arrive after this exact turn was persisted.
           const receipt = await runtimeAPI.instance.getChat(
             activeSessionId,
-            activeAgentId,
+            activeEmployeeId,
             { includeMessages: true, includeToolExecutions: false, messageLimit: 256 },
             actionDeviceId
           );
@@ -391,7 +391,7 @@ export const useChatInputQueue = (runtime: any) => {
             receipt.success === false ||
             !conversation ||
             conversation.id !== activeSessionId ||
-            conversation.agentId !== activeAgentId
+            conversation.employeeId !== activeEmployeeId
           ) {
             return null;
           }
@@ -424,7 +424,7 @@ export const useChatInputQueue = (runtime: any) => {
         let response: { success?: boolean; sessionId?: string };
         try {
           response = await runtimeAPI.instance.queuePendingMessage(activeSessionId, trimmed, {
-            agentId: activeAgentId,
+            employeeId: activeEmployeeId,
             clientMessageId,
             deviceId: actionDeviceId,
             signal: controller.signal,
@@ -563,7 +563,7 @@ export const useChatInputQueue = (runtime: any) => {
         replayedPersistedMessageIdsRef.current.add(queued.clientMessageId);
         const delivered = await queueMessageToSession(queued.message, {
           sessionId: queued.sessionId,
-          agentId: queued.agentId,
+          employeeId: queued.employeeId,
           clearInput: false,
           clientMessageId: queued.clientMessageId,
           replayingPersistedMessage: true,
@@ -594,13 +594,13 @@ export const useChatInputQueue = (runtime: any) => {
 
       const storeState = useSessionConversationStore.getState();
       const conversation = storeState.getConversation(targetSessionId, conversationScope);
-      const targetAgentId = resolveSessionActionAgentId(
+      const targetEmployeeId = resolveSessionActionEmployeeId(
         targetSessionId,
         conversation,
         currentSession,
         null
       );
-      if (!targetAgentId) {
+      if (!targetEmployeeId) {
         return;
       }
       if (hasQueuedUserMessage(conversation, trimmed, now, { includeRecentSent: true })) {
@@ -633,7 +633,7 @@ export const useChatInputQueue = (runtime: any) => {
       const clientMessageId = ensureClientMessageId(queuedMessage);
       appendMessageToSessionEvents(targetSessionId, queuedMessage);
       storeState.appendMessage(targetSessionId, queuedMessage, {
-        agentId: targetAgentId,
+        employeeId: targetEmployeeId,
         deviceId: conversation?.sessionContext?.deviceId ?? deviceId,
       });
       pendingClientMessagesRef.current[targetSessionId] = [
@@ -647,12 +647,12 @@ export const useChatInputQueue = (runtime: any) => {
       };
       useSessionStreamingStore.getState().clearLocalStoppedSession(targetSessionId);
       markSessionActive(targetSessionId, {
-        agentId: targetAgentId ?? undefined,
+        employeeId: targetEmployeeId ?? undefined,
         agentName:
           conversation?.agentName ??
           currentSession?.agentName ??
           resolvedAgent?.name ??
-          targetAgentId ??
+          targetEmployeeId ??
           undefined,
         lastActivity: now,
         isStreaming: true,

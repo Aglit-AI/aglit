@@ -17,7 +17,7 @@ function declaredEngine(profile:string):CustomerWindowsVmEngine {
  if(present('customer-windows-hyperv-v1'))throw Error('This retired Hyper-V profile cannot run. Its original VM files are preserved; use a separate OpenVMM profile.');
  return 'openvmm';
 }
-export function createCustomerWindowsCustody(deps:CustomerWindowsGuestDependencies):{custody:CustomerWindowsCustody;engine:CustomerWindowsVmEngine}{
+export function createCustomerWindowsCustody(deps:CustomerWindowsGuestDependencies):{custody:CustomerWindowsCustody & CustomerWindowsOpenVmmCustody;engine:CustomerWindowsVmEngine}{
  deps.assertRuntime();
  const engine=declaredEngine(deps.profile),guarded={...deps,assertRuntime(){deps.assertRuntime();if(declaredEngine(deps.profile)!==engine)throw Error('Original VM engine selection changed');}};
  return{engine,custody:new CustomerWindowsOpenVmmCustody(guarded)};

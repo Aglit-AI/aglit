@@ -56,7 +56,7 @@ export function normalizeCustomBrowserToolInput(args: Record<string, unknown>): 
   delete args.background;
   delete args.active;
   delete args.openInNewTab;
-  delete args.assetAgentId;
+  delete args.assetEmployeeId;
   delete args.assetSessionId;
 }
 

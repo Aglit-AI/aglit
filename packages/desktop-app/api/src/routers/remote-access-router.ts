@@ -24,14 +24,13 @@ import { createTerminalSessionsRouter } from './terminal-sessions-router';
 import { createSessionAssetsRouter } from './session-assets-router';
 import { applyRemoteSseHeaders, wrapRemoteSseWrite } from './remote-access-sse';
 import { createSessionLiveStreamRouter } from './session-live-stream-router';
-import { createWorkspaceRouter } from './workspaces-router';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter';
 import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter';
 import { addMimicRoutes } from './mimic-subrouter';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { PausedToolService } from '../runtime/desktop-approvals';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { isSessionActive } from '../services/chat/chat-orchestrator-service';
@@ -49,7 +48,7 @@ import {
 } from '../services/remote/remote-session-service';
 import {
   getManagedResourcesSnapshot,
-  resolveManagedWorkspacePrimaryAgentId,
+  resolveManagedWorkspacePrimaryEmployeeId,
 } from '../services/workspace/workspace-service';
 import {
   handleCreatePublicRouteAuthSession,
@@ -90,8 +89,6 @@ export type RemoteAccessRouters = {
   apiRouter: Router;
 };
 
-const REMOTE_PAGE_FALLBACK_AGENT_ID =
-  (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() || 'root-agent';
 const shouldLogRemoteAccessInfo = (): boolean => process.env.AGLIT_REMOTE_ACCESS_INFO_LOGS === '1';
 
 const logRemoteAccessInfo = (...args: Parameters<typeof console.log>): void => {
@@ -564,16 +561,16 @@ const getRequestBodyRecord = (req: Request): Record<string, unknown> => {
 const normalizeRequestString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 
-const resolveRemoteToolExecutionAgentId = async (req: Request): Promise<string> => {
+const resolveRemoteToolExecutionEmployeeId = async (req: Request): Promise<string> => {
   const body = getRequestBodyRecord(req);
   const bodyContext = body.context && typeof body.context === 'object' ? body.context : null;
-  const explicitAgentId =
-    normalizeRequestString(req.params?.agentId) ??
-    normalizeRequestString(body.agentId) ??
-    normalizeRequestString((bodyContext as Record<string, unknown> | null)?.agentId) ??
-    normalizeRequestString(req.query?.agentId);
-  if (explicitAgentId) {
-    return explicitAgentId;
+  const explicitEmployeeId =
+    normalizeRequestString(req.params?.employeeId) ??
+    normalizeRequestString(body.employeeId) ??
+    normalizeRequestString((bodyContext as Record<string, unknown> | null)?.employeeId) ??
+    normalizeRequestString(req.query?.employeeId);
+  if (explicitEmployeeId) {
+    return explicitEmployeeId;
   }
 
   const workspaceId = getRemoteWorkspaceIdFromRequest(req);
@@ -582,12 +579,12 @@ const resolveRemoteToolExecutionAgentId = async (req: Request): Promise<string> 
       const storageManager =
         tryResolve<FileStorageManager>('FileStorageManager') ??
         container.resolve<FileStorageManager>('StorageManager');
-      const primaryAgentId = await resolveManagedWorkspacePrimaryAgentId(
+      const primaryEmployeeId = await resolveManagedWorkspacePrimaryEmployeeId(
         storageManager,
         workspaceId
       );
-      if (primaryAgentId?.trim()) {
-        return primaryAgentId.trim();
+      if (primaryEmployeeId?.trim()) {
+        return primaryEmployeeId.trim();
       }
     } catch (error) {
       console.warn('[RemoteAccess] Failed to resolve workspace primary agent for tool execution', {
@@ -598,7 +595,7 @@ const resolveRemoteToolExecutionAgentId = async (req: Request): Promise<string> 
   }
 
   const remoteReq = req as RemoteAccessRequest;
-  return remoteReq.agentId?.trim() || REMOTE_PAGE_FALLBACK_AGENT_ID;
+  return remoteReq.employeeId?.trim() || (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id;
 };
 
 const handleToolApproval = async (
@@ -615,11 +612,11 @@ const handleToolApproval = async (
   }
 
   const body = getRequestBodyRecord(req);
-  const targetAgentId = normalizeRequestString(body.agentId);
+  const targetEmployeeId = normalizeRequestString(body.employeeId);
   const targetSessionId =
     normalizeRequestString(body.targetSessionId) ?? normalizeRequestString(body.sessionId);
 
-  if (!targetAgentId) {
+  if (!targetEmployeeId) {
     return res.status(400).json({
       success: false,
       error: 'Agent ID is required for tool approval decisions',
@@ -637,8 +634,8 @@ const handleToolApproval = async (
     // instead of constructor identities so approval decisions always reach the current owner
     // service and its in-memory approval waiter.
     const pausedToolService = container.resolve<PausedToolService>('PausedToolService');
-    const agentManagementService =
-      container.resolve<AgentManagementService>('AgentManagementService');
+    const employeeManagementService =
+      container.resolve<EmployeeManagementService>('EmployeeManagementService');
     await pausedToolService.ensureStorageLoaded();
 
     if (action === 'approve_all') {
@@ -657,13 +654,13 @@ const handleToolApproval = async (
         .filter(
           entry =>
             entry.status === 'pending' &&
-            isApprovalInRequestedScope(entry, targetAgentId, targetSessionId)
+            isApprovalInRequestedScope(entry, targetEmployeeId, targetSessionId)
         );
 
       for (const approval of pendingBatch) {
         try {
-          await agentManagementService.approvePendingTool(
-            approval.agentId,
+          await employeeManagementService.approvePendingTool(
+            approval.employeeId,
             approval.id
           );
           approvedTools.push(approval.presentation.displayName || approval.toolName);
@@ -678,7 +675,7 @@ const handleToolApproval = async (
 
       const remainingPendingCount = pausedToolService
         .listPendingApprovalsForSession(targetSessionId)
-        .filter(entry => isApprovalInRequestedScope(entry, targetAgentId, targetSessionId)).length;
+        .filter(entry => isApprovalInRequestedScope(entry, targetEmployeeId, targetSessionId)).length;
       return res.json({
         success: true,
         result: {
@@ -714,7 +711,7 @@ const handleToolApproval = async (
       });
     }
 
-    if (!isApprovalInRequestedScope(pendingEntry, targetAgentId, targetSessionId)) {
+    if (!isApprovalInRequestedScope(pendingEntry, targetEmployeeId, targetSessionId)) {
       return res.status(403).json({
         success: false,
         error: 'Pending approval does not belong to the requested chat scope',
@@ -728,9 +725,9 @@ const handleToolApproval = async (
       const resolution = await resolvePendingApprovalIdempotently({
         toolExecutionId: pendingEntry.id,
         resolve: () =>
-          agentManagementService
+          employeeManagementService
             .approvePendingTool(
-              pendingEntry.agentId,
+              pendingEntry.employeeId,
               pendingEntry.id,
               normalizeRequestString(body.manualActionId), undefined, undefined,
               body.userInputAnswers as import('@aglit-ai/types').NativeUserInputAnswers | undefined
@@ -753,8 +750,8 @@ const handleToolApproval = async (
       });
     }
 
-    await agentManagementService.rejectPendingTool(
-      pendingEntry.agentId,
+    await employeeManagementService.rejectPendingTool(
+      pendingEntry.employeeId,
       pendingEntry.id,
       typeof body.reason === 'string' ? body.reason : undefined,
       {
@@ -791,9 +788,9 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
   }
 
   const body = getRequestBodyRecord(req);
-  const requestedAgentId =
-    normalizeRequestString(body.agentId) ??
-    ((req as RemoteAccessRequest).agentId?.trim() || undefined) ??
+  const requestedEmployeeId =
+    normalizeRequestString(body.employeeId) ??
+    ((req as RemoteAccessRequest).employeeId?.trim() || undefined) ??
     'root-agent';
   const displayId =
     typeof body.displayId === 'number' && Number.isFinite(body.displayId) ? body.displayId : 1;
@@ -819,7 +816,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     if (streamTransport !== 'webrtc') {
       const ensureStartedAt = Date.now();
       await desktopService.ensureDesktopStreamStarted({
-        agentId: requestedAgentId,
+        employeeId: requestedEmployeeId,
         sessionId,
         streamId,
         label,
@@ -833,7 +830,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     const interactiveStartedAt = Date.now();
     const interactiveStartPromise: Promise<DesktopStreamStartResult> =
       desktopService.startInteractiveCapture({
-        agentId: requestedAgentId,
+        employeeId: requestedEmployeeId,
         sessionId,
         streamId,
         streamType: 'desktop',
@@ -850,7 +847,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
         console.warn('[RemoteAccessRouter] Desktop live stream start timed out', {
           sessionId,
           streamId,
-          requestedAgentId,
+          requestedEmployeeId,
           displayId,
           streamTransport,
           elapsedMs: Date.now() - interactiveStartedAt,
@@ -861,7 +858,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     logRemoteAccessInfo('[RemoteAccessRouter] Desktop live stream start timing', {
       sessionId,
       streamId,
-      requestedAgentId,
+      requestedEmployeeId,
       displayId,
       streamTransport,
       ensureDesktopStreamMs,
@@ -885,7 +882,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
         ? null
         : await withTimeout(
             desktopService.seedInteractiveStreamFrame({
-              agentId: requestedAgentId,
+              employeeId: requestedEmployeeId,
               sessionId,
               streamId,
               streamType: 'desktop',
@@ -904,7 +901,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
               console.warn('[RemoteAccessRouter] Timed out seeding desktop stream first frame', {
                 sessionId,
                 streamId,
-                requestedAgentId,
+                requestedEmployeeId,
                 displayId,
                 streamTransport,
               })
@@ -913,7 +910,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     logRemoteAccessInfo('[RemoteAccessRouter] Desktop live stream seeded first frame', {
       sessionId,
       streamId,
-      requestedAgentId,
+      requestedEmployeeId,
       displayId,
       streamTransport,
       seedFirstFrameMs,
@@ -948,9 +945,9 @@ const handleStopDesktopLiveStream = async (req: Request, res: Response) => {
   const sessionId = req.params.sessionId?.trim();
   const body = getRequestBodyRecord(req);
   const streamId = normalizeRequestString(body.streamId);
-  const requestedAgentId =
-    normalizeRequestString(body.agentId) ??
-    ((req as RemoteAccessRequest).agentId?.trim() || undefined) ??
+  const requestedEmployeeId =
+    normalizeRequestString(body.employeeId) ??
+    ((req as RemoteAccessRequest).employeeId?.trim() || undefined) ??
     'root-agent';
   const reason = normalizeRequestString(body.reason);
 
@@ -963,7 +960,7 @@ const handleStopDesktopLiveStream = async (req: Request, res: Response) => {
 
   try {
     const desktopService = container.resolve(DesktopService);
-    await desktopService.stopDesktopStream(requestedAgentId, sessionId, streamId, reason);
+    await desktopService.stopDesktopStream(requestedEmployeeId, sessionId, streamId, reason);
     return res.json({ success: true });
   } catch (error) {
     console.error('❌ [RemoteAccessRouter] Failed to stop desktop live stream:', error);
@@ -998,7 +995,7 @@ const createSurfaceApiRouter = (): Router => {
   const admitNativeHistoryRoute: RequestHandler = async (req, res, next) => {
     try {
       await normalizeNativeHistorySelectors(req, container.resolve<FileStorageManager>('StorageManager'),
-        (req as RemoteAccessRequest).agentId, matchRoute(req.method, req.originalUrl, 'remote')?.operationId);
+        (req as RemoteAccessRequest).employeeId, matchRoute(req.method, req.originalUrl, 'remote')?.operationId);
       projectNativeHistoryResponse(req, res);
       return next();
     } catch (error) {
@@ -1116,11 +1113,11 @@ const createSurfaceApiRouter = (): Router => {
     return next();
   });
   router.post('/chats/:sessionId/voice-mode', async (req, res) => {
-    const agentId =
-      typeof (req.body as { agentId?: unknown } | undefined)?.agentId === 'string'
-        ? (req.body as { agentId?: string }).agentId!.trim()
-        : typeof (req as typeof req & { agentId?: unknown }).agentId === 'string'
-          ? (req as typeof req & { agentId?: string }).agentId!.trim()
+    const employeeId =
+      typeof (req.body as { employeeId?: unknown } | undefined)?.employeeId === 'string'
+        ? (req.body as { employeeId?: string }).employeeId!.trim()
+        : typeof (req as typeof req & { employeeId?: unknown }).employeeId === 'string'
+          ? (req as typeof req & { employeeId?: string }).employeeId!.trim()
           : '';
     const sessionId = req.params.sessionId?.trim();
     const voiceMode = (req.body as { voiceMode?: unknown } | undefined)?.voiceMode;
@@ -1133,43 +1130,43 @@ const createSurfaceApiRouter = (): Router => {
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
     const sessionPath = storageManager.getFullFilePath(['sessions', sessionId]);
     await updateSessionVoiceMode(sessionPath, voiceMode);
-    return res.json({ success: true, voiceMode, ...(agentId ? { agentId } : {}) });
+    return res.json({ success: true, voiceMode, ...(employeeId ? { employeeId } : {}) });
   });
   const deviceSettings = createAgentDeviceSettingsHandlers(() => container.resolve<FileStorageManager>('StorageManager'));
-  router.get('/agents/:agentId/devices', deviceSettings.get);
-  router.post('/agents/:agentId/devices', deviceSettings.attach);
+  router.get('/agents/:employeeId/devices', deviceSettings.get);
+  router.post('/agents/:employeeId/devices', deviceSettings.attach);
   router.get('/agents', async (req, res) => {
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
     const workspaceId = getRemoteWorkspaceIdFromRequest(req);
     const agents = await (async () => {
       if (!workspaceId) {
         return container
-          .resolve<AgentManagementService>('AgentManagementService')
+          .resolve<EmployeeManagementService>('EmployeeManagementService')
           .getAllAgents(true);
       }
       const snapshot = await getManagedResourcesSnapshot(storageManager);
       const scopedAgents = snapshot.agents
         .filter(entry => entry.source.workspaceId === workspaceId)
         .map(entry => entry.agent);
-      const primaryAgentId = await resolveManagedWorkspacePrimaryAgentId(
+      const primaryEmployeeId = await resolveManagedWorkspacePrimaryEmployeeId(
         storageManager,
         workspaceId
       );
       if (scopedAgents.length === 0) {
-        if (!primaryAgentId) {
+        if (!primaryEmployeeId) {
           return [];
         }
         const primaryAgent = await container
-          .resolve<AgentManagementService>('AgentManagementService')
-          .getAgent(primaryAgentId, { skipProviderHydration: true });
+          .resolve<EmployeeManagementService>('EmployeeManagementService')
+          .getAgent(primaryEmployeeId, { skipProviderHydration: true });
         return primaryAgent ? [primaryAgent] : [];
       }
-      if (!primaryAgentId) {
+      if (!primaryEmployeeId) {
         return scopedAgents;
       }
       return [...scopedAgents].sort((a, b) => {
-        if (a.id === primaryAgentId) return -1;
-        if (b.id === primaryAgentId) return 1;
+        if (a.id === primaryEmployeeId) return -1;
+        if (b.id === primaryEmployeeId) return 1;
         return 0;
       });
     })();
@@ -1179,12 +1176,12 @@ const createSurfaceApiRouter = (): Router => {
       totalCount: agents.length,
     });
   });
-  router.get('/agents/:agentId', async (req, res) => {
-    const agentId = req.params.agentId?.trim();
-    if (!agentId) {
-      return res.status(400).json({ success: false, error: 'agentId is required' });
+  router.get('/agents/:employeeId', async (req, res) => {
+    const employeeId = req.params.employeeId?.trim();
+    if (!employeeId) {
+      return res.status(400).json({ success: false, error: 'employeeId is required' });
     }
-    const agentService = container.resolve<AgentManagementService>('AgentManagementService');
+    const agentService = container.resolve<EmployeeManagementService>('EmployeeManagementService');
     const workspaceId = getRemoteWorkspaceIdFromRequest(req);
     // Workspace package resources are authoritative and are intentionally not copied into the
     // mutable global agent registry. Resolve the scoped code-backed agent first so a registry
@@ -1196,11 +1193,11 @@ const createSurfaceApiRouter = (): Router => {
       ? ((
           await getManagedResourcesSnapshot(container.resolve<FileStorageManager>('StorageManager'))
         ).agents.find(
-          entry => entry.source.workspaceId === workspaceId && entry.agent.id === agentId
+          entry => entry.source.workspaceId === workspaceId && entry.agent.id === employeeId
         )?.agent ?? null)
       : null;
     const agent =
-      managedAgent ?? (await agentService.getAgent(agentId, { skipProviderHydration: true }));
+      managedAgent ?? (await agentService.getAgent(employeeId, { skipProviderHydration: true }));
     if (!agent) {
       return res.status(404).json({ success: false, error: 'Agent not found' });
     }
@@ -1208,18 +1205,18 @@ const createSurfaceApiRouter = (): Router => {
   });
   // List/detail share the native catalogue, pagination and original-owner binding
   // with local clients. Do not shadow them with Aglit's transcript cache.
-  router.post('/agents/:agentId/tools/execute', async (req, res) => {
+  router.post('/agents/:employeeId/tools/execute', async (req, res) => {
     return container
-      .resolve<AgentManagementService>('AgentManagementService')
+      .resolve<EmployeeManagementService>('EmployeeManagementService')
       .executeAgentTool(req, res);
   });
   router.post('/tools/execute', async (req, res) => {
     req.params = {
       ...(req.params ?? {}),
-      agentId: await resolveRemoteToolExecutionAgentId(req),
+      employeeId: await resolveRemoteToolExecutionEmployeeId(req),
     };
     return container
-      .resolve<AgentManagementService>('AgentManagementService')
+      .resolve<EmployeeManagementService>('EmployeeManagementService')
       .executeAgentTool(req, res);
   });
   router.post('/tools/approval/:toolExecutionId/approve', async (req, res) => {
@@ -1231,20 +1228,6 @@ const createSurfaceApiRouter = (): Router => {
   router.post('/tools/approval/approve-all', async (req, res) => {
     return handleToolApproval(req, res, 'approve_all');
   });
-  router.use(
-    '/workspaces',
-    lazyMount(() => {
-      const storageManager =
-        tryResolve<FileStorageManager>('FileStorageManager') ??
-        container.resolve<FileStorageManager>('StorageManager');
-      return createWorkspaceRouter(
-        {
-          storageManager,
-        },
-        { prefix: 'workspaces' }
-      );
-    })
-  );
   router.post('/chats/:sessionId/live-streams/desktop/start', handleStartDesktopLiveStream);
   router.post('/chats/:sessionId/live-streams/desktop/stop', handleStopDesktopLiveStream);
   // The surface router is mounted only after the consolidated remote auth/authz
@@ -1321,12 +1304,12 @@ const createSurfaceApiRouter = (): Router => {
   addRemoteCameraRoutes(router, {
     securityMiddleware: alreadyAuthenticated,
     logPrefix: 'RemoteAccess',
-    getAgentId: req => req.agentId,
+    getEmployeeId: req => req.employeeId,
   });
   addMimicRoutes(router, {
     securityMiddleware: alreadyAuthenticated,
     logPrefix: 'RemoteAccess',
-    getAgentId: req => req.agentId,
+    getEmployeeId: req => req.employeeId,
   });
 
   return router;

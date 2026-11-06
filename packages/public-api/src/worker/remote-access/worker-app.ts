@@ -143,10 +143,10 @@ const REMOTE_ACCESS_PROXY_ROUTE_PATTERNS = [
   '/',
   '/remote-access',
   '/remote-access/*',
-  '/employees/assets',
-  '/employees/assets/*',
-  '/employees/icons',
-  '/employees/icons/*',
+  '/devices/assets',
+  '/devices/assets/*',
+  '/devices/icons',
+  '/devices/icons/*',
   ...REMOTE_ACCESS_PAGE_ENTRIES,
   ...REMOTE_ACCESS_PAGE_ENTRIES.map(route => `${route}/`),
 ] as const;
@@ -533,10 +533,7 @@ const shouldAttachRemoteWorkerIdentity = (targetUrl: string): boolean => {
 };
 
 const buildLatestDesktopFrameUrl = (deviceId: string, workspaceId?: string | null): string => {
-  const params = new URLSearchParams({
-    agentId: 'root-agent',
-    deviceId,
-  });
+  const params = new URLSearchParams({ deviceId });
   const normalizedWorkspaceId = workspaceId?.trim();
   if (normalizedWorkspaceId) {
     params.set('workspaceId', normalizedWorkspaceId);
@@ -763,7 +760,7 @@ export const RETIRED_SESSION_SYNC_PATHS = [
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
 const ACCESS_TOKEN_EXPIRES_COOKIE = 'aglit_access_token_expires_at';
-const AGENT_ID_COOKIE = 'aglit_chat_agent_id';
+const EMPLOYEE_ID_COOKIE = 'aglit_chat_employee_id';
 const DEVICE_ID_COOKIE = 'aglit_chat_device_id';
 
 const parseCookieValue = (cookieHeader: string | null | undefined, name: string): string | null => {
@@ -1567,23 +1564,23 @@ const getRegisteredAuthenticatedUserId = (user: AuthenticatedUser): string | nul
 
 const setAgentContextCookie = (
   headers: Headers,
-  agentId: string | null,
+  employeeId: string | null,
   isDev: boolean = false
 ) => {
-  if (!agentId) {
+  if (!employeeId) {
     return;
   }
-  const encoded = encodeURIComponent(agentId);
+  const encoded = encodeURIComponent(employeeId);
   // In dev mode (http://localhost), omit Secure flag so cookie is stored
   const secureFlag = isDev ? '' : ' Secure;';
-  const cookieValue = `${AGENT_ID_COOKIE}=${encoded}; Path=/; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=300`;
+  const cookieValue = `${EMPLOYEE_ID_COOKIE}=${encoded}; Path=/; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=300`;
   headers.append('Set-Cookie', cookieValue);
-  infoLog('[RemoteChatProxy] Setting agent context cookie', { agentId, isDev });
+  infoLog('[RemoteChatProxy] Setting agent context cookie', { employeeId, isDev });
 };
 
 const clearAgentContextCookie = (headers: Headers, isDev: boolean = false) => {
   const secureFlag = isDev ? '' : ' Secure;';
-  const cookieValue = `${AGENT_ID_COOKIE}=; Path=/; HttpOnly;${secureFlag} SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0`;
+  const cookieValue = `${EMPLOYEE_ID_COOKIE}=; Path=/; HttpOnly;${secureFlag} SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0`;
   headers.append('Set-Cookie', cookieValue);
   infoLog('[RemoteChatProxy] Clearing agent context cookie', { isDev });
 };
@@ -1803,7 +1800,7 @@ export function createInvitationBootstrapRuntime(
     if (typeof origin !== 'string')
       throw new TeamPolicyError('Invitation runtime unavailable', 409);
     const target = new URL(REMOTE_API_PREFIX + '/invitation-conversations', origin);
-    target.searchParams.set('agentId', scope.agentId);
+    target.searchParams.set('employeeId', scope.employeeId);
     target.searchParams.set('deviceId', scope.deviceId);
     const body = JSON.stringify({
       ...scope,
@@ -1830,7 +1827,7 @@ export function createInvitationBootstrapRuntime(
       original,
       target.toString(),
       { id: principal.id, email: actorEmail, source: 'session' },
-      scope.agentId,
+      scope.employeeId,
       new TextEncoder().encode(body).buffer,
       { stripRemoteSessionHeader: true, invitationCapability }
     );
@@ -1898,7 +1895,7 @@ const createProxiedRequest = async (
   original: Request,
   targetUrl: string,
   user: AuthenticatedUser | null,
-  _agentId: string | null,
+  _employeeId: string | null,
   bodyBuffer: ArrayBuffer | null = null,
   options?: ProxiedRequestOptions & { invitationCapability?: symbol; verifiedVoiceUserToken?: string | null }
 ): Promise<Request> => {
@@ -1986,10 +1983,10 @@ const createProxiedRequest = async (
       ? removeCookiesByName(safeCookies, REMOTE_SESSION_COOKIE_NAMES)
       : safeCookies;
   if (
-    originalUrl.pathname.startsWith('/employees/') ||
+    originalUrl.pathname.startsWith('/devices/') ||
     isRemoteRuntimeApiPath(originalUrl.pathname)
   ) {
-    forwardedCookies = removeCookiesByName(forwardedCookies, new Set([AGENT_ID_COOKIE]));
+    forwardedCookies = removeCookiesByName(forwardedCookies, new Set([EMPLOYEE_ID_COOKIE]));
   }
   const normalizedAccept = originalAcceptHeader.toLowerCase();
   const wantsEventStream = normalizedAccept.includes('text/event-stream');
@@ -2275,7 +2272,7 @@ const serveRemoteAccessPageEntry = async (
   c: HonoRequestContext,
   options: {
     isScopedAccessRoute: boolean;
-    agentId: string | null;
+    employeeId: string | null;
     deviceId: string | null;
     workspaceId?: string | null;
     authenticatedUser: AuthenticatedUser | null;
@@ -2285,7 +2282,7 @@ const serveRemoteAccessPageEntry = async (
 ): Promise<Response> => {
   const {
     isScopedAccessRoute,
-    agentId,
+    employeeId,
     deviceId,
     workspaceId: _routeWorkspaceId,
     authenticatedUser,
@@ -2300,7 +2297,7 @@ const serveRemoteAccessPageEntry = async (
   const devOrigins = parseAllowedOrigins(env);
   const isDev = hasDevOrigins(devOrigins);
   const isLocalDevRequest = isLocalDevRemoteSurfaceRequest(c.req.raw, env);
-  // Local remote surfaces should use Vite so scoped /employees/... pages HMR like
+  // Local remote surfaces should use Vite so scoped /devices/... pages HMR like
   // the rest of the desktop UI. Mobile keeps same-origin proxied module URLs so
   // the WebView does not need to reach the raw Vite loopback host directly.
   const allowViteDev =
@@ -2460,8 +2457,8 @@ const serveRemoteAccessPageEntry = async (
     : unauthenticatedBootstrapScript;
   const surfaceMetaTag = `<meta name="aglit-app-surface" content="remote">`;
   const agentMetaTag =
-    exposeScopedIds && agentId
-      ? `<meta name="aglit-remote-agent-id" content="${escapeHtml(agentId)}">`
+    exposeScopedIds && employeeId
+      ? `<meta name="aglit-remote-employee-id" content="${escapeHtml(employeeId)}">`
       : '';
   const deviceMetaTag = deviceId
     ? exposeScopedIds
@@ -2490,7 +2487,7 @@ const serveRemoteAccessPageEntry = async (
   if (isScopedAccessRoute) {
     clearAgentContextCookie(headers, hasDevOrigins(allowedOrigins));
   } else {
-    setAgentContextCookie(headers, agentId, hasDevOrigins(allowedOrigins));
+    setAgentContextCookie(headers, employeeId, hasDevOrigins(allowedOrigins));
   }
   setDeviceContextCookie(headers, exposeScopedIds ? deviceId : null, hasDevOrigins(allowedOrigins));
 
@@ -2673,17 +2670,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   if (
     earlyNormalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/assets/`) ||
     earlyNormalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/icons/`) ||
-    earlyNormalizedPathname.startsWith('/employees/assets/') ||
-    earlyNormalizedPathname.startsWith('/employees/icons/')
+    earlyNormalizedPathname.startsWith('/devices/assets/') ||
+    earlyNormalizedPathname.startsWith('/devices/icons/')
   ) {
     const scopePrefix =
-      earlyNormalizedPathname.startsWith('/employees/assets/') ||
-      earlyNormalizedPathname.startsWith('/employees/icons/')
-        ? '/employees'
+      earlyNormalizedPathname.startsWith('/devices/assets/') ||
+      earlyNormalizedPathname.startsWith('/devices/icons/')
+        ? '/devices'
         : REMOTE_ACCESS_PAGE_PREFIX;
     const restrictToAssetsDirectory =
       earlyNormalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/assets/`) ||
-      earlyNormalizedPathname.startsWith('/employees/assets/');
+      earlyNormalizedPathname.startsWith('/devices/assets/');
     const assetResponse = await tryServeScopedAssetRequest(
       env,
       scopePrefix,
@@ -2696,9 +2693,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
   const isAuthRequest = context.inputs.isAuth;
   const allowViteDev = isLocalDevHostname(url.hostname) || (env.ENVIRONMENT === 'development' && url.hostname === 'console.aglit.app');
-  const compositeAgentId = context.inputs.target.agentId;
+  const compositeEmployeeId = context.inputs.target.employeeId;
   const requestedDeviceId = context.deviceId;
-  const agentId = compositeAgentId;
+  const employeeId = compositeEmployeeId;
   const requestOrigin = context.inputs.credentials.origin ?? undefined;
   const normalizedPathname = normalizeScopedPrefix(url.pathname || '/');
   const pageEntryPreservedAssetPath = normalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/`)
@@ -2782,7 +2779,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     try {
       return await serveRemoteAccessPageEntry(c, {
         isScopedAccessRoute: hasScopedAccessContext,
-        agentId,
+        employeeId,
         deviceId: requestedDeviceId,
         workspaceId: requestedWorkspaceId,
         authenticatedUser,
@@ -2929,13 +2926,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       ['reason', 'message', 'error'].every(key =>
         parsed[key] === undefined || typeof parsed[key] === 'string') &&
       (challenge === undefined || isRecord(challenge) &&
-        Object.keys(challenge).length === 5 &&
+        Object.keys(challenge).length === (challenge.issuerDeviceId === undefined ? 5 : 6) &&
         Object.keys(challenge).every(key => [
-          'challengeId', 'deviceLabel', 'userAgentSummary', 'createdAt', 'expiresAt',
+          'challengeId', 'deviceLabel', 'userAgentSummary', 'createdAt', 'expiresAt', 'issuerDeviceId',
         ].includes(key)) &&
         ['challengeId', 'deviceLabel', 'createdAt', 'expiresAt'].every(key =>
           typeof challenge[key] === 'string') &&
-        (challenge.userAgentSummary === null || typeof challenge.userAgentSummary === 'string')) &&
+        (challenge.userAgentSummary === null || typeof challenge.userAgentSummary === 'string') &&
+        (challenge.issuerDeviceId === undefined ||
+          typeof challenge.issuerDeviceId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(challenge.issuerDeviceId))) &&
       (pairing === undefined || isRecord(pairing) &&
         Object.keys(pairing).length === 3 && pairing.version === 1 &&
         typeof pairing.exchangeId === 'string' && typeof pairing.message === 'string');
@@ -2947,7 +2946,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     authenticatedUserEmail: proxiedAuthenticatedUser?.email ?? null,
     authenticatedUserId: authenticatedUser?.id ?? null,
     lookedUpUserId: user?.id ?? null,
-    agentId,
+    employeeId,
     requestedDeviceId,
     routeKind: hasScopedAccessContext ? 'workspace' : 'user',
   });
@@ -3031,7 +3030,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     nonce,
     {
       allowViteDev,
-      agentIdForCookie: context.inputs.target.agentId ? agentId : null,
+      employeeIdForCookie: context.inputs.target.employeeId ? employeeId : null,
       setAgentCookie: setAgentContextCookie,
     }
   );
@@ -3076,7 +3075,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     infoLog('[RemoteChatProxy]   Original URL:', urlForLog(url.toString()));
     infoLog('[RemoteChatProxy]   forwardedPath:', forwardedPath);
     infoLog('[RemoteChatProxy]   agentBaseUrl (tunnel):', currentAgentBaseUrl);
-    infoLog('[RemoteChatProxy]   agentId:', agentId);
+    infoLog('[RemoteChatProxy]   employeeId:', employeeId);
     infoLog('[RemoteChatProxy]   authenticatedUser:', {
       email: proxiedAuthenticatedUser?.email ?? null,
       id: authenticatedUser?.id ?? null,
@@ -3131,7 +3130,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         c.req.raw,
         targetUrl,
         proxiedAuthenticatedUser,
-        agentId,
+        employeeId,
         null,
         {
           workerIdentity: {
@@ -3282,7 +3281,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           c.req.raw,
           targetUrl,
           proxiedAuthenticatedUser,
-          agentId,
+          employeeId,
           bodyBuffer,
           {
             workerIdentity: {
@@ -3303,7 +3302,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                 c.req.raw,
                 overrideTargetUrl,
                 proxiedAuthenticatedUser,
-                agentId,
+                employeeId,
                 bodyBuffer,
                 {
                   workerIdentity: {
@@ -3505,7 +3504,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         if (currentAgentBaseUrl) {
           headers.set('x-aglit-proxied-origin', currentAgentBaseUrl);
         }
-        setAgentContextCookie(headers, agentId, hasDevOrigins(parseAllowedOrigins(env)));
+        setAgentContextCookie(headers, employeeId, hasDevOrigins(parseAllowedOrigins(env)));
         return new Response(null, { status: 304, headers });
       }
 
@@ -3549,8 +3548,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const allowedOriginsHtml = parseAllowedOrigins(env);
         applySecurityHeaders(mutableHeaders, nonce, allowedOriginsHtml);
         applyCorsHeaders(mutableHeaders, requestOrigin, env);
-        if (context.inputs.target.agentId) {
-          setAgentContextCookie(mutableHeaders, agentId, hasDevOrigins(allowedOriginsHtml));
+        if (context.inputs.target.employeeId) {
+          setAgentContextCookie(mutableHeaders, employeeId, hasDevOrigins(allowedOriginsHtml));
         }
         if (context.inputs.isRoot && allowViteDev && !context.inputs.target.explicitDevice) {
           clearDeviceContextCookie(mutableHeaders, hasDevOrigins(allowedOriginsHtml));
@@ -3644,8 +3643,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
       applySecurityHeaders(mutableHeaders, nonce, allowedOriginsForCookie);
       applyCorsHeaders(mutableHeaders, requestOrigin, env);
-      if (context.inputs.target.agentId) {
-        setAgentContextCookie(mutableHeaders, agentId, hasDevOrigins(allowedOriginsForCookie));
+      if (context.inputs.target.employeeId) {
+        setAgentContextCookie(mutableHeaders, employeeId, hasDevOrigins(allowedOriginsForCookie));
       }
       if (requestedDeviceId) {
         setDeviceContextCookie(
@@ -3663,7 +3662,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       if (error instanceof TunnelRefreshRequiredError) {
         tunnelRefreshAttempted = true;
         console.warn('[RemoteChatProxy] Tunnel became unreachable; refreshing registration', {
-          agentId,
+          employeeId,
           reason: error.message,
         });
         const refreshedAgentBaseOrResponse = await resolveRetryAgentBaseUrl();

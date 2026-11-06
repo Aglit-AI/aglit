@@ -10,7 +10,7 @@ import { customerGuestConsoleReceipt } from '../middleware/customer-guest-consol
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { folderSync } from '../services/devices/folder-sync-service';
-import { managementRecords } from '../services/devices/folder-sync-management.cjs';
+import { managementRecords, identityRecords } from '../services/devices/folder-sync-management.cjs';
 
 const nativeOwners = new WeakMap<object, () => Promise<void>>();
 /** Only the original native IPC dispatcher may bind this private owner capability. */
@@ -18,13 +18,13 @@ export async function admitNativeFolderSync(req: Request, storage: FileStorageMa
   const settings = container.resolve(SystemSettingsService);
   const deviceId = getLocalSessionDeviceId();
   await settings.admitLocalExecution();
-  const owner = await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.agentId);
+  const owner = await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.employeeId);
   if (!owner) throw Error('Original registered native owner required');
   const binding = JSON.stringify(owner);
   nativeOwners.set(req, async () => {
     await settings.admitLocalExecution();
     if (getLocalSessionDeviceId() !== deviceId ||
-        JSON.stringify(await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.agentId)) !== binding)
+        JSON.stringify(await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.employeeId)) !== binding)
       throw Error('Original native owner changed');
   });
 }
@@ -34,12 +34,14 @@ const validators = Object.fromEntries(['configureAgentFolderSync', 'runAgentFold
   ajv.compile({ ...RUNTIME_API_ROUTE_DEFS[operation as keyof typeof RUNTIME_API_ROUTE_DEFS].requestBodySchema, components: { schemas: RUNTIME_API_COMPONENT_SCHEMAS } }),
 ]));
 
-export function createAgentFolderSyncHandlers(storage: FileStorageManager, authorize: (req: Request) => (() => Promise<void>) | null): Record<'get' | 'configure' | 'run' | 'exchange', RequestHandler> {
-  const handler = (operation: string | undefined, action: (service: ReturnType<typeof folderSync>, scope: Awaited<ReturnType<ReturnType<typeof folderSync>['scope']>>, body: any) => Promise<unknown>): RequestHandler =>
+type AsyncRequestHandler = (req: Parameters<RequestHandler>[0], res: Parameters<RequestHandler>[1]) => Promise<void>;
+
+export function createAgentFolderSyncHandlers(storage: FileStorageManager, authorize: (req: Request) => (() => Promise<void>) | null): Record<'get' | 'configure' | 'run' | 'exchange', AsyncRequestHandler> {
+  const handler = (operation: string | undefined, action: (service: ReturnType<typeof folderSync>, scope: Awaited<ReturnType<ReturnType<typeof folderSync>['scope']>>, body: any, teamId?: string) => Promise<unknown>): AsyncRequestHandler =>
     async (req, res) => {
       const assertCurrent = authorize(req) ?? nativeOwners.get(req);
       if (!assertCurrent) { res.status(403).json({ error: 'Original employee owner required' }); return; }
-      if (Object.keys(req.query).some(key => !['agentId', 'deviceId', 'workspaceId'].includes(key)) ||
+      if (Object.keys(req.query).some(key => !['employeeId', 'deviceId', 'teamId'].includes(key)) ||
           (operation ? !validators[operation](req.body) : req.body && Object.keys(req.body).length)) {
         res.status(400).json({ error: 'Invalid or unknown folder synchronization input' }); return;
       }
@@ -48,26 +50,28 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
         const remote = req as RemoteAccessRequest;
         const admitted = customerGuestConsoleReceipt(req) ?? remote.authorizedDeviceSettingsScope ?? remote.authorizedAgentSettingsScope;
         const service = folderSync(storage);
-        const workspaceId = admitted && 'workspaceId' in admitted && typeof admitted.workspaceId === 'string' ? admitted.workspaceId : undefined;
         const deviceId = admitted && 'primaryLaptopDeviceId' in admitted && typeof admitted.primaryLaptopDeviceId === 'string' ? admitted.primaryLaptopDeviceId : getLocalSessionDeviceId();
-        const scope = await service.scope(req.params.agentId, deviceId, workspaceId);
-        const result = await action(service, scope, req.body);
+        const scope = await service.scope(req.params.employeeId, deviceId);
+        const teamId = req.query.teamId;
+        if (teamId !== undefined && (typeof teamId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(teamId))) throw Error('Valid project team required');
+        const result = await action(service, scope, req.body, teamId as string | undefined);
         await assertCurrent(); res.setHeader('Cache-Control', 'no-store'); res.json(result);
       } catch (error) { res.status(409).json({ error: error instanceof Error ? error.message : 'Folder synchronization unavailable' }); }
     };
   return {
-    get: handler(undefined, (service, scope) => service.list(scope)),
-    configure: handler('configureAgentFolderSync', async (service, scope, body: RuntimeApi.ConfigureAgentFolderSyncInput) => {
-      await service.configure(scope, body.folders); return service.list(scope);
+    get: handler(undefined, (service, scope, _body, teamId) => service.list(scope, teamId)),
+    configure: handler('configureAgentFolderSync', async (service, scope, body: RuntimeApi.ConfigureAgentFolderSyncInput, teamId) => {
+      await service.configure(scope, body.folders, teamId); return service.list(scope, teamId);
     }),
-    run: handler('runAgentFolderSync', async (service, scope, body: RuntimeApi.RunAgentFolderSyncInput) => {
-      await service.engine.run(scope, body.folder_id, body.source_authentication, body.resolve_paths); return service.list(scope);
+    run: handler('runAgentFolderSync', async (service, scope, body: RuntimeApi.RunAgentFolderSyncInput, teamId) => {
+      if (!managementRecords(await service.engine.records(), scope, teamId).some(record => record.folder.id === body.folder_id)) throw Error('Project is not in the selected team');
+      await service.engine.run(scope, body.folder_id, body.source_authentication, body.resolve_paths); return service.list(scope, teamId);
     }),
     exchange: handler('exchangeFolderSync', async (service, scope, body: RuntimeApi.FolderSyncExchangeInput) => {
       // Account groups can retain their original employee ID on this replica.
       // Resolve only folders already visible to this original owner/agent/device;
       // the public folder ID never supplies authority to select another scope.
-      const records = managementRecords(await service.engine.records(), scope).filter(record =>
+      const records = identityRecords(await service.engine.records(), scope).filter(record =>
         record.folder.id === body.folder_id && record.folder.enabled);
       if (records.length !== 1) throw Error('Source folder is unavailable or ambiguous');
       await service.authorize(records[0].scope);
@@ -82,12 +86,12 @@ export function createRemoteAgentFolderSyncRouter(storage: FileStorageManager): 
   const handlers = createAgentFolderSyncHandlers(storage, req => {
     const remote = req as RemoteAccessRequest;
     const owner = remote.authorizedAgentSettingsScope ?? remote.authorizedDeviceSettingsScope;
-    if (!owner || owner.agentId !== req.params.agentId) return null;
+    if (!owner || owner.employeeId !== req.params.employeeId) return null;
     return () => owner.assertCurrent();
   });
-  router.get('/:agentId/folder-sync', handlers.get);
-  router.put('/:agentId/folder-sync', handlers.configure);
-  router.post('/:agentId/folder-sync/run', handlers.run);
-  router.post('/:agentId/folder-sync/exchange', handlers.exchange);
+  router.get('/:employeeId/folder-sync', handlers.get);
+  router.put('/:employeeId/folder-sync', handlers.configure);
+  router.post('/:employeeId/folder-sync/run', handlers.run);
+  router.post('/:employeeId/folder-sync/exchange', handlers.exchange);
   return router;
 }

@@ -37,8 +37,7 @@ import {
 
 export type { EndpointCapability, CustomHeader, CustomEndpointModel, CustomEndpointState } from './custom-endpoint-config';
 export { createCustomEndpointState } from './custom-endpoint-config';
-import { createCustomEndpointState, modelCatalogUrl, readEndpointModels,
-  type EndpointCapability, type CustomHeader, type CustomEndpointState } from './custom-endpoint-config';
+import { modelCatalogUrl, readEndpointModels, type EndpointCapability, type CustomHeader, type CustomEndpointState } from './custom-endpoint-config';
 
 interface CustomEndpointConfigProps {
   capability: EndpointCapability;

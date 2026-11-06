@@ -89,18 +89,18 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
         rejecter: @escaping RCTPromiseRejectBlock
     ) {
         guard let sessionId = options["sessionId"] as? String, !sessionId.isEmpty,
-              let agentId = options["agentId"] as? String, !agentId.isEmpty else {
-            rejecter("INVALID_ARGUMENTS", "agentId and sessionId are required", nil)
+              let employeeId = options["employeeId"] as? String, !employeeId.isEmpty else {
+            rejecter("INVALID_ARGUMENTS", "employeeId and sessionId are required", nil)
             return
         }
 
         DispatchQueue.main.async {
             do {
                 try self.activateAudioSession()
-                self.currentSession = self.sessionDictionary(options, agentId: agentId, sessionId: sessionId)
+                self.currentSession = self.sessionDictionary(options, employeeId: employeeId, sessionId: sessionId)
                 self.startOrUpdateVoiceLiveActivity(
                     options: options,
-                    agentId: agentId,
+                    employeeId: employeeId,
                     sessionId: sessionId,
                     status: "Starting",
                     detail: "Preparing voice session",
@@ -198,7 +198,7 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
             return
         }
         let sessionId = nullableStringValue(options, key: "sessionId")
-        let agentId = nullableStringValue(options, key: "agentId")
+        let employeeId = nullableStringValue(options, key: "employeeId")
 
         DispatchQueue.main.async {
             do {
@@ -209,13 +209,13 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                 try self.activateAudioSession()
                 self.currentSession = [
                     "active": true,
-                    "agentId": agentId ?? NSNull(),
+                    "employeeId": employeeId ?? NSNull(),
                     "sessionId": sessionId ?? NSNull(),
                     "title": self.nullableString(options, key: "title")
                 ]
                 self.startOrUpdateVoiceLiveActivity(
                     options: options,
-                    agentId: agentId ?? "unknown",
+                    employeeId: employeeId ?? "unknown",
                     sessionId: self.resolveVoiceActivitySessionId(sessionId),
                     status: "Connecting",
                     detail: "Connecting voice session",
@@ -611,7 +611,7 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
 
     private func startOrUpdateVoiceLiveActivity(
         options: NSDictionary,
-        agentId: String,
+        employeeId: String,
         sessionId: String,
         status: String,
         detail: String,
@@ -649,7 +649,7 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
         let attributes = VoiceLiveActivityAttributes(
             title: resolvedTitle,
             sessionId: sessionId,
-            agentId: agentId
+            employeeId: employeeId
         )
         do {
             let activity = try Activity<VoiceLiveActivityAttributes>.request(
@@ -924,10 +924,10 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
         return sqrt(sum / Double(count))
     }
 
-    private func sessionDictionary(_ options: NSDictionary, agentId: String, sessionId: String) -> [String: Any] {
+    private func sessionDictionary(_ options: NSDictionary, employeeId: String, sessionId: String) -> [String: Any] {
         [
             "active": true,
-            "agentId": agentId,
+            "employeeId": employeeId,
             "sessionId": sessionId,
             "title": nullableString(options, key: "title"),
             "deviceId": nullableString(options, key: "deviceId")

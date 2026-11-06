@@ -49,7 +49,7 @@ desktop validates the opaque credential against its stored action, session, work
 tool scope before any side effect.
 
 For chat navigation, the native app uses the notification's explicit `deviceId`, `workspaceId`,
-`sessionId`, and `agentId`. It injects the actual notification title/body as a temporary session
+`sessionId`, and `employeeId`. It injects the actual notification title/body as a temporary session
 snapshot so the user never remains behind an indefinite “Opening chat” overlay while remote auth
 and persisted history recover. The snapshot is replaced by the real timeline through the normal
 device-scoped runtime path.

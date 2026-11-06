@@ -1,3 +1,5 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
+import { localSimulatorAdapter } from '../../../../devices/local-ios-simulators';
 import { dispatchNativeDeviceAction } from '../../../../devices/device-control-events';
 import fs from 'fs';
 import os from 'os';
@@ -71,12 +73,13 @@ export class IphoneTool extends BaseTool {
   async executeRegisteredAction(
     action: string,
     args: Record<string, unknown>,
-    connection: { bridgeUrl: string; udid: string; simulatorRuntimeId?: string },
+    connection: { hostDeviceId?: string; bridgeUrl: string; udid: string; simulatorRuntimeId?: string },
     context?: ToolExecutionContext
   ): Promise<void> {
     if (connection.simulatorRuntimeId) {
       // Three bounded host/identity checks plus cold HID initialization.
-      const result = await this.request(rewriteTartGuestBridgeUrl(normalizeBridgeUrl(connection.bridgeUrl)),
+      const local = localSimulatorAdapter(connection);
+      const result = local ? await local.action(action, args) : await this.request(rewriteTartGuestBridgeUrl(normalizeBridgeUrl(connection.bridgeUrl)),
         'POST', '/simulator/action', { ...args, action, udid: connection.udid,
           runtimeId: connection.simulatorRuntimeId }, { timeoutMs: 80000 });
       if (result.ok !== true) throw Error('Registered simulator input was rejected');
@@ -129,8 +132,9 @@ export class IphoneTool extends BaseTool {
   }
 
   /** Private runtime capture for an already authorized registered target. No fallback device selection. */
-  async captureRegisteredScreen(connection: { bridgeUrl: string; udid: string; simulatorRuntimeId?: string }): Promise<Buffer> {
-    const payload = await this.request(
+  async captureRegisteredScreen(connection: { hostDeviceId?: string; bridgeUrl: string; udid: string; simulatorRuntimeId?: string }): Promise<Buffer> {
+    const local = connection.simulatorRuntimeId ? localSimulatorAdapter(connection) : null;
+    const payload = local ? await local.screenshot() : await this.request(
       rewriteTartGuestBridgeUrl(normalizeBridgeUrl(connection.bridgeUrl)),
       'POST',
       connection.simulatorRuntimeId ? '/simulator/screenshot' : '/screenshot',
@@ -193,7 +197,7 @@ export class IphoneTool extends BaseTool {
           'wake',
           'unlock',
         ].includes(action) &&
-        context?.agentId &&
+        context?.employeeId &&
         context.sessionId &&
         context.sessionId !== 'hidden' &&
         context.persistExecution !== false &&
@@ -892,9 +896,9 @@ export class IphoneTool extends BaseTool {
     context?: ToolExecutionContext
   ): { outputPath: string; sessionAssetUri: string } | null {
     const sessionId = typeof context?.sessionId === 'string' ? context.sessionId.trim() : '';
-    const agentId = typeof context?.agentId === 'string' ? context.agentId.trim() : '';
+    const employeeId = typeof context?.employeeId === 'string' ? context.employeeId.trim() : '';
     if (
-      !agentId ||
+      !employeeId ||
       !sessionId ||
       sessionId === 'hidden' ||
       context?.persistExecution === false ||
@@ -902,20 +906,14 @@ export class IphoneTool extends BaseTool {
     ) {
       return null;
     }
-    const safeAgentId = sanitizePathPart(agentId);
+    const safeEmployeeId = sanitizePathPart(employeeId);
     const safeSessionId = sanitizePathPart(sessionId);
-    const sessionDir = path.join(
-      defaultUserDataPath(),
-      'agents',
-      safeAgentId,
-      'sessions',
-      safeSessionId
-    );
+    const sessionDir = employeeStoragePath(defaultUserDataPath(), safeEmployeeId, 'sessions', safeSessionId);
     const fileName = `iphone-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
     return {
       outputPath: path.join(sessionDir, 'iphone', fileName),
       sessionAssetUri:
-        `/session-assets/${encodeURIComponent(safeAgentId)}/${encodeURIComponent(safeSessionId)}` +
+        `/session-assets/${encodeURIComponent(safeEmployeeId)}/${encodeURIComponent(safeSessionId)}` +
         `/iphone/${encodeURIComponent(fileName)}`,
     };
   }

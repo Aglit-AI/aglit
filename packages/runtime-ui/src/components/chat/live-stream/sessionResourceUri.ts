@@ -1,5 +1,5 @@
 export interface SessionResourceReference {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   streamId: string;
   deviceId?: string;
@@ -26,7 +26,7 @@ export function parseSessionResourceUri(uri: string): SessionResourceReference |
     )
       return null;
     return {
-      agentId: values[0],
+      employeeId: values[0],
       sessionId: values[1],
       streamId: values[2],
       ...(values[3] ? { deviceId: values[3] } : {}),

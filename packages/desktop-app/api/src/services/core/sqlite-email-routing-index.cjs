@@ -6,7 +6,7 @@ module.exports = function createEmailRoutingIndex(database, startup = sql => dat
   startup(`
     CREATE TABLE IF NOT EXISTS email_relay_routes (
       session_id TEXT PRIMARY KEY,
-      agent_id TEXT NOT NULL,
+      employee_id TEXT NOT NULL,
       thread_id TEXT NOT NULL,
       subject TEXT NOT NULL,
       target TEXT NOT NULL,
@@ -73,16 +73,16 @@ module.exports = function createEmailRoutingIndex(database, startup = sql => dat
     ORDER BY route.updated_at DESC, route.session_id LIMIT 32
   `;
   const upsert = database.prepare(`
-    INSERT INTO email_relay_routes VALUES(@sessionId, @agentId, @threadId, @subject, @target, @updatedAt)
+    INSERT INTO email_relay_routes VALUES(@sessionId, @employeeId, @threadId, @subject, @target, @updatedAt)
     ON CONFLICT(session_id) DO UPDATE SET
-      agent_id=excluded.agent_id, thread_id=excluded.thread_id, subject=excluded.subject,
+      employee_id=excluded.employee_id, thread_id=excluded.thread_id, subject=excluded.subject,
       target=excluded.target, updated_at=excluded.updated_at
     WHERE excluded.updated_at >= email_relay_routes.updated_at
   `);
   const clearReferences = database.prepare('DELETE FROM email_relay_references WHERE session_id = ?');
   const insertReference = database.prepare('INSERT OR IGNORE INTO email_relay_references VALUES(?, ?)');
   const rows = result => result.map(row => ({
-    sessionId: row.session_id, agentId: row.agent_id,
+    sessionId: row.session_id, employeeId: row.employee_id,
     target: JSON.parse(row.target), pending: Boolean(row.pending), updatedAt: row.updated_at
   }));
   return function emailRouting(action, input = {}) {
@@ -96,10 +96,10 @@ module.exports = function createEmailRoutingIndex(database, startup = sql => dat
       database.exec('BEGIN IMMEDIATE');
       try {
         for (const entry of entries) {
-          if (!entry.sessionId || !entry.agentId || !entry.target?.threadId || !entry.target?.toEmail)
+          if (!entry.sessionId || !entry.employeeId || !entry.target?.threadId || !entry.target?.toEmail)
             throw new Error('Email route requires owned session and target');
           const result = upsert.run({
-            sessionId: String(entry.sessionId), agentId: String(entry.agentId),
+            sessionId: String(entry.sessionId), employeeId: String(entry.employeeId),
             threadId: String(entry.target.threadId), subject: String(entry.subject || ''),
             target: JSON.stringify(entry.target), updatedAt: Number(entry.updatedAt)
           });

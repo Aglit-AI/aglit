@@ -90,7 +90,7 @@ $defs:
       sessionId:
         type: string
         description: Session ID created for the run.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID configured by the task sequence for the run.
       run:

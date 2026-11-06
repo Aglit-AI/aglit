@@ -5,11 +5,11 @@ const { createCodexVoiceTranscript, codexVoiceMessage } = require('./codex-voice
 
 /** Scope is supplied by the admitted runtime, never by HTTP input or the saved pointer itself. */
 function validateCodexHistoryBinding(binding, scope) {
-  const keys = ['version', 'originalDeviceId', 'agentId', 'accountNamespace', 'threadId', 'originalCodexHome', 'rolloutPath'];
+  const keys = ['version', 'originalDeviceId', 'employeeId', 'accountNamespace', 'threadId', 'originalCodexHome', 'rolloutPath'];
   if (!binding || typeof binding !== 'object' || Array.isArray(binding) ||
       Object.keys(binding).some(key => !keys.includes(key)) || binding.version !== 1)
     throw new Error('Invalid native history binding');
-  for (const key of ['originalDeviceId', 'agentId', 'accountNamespace', 'originalCodexHome']) {
+  for (const key of ['originalDeviceId', 'employeeId', 'accountNamespace', 'originalCodexHome']) {
     string(scope[key], key);
     if (binding[key] !== scope[key]) throw new Error('Native history binding belongs to another owner');
   }
@@ -40,7 +40,7 @@ const date = seconds => {
 /** Internal projection over an already authorized original-owner lease. No process or catalogue of its own. */
 class CodexHistory {
   constructor(owner) {
-    for (const key of ['originalDeviceId', 'agentId', 'agentName', 'accountNamespace', 'originalCodexHome'])
+    for (const key of ['originalDeviceId', 'employeeId', 'agentName', 'accountNamespace', 'originalCodexHome'])
       string(owner[key], key);
     if (typeof owner.assertCurrent !== 'function' || typeof owner.request !== 'function')
       throw new Error('An admitted native owner lease is required');
@@ -56,7 +56,7 @@ class CodexHistory {
   summary(thread, archived) {
     const id = string(thread.id, 'thread ID');
     return {
-      id, agentId: this.owner.agentId, agentName: this.owner.agentName,
+      id, employeeId: this.owner.employeeId, agentName: this.owner.agentName,
       title: typeof thread.name === 'string' && thread.name.trim() ? thread.name : thread.preview || '',
       preview: typeof thread.preview === 'string' ? thread.preview : '',
       startTime: date(thread.createdAt), lastActivity: date(thread.updatedAt),
@@ -142,7 +142,7 @@ class CodexHistory {
       nextCursor: items.nextCursor ?? null, hasMore: Boolean(items.nextCursor),
       // Server-private pointer. HTTP adapters must return conversation/page only.
       binding: { version: 1, originalDeviceId: this.owner.originalDeviceId,
-        agentId: this.owner.agentId, accountNamespace: this.owner.accountNamespace,
+        employeeId: this.owner.employeeId, accountNamespace: this.owner.accountNamespace,
         threadId, originalCodexHome: this.owner.originalCodexHome,
         ...(typeof thread.path === 'string' ? { rolloutPath: thread.path } : {}) },
     };

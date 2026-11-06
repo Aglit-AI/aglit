@@ -2,7 +2,7 @@ import { buildAppChatUrl, navigateWithinApp } from '../../../utils/appNavigation
 import { useCallback } from 'react';
 
 import type { SessionPausedAction } from '@aglit-ai/types';
-import { createToolPresentation, isHiddenAgentId, isHiddenSessionId } from '@aglit-ai/types';
+import { createToolPresentation, isHiddenEmployeeId, isHiddenSessionId } from '@aglit-ai/types';
 
 type ToolStartPayload = {
   id?: string;
@@ -189,7 +189,7 @@ type BuildPendingApprovalFromToolStartParams = {
   executionId: string;
   toolData: ToolStartPayload;
   eventTimestamp: Date;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
 };
 
@@ -197,7 +197,7 @@ export const buildPendingApprovalFromToolStart = ({
   executionId,
   toolData,
   eventTimestamp,
-  agentId,
+  employeeId,
   sessionId,
 }: BuildPendingApprovalFromToolStartParams): SessionPausedAction => {
   const approvalSignal = resolveToolApprovalSignal(toolData);
@@ -267,7 +267,7 @@ export const buildPendingApprovalFromToolStart = ({
     type: 'tool',
     status: 'pending',
     createdAt: eventTimestamp,
-    agentId,
+    employeeId,
     sessionId,
     tool: {
       name: toolName,
@@ -306,8 +306,8 @@ export const buildPendingApprovalFromToolStart = ({
 };
 
 type UseToolApprovalNotificationsParams = {
-  agentId: string;
-  resolvedAgentId?: string | null;
+  employeeId: string;
+  resolvedEmployeeId?: string | null;
 };
 
 const approvalNotificationCacheGlobalKey = '__aglit_tool_approval_notification_cache__';
@@ -325,12 +325,12 @@ const getApprovalNotificationCache = (): Set<string> => {
 };
 
 export const useToolApprovalNotifications = ({
-  agentId,
-  resolvedAgentId,
+  employeeId,
+  resolvedEmployeeId,
 }: UseToolApprovalNotificationsParams) => {
   const showToolApprovalNotification = useCallback(
     (approvalId: string, trackedSessionId: string) => {
-      if (isHiddenSessionId(trackedSessionId) || isHiddenAgentId(resolvedAgentId ?? agentId)) {
+      if (isHiddenSessionId(trackedSessionId) || isHiddenEmployeeId(resolvedEmployeeId ?? employeeId)) {
         return;
       }
       const cache = getApprovalNotificationCache();
@@ -357,7 +357,7 @@ export const useToolApprovalNotifications = ({
       }
 
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        const chatUrl = buildAppChatUrl(agentId, trackedSessionId);
+        const chatUrl = buildAppChatUrl(employeeId, trackedSessionId);
         const notification = new Notification(notificationTitle, {
           body: notificationBody,
           icon: '/logo.png',
@@ -374,7 +374,7 @@ export const useToolApprovalNotifications = ({
       // Keep browser notification permission opt-in. Do not auto-prompt when
       // an approval event arrives; users can grant notifications explicitly.
     },
-    [agentId, resolvedAgentId]
+    [employeeId, resolvedEmployeeId]
   );
 
   return {

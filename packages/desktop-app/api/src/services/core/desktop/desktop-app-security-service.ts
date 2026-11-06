@@ -12,11 +12,11 @@ export class DesktopAppSecurityService {
   ) {}
 
   async ensureBundleAccess(
-    agentId: string | undefined,
+    employeeId: string | undefined,
     appId: string | null | undefined,
     actionLabel: string
   ): Promise<void> {
-    if (!agentId || !appId || typeof appId !== 'string' || !appId.trim()) {
+    if (!employeeId || !appId || typeof appId !== 'string' || !appId.trim()) {
       return;
     }
 
@@ -24,14 +24,14 @@ export class DesktopAppSecurityService {
     const normalizedKey = normalizedBundle.toLowerCase();
 
     try {
-      const agentManagementService = container.resolve('AgentManagementService') as {
-        getAgent(agentId: string): Promise<{
+      const employeeManagementService = container.resolve('EmployeeManagementService') as {
+        getAgent(employeeId: string): Promise<{
           securityConfig?: {
             desktopAppProfileId?: string | null;
           } | null;
         } | null>;
       };
-      const agent = await agentManagementService.getAgent(agentId);
+      const agent = await employeeManagementService.getAgent(employeeId);
       const profileId =
         agent?.securityConfig?.desktopAppProfileId ||
         DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP;

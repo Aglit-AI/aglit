@@ -102,7 +102,7 @@ function restore(conversation) {
 }
 /** Native app capability. A caller-supplied agent or session ID never expands this store's scope. */
 class NativeSessionStore {
-    agentId;
+    employeeId;
     deviceId;
     state;
     persistence;
@@ -116,8 +116,8 @@ class NativeSessionStore {
     eventStream = new SessionEventStream();
     writes = Promise.resolve();
     approvals = new Map();
-    constructor(agentId, deviceId, state, persistence, runner, uuid, createTiming, approvalTimeoutMs) {
-        this.agentId = agentId;
+    constructor(employeeId, deviceId, state, persistence, runner, uuid, createTiming, approvalTimeoutMs) {
+        this.employeeId = employeeId;
         this.deviceId = deviceId;
         this.state = state;
         this.persistence = persistence;
@@ -175,7 +175,7 @@ class NativeSessionStore {
         return tool;
     }
     static async open(options) {
-        const store = new NativeSessionStore(options.agentId, options.deviceId, options.state, options.persistence, options.runner, options.uuid, options.timing ?? (() => ({ mark() { } })), options.approvalTimeoutMs ?? 600000);
+        const store = new NativeSessionStore(options.employeeId, options.deviceId, options.state, options.persistence, options.runner, options.uuid, options.timing ?? (() => ({ mark() { } })), options.approvalTimeoutMs ?? 600000);
         const saved = await options.persistence.load();
         let recoveredInterruption = false;
         if (saved != null) {
@@ -184,7 +184,7 @@ class NativeSessionStore {
                 throw new Error('Invalid saved sessions');
             for (const entry of snapshot.sessions) {
                 const conversation = entry?.conversation;
-                if (!conversation || typeof conversation.id !== 'string' || conversation.agentId !== options.agentId ||
+                if (!conversation || typeof conversation.id !== 'string' || conversation.employeeId !== options.employeeId ||
                     conversation.sessionContext?.deviceId !== options.deviceId || !Array.isArray(conversation.messages) || !Array.isArray(conversation.toolExecutions) ||
                     (entry.threadId !== undefined && typeof entry.threadId !== 'string') || store.sessions.has(conversation.id))
                     throw new Error('Saved session scope is invalid');
@@ -213,7 +213,7 @@ class NativeSessionStore {
         return store;
     }
     publishLiveStream(sessionId, stream) {
-        this.emit(sessionId, 'live_stream_event', { agentId: this.agentId, event: stream });
+        this.emit(sessionId, 'live_stream_event', { employeeId: this.employeeId, event: stream });
     }
     subscribe(listener) { return this.eventStream.subscribeAll(listener); }
     emit(sessionId, type, payload = {}) {
@@ -243,7 +243,10 @@ class NativeSessionStore {
         this.writes = pending.catch(() => { });
         return pending;
     }
-    async create() {
+    async create(options = {}) {
+        if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => key !== 'workingDirectory') ||
+            options.workingDirectory !== undefined && (typeof options.workingDirectory !== 'string' || !options.workingDirectory.startsWith('/') || options.workingDirectory.length > 4096 || /[\x00-\x1f]/.test(options.workingDirectory)))
+            throw new Error('Invalid native project directory');
         return this.mutate(() => {
             if (this.sessions.size >= 100)
                 throw new Error('Chat limit reached');
@@ -251,9 +254,10 @@ class NativeSessionStore {
             if (this.sessions.has(id))
                 throw new Error('Duplicate session identifier');
             const conversation = {
-                id, agentId: this.agentId, agentName: state.assistant_name, sessionPath: '',
+                id, employeeId: this.employeeId, agentName: state.assistant_name, sessionPath: '',
                 startTime: now, lastActivity: now, title: 'New chat', messages: [], toolExecutions: [],
                 sessionContext: { deviceId: this.deviceId, channel: 'local',
+                    ...(options.workingDirectory ? { workingDirectory: options.workingDirectory, project: options.workingDirectory } : {}),
                     providerSettings: { chatProvider: 'codex', chatModel: state.model } },
             };
             this.sessions.set(id, { conversation });
@@ -276,7 +280,7 @@ class NativeSessionStore {
         try {
             await this.mutate(() => {
                 tool.metadata = { ...tool.metadata, status: 'pending_approval', isExecuting: false };
-                conversation.pausedAction = { id, type: 'tool', status: 'pending', createdAt: new Date(), agentId: this.agentId, sessionId,
+                conversation.pausedAction = { id, type: 'tool', status: 'pending', createdAt: new Date(), employeeId: this.employeeId, sessionId,
                     message: typeof tool.metadata?.toolReason === 'string' ? tool.metadata.toolReason : undefined,
                     tool: { name: tool.toolName, presentation: tool.presentation, arguments: clone(tool.arguments), metadata: clone(tool.metadata ?? {}) } };
                 conversation.pendingApprovals = [conversation.pausedAction];
@@ -315,7 +319,7 @@ class NativeSessionStore {
                 try {
                     await this.mutate(() => {
                         conversation.pausedAction = { id, type: 'manual', status: 'pending', createdAt: new Date(),
-                            agentId: this.agentId, sessionId, userInputRequest: clone(question),
+                            employeeId: this.employeeId, sessionId, userInputRequest: clone(question),
                             message: question.questions.map(item => item.question).join('\n') };
                         conversation.pendingApprovals = [conversation.pausedAction];
                     });
@@ -466,7 +470,7 @@ class NativeSessionStore {
             let prepared = this.preparedVoiceRunners.get(sessionId);
             if (!prepared) {
                 prepared = { publish: event => this.publish(sessionId, event) };
-                prepared.runner = this.runner({ sessionId, threadId: entry.threadId, taskId: entry.conversation.taskId },
+                prepared.runner = this.runner({ sessionId, workingDirectory: entry.conversation.sessionContext?.workingDirectory, threadId: entry.threadId, taskId: entry.conversation.taskId },
                     event => prepared.publish(event));
                 // Retain it before preparation yields: cancellation can arrive
                 // after native thread creation but before its receipt returns.
@@ -548,7 +552,7 @@ class NativeSessionStore {
         return [...this.sessions.values()].filter(({ conversation }) => conversation.messages.length ||
             conversation.toolExecutions.length || conversation.taskId || this.active.has(conversation.id))
           .map(({ conversation, interrupted }) => ({
-            id: conversation.id, sessionId: conversation.id, agentId: this.agentId, agentName: conversation.agentName,
+            id: conversation.id, sessionId: conversation.id, employeeId: this.employeeId, agentName: conversation.agentName,
             title: conversation.title, lastActivity: conversation.lastActivity, createdAt: conversation.startTime,
             updatedAt: conversation.lastActivity, messageCount: conversation.messages.length, toolExecutionCount: conversation.toolExecutions.length,
             hasErrors: Boolean(conversation.sessionContext.hasError), status: this.active.has(conversation.id) ? 'active' : 'completed',
@@ -558,7 +562,7 @@ class NativeSessionStore {
     }
     activeSummaries() {
         return this.summaries().filter(summary => this.active.has(summary.id)).map(summary => ({
-            streamId: `mobile:${summary.id}`, sessionId: summary.id, agentId: this.agentId, agentName: summary.agentName,
+            streamId: `mobile:${summary.id}`, sessionId: summary.id, employeeId: this.employeeId, agentName: summary.agentName,
             title: summary.title, startTime: new Date(summary.createdAt).getTime(), lastActivity: new Date(summary.lastActivity).getTime(),
             status: 'active', executionStatus: 'running', hasErrors: summary.hasErrors, provider: 'codex',
         }));
@@ -753,7 +757,7 @@ class NativeSessionStore {
                 void eventWrites.catch(() => { });
                 return eventWrites;
             };
-            const runner = prepared?.runner ?? this.runner({ sessionId, clientMessageId, threadId: this.entry(sessionId).threadId, timing, taskId: this.entry(sessionId).conversation.taskId }, publish);
+            const runner = prepared?.runner ?? this.runner({ sessionId, workingDirectory: this.entry(sessionId).conversation.sessionContext?.workingDirectory, clientMessageId, threadId: this.entry(sessionId).threadId, timing, taskId: this.entry(sessionId).conversation.taskId }, publish);
             if (prepared) prepared.publish = publish;
             lane.runner = runner;
             let output;

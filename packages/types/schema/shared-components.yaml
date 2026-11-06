@@ -12,7 +12,7 @@ $defs:
   # ---------------------------------------------------------------------------
   # Common Identifiers
   # ---------------------------------------------------------------------------
-  AgentId:
+  EmployeeId:
     type: string
     description: Agent identifier
     example: "root-agent"
@@ -30,7 +30,7 @@ $defs:
     description: Simplified agent info for listing and metadata endpoints
     properties:
       id:
-        $ref: '#/$defs/AgentId'
+        $ref: '#/$defs/EmployeeId'
       name:
         type: string
       shortDescription:

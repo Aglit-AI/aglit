@@ -19,7 +19,7 @@ export function needsCreationIdentityReconciliation(reference: EmployeeTaskRefer
 export function reconcileCreationIdentity(
   reference: EmployeeTaskReference,
   result: CallToolResult,
-  managerAgentId: string,
+  managerEmployeeId: string,
   readRequestId: string,
   reconciledAt: string
 ): EmployeeTaskReference {
@@ -30,12 +30,12 @@ export function reconcileCreationIdentity(
   const scope = reference.delegation;
   const expected = {
     role: 'employee',
-    managerEmployeeId: scope.managerEmployeeId,
+
     managerDeviceId: scope.sourceDeviceId,
-    managerAgentId,
-    employeeId: scope.employeeId,
+    managerEmployeeId,
+
     employeeDeviceId: scope.targetDeviceId,
-    employeeAgentId: scope.agentId,
+    employeeId: scope.employeeId,
     taskId: scope.employeeTaskId,
     originSessionId: scope.originSessionId,
   };

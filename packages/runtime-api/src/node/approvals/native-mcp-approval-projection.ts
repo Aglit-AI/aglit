@@ -96,7 +96,7 @@ export function inspectApprovalRecordStatus(record: unknown): 'pending' | 'runni
     initialMetadata.provider === 'mcp' && initialMetadata.mode === 'one-shot' &&
     initialMetadata.isExecuting === true && initialMetadata.status === 'executing' &&
     initialMetadata.approvalStatus === undefined &&
-    typeof initialMetadata.agentId === 'string' && initialMetadata.agentId.length > 0 &&
+    typeof initialMetadata.employeeId === 'string' && initialMetadata.employeeId.length > 0 &&
     typeof initialMetadata.toolUseFileName === 'string' &&
     typeof initialMetadata.toolUseFilePath === 'string' &&
     path.basename(initialMetadata.toolUseFilePath) === initialMetadata.toolUseFileName &&
@@ -137,14 +137,14 @@ export function inspectApprovalRecordStatus(record: unknown): 'pending' | 'runni
   if (statuses.some(status => running.has(status))) return 'running';
   return statuses.length ? 'settled' : 'absent';
 }
-function approvalState(bytes: Buffer, agentId: string, sessionId: string): 'pending' | 'clear' | 'unknown' {
+function approvalState(bytes: Buffer, employeeId: string, sessionId: string): 'pending' | 'clear' | 'unknown' {
   try {
     const record = JSON.parse(bytes.toString());
     const object = (v: any) => v && typeof v === 'object' && !Array.isArray(v);
     if (!object(record)) return 'unknown';
     const metadata = record.metadata, response = record.response;
     if ((metadata != null && !object(metadata)) || (response != null && !object(response))) return 'unknown';
-    if (metadata?.agentId != null && metadata.agentId !== agentId) return 'unknown';
+    if (metadata?.employeeId != null && metadata.employeeId !== employeeId) return 'unknown';
     if (metadata?.sessionId != null && metadata.sessionId !== sessionId) return 'unknown';
     if ((response?._meta != null && !object(response._meta)) ||
         (response?._meta?.result != null && !object(response._meta.result))) return 'unknown';
@@ -329,7 +329,7 @@ export function fenceToolUseWriteSync<T>(file: string, work: () => T): T {
 }
 
 /** Self-contained for the generated hook. Caller identity never supplies coverage. */
-export function inspectApprovalProjection(sessionPath: string, agentId: string, ownsFence = false): {
+export function inspectApprovalProjection(sessionPath: string, employeeId: string, ownsFence = false): {
   status: 'pending' | 'clear' | 'unknown'; epoch?: string; revision?: number;
 } {
   const fs = require('fs'), path = require('path');
@@ -349,7 +349,7 @@ export function inspectApprovalProjection(sessionPath: string, agentId: string, 
     const meta = db.prepare('SELECT * FROM coverage WHERE id=1').get();
     const directory = fs.lstatSync(path.join(sessionPath,'tool-use'),{bigint:true});
     const identity = [directory.dev,directory.ino,directory.mtimeNs,directory.ctimeNs].join(':');
-    if (!meta || meta.protocol !== 1 || meta.agent !== agentId || meta.session_path !== fs.realpathSync(sessionPath) ||
+    if (!meta || meta.protocol !== 1 || meta.agent !== employeeId || meta.session_path !== fs.realpathSync(sessionPath) ||
         meta.complete !== 1 || meta.dirty !== 0 || !directory.isDirectory() || directory.isSymbolicLink() ||
         meta.directory_identity !== identity || db.prepare('SELECT 1 FROM failures LIMIT 1').get() ||
         db.prepare("SELECT 1 FROM files WHERE state IN ('unscanned','unknown') OR verified<>1 LIMIT 1").get())
@@ -366,21 +366,21 @@ export function inspectApprovalProjection(sessionPath: string, agentId: string, 
 }
 
 /** One bounded async cursor batch; only the authenticated handler supplies scope. */
-export async function advanceApprovalCoverage(sessionPath: string, agentId: string, expectedEpoch?: string) {
-  return serializeApprovalOperation(sessionPath, () => advanceCoverageUnderFence(sessionPath, agentId, expectedEpoch));
+export async function advanceApprovalCoverage(sessionPath: string, employeeId: string, expectedEpoch?: string) {
+  return serializeApprovalOperation(sessionPath, () => advanceCoverageUnderFence(sessionPath, employeeId, expectedEpoch));
 }
-async function advanceCoverageUnderFence(sessionPath: string, agentId: string, expectedEpoch?: string) {
+async function advanceCoverageUnderFence(sessionPath: string, employeeId: string, expectedEpoch?: string) {
   const release = await acquireAsync(sessionPath);
   let db: any;
   try {
     const key = scope(sessionPath);
     if (fs.existsSync(path.join(key,FAILURE))) throw new Error('Precoverage approval write failure requires independent adjudication');
     const config = JSON.parse(await fs.promises.readFile(path.join(key,'session-config.json'),'utf8'));
-    if (config.agentId !== agentId || config.pausedByUser === true || (config.terminalReason != null && config.terminalReason !== 'completed'))
+    if (config.employeeId !== employeeId || config.pausedByUser === true || (config.terminalReason != null && config.terminalReason !== 'completed'))
       throw new Error('Protected or unknown original session');
     db = database(key,true);
     let meta = db.prepare('SELECT * FROM coverage WHERE id=1').get();
-    if (meta && (meta.agent !== agentId || meta.session_path !== key || meta.protocol !== PROTOCOL))
+    if (meta && (meta.agent !== employeeId || meta.session_path !== key || meta.protocol !== PROTOCOL))
       throw new Error('Projection scope mismatch');
     if (expectedEpoch !== undefined && expectedEpoch !== meta?.epoch) throw new Error('Approval coverage cursor changed');
     if (db.prepare('SELECT 1 FROM failures LIMIT 1').get()) throw new Error('Failed approval write requires independent adjudication');
@@ -389,7 +389,7 @@ async function advanceCoverageUnderFence(sessionPath: string, agentId: string, e
       if (names.length > 100000 || names.some(name=>path.basename(name)!==name)) throw new Error('Unknown metadata inventory');
       db.exec('BEGIN IMMEDIATE');
       try {
-        db.prepare('INSERT INTO coverage VALUES(1,?,?,?,?,0,0,0,?,?)').run(PROTOCOL,agentId,key,randomUUID(),directoryIdentity(key),'backfill');
+        db.prepare('INSERT INTO coverage VALUES(1,?,?,?,?,0,0,0,?,?)').run(PROTOCOL,employeeId,key,randomUUID(),directoryIdentity(key),'backfill');
         const add = db.prepare("INSERT INTO files(name,state,verified) VALUES(?,'unscanned',0)");
         // Yield insertion CPU work in fixed slices; no payload/history hydration.
         for (let i=0;i<names.length;i++) { add.run(names[i]); if (i%128===127) await new Promise<void>(resolve=>setImmediate(resolve)); }
@@ -405,7 +405,7 @@ async function advanceCoverageUnderFence(sessionPath: string, agentId: string, e
     for (const row of rows) {
       if (bytes > MAX_BATCH - MAX_FILE) break;
       try {
-        const observed = await snapshotAsync(path.join(key,'tool-use',row.name),agentId);
+        const observed = await snapshotAsync(path.join(key,'tool-use',row.name),employeeId);
         bytes += observed.bytes;
         db.prepare('UPDATE files SET identity=?,digest=?,state=?,verified=? WHERE name=?')
           .run(observed.identity,observed.digest,observed.state,meta.phase==='verify'?1:0,row.name);
@@ -419,7 +419,7 @@ async function advanceCoverageUnderFence(sessionPath: string, agentId: string, e
       db.prepare("UPDATE coverage SET phase='verify' WHERE id=1").run();
     } else if (meta.phase === 'verify' && !db.prepare('SELECT 1 FROM files WHERE verified=0 LIMIT 1').get()) {
       const finalConfig = JSON.parse(await fs.promises.readFile(path.join(key,'session-config.json'),'utf8'));
-      if (finalConfig.agentId !== agentId || finalConfig.pausedByUser === true ||
+      if (finalConfig.employeeId !== employeeId || finalConfig.pausedByUser === true ||
           (finalConfig.terminalReason != null && finalConfig.terminalReason !== 'completed'))
         throw new Error('Protected original session changed during coverage');
       const names = (await fs.promises.readdir(path.join(key,'tool-use'))).filter(name=>name.endsWith('.json')).sort();
@@ -432,6 +432,6 @@ async function advanceCoverageUnderFence(sessionPath: string, agentId: string, e
     const counts = db.prepare('SELECT state,COUNT(*) count FROM files GROUP BY state').all();
     return { action:'native_mcp_approval_coverage', epoch:current.epoch, revision:current.revision,
       complete:current.complete===1, phase:current.phase, processed, bytes, counts,
-      status:inspectApprovalProjection(key,agentId,true).status };
+      status:inspectApprovalProjection(key,employeeId,true).status };
   } finally { db?.close(); release(); }
 }

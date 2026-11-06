@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 /**
  * Motion Recording Service
  *
@@ -46,7 +47,7 @@ export interface MotionRecording {
   /** ISO timestamp of when recording was created */
   createdAt: string;
   /** Agent ID that owns this recording */
-  agentId: string;
+  employeeId: string;
   /** What was tracked */
   tracks: {
     face: boolean;
@@ -80,7 +81,7 @@ export interface MotionRecordingMeta {
 interface ActiveRecording {
   id: string;
   name: string;
-  agentId: string;
+  employeeId: string;
   startTime: number;
   fps: number;
   frames: MotionFrame[];
@@ -101,22 +102,22 @@ export class MotionRecordingService {
   /**
    * Get the recordings directory for an agent
    */
-  private getRecordingsPath(agentId: string): string {
-    return path.join(PathManager.getUserDataPath(), 'agents', agentId, RECORDINGS_DIR);
+  private getRecordingsPath(employeeId: string): string {
+    return employeeStoragePath(PathManager.getUserDataPath(), employeeId, RECORDINGS_DIR);
   }
 
   /**
    * Get the file path for a specific recording
    */
-  private getRecordingFilePath(agentId: string, recordingId: string): string {
-    return path.join(this.getRecordingsPath(agentId), `${recordingId}.json`);
+  private getRecordingFilePath(employeeId: string, recordingId: string): string {
+    return path.join(this.getRecordingsPath(employeeId), `${recordingId}.json`);
   }
 
   /**
    * Ensure the recordings directory exists
    */
-  private ensureRecordingsDir(agentId: string): void {
-    const dir = this.getRecordingsPath(agentId);
+  private ensureRecordingsDir(employeeId: string): void {
+    const dir = this.getRecordingsPath(employeeId);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
@@ -126,7 +127,7 @@ export class MotionRecordingService {
    * Start a new recording session
    */
   startRecording(params: {
-    agentId: string;
+    employeeId: string;
     recordingId?: string;
     name?: string;
     fps?: number;
@@ -135,7 +136,7 @@ export class MotionRecordingService {
     trackHands?: boolean;
   }): { id: string; name: string } {
     const {
-      agentId,
+      employeeId,
       recordingId = `rec_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       name = new Date().toISOString(),
       fps = 30,
@@ -152,7 +153,7 @@ export class MotionRecordingService {
     const recording: ActiveRecording = {
       id: recordingId,
       name,
-      agentId,
+      employeeId,
       startTime: Date.now(),
       fps,
       frames: [],
@@ -225,14 +226,14 @@ export class MotionRecordingService {
       duration,
       frameCount,
       createdAt: new Date(recording.startTime).toISOString(),
-      agentId: recording.agentId,
+      employeeId: recording.employeeId,
       tracks: recording.tracks,
       frames: recording.frames,
     };
 
     // Save to disk
-    this.ensureRecordingsDir(recording.agentId);
-    const filePath = this.getRecordingFilePath(recording.agentId, recording.id);
+    this.ensureRecordingsDir(recording.employeeId);
+    const filePath = this.getRecordingFilePath(recording.employeeId, recording.id);
     await fs.promises.writeFile(filePath, JSON.stringify(fullRecording), 'utf-8');
 
     console.log(
@@ -257,7 +258,7 @@ export class MotionRecordingService {
    * where frame timestamps are already relative to recording start.
    */
   async saveRecording(params: {
-    agentId: string;
+    employeeId: string;
     recordingId?: string;
     name?: string;
     fps?: number;
@@ -268,7 +269,7 @@ export class MotionRecordingService {
     frames: MotionFrame[];
   }): Promise<MotionRecordingMeta> {
     const {
-      agentId,
+      employeeId,
       recordingId = `rec_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       name = new Date().toISOString(),
       fps = 30,
@@ -324,7 +325,7 @@ export class MotionRecordingService {
       duration,
       frameCount: normalizedFrames.length,
       createdAt: createdAt || new Date().toISOString(),
-      agentId,
+      employeeId,
       tracks: {
         face: Boolean(trackFace),
         pose: Boolean(trackPose),
@@ -333,8 +334,8 @@ export class MotionRecordingService {
       frames: normalizedFrames,
     };
 
-    this.ensureRecordingsDir(agentId);
-    const filePath = this.getRecordingFilePath(agentId, recordingId);
+    this.ensureRecordingsDir(employeeId);
+    const filePath = this.getRecordingFilePath(employeeId, recordingId);
     await fs.promises.writeFile(filePath, JSON.stringify(fullRecording), 'utf-8');
 
     console.log(
@@ -381,8 +382,8 @@ export class MotionRecordingService {
   /**
    * List all recordings for an agent
    */
-  async listRecordings(agentId: string): Promise<MotionRecordingMeta[]> {
-    const dir = this.getRecordingsPath(agentId);
+  async listRecordings(employeeId: string): Promise<MotionRecordingMeta[]> {
+    const dir = this.getRecordingsPath(employeeId);
     if (!fs.existsSync(dir)) {
       return [];
     }
@@ -421,8 +422,8 @@ export class MotionRecordingService {
   /**
    * Load a recording by ID
    */
-  async getRecording(agentId: string, recordingId: string): Promise<MotionRecording | null> {
-    const filePath = this.getRecordingFilePath(agentId, recordingId);
+  async getRecording(employeeId: string, recordingId: string): Promise<MotionRecording | null> {
+    const filePath = this.getRecordingFilePath(employeeId, recordingId);
     if (!fs.existsSync(filePath)) {
       return null;
     }
@@ -439,8 +440,8 @@ export class MotionRecordingService {
   /**
    * Delete a recording
    */
-  async deleteRecording(agentId: string, recordingId: string): Promise<boolean> {
-    const filePath = this.getRecordingFilePath(agentId, recordingId);
+  async deleteRecording(employeeId: string, recordingId: string): Promise<boolean> {
+    const filePath = this.getRecordingFilePath(employeeId, recordingId);
     if (!fs.existsSync(filePath)) {
       return false;
     }

@@ -27,8 +27,8 @@ export async function readChatRouteSession(
   }
 ): Promise<boolean> {
   const identity =
-    history?.account && scope.agentId
-      ? { account: history.account, deviceId: scope.deviceId, agentId: scope.agentId, sessionId }
+    history?.account && scope.employeeId
+      ? { account: history.account, deviceId: scope.deviceId, employeeId: scope.employeeId, sessionId }
       : null;
   try {
     let cached = history?.cachedConversation ?? null;
@@ -48,7 +48,7 @@ export async function readChatRouteSession(
     }
     if (
       cached?.id !== sessionId ||
-      cached.agentId !== scope.agentId ||
+      cached.employeeId !== scope.employeeId ||
       cached.sessionContext?.deviceId !== scope.deviceId ||
       cached.sessionContext?.__aglitPlaceholderSnapshot
     )
@@ -57,10 +57,10 @@ export async function readChatRouteSession(
     // Native guest reads share the bridge's bounded 30s request budget. The dock
     // disables transient retries, so an 8s deadline discarded healthy late history.
     const readTimeoutMs = isCustomerHostGuestView() ? 30_000 : 8_000;
-    const read = (agentId: string | null = scope.agentId, timeoutMs = readTimeoutMs) =>
+    const read = (employeeId: string | null = scope.employeeId, timeoutMs = readTimeoutMs) =>
       api.getChat(
         sessionId,
-        agentId,
+        employeeId,
         includeHistory
           ? {
               includeMessages: true,
@@ -83,7 +83,7 @@ export async function readChatRouteSession(
       // ambiguous. A stale owner hint may still use canonical discovery after 404;
       // permission denials never fall through to another lookup.
       if (
-        scope.agentId &&
+        scope.employeeId &&
         (error as { status?: number }).status === 404
       ) {
         result = await read(null);
@@ -100,7 +100,7 @@ export async function readChatRouteSession(
         // A short read can expire while the independent shared handshake is still
         // repairing credentials. Let this one retry wait within that budget and
         // perform a fresh protected read; repeated failure remains terminal.
-        result = await read(scope.agentId, failure.name === 'TimeoutError' ? 30_000 : 8_000);
+        result = await read(scope.employeeId, failure.name === 'TimeoutError' ? 30_000 : 8_000);
       }
     }
     if (result.success === false || !(result.chat || result.conversation)) {
@@ -110,14 +110,14 @@ export async function readChatRouteSession(
       let conversation = (result.conversation ?? result.chat) as unknown as SessionConversation;
       if (
         conversation.id !== sessionId ||
-        !conversation.agentId ||
-        !customerHostChatDeviceMatches(scope.deviceId, conversation.sessionContext?.deviceId, conversation.agentId)
+        !conversation.employeeId ||
+        !customerHostChatDeviceMatches(scope.deviceId, conversation.sessionContext?.deviceId, conversation.employeeId)
       )
         throw new Error('Chat identity mismatch');
-      if (cached && cached.agentId !== conversation.agentId) {
+      if (cached && cached.employeeId !== conversation.employeeId) {
         // Discovery authorized a different owner. The hinted owner's cached history
         // cannot serve that chat; read the actual owner's history before delivery.
-        const actualOwner = conversation.agentId;
+        const actualOwner = conversation.employeeId;
         cached = null;
         includeHistory = true;
         result = await read(actualOwner);
@@ -125,8 +125,8 @@ export async function readChatRouteSession(
         if (
           result.success === false ||
           conversation?.id !== sessionId ||
-          conversation.agentId !== actualOwner ||
-          !customerHostChatDeviceMatches(scope.deviceId, conversation.sessionContext?.deviceId, conversation.agentId)
+          conversation.employeeId !== actualOwner ||
+          !customerHostChatDeviceMatches(scope.deviceId, conversation.sessionContext?.deviceId, conversation.employeeId)
         )
           throw new Error('Chat identity mismatch');
       }
@@ -134,7 +134,7 @@ export async function readChatRouteSession(
         ...conversation,
         sessionContext: { ...conversation.sessionContext, deviceId: scope.deviceId },
       };
-      if (cached && cached.agentId === conversation.agentId) {
+      if (cached && cached.employeeId === conversation.employeeId) {
         history.onAuthorized({
           conversation: {
             ...cached,
@@ -174,10 +174,10 @@ export async function readChatRouteSession(
 
 /** Only already-read in-memory scopes may paint before their background revalidation. */
 export function warmChatHistorySnapshot(
-  account: string | null, deviceId: string | null | undefined, agentId: string | null | undefined,
+  account: string | null, deviceId: string | null | undefined, employeeId: string | null | undefined,
   sessionId: string | null | undefined, conversation: SessionConversation | null | undefined
 ): AuthorizedChatHistorySnapshot | null {
-  return conversation?.id === sessionId && conversation.agentId === agentId &&
+  return conversation != null && conversation.id === sessionId && conversation.employeeId === employeeId &&
     hasWarmChatRead(account, deviceId, conversation)
       ? { conversation, freshHistory: false } : null;
 }

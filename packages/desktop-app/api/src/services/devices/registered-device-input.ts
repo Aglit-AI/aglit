@@ -1,3 +1,5 @@
+import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
+import { registeredAppWindow } from './app-device-surfaces';
 import { customerPhoneScope } from './customer-phone-scope';
 import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
@@ -12,7 +14,7 @@ import { getRegisteredDeviceFrameSize } from './registered-device-capture';
 import { resolveAssignedDeviceConnection } from './registered-device-service';
 import { recordRegisteredDeviceActivity } from './registered-device-availability';
 import { createDeviceControlAdapter } from './device-control-events';
-import { phoneControlInterface } from '@aglit-ai/types/device-control';
+import { appControlInterface, phoneControlInterface } from '@aglit-ai/types/device-control';
 import type { DeviceControlEvent } from '@aglit-ai/types/device-control';
 
 // Native phone adapters accept complete gestures. Keep only the start of an
@@ -28,7 +30,7 @@ const POINTER_SEQUENCE_TIMEOUT_MS = 30_000;
  * buffered packets cannot survive deletion or switch to another native target.
  */
 export async function dispatchRegisteredDeviceInput(
-  agentId: string | null | undefined,
+  employeeId: string | null | undefined,
   chatSessionId: string,
   message: WebRtcInputMessage
 ): Promise<boolean> {
@@ -38,10 +40,10 @@ export async function dispatchRegisteredDeviceInput(
   const target = session?.target;
   if (!message.target.registeredDeviceId && !target?.registeredDeviceId) return false;
   if (
-    !agentId ||
+    !employeeId ||
     !session ||
     !target?.registeredDeviceId ||
-    session.agentId !== agentId ||
+    session.employeeId !== employeeId ||
     session.chatSessionId !== chatSessionId ||
     session.streamId !== message.target.streamId ||
     target?.registeredDeviceId !== message.target.registeredDeviceId ||
@@ -53,7 +55,7 @@ export async function dispatchRegisteredDeviceInput(
   // Capture the authorized values before yielding. The persisted target may be
   // replaced or mutated while assignment lookup or native execution is pending.
   const { registeredDeviceId, workspaceId, primaryLaptopDeviceId } = target;
-  const actionCapability =
+  let actionCapability: 'text_input' | 'hardware_buttons' | 'pointer_input' =
     message.type === 'type' ||
     (message.type === 'key' &&
       (message.key.length === 1 || ['Enter', 'Return', 'Tab', 'Backspace'].includes(message.key)))
@@ -61,7 +63,7 @@ export async function dispatchRegisteredDeviceInput(
       : message.type === 'key' || message.type === 'gesture'
         ? 'hardware_buttons'
         : 'pointer_input';
-  const local = await customerPhoneScope(container.resolve(FileStorageManager), agentId);
+  const local = await customerPhoneScope(container.resolve(FileStorageManager), employeeId);
   if (local && (local.scope.workspaceId !== workspaceId || local.scope.primaryLaptopDeviceId !== primaryLaptopDeviceId))
     throw Error('Original phone enrollment required');
   const catalog = local?.registry ?? registry;
@@ -71,7 +73,7 @@ export async function dispatchRegisteredDeviceInput(
     catalog,
     assignments,
     {
-      agentId,
+      employeeId,
       workspaceId,
       primaryLaptopDeviceId,
     },
@@ -80,11 +82,34 @@ export async function dispatchRegisteredDeviceInput(
     primaryLaptopDeviceId
   );
   if (connection.transport === 'desktop') return false;
+  if (connection.transport === 'app') {
+    actionCapability = message.type === 'type' || message.type === 'clipboard' || message.type === 'key'
+      ? 'text_input' : 'pointer_input';
+    const descriptor = normalizeRegisteredDeviceCatalog(catalog).devices.find(entry => entry.descriptor.deviceId === registeredDeviceId)?.descriptor;
+    const control = descriptor?.controlInterface ?? appControlInterface(descriptor?.capabilities ?? []);
+    if (message.type !== 'focus')
+      resolveAssignedDeviceConnection(catalog, assignments, {employeeId,workspaceId,primaryLaptopDeviceId},
+        registeredDeviceId, actionCapability, primaryLaptopDeviceId);
+    if (target.streamType !== 'app' || target.appId !== connection.appId ||
+        message.target.streamType !== 'app' || message.target.appId !== target.appId ||
+        message.target.windowId !== target.windowId || !target.windowId ||
+        !control.inputs.includes(message.type) ||
+        message.type === 'key' && (message.keyHoldId || message.keyHoldRenew || message.keyEvent && message.keyEvent !== 'press'))
+      throw Error('Registered app input does not match its admitted control surface');
+    const window = await registeredAppWindow(connection, target.windowId);
+    if (String(window.id) !== target.windowId || window.ownerProcessId !== target.appProcessId)
+      throw Error('Registered control window changed; reconnect before input');
+    await local?.scope.assertCurrent();
+    if (message.type === 'focus') return true;
+    // Existing scoped app dispatcher owns coordinates, native input and audit.
+    // Returning false never falls back to a desktop target: streamType stays app.
+    return false;
+  }
   resolveAssignedDeviceConnection(
     catalog,
     assignments,
     {
-      agentId,
+      employeeId,
       workspaceId,
       primaryLaptopDeviceId,
     },
@@ -94,7 +119,7 @@ export async function dispatchRegisteredDeviceInput(
   );
   const dimensions = getRegisteredDeviceFrameSize(registeredDeviceId, connection);
   const pointerKey = JSON.stringify([
-    agentId,
+    employeeId,
     chatSessionId,
     message.target.webrtcSessionId,
     registeredDeviceId,
@@ -110,7 +135,7 @@ export async function dispatchRegisteredDeviceInput(
       .getSession(message.target.webrtcSessionId);
     if (
       !current ||
-      current.agentId !== agentId ||
+      current.employeeId !== employeeId ||
       current.chatSessionId !== chatSessionId ||
       current.streamId !== message.target.streamId ||
       current.target?.registeredDeviceId !== registeredDeviceId ||
@@ -119,7 +144,7 @@ export async function dispatchRegisteredDeviceInput(
     ) {
       throw new Error('Registered input session was released before native dispatch');
     }
-    const context = { id: randomUUID(), agentId, sessionId: chatSessionId };
+    const context = { id: randomUUID(), employeeId, sessionId: chatSessionId };
     if (connection.transport === 'ios_bridge') {
       await new IphoneTool().executeRegisteredAction(
         action,

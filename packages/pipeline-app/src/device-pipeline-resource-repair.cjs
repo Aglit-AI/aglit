@@ -18,7 +18,7 @@ function validate(value,rule=schema){
  }
 }
 function selector(context){const {pipelineId,runId,commandId,sourceCommit,configRevision,attemptId}=context;const value={pipelineId,runId,commandId,sourceCommit,configRevision,attemptId};validate(value,schema.$defs.selector);return value;}
-function authenticatedScope(value){validate(value,schema.$defs.scope);if(value.ownerEmail!==value.ownerEmail.trim().toLowerCase())throw Error('Canonical authenticated resource owner required');return {deviceId:value.deviceId,agentId:value.agentId,ownerEmail:value.ownerEmail,...(value.workspaceId?{workspaceId:value.workspaceId}:{})};}
+function authenticatedScope(value){validate(value,schema.$defs.scope);if(value.ownerEmail!==value.ownerEmail.trim().toLowerCase())throw Error('Canonical authenticated resource owner required');return {deviceId:value.deviceId,employeeId:value.employeeId,ownerEmail:value.ownerEmail,...(value.workspaceId?{workspaceId:value.workspaceId}:{})};}
 const keyFor=scope=>crypto.createHash('sha256').update(JSON.stringify({kind:'local-disk',scope})).digest('hex');
 function groupFor(groups,reference){
  if(!reference)return;

@@ -1,6 +1,7 @@
+import { resolveEmployeeSettingsTarget } from './employee-settings-target';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { MobileComputerEmployees, MobileEmployeeLoginFooter } from './MobileComputerEmployees';
-import { mobileNativeRuntimeDeviceId } from '../../api/private-native-runtime';
+import { mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from '../../api/private-native-runtime';
 import { type AglitWorkspace, isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { buildRemoteAccessViewPath } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
@@ -26,9 +27,8 @@ import {
 } from './EmployeeStreamThumbnail';
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 import {
-  canDeleteDevice,
   formatDeviceTypeLine,
-  getDeviceEmployeeAgentId,
+  getDeviceEmployeeEmployeeId,
   getDeviceEmployeeEmail,
   getDeviceTooltip,
   getManagedWorkspaceEntry,
@@ -58,7 +58,7 @@ interface RemoteEmployeeSelectorProps {
   deferOpenUntilOptionsReady?: boolean;
   selectionPending?: boolean;
   onOpenAgentSettings?: (target: {
-    agentId: string;
+    employeeId: string;
     agentName: string;
     workspace: AglitWorkspace;
     device?: RemoteHeaderDeviceOption;
@@ -78,7 +78,7 @@ const DevicePlatformBrandIcon = ({
   platform,
   className,
 }: {
-  platform?: 'mac' | 'win' | 'linux';
+  platform?: RemoteHeaderDeviceOption['platform'];
   className?: string;
 }) => {
   if (platform === 'mac') {
@@ -136,6 +136,9 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   selectionPending = false,
   onOpenAgentSettings,
 }: RemoteEmployeeSelectorProps) {
+  const [removing, setRemoving] = useState(false);
+  const [removalTarget, setRemovalTarget] = useState<{deviceId:string;name:string}|null>(null);
+  const [actionError, setActionError] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const [openingSelectorRefresh, setOpeningSelectorRefresh] = useState(false);
   const [pendingOpen, setPendingOpen] = useState(false);
@@ -216,7 +219,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       workspaceChoices: AglitWorkspace[];
       device: RemoteHeaderDeviceOption;
       label: string;
-      agentId: string;
+      employeeId: string;
       description: string;
       email: string;
     }> = [];
@@ -263,10 +266,10 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
           workspaceChoices: [workspace],
           device,
           label: employeeName,
-          agentId:
-            getDeviceEmployeeAgentId(device, preferredEmailLocalPart) ||
-            managedWorkspace?.primaryAssistantAgentId?.trim() ||
-            workspace.primaryAssistantAgentId,
+          employeeId:
+            getDeviceEmployeeEmployeeId(device, preferredEmailLocalPart) ||
+            managedWorkspace?.primaryAssistantEmployeeId?.trim() ||
+            '',
           description:
             managedWorkspace?.primaryAssistantShortDescription?.trim() ||
             workspaceDeviceDescriptions?.[workspace.id]?.trim() ||
@@ -312,9 +315,10 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     lastNonEmptyFlattenedWorkspaceOptionsRef.current.length > 0
       ? lastNonEmptyFlattenedWorkspaceOptionsRef.current
       : flattenedWorkspaceOptions;
+  const useNativeEmployeeCatalog = Boolean(mobileNativeRuntimeBridge());
   const employeeSections = Array.from(
     visibleFlattenedWorkspaceOptions
-      .filter(option => option.device.deviceId !== mobileNativeRuntimeDeviceId())
+      .filter(option => !useNativeEmployeeCatalog && option.device.deviceId !== mobileNativeRuntimeDeviceId())
       .reduce((sections, option) => {
         const team = option.device.employeeTeam;
         const key = team ? `team:${team.id}` : 'personal';
@@ -560,8 +564,9 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               <span className="text-base font-semibold">Employees</span>
             </div>
             <div className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
+              {actionError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{actionError}</p>}
               <HostComputerOptions onClose={() => setIsOpen(false)} />
-              <MobileComputerEmployees onClose={() => setIsOpen(false)} />
+              <MobileComputerEmployees includeRemote={useNativeEmployeeCatalog} onClose={() => setIsOpen(false)} />
               {employeeSections.map(section => (
                 <section key={section.id} aria-label={section.label} className="space-y-1">
                   <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">
@@ -614,7 +619,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                       .filter(Boolean)
                       .join(' · ');
                     const tooltip = getDeviceTooltip(device, option.email, metaLine);
-                    const isDeletable = canDeleteDevice(device);
                     const href = getEmployeeOptionHref(device.deviceId);
                     return (
                       <div key={`${device.deviceId}:${workspace.id}`} className="group relative">
@@ -639,13 +643,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               : isPendingSelection
                                 ? 'border-neutral-300 bg-neutral-50'
                                 : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
-                          } ${
-                            onOpenAgentSettings && onDeleteDevice && isDeletable
-                              ? 'pr-20'
-                              : onOpenAgentSettings || (onDeleteDevice && isDeletable)
-                                ? 'pr-12'
-                                : 'pr-3'
-                          }`}
+                          } pr-20`}
                         >
                           <EmployeeStreamThumbnail
                             src={hasDevicePreviewSrc ? visibleDevicePreviewSrc : null}
@@ -697,50 +695,64 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                             ) : null}
                           </span>
                         </a>
-                        {onOpenAgentSettings ? (
+                        {(
                           <button
                             type="button"
+                            disabled={!onOpenAgentSettings || removing}
                             title={`Agent settings for ${option.label}`}
                             aria-label={`Agent settings for ${option.label}`}
                             onClick={event => {
                               event.preventDefault();
                               event.stopPropagation();
-                              setIsOpen(false);
-                              onOpenAgentSettings({
-                                agentId: option.agentId,
-                                agentName: option.label,
-                                workspace,
-                                device,
-                              });
+                              if (!onOpenAgentSettings || removing) return;
+                              setActionError('');
+                              void resolveEmployeeSettingsTarget(device.deviceId).then(target => {
+                                setIsOpen(false);
+                                onOpenAgentSettings({employeeId:target.employeeId,agentName:option.label,workspace,device});
+                              }).catch(error=>setActionError(error instanceof Error?error.message:'Employee settings unavailable'));
                             }}
-                            className={`absolute top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
-                              onDeleteDevice && isDeletable ? 'right-11' : 'right-2'
-                            }`}
+                            className={`absolute top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 right-11`}
                           >
                             <Settings size={14} aria-hidden="true" />
                           </button>
-                        ) : null}
-                        {onDeleteDevice && isDeletable ? (
+                        )}
+                        {(
                           <button
                             type="button"
-                            title={`Terminate ${option.label}`}
-                            aria-label={`Terminate ${option.label}`}
+                            disabled={!onDeleteDevice || removing}
+                            title={`Remove ${option.label}`}
+                            aria-label={`Remove ${option.label}`}
                             onClick={event => {
                               event.preventDefault();
                               event.stopPropagation();
-                              void onDeleteDevice(device.deviceId);
+                              setActionError('');
+                              if (onDeleteDevice && !removing) setRemovalTarget({deviceId:device.deviceId,name:option.label});
                             }}
-                            className="absolute right-2 top-1/2 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 focus:bg-red-50 focus:text-red-600 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/20 group-hover:opacity-100 group-focus-within:opacity-100"
+                            className="absolute right-2 top-1/2 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-red-50 hover:text-red-600 focus:bg-red-50 focus:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/20"
                           >
                             <Trash2 size={14} aria-hidden="true" />
                           </button>
-                        ) : null}
+                        )}
                       </div>
                     );
                   })}
                 </section>
               ))}
             </div>
+            {removalTarget && <div role="alertdialog" aria-label={`Remove ${removalTarget.name}?`} className="m-2 rounded-xl border border-red-200 bg-white p-3 text-sm">
+              <p>Remove {removalTarget.name} from your employees and disconnect its remote access? Its files, chats and saved computer data will be kept. Other employees are unaffected.</p>
+              <div className="mt-3 flex gap-3">
+                <button type="button" disabled={removing} className="min-h-11 rounded-lg bg-red-700 px-3 font-semibold text-white" onClick={() => {
+                  if (!onDeleteDevice || removing) return;
+                  const target = removalTarget; setRemoving(true); setActionError('');
+                  void Promise.resolve().then(()=>onDeleteDevice(target.deviceId)).then(()=>setRemovalTarget(null))
+                    .catch(error=>setActionError(error instanceof Error?error.message:'Employee removal failed'))
+                    .finally(()=>setRemoving(false));
+                }}>{removing?'Removing…':'Remove employee'}</button>
+                <button type="button" disabled={removing} className="min-h-11 px-3" onClick={()=>setRemovalTarget(null)}>Cancel</button>
+              </div>
+              {actionError && <p role="alert" className="mt-2 text-xs text-red-700">{actionError}</p>}
+            </div>}
             <MobileEmployeeLoginFooter onClose={() => setIsOpen(false)} />
           </div>
         ) : null}

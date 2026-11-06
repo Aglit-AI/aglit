@@ -17,7 +17,7 @@ async function observeBuild(request,candidate){
  need(row.type==='builds'&&id(row.id)&&pre?.type==='preReleaseVersions'&&version.length===1&&version[0].attributes?.platform==='MAC_OS'&&version[0].attributes.version===candidate.version&&row.attributes.expired===false&&['PROCESSING','VALID','FAILED','INVALID'].includes(row.attributes.processingState));
  return {buildId:row.id,processingState:row.attributes.processingState};
 }
-async function admitStore(request,candidate,releaseTypes=['MANUAL']){
+async function admitStore(request,candidate,releaseTypes=['MANUAL','AFTER_APPROVAL']){
  need(Array.isArray(releaseTypes)&&releaseTypes.length>0&&releaseTypes.length<=2&&releaseTypes.every(value=>['MANUAL','AFTER_APPROVAL'].includes(value)));
  const app=(await request('/v1/apps/'+appId+'?fields[apps]=bundleId')).data;
  need(app?.type==='apps'&&app.id===appId&&app.attributes?.bundleId===bundleId);

@@ -61,11 +61,11 @@ interface ElectronAPI {
       options: any;
       system?: string;
     };
-    agentId?: string;
+    employeeId?: string;
     userId?: string;
     chatId?: string;
   }) => Promise<any>;
-  cancelChatStream: (args: { agentId: string; chatId: string }) => Promise<any>;
+  cancelChatStream: (args: { employeeId: string; chatId: string }) => Promise<any>;
   onChatStream: (callback: (data: { text: string; done: boolean }) => void) => void;
   removeChatStreamListener: () => void;
   onSystemSuspend?: (callback: () => void) => () => void;
@@ -82,7 +82,7 @@ interface ElectronAPI {
 
   agentSessions: {
     executeOneShot: (args: {
-      agentId: string;
+      employeeId: string;
       provider: string;
       query: string;
       attachments?: Array<{
@@ -200,6 +200,7 @@ interface ElectronAPI {
   requestMacOSPermission?: (
     permission:
       | 'screen-recording'
+      | 'system-audio'
       | 'accessibility'
       | 'photos'
       | 'camera'
@@ -214,6 +215,7 @@ interface ElectronAPI {
     supported: boolean;
     permission:
       | 'screen-recording'
+      | 'system-audio'
       | 'accessibility'
       | 'photos'
       | 'camera'
@@ -287,14 +289,14 @@ interface ElectronAPI {
   onOAuthError?: (callback: (data: { provider: string; error: string }) => void) => () => void;
   onOpenSettings?: (callback: (data: { tab?: string }) => void) => () => void;
 
-  // Agent import deep link callback (aglit-ai://users/{userId}/agents/{agentId})
-  onAgentImport?: (callback: (data: { userId: string; agentId: string }) => void) => () => void;
+  // Agent import deep link callback (aglit-ai://users/{userId}/agents/{employeeId})
+  onAgentImport?: (callback: (data: { userId: string; employeeId: string }) => void) => () => void;
 
   // Chat open deep link callback (aglit-ai://chats/{sessionId})
   onOpenChat?: (
     callback: (data: {
       sessionId: string;
-      agentId: string;
+      employeeId: string;
       mode?: 'text' | 'voice';
       skipIntroPhrase?: boolean;
       hideLiveStreams?: boolean;
@@ -306,7 +308,7 @@ interface ElectronAPI {
       view: 'home' | 'aglits' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
       sourceUrl?: string;
       searchQuery?: string;
-      agentId?: string;
+      employeeId?: string;
       taskId?: string;
       containerProfileId?: string;
       browserProfileId?: string;

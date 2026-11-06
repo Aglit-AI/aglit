@@ -1,3 +1,4 @@
+import { installMobileDevRefresh } from './config/mobile-dev-refresh';
 import { mobileNativeRuntimeBridge, privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { startStartupTiming, reportStartupTiming } from './utils/startupTiming';
 import { Suspense, lazy } from 'react';
@@ -38,6 +39,7 @@ import { useThemeStore } from './stores/themeStore';
 // before it answers a viewer offer on constrained managed VMs.
 const RemoteTwoFactorPage = lazy(() => import('./pages/RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage })));
 
+const AccountServerPage=lazy(()=>import('./pages/AccountServerPage'));
 const App = lazy(() => import('./App'));
 const RemoteSecurityWindow = lazy(() => import('./components/settings/RemoteSecurityWindow'));
 const CustomerHostConsolePage = lazy(() => import('./components/setup/CustomerHostConsolePage').then(module => ({
@@ -62,6 +64,7 @@ if (typeof window !== 'undefined') {
   startStartupTiming();
   reportStartupTiming('Main module evaluated');
   installStaleChunkRecovery(window);
+  installMobileDevRefresh();
   (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ = 'main';
   (window as { __AGLIT_MAIN_STAGE__?: string }).__AGLIT_MAIN_STAGE__ = 'module-start';
 }
@@ -83,7 +86,7 @@ const isRemotePageMode =
   isLegacyLocalRemoteDesktopHostPath ||
   isRemoteRuntimeScoped() ||
   (typeof window !== 'undefined' && isRemoteDevHostLocation(window.location)) ||
-  startupPathname.startsWith('/employees/') ||
+  startupPathname.startsWith('/devices/') ||
   (isRemoteAccessPath && !isLocalDesktopRoute(startupPathname)) ||
   isRemoteBrowserRoutePath(startupPathname);
 const isNativeSetupMode = startupPathname === '/setup/local-employee' ||
@@ -267,7 +270,7 @@ if (typeof window !== 'undefined') {
 root.render(
   <StartupErrorBoundary>
     <QueryClientProvider client={queryClient}>
-      {startupSearchParams.get('aglitSecurityCodeWindow') === '1' && isElectronDesktopContext() ? (
+      {window.location.pathname==='/account/server'?<Suspense fallback={<div role="status">Loading account setup…</div>}><AccountServerPage/></Suspense>:startupSearchParams.get('aglitSecurityCodeWindow') === '1' && isElectronDesktopContext() ? (
         <Suspense fallback={null}><RemoteSecurityWindow /></Suspense>
       ) : isDedicatedLocalRemoteDesktopHostPath ? (
         <Suspense fallback={null}>
@@ -320,7 +323,7 @@ if (typeof window !== 'undefined') {
 // For remote chat, RemoteChatPage now controls when splash hides so there is no
 // handoff to a second loading surface. Desktop app still hides after APIs load.
 scheduleDependencyStatusMessage();
-if (isRemotePageMode || isNativeSetupMode || startupSearchParams.get('aglitSecurityCodeWindow') === '1') {
+if (window.location.pathname==='/account/server'||isRemotePageMode || isNativeSetupMode || startupSearchParams.get('aglitSecurityCodeWindow') === '1') {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       scheduleInitialSplashHide();

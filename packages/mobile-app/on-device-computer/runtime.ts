@@ -1,3 +1,4 @@
+import { isSyncedFilePath } from './folderSyncStorage';
 import { readMobileModelSelection, mobileModelProxyDevice, type MobileModelSelection } from './mobileModelSelection';
 import type { MobileSharedCodexModels } from './mobileSharedCodexModels';
 import { resolveCustomerDefaultEmployeeName } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
@@ -8,7 +9,7 @@ import {
   type ConfigureOnDeviceComputerInput, type ExecuteOnDeviceComputerToolInput,
   type OnDeviceComputerState, type OnDeviceComputerDesktopState, type ControlOnDeviceComputerWindowInput, type OnDeviceComputerToolResult, type RuntimeApiTransport,
 } from '@aglit-ai/types/generated/runtime-api-types';
-import { MobileWorkspace, type WorkspaceSnapshot, type ComputerWorkspace } from './workspace';
+import { MobileWorkspace, resolveWorkspacePath, type WorkspaceSnapshot, type ComputerWorkspace } from './workspace';
 import { executeApprovedMobileTool } from './toolTrust';
 import { requestMobileToolApproval } from './toolApproval';
 import { isUserFilePath, userFiles } from './userFiles';
@@ -21,6 +22,7 @@ import { withMobileComputerExecution, bindMobileBrowserExecution, canContinueMob
 
 export type BrowserAction = Extract<ExecuteOnDeviceComputerToolInput, { action: `browser_${string}` }>;
 export type ComputerPersistence = {
+  syncedFiles?: { workspace: ComputerWorkspace; cached(path: string): string | undefined };
   deviceId: string;
   employeeId: string;
   openBrowserProfile(accountKey: string): Promise<import('./browserState').BrowserPersistence>;
@@ -57,7 +59,12 @@ export class OnDeviceComputer {
   get browserHome() { return this.linux?.origin; }
   waitForLinux() { return this.linux?.previewReady() ?? Promise.resolve(); }
   get browserLinuxHandle() { return this.linux?.handle; }
-  cachedFile(path: string) { return isUserFilePath(path) ? userFiles.cached(this.state().device_id, path) : this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
+  private fileWorkspace(path: string): ComputerWorkspace {
+    if (!isSyncedFilePath(path)) return this.workspace;
+    if (!this.storage.syncedFiles) throw Error('Synced files are unavailable for this employee');
+    return this.storage.syncedFiles.workspace;
+  }
+  cachedFile(path: string) { if (isSyncedFilePath(path)) return this.storage.syncedFiles?.cached(path); return isUserFilePath(path) ? userFiles.cached(this.state().device_id, path) : this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
   workspace: ComputerWorkspace;
   private configuration: ConfigureOnDeviceComputerInput | null;
   private modelSelection: MobileModelSelection | null = null;
@@ -386,25 +393,26 @@ export class OnDeviceComputer {
       case 'system_open_link': await userFiles.openLink(input.url); return { text: `Opened ${input.url}` };
       case 'files_list': {
         if (isUserFilePath(input.path) && input.path !== '/user-files') throw new Error('Selected documents are files. List /user-files to see selected items.');
-        const entries = isUserFilePath(input.path) ? await userFiles.list(this.state().device_id) : await this.workspace.list(input.path);
+        const entries = isUserFilePath(input.path) ? await userFiles.list(this.state().device_id) : await this.fileWorkspace(input.path).list(input.path);
+        if ((input.path === '/' || input.path === '/home/mobile') && this.storage.syncedFiles) entries.push({ kind: 'directory', name: 'Synced folders', path: '/synced-folders' });
         if (input.path === '/' && Platform.OS === 'ios') entries.push({ kind: 'directory', name: 'Selected files', path: '/user-files' });
         return { text: entries.map(entry => `${entry.kind === 'directory' ? 'directory' : 'file'} ${entry.path}`).join('\n'), entries };
       }
-      case 'files_read': return { text: isUserFilePath(input.path) ? await userFiles.read(this.state().device_id, input.path) : await this.workspace.read(input.path), path: input.path };
+      case 'files_read': return { text: isUserFilePath(input.path) ? await userFiles.read(this.state().device_id, input.path) : await this.fileWorkspace(input.path).read(input.path), path: input.path };
       case 'files_write':
         if (isUserFilePath(input.path)) await userFiles.write(this.state().device_id, input.path, input.content, input.expected_content);
-        else await this.workspace.write(input.path, input.content, input.expected_content);
+        else await this.fileWorkspace(input.path).write(input.path, input.content, input.expected_content);
         return { text: `Saved ${input.path}`, path: input.path };
       case 'files_edit':
         if (isUserFilePath(input.path)) await userFiles.edit(this.state().device_id, input.path, input.old_text, input.new_text);
-        else await this.workspace.edit(input.path, input.old_text, input.new_text);
+        else await this.fileWorkspace(input.path).edit(input.path, input.old_text, input.new_text);
         return { text: `Edited ${input.path}`, path: input.path };
       case 'files_mkdir':
         if (isUserFilePath(input.path)) throw new Error('Choose existing documents through Files. Folder creation is available in the workspace.');
-        await this.workspace.mkdir(input.path); return { text: `Created ${input.path}` };
+        await this.fileWorkspace(input.path).mkdir(input.path); return { text: `Created ${input.path}` };
       case 'files_delete':
         if (isUserFilePath(input.path)) throw new Error('Delete original documents or photos in the Files or Photos app.');
-        await this.workspace.remove(input.path); return { text: `Deleted ${input.path}` };
+        await this.fileWorkspace(input.path).remove(input.path); return { text: `Deleted ${input.path}` };
       case 'window_control': this.controlWindow({ app: input.app, operation: input.operation }); return { text: `${input.app}: ${input.operation}` };
       case 'terminal_execute': {
         if (this.activeTerminal) throw new Error('A terminal command is already running');
@@ -463,7 +471,11 @@ export class OnDeviceComputer {
   }
 
   createSessionRunner(session: MobileCodexSession) {
-    const adapter = new MobileCodexAdapter((input, signal, execution, id, riskScore) => this.executeTool(input, signal, execution, id && session.approveTool ? (approved, approvalSignal) => session.approveTool!(id, approved, approvalSignal) : undefined, riskScore), () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider, model: this.modelSelection?.model ?? this.configuration?.model, proxyDeviceId: mobileModelProxyDevice(this.modelSelection), sharedModels: this.sharedModels }));
+    const adapter = new MobileCodexAdapter((input, signal, execution, id, riskScore) => {
+      const scoped = session.workingDirectory && input.action.startsWith('files_') && 'path' in input && typeof input.path === 'string'
+        ? { ...input, path: resolveWorkspacePath(input.path, this.terminal.cwd) } : input;
+      return this.executeTool(scoped, signal, execution, id && session.approveTool ? (approved, approvalSignal) => session.approveTool!(id, approved, approvalSignal) : undefined, riskScore);
+    }, () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider, model: this.modelSelection?.model ?? this.configuration?.model, proxyDeviceId: mobileModelProxyDevice(this.modelSelection), sharedModels: this.sharedModels }));
     const invoke = async (signal: AbortSignal, action: (signal: AbortSignal) => Promise<string>) => {
       if (!this.configuration) throw new Error('Finish computer setup first');
       if (this.selectedProvider !== this.configuredProvider) throw new Error('Finish or cancel provider setup first');
@@ -472,7 +484,14 @@ export class OnDeviceComputer {
       const controller = new AbortController(); this.activeTurn = controller;
       const stop = () => controller.abort();
       signal.addEventListener('abort', stop, { once: true });
-      try { return await action(controller.signal); }
+      try {
+        if (session.workingDirectory) {
+          await this.fileWorkspace(session.workingDirectory).list(session.workingDirectory);
+          if (controller.signal.aborted) throw Error('Stopped');
+          this.terminal.cwd = session.workingDirectory;
+        }
+        return await action(controller.signal);
+      }
       finally { signal.removeEventListener('abort', stop); if (this.activeTurn === controller) this.activeTurn = null; }
     };
     return {

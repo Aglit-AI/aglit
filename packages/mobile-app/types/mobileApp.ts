@@ -61,7 +61,7 @@ export type HomeTrackedReference = {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
-  primaryAssistantAgentId?: string;
+  primaryAssistantEmployeeId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
@@ -113,7 +113,7 @@ export type ChatLandingAglitOption = {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
-  primaryAssistantAgentId: string;
+  primaryAssistantEmployeeId: string;
   primaryAssistantName: string;
   primaryAssistantShortDescription: string;
   primaryAssistantExamplePhrases?: string[];
@@ -157,7 +157,7 @@ export type ConversationSummary = components['schemas']['RemoteConversationSumma
 export type MobileChatLaunchIntent = 'attachments' | 'voice_record';
 
 export type ActiveChatTarget = {
-  agentId: string;
+  employeeId: string;
   title: string;
   deviceId: string;
   sessionId?: string;

@@ -429,3 +429,6 @@ packages/desktop-app/src/generated/tool-interface-reference.ts
 
 # Temporary PNG normalization left by an interrupted native icon export.
 packages/types/assets/branding/generated/icns-pngs/
+
+# Generated local Desktop manifests and diagnostic captures stay on their original device.
+/packages/desktop-app/.dev/

@@ -23,7 +23,7 @@ export async function proxyAccountFolderExchange(c: Context): Promise<Response|n
     const raw=new TextDecoder().decode(bytes);
     stage='envelope';
     const envelope=parseManagedDeviceEnvelope(JSON.parse(raw));
-    if(envelope.path!==path||envelope.method!=='POST'||envelope.agentId!=='folder-sync:'+match[1])return deny();
+    if(envelope.path!==path||envelope.method!=='POST'||envelope.employeeId!=='folder-sync:'+match[1])return deny();
     stage='signature';
     const proof=await verifyThirdPartyDeviceRequest({request:c.req.raw,expectedPath:path,
       bodySha256:createHash('sha256').update(raw).digest('hex'),env:c.env});

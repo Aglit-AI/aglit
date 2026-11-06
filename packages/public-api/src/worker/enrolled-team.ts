@@ -20,6 +20,6 @@ export async function enrolledTeamForDevice(env: EnrolledTeamEnv, deviceId: stri
       .filter(id => allowed.has(id)).map(id => enrolledComputerIdentity(env, id)));
     for (const identity of identities) if (identity && identity.ownerUserId === team.ownerUserId) keys.set(identity.deviceId, identity.publicKey);
   }
-  const agentId = (id: string) => team.deviceAgentIds?.[id] ?? (team.managerDeviceId === id ? team.managerAgentId : undefined);
-  return { team, keys, agentId };
+  const employeeId = (id: string) => team.deviceEmployeeIds?.[id] ?? (team.managerDeviceId === id ? team.managerEmployeeId : undefined);
+  return { team, keys, employeeId };
 }

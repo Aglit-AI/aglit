@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 export type RemoteWorkspaceSelectionSnapshot = {
   deviceId: string | null;
-  primaryAgentId: string | null;
+  primaryEmployeeId: string | null;
   primaryAgentName: string | null;
   source: 'route' | 'scope' | 'workspace' | 'unknown';
 };
@@ -13,7 +13,7 @@ type RemoteWorkspaceSelectionStoreState = RemoteWorkspaceSelectionSnapshot & {
 
 const DEFAULT_SELECTION: RemoteWorkspaceSelectionSnapshot = {
   deviceId: null,
-  primaryAgentId: null,
+  primaryEmployeeId: null,
   primaryAgentName: null,
   source: 'unknown',
 };
@@ -23,7 +23,7 @@ const snapshotsEqual = (
   right: RemoteWorkspaceSelectionSnapshot
 ): boolean =>
   left.deviceId === right.deviceId &&
-  left.primaryAgentId === right.primaryAgentId &&
+  left.primaryEmployeeId === right.primaryEmployeeId &&
   left.primaryAgentName === right.primaryAgentName &&
   left.source === right.source;
 

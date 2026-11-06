@@ -1,10 +1,11 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 /**
  * App Memory Service
  *
  * CRUD operations for app-specific memories. These memories are stored per-agent
  * and are associated with app bundle IDs (e.g., "com.apple.reminders").
  *
- * Storage path: ~/.aglit-ai/agents/{agentId}/memories/app-memories.json
+ * Storage path: ~/.aglit-ai/agents/{employeeId}/memories/app-memories.json
  */
 
 import * as fs from 'fs';
@@ -21,8 +22,8 @@ const MEMORY_FILE_NAME = 'app-memories.json';
 /**
  * Get the directory where memory files are stored for an agent.
  */
-function getMemoryDir(agentId: string): string {
-  const memoryDir = path.join(PathManager.getUserDataPath(), 'agents', agentId, MEMORY_DIR_NAME);
+function getMemoryDir(employeeId: string): string {
+  const memoryDir = employeeStoragePath(PathManager.getUserDataPath(), employeeId, MEMORY_DIR_NAME);
   try {
     if (!fs.existsSync(memoryDir)) {
       fs.mkdirSync(memoryDir, { recursive: true });
@@ -36,16 +37,16 @@ function getMemoryDir(agentId: string): string {
 /**
  * Get the full path to the app memories file for an agent.
  */
-function getMemoryFilePath(agentId: string): string {
-  return path.join(getMemoryDir(agentId), MEMORY_FILE_NAME);
+function getMemoryFilePath(employeeId: string): string {
+  return path.join(getMemoryDir(employeeId), MEMORY_FILE_NAME);
 }
 
 /**
  * Load all app memories from storage for an agent.
  */
-async function loadStorage(agentId: string): Promise<AppMemoriesStorage> {
+async function loadStorage(employeeId: string): Promise<AppMemoriesStorage> {
   try {
-    const filePath = getMemoryFilePath(agentId);
+    const filePath = getMemoryFilePath(employeeId);
     if (!fs.existsSync(filePath)) {
       return {};
     }
@@ -64,35 +65,35 @@ async function loadStorage(agentId: string): Promise<AppMemoriesStorage> {
 /**
  * Save all app memories to storage for an agent.
  */
-async function saveStorage(agentId: string, storage: AppMemoriesStorage): Promise<void> {
-  const filePath = getMemoryFilePath(agentId);
+async function saveStorage(employeeId: string, storage: AppMemoriesStorage): Promise<void> {
+  const filePath = getMemoryFilePath(employeeId);
   await fsPromises.writeFile(filePath, JSON.stringify(storage, null, 2), 'utf-8');
 }
 
 /**
  * Get all memories for a specific app within an agent.
  */
-export async function getAppMemories(agentId: string, appId: string): Promise<EntityMemory[]> {
-  const storage = await loadStorage(agentId);
+export async function getAppMemories(employeeId: string, appId: string): Promise<EntityMemory[]> {
+  const storage = await loadStorage(employeeId);
   return storage[appId] || [];
 }
 
 /**
  * Get all app memories organized by app ID for an agent.
  */
-export async function getAllAppMemories(agentId: string): Promise<AppMemoriesStorage> {
-  return loadStorage(agentId);
+export async function getAllAppMemories(employeeId: string): Promise<AppMemoriesStorage> {
+  return loadStorage(employeeId);
 }
 
 /**
  * Create a new memory for an app within an agent.
  */
 export async function createAppMemory(
-  agentId: string,
+  employeeId: string,
   appId: string,
   content: string
 ): Promise<EntityMemory> {
-  const storage = await loadStorage(agentId);
+  const storage = await loadStorage(employeeId);
   const now = new Date().toISOString();
 
   const memory: EntityMemory = {
@@ -107,7 +108,7 @@ export async function createAppMemory(
   }
   storage[appId].push(memory);
 
-  await saveStorage(agentId, storage);
+  await saveStorage(employeeId, storage);
   return memory;
 }
 
@@ -116,12 +117,12 @@ export async function createAppMemory(
  * Returns null if the memory was not found.
  */
 export async function updateAppMemory(
-  agentId: string,
+  employeeId: string,
   appId: string,
   memoryId: string,
   content: string
 ): Promise<EntityMemory | null> {
-  const storage = await loadStorage(agentId);
+  const storage = await loadStorage(employeeId);
 
   if (!storage[appId]) {
     return null;
@@ -136,7 +137,7 @@ export async function updateAppMemory(
   memory.content = content;
   memory.updatedAt = new Date().toISOString();
 
-  await saveStorage(agentId, storage);
+  await saveStorage(employeeId, storage);
   return memory;
 }
 
@@ -145,11 +146,11 @@ export async function updateAppMemory(
  * Returns true if deleted, false if not found.
  */
 export async function deleteAppMemory(
-  agentId: string,
+  employeeId: string,
   appId: string,
   memoryId: string
 ): Promise<boolean> {
-  const storage = await loadStorage(agentId);
+  const storage = await loadStorage(employeeId);
 
   if (!storage[appId]) {
     return false;
@@ -167,7 +168,7 @@ export async function deleteAppMemory(
     delete storage[appId];
   }
 
-  await saveStorage(agentId, storage);
+  await saveStorage(employeeId, storage);
   return true;
 }
 
@@ -176,14 +177,14 @@ export async function deleteAppMemory(
  * Used by the respond_to_user tool to create/update/delete memories in one operation.
  */
 export async function applyAppMemoryUpdates(
-  agentId: string,
+  employeeId: string,
   updates: AppMemoryUpdate[]
 ): Promise<void> {
   if (!updates || updates.length === 0) {
     return;
   }
 
-  const storage = await loadStorage(agentId);
+  const storage = await loadStorage(employeeId);
   const now = new Date().toISOString();
 
   for (const update of updates) {
@@ -230,21 +231,21 @@ export async function applyAppMemoryUpdates(
     }
   }
 
-  await saveStorage(agentId, storage);
+  await saveStorage(employeeId, storage);
 }
 
 /**
  * Clear all memories for a specific app within an agent.
  */
-export async function clearAppMemories(agentId: string, appId: string): Promise<void> {
-  const storage = await loadStorage(agentId);
+export async function clearAppMemories(employeeId: string, appId: string): Promise<void> {
+  const storage = await loadStorage(employeeId);
   delete storage[appId];
-  await saveStorage(agentId, storage);
+  await saveStorage(employeeId, storage);
 }
 
 /**
  * Clear all app memories for an agent (use with caution).
  */
-export async function clearAllAppMemories(agentId: string): Promise<void> {
-  await saveStorage(agentId, {});
+export async function clearAllAppMemories(employeeId: string): Promise<void> {
+  await saveStorage(employeeId, {});
 }

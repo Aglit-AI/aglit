@@ -625,7 +625,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   borderless = false,
 }: FileLiveStreamWindowProps) {
   const { t } = useTypedTranslation();
-  const { sessionId, agentId, appName, windowId, windowName, frames, annotations, status } = event;
+  const { sessionId, employeeId, appName, windowId, windowName, frames, annotations, status } = event;
 
   const isPreview = variant === 'preview';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
@@ -648,7 +648,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
       FILE_STREAM_META_HEADER_HEIGHT;
 
   // Check if we have the required context for interactive mode
-  const hasInteractionContext = Boolean(sessionId && agentId && windowId);
+  const hasInteractionContext = Boolean(sessionId && employeeId && windowId);
 
   // Internal mode state - only used in full variant
   const defaultMode: LiveStreamInteractionMode =
@@ -708,16 +708,16 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     if (!latestPath) return null;
     return (
       resolveSessionAssetSrc([latestPath], {
-        hostFileContext: { agentId, sessionId },
+        hostFileContext: { employeeId, sessionId },
       }) ?? null
     );
-  }, [agentId, sessionId, visualFrames]);
+  }, [employeeId, sessionId, visualFrames]);
   const latestFileAssetSrc = useMemo(
     () =>
       resolveSessionAssetSrc([latestFramePreferredPath, filePath], {
-        hostFileContext: { agentId, sessionId },
+        hostFileContext: { employeeId, sessionId },
       }) ?? null,
-    [agentId, filePath, latestFramePreferredPath, sessionId]
+    [employeeId, filePath, latestFramePreferredPath, sessionId]
   );
   const latestImageSrc = useMemo(
     () => latestVisualSrc ?? latestFileAssetSrc,
@@ -1086,7 +1086,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         },
         'User edited file in live stream',
         {
-          agentId,
+          employeeId,
           sessionId,
           source: 'user',
           userInitiated: true,
@@ -1103,7 +1103,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     hasInteractionContext,
     filePath,
     editedContent,
-    agentId,
+    employeeId,
     sessionId,
     hideUserActionsFromAgent,
   ]);
@@ -1120,7 +1120,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         },
         'UI: Open file in editor from live stream',
         {
-          agentId: agentId ?? undefined,
+          employeeId: employeeId ?? undefined,
           sessionId: sessionId ?? undefined,
           source: 'user',
           userInitiated: true,
@@ -1129,7 +1129,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     } catch (error) {
       console.error('[FileLiveStreamWindow] Failed to open file:', error);
     }
-  }, [filePath, agentId, sessionId]);
+  }, [filePath, employeeId, sessionId]);
 
   const canRevertToSelectedFrame = Boolean(
     hasInteractionContext && filePath && selectedFrameIndex >= 0 && currentFrame
@@ -1152,7 +1152,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         },
         'User reverted file to selected stream version',
         {
-          agentId,
+          employeeId,
           sessionId,
           source: 'user',
           userInitiated: true,
@@ -1172,7 +1172,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     hasInteractionContext,
     selectedFrameIndex,
     selectedFrameEventId,
-    agentId,
+    employeeId,
     sessionId,
     hideUserActionsFromAgent,
   ]);

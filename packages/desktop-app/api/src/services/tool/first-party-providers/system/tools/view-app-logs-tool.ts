@@ -213,7 +213,7 @@ Supports filtering by source, level, time range, search patterns, and exact task
     const errorsOnly = args.errorsOnly === true;
     const contextFilters = {
       taskId: args.task_id as string | undefined,
-      agentId: args.agent_id as string | undefined,
+      employeeId: args.employee_id as string | undefined,
       userId: args.user_id as string | undefined,
       sessionId: args.session_id as string | undefined,
     };
@@ -288,7 +288,7 @@ Supports filtering by source, level, time range, search patterns, and exact task
         source: entry.sourceFile,
         sessionId: entry.sessionId,
         taskId: entry.taskId,
-        agentId: entry.agentId,
+        employeeId: entry.employeeId,
         userId: entry.userId,
       }));
 

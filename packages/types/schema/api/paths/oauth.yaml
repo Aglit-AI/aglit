@@ -142,3 +142,41 @@
           description: Local SDK authorization required
         '403':
           description: Local access required
+
+  /oauth/account-server:
+    post:
+      operationId: manageAccountServerBootstrap
+      summary: Manage company account bootstrap through the protected native SDK
+      tags: [OAuth]
+      security:
+        - localSdkAuthorization: []
+      x-aglit-reject-unknown-query: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [get_account_server, inspect_account_server, set_account_server, sign_in_account_server]
+                open_browser: {type: boolean, default: true, description: Open the native browser for sign-in; false returns the public authorization URL to the caller.}
+                server_url: {type: string, maxLength: 2048}
+                provider_id: {type: string, pattern: '^[a-z][a-z0-9-]{0,47}$'}
+      responses:
+        '200':
+          description: Public server selection and login progress, without credentials or private verifiers
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                required: [action, success]
+                properties:
+                  action: {type: string}
+                  success: {type: boolean}
+        '400': {description: Invalid or unavailable bootstrap action}
+        '401': {description: Native SDK authorization required}

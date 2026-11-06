@@ -10,8 +10,8 @@ export function prepare(plan, previous) {
   const ids = new Set();
   for (const t of plan.trials) {
     if (typeof t.id !== 'string' || !/^[\w-]+$/.test(t.id) || ids.has(t.id)
-      || ![t.agentId, t.task, t.hint].every(value => typeof value === 'string' && value.trim()))
-      throw new Error('Each trial needs a unique id, agentId, task and hint.');
+      || ![t.employeeId, t.task, t.hint].every(value => typeof value === 'string' && value.trim()))
+      throw new Error('Each trial needs a unique id, employeeId, task and hint.');
     if (Boolean(t.taskId) !== Boolean(t.runId)) throw new Error('Existing trials need taskId and runId for readback only.');
     ids.add(t.id);
   }
@@ -50,7 +50,7 @@ export async function dispatch(state, call, save) {
         }, trial.requestedCreateExecutionId));
         trial.taskId = created.taskId;
         trial.sessionId = created.task?.chatSessionId;
-        if (!trial.taskId || created.task?.chatTarget?.agentId !== trial.agentId)
+        if (!trial.taskId || created.task?.chatTarget?.employeeId !== trial.employeeId)
           throw new Error('Created task did not confirm the expected owner. Do not run it.');
         trial.status = 'created';
         save(state);
@@ -65,7 +65,7 @@ export async function dispatch(state, call, save) {
         x_aglit_ai_tool_reason: 'Running proof trial' }, trial.requestedRunExecutionId));
       trial.runId = run.runId;
       trial.sessionId = run.sessionId ?? trial.sessionId;
-      if (!run.runId || run.taskId !== trial.taskId || run.agentId !== trial.agentId)
+      if (!run.runId || run.taskId !== trial.taskId || run.employeeId !== trial.employeeId)
         throw new Error('Run did not confirm the expected task and owner. Inspect its stored IDs.');
       trial.status = 'submitted_uninspected';
       delete trial.error;
@@ -75,7 +75,7 @@ export async function dispatch(state, call, save) {
 }
 
 async function main() {
-  const [mode, planPath, outDir, callerAgentId, transportPath] = process.argv.slice(2);
+  const [mode, planPath, outDir, callerEmployeeId, transportPath] = process.argv.slice(2);
   if (!['prepare', 'dispatch', 'collect'].includes(mode) || !planPath || !outDir)
     throw new Error('Usage: node proof-hint-batch.mjs prepare|dispatch|collect PLAN OUT [CURRENT_CALLER_AGENT TRANSPORT_JSON]');
   const plan = JSON.parse(fs.readFileSync(planPath, 'utf8'));
@@ -88,7 +88,7 @@ async function main() {
   const state = prepare(plan, fs.existsSync(receiptPath) ? JSON.parse(fs.readFileSync(receiptPath, 'utf8')) : null);
   save(state);
   if (mode === 'prepare') { console.log(JSON.stringify({ trials: state.trials.length, transportCalls: 0 })); return; }
-  if (!callerAgentId || !transportPath || state.trials.some(t => t.agentId !== callerAgentId))
+  if (!callerEmployeeId || !transportPath || state.trials.some(t => t.employeeId !== callerEmployeeId))
     throw new Error('All trials must belong to the maintained current caller. Supply its transport configuration.');
   const config = JSON.parse(fs.readFileSync(transportPath, 'utf8'));
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
@@ -121,7 +121,7 @@ async function main() {
           const value = unwrap(await call('p1_task', { action: 'get_run', taskId: trial.taskId, runId: trial.runId,
             x_aglit_ai_tool_reason: 'Reading proof trial' }));
           fs.writeFileSync(path.join(outDir, `${trial.id}.json`), JSON.stringify(value, null, 2), { mode: 0o600 });
-          if (value.taskId !== trial.taskId || value.run?.id !== trial.runId || value.agentId !== trial.agentId)
+          if (value.taskId !== trial.taskId || value.run?.id !== trial.runId || value.employeeId !== trial.employeeId)
             throw new Error('Readback did not confirm the expected task, run and owner.');
           summaries.push({ id: trial.id, hint: trial.hint, taskId: value.taskId, sessionId: value.activity?.session_id,
             runStatus: value.run?.status, providerOwnerPresent: value.activity?.provider_owner_present,

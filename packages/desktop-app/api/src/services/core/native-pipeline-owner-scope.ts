@@ -51,4 +51,4 @@ export async function resolveOwnerPipelineEndpoints(storage: FileStorageManager,
     throw Error('Native pipeline owner account changed');
   return { ownerId: owner.ownerId, email: owner.email, keys };
 }
-export const ownerPipelineAgentId = (deviceId: string) => 'pipeline-device:' + deviceId;
+export const ownerPipelineEmployeeId = (deviceId: string) => 'pipeline-device:' + deviceId;

@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -28,11 +29,11 @@ type Runtime = { abort: AbortController; run: (input: Record<string, unknown>) =
 export class MobileComputerService {
   constructor(private readonly authorize: (context: ToolExecutionContext) => Promise<void>) {}
   private runtimes = new Map<string, Runtime>();
-  private key(agentId: string, sessionId: string, deviceId: string) { return JSON.stringify([agentId, sessionId, deviceId]); }
-  closeSession(agentId: string, sessionId: string) {
+  private key(employeeId: string, sessionId: string, deviceId: string) { return JSON.stringify([employeeId, sessionId, deviceId]); }
+  closeSession(employeeId: string, sessionId: string) {
     for (const key of this.runtimes.keys()) {
       const [agent, session] = JSON.parse(key);
-      if (agent === agentId && session === sessionId) this.close(key);
+      if (agent === employeeId && session === sessionId) this.close(key);
     }
   }
   dispose() { for (const key of this.runtimes.keys()) this.close(key); }
@@ -44,12 +45,12 @@ export class MobileComputerService {
     await this.authorize(context);
     const storage = container.resolve(FileStorageManager);
     const primaryLaptopDeviceId = getLocalSessionDeviceId();
-    const local = await customerPhoneScope(storage, context.agentId!);
-    const employee = local ? { agentId: local.scope.agentId, workspaceId: local.scope.workspaceId } : await resolveKeyBoundEmployeeScope(storage, primaryLaptopDeviceId);
-    if (!employee || employee.agentId !== context.agentId) throw Error('The original employee VM is required for phone control.');
+    const local = await customerPhoneScope(storage, context.employeeId!);
+    const employee = local ? { employeeId: local.scope.employeeId, workspaceId: local.scope.workspaceId } : await resolveKeyBoundEmployeeScope(storage, primaryLaptopDeviceId);
+    if (!employee || employee.employeeId !== context.employeeId) throw Error('The original employee VM is required for phone control.');
     const assignments = local?.assignments ?? await getManagedWorkspaceDeviceAssignments(storage, employee.workspaceId);
     const registry = local?.registry ?? managedRuntimeCatalog;
-    const scope = { workspaceId: employee.workspaceId, agentId: employee.agentId, primaryLaptopDeviceId };
+    const scope = { workspaceId: employee.workspaceId, employeeId: employee.employeeId, primaryLaptopDeviceId };
     const connection = resolveAssignedDeviceConnection(registry, assignments, scope,
       deviceId, 'screen_view', primaryLaptopDeviceId);
     const action = input?.action;
@@ -62,12 +63,12 @@ export class MobileComputerService {
     return connection;
   }
   async execute(args: Record<string, any>, context: ToolExecutionContext) {
-    const { agentId, sessionId } = context, deviceId = args.device_id;
-    if (!agentId || !sessionId || !/^[A-Za-z0-9_-]{1,256}$/.test(agentId) ||
+    const { employeeId, sessionId } = context, deviceId = args.device_id;
+    if (!employeeId || !sessionId || !/^[A-Za-z0-9_-]{1,256}$/.test(employeeId) ||
         !/^[A-Za-z0-9_-]{1,256}$/.test(sessionId) || typeof deviceId !== 'string' ||
         !/^[A-Za-z0-9._:-]{1,128}$/.test(deviceId) || !['execute', 'capture', 'close'].includes(args.action))
       throw Error('Explicit assigned phone and supported mobile action required.');
-    const key = this.key(agentId, sessionId, deviceId);
+    const key = this.key(employeeId, sessionId, deviceId);
     if (args.action === 'close') { this.close(key); return { content: [{ type: 'text' as const, text: 'Phone runtime closed.' }], structuredContent: { success: true } }; }
     if (context.abortSignal?.aborted) throw Error('Phone control cancelled.');
     // Node's vm is not a security boundary. Refuse to evaluate phone code on a physical Mac.
@@ -77,7 +78,7 @@ export class MobileComputerService {
     const connection = await this.connection(context, deviceId);
     const binding = JSON.stringify(connection);
     assertCanonicalChatScope({ userDataPath: PathManager.getUserDataPath(), sessionId,
-      authorizedAgentId: agentId, authorizedDeviceId: getLocalSessionDeviceId(), requirePersistedScope: true });
+      authorizedEmployeeId: employeeId, authorizedDeviceId: getLocalSessionDeviceId(), requirePersistedScope: true });
     let runtime = this.runtimes.get(key);
     if (runtime && runtime.connection !== binding) { this.close(key); throw Error('Phone assignment changed; initialize it again.'); }
     if (!runtime) {
@@ -112,10 +113,10 @@ export class MobileComputerService {
       let imageAssetUri: string | undefined, screenshotPath: string | undefined;
       if (result.image && context.persistExecution !== false) {
         const name = `phone-${randomUUID()}.png`;
-        screenshotPath = path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId, 'iphone', name);
+        screenshotPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId, 'iphone', name);
         await fs.mkdir(path.dirname(screenshotPath), { recursive: true });
         await fs.writeFile(screenshotPath, Buffer.from(result.image.data, 'base64'), { flag: 'wx', mode: 0o600 });
-        imageAssetUri = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/iphone/${name}`;
+        imageAssetUri = `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}/iphone/${name}`;
       }
       const stream = await registerIphoneToolStream({ udid: connection.udid, bridgeUrl: connection.bridgeUrl }, context, imageAssetUri);
       const evidence = { registeredDeviceId: deviceId, ...(stream ? { streamId: stream.streamId, windowId: stream.windowId,

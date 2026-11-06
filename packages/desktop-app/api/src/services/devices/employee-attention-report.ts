@@ -16,7 +16,7 @@ import {
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from '../task/task-service';
-import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
+import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { getAgentSessionPath } from '../chat/session-path-resolver';
 import { employeeReportContext } from '../chat/employee-report-context';
@@ -61,14 +61,14 @@ export function attentionReportMatchesRun(
   report: EmployeeAttentionReportRequest['report'],
   outcome: P1TaskGetRunOutput,
   taskId: string,
-  agentId: string
+  employeeId: string
 ): boolean {
   if (
     outcome.taskId !== taskId ||
     outcome.run?.taskId !== taskId ||
     outcome.run.id !== report.runId ||
     outcome.run.chatSessionId !== report.sessionId ||
-    outcome.agentId !== agentId ||
+    outcome.employeeId !== employeeId ||
     outcome.activity?.status !== 'available' ||
     outcome.activity.session_id !== report.sessionId
   )
@@ -90,27 +90,30 @@ export async function admitEmployeeAttentionReport(
   manager: EmployeeDeviceAssignment
 ) {
   const scope = request.delegation;
+  if (!manager.primaryLaptopDeviceId || !manager.primaryLaptopPublicKey ||
+      manager.primaryLaptopDeviceId !== scope.sourceDeviceId)
+    throw new Error('Attention manager task computer unavailable');
   const teamId = (await resolveWorkspaceScope(storage, {})).workspaceId;
   if (!teamId) throw new Error('Attention installed team unavailable');
-  await assertEmployeeManagerTaskBinding(storage, manager.agentId, scope);
-  const sessionPath = getAgentSessionPath(storage, manager.agentId, scope.originSessionId);
+  await assertEmployeeManagerTaskBinding(storage, manager.employeeId, scope);
+  const sessionPath = getAgentSessionPath(storage, manager.employeeId, scope.originSessionId);
   const config = JSON.parse(
     await fs.readFile(path.join(sessionPath, 'session-config.json'), 'utf8')
   );
   if (
-    config.agentId !== manager.agentId ||
+    config.employeeId !== manager.employeeId ||
     (config.sessionId !== undefined && config.sessionId !== scope.originSessionId)
   )
     throw new Error('Attention manager session scope mismatch');
   const context = {
     id: scope.requestId,
-    agentId: manager.agentId,
+    employeeId: manager.employeeId,
     sessionId: scope.originSessionId,
   };
-  const employee = await getManagedWorkspaceAgent(storage, teamId, scope.agentId);
+  const employee = await getManagedWorkspaceAgent(storage, teamId, scope.employeeId);
   const reportContext = employeeReportContext(context, {
     wake: true,
-    author: { kind: 'agent', id: scope.agentId, displayName: employee?.name || scope.agentId },
+    author: { kind: 'agent', id: scope.employeeId, displayName: employee?.name || scope.employeeId },
     report: {
       taskId: scope.employeeTaskId,
       sourceSessionId: request.report.sessionId,
@@ -141,7 +144,7 @@ export async function admitEmployeeAttentionReport(
   if (
     result.isError ||
     !outcome ||
-    !attentionReportMatchesRun(request.report, outcome, scope.employeeTaskId, scope.agentId)
+    !attentionReportMatchesRun(request.report, outcome, scope.employeeTaskId, scope.employeeId)
   )
     throw new Error('Attention employee task/run state mismatch');
 
@@ -149,7 +152,7 @@ export async function admitEmployeeAttentionReport(
         'p1_chat',
         {
           action: 'send_message',
-          agent_id: manager.agentId,
+          employee_id: manager.employeeId,
           session_id: scope.originSessionId,
           client_message_id: clientMessageId,
           completion_mode: 'queued',
@@ -167,7 +170,7 @@ export async function admitEmployeeAttentionReport(
 
 /** Assigned IC actionable requests reach only their persisted manager, never a user fallback. */
 export async function sendEmployeeAttentionReport(
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   summary: string,
   imageUrl?: string,
@@ -190,16 +193,16 @@ export async function sendEmployeeAttentionReport(
   );
   if (
     !run ||
-    getTaskDefinitionAgentId(task) !== agentId ||
-    scope.agentId !== agentId
+    getTaskDefinitionEmployeeId(task) !== employeeId ||
+    scope.employeeId !== employeeId
   )
     throw new Error('Attention source task/run scope mismatch');
-  const sessionPath = getAgentSessionPath(storage, agentId, sessionId);
+  const sessionPath = getAgentSessionPath(storage, employeeId, sessionId);
   const config = JSON.parse(
     await fs.readFile(path.join(sessionPath, 'session-config.json'), 'utf8')
   );
   if (
-    config.agentId !== agentId ||
+    config.employeeId !== employeeId ||
     (config.sessionId !== undefined && config.sessionId !== sessionId)
   )
     throw new Error('Attention source session scope mismatch');
@@ -212,10 +215,11 @@ export async function sendEmployeeAttentionReport(
     const employee = assignments.find(entry => entry.employeeId === scope.employeeId);
     const manager = assignments.find(entry => entry.employeeId === scope.managerEmployeeId);
     if (
-      !employee ||
-      !manager ||
+      !deviceId ||
+      !employee?.primaryLaptopDeviceId || !employee.primaryLaptopPublicKey ||
+      !manager?.primaryLaptopDeviceId || !manager.primaryLaptopPublicKey ||
       employee.managerEmployeeId !== manager.employeeId ||
-      employee.agentId !== agentId ||
+      employee.employeeId !== employeeId ||
       employee.primaryLaptopDeviceId !== deviceId ||
       scope.targetDeviceId !== deviceId ||
       scope.sourceDeviceId !== manager.primaryLaptopDeviceId
@@ -254,14 +258,14 @@ export async function sendEmployeeAttentionReport(
 
     const payload = await signedManagedDeviceRequest({
       baseUrl: getPublicApiBaseUrl(),
-      path: `/remote-access/api/agents/${encodeURIComponent(manager.agentId)}/tools/execute`,
+      path: `/remote-access/api/agents/${encodeURIComponent(manager.employeeId)}/tools/execute`,
       method: 'POST',
       deviceId: identity.deviceId,
       privateKey: identity.privateKey,
       targetPublicKey: manager.primaryLaptopPublicKey,
       targetDeviceId: manager.primaryLaptopDeviceId,
       timeoutMs: 45000,
-      body: request,
+      body: { ...request },
     });
     if (!payload || (payload as { error?: unknown }).error)
       throw new Error('Attention liaison delivery rejected');
@@ -281,7 +285,7 @@ export async function sendEmployeeAttentionReport(
           taskId: task.id,
           runId: run.id,
           sessionId,
-          agentId,
+          employeeId,
           managerEmployeeId: scope.managerEmployeeId,
           originSessionId: scope.originSessionId,
           attentionStatus: status,

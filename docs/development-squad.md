@@ -10,7 +10,7 @@ Each device belongs to exactly one workspace. Team members use the shared worksp
 manifest, including its harness configuration and role defaults; employee selection
 does not select or create a separate workspace. The backend resolves the workspace
 and employee profile from the registered device and its installed identity key.
-Public navigation uses `/employees/<deviceId>/chats` without workspace identifiers.
+Public navigation uses `/devices/<deviceId>/chats` without workspace identifiers.
 The normal local launcher supplies `AGLIT_APP_ORIGIN` (`https://console.aglit.app`) as the
 publisher callback origin. Device tunnels use `AGLIT_DEVICE_API_ORIGIN`
 (`https://{deviceId}-api.aglit.app`). Set those env values to choose the endpoint.

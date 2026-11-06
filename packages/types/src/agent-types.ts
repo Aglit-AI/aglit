@@ -247,7 +247,7 @@ export interface EvaluationRun {
   /** Unique ID of this run */
   id: string;
   /** Agent being evaluated */
-  agentId: string;
+  employeeId: string;
   /** Version of the agent at run start */
   agentVersion?: number;
   /** Reference to the prompt set version */
@@ -600,7 +600,7 @@ export interface AgentToolsResponse {
   toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
 
   total: number;
-  agentId: string;
+  employeeId: string;
 }
 
 export interface AgentContextsResponse {

@@ -3,6 +3,13 @@ apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
+def linuxRoot = new File(findProperty('AGLIT_ANDROID_LINUX_ROOT') ?: new File(System.getProperty('user.home'), '.aglit-ai/pipelines/mobile-linux-android').absolutePath)
+def linuxEnabled = (findProperty('aglitLinuxEnabled') ?: 'false').toString().toBoolean()
+if (linuxEnabled && (!new File(linuxRoot, 'jniLibs/arm64-v8a/libaglit_linux_qemu.so').isFile() ||
+    !new File(linuxRoot, 'assets/LinuxBootstrap/debian-containers-v2.qcow2').isFile())) {
+    throw new GradleException('Prepare verified Android Linux native inputs before enabling Linux')
+}
+
 def codexRoot = new File(System.getProperty('user.home'), '.aglit-ai/pipelines/mobile-native-android')
 def vitreRoot = new File(System.getProperty('user.home'), '.aglit-ai/pipelines/mobile-vitre-android')
 def vitreAar = new File(vitreRoot, 'aglit-vitre-embed/build/outputs/aar/aglit-vitre-android-release.aar')
@@ -111,11 +118,18 @@ android {
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
         buildConfigField "String", "AGLIT_QA_NATIVE_RUNTIME_UI_URL", '""'
+        buildConfigField "boolean", "AGLIT_LINUX_ENABLED", linuxEnabled.toString()
     }
     externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt') } }
     sourceSets { main { assets.srcDir new File(codexRoot, 'licenses') } }
     sourceSets { main { assets.srcDir new File(vitreRoot, 'licenses') } }
     sourceSets { main { jniLibs.srcDir new File(codexRoot, 'jniLibs') } }
+    if (linuxEnabled) {
+        sourceSets { main { jniLibs.srcDir new File(linuxRoot, 'jniLibs'); assets.srcDir new File(linuxRoot, 'assets') } }
+        // QEMU is a packaged executable, not downloaded native code. Android must extract it.
+        packagingOptions { jniLibs { useLegacyPackaging = true } }
+    }
+
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
@@ -152,6 +166,7 @@ android {
     }
     buildTypes {
         debug {
+            if (linuxEnabled) applicationIdSuffix '.linuxdev'
             signingConfig signingConfigs.debug
         }
         release {
@@ -187,7 +202,7 @@ android {
     }
     packagingOptions {
         jniLibs {
-            def enableLegacyPackaging = findProperty('expo.useLegacyPackaging') ?: 'false'
+            def enableLegacyPackaging = linuxEnabled ? 'true' : (findProperty('expo.useLegacyPackaging') ?: 'false')
             useLegacyPackaging enableLegacyPackaging.toBoolean()
         }
     }

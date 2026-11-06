@@ -1,6 +1,5 @@
 packages:
   - packages/*
-  - '!packages/template-workspace'
   - packages/sdk/typescript
 
 allowBuilds:

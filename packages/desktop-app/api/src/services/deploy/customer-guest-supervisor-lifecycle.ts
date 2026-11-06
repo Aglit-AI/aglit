@@ -113,13 +113,13 @@ export class CustomerGuestSupervisorLifecycle {
     const service = this.service;
     if (!this.ready || !service || this.disposed) throw new Error('Customer guest supervisor is closed');
     await service.assertOwner();
-    const agentId = await service.resolveCanaryAgent();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(agentId)) {
+    const employeeId = await service.resolveCanaryAgent();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(employeeId)) {
       throw new Error('Customer deploy canary requires its registered installation agent');
     }
     await service.assertOwner();
     if (this.disposed || this.service !== service || !this.ready) throw new Error('Customer guest supervisor is closed');
-    return agentId;
+    return employeeId;
   }
 
   private async closeAcquiredService(): Promise<void> {

@@ -3,7 +3,7 @@ import { ArrowLeft, FileCode2, FolderSearch, Loader2, MessageCircle, Save } from
 import { memo, useCallback, useMemo, useState } from 'react';
 
 type RemoteFileEditorPageProps = {
-  agentId?: string | null;
+  employeeId?: string | null;
   sessionId?: string | null;
   onBack?: () => void;
   onOpenChat?: () => void;
@@ -70,7 +70,7 @@ const extractSearchResults = (value: unknown): FileSearchResult[] => {
 };
 
 export const RemoteFileEditorPage = memo(function RemoteFileEditorPage({
-  agentId,
+  employeeId,
   sessionId,
   onBack,
   onOpenChat,
@@ -88,12 +88,12 @@ export const RemoteFileEditorPage = memo(function RemoteFileEditorPage({
 
   const toolOptions = useMemo(
     () => ({
-      agentId: agentId ?? undefined,
+      employeeId: employeeId ?? undefined,
       sessionId: sessionId ?? undefined,
       source: 'user',
       userInitiated: true,
     }),
-    [agentId, sessionId,]
+    [employeeId, sessionId,]
   );
   const hasUnsavedChanges = content !== lastSavedContent;
 

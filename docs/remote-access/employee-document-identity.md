@@ -1,6 +1,6 @@
 # Employee identity during remote bootstrap
 
-Authenticated remote context resolves presentation metadata from the managed workspace agent matching `resolvedAgentId`. The workspace primary assistant is a fallback only when its explicit agent ID matches that resolved identity. Missing metadata for another employee must not borrow the manager's name, description, or example phrases.
+Authenticated remote context resolves presentation metadata from the managed workspace agent matching `resolvedEmployeeId`. The workspace primary assistant is a fallback only when its explicit agent ID matches that resolved identity. Missing metadata for another employee must not borrow the manager's name, description, or example phrases.
 
 The shared web/mobile bootstrap applies the same rule to the document title. A resolved employee name can stand alone when its description is unavailable; unresolved identity uses the generic Aglit title. Device and workspace identifiers remain routing context, and profile resolution happens inside the existing authenticated route flow.
 

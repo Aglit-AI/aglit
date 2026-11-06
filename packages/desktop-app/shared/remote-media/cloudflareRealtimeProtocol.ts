@@ -38,7 +38,7 @@ export type CloudflareRealtimeDisconnectDiagnostic = {
 };
 
 export type CloudflareRealtimeScope = {
-  agentId: string;
+  employeeId: string;
   deviceId: string;
   sessionId: string;
   streamId: string;

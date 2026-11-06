@@ -142,7 +142,7 @@ async function start() {
   const origin = `http://127.0.0.1:${address.port}`, entry = origin + '/setup/local-employee';
   const registeredIcon=path.join(path.dirname(process.execPath),'..','assets','Square44x44Logo.targetsize-256_altform-unplated.png');
   const icon=fs.existsSync(registeredIcon)?registeredIcon:path.resolve(__dirname,'../../../assets/icons/windows-icon-256x256.png');
-  const window = new BrowserWindow({ title: 'Aglit Mini Computer Development', ...customerHostWindowOptions(process.platform), titleBarStyle:'default',titleBarOverlay:false,frame:true,autoHideMenuBar:false, icon, show: true,
+  const window = new BrowserWindow({ title: 'Aglit Mini Computer Development', ...customerHostWindowOptions(process.platform), icon, show: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});
   if(!accountsOnly&&!sharedDesktop)await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
@@ -217,7 +217,7 @@ async function start() {
       { role: 'quit' }] },
     { role: 'editMenu' }, { role: 'windowMenu' },
   ]));
-  window.setAutoHideMenuBar(false);window.setMenuBarVisibility(true);console.log('Source development menu visible '+window.isMenuBarVisible());
+  window.setAutoHideMenuBar(true);window.setMenuBarVisibility(false);
   app.on('second-instance', () => { window.show(); window.focus(); });
   let quitting = false, closing = false;
   app.on('before-quit', event => {

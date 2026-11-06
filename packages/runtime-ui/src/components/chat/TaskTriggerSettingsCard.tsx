@@ -13,7 +13,7 @@ import { formatNextRunLocalTime } from './taskAdmissionBannerState';
 type Props = {
   taskId: string;
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   deviceId?: string | null;
 };
 
@@ -61,13 +61,13 @@ export const describeTaskTrigger = (trigger: Trigger): string => {
 export function TaskTriggerSettingsCard({
   taskId,
   sessionId,
-  agentId,
+  employeeId,
   deviceId,
 }: Props) {
   const identity = useTaskQueryIdentity();
   const queryClient = useQueryClient();
   const queryKey = [
-    'chat-task-triggers', identity.key, deviceId || 'local-device', agentId, sessionId, taskId,
+    'chat-task-triggers', identity.key, deviceId || 'local-device', employeeId, sessionId, taskId,
   ];
   useLiveTaskChanges(
     Boolean(taskId) && identity.ready,
@@ -85,7 +85,7 @@ export function TaskTriggerSettingsCard({
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'get', taskId },
-        agentId,
+        employeeId,
         sessionId,
         ...(deviceId ? { deviceId } : {}),
         persistExecution: false,
@@ -117,7 +117,7 @@ export function TaskTriggerSettingsCard({
         identity.key,
         taskId,
         sessionId,
-        agentId,
+        employeeId,
         deviceId,
         query.data.triggers,
       ])}
@@ -126,7 +126,7 @@ export function TaskTriggerSettingsCard({
         const result = await executeTool({
           toolName: 'p1_task',
           args: { action: 'update', taskId, trigger: [] },
-          agentId,
+          employeeId,
           sessionId,
           ...(deviceId ? { deviceId } : {}),
           x_aglit_ai_tool_reason: 'UI: Disable task triggers',

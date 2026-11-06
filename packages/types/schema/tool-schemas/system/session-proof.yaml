@@ -11,7 +11,7 @@ $defs:
       assetUri:
         type: string
         minLength: 1
-        description: Exact /session-assets/<agentId>/<sessionId>/... primary proof asset. Do not use /session-assets/sessions/... unless the file truly lives in global session storage. May be image, video, audio, or another file type.
+        description: Exact /session-assets/<employeeId>/<sessionId>/... primary proof asset. Do not use /session-assets/sessions/... unless the file truly lives in global session storage. May be image, video, audio, or another file type.
       imageAssetUri:
         type: string
         minLength: 1

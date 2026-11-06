@@ -13,7 +13,7 @@ import type { ChatAgentSummary } from './types';
 interface UseSessionConfigSummaryArgs {
   currentSession: SessionConversation | null | undefined;
   agent: ChatAgentSummary | null | undefined;
-  agentId: string;
+  employeeId: string;
   sessionId?: string | null;
   systemChatProvider?: string | null;
   systemVisionProvider?: string | null;
@@ -22,7 +22,7 @@ interface UseSessionConfigSummaryArgs {
 export function useSessionConfigSummary({
   currentSession,
   agent,
-  agentId,
+  employeeId,
   sessionId,
   systemChatProvider,
   systemVisionProvider,
@@ -119,5 +119,5 @@ export function useSessionConfigSummary({
       agentVersion: agentVersionValue,
       agentName: agentNameValue,
     };
-  }, [agent, agentId, currentSession, sessionId, systemChatProvider, systemVisionProvider]);
+  }, [agent, employeeId, currentSession, sessionId, systemChatProvider, systemVisionProvider]);
 }

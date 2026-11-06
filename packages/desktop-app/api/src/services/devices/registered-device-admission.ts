@@ -10,14 +10,14 @@ import { resolveAssignedDeviceConnection, resolveEmployeeDeviceInventory } from 
 
 /** IDs locate registrations; only current OS enrollment and assignment admit
  * native routing. Public serials and caller-supplied hosts never grant access. */
-export async function admitRegisteredDevice(agentId: string, selector: { deviceId: string } | { androidSerial: string },
+export async function admitRegisteredDevice(employeeId: string, selector: { deviceId: string } | { androidSerial: string },
   capability: RegisteredDeviceDescriptor['capabilities'][number]) {
-  if (!agentId) throw Error('Scoped employee required for native device control');
+  if (!employeeId) throw Error('Scoped employee required for native device control');
   const storage = container.resolve(FileStorageManager), host = getLocalSessionDeviceId();
-  const local = await customerPhoneScope(storage, agentId);
+  const local = await customerPhoneScope(storage, employeeId);
   const employee = local?.scope ?? await resolveKeyBoundEmployeeScope(storage, host);
-  if (!employee || employee.agentId !== agentId) throw Error('Original enrolled employee required for native device control');
-  const scope = { workspaceId: employee.workspaceId, agentId, primaryLaptopDeviceId: host };
+  if (!employee || employee.employeeId !== employeeId) throw Error('Original enrolled employee required for native device control');
+  const scope = { workspaceId: employee.workspaceId, employeeId, primaryLaptopDeviceId: host };
   const assignments = local?.assignments ?? await getManagedWorkspaceDeviceAssignments(storage, employee.workspaceId);
   const registry = local?.registry ?? managedRuntimeCatalog;
   const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);

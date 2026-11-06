@@ -1,6 +1,8 @@
 import { deleteMobileComputer, mobileComputerDeletionAvailable } from './computerDeletion';
+import { folderSyncStorage, mobileFolderSyncAvailable } from './folderSyncStorage';
+import { openComputerPersistence } from './persistence';
 import { LinuxComputer } from './linuxComputer';
-import { Linking, Platform } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL, type MobileBrowserLinkRequest } from './browserLinks';
 import * as Notifications from 'expo-notifications';
 import { isNativeTaskNotification, resolveNativeTaskNotification, selectNativeTaskNotificationTarget, setNativeTaskNotificationAccount, suspendNativeTaskNotifications } from './taskNotifications';
@@ -19,7 +21,10 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
   const computerAction = useRef(false);
   const draftPrevious = useRef<{ scope: object; createdId: string; previous: LocalComputerRef | null } | null>(null);
   const [visible, setVisible] = useState(false);
+  const visibleRef = useRef(visible); visibleRef.current = visible;
+  const editOrigin = useRef<{ scope: object; active: LocalComputerRef | null; visible: boolean } | null>(null);
   const [editRequest, setEditRequest] = useState(0);
+  const editSequence = useRef(0);
   const [failure, setFailure] = useState<{ scope: object; message: string } | null>(null);
   const [retry, setRetry] = useState(0);
   const scope = useRef({ accountId });
@@ -79,7 +84,7 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     if (loaded?.scope === accountScope && registryAttempt.current === retry) return;
     registryAttempt.current = retry;
     let alive = true;
-    setLoaded(null); setActive(null); setVisible(false); setFailure(null); automaticAccount.current = null; explicitSelection.current = null;
+    setLoaded(null); setActive(null); setVisible(false); setEditRequest(0); editOrigin.current = null; setFailure(null); automaticAccount.current = null; explicitSelection.current = null;
     bindNativeCodexAccount();
     suspendNativeTaskNotifications();
     if (accountId) void openLocalComputerRegistry(accountId).then(value => {
@@ -132,7 +137,18 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
   const computers = useMemo<MobileComputersBridge | undefined>(() => {
     if (!registry || !accountId) return undefined;
     const current = () => { if (scope.current !== accountScope) throw new Error('Mobile account changed'); };
+    const syncCurrent = () => { current(); if (AppState.currentState !== 'active') throw Error('Return to Aglit to resume file synchronization'); };
+    let sync: Promise<{ io(input: unknown): Promise<unknown>; binding: { ownerId: string; deviceId: string; profile: string } }> | undefined;
+    const getSync = () => sync ??= registry.defaultComputer().then(async ref => {
+      current(); const storage = await openComputerPersistence(ref); current();
+      return { ...folderSyncStorage(ref, syncCurrent), binding: { ownerId: ref.accountNamespace, deviceId: storage.deviceId, profile: ref.accountNamespace + ':' + ref.id } };
+    });
     return { version: 1, kind: 'mobile-computers',
+      ...(accountId !== DEVICE_LOCAL_COMPUTER_SCOPE && mobileFolderSyncAvailable() ? { async syncStorage(input: unknown) {
+        current(); const service = await getSync(); current();
+        if (input && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).join(',') === 'method' && (input as { method?: unknown }).method === 'binding') return service.binding;
+        return service.io(input);
+      } } : {}),
       ...(accountId === DEVICE_LOCAL_COMPUTER_SCOPE ? { async signIn() { current(); setVisible(false); } } : {}),
       async create() {
         current();
@@ -141,6 +157,7 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
         computerAction.current = true;
         try {
           const ref = await registry.create(); current();
+          editOrigin.current = null;
           draftPrevious.current = { scope: accountScope, createdId: ref.id, previous: activeComputer.current };
           explicitSelection.current = accountScope; setEditRequest(0); setActive(ref); setVisible(true);
         } finally { computerAction.current = false; }
@@ -174,8 +191,21 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
         }));
         current(); return { computers, ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) };
       },
-      async edit(input) { if (computerAction.current) throw new Error('Finish the current employee action first'); const { id } = parseMobileComputerSelection(input); current(); const selected = await registry.get(id); current(); const ref = await registry.select(selected); current(); explicitSelection.current = accountScope; setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref); setEditRequest(value => value + 1); setVisible(true); },
-      async select(input) { if (computerAction.current) throw new Error('Finish the current employee action first'); setEditRequest(0); linuxPreviewDiagnostic('select-requested'); const { id } = parseMobileComputerSelection(input); current(); const selected = await registry.get(id); current(); const ref = await registry.select(selected); current(); explicitSelection.current = accountScope; setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref); setVisible(true); linuxPreviewDiagnostic('select-resolved'); },
+      async edit(input) {
+        if (computerAction.current) throw new Error('Finish the current employee action first');
+        const { id } = parseMobileComputerSelection(input); current();
+        computerAction.current = true;
+        try {
+          const ref = await registry.get(id); current();
+          if (!await registry.isConfigured(ref)) throw new Error('This employee has no saved settings. Open the employee to finish setup.');
+          current();
+          editOrigin.current ??= { scope: accountScope, active: activeComputer.current, visible: visibleRef.current };
+          explicitSelection.current = accountScope;
+          setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref);
+          setEditRequest(++editSequence.current); setVisible(true);
+        } finally { computerAction.current = false; }
+      },
+      async select(input) { if (computerAction.current) throw new Error('Finish the current employee action first'); linuxPreviewDiagnostic('select-requested'); const { id } = parseMobileComputerSelection(input); current(); const selected = await registry.get(id); current(); const ref = await registry.select(selected); current(); editOrigin.current = null; setEditRequest(0); explicitSelection.current = accountScope; setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref); setVisible(true); linuxPreviewDiagnostic('select-resolved'); },
     };
   }, [registry, accountId]);
   return { computers, editRequest,
@@ -185,7 +215,12 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     } : undefined, browserLink: browserLink?.scope === accountScope ? browserLink.request : undefined,
     consumeBrowserLink: (id: number) => setBrowserLink(previous => previous?.request.id === id ? null : previous), active: registry ? active : null, visible: !!registry && visible,
     opening: Boolean(automatic && registry && !active && failure?.scope !== accountScope),
-    error: failure?.scope === accountScope ? failure.message : '', close: () => { linuxPreviewDiagnostic('close-requested'); setVisible(false); },
+    error: failure?.scope === accountScope ? failure.message : '', close: () => {
+      linuxPreviewDiagnostic('close-requested');
+      const origin = editOrigin.current; editOrigin.current = null; setEditRequest(0);
+      if (origin?.scope === accountScope) { setActive(origin.active); setVisible(origin.visible); }
+      else setVisible(false);
+    },
     retry: () => setRetry(value => value + 1),
     reopen: registry ? () => {
       setEditRequest(0);

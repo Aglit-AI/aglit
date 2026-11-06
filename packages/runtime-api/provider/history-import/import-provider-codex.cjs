@@ -131,7 +131,7 @@ async function installOwnerPlan({ planPath, upstream, python, codex, authorize, 
   const plan = JSON.parse(fs.readFileSync(planPath, 'utf8'));
   const assertCurrent = async () => {
     const scope = await authorize();
-    if (!scope || ['deviceId', 'agentId', 'accountNamespace', 'profileRoot', 'employeeRoot'].some(key => scope[key] !== plan.owner?.[key]))
+    if (!scope || ['deviceId', 'employeeId', 'accountNamespace', 'profileRoot', 'employeeRoot'].some(key => scope[key] !== plan.owner?.[key]))
       throw Error('Native import owner changed');
     if (!Array.isArray(scope.admittedTargetHomes) || !plan.entries.every(entry => scope.admittedTargetHomes.includes(entry.targetHome)))
       throw Error('Native import target home has not been admitted');

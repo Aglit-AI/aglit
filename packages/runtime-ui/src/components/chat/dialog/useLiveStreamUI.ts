@@ -72,7 +72,7 @@ const PUBLIC_DESKTOP_STREAM_START_TIMEOUT_MS = 20_000;
 interface UseLiveStreamUIOptions {
   initialActiveStreamId?: string | null;
   sessionId: string | null;
-  agentId: string | null;
+  employeeId: string | null;
   isOpen: boolean;
   liveStreams: LiveStream[];
   orderedStreams: LiveStream[];
@@ -91,7 +91,7 @@ interface UseLiveStreamUIOptions {
   showInfo: (message: string) => void;
   forceHydrateLiveStreams?: (
     targetSessionId?: string | null,
-    targetAgentId?: string | null
+    targetEmployeeId?: string | null
   ) => void;
 }
 
@@ -120,7 +120,7 @@ interface UseLiveStreamUIResult {
 export function useLiveStreamUI({
   initialActiveStreamId = null,
   sessionId,
-  agentId,
+  employeeId,
   isOpen,
   liveStreams,
   orderedStreams,
@@ -158,7 +158,7 @@ export function useLiveStreamUI({
     (
       snapshot: Record<string, unknown>,
       targetSessionId: string,
-      targetAgentId: string
+      targetEmployeeId: string
     ): LiveStream | null => {
       const streamId =
         (typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
@@ -234,7 +234,7 @@ export function useLiveStreamUI({
           ? (snapshot.annotations as LiveStream['annotations'])
           : [],
         sessionId: targetSessionId,
-        agentId: targetAgentId,
+        employeeId: targetEmployeeId,
       };
     },
     []
@@ -676,9 +676,9 @@ export function useLiveStreamUI({
       return;
     }
     const targetSessionId = sessionId;
-    const targetAgentId =
-      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
-    if (!targetSessionId || !targetAgentId) {
+    const targetEmployeeId =
+      typeof employeeId === 'string' && employeeId.trim().length > 0 ? employeeId.trim() : null;
+    if (!targetSessionId || !targetEmployeeId) {
       return;
     }
     if (
@@ -717,7 +717,7 @@ export function useLiveStreamUI({
       try {
         const state = await getRuntimeAPI().getLiveStreamState(
           targetSessionId,
-          targetAgentId
+          targetEmployeeId
         );
         if (cancelled || !state || typeof state !== 'object') {
           return;
@@ -728,7 +728,7 @@ export function useLiveStreamUI({
               ? normalizePublicStateStream(
                   entry as Record<string, unknown>,
                   targetSessionId,
-                  targetAgentId
+                  targetEmployeeId
                 )
               : null
           )
@@ -795,7 +795,7 @@ export function useLiveStreamUI({
       if (pollTimer != null) window.clearTimeout(pollTimer);
     };
   }, [
-    agentId,
+    employeeId,
     hasSelectedRenderablePublicStream,
     hasUsableEffectivePreferredPublicVisualStream,
     isPublicLayout,
@@ -1233,9 +1233,9 @@ export function useLiveStreamUI({
     if (!targetSessionId || publicVisualPaneStream) {
       return;
     }
-    forceHydrateLiveStreams(targetSessionId, agentId ?? null);
+    forceHydrateLiveStreams(targetSessionId, employeeId ?? null);
   }, [
-    agentId,
+    employeeId,
     sessionId,
     forceHydrateLiveStreams,
     isPublicLayout,
@@ -1304,9 +1304,9 @@ export function useLiveStreamUI({
     }
     const frameCount = activeStream?.frames?.length ?? 0;
     if (frameCount <= 1) {
-      forceHydrateLiveStreams(sessionId, agentId ?? null);
+      forceHydrateLiveStreams(sessionId, employeeId ?? null);
     }
-  }, [activeStream?.frames?.length, activeStreamId, agentId, forceHydrateLiveStreams, sessionId]);
+  }, [activeStream?.frames?.length, activeStreamId, employeeId, forceHydrateLiveStreams, sessionId]);
 
   // Listen for live stream expand/collapse events from tools
   useEffect(() => {
@@ -1453,11 +1453,11 @@ export function useLiveStreamUI({
         }
 
         try {
-          const targetAgentId =
-            (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : null) ??
-            desktopStream?.agentId ??
+          const targetEmployeeId =
+            (typeof employeeId === 'string' && employeeId.trim().length > 0 ? employeeId : null) ??
+            desktopStream?.employeeId ??
             null;
-          if (!targetAgentId) {
+          if (!targetEmployeeId) {
             if (isPublicLayout) {
               setPublicDesktopStreamError(streamMessages.unableStartDesktopStream);
             }
@@ -1475,7 +1475,7 @@ export function useLiveStreamUI({
                 windowId: 'display:1',
                 windowName: 'Desktop',
                 sessionId: targetSessionId,
-                agentId: targetAgentId,
+                employeeId: targetEmployeeId,
                 timestamp: now,
                 createdAt: now,
                 updatedAt: now,
@@ -1483,7 +1483,7 @@ export function useLiveStreamUI({
                 frames: [],
                 annotations: [],
               },
-              targetAgentId
+              targetEmployeeId
             );
           };
           const recoverRunningDesktopStream = async (): Promise<{
@@ -1493,7 +1493,7 @@ export function useLiveStreamUI({
             try {
               const state = await getRuntimeAPI().getLiveStreamState(
                 targetSessionId,
-                targetAgentId
+                targetEmployeeId
               );
               if (!state || typeof state !== 'object') {
                 return null;
@@ -1505,7 +1505,7 @@ export function useLiveStreamUI({
                       ? normalizePublicStateStream(
                           entry as Record<string, unknown>,
                           targetSessionId,
-                          targetAgentId
+                          targetEmployeeId
                         )
                       : null
                   )
@@ -1524,7 +1524,7 @@ export function useLiveStreamUI({
               }
               useLiveStreamStore
                 .getState()
-                .updateStream(targetSessionId, runningDesktopStream, targetAgentId);
+                .updateStream(targetSessionId, runningDesktopStream, targetEmployeeId);
               if (isPublicLayout) {
                 setPublicDesktopStreamError(null);
               }
@@ -1549,7 +1549,7 @@ export function useLiveStreamUI({
                 displayId: 1,
                 streamTransport: requestedStreamTransport,
                 reason,
-                agentId: targetAgentId,
+                employeeId: targetEmployeeId,
               },
             }
           );
@@ -1591,11 +1591,11 @@ export function useLiveStreamUI({
           };
         } catch (error) {
           console.warn('[useLiveStreamUI] Failed to start desktop stream:', error);
-          const targetAgentId =
-            (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : null) ??
-            desktopStream?.agentId ??
+          const targetEmployeeId =
+            (typeof employeeId === 'string' && employeeId.trim().length > 0 ? employeeId : null) ??
+            desktopStream?.employeeId ??
             null;
-          if (!targetAgentId) {
+          if (!targetEmployeeId) {
             if (isPublicLayout) {
               setPublicDesktopStreamError(streamMessages.unableStartDesktopStreamAskAgent);
             }
@@ -1604,7 +1604,7 @@ export function useLiveStreamUI({
           try {
             const state = await getRuntimeAPI().getLiveStreamState(
               targetSessionId,
-              targetAgentId
+              targetEmployeeId
             );
             if (state && typeof state === 'object') {
               const runningDesktopStream =
@@ -1614,7 +1614,7 @@ export function useLiveStreamUI({
                       ? normalizePublicStateStream(
                           entry as Record<string, unknown>,
                           targetSessionId,
-                          targetAgentId
+                          targetEmployeeId
                         )
                       : null
                   )
@@ -1662,9 +1662,9 @@ export function useLiveStreamUI({
       return startPromise;
     },
     [
-      agentId,
+      employeeId,
       allowSessionActions,
-      desktopStream?.agentId,
+      desktopStream?.employeeId,
       isPublicLayout,
       isResolvedSessionId,
       normalizePublicStateStream,
@@ -1733,7 +1733,7 @@ export function useLiveStreamUI({
       publicDesktopHydrationSessionRef.current !== targetSessionId
     ) {
       publicDesktopHydrationSessionRef.current = targetSessionId;
-      forceHydrateLiveStreams?.(targetSessionId, agentId ?? null);
+      forceHydrateLiveStreams?.(targetSessionId, employeeId ?? null);
     }
     if (hasReadyDesktopStream && desktopStream?.streamId) {
       setPublicDesktopStreamError(null);
@@ -1756,7 +1756,7 @@ export function useLiveStreamUI({
   }, [
     activeStreamId,
     activeStream,
-    agentId,
+    employeeId,
     desktopStream?.streamId,
     desktopStream?.status,
     desktopStream?.frames,
@@ -1826,11 +1826,11 @@ export function useLiveStreamUI({
           setPendingPublicPaneStream({
             ...desktopStream,
             sessionId: desktopStream.sessionId ?? targetSessionId,
-            agentId: desktopStream.agentId ?? agentId ?? '',
+            employeeId: desktopStream.employeeId ?? employeeId ?? '',
           });
           setActiveStreamId(desktopStream.streamId);
           setPublicDesktopStreamError(null);
-          forceHydrateLiveStreams?.(targetSessionId, agentId ?? null);
+          forceHydrateLiveStreams?.(targetSessionId, employeeId ?? null);
           return;
         }
 
@@ -1868,7 +1868,7 @@ export function useLiveStreamUI({
             frames: [],
             annotations: [],
             sessionId: targetSessionId,
-            agentId: agentId ?? '',
+            employeeId: employeeId ?? '',
           });
           setActiveStreamId(streamId);
           pendingDesktopOpenRef.current = false;
@@ -1876,7 +1876,7 @@ export function useLiveStreamUI({
             clearTimeout(pendingDesktopTimeoutRef.current);
             pendingDesktopTimeoutRef.current = null;
           }
-          forceHydrateLiveStreams?.(targetSessionId, agentId ?? null);
+          forceHydrateLiveStreams?.(targetSessionId, employeeId ?? null);
         }
         if (!started) {
           pendingDesktopOpenRef.current = false;
@@ -1927,7 +1927,7 @@ export function useLiveStreamUI({
     [
       activeStream,
       activeStreamId,
-      agentId,
+      employeeId,
       allowSessionActions,
       desktopStream,
       ensureSessionForVoice,
@@ -2000,7 +2000,7 @@ export function useLiveStreamUI({
           });
           if (started) {
             publicDesktopStartedSessionRef.current = ensuredSessionId;
-            forceHydrateLiveStreams?.(ensuredSessionId, agentId ?? null);
+            forceHydrateLiveStreams?.(ensuredSessionId, employeeId ?? null);
           }
         } catch (error) {
           console.warn('[useLiveStreamUI] Failed to ensure session for desktop autostart:', error);
@@ -2058,7 +2058,7 @@ export function useLiveStreamUI({
       .then(({ started }) => {
         if (started) {
           publicDesktopStartedSessionRef.current = targetSessionId;
-          forceHydrateLiveStreams?.(targetSessionId, agentId ?? null);
+          forceHydrateLiveStreams?.(targetSessionId, employeeId ?? null);
           return;
         }
         publicDesktopAutostartSessionRef.current = null;
@@ -2069,7 +2069,7 @@ export function useLiveStreamUI({
       });
   }, [
     activeStream,
-    agentId,
+    employeeId,
     desktopStream,
     ensureSessionForVoice,
     handleOpenComputer,

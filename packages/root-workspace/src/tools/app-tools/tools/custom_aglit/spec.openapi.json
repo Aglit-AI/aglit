@@ -68,7 +68,7 @@
             "type": "string",
             "description": "Agent name to launch (for launch_agent action). Matches against agent display names."
           },
-          "agentId": {
+          "employeeId": {
             "type": "string",
             "description": "Agent ID to launch directly (alternative to agentName)."
           },

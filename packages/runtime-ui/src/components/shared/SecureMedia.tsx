@@ -131,7 +131,7 @@ function isRemotePublicChat(): boolean {
 }
 
 type SessionAssetHostFileContext = {
-  agentId?: string | null;
+  employeeId?: string | null;
   sessionId?: string | null;
   deviceId?: string | null;
 };
@@ -260,7 +260,7 @@ const rescopeRemoteSessionAssetAgent = (
       useRemoteScopeStore.getState(),
       sessionId => {
         const binding = readSessionRequestBinding(sessionId);
-        return binding ? { agentId: binding.agentId, sessionContext: binding } : null;
+        return binding ? { employeeId: binding.employeeId, sessionContext: binding } : null;
       },
       context
     )
@@ -376,12 +376,12 @@ const parseSessionAssetUri = (uri: string): string | undefined => {
       : basePath;
   }
 
-  const [agentId, sessionId, ...rest] = segments;
-  if (!agentId || !sessionId || rest.length === 0) {
+  const [employeeId, sessionId, ...rest] = segments;
+  if (!employeeId || !sessionId || rest.length === 0) {
     return undefined;
   }
   return `${getRemoteSessionAssetPrefix()}/session-assets/${encodeURIComponent(
-    agentId
+    employeeId
   )}/${encodeURIComponent(sessionId)}/${rest.map(part => encodeURIComponent(part)).join('/')}`;
 };
 

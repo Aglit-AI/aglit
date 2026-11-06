@@ -107,7 +107,7 @@ export const reconcileNotificationChatTargetForSession = (
   params: {
     deviceId: string | null | undefined;
     sessionId: string | null | undefined;
-    agentId?: string | null | undefined;
+    employeeId?: string | null | undefined;
   }
 ): ActiveChatTarget | null => {
   if (!target) {
@@ -125,13 +125,13 @@ export const reconcileNotificationChatTargetForSession = (
     return target;
   }
 
-  const normalizedAgentId = normalizeNonEmptyString(params.agentId);
-  const normalizedTargetAgentId = normalizeNonEmptyString(target.agentId);
+  const normalizedEmployeeId = normalizeNonEmptyString(params.employeeId);
+  const normalizedTargetEmployeeId = normalizeNonEmptyString(target.employeeId);
   const hasPendingLaunchMessage = Boolean(normalizeNonEmptyString(target.pendingLaunchMessage));
   const hasLoginToken = Boolean(normalizeNonEmptyString(target.loginToken));
   if (
     normalizeNonEmptyString(target.sessionId) === normalizedSessionId &&
-    (!normalizedAgentId || normalizedTargetAgentId === normalizedAgentId) &&
+    (!normalizedEmployeeId || normalizedTargetEmployeeId === normalizedEmployeeId) &&
     !hasPendingLaunchMessage &&
     !hasLoginToken
   ) {
@@ -141,7 +141,7 @@ export const reconcileNotificationChatTargetForSession = (
   return {
     ...target,
     sessionId: normalizedSessionId,
-    ...(normalizedAgentId ? { agentId: normalizedAgentId } : {}),
+    ...(normalizedEmployeeId ? { employeeId: normalizedEmployeeId } : {}),
     pendingLaunchMessage: undefined,
     loginToken: null,
   };

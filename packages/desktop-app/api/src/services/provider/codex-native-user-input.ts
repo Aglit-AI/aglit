@@ -10,7 +10,7 @@ import { resolveSessionPath } from '../chat/session-path-resolver';
 
 /** Present the original native question; only its live RPC owns the answer waiter. */
 export async function requestCodexUserInput(options: {
-  agentId: string; sessionId: string; request: CodexUserInputRequest; signal: AbortSignal;
+  employeeId: string; sessionId: string; request: CodexUserInputRequest; signal: AbortSignal;
 }): Promise<CodexUserInputResponse> {
   if (options.signal.aborted) throw new Error('Native question cancelled');
   validateCodexUserInputRequest(options.request, { threadId: options.request.threadId, turnId: options.request.turnId });
@@ -18,9 +18,9 @@ export async function requestCodexUserInput(options: {
   const approvals = container.resolve(PausedToolService);
   await approvals.ensureStorageLoaded();
   const storage = container.resolve<FileStorageManager>('StorageManager');
-  const sessionPath = resolveSessionPath(storage, { agentId: options.agentId, sessionId: options.sessionId });
+  const sessionPath = resolveSessionPath(storage, { employeeId: options.employeeId, sessionId: options.sessionId });
   const entry: PendingApprovalEntry = {
-    id: randomUUID(), agentId: options.agentId, sessionId: options.sessionId, sessionPath,
+    id: randomUUID(), employeeId: options.employeeId, sessionId: options.sessionId, sessionPath,
     toolName: 'request_user_input', presentation: {
       resolvedToolId: 'request_user_input', displayName: 'Your input', actionLabel: null, appIcon: null, appId: null,
     },

@@ -43,7 +43,7 @@ type NativeMessage = {
   id?: string;
   ownerId?: string;
   jpeg?: string;
-  scope?: { agentId?: string; sessionId?: string; deviceId?: string | null; voice?: string };
+  scope?: { employeeId?: string; sessionId?: string; deviceId?: string | null; voice?: string };
 };
 
 /** The native shell owns scope/auth, microphone, completed turns, and audited replies even with a suspended WebView. */
@@ -108,7 +108,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
           (turn.accountId !== current.current.accountId ||
             !scope ||
             turn.scope.deviceId !== scope.deviceId ||
-            turn.scope.agentId !== scope.agentId ||
+            turn.scope.employeeId !== scope.employeeId ||
             turn.scope.sessionId !== scope.sessionId)
         )
           return;
@@ -209,7 +209,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
           !scope ||
           message.ownerId !== owner.current ||
           message.scope?.sessionId !== scope.sessionId ||
-          message.scope?.agentId !== scope.agentId ||
+          message.scope?.employeeId !== scope.employeeId ||
           !message.jpeg ||
           message.jpeg.length > 150_000 ||
           !/^[A-Za-z0-9+/]+={0,2}$/.test(message.jpeg) ||
@@ -254,14 +254,14 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
           !selected.accountId ||
           !selected.deviceId ||
           !message.ownerId ||
-          !input?.agentId?.trim() ||
+          !input?.employeeId?.trim() ||
           !input.sessionId?.trim() ||
           (input.deviceId && input.deviceId !== selected.deviceId)
         )
           throw new Error('Open an authenticated chat before starting Voice.');
         const scope: MobileVoiceScope = {
           deviceId: selected.deviceId,
-          agentId: input.agentId.trim(),
+          employeeId: input.employeeId.trim(),
           sessionId: input.sessionId.trim(),
         };
         // A catalog voice is cosmetic only; supplied identity never grants chat access.

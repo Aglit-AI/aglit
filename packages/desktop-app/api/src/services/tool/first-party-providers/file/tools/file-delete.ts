@@ -78,10 +78,10 @@ export class FileDeleteTool {
 
       assertPathAllowedForRead(terminalService, windowId, absolutePath);
       const fileSize = formatFileSize(stats.size);
-      const agentId = context?.agentId ?? 'default';
+      const employeeId = context?.employeeId ?? 'default';
       const backupPath = await createSessionFileBackup({
         sourcePath: absolutePath,
-        agentId,
+        employeeId,
         sessionId,
       });
 

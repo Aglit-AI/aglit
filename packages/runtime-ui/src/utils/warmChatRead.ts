@@ -46,16 +46,16 @@ const receiptDeviceMatches = (
   receipt: NativeChatReadReceipt | CustomerHostChatReadReceipt, device: string
 ): boolean => receipt.deviceId === device ||
   (receipt.kind === 'customer-host' && Boolean(receipt.deviceId) &&
-    customerHostChatDeviceMatches(device, receipt.deviceId, receipt.agentId));
+    customerHostChatDeviceMatches(device, receipt.deviceId, receipt.employeeId));
 export function rememberNativeWarmChatRead(
   account: string | null, device: string, conversation: SessionConversation,
   receipt: NativeChatReadReceipt | CustomerHostChatReadReceipt, current: () => boolean
 ): void {
   if (!current() || !['native-local','customer-host'].includes(receipt.kind) || !sameLocalScope(receipt) ||
-      !receiptDeviceMatches(receipt, device) || receipt.sessionId !== conversation.id || receipt.agentId !== conversation.agentId ||
+      !receiptDeviceMatches(receipt, device) || receipt.sessionId !== conversation.id || receipt.employeeId !== conversation.employeeId ||
       conversation.sessionContext?.deviceId !== receipt.deviceId || conversation.sessionContext?.__aglitPlaceholderSnapshot ||
       receipt.kind==='customer-host'&&receipt.workspaceId!==(conversation.sessionContext?.workspaceId??null)) return;
-  const id = localKey(account, device, conversation.agentId, conversation.id);
+  const id = localKey(account, device, conversation.employeeId, conversation.id);
   const runtime = JSON.stringify(getRemoteRuntime());
   const publicGeneration = getPublicChatAuthGeneration();
   const customerGeneration = customerHostTransportGeneration();
@@ -72,7 +72,7 @@ export function rememberNativeWarmChatRead(
 }
 const currentLocalReceipt = (owned: LocalReceipt, conversation: SessionConversation, device: string): boolean =>
   sameLocalScope(owned.receipt) && owned.current() &&
-  receiptDeviceMatches(owned.receipt, device) && owned.receipt.sessionId === conversation.id && owned.receipt.agentId === conversation.agentId &&
+  receiptDeviceMatches(owned.receipt, device) && owned.receipt.sessionId === conversation.id && owned.receipt.employeeId === conversation.employeeId &&
   owned.workspace === (conversation.sessionContext?.workspaceId ?? null) &&
   (conversation.sessionContext?.deviceId === owned.receipt.deviceId ||
     conversation.sessionContext?.deviceId === device) &&
@@ -118,10 +118,10 @@ export function revokeWarmChatRead(account: string | null, device: string, sessi
 export function rememberWarmChatRead(
   account: string, device: string, conversation: SessionConversation, current: () => boolean
 ) {
-  if (!current() || !conversation.id || !conversation.agentId ||
+  if (!current() || !conversation.id || !conversation.employeeId ||
       (conversation.sessionContext?.deviceId && conversation.sessionContext.deviceId !== device)) return;
   blocked.delete(scopeKey(account, device, conversation.id));
-  const id = key(account, device, conversation.agentId, conversation.id);
+  const id = key(account, device, conversation.employeeId, conversation.id);
   receipts.delete(id);
   const receipt = { workspace: conversation.sessionContext?.workspaceId ?? null, current };
   receipts.set(id, receipt);
@@ -136,11 +136,11 @@ export function captureWarmChatRead(
   account: string | null, device: string | null | undefined, conversation: SessionConversation
 ): (() => boolean) | null {
   const local = localResponses.get(conversation);
-  if (device && local && local.id === localKey(account, device, conversation.agentId, conversation.id))
+  if (device && local && local.id === localKey(account, device, conversation.employeeId, conversation.id))
     return () => localReceipts.get(local.id) === local.owned && currentLocalReceipt(local.owned, conversation, device);
   const email = account?.startsWith('email:') ? account.slice(6).trim().toLowerCase() : null;
   const owned = responseReceipts.get(conversation);
-  if (!email || !device || !owned || owned.id !== key(email, device, conversation.agentId, conversation.id)) return null;
+  if (!email || !device || !owned || owned.id !== key(email, device, conversation.employeeId, conversation.id)) return null;
   return () => getRemoteUserEmail()?.trim().toLowerCase() === email &&
     receipts.get(owned.id) === owned.receipt && owned.receipt.current() &&
     owned.receipt.workspace === (conversation.sessionContext?.workspaceId ?? null) &&
@@ -150,13 +150,13 @@ export function hasWarmChatRead(
   account: string | null, device: string | null | undefined, conversation: SessionConversation | null | undefined
 ): boolean {
   if (device && conversation) {
-    const local = localReceipts.get(localKey(account, device, conversation.agentId, conversation.id));
+    const local = localReceipts.get(localKey(account, device, conversation.employeeId, conversation.id));
     if (local) return currentLocalReceipt(local, conversation, device);
   }
   const email = account?.startsWith('email:') ? account.slice(6).trim().toLowerCase() : null;
   if (!email || email !== getRemoteUserEmail()?.trim().toLowerCase() || !device || !conversation ||
       conversation.sessionContext?.deviceId !== device || conversation.sessionContext?.__aglitPlaceholderSnapshot) return false;
-  const receipt = receipts.get(key(email, device, conversation.agentId, conversation.id));
+  const receipt = receipts.get(key(email, device, conversation.employeeId, conversation.id));
   return Boolean(receipt && receipt.workspace === (conversation.sessionContext?.workspaceId ?? null) && receipt.current());
 }
 if (typeof window !== 'undefined') {

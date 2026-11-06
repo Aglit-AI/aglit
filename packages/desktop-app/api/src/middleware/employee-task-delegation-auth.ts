@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { prepareRemoteChannelResponse, admitPreparedRemoteChannel } from './remote-channel-principal';
 import type { Request, Response } from 'express';
 import { createHash, createPublicKey } from 'node:crypto';
@@ -83,7 +84,7 @@ export async function authenticateEmployeeTaskDelegation(
     if (file && Buffer.from(rawBody).toString('base64url') !== manifestHeader)
       return deny(400, 'Invalid sealed employee manifest');
     const envelope = parseManagedDeviceEnvelope(file ? JSON.parse(rawBody) : req.body);
-    if (JSON.stringify(envelope) !== rawBody || envelope.method !== req.method || envelope.path !== routePath || envelope.agentId !== route[1])
+    if (JSON.stringify(envelope) !== rawBody || envelope.method !== req.method || envelope.path !== routePath || envelope.employeeId !== route[1])
       return deny(403, 'Sealed employee route mismatch');
     const storage = container.resolve(FileStorageManager);
     const configuredTeam = await resolveWorkspaceScope(storage, {});
@@ -134,7 +135,7 @@ export async function authenticateEmployeeTaskDelegation(
       const state = req.body.method === 'employee/ticket-state';
       if (!req.body || (state ? Object.keys(req.body).join(',') !== 'method' : Object.keys(req.body).sort().join(',') !== 'method,taskId' || !validTicketTaskId(req.body.taskId)))
         return deny(400,'Invalid team ticket request');
-      const target = assignments.filter(entry => entry.primaryLaptopDeviceId === envelope.targetDeviceId && entry.agentId === route[1]);
+      const target = assignments.filter(entry => entry.primaryLaptopDeviceId === envelope.targetDeviceId && entry.employeeId === route[1]);
       if (target.length !== 1) return deny(403,'Ticket authority destination mismatch');
       res.json({result:state ? await readTeamTicketState(storage,envelope.sourceDeviceId,envelope.targetDeviceId) : await reserveAuthorityTicket(storage,req.body.taskId,envelope.sourceDeviceId,envelope.targetDeviceId)});
       return true;
@@ -182,7 +183,7 @@ export async function authenticateEmployeeTaskDelegation(
     const relationship = resolveEmployeeDelegationAssignments(authScope, assignments);
     // The verified key belongs to this registry-selected team. Resolve the destination
     // once; reporting lines and historical control-session metadata grant no access.
-    if (!relationship || route[1] !== (reverse ? relationship.manager.agentId : relationship.employee.agentId))
+    if (!relationship || route[1] !== (reverse ? relationship.manager.employeeId : relationship.employee.employeeId))
       return deny(403, 'Employee destination assignment mismatch');
     if (result) {
       const tasks = container.resolve(TaskService);
@@ -199,9 +200,9 @@ export async function authenticateEmployeeTaskDelegation(
       const auditSessionId = `${result.taskId}-peer-${hash(JSON.stringify([
         signed.deviceId, result.delegation.originSessionId,
       ])).slice(0, 16)}`;
-      const sessionPath = path.join(storage.userDataPath, 'agents', result.delegation.agentId, 'sessions', auditSessionId);
+      const sessionPath = employeeStoragePath(storage.userDataPath, result.delegation.employeeId, 'sessions', auditSessionId);
       const config = JSON.parse(await fs.readFile(path.join(sessionPath, 'session-config.json'), 'utf8'));
-      if (config.agentId !== result.delegation.agentId || config.sessionId !== auditSessionId)
+      if (config.employeeId !== result.delegation.employeeId || config.sessionId !== auditSessionId)
         return deny(403, 'Employee result audit location mismatch');
       const claimsRoot = path.join(storage.userDataPath, 'employee-delegation', 'requests');
       await fs.mkdir(claimsRoot, { recursive: true });
@@ -214,7 +215,7 @@ export async function authenticateEmployeeTaskDelegation(
         throw error;
       }
       res.json({ result: await readEmployeeDeferredTaskResult(
-        storage.userDataPath, result.delegation.agentId, result
+        storage.userDataPath, result.delegation.employeeId, result
       ) });
       return true;
     }
@@ -320,7 +321,7 @@ export async function authenticateEmployeeTaskDelegation(
     const scope = manifest?.delegation ?? parsed!.delegation;
     if (manifest) {
       if (
-        route[1] !== manifest.targetAgentId ||
+        route[1] !== manifest.targetEmployeeId ||
         route[2] !== manifest.targetSessionId ||
         req.headers['content-type']?.split(';')[0] !== 'application/octet-stream' ||
         req.headers['content-encoding'] ||
@@ -388,18 +389,12 @@ export async function authenticateEmployeeTaskDelegation(
       const sessionId = `${scope.employeeTaskId}-peer-${hash(JSON.stringify([
         signed.deviceId, scope.originSessionId,
       ])).slice(0, 16)}`;
-      const targetAgentId = scope.agentId;
-      const sessionPath = path.join(
-        storage.userDataPath,
-        'agents',
-        targetAgentId,
-        'sessions',
-        sessionId
-      );
+      const targetEmployeeId = scope.employeeId;
+      const sessionPath = employeeStoragePath(storage.userDataPath, targetEmployeeId, 'sessions', sessionId);
       await fs.mkdir(sessionPath, { recursive: true });
       const configPath = path.join(sessionPath, 'session-config.json');
       const config = {
-        agentId: targetAgentId,
+        employeeId: targetEmployeeId,
         sessionId,
       };
       try {

@@ -12,11 +12,11 @@ export type UseLiveStreamReconcilePollParams = {
   storeSessionKey: string | null;
   storeSessionEnded: boolean;
   storeSessionStopped: boolean;
-  agentId: string;
-  resolvedAgentId: string | null | undefined;
+  employeeId: string;
+  resolvedEmployeeId: string | null | undefined;
   sseConnectionState?: SSEConnectionState;
   hydrateSessionLiveStreams: (
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     options?: { force?: boolean }
   ) => Promise<void>;
@@ -29,8 +29,8 @@ export const useLiveStreamReconcilePoll = ({
   storeSessionKey,
   storeSessionEnded,
   storeSessionStopped,
-  agentId,
-  resolvedAgentId,
+  employeeId,
+  resolvedEmployeeId,
   sseConnectionState,
   hydrateSessionLiveStreams,
 }: UseLiveStreamReconcilePollParams) => {
@@ -46,8 +46,8 @@ export const useLiveStreamReconcilePoll = ({
       return;
     }
     const targetSessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
-    const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgentId ?? null;
-    if (!targetSessionId || !targetAgentId) {
+    const targetEmployeeId = currentSession?.employeeId ?? employeeId ?? resolvedEmployeeId ?? null;
+    if (!targetSessionId || !targetEmployeeId) {
       return;
     }
 
@@ -87,7 +87,7 @@ export const useLiveStreamReconcilePoll = ({
         return;
       }
       const shouldForce = hasPlaceholderStreams();
-      void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: shouldForce });
+      void hydrateSessionLiveStreams(targetEmployeeId, targetSessionId, { force: shouldForce });
     };
 
     reconcile();
@@ -97,13 +97,13 @@ export const useLiveStreamReconcilePoll = ({
       window.clearInterval(interval);
     };
   }, [
-    agentId,
-    currentSession?.agentId,
+    employeeId,
+    currentSession?.employeeId,
     currentSession?.id,
     hydrateSessionLiveStreams,
     isDocumentVisible,
     isOpen,
-    resolvedAgentId,
+    resolvedEmployeeId,
     sessionId,
     sseConnectionState,
     storeSessionEnded,

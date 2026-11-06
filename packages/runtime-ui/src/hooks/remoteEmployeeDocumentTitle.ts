@@ -1,8 +1,8 @@
 interface RemoteEmployeeBranding {
-  resolvedAgentId?: string;
+  resolvedEmployeeId?: string;
   resolvedAgentName?: string;
   resolvedAgentShortDescription?: string;
-  primaryAssistantAgentId?: string;
+  primaryAssistantEmployeeId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
 }
@@ -11,9 +11,9 @@ export const resolveRemoteEmployeeDocumentTitle = (
   access: RemoteEmployeeBranding | null | undefined,
   defaultTitle = 'Aglit AI'
 ): string => {
-  const resolvedId = access?.resolvedAgentId?.trim();
+  const resolvedId = access?.resolvedEmployeeId?.trim();
   const isPrimaryAssistant = Boolean(
-    resolvedId && resolvedId === access?.primaryAssistantAgentId?.trim()
+    resolvedId && resolvedId === access?.primaryAssistantEmployeeId?.trim()
   );
   const employeeName =
     access?.resolvedAgentName?.trim() ||

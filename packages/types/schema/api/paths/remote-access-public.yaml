@@ -8,7 +8,7 @@
 # The agent is determined by: hash.aglit.ai, *.trycloudflare.com, or custom domain.
 #
 # IMPORTANT: This file uses PublicChat* schemas (PublicChatInitInput, etc.)
-# which are SEPARATE from UserChat* schemas. DO NOT add any agentId parameter
+# which are SEPARATE from UserChat* schemas. DO NOT add any employeeId parameter
 # to routes in this file - subdomain resolution only. DO NOT use shared schemas
 # like InitSessionRequest - use PublicChatInitInput instead.
 
@@ -96,7 +96,7 @@
       session initialization endpoint. Requires valid API key authentication
       if the agent is configured to require it.
       Agent ID is resolved from the subdomain - not from query parameters.
-      SECURITY: No agentId parameter accepted - subdomain resolution only.
+      SECURITY: No employeeId parameter accepted - subdomain resolution only.
     tags: [Remote Access - Public Chat]
     requestBody:
       content:

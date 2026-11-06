@@ -26,7 +26,7 @@ verified blocks are reused after reconnects and process restarts. Fixed block
 boundaries mean insertions may change subsequent blocks. No automatic textual
 or binary merging is attempted.
 
-`POST /agents/{agentId}/folder-sync/exchange` carries bounded fragments of
+`POST /agents/{employeeId}/folder-sync/exchange` carries bounded fragments of
 Automerge messages through the existing signed, encrypted private-device HTTP
 client. The worker requires the existing private transport: HTTPS Tailscale in
 local development and Cloudflare private bindings in production. Public-route
@@ -195,3 +195,13 @@ Each device persists its last observed executable permissions separately from in
 The reserved runner source location is `~/aglit-ai/folder-sync/<employee-id>/<folder-id>/source`. Do not create parallel source directories with task/provider names. Existing hidden sync storage moves atomically, retaining all history and recovery; the old directory name becomes a small migration marker that blocks older runtimes from recreating it. If both storage directories contain data, migration refuses to merge or overwrite them. Native services and projects must be rebound to the moved source before retiring old checkout locations. Machine-local `.dev` profiles, VM data and `.dev.vars` files are excluded from synchronization.
 
 A transient storage-move error is retried by the existing supervisor; it does not poison that runtime until restart. Concurrent startup also recognizes a migration already completed by another profile while it was checking the legacy directory. Real conflicting storage trees still require reconciliation.
+
+## Identity, team metadata and migration holds
+
+A synchronized connection contains only the original employee UUID, canonical registered device ID, folder ID and identity fingerprint. Workspace routing is not part of that identity. The original installed profile/device/key binding and original account authorization are checked independently.
+
+Project ownership is account-group metadata (team_id). The project chip supplies the selected team's actual team ID for management; it is never copied from a workspace ID or placed in a connection. The registry validates the owning account's accepted team catalog and original source-device enrollment. Replicas outside that team are not created; retained copies are disabled rather than deleted when enrollment is lost.
+
+Legacy scope/source workspace fields require explicit retained-data migration before the new contract is activated. A reviewed mapping must resolve each old workspace to its actual authenticated team, preserve owner/device/folder/fingerprint bindings, and separately use the authoritative installed employee UUID continuity mapping. Renaming the workspace string to a team ID is not sufficient. Old rows remain held; runtime schemas do not accept aliases.
+
+For an original native restart during this migration, set AGLIT_FOLDER_SYNC_PAUSED=1 in the actual launcher environment before starting the process. The service rejects initialization before constructing either synchronization supervisor and reports migration-paused status. This startup guard is not an in-flight write drain or registry writer lock. Keep the group paused until all metadata, schemas and compiled peers are qualified together.

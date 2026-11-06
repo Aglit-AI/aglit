@@ -335,15 +335,15 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
     toRecord(argsRecord.previewPayload) ??
     toRecord(argsRecord.preview);
   const previewFields = coercePreviewFields(preview?.fields);
-  const previewAgentId =
-    toOptionalString(metaRecord?.agentId) ?? toOptionalString(argsRecord.agentId);
+  const previewEmployeeId =
+    toOptionalString(metaRecord?.employeeId) ?? toOptionalString(argsRecord.employeeId);
   const previewSessionId =
     toOptionalString(metaRecord?.sessionId) ??
     toOptionalString(getPreviewArgsRecord(argsRecord).sessionId) ??
     toOptionalString(argsRecord.sessionId);
   const previewHostFileContext =
-    previewAgentId && previewSessionId
-      ? { agentId: previewAgentId, sessionId: previewSessionId }
+    previewEmployeeId && previewSessionId
+      ? { employeeId: previewEmployeeId, sessionId: previewSessionId }
       : undefined;
   const previewMessage =
     toOptionalString(preview?.text) ??

@@ -38,7 +38,7 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
     const remote = req as RemoteAccessRequest;
     if (!remote.remoteUser?.email || getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !remote.encryptionKey)
       return res.status(403).json({ error: 'Authenticated encrypted model channel required' });
-    if (Object.keys(req.query).some(key => !['deviceId','workspaceId','agentId',...(req.method === 'DELETE' ? ['expected_revision'] : [])].includes(key)))
+    if (Object.keys(req.query).some(key => !['deviceId','workspaceId','employeeId',...(req.method === 'DELETE' ? ['expected_revision'] : [])].includes(key)))
       return res.status(400).json({ error: 'Invalid model query' });
     res.setHeader('Cache-Control','no-store'); next();
   });

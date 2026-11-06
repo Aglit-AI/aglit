@@ -5,7 +5,7 @@ const buildScopedChatUrl = (deviceId, workspaceId, sessionId, search = '') => {
   if (!deviceId || !sessionId) {
     return '';
   }
-  return `/employees/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${search}`;
+  return `/devices/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${search}`;
 };
 
 const buildNotificationUrl = data => {
@@ -59,14 +59,14 @@ const buildNotificationUrl = data => {
   }
   const deviceId = typeof data.deviceId === 'string' ? data.deviceId.trim() : '';
   const workspaceId = typeof data.workspaceId === 'string' ? data.workspaceId.trim() : '';
-  const agentId = typeof data.agentId === 'string' ? data.agentId : '';
+  const employeeId = typeof data.employeeId === 'string' ? data.employeeId : '';
   const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
   const scopedUrl = buildScopedChatUrl(deviceId, workspaceId, sessionId);
   if (scopedUrl) {
     return scopedUrl;
   }
-  if (agentId && sessionId) {
-    return `/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(sessionId)}`;
+  if (employeeId && sessionId) {
+    return `/agents/${encodeURIComponent(employeeId)}/chats/${encodeURIComponent(sessionId)}`;
   }
   return '/';
 };

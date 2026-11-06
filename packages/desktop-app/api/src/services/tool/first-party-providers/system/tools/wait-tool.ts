@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import type { CallToolResult } from '@aglit-ai/types';
 
@@ -156,7 +157,7 @@ export class WaitTool extends BaseTool {
     const startTime = Date.now();
 
     const sessionId = (context?.sessionId ?? '').trim();
-    const agentId = (context?.agentId ?? '').trim();
+    const employeeId = (context?.employeeId ?? '').trim();
 
     // Mode 1: Wait for a child task (local or authenticated employee run).
     const taskId = typeof args.task_id === 'string' ? args.task_id.trim() : '';
@@ -179,22 +180,22 @@ export class WaitTool extends BaseTool {
           toolExecutionId,
         });
       }
-      if (!sessionId || !agentId) {
+      if (!sessionId || !employeeId) {
         return this.createErrorResult('Task wait requires an active agent session.', {
           windowId: 'system',
           taskId,
         });
       }
-      const employeeId = typeof args.employee_id === 'string' ? args.employee_id.trim() : '';
+      const targetEmployeeId = typeof args.employee_id === 'string' ? args.employee_id.trim() : '';
       const runId = typeof args.run_id === 'string' ? args.run_id.trim() : '';
-      if (employeeId && !runId) {
+      if (targetEmployeeId && !runId) {
         return this.createErrorResult('run_id is required with employee_id.', {
           windowId: 'system',
           taskId,
-          employeeId,
+          targetEmployeeId,
         });
       }
-      if (runId && !employeeId) {
+      if (runId && !targetEmployeeId) {
         return this.createErrorResult('employee_id is required with run_id.', {
           windowId: 'system',
           taskId,
@@ -202,8 +203,8 @@ export class WaitTool extends BaseTool {
         });
       }
       try {
-        const trigger = employeeId
-          ? new EmployeeRunTrigger(employeeId, taskId, runId, context!)
+        const trigger = targetEmployeeId
+          ? new EmployeeRunTrigger(targetEmployeeId, taskId, runId, context!)
           : await LocalTaskTrigger.create(sessionId, taskId);
         const result = await waitForTrigger(trigger, {
           sessionId,
@@ -244,7 +245,7 @@ export class WaitTool extends BaseTool {
           {
             mode: 'task',
             taskId,
-            ...(employeeId ? { employeeId, runId } : {}),
+            ...(targetEmployeeId ? { employeeId: targetEmployeeId, runId } : {}),
             triggered: !timedOut,
             ...(timedOut ? { timedOut: true } : {}),
             status: result.state.status,
@@ -265,9 +266,9 @@ export class WaitTool extends BaseTool {
 
     // Mode 2: Wait for a specific tool execution to finish (success or error).
     if (toolExecutionId) {
-      if (!sessionId || !agentId) {
+      if (!sessionId || !employeeId) {
         return this.createErrorResult(
-          'wait with tool_execution_id requires an active sessionId and agentId in tool context.',
+          'wait with tool_execution_id requires an active sessionId and employeeId in tool context.',
           { windowId: 'system', toolExecutionId }
         );
       }
@@ -275,7 +276,7 @@ export class WaitTool extends BaseTool {
       const userDataPath = PathManager.getUserDataPath();
       const sessionPaths = [
         path.join(userDataPath, 'sessions', sessionId),
-        path.join(userDataPath, 'agents', agentId, 'sessions', sessionId),
+        employeeStoragePath(userDataPath, employeeId, 'sessions', sessionId),
       ];
       const pendingService = interruptOnUserMessage
         ? container.resolve(PendingUserMessageService)

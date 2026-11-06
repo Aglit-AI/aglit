@@ -11,7 +11,7 @@ type AttentionKind = 'speak' | 'reply' | 'clarification' | 'approval' | 'task';
 type NotificationData = {
   eventId?: unknown;
   createdAt?: unknown;
-  agentId?: unknown;
+  employeeId?: unknown;
   agentName?: unknown;
   sessionId?: unknown;
   taskId?: unknown;
@@ -106,9 +106,9 @@ export function useWebChatAttentionNotifications(options: {
       if (!attentionKind) return;
 
       const sessionId = readString(data.sessionId);
-      const agentId = readString(data.agentId);
+      const employeeId = readString(data.employeeId);
       const deviceId = readString(data.deviceId);
-      if (!sessionId || !agentId || !deviceId) {
+      if (!sessionId || !employeeId || !deviceId) {
         console.warn('[WebChatAttention] Ignored notification without a chat identity', {
           notificationType,
         });
@@ -141,11 +141,11 @@ export function useWebChatAttentionNotifications(options: {
       const outcome = useWebChatDockStore.getState().openAttentionChat(
         {
           sessionId,
-          agentId,
+          employeeId,
           title: taskName || notificationTitle,
           participants: [
             {
-              id: agentId,
+              id: employeeId,
               name: readString(data.agentName) || 'Assistant',
               imageUrl: null,
             },

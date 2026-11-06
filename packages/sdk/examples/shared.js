@@ -8,13 +8,13 @@ const baseUrl =
   process.env.AGLIT_DESKTOP_BASE_URL ??
   `http://localhost:${process.env.SERVER_PORT ?? process.env.PORT ?? '49117'}`;
 
-const agentId = process.env.AGLIT_AGENT_ID ?? 'root-agent';
+const employeeId = process.env.AGLIT_EMPLOYEE_ID ?? 'root-agent';
 
 function makeSessionId(name) {
   return `sdk-example-${name}-${Date.now().toString(36)}`;
 }
 
-async function enableAutoApproveTools(sessionId, agent = agentId, base = baseUrl) {
+async function enableAutoApproveTools(sessionId, agent = employeeId, base = baseUrl) {
   // Best effort: write session-config on disk so the server picks up agent mode immediately
   const userDataRoots = [];
   if (process.env.AGLIT_USER_DATA_PATH) {
@@ -65,7 +65,7 @@ async function enableAutoApproveTools(sessionId, agent = agentId, base = baseUrl
   }
 
   try {
-    const url = `${base}/chats/${encodeURIComponent(sessionId)}/agent-mode?agentId=${encodeURIComponent(agent)}`;
+    const url = `${base}/chats/${encodeURIComponent(sessionId)}/agent-mode?employeeId=${encodeURIComponent(agent)}`;
     const res = await fetch(url, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
@@ -94,7 +94,7 @@ module.exports = {
   executeTool,
   createChat,
   baseUrl,
-  agentId,
+  employeeId,
   makeSessionId,
   enableAutoApproveTools,
   unwrapResult,

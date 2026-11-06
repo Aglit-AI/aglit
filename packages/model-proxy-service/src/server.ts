@@ -1864,7 +1864,7 @@ const handleGrokBackendProxyRequest = async (
       upstream = await fetch(upstreamUrl, {
         method: req.method,
         headers,
-        body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
+        body: req.method === 'GET' || req.method === 'HEAD' ? undefined : new Uint8Array(body),
       });
     } catch (error) {
       lastError = error instanceof Error ? error.message : 'Grok upstream request failed.';
@@ -1883,7 +1883,7 @@ const handleGrokBackendProxyRequest = async (
                 ...Object.fromEntries(headers.entries()),
                 Authorization: `Bearer ${retryToken}`,
               },
-              body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
+              body: req.method === 'GET' || req.method === 'HEAD' ? undefined : new Uint8Array(body),
             });
           } catch (error) {
             lastError = error instanceof Error ? error.message : 'Grok upstream retry failed.';
@@ -4435,7 +4435,7 @@ const handleNativeCodexBackendRelayRequest = async (
     return fetch(upstreamUrl, {
       method: req.method,
       headers,
-      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : requestBody,
+      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : new Uint8Array(requestBody),
     });
   };
 
@@ -5663,7 +5663,7 @@ const handleProxyRequest = async (
     upstream = await fetch(upstreamUrl, {
       method: req.method,
       headers,
-      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : forwardedBody,
+      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : new Uint8Array(forwardedBody),
     });
   } catch (error) {
     json(res, 502, {

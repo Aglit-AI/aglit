@@ -8,19 +8,19 @@ import { Dialog } from '../../Dialog';
 import { browseProject, directoryCompletionQuery, projectName, projectSeparator, type ProjectDirectory } from './projectDirectory';
 
 const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
-type Props = { agentId: string; workspaceId?: string; value: string | null; projects: string[]; supported: boolean; onSelect(path: string): void; onClose(): void };
+type Props = { employeeId: string; teamId?: string; value: string | null; projects: string[]; supported: boolean; onSelect(path: string): void; onClose(): void };
 
-export function ProjectDirectoryPicker({ agentId, workspaceId, value, projects, supported, onSelect, onClose }: Props) {
+export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, supported, onSelect, onClose }: Props) {
   const [teamProjects, setTeamProjects] = useState<RuntimeApi.FolderSyncFolderView[]>([]);
   const [teamError, setTeamError] = useState('');
   useEffect(() => {
     const controller = new AbortController(); setTeamProjects([]); setTeamError('');
     if (isMobileNativeRuntimeView()) return () => controller.abort();
-    void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { agentId }, ...(workspaceId ? { query: { workspaceId } } : {}), signal: controller.signal })
+    void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, ...(teamId ? { query: { teamId } } : {}), signal: controller.signal })
       .then(settings => { if (controller.signal.aborted) return; setTeamProjects(teamProjectDirectories(settings)); if (settings.account_error) setTeamError('Sync is temporarily unavailable. Retained team projects are still listed.'); })
       .catch(() => { if (!controller.signal.aborted) setTeamError('Couldn’t load team projects. Retry by reopening the picker.'); });
     return () => controller.abort();
-  }, [agentId, workspaceId]);
+  }, [employeeId, teamId]);
   const [input, setInput] = useState(value ? value + projectSeparator(value) : '');
   const [directory, setDirectory] = useState<ProjectDirectory>();
   const [loading, setLoading] = useState(false), [saving, setSaving] = useState(false);
@@ -35,14 +35,14 @@ export function ProjectDirectoryPicker({ agentId, workspaceId, value, projects, 
     if (!supported) return () => { alive.current = false; };
     let current = true;
     setLoading(true);
-    void browseProject(agentId, initial.current ?? undefined).then(result => {
+    void browseProject(employeeId, initial.current ?? undefined).then(result => {
       if (!current) return;
       cache.current.set(result.path, result); setDirectory(result);
       setInput(result.path.endsWith(projectSeparator(result.path)) ? result.path : result.path + projectSeparator(result.path));
     }).catch(failure => { if (current) setError(failure instanceof Error ? failure.message : 'Couldn’t read project folders.'); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; alive.current = false; };
-  }, [agentId, supported]);
+  }, [employeeId, supported]);
   useEffect(() => {
     if (!supported || !query.parent) return;
     let current = true;
@@ -50,7 +50,7 @@ export function ProjectDirectoryPicker({ agentId, workspaceId, value, projects, 
     if (known) { setDirectory(known); setLoading(false); return; }
     setLoading(true);
     const timer = setTimeout(() => {
-      void browseProject(agentId, query.parent).then(result => {
+      void browseProject(employeeId, query.parent).then(result => {
         if (!current) return;
         cache.current.set(query.parent!, result); cache.current.set(result.path, result);
         setDirectory(result); setError('');
@@ -58,7 +58,7 @@ export function ProjectDirectoryPicker({ agentId, workspaceId, value, projects, 
         .finally(() => { if (current) setLoading(false); });
     }, 250);
     return () => { current = false; clearTimeout(timer); };
-  }, [agentId, query.parent, supported]);
+  }, [employeeId, query.parent, supported]);
   const suggestionDirectory = !query.parent || cache.current.get(query.parent) === directory ? directory : undefined;
   const suggestions = suggestionDirectory?.directories.filter(folder => folder.name.toLocaleLowerCase().startsWith(query.prefix.toLocaleLowerCase())) ?? [];
   const complete = (path: string) => {
@@ -69,7 +69,7 @@ export function ProjectDirectoryPicker({ agentId, workspaceId, value, projects, 
     if (!supported || saving || !path) return;
     setSaving(true); setError('');
     try {
-      const resolved = await browseProject(agentId, path);
+      const resolved = await browseProject(employeeId, path);
       if (!alive.current) return;
       onSelect(resolved.path); onClose();
     } catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : 'Couldn’t add this project.'); }

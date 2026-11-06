@@ -41,7 +41,7 @@ export type PushNotificationManagementWorkerDependencies = {
     env: unknown,
     authenticatedUser: AuthenticatedUserLike,
     recipientEmails?: string[] | null,
-    source?: { deviceId: string; agentId?: string }
+    source?: { deviceId: string; employeeId?: string }
   ) => Promise<Array<{ userId: string; email: string }>>;
   resolveFcmServiceAccount: (env: unknown) => unknown | null;
   resolveWebPushPublicKey: (env: unknown) => string | null;
@@ -99,7 +99,7 @@ const PRIVATE_PUSH_TYPES = new Set([
   'todo_completed', 'todo_cancelled',
 ]);
 const PRIVATE_PUSH_DATA_KEYS = new Set([
-  'agentId', 'sessionId', 'deviceId', 'id', 'taskId', 'eventId',
+  'employeeId', 'sessionId', 'deviceId', 'id', 'taskId', 'eventId',
   'attentionKind', 'preferenceCategory', 'createdAt',
   'allowedNotificationRecipientEmails', 'deepLink', 'encryptedPayload',
 ]);
@@ -239,7 +239,7 @@ const hasSignedPushCiphertext = (
 const isPrivatePushEnvelope = (
   payload: PushNotificationPayload,
   sourceDeviceId: string,
-  sourceAgentId: string,
+  sourceEmployeeId: string,
   allowedImageOrigins: ReadonlySet<string>
 ): boolean => {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
@@ -252,10 +252,10 @@ const isPrivatePushEnvelope = (
         !['type', 'title', 'body', 'actionable', 'autoDismiss', 'imageUrl', 'data'].includes(key))) return false;
   const data = payload.data as Record<string, unknown> | undefined;
   if (!data || typeof data !== 'object' || Array.isArray(data) ||
-      (data.agentId !== sourceAgentId &&
-        !(['session_error', 'sign_in_requested'].includes(payload.type) && data.agentId === undefined)) ||
+      (data.employeeId !== sourceEmployeeId &&
+        !(['session_error', 'sign_in_requested'].includes(payload.type) && data.employeeId === undefined)) ||
       Object.keys(data).some(key => !PRIVATE_PUSH_DATA_KEYS.has(key))) return false;
-  for (const key of ['agentId', 'sessionId', 'deviceId', 'id', 'taskId', 'eventId']) {
+  for (const key of ['employeeId', 'sessionId', 'deviceId', 'id', 'taskId', 'eventId']) {
     const value = data[key];
     if (value !== undefined && (typeof value !== 'string' || !PRIVATE_PUSH_ID.test(value))) return false;
   }
@@ -272,7 +272,7 @@ const isPrivatePushEnvelope = (
         data.allowedNotificationRecipientEmails.some(email =>
           typeof email !== 'string' || !NOTIFICATION_RECIPIENT_EMAIL_PATTERN.test(email)))) return false;
   const expectedDeepLink = typeof data.deviceId === 'string' && typeof data.sessionId === 'string'
-    ? `aglit-ai://employees/${encodeURIComponent(data.deviceId)}/chats/${encodeURIComponent(data.sessionId)}`
+    ? `aglit-ai://devices/${encodeURIComponent(data.deviceId)}/chats/${encodeURIComponent(data.sessionId)}`
     : undefined;
   if (data.deepLink !== expectedDeepLink) return false;
   if (payload.imageUrl !== undefined) {
@@ -314,10 +314,10 @@ const projectNotificationAttention = (
   payload: PushNotificationPayload
 ): PushNotificationAuditAttention | undefined => {
   const data = payload.data ?? {};
-  const agentId = readNonEmptyString(data.agentId);
+  const employeeId = readNonEmptyString(data.employeeId);
   const sessionId = readNonEmptyString(data.sessionId);
   const deviceId = readNonEmptyString(data.deviceId);
-  if (!agentId || !sessionId || !deviceId) return undefined;
+  if (!employeeId || !sessionId || !deviceId) return undefined;
   if (
     payload.type !== 'task_created' &&
     payload.type !== 'task_updated' &&
@@ -327,7 +327,7 @@ const projectNotificationAttention = (
   )
     return undefined;
   const attention: PushNotificationAuditAttention = {
-    agentId,
+    employeeId,
     sessionId,
     deviceId,
   };
@@ -919,7 +919,7 @@ export const createPushNotificationManagementWorker = (
         c.env,
         authenticatedUser ?? { id: userId },
         recipientEmails,
-        verifiedDeviceId ? { deviceId: verifiedDeviceId, agentId: source?.agentId } : undefined
+        verifiedDeviceId ? { deviceId: verifiedDeviceId, employeeId: source?.employeeId } : undefined
       );
       if (recipientEmails.length > 0 && recipients.length === 0) {
         return c.json({ success: false, error: 'No authorized recipients resolved' }, 403);
@@ -1163,12 +1163,12 @@ export const createPushNotificationManagementWorker = (
         if (!entry || typeof entry.deviceId !== 'string' || !entry.deviceId.trim() ||
             Object.keys(entry).some(key => key !== 'deviceId' && key !== 'payload') ||
             payloadDeviceIds.has(entry.deviceId) ||
-            !isPrivatePushEnvelope(entry.payload, source.deviceId, source.agentId, allowedImageOrigins)) {
+            !isPrivatePushEnvelope(entry.payload, source.deviceId, source.employeeId, allowedImageOrigins)) {
           return c.json({ success: false, error: 'Encrypted recipient payload required' }, 400);
         }
         if (['session_error', 'sign_in_requested'].includes(entry.payload.type) && entry.payload.data &&
-            entry.payload.data.agentId === undefined) {
-          entry.payload.data.agentId = source.agentId;
+            entry.payload.data.employeeId === undefined) {
+          entry.payload.data.employeeId = source.employeeId;
         }
         payloadDeviceIds.add(entry.deviceId);
       }
@@ -1182,7 +1182,7 @@ export const createPushNotificationManagementWorker = (
         verifiedDeviceId
           ? {
               deviceId: verifiedDeviceId,
-              agentId: (body.payload ?? body.perDevicePayloads?.[0]?.payload)?.data?.agentId,
+              employeeId: (body.payload ?? body.perDevicePayloads?.[0]?.payload)?.data?.employeeId,
             }
           : undefined
       );
@@ -1448,7 +1448,7 @@ export const createPushNotificationManagementWorker = (
         const preferenceCategory = resolvePushPreferenceCategory(payloadForDevice);
         const source = await resolveVerifiedNotificationSource(
           c.env, verifiedDeviceId,
-          payloadForDevice.data?.agentId
+          payloadForDevice.data?.employeeId
         );
         const disabled =
           disabledNotificationPreference(preferences, source, payloadForDevice.type) ??

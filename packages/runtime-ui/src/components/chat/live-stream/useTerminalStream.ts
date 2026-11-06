@@ -26,7 +26,7 @@ interface UseTerminalStreamParams {
   terminalSessionId?: string | null;
   metadata?: Record<string, unknown> | null;
   enabled?: boolean;
-  agentId?: string | null;
+  employeeId?: string | null;
   hideUserActionsFromAgent?: boolean;
 }
 
@@ -129,13 +129,13 @@ const logRemoteTerminalDebug = (message: string, patch: Record<string, unknown> 
   });
 };
 
-const getGlobalAgentId = (): string | null => {
+const getGlobalEmployeeId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
   const metaElement =
     typeof document !== 'undefined'
-      ? document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]')
+      ? document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-employee-id"]')
       : null;
   const metaContent = metaElement?.getAttribute('content') ?? null;
   if (metaContent && metaContent.trim().length > 0) {
@@ -154,16 +154,16 @@ const isPublicRemoteTerminalSurface = (): boolean => {
 
 const buildRemoteTerminalQuery = (
   sessionId: string,
-  agentId: string | null,
+  employeeId: string | null,
   scope?: { deviceId?: string | null }
 ): {
   sessionId?: string;
-  agentId?: string;
+  employeeId?: string;
   deviceId?: string;
 } => {
   const query: {
     sessionId?: string;
-    agentId?: string;
+    employeeId?: string;
     deviceId?: string;
   } = {};
   const deviceId = scope?.deviceId ?? getRemoteDeviceId();
@@ -182,9 +182,9 @@ const buildRemoteTerminalQuery = (
   if (normalizedSessionId) {
     query.sessionId = normalizedSessionId;
   }
-  const normalizedAgentId = agentId?.trim();
-  if (normalizedAgentId) {
-    query.agentId = normalizedAgentId;
+  const normalizedEmployeeId = employeeId?.trim();
+  if (normalizedEmployeeId) {
+    query.employeeId = normalizedEmployeeId;
   }
 
   return query;
@@ -255,18 +255,18 @@ export const resolveTerminalSessionIdentifier = ({
   return normalizeTerminalSessionIdentifier(sessionId);
 };
 
-const extractAgentId = (metadata: Record<string, unknown> | null | undefined): string | null => {
+const extractEmployeeId = (metadata: Record<string, unknown> | null | undefined): string | null => {
   let candidate: string | undefined;
 
   if (metadata && typeof metadata === 'object') {
-    const direct = metadata.agentId ?? metadata['agent_id'];
+    const direct = metadata.employeeId ?? metadata['employee_id'];
     if (typeof direct === 'string' && direct.trim().length > 0) {
       candidate = direct.trim();
     }
   }
 
   if (!candidate) {
-    candidate = getGlobalAgentId() ?? undefined;
+    candidate = getGlobalEmployeeId() ?? undefined;
   }
 
   return candidate ?? null;
@@ -287,7 +287,7 @@ export function useTerminalStream({
   terminalSessionId,
   metadata,
   enabled: requestedEnabled = true,
-  agentId,
+  employeeId,
   hideUserActionsFromAgent = false,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
   // Phone commands publish canonical text frames; interactive input belongs to
@@ -319,10 +319,10 @@ export function useTerminalStream({
     [sessionId, streamId, terminalSessionId, metadataRecord]
   );
 
-  const globalAgentId = useMemo(() => getGlobalAgentId(), []);
-  const resolvedAgentId = useMemo(
-    () => extractAgentId(metadataRecord) ?? agentId ?? globalAgentId ?? null,
-    [metadataRecord, agentId, globalAgentId]
+  const globalEmployeeId = useMemo(() => getGlobalEmployeeId(), []);
+  const resolvedEmployeeId = useMemo(
+    () => extractEmployeeId(metadataRecord) ?? employeeId ?? globalEmployeeId ?? null,
+    [metadataRecord, employeeId, globalEmployeeId]
   );
 
   // State - initialized empty, SSE stream is the only source of truth
@@ -354,10 +354,10 @@ export function useTerminalStream({
       sessionId,
       streamId,
       terminalSessionId: resolvedTerminalSessionId,
-      agentId: resolvedAgentId,
+      employeeId: resolvedEmployeeId,
       scope: explicitScope,
     }),
-    [enabled, sessionId, streamId, resolvedTerminalSessionId, resolvedAgentId, explicitScope]
+    [enabled, sessionId, streamId, resolvedTerminalSessionId, resolvedEmployeeId, explicitScope]
   );
   const activeInputOwnerRef = useRef<typeof inputOwner | null>(null);
   useLayoutEffect(() => {
@@ -423,7 +423,7 @@ export function useTerminalStream({
         logRemoteTerminalDebug('sse-connect:start', {
           terminalSessionId: resolvedTerminalSessionId,
           sessionId,
-          agentId: resolvedAgentId,
+          employeeId: resolvedEmployeeId,
         });
       }
 
@@ -435,7 +435,7 @@ export function useTerminalStream({
       const query = new URLSearchParams();
       const remoteTerminalQuery = buildRemoteTerminalQuery(
         sessionId,
-        resolvedAgentId,
+        resolvedEmployeeId,
         explicitScope
       );
       for (const [key, value] of Object.entries(remoteTerminalQuery)) {
@@ -444,8 +444,8 @@ export function useTerminalStream({
       if (sessionId && !query.has('sessionId')) {
         query.set('sessionId', sessionId);
       }
-      if (resolvedAgentId && !query.has('agentId')) {
-        query.set('agentId', resolvedAgentId);
+      if (resolvedEmployeeId && !query.has('employeeId')) {
+        query.set('employeeId', resolvedEmployeeId);
       }
       const separator = baseUrl.includes('?') ? '&' : '?';
       const url = query.size > 0 ? `${baseUrl}${separator}${query.toString()}` : baseUrl;
@@ -722,7 +722,7 @@ export function useTerminalStream({
     enabled,
     resolvedTerminalSessionId,
     sessionId,
-    resolvedAgentId,
+    resolvedEmployeeId,
     hideUserActionsFromAgent,
     explicitScope,
   ]);
@@ -758,12 +758,12 @@ export function useTerminalStream({
     const nativeHostScope = runtimeAPI.getContext() === 'desktop' && isCustomerHostGuestView();
     const requiresRemoteScope =
       runtimeAPI.getContext() === 'remote' || Boolean(explicitScope.deviceId);
-    const explicitAgentId = (extractAgentId(metadataRecord) ?? agentId)?.trim();
+    const explicitEmployeeId = (extractEmployeeId(metadataRecord) ?? employeeId)?.trim();
     if (
       (requiresRemoteScope || nativeHostScope) &&
       ((!nativeHostScope && !explicitScope.deviceId?.trim()) ||
         !sessionId.trim() ||
-        !explicitAgentId)
+        !explicitEmployeeId)
     ) {
       pendingInputBufferRef.current = '';
       console.warn('[TerminalStream] Refusing input without explicit remote terminal scope');
@@ -773,7 +773,7 @@ export function useTerminalStream({
       ? {
           ...buildRemoteDeviceAuthQuery(explicitScope),
           sessionId: sessionId.trim(),
-          agentId: explicitAgentId!,
+          employeeId: explicitEmployeeId!,
         }
       : {};
 
@@ -841,10 +841,10 @@ export function useTerminalStream({
     isRemoteTerminalSurface,
     resolvedTerminalSessionId,
     sessionId,
-    resolvedAgentId,
+    resolvedEmployeeId,
     explicitScope,
     metadataRecord,
-    agentId,
+    employeeId,
     enabled,
     inputOwner,
   ]);
@@ -932,14 +932,14 @@ export function useTerminalStream({
             windowId: resolvedTerminalSessionId,
             cols: dimensions.cols,
             rows: dimensions.rows,
-            ...buildRemoteTerminalQuery(sessionId, resolvedAgentId, explicitScope),
+            ...buildRemoteTerminalQuery(sessionId, resolvedEmployeeId, explicitScope),
           },
         })
         .catch((error: unknown) => {
           console.warn('[TerminalStream] Failed to resize terminal:', error);
         });
     },
-    [nativeReplay, resolvedTerminalSessionId, sessionId, resolvedAgentId, explicitScope]
+    [nativeReplay, resolvedTerminalSessionId, sessionId, resolvedEmployeeId, explicitScope]
   );
 
   // Map new status to old status type for compatibility

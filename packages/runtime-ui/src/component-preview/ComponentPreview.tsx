@@ -3,6 +3,9 @@ import { Suspense, lazy, useState } from 'react';
 import { GradientButton } from '../components/GradientButton';
 import { PillButton } from '../components/PillButton';
 
+const EmployeePreviewsPreview = lazy(() => import('./EmployeePreviewsPreview'));
+const ProjectFolderPreview = lazy(() => import('./ProjectFolderPreview'));
+const StorybookPreview = lazy(() => import('./StorybookPreview'));
 const ToolPreviewsPreview = lazy(() => import('./ToolPreviewsPreview'));
 
 const TaskStatesPreview = lazy(() => import('./TaskStatesPreview'));
@@ -13,6 +16,12 @@ const ProPlanPreview = lazy(() => import('./ProPlanPreview'));
 export function ComponentPreview() {
   const [active, setActive] = useState('Tasks');
   const [clicks, setClicks] = useState(0);
+
+  if (new URLSearchParams(window.location.search).get('surface') === 'employee-previews') return <Suspense fallback={<p>Loading employee previews…</p>}><EmployeePreviewsPreview /></Suspense>;
+
+  if (new URLSearchParams(window.location.search).get('surface') === 'project-folder') return <Suspense fallback={<p>Loading project picker…</p>}><ProjectFolderPreview /></Suspense>;
+
+  if (new URLSearchParams(window.location.search).get('surface') === 'storybook') return <Suspense fallback={<p>Opening storybook…</p>}><StorybookPreview /></Suspense>;
 
   if (new URLSearchParams(window.location.search).get('surface') === 'pro-plan') {
     return <Suspense fallback={<p>Loading Pro plan…</p>}><ProPlanPreview /></Suspense>;

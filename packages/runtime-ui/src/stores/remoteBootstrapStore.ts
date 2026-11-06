@@ -13,6 +13,7 @@ export type RemoteBootstrapStatus =
 
 type RemoteBootstrapStoreState = {
   status: RemoteBootstrapStatus;
+  pendingDeviceApprovalId: string | null;
   initialView: View;
   remoteAuthenticated: boolean;
   remoteAuthResolved: boolean;
@@ -43,6 +44,7 @@ const DEFAULT_REMOTE_BOOTSTRAP_STATE: Omit<
   'setBootstrapState' | 'resetBootstrapState'
 > = {
   status: 'booting',
+  pendingDeviceApprovalId: null,
   initialView: 'new-chat',
   remoteAuthenticated: false,
   remoteAuthResolved: false,

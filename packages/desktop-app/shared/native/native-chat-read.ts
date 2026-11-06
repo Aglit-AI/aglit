@@ -2,7 +2,7 @@
 export type NativeChatReadScope = { kind: 'native-local'; namespace: string; epoch: number };
 export type NativeChatReadReceipt = NativeChatReadScope & {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   deviceId: string;
 };
 export type NativeChatReadBridge = {

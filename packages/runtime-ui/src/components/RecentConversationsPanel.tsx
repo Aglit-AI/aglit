@@ -103,7 +103,7 @@ interface ActivePausedAction {
   status: 'pending' | 'approved' | 'rejected';
   createdAt: string;
   updatedAt?: string;
-  agentId: string;
+  employeeId: string;
   sessionId?: string;
   tool: {
     name: string;
@@ -160,7 +160,7 @@ interface CustomConversationEntry {
 /*
 interface PendingApprovalRow {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   agentName: string;
   pausedAction: SessionPausedAction;
 }
@@ -275,7 +275,7 @@ const resolveRowTitle = (summary: P1ChatConversationSummary, fallback?: string):
     sessionContext: summary.sessionContext as SessionConversation['sessionContext'],
     taskId,
     fallbackTitle: fallback,
-    agentId: summary.agentId,
+    employeeId: summary.employeeId,
     agentName: summary.agentName,
   });
   const title = collapseDisplayText(resolved.title);
@@ -376,7 +376,7 @@ const chatsMatchAttention = (chats: MiniChatDescriptor[], data: unknown): boolea
   return chats.some(
     chat =>
       chat.sessionId === event.sessionId &&
-      chat.agentId === event.agentId &&
+      chat.employeeId === event.employeeId &&
       chat.deviceId === event.deviceId
   );
 };
@@ -862,7 +862,7 @@ const normalizePausedAction = (
     status: input.status,
     createdAt,
     updatedAt,
-    agentId: input.agentId || 'unknown-agent',
+    employeeId: input.employeeId || 'unknown-agent',
     sessionId: input.sessionId,
     tool: input.tool
       ? {
@@ -877,7 +877,7 @@ const normalizePausedAction = (
 */
 
 interface RecentConversationsPanelProps {
-  agentId?: string | null;
+  employeeId?: string | null;
   onConversationClick?: (
     summary: P1ChatConversationSummary,
     context: RecentConversationContext
@@ -900,16 +900,16 @@ interface RecentConversationsPanelProps {
   compact?: boolean;
   employeeStreams?: readonly RemoteHeaderDeviceOption[];
   selectedEmployeeDeviceId?: string;
-  onEmployeeSelect?: (deviceId: string, agentId: string) => void;
+  onEmployeeSelect?: (deviceId: string, employeeId: string) => void;
 }
 
 type ConversationSearchDeepLinkEventDetail = {
   query?: string;
-  agentId?: string;
+  employeeId?: string;
 };
 
 export const RecentConversationsPanel = memo(function RecentConversationsPanel({
-  agentId,
+  employeeId,
   onConversationClick,
   getConversationHref,
   isConversationHighlighted,
@@ -951,13 +951,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       deviceId:
         selectedEmployeeDeviceId?.trim() ||
         (isRemoteWorkspaceContext ? effectiveRemoteDeviceId : null),
-      agentId: agentId?.trim() || null,
+      employeeId: employeeId?.trim() || null,
     }),
     [
       selectedEmployeeDeviceId,
       effectiveRemoteDeviceId,
       isRemoteWorkspaceContext,
-      agentId,
+      employeeId,
     ]
   );
   const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
@@ -1014,23 +1014,23 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     });
   }, [isRemoteWorkspaceContext, onEmployeeSelect, refreshEmployeeDevices]);
   const recentConversationsIdentityKey = React.useMemo(() => {
-    const normalizedAgentId = agentId?.trim() || null;
+    const normalizedEmployeeId = employeeId?.trim() || null;
     if (isRemoteWorkspaceContext) {
       return JSON.stringify({
         remote: true,
         accountDevices,
         deviceId: effectiveRemoteDeviceId?.trim() || null,
-        agentId: normalizedAgentId,
+        employeeId: normalizedEmployeeId,
         employeeScope,
       });
     }
 
     return JSON.stringify({
       remote: false,
-      agentId: normalizedAgentId,
+      employeeId: normalizedEmployeeId,
     });
   }, [
-    agentId,
+    employeeId,
     effectiveRemoteDeviceId,
     isRemoteWorkspaceContext,
     accountDevices,
@@ -1063,7 +1063,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       try {
         const result = await loadRecentConversations(
           limit,
-          filters.employee === 'selected' ? agentId?.trim() || undefined : undefined,
+          filters.employee === 'selected' ? employeeId?.trim() || undefined : undefined,
           normalizedOffset,
           {
             ...(options?.force ? { force: true } : {}),
@@ -1093,7 +1093,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }
     },
     [
-      agentId,
+      employeeId,
       filters.employee,
       isRemoteWorkspaceContext,
       isSharedRemoteWorkspaceContext,
@@ -1125,7 +1125,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       ...(defaultSummaries ?? []).filter(summary => matchesRecentChatScope(summary, employeeScope)),
       ...searchResults.map(result => ({
         id: result.sessionId,
-        agentId: result.agentId,
+        employeeId: result.employeeId,
         sessionContext: {
           deviceId: employeeScope.deviceId,
         },
@@ -1152,7 +1152,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           sessionId: summary.id,
           taskId,
           lookupKey,
-          agentId: summary.agentId,
+          employeeId: summary.employeeId,
           deviceId:
             typeof context?.deviceId === 'string' ? context.deviceId : effectiveRemoteDeviceId,
         },
@@ -1170,7 +1170,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           args: { action: 'get', taskId: candidate.taskId },
           x_aglit_ai_tool_reason: 'UI: Resolve recent task title',
           x_aglit_ai_risk_score: 10,
-          ...(candidate.agentId ? { agentId: candidate.agentId } : {}),
+          ...(candidate.employeeId ? { employeeId: candidate.employeeId } : {}),
           ...(candidate.deviceId ? { deviceId: candidate.deviceId } : {}),
         });
         if (!result.success) {
@@ -1278,7 +1278,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   ]);
   /*
   const cancelProviderSession = React.useCallback(
-    async (sessionId: string, agentId?: string | null) => {
+    async (sessionId: string, employeeId?: string | null) => {
       if (!sessionId) {
         return;
       }
@@ -1286,7 +1286,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         toolName: 'p1_system',
         args: { action: 'stop_session', sessionId },
         x_aglit_ai_tool_reason: 'UI: Stop chat session',
-        agentId: agentId ?? undefined,
+        employeeId: employeeId ?? undefined,
       });
       if (!result.success) {
         throw new Error(result.error || 'Session cancellation reported failure');
@@ -1324,8 +1324,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       return;
     }
 
-    const normalizedAgentId = agentId?.trim() || null;
-    if (!normalizedAgentId && summaries.length > 0 && !isRemoteWorkspaceContext) {
+    const normalizedEmployeeId = employeeId?.trim() || null;
+    if (!normalizedEmployeeId && summaries.length > 0 && !isRemoteWorkspaceContext) {
       lastIdentityFetchKeyRef.current = recentConversationsIdentityKey;
       console.debug('[RecentConversationsPanel] initial recents fetch skipped: using cached data', {
         summariesCount: summaries.length,
@@ -1529,14 +1529,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
         const syntheticSummary: P1ChatConversationSummary = existing?.summary ?? {
           id: sessionId,
-          agentId: activeEntry.agentId || 'unknown-agent',
+          employeeId: activeEntry.employeeId || 'unknown-agent',
           agentName:
-            activeEntry.agentName || activeEntry.agentId || t('common.sidebar.activeSession'),
+            activeEntry.agentName || activeEntry.employeeId || t('common.sidebar.activeSession'),
           title: resolveRowTitle(
             {
               id: sessionId,
-              agentId: activeEntry.agentId || 'unknown-agent',
-              agentName: activeEntry.agentName || activeEntry.agentId || '',
+              employeeId: activeEntry.employeeId || 'unknown-agent',
+              agentName: activeEntry.agentName || activeEntry.employeeId || '',
               title: activeEntry.title,
               lastActivity: coerceToISOString(lastActivity),
               messageCount: 0,
@@ -1578,7 +1578,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               // Active-session titles can lag behind chat and task renames.
               title: resolveRowTitle(existing.summary, activeEntry.title),
               agentName:
-                existing.summary.agentName || activeEntry.agentName || existing.summary.agentId,
+                existing.summary.agentName || activeEntry.agentName || existing.summary.employeeId,
               lastActivity: activeEntry.lastActivity
                 ? coerceToISOString(activeEntry.lastActivity)
                 : existing.summary.lastActivity,
@@ -1792,11 +1792,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const deviceId =
         (typeof context?.deviceId === 'string' && context.deviceId.trim()) ||
         effectiveRemoteDeviceId;
-      if (!deviceId || !summary.agentId?.trim()) return [];
+      if (!deviceId || !summary.employeeId?.trim()) return [];
       return [
         {
           sessionId: summary.id,
-          agentId: summary.agentId,
+          employeeId: summary.employeeId,
           title: summary.title,
           participants: [],
           deviceId,
@@ -1884,7 +1884,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const resolvedSrc =
         resolveSessionAssetSrc([previewFramePath], {
           hostFileContext: {
-            agentId: activeConversation?.agentId ?? entry.summary.agentId,
+            employeeId: activeConversation?.employeeId ?? entry.summary.employeeId,
             sessionId: entry.summary.id,
             deviceId:
               typeof summaryContext?.deviceId === 'string'
@@ -2015,8 +2015,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }
       rows.push({
         sessionId,
-        agentId: entry.agentId || paused.agentId || 'unknown-agent',
-        agentName: entry.agentName || entry.agentId || paused.agentId || 'Agent',
+        employeeId: entry.employeeId || paused.employeeId || 'unknown-agent',
+        agentName: entry.agentName || entry.employeeId || paused.employeeId || 'Agent',
         pausedAction: paused,
       });
     });
@@ -2045,7 +2045,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     try {
       const results = await Promise.allSettled(
         entries.map(async ([sessionId, session]) => {
-          await cancelProviderSession(sessionId, session?.agentId);
+          await cancelProviderSession(sessionId, session?.employeeId);
         })
       );
 
@@ -2097,7 +2097,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       try {
         const result = await executeTool({
           toolName: 'p1_chat',
-          ...(employeeScope.agentId ? { agentId: employeeScope.agentId } : {}),
+          ...(employeeScope.employeeId ? { employeeId: employeeScope.employeeId } : {}),
           ...(employeeScope.deviceId ? { deviceId: employeeScope.deviceId } : {}),
           args: { action: 'search', query, limit: 20 },
           x_aglit_ai_tool_reason: 'UI: Search conversations',
@@ -2138,8 +2138,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         matchesRecentChatScope(entry.summary, employeeScope)
     )?.summary ?? {
       id: result.sessionId,
-      agentId: result.agentId,
-      agentName: result.agentName || result.agentId,
+      employeeId: result.employeeId,
+      agentName: result.agentName || result.employeeId,
       title: result.title,
       preview: result.snippet,
       lastActivity: new Date(result.lastActivity).toISOString(),
@@ -2164,7 +2164,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 )
                 .map(entry => ({
                   sessionId: entry.summary.id,
-                  agentId: entry.summary.agentId,
+                  employeeId: entry.summary.employeeId,
                   agentName: entry.summary.agentName,
                   title: entry.summary.title,
                   snippet: entry.summary.preview || '',
@@ -2285,8 +2285,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const summary: P1ChatConversationSummary = {
         ...searchSummaryFor(result),
         id: result.sessionId,
-        agentId: result.agentId,
-        agentName: result.agentName || result.agentId,
+        employeeId: result.employeeId,
+        agentName: result.agentName || result.employeeId,
         title: translatedTitle,
         lastActivity:
           typeof result.lastActivity === 'string'
@@ -2934,7 +2934,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         {isRemoteWorkspaceContext ? (
           <ApprovalOversightLauncher
             deviceId={selectedEmployeeScope.deviceId}
-            agentId={selectedEmployeeScope.agentId}
+            employeeId={selectedEmployeeScope.employeeId}
           />
         ) : (
           <PendingApprovalsButton
@@ -2952,7 +2952,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               )
               .map(({ summary }) => ({
                 sessionId: summary.id,
-                agentId: summary.agentId,
+                employeeId: summary.employeeId,
                 deviceId: summary.sessionContext?.deviceId as string | undefined,
                 title: summary.title,
                 taskId: resolveSessionTaskId(summary) || undefined,
@@ -3030,7 +3030,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 matchingSummary ??
                 ({
                   id: result.sessionId,
-                  agentId: result.agentId,
+                  employeeId: result.employeeId,
                   agentName: result.agentName,
                   title: result.title,
                   sessionContext: matchingConversation?.sessionContext,
@@ -3464,13 +3464,13 @@ function ApprovalDialog({
         if (action === 'approve') {
           await approvePendingToolRequest({
             toolExecutionId,
-            agentId: row.agentId,
+            employeeId: row.employeeId,
             sessionId: row.sessionId,
           });
         } else {
           await rejectPendingToolRequest({
             toolExecutionId,
-            agentId: row.agentId,
+            employeeId: row.employeeId,
             reason: reason?.trim() || 'Rejected from Recent Conversations',
             sessionId: row.sessionId,
           });

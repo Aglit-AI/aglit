@@ -16,9 +16,9 @@ export async function getDelegatedTaskAuthor(
   const config = task.sequence.tool.config as { metadata?: { employeeTaskDelegation?: unknown } };
   const scope = parseEmployeeTaskDelegation(config.metadata?.employeeTaskDelegation);
   assertEmployeeTaskBinding(task, scope, 'run');
-  const { author, managerAgentId } = await resolveEmployeeCoordinationAuthor(scope, storage);
+  const { author, managerEmployeeId } = await resolveEmployeeCoordinationAuthor(scope, storage);
   if (
-    Object.entries(delegatedTaskExecution(scope, managerAgentId, 'employee')).some(
+    Object.entries(delegatedTaskExecution(scope, managerEmployeeId, 'employee')).some(
       ([key, value]) =>
         task.delegatedExecution![key as keyof NonNullable<Task['delegatedExecution']>] !== value
     )
@@ -44,7 +44,7 @@ export async function getEmployeeCoordinationAuthor(
   if (
     !author ||
     !employee ||
-    employee.agentId !== scope.agentId ||
+    employee.employeeId !== scope.employeeId ||
     employee.primaryLaptopDeviceId !== scope.targetDeviceId
   ) {
     throw new Error('Delegated chat author does not match the current workspace assignment');
@@ -60,7 +60,7 @@ export async function getEmployeeCoordinationAuthor(
 async function resolveEmployeeCoordinationAuthor(
   scope: EmployeeTaskDelegation,
   storage: FileStorageManager
-): Promise<{ author: TaskContinuationAuthor; managerAgentId: string }> {
+): Promise<{ author: TaskContinuationAuthor; managerEmployeeId: string }> {
   const { getManagedWorkspaceDeviceAssignments } =
     await import('../workspace/workspace-service');
   const assignments = await getManagedWorkspaceDeviceAssignments(
@@ -79,13 +79,13 @@ async function resolveEmployeeCoordinationAuthor(
     !author ||
     author.employeeId === employee?.employeeId ||
     !employee ||
-    employee.agentId !== scope.agentId ||
+    employee.employeeId !== scope.employeeId ||
     employee.primaryLaptopDeviceId !== scope.targetDeviceId
   ) {
     throw new Error('Delegated chat author does not match the current workspace assignment');
   }
   return {
-    managerAgentId: manager.agentId,
+    managerEmployeeId: manager.employeeId,
     author: await resolveAuthorProfile(
       scope,
       storage,
@@ -98,23 +98,23 @@ async function resolveEmployeeCoordinationAuthor(
 async function resolveAuthorProfile(
   scope: EmployeeTaskDelegation,
   storage: FileStorageManager,
-  author: { agentId: string },
+  author: { employeeId: string },
   role: 'manager' | 'teammate'
 ): Promise<TaskContinuationAuthor> {
   const { getManagedWorkspaceAgent } = await import('../workspace/workspace-service');
-  const profile = await getManagedWorkspaceAgent(storage, await requireConfiguredTeamId(storage), author.agentId);
+  const profile = await getManagedWorkspaceAgent(storage, await requireConfiguredTeamId(storage), author.employeeId);
   if (!profile?.name?.trim()) throw new Error('Delegated chat sender profile is unavailable');
   const origin = scope.senderOrigin;
   if (
     origin &&
-    (origin.agentId !== author.agentId ||
+    (origin.employeeId !== author.employeeId ||
       origin.deviceId !== scope.sourceDeviceId)
   ) {
     throw new Error('Sending conversation does not match the authenticated employee');
   }
   return {
     kind: 'agent',
-    id: author.agentId,
+    id: author.employeeId,
     displayName: profile.name,
     role,
     ...(origin ? { origin } : {}),

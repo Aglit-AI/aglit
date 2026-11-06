@@ -13,11 +13,11 @@ export async function resolveMessageOrigin(
   context?: ToolExecutionContext,
   signingDeviceId?: string
 ) {
-  if (!context?.agentId || !context.sessionId) return undefined;
+  if (!context?.employeeId || !context.sessionId) return undefined;
   try {
     const storage = container.resolve(FileStorageManager);
     const sessionPath = resolveSessionPath(storage, {
-      agentId: context.agentId,
+      employeeId: context.employeeId,
       sessionId: context.sessionId,
     });
     const config = JSON.parse(
@@ -32,7 +32,7 @@ export async function resolveMessageOrigin(
         : null;
     return buildMessageOrigin(
       {
-        agentId: context.agentId,
+        employeeId: context.employeeId,
         sessionId: context.sessionId,
         // Registration owns routing identity, including its persisted device ID and runtime
         // guards. Never recreate that policy from environment variables or VM hardware.

@@ -17,14 +17,14 @@ test("labels the verified sending agent and public ticket while preserving its s
       title: "Deployment",
       taskId: "internal-task",
       ticketId: "AGLE-2737",
-      agentId: "agle",
+      employeeId: "agle",
       sessionId: "source-chat",
       deviceId: "source-device",
     },
   };
   assert.deepEqual(getMessageOriginLink({ metadata: { author } }), {
     label: "Sent by Agle (AGLE-2737)",
-    href: "/employees/source-device/chats/source-chat",
+    href: "/devices/source-device/chats/source-chat",
   });
   assert.equal(
     getMessageOriginLink({
@@ -68,7 +68,7 @@ for (const [toolName, action] of [
       const args = {
         action,
         session_id: "destination",
-        agent_id: "agle",
+        employee_id: "agle",
         message: "Please review.",
       };
       const receipt = {

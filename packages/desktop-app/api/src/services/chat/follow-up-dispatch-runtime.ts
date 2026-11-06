@@ -55,11 +55,11 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
       // it as an explicit user follow-up. Retire only the previous turn's completion marker.
       await clearCompletedSessionTerminalState(
         intent.sessionId,
-        intent.agentId,
+        intent.employeeId,
         intent.sessionPath
       );
       return invokeSession({
-        agentId: intent.agentId,
+        employeeId: intent.employeeId,
         sessionId: intent.sessionId,
         query: FOLLOW_UP_CONTINUATION_PROMPT,
         suppressUserMessageLog: true,

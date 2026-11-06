@@ -6,12 +6,23 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { windowsSubscriptionSession, verifyMicrosoftSubscription } from './microsoft-subscription-service';
 import { getTeamManagementActor } from './team-management-access';
-import { billingState, mobileSubscriptionStatus, verifyStoreSubscription, verifyMacStoreSubscription, StorePurchaseError, type MobileBillingEnv } from './mobile-subscription-service';
+import { billingAccountIds, billingState, mobileSubscriptionStatus, verifyStoreSubscription, verifyMacStoreSubscription, StorePurchaseError, type MobileBillingEnv } from './mobile-subscription-service';
 
 const app = new Hono<{ Bindings: MobileBillingEnv; Variables: { authContext?: unknown } }>();
 app.use('*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
-  if (deploymentPolicy(c.env).billing === 'disabled') return c.json({error:'billing_disabled'},404);
+  if (deploymentPolicy(c.env).billing === 'disabled') {
+    // Company deployments without billing still expose authenticated access
+    // eligibility. Purchase, checkout and store-verification routes stay disabled.
+    if (c.req.method !== 'GET' || !['/api/subscriptions/access', '/api/subscriptions/mobile'].includes(c.req.path))
+      return c.json({error:'billing_disabled'},404);
+    const actor = getTeamManagementActor(c);
+    const auth = c.get('authContext') as { subject?: { id?: string } } | undefined;
+    if (!actor || !auth?.subject?.id) return c.json({ error: 'Use your own signed-in account' }, 401);
+    return c.json({userId:auth.subject.id,hasSubscription:false,teamExempt:false,
+      trialStartedAt:null,trialExpiresAt:null,trialActive:false,entitled:true,
+      store:null,expiresAt:null,productId:'',...await billingAccountIds(auth.subject.id)});
+  }
   if (c.req.path === '/api/subscriptions/webhook' && c.req.method === 'POST') return next();
   if (!getTeamManagementActor(c)) return c.json({ error: 'Use your own signed-in account' }, 401);
   return next();

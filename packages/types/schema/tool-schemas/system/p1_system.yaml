@@ -2,7 +2,10 @@ p1_system:
   displayName: System
   description: Core session/system actions.
   x_aglit_ai_autoexecute:
+    - get_account_server
+    - inspect_account_server
     - get_agent_settings
+    - get_device_metadata
     - model_proxy_read
     - wait
     - set_chat_title
@@ -20,6 +23,7 @@ p1_system:
     - get_system_prompt
   inputSchema:
     oneOf:
+      - $ref: ./account_server.yaml#/$defs/P1SystemAccountServerInput
       - $ref: ./wait.yaml#/$defs/P1SystemWaitInput
       - $ref: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileInput
       - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
@@ -60,6 +64,10 @@ p1_system:
     discriminator:
       propertyName: action
       mapping:
+        get_account_server: ./account_server.yaml#/$defs/P1SystemAccountServerInput
+        inspect_account_server: ./account_server.yaml#/$defs/P1SystemAccountServerInput
+        set_account_server: ./account_server.yaml#/$defs/P1SystemAccountServerInput
+        sign_in_account_server: ./account_server.yaml#/$defs/P1SystemAccountServerInput
         wait: ./wait.yaml#/$defs/P1SystemWaitInput
         native_mcp_reconcile: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileInput
         native_mcp_legacy_cancel: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
@@ -105,6 +113,7 @@ p1_system:
       - $ref: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileOutput
       - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelOutput
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageOutput
+      - $ref: ./account_server.yaml#/$defs/P1SystemAccountServerOutput
       - $ref: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsOutput
       - $ref: ./model_proxy.yaml#/$defs/P1SystemModelProxyOutput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigOutput

@@ -14,7 +14,7 @@ function assertChatGPTCredential(credential: Buffer): void {
       typeof parsed.tokens.access_token !== 'string' || !parsed.tokens.access_token ||
       typeof parsed.tokens.refresh_token !== 'string' || !parsed.tokens.refresh_token ||
       typeof parsed.tokens.id_token !== 'string' || !parsed.tokens.id_token || parsed.OPENAI_API_KEY ||
-      parsed.agent_identity != null || parsed.personal_access_token != null ||
+      parsed.employee_identity != null || parsed.personal_access_token != null ||
       parsed.bedrock_api_key != null || parsed.bedrock_access_keys != null)
     throw new Error('Provider login unavailable');
 }

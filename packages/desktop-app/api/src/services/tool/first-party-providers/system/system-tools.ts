@@ -1,3 +1,5 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
+import {accountServerController} from '../../../user/account-server-service';
 import { agentSettings } from '../../../provider/agent-settings';
 import { currentModelOwner } from '../../../provider/user-model-connections';
 import { manageModelProxy } from './tools/model-proxy-tool';
@@ -53,7 +55,7 @@ import { copyAudioPlaybackAsset } from './audio-playback-asset';
 import { buildDeferredActionAudit, buildDeferredActionResult } from '../../deferred-tool-result-contract';
 import { resolveProofMedia, resolveSessionImageAsset } from '../../proof-media-service';
 import { formatReplyMarkupError, validateReplyMarkup } from '../../reply-markup-validation';
-import { AgentManagementService } from '../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../agent/employee-management-service';
 import {
   applyAgentGlobalMemoryUpdates,
   readAgentMemories,
@@ -145,7 +147,6 @@ import { TaskTool } from './tools/task-tool';
 import { EmployeeTool } from './tools/employee-tool';
 import { openWindowedChats } from './tools/open-windowed-chats';
 import { TodoTool } from './tools/todo-tool';
-import { AglitTool } from './tools/aglit-tool';
 import { requireBiometricToolApproval } from './tools/biometric-approval';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
@@ -262,7 +263,6 @@ export class SystemToolsProvider {
   private approvalsTool: ApprovalsTool;
   private taskTool: TaskTool;
   private employeeTool: EmployeeTool;
-  private aglitTool: AglitTool;
   private publicChatTool: PublicChatTool;
   private desktopSessionTool: DesktopSessionTool;
 
@@ -276,7 +276,7 @@ export class SystemToolsProvider {
   private speechClipMusicAnalysisCacheLoaded = false;
 
   constructor(
-    @inject('AgentManagementService') private agentService: AgentManagementService,
+    @inject('EmployeeManagementService') private agentService: EmployeeManagementService,
     @inject(ChatOrchestratorService) private sessionOrchestrator: ChatOrchestratorService,
     @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService,
     @inject(StreamStateRepository) private streamStateRepository: StreamStateRepository,
@@ -325,11 +325,11 @@ export class SystemToolsProvider {
     this.todoTool = new TodoTool(
       this.sessionTodoService,
       this.chatHistoryService, // Completed todos remain subject to the existing manager review.
-      async ({ agentId, sessionId, todoId, todoContent, cancelledReason, cancelledType }) => {
-        const agent = await this.agentService.getAgent(agentId).catch(() => null);
+      async ({ employeeId, sessionId, todoId, todoContent, cancelledReason, cancelledType }) => {
+        const agent = await this.agentService.getAgent(employeeId).catch(() => null);
         await this.agentService.sendTodoCancelledPushNotification(
-          agentId,
-          agent?.name || agentId,
+          employeeId,
+          agent?.name || employeeId,
           sessionId,
           todoId,
           todoContent,
@@ -338,7 +338,7 @@ export class SystemToolsProvider {
         );
       },
       async ({
-        agentId,
+        employeeId,
         sessionId,
         todoId,
         todoContent,
@@ -347,10 +347,10 @@ export class SystemToolsProvider {
         toolExecutionId,
         toolName,
       }) => {
-        const agent = await this.agentService.getAgent(agentId).catch(() => null);
+        const agent = await this.agentService.getAgent(employeeId).catch(() => null);
         await this.agentService.sendTodoCompletedPushNotification(
-          agentId,
-          agent?.name || agentId,
+          employeeId,
+          agent?.name || employeeId,
           sessionId,
           todoId,
           todoContent,
@@ -367,7 +367,6 @@ export class SystemToolsProvider {
     );
     this.taskTool = new TaskTool(this.taskService, this.taskWebhookService, this.agentService);
     this.employeeTool = new EmployeeTool();
-    this.aglitTool = new AglitTool();
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
     // NOTE: AgentTool is registered by AgentBuilderProvider
     this.desktopSessionTool = new DesktopSessionTool(
@@ -404,7 +403,6 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.approvalsTool), categories: ['System'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.employeeTool), categories: ['Builder'] },
-      { ...this.toProviderTool(this.aglitTool), categories: ['Builder'] },
       // NOTE: publicChatTool is NOT registered separately - its publish/unpublish actions
       // are handled by chatTool which delegates to publicChatTool internally
     ];
@@ -492,6 +490,15 @@ export class SystemToolsProvider {
               return this.createErrorResult('Original host VM action is unavailable, held, unsupported, or has an unresolved request. Inspect status before taking further action.', { action: 'host_vm_control' });
             }
           }
+          case 'get_account_server':
+          case 'inspect_account_server':
+          case 'set_account_server':
+          case 'sign_in_account_server': {
+            try {
+              const result=await accountServerController(container.resolve<FileStorageManager>('StorageManager')).run({ ...args, action: args.action });
+              return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
+            }catch(error){return this.createErrorResult(error instanceof Error?error.message:'Account server unavailable',{action:args.action});}
+          }
           case 'get_agent_settings':
           case 'update_agent_settings': {
             try {
@@ -547,17 +554,17 @@ export class SystemToolsProvider {
                 (args.expected_epoch !== undefined && (typeof args.expected_epoch !== 'string' ||
                   !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(args.expected_epoch))))
               return this.createErrorResult('Invalid approval coverage input');
-            const sessionId = context?.sessionId, agentId = context?.agentId;
-            if (!sessionId || !agentId) return this.createErrorResult('Authenticated original session required');
+            const sessionId = context?.sessionId, employeeId = context?.employeeId;
+            if (!sessionId || !employeeId) return this.createErrorResult('Authenticated original session required');
             const storage = container.resolve(FileStorageManager);
-            const sessionPath = resolveSessionPath(storage,{agentId,sessionId,ensureDirectory:false});
-            const writablePath = getAgentSessionPath(storage,agentId,sessionId,{ensureParent:false});
+            const sessionPath = resolveSessionPath(storage,{employeeId,sessionId,ensureDirectory:false});
+            const writablePath = getAgentSessionPath(storage,employeeId,sessionId,{ensureParent:false});
             if (path.resolve(sessionPath)!==path.resolve(writablePath))
               return this.createErrorResult('Read-only session fallback cannot establish coverage');
             try {
               const result = args.mode === 'advance'
-                ? await advanceApprovalCoverage(sessionPath,agentId,args.expected_epoch)
-                : { action:'native_mcp_approval_coverage', ...inspectApprovalProjection(sessionPath,agentId) };
+                ? await advanceApprovalCoverage(sessionPath,employeeId,args.expected_epoch)
+                : { action:'native_mcp_approval_coverage', ...inspectApprovalProjection(sessionPath,employeeId) };
               return { content:[{type:'text',text:JSON.stringify(result)}], _meta:{result} };
             } catch (error) { return this.createErrorResult(error instanceof Error?error.message:String(error)); }
           }
@@ -577,20 +584,20 @@ export class SystemToolsProvider {
                   !Number.isInteger(args.x_aglit_ai_risk_score) || args.x_aglit_ai_risk_score < 70))) {
               return this.createErrorResult('Invalid audited legacy cancellation input');
             }
-            const sessionId = context?.sessionId, agentId = context?.agentId;
-            if (!sessionId || !agentId) return this.createErrorResult('Authenticated original session required');
+            const sessionId = context?.sessionId, employeeId = context?.employeeId;
+            if (!sessionId || !employeeId) return this.createErrorResult('Authenticated original session required');
             const storage = container.resolve(FileStorageManager);
-            const sessionPath = resolveSessionPath(storage, { agentId, sessionId, ensureDirectory: false });
-            const writablePath = getAgentSessionPath(storage, agentId, sessionId, { ensureParent: false });
+            const sessionPath = resolveSessionPath(storage, { employeeId, sessionId, ensureDirectory: false });
+            const writablePath = getAgentSessionPath(storage, employeeId, sessionId, { ensureParent: false });
             if (path.resolve(sessionPath) !== path.resolve(writablePath))
               return this.createErrorResult('Read-only session fallback cannot be cancelled');
             try {
               const result = nativeMcpLegacyCancel({
                 statePath: path.join(sessionPath,'.codex-home','.codex','pending-native-mcp.json'),
-                sessionPath, sessionId, agentId, store: storage.getToolApprovalRecoveryStore(),
+                sessionPath, sessionId, employeeId, store: storage.getToolApprovalRecoveryStore(),
                 input: { mode: args.mode, selectedIds: args.selected_ids,
                   expectedSnapshotSha256: args.expected_snapshot_sha256, reason: args.reason },
-                inspectVolatileState: () => this.toolApprovalService.inspectApprovalsForNativeMcpRecovery(sessionId, agentId, sessionPath),
+                inspectVolatileState: () => this.toolApprovalService.inspectApprovalsForNativeMcpRecovery(sessionId, employeeId, sessionPath),
               });
               return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };
             } catch (error) {
@@ -607,13 +614,13 @@ export class SystemToolsProvider {
               return this.createErrorResult('Invalid native MCP reconciliation input');
             }
             const sessionId = context?.sessionId;
-            const agentId = context?.agentId;
-            if (!sessionId || !agentId) return this.createErrorResult('Authenticated original session required');
+            const employeeId = context?.employeeId;
+            if (!sessionId || !employeeId) return this.createErrorResult('Authenticated original session required');
             const storage = container.resolve(FileStorageManager);
             const sessionPath = resolveSessionPath(storage, {
-              agentId, sessionId, ensureDirectory: false,
+              employeeId, sessionId, ensureDirectory: false,
             });
-            const writablePath = getAgentSessionPath(storage, agentId, sessionId, { ensureParent: false });
+            const writablePath = getAgentSessionPath(storage, employeeId, sessionId, { ensureParent: false });
             if (path.resolve(sessionPath) !== path.resolve(writablePath)) {
               return this.createErrorResult('Read-only session fallback cannot be reconciled');
             }
@@ -621,7 +628,7 @@ export class SystemToolsProvider {
             try {
               const result = withApprovalCoverageFence(sessionPath, () =>
                 reconcileNativeMcpGeneration(statePath, args.generation_id, sessionId,
-                  args.mode, () => this.toolApprovalService.inspectApprovalsForNativeMcpRecovery(sessionId, agentId, sessionPath)));
+                  args.mode, () => this.toolApprovalService.inspectApprovalsForNativeMcpRecovery(sessionId, employeeId, sessionPath)));
               return {
                 content: [{ type: 'text', text: 'Native MCP generation ' + result.status }],
                 _meta: { result: { action: 'native_mcp_reconcile', generation_id: args.generation_id, ...result } },
@@ -664,14 +671,14 @@ export class SystemToolsProvider {
           case 'get_chat_config': {
             const normalizedArgs = {
               action: 'get_config' as const,
-              agent_id: args.agentId ?? context?.agentId,
+              employee_id: args.employeeId ?? context?.employeeId,
             };
             return this.handleGetConfig(normalizedArgs, context);
           }
           case 'update_chat_config': {
             const normalizedArgs = {
               action: 'update_config' as const,
-              agent_id: args.agentId ?? context?.agentId,
+              employee_id: args.employeeId ?? context?.employeeId,
               preferences: args.preferences,
               require_api_key: args.requireApiKey,
               auth_mode: args.authMode,
@@ -753,7 +760,7 @@ export class SystemToolsProvider {
         // Emit event to update UI for add/mark_done actions
         const action = (args as P1TodoInput).action;
         if (context?.sessionId && (action === 'add' || action === 'mark_done')) {
-          void this.emitTodosUpdated(context.agentId, context.sessionId);
+          void this.emitTodosUpdated(context.employeeId, context.sessionId);
         }
         if (context?.sessionId && action === 'add' && result.isError !== true) {
           await this.taskService
@@ -768,14 +775,14 @@ export class SystemToolsProvider {
         }
         if (
           context?.sessionId &&
-          context.agentId &&
+          context.employeeId &&
           action === 'mark_done' &&
           result.isError !== true
         ) {
           // Reconcile only after proof and the completion card have persisted.
           // Updating the task does not stop its provider or replace its final reply.
           await this.taskService
-            .reconcileChatSessionTaskTodos(context.sessionId, context.agentId)
+            .reconcileChatSessionTaskTodos(context.sessionId, context.employeeId)
             .catch(error => {
               console.warn('[SystemTools] Failed to reconcile task after completing a todo:', error);
             });
@@ -791,9 +798,6 @@ export class SystemToolsProvider {
 
       case 'p1_employee':
         return this.employeeTool.execute(args, context);
-
-      case 'p1_workspaces':
-        return this.aglitTool.execute(args, context);
 
       case 'p1_system_public_chat':
         // Cast to P1ChatInput since PublicChatTool only handles publish/unpublish actions
@@ -862,7 +866,7 @@ export class SystemToolsProvider {
     _args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    if (!context?.agentId) {
+    if (!context?.employeeId) {
       return {
         content: [
           {
@@ -874,12 +878,12 @@ export class SystemToolsProvider {
       };
     }
 
-    const agent = await this.agentService.getAgent(context.agentId).catch(() => null);
+    const agent = await this.agentService.getAgent(context.employeeId).catch(() => null);
     const sessionId = `remote-${randomUUID()}`;
 
     try {
       await this.remoteMcpSessionService.ensureActiveSession({
-        agentId: context.agentId,
+        employeeId: context.employeeId,
         sessionId,
         agentName: agent?.name,
         agentDescription: agent?.description,
@@ -915,7 +919,7 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      if (!context?.agentId) {
+      if (!context?.employeeId) {
         return {
           content: [
             {
@@ -927,14 +931,14 @@ export class SystemToolsProvider {
         };
       }
 
-      const agent = await this.agentService.getAgent(context.agentId);
+      const agent = await this.agentService.getAgent(context.employeeId);
 
       if (!agent) {
         return {
           content: [
             {
               type: 'text',
-              text: `Agent '${context.agentId}' not found in default agents configuration`,
+              text: `Agent '${context.employeeId}' not found in default agents configuration`,
             },
           ],
           isError: true,
@@ -944,18 +948,18 @@ export class SystemToolsProvider {
       let memoryText: string | null = null;
       try {
         if (agent.memoryEnabled !== false) {
-          memoryText = await readAgentMemories(context.agentId);
+          memoryText = await readAgentMemories(context.employeeId);
         }
       } catch (error) {
         console.warn(
-          `âš ï¸ [SystemToolsProvider] Failed to load memories for agent ${context.agentId}:`,
+          `âš ï¸ [SystemToolsProvider] Failed to load memories for agent ${context.employeeId}:`,
           error
         );
       }
 
       const systemPrompt =
         buildSystemPromptWithAssets(agent, {memories:memoryText}) ||
-        `You are ${agent.name || context.agentId}`;
+        `You are ${agent.name || context.employeeId}`;
 
       const memorySection = this.formatMemoriesForPrompt(memoryText);
 
@@ -963,7 +967,7 @@ export class SystemToolsProvider {
         context?.sessionId || `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
       const contentLines = [
-        `**Agent:** ${agent.name || context.agentId}`,
+        `**Agent:** ${agent.name || context.employeeId}`,
         '',
         '**System Prompt:**',
         '',
@@ -1607,19 +1611,19 @@ export class SystemToolsProvider {
     args: Extract<P1ChatInput, { action: 'get_config' }>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId = args.agent_id || context?.agentId;
-    if (!agentId) {
+    const employeeId = args.employee_id || context?.employeeId;
+    if (!employeeId) {
       return {
-        content: [{ type: 'text', text: 'agent_id is required to get chat configuration.' }],
+        content: [{ type: 'text', text: 'employee_id is required to get chat configuration.' }],
         isError: true,
       };
     }
 
     try {
-      const config = await this.remoteAccessService.getChatConfig(agentId);
+      const config = await this.remoteAccessService.getChatConfig(employeeId);
       let scenarios: unknown[] = [];
       try {
-        const agentConfig = await this.agentService.getAgent(agentId);
+        const agentConfig = await this.agentService.getAgent(employeeId);
         const configuredScenarios = (agentConfig as { scenarios?: unknown } | null)?.scenarios;
         if (Array.isArray(configuredScenarios)) {
           scenarios = configuredScenarios;
@@ -1631,7 +1635,7 @@ export class SystemToolsProvider {
         );
       }
       console.log('[p1_chat:get_config] Raw config:', {
-        agentId,
+        employeeId,
         defaultVoiceMode: config.defaultVoiceMode,
         typeof: typeof config.defaultVoiceMode,
         scenarios: scenarios.length,
@@ -1644,7 +1648,7 @@ export class SystemToolsProvider {
       const normalized = {
         action: 'get_config' as const,
         success: true,
-        agentId,
+        employeeId,
         scenarios,
         preferences: {
           showBrowserStream: preferences.showBrowserStream !== false,
@@ -1668,7 +1672,7 @@ export class SystemToolsProvider {
         }),
       };
       console.log('[p1_chat:get_config] Normalized result:', {
-        agentId,
+        employeeId,
         defaultVoiceMode: normalized.defaultVoiceMode,
         scenarios: scenarios.length,
       });
@@ -1697,10 +1701,10 @@ export class SystemToolsProvider {
     args: Extract<P1ChatInput, { action: 'update_config' }>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId = args.agent_id || context?.agentId;
-    if (!agentId) {
+    const employeeId = args.employee_id || context?.employeeId;
+    if (!employeeId) {
       return {
-        content: [{ type: 'text', text: 'agent_id is required to update chat configuration.' }],
+        content: [{ type: 'text', text: 'employee_id is required to update chat configuration.' }],
         isError: true,
       };
     }
@@ -1762,7 +1766,7 @@ export class SystemToolsProvider {
     }
 
     try {
-      const config = await this.remoteAccessService.updateChatSettings(agentId, updates);
+      const config = await this.remoteAccessService.updateChatSettings(employeeId, updates);
       const preferences = config.preferences || {
         showBrowserStream: true,
         showTerminalStream: true,
@@ -1771,7 +1775,7 @@ export class SystemToolsProvider {
       const normalized = {
         action: 'update_config' as const,
         success: true,
-        agentId,
+        employeeId,
         preferences: {
           showBrowserStream: preferences.showBrowserStream !== false,
           showTerminalStream: preferences.showTerminalStream !== false,
@@ -1788,7 +1792,7 @@ export class SystemToolsProvider {
         }),
       };
       return {
-        content: [{ type: 'text', text: `Updated chat configuration for agent ${agentId}.` }],
+        content: [{ type: 'text', text: `Updated chat configuration for agent ${employeeId}.` }],
         isError: false,
         _meta: normalized,
       };
@@ -1808,12 +1812,12 @@ export class SystemToolsProvider {
   /**
    * Emit todos_updated event to notify UI of changes
    */
-  private async emitTodosUpdated(agentId?: string, sessionId?: string): Promise<void> {
-    if (!agentId || !sessionId) return;
+  private async emitTodosUpdated(employeeId?: string, sessionId?: string): Promise<void> {
+    if (!employeeId || !sessionId) return;
 
     try {
-      const todos = await this.sessionTodoService.list(agentId, sessionId);
-      const summary = await this.sessionTodoService.getSummary(agentId, sessionId);
+      const todos = await this.sessionTodoService.list(employeeId, sessionId);
+      const summary = await this.sessionTodoService.getSummary(employeeId, sessionId);
 
       emitEventToSession(sessionId, {
         type: 'todos_updated',
@@ -1829,15 +1833,15 @@ export class SystemToolsProvider {
 
   /** Called only by the original native runtime after its durable final-item projection. */
   public async completeNativeCodexResponse(input: {
-    agentId: string; sessionId: string; threadId: string; turnId: string; itemId: string; text: string;
+    employeeId: string; sessionId: string; threadId: string; turnId: string; itemId: string; text: string;
   }): Promise<{ delivered: boolean; reason?: string }> {
-    const { agentId, sessionId, threadId, turnId, itemId } = input;
-    if (![agentId, sessionId].every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id)) ||
+    const { employeeId, sessionId, threadId, turnId, itemId } = input;
+    if (![employeeId, sessionId].every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id)) ||
         ![threadId, turnId, itemId].every(id => typeof id === 'string' && id.trim())) {
       return { delivered: false, reason: 'invalid_native_identity' };
     }
     const roots = [
-      path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId),
+      employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId),
       path.join(PathManager.getUserDataPath(), 'sessions', sessionId),
     ];
     let sessionPath: string | undefined;
@@ -1856,10 +1860,10 @@ export class SystemToolsProvider {
     if (!sessionPath || typeof finalItem?.content !== 'string' || !finalItem.content.trim()) {
       return { delivered: false, reason: 'native_final_not_persisted' };
     }
-    const targetAgent = await this.agentService.getAgent(agentId).catch(() => null);
+    const targetAgent = await this.agentService.getAgent(employeeId).catch(() => null);
     if (!targetAgent) return { delivered: false, reason: 'unknown_agent' };
     const context: ToolExecutionContext & { sessionId: string } = {
-      id: `codex:${threadId}:${turnId}:${itemId}`, agentId, sessionId,
+      id: `codex:${threadId}:${turnId}:${itemId}`, employeeId, sessionId,
     };
     // Use the original persisted item, never a replacement supplied by a second delivery path.
     const text = finalItem.content.trim();
@@ -1869,7 +1873,7 @@ export class SystemToolsProvider {
     const inlineProof = /!\[[^\]]*\]\((\/session-assets\/[^\s)]+)\)/.exec(text)?.[1];
     const proofUri = metadataProof?.assetUri ?? inlineProof;
     const proofResult = proofUri ? await resolveProofMedia({
-      agentId, sessionId, agentSessionPath: sessionPath, assetUri: proofUri,
+      employeeId, sessionId, agentSessionPath: sessionPath, assetUri: proofUri,
       mimeType: metadataProof?.mimeType, thumbnailAssetUri: metadataProof?.thumbnailAssetUri,
     }) : {};
     if (proofUri && !proofResult.proof) return { delivered: false, reason: 'invalid_native_proof' };
@@ -1878,9 +1882,9 @@ export class SystemToolsProvider {
     try {
       hidden ||= JSON.parse(fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8')).hiddenUntilUserMessage === true;
     } catch { /* Missing config does not grant notification recipients; existing relay/agent gates apply. */ }
-    const eligibility = await this.sessionTodoService.checkCanFinalize(agentId, sessionId);
+    const eligibility = await this.sessionTodoService.checkCanFinalize(employeeId, sessionId);
     await this.completeResponseEffects({
-      context, targetAgentId: agentId, targetAgent, resolvedFinalMessage: text,
+      context, targetEmployeeId: employeeId, targetAgent, resolvedFinalMessage: text,
       completesTask: eligibility.canFinalize, deferTodoReply: !eligibility.canFinalize,
       normalizedAttachments: attachments,
       proofImageForRelays: proof ? { path: proof.thumbnailPath, url: proof.thumbnailAssetUri } : {},
@@ -1892,8 +1896,8 @@ export class SystemToolsProvider {
   /** Completion delivery only: the caller owns publishing the original assistant item. */
   private async completeResponseEffects(input: {
     context: ToolExecutionContext & { sessionId: string };
-    targetAgentId: string;
-    targetAgent: Awaited<ReturnType<AgentManagementService['getAgent']>> | null;
+    targetEmployeeId: string;
+    targetAgent: Awaited<ReturnType<EmployeeManagementService['getAgent']>> | null;
     resolvedFinalMessage: string;
     completesTask: boolean;
     deferTodoReply: boolean;
@@ -1901,7 +1905,7 @@ export class SystemToolsProvider {
     normalizedAttachments: { emailAttachments: EmailRelayAttachment[] };
     hideFinalMessageInConversation: boolean;
   }): Promise<void> {
-    const { context, targetAgentId, targetAgent, resolvedFinalMessage, completesTask,
+    const { context, targetEmployeeId, targetAgent, resolvedFinalMessage, completesTask,
       deferTodoReply, proofImageForRelays, normalizedAttachments,
       hideFinalMessageInConversation } = input;
     await this.runBoundedResponseRelay('Slack', context.sessionId, () =>
@@ -1915,7 +1919,7 @@ export class SystemToolsProvider {
       : normalizedAttachments.emailAttachments;
     await this.runBoundedResponseRelay('email', context.sessionId, () =>
       this.postEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), {
-        agentId: targetAgentId,
+        employeeId: targetEmployeeId,
         attachments: emailAttachments,
       })
     );
@@ -1924,17 +1928,17 @@ export class SystemToolsProvider {
         latestUpdate: resolvedFinalMessage.trim(),
       });
       if (completesTask) {
-        await this.taskService.reconcileChatSessionTaskTodos(context.sessionId, targetAgentId);
+        await this.taskService.reconcileChatSessionTaskTodos(context.sessionId, targetEmployeeId);
       }
       if (!deferTodoReply) {
         await persistSessionTerminalState(context.sessionId, 'completed', {
-          agentId: targetAgentId,
+          employeeId: targetEmployeeId,
         });
       }
     }
 
-    if (context?.sessionId && targetAgentId !== 'unknown') {
-      const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
+    if (context?.sessionId && targetEmployeeId !== 'unknown') {
+      const { sessionPath } = this.ensureSessionPaths(targetEmployeeId, context.sessionId);
       await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
       await updateSessionPrewarmState(sessionPath, {
         awaitingUserMessage: false,
@@ -1949,17 +1953,17 @@ export class SystemToolsProvider {
       );
     }
 
-    const isHiddenAgentId =
-      targetAgentId === 'hidden' ||
-      targetAgentId.startsWith('agent-learning-') ||
-      targetAgentId.startsWith('agent-learning-session-') ||
-      targetAgentId.startsWith('agent-learning-tool-fix-');
+    const isHiddenEmployeeId =
+      targetEmployeeId === 'hidden' ||
+      targetEmployeeId.startsWith('agent-learning-') ||
+      targetEmployeeId.startsWith('agent-learning-session-') ||
+      targetEmployeeId.startsWith('agent-learning-tool-fix-');
     const isHiddenSessionId =
       typeof context?.sessionId === 'string' &&
       context.sessionId.trim().toLowerCase() === 'hidden';
     const shouldSkipNotifications = Boolean(
       targetAgent?.hidden === true ||
-      isHiddenAgentId ||
+      isHiddenEmployeeId ||
       isHiddenSessionId ||
       hideFinalMessageInConversation
     );
@@ -1975,16 +1979,16 @@ export class SystemToolsProvider {
     if (
       completesTask &&
       context?.sessionId &&
-      targetAgentId !== 'unknown' &&
+      targetEmployeeId !== 'unknown' &&
       !shouldSkipNotifications
     ) {
-      const agentName = targetAgent?.name || targetAgentId;
+      const agentName = targetAgent?.name || targetEmployeeId;
       // Look up the first user message for the notification title
       let initialUserMessage: string | undefined;
       try {
         const conversation = await this.chatHistoryService.getConversationById(
           context.sessionId,
-          targetAgentId
+          targetEmployeeId
         );
         const firstUserMsg = conversation?.messages?.find(m => m.role === 'user');
         if (firstUserMsg?.content) {
@@ -2028,7 +2032,7 @@ export class SystemToolsProvider {
           );
         }
         void this.agentService.sendSessionCompletedPushNotification(
-          targetAgentId,
+          targetEmployeeId,
           agentName,
           context.sessionId,
           resolvedFinalMessage.trim(),
@@ -2790,7 +2794,7 @@ export class SystemToolsProvider {
     const hasMore = offset + page.length < total;
 
     const requesterSessionId = context?.sessionId;
-    const requesterAgentId = context?.agentId || 'root-agent';
+    const requesterEmployeeId = context?.employeeId || 'root-agent';
     const responseClips = page.map(clip => {
       const audioExists = fs.existsSync(clip.audioPath);
       let sessionAssetUri: string | undefined;
@@ -2798,7 +2802,7 @@ export class SystemToolsProvider {
       if (copyToSession && requesterSessionId && audioExists) {
         try {
           const sessionPath = resolveSessionPath(container.resolve(FileStorageManager), {
-            agentId: requesterAgentId,
+            employeeId: requesterEmployeeId,
             sessionId: requesterSessionId,
             ensureDirectory: true,
           });
@@ -2807,7 +2811,7 @@ export class SystemToolsProvider {
           const filename = path.basename(clip.audioPath);
           fs.copyFileSync(clip.audioPath, path.join(artifactsDir, filename));
           sessionAssetUri = buildSessionAssetUri(
-            `agents/${requesterAgentId}/sessions/${requesterSessionId}/artifacts/${filename}`
+            `agents/${requesterEmployeeId}/sessions/${requesterSessionId}/artifacts/${filename}`
           );
         } catch (err) {
           console.warn('[SystemToolsProvider] Failed to copy speech clip to session:', err);
@@ -2953,12 +2957,12 @@ export class SystemToolsProvider {
   ): Promise<CallToolResult> {
     const toolExecutionId = String(args.toolExecutionId ?? args.tool_execution_id ?? '').trim();
     const sessionId = String(args.sessionId ?? args.session_id ?? context?.sessionId ?? '').trim();
-    const agentId = String(args.agentId ?? args.agent_id ?? context?.agentId ?? 'root-agent').trim();
-    if (!toolExecutionId || !sessionId || !agentId || [sessionId, agentId].some(id => !/^[a-zA-Z0-9_-]+$/.test(id))) {
-      return { isError: true, content: [{ type: 'text', text: 'Valid toolExecutionId, sessionId and agentId are required.' }] };
+    const employeeId = String(args.employeeId ?? args.employee_id ?? context?.employeeId ?? 'root-agent').trim();
+    if (!toolExecutionId || !sessionId || !employeeId || [sessionId, employeeId].some(id => !/^[a-zA-Z0-9_-]+$/.test(id))) {
+      return { isError: true, content: [{ type: 'text', text: 'Valid toolExecutionId, sessionId and employeeId are required.' }] };
     }
     const userDataPath = PathManager.getUserDataPath();
-    const candidates = [path.join(userDataPath, 'agents', agentId, 'sessions', sessionId), path.join(userDataPath, 'sessions', sessionId)];
+    const candidates = [employeeStoragePath(userDataPath, employeeId, 'sessions', sessionId), path.join(userDataPath, 'sessions', sessionId)];
     let entry: ReturnType<typeof readRecentSessionTimelineEntries>[number] | undefined;
     for (const sessionPath of candidates) {
       entry = readRecentSessionTimelineEntries(sessionPath, {
@@ -2971,11 +2975,15 @@ export class SystemToolsProvider {
     const metadata = entry.metadata ?? {};
     const pending = metadata.approvalStatus === 'pending' || entry.content === 'PENDING_APPROVAL' || entry.content === 'PENDING_EXECUTION' || metadata.isExecuting === true;
     const failed = entry.is_error === true;
+    let storedResponse: unknown = entry.content;
+    try { storedResponse = JSON.parse(entry.content); } catch { /* Plain text tool output. */ }
+    const responseObject = storedResponse && typeof storedResponse === 'object' && !Array.isArray(storedResponse)
+      ? storedResponse as Record<string, unknown> : { content: storedResponse };
     const payload = buildDeferredActionResult({
       status: pending ? 'pending' : failed ? 'failed' : 'completed', toolExecutionId,
       toolName: entry.tool_name ?? 'unknown', isExecuting: pending, isError: failed,
       ...(pending ? { nextStepHint: 'The original tool call is still pending. Do not start a duplicate action.' }
-        : { response: this.sanitizeToolResultPayloadForModel(entry.content) }),
+        : { response: this.sanitizeToolResultPayloadForModel(responseObject) ?? undefined }),
     });
     return { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false,
       _meta: { result: buildDeferredActionAudit(payload) } };
@@ -2985,7 +2993,7 @@ export class SystemToolsProvider {
   // REMOTE MCP â€“ Support Methods
   //
   // These are ONLY invoked by the remote MCP HTTP server using:
-  //   SystemToolsProvider.executeTool(name, args, null, { sessionId, agentId })
+  //   SystemToolsProvider.executeTool(name, args, null, { sessionId, employeeId })
   //
   // They:
   //   â€¢ Append to the session timeline (session history)
@@ -2993,7 +3001,7 @@ export class SystemToolsProvider {
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   private ensureSessionPaths(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     explicitSessionPath?: string | null
   ): {
@@ -3006,7 +3014,7 @@ export class SystemToolsProvider {
         : null;
     const allowedSessionRoots = [
       path.join(userDataPath, 'sessions'),
-      path.join(userDataPath, 'agents', agentId, 'sessions'),
+      employeeStoragePath(userDataPath, employeeId, 'sessions'),
     ].map(root => path.resolve(root));
     const isAllowedExplicitPath =
       normalizedExplicitPath !== null &&
@@ -3015,7 +3023,7 @@ export class SystemToolsProvider {
         const relative = path.relative(root, normalizedExplicitPath);
         return relative === sessionId;
       });
-    const agentSessionPath = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId);
+    const agentSessionPath = employeeStoragePath(userDataPath, employeeId, 'sessions', sessionId);
     // Agent-scoped storage is canonical. Merely finding a legacy top-level directory must never
     // redirect writes away from the agent timeline: that split one logical chat into two histories
     // and left request_clarification waiting in a different copy than the user's raw reply.
@@ -3054,14 +3062,14 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const sessionId = context?.sessionId;
-    const agentId = context?.agentId;
+    const employeeId = context?.employeeId;
 
-    if (!sessionId || !agentId) {
+    if (!sessionId || !employeeId) {
       return {
         content: [
           {
             type: 'text',
-            text: 'Missing sessionId/agentId in MCP context',
+            text: 'Missing sessionId/employeeId in MCP context',
           },
         ],
         isError: true,
@@ -3082,7 +3090,7 @@ export class SystemToolsProvider {
     }
 
     const explicitSessionPath = this.resolveExplicitSessionPathFromContext(context);
-    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId, explicitSessionPath);
+    const { sessionPath } = this.ensureSessionPaths(employeeId, sessionId, explicitSessionPath);
 
     const logEntry = {
       role,
@@ -3131,14 +3139,14 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const sessionId = context?.sessionId;
-    const agentId = context?.agentId;
+    const employeeId = context?.employeeId;
 
-    if (!sessionId || !agentId) {
+    if (!sessionId || !employeeId) {
       return {
         content: [
           {
             type: 'text',
-            text: 'Missing sessionId/agentId in MCP context',
+            text: 'Missing sessionId/employeeId in MCP context',
           },
         ],
         isError: true,
@@ -3154,7 +3162,7 @@ export class SystemToolsProvider {
     );
 
     const explicitSessionPath = this.resolveExplicitSessionPathFromContext(context);
-    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId, explicitSessionPath);
+    const { sessionPath } = this.ensureSessionPaths(employeeId, sessionId, explicitSessionPath);
 
     const systemEntry = {
       role: 'system',
@@ -3176,7 +3184,7 @@ export class SystemToolsProvider {
     }
 
     try {
-      await this.remoteMcpSessionService.finalizeSession(agentId, sessionId);
+      await this.remoteMcpSessionService.finalizeSession(employeeId, sessionId);
     } catch (error) {
       console.warn('âš ï¸ [SystemToolsProvider] Failed to finalize remote MCP session:', error);
     }
@@ -3190,7 +3198,7 @@ export class SystemToolsProvider {
         signal: null,
         duration: 0,
         sessionId,
-        agentId,
+        employeeId,
         status: 'ended',
         reason: 'remote_mcp_completed',
       });
@@ -3353,8 +3361,8 @@ export class SystemToolsProvider {
     }
 
     const sessionId = context?.sessionId;
-    const agentId = context?.agentId;
-    if (!sessionId || !agentId) {
+    const employeeId = context?.employeeId;
+    if (!sessionId || !employeeId) {
       return {
         content: [{ type: 'text', text: 'An active agent session is required for audio playback.' }],
         isError: true,
@@ -3366,13 +3374,13 @@ export class SystemToolsProvider {
     if (copyToSession && sessionId) {
       try {
         const sessionPath = resolveSessionPath(container.resolve(FileStorageManager), {
-          agentId,
+          employeeId,
           sessionId,
           ensureDirectory: true,
         });
         const relativePath = copyAudioPlaybackAsset(expandedPath, sessionPath);
         sessionAssetUri = buildSessionAssetUri(
-          `agents/${agentId}/sessions/${sessionId}/${relativePath}`
+          `agents/${employeeId}/sessions/${sessionId}/${relativePath}`
         );
       } catch (err) {
         console.warn('[SystemToolsProvider] Failed to copy audio to session:', err);
@@ -3421,7 +3429,7 @@ export class SystemToolsProvider {
       const snapshot: LiveStream = {
         streamId,
         sessionId,
-        agentId,
+        employeeId,
         appId: WELL_KNOWN_APP_IDS.FILE,
         appName: 'Audio',
         windowId: sessionAssetUri,
@@ -3432,9 +3440,9 @@ export class SystemToolsProvider {
         frames: [frame],
       };
       try {
-        await this.liveStreamService.publishEvent(agentId, sessionId, snapshot);
+        await this.liveStreamService.publishEvent(employeeId, sessionId, snapshot);
         await this.liveStreamService.persistStreamSnapshot({
-          agentId,
+          employeeId,
           sessionId,
           streamId,
           streamType: 'file',
@@ -3491,7 +3499,7 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const sessionId = args?.sessionId || context?.sessionId || 'default';
-    const agentId = context?.agentId;
+    const employeeId = context?.employeeId;
     const captureMicrophoneAudio = args?.captureMicrophoneAudio !== false;
     const captureSpeakerAudio = args?.captureSpeakerAudio === true;
     const filename = typeof args?.filename === 'string' ? args.filename : undefined;
@@ -3511,7 +3519,7 @@ export class SystemToolsProvider {
     try {
       const result = await this.audioRecordingService.startRecording({
         sessionId,
-        agentId,
+        employeeId,
         filename,
         captureMicrophoneAudio,
         captureSpeakerAudio,
@@ -3565,7 +3573,7 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const sessionId = args?.sessionId || context?.sessionId || 'default';
-    const agentId = context?.agentId;
+    const employeeId = context?.employeeId;
 
     try {
       const result = await this.audioRecordingService.stopRecording(sessionId);
@@ -3575,7 +3583,7 @@ export class SystemToolsProvider {
           : undefined;
 
       // Publish a file live stream so the stream dock renders an audio player.
-      if (agentId && sessionAssetUri) {
+      if (employeeId && sessionAssetUri) {
         const now = Date.now();
         const sanitizeForPath = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
         const streamId = sanitizeForPath(
@@ -3585,7 +3593,7 @@ export class SystemToolsProvider {
         const snapshot: LiveStream = {
           streamId,
           sessionId,
-          agentId,
+          employeeId,
           appId: WELL_KNOWN_APP_IDS.FILE,
           appName: 'Audio Recording',
           windowId: sessionAssetUri,
@@ -3596,9 +3604,9 @@ export class SystemToolsProvider {
           frames: [frame],
         };
         try {
-          await this.liveStreamService.publishEvent(agentId, sessionId, snapshot);
+          await this.liveStreamService.publishEvent(employeeId, sessionId, snapshot);
           await this.liveStreamService.persistStreamSnapshot({
-            agentId,
+            employeeId,
             sessionId,
             streamId,
             streamType: 'file',
@@ -3750,7 +3758,7 @@ export class SystemToolsProvider {
     }
 
     const sessionId = context?.sessionId;
-    const agentId = context?.agentId || 'root-agent';
+    const employeeId = context?.employeeId || 'root-agent';
     let sessionAssetUri: string | undefined;
     let subtitleTracks: LiveStreamSubtitleTrack[] | undefined;
 
@@ -3817,7 +3825,7 @@ export class SystemToolsProvider {
     if (copyToSession && sessionId) {
       try {
         const sessionPath = resolveSessionPath(container.resolve(FileStorageManager), {
-          agentId,
+          employeeId,
           sessionId,
           ensureDirectory: true,
         });
@@ -3829,7 +3837,7 @@ export class SystemToolsProvider {
         fs.copyFileSync(expandedPath, destPath);
 
         sessionAssetUri = buildSessionAssetUri(
-          `agents/${agentId}/sessions/${sessionId}/artifacts/${filename}`
+          `agents/${employeeId}/sessions/${sessionId}/artifacts/${filename}`
         );
 
         const subtitleCandidates = resolveSubtitleCandidates();
@@ -3854,7 +3862,7 @@ export class SystemToolsProvider {
             // Best-effort.
           }
           const subSessionAssetUri = buildSessionAssetUri(
-            `agents/${agentId}/sessions/${sessionId}/artifacts/${subFileName}`
+            `agents/${employeeId}/sessions/${sessionId}/artifacts/${subFileName}`
           );
           const language = extractLanguageFromFileName(subFileName);
           collectedTracks.push({
@@ -3899,7 +3907,7 @@ export class SystemToolsProvider {
         const snapshot: LiveStream = {
           streamId,
           sessionId,
-          agentId,
+          employeeId,
           appId: WELL_KNOWN_APP_IDS.FILE,
           appName: 'Video',
           windowId: sessionAssetUri,
@@ -3911,9 +3919,9 @@ export class SystemToolsProvider {
           subtitleTracks,
         };
         try {
-          await this.liveStreamService.publishEvent(agentId, sessionId, snapshot);
+          await this.liveStreamService.publishEvent(employeeId, sessionId, snapshot);
           await this.liveStreamService.persistStreamSnapshot({
-            agentId,
+            employeeId,
             sessionId,
             streamId,
             streamType: 'file',
@@ -3969,8 +3977,8 @@ export class SystemToolsProvider {
     }
 
     const sessionId = context?.sessionId;
-    const agentId = context?.agentId;
-    if (!sessionId || !agentId) {
+    const employeeId = context?.employeeId;
+    if (!sessionId || !employeeId) {
       return {
         content: [
           { type: 'text', text: JSON.stringify({ action: 'set_chat_title', success: false }) },
@@ -3980,7 +3988,7 @@ export class SystemToolsProvider {
     }
 
     const explicitSessionPath = this.resolveExplicitSessionPathFromContext(context);
-    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId, explicitSessionPath);
+    const { sessionPath } = this.ensureSessionPaths(employeeId, sessionId, explicitSessionPath);
     let coverImageAssetUri: string | null | undefined;
     if (Object.prototype.hasOwnProperty.call(args, 'cover_image')) {
       if (args.cover_image === null) {
@@ -3992,14 +4000,14 @@ export class SystemToolsProvider {
         try {
           const source = resolveSessionImageAsset({
             assetUri: args.cover_image,
-            agentId,
+            employeeId,
             sessionId,
             agentSessionPath: sessionPath,
           });
           if (!source) throw new Error('Choose an image asset from this chat.');
           coverImageAssetUri = await saveChatCoverImage({
             sourceImagePath: source.assetPath,
-            agentId,
+            employeeId,
             sessionId,
             sessionPath,
           });
@@ -4021,7 +4029,7 @@ export class SystemToolsProvider {
     if (createTask) {
       const taskMetadata = await this.taskService.ensureTaskForChatSession({
         sessionId,
-        agentId,
+        employeeId,
         title: appliedTitle,
         requestedByEmail:
           typeof sessionConfig?.remoteAuth?.userEmail === 'string'
@@ -4143,9 +4151,9 @@ export class SystemToolsProvider {
       } catch {
         // Best-effort only.
       }
-      const targetAgentId = context?.agentId ?? 'root-agent';
-      const { sessionPath } = this.ensureSessionPaths(targetAgentId, sessionId);
-      await persistSessionTerminalState(sessionId, 'stopped', { agentId: targetAgentId });
+      const targetEmployeeId = context?.employeeId ?? 'root-agent';
+      const { sessionPath } = this.ensureSessionPaths(targetEmployeeId, sessionId);
+      await persistSessionTerminalState(sessionId, 'stopped', { employeeId: targetEmployeeId });
       await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
       setSessionAutoApproveTools(sessionId, false);
 
@@ -4213,7 +4221,7 @@ export class SystemToolsProvider {
       };
     }
 
-    const agentId = context?.agentId || 'root-agent';
+    const employeeId = context?.employeeId || 'root-agent';
     const sessionId = targetSessionId || context?.sessionId;
 
     try {
@@ -4232,7 +4240,7 @@ export class SystemToolsProvider {
           const approvalSessionKey =
             (typeof sessionId === 'string' && sessionId.trim().length > 0
               ? sessionId.trim()
-              : `${agentId}:${toolExecutionId}`) || `${agentId}:${toolExecutionId}`;
+              : `${employeeId}:${toolExecutionId}`) || `${employeeId}:${toolExecutionId}`;
           const authResult = await requireBiometricToolApproval({
             cacheKey: approvalSessionKey,
             reason: `Approve ${approvalLabel}`,
@@ -4253,7 +4261,7 @@ export class SystemToolsProvider {
         }
 
         const result = await this.agentService.approvePendingTool(
-          agentId,
+          employeeId,
           toolExecutionId,
           manualActionId
         );
@@ -4287,7 +4295,7 @@ export class SystemToolsProvider {
         };
       } else {
         await this.agentService.rejectPendingTool(
-          agentId,
+          employeeId,
           toolExecutionId,
           typeof reason === 'string' ? reason : undefined
         );
@@ -4381,11 +4389,11 @@ export class SystemToolsProvider {
   }
 
   private async searchMemories(args: Record<string, any>): Promise<CallToolResult> {
-    const agentId = this.toTrimmedString(args.agentId);
+    const employeeId = this.toTrimmedString(args.employeeId);
     const query = this.toTrimmedString(args.query);
-    if (!agentId) {
+    if (!employeeId) {
       return {
-        content: [{ type: 'text', text: 'agentId is required for memory search' }],
+        content: [{ type: 'text', text: 'employeeId is required for memory search' }],
         isError: true,
       };
     }
@@ -4429,7 +4437,7 @@ export class SystemToolsProvider {
     };
 
     if (sourceFilterRaw === 'all' || sourceFilterRaw === 'global') {
-      const globalMemoryText = await readAgentMemories(agentId).catch(() => null);
+      const globalMemoryText = await readAgentMemories(employeeId).catch(() => null);
       if (globalMemoryText) {
         const lines = globalMemoryText
           .split('\n')
@@ -4443,7 +4451,7 @@ export class SystemToolsProvider {
     }
 
     if (sourceFilterRaw === 'all' || sourceFilterRaw === 'app') {
-      const appMemories = await appMemoryService.getAllAppMemories(agentId).catch(() => ({}));
+      const appMemories = await appMemoryService.getAllAppMemories(employeeId).catch(() => ({}));
       for (const [appId, entries] of Object.entries(appMemories)) {
         for (const memory of entries as EntityMemory[]) {
           const score = this.scoreMemoryCandidate(
@@ -4467,7 +4475,7 @@ export class SystemToolsProvider {
 
     if (sourceFilterRaw === 'all' || sourceFilterRaw === 'website') {
       const websiteMemories = await websiteMemoryService
-        .getAllWebsiteMemories(agentId)
+        .getAllWebsiteMemories(employeeId)
         .catch(() => ({}));
       for (const [urlKey, entries] of Object.entries(websiteMemories)) {
         for (const memory of entries as EntityMemory[]) {
@@ -4496,7 +4504,7 @@ export class SystemToolsProvider {
         Math.min(limit * 3, 100)
       );
       for (const match of sessionMatches) {
-        if (match.agentId !== agentId) {
+        if (match.employeeId !== employeeId) {
           continue;
         }
         const cleanSnippet = (match.snippet || '').replace(/<[^>]+>/g, '').trim();
@@ -4533,7 +4541,7 @@ export class SystemToolsProvider {
     const data = {
       success: true,
       operation: 'searched',
-      agentId,
+      employeeId,
       query,
       source: sourceFilterRaw,
       count: sliced.length,
@@ -4597,15 +4605,15 @@ export class SystemToolsProvider {
 
   private async listAppMemories(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { agentId, appId } = args;
-      if (!agentId) {
+      const { employeeId, appId } = args;
+      if (!employeeId) {
         return {
-          content: [{ type: 'text', text: 'agentId is required' }],
+          content: [{ type: 'text', text: 'employeeId is required' }],
           isError: true,
         };
       }
       if (appId) {
-        const memories = await appMemoryService.getAppMemories(agentId, appId);
+        const memories = await appMemoryService.getAppMemories(employeeId, appId);
         const data = {
           success: true,
           operation: 'listed',
@@ -4622,7 +4630,7 @@ export class SystemToolsProvider {
           _meta: { result: data },
         };
       }
-      const allMemories = await appMemoryService.getAllAppMemories(agentId);
+      const allMemories = await appMemoryService.getAllAppMemories(employeeId);
       const total = Object.values(allMemories).reduce((sum, arr) => sum + arr.length, 0);
       const data = { success: true, operation: 'listed', memories: allMemories, total };
       return {
@@ -4639,10 +4647,10 @@ export class SystemToolsProvider {
 
   private async getAppMemories(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { agentId, appId } = args;
-      if (!agentId) {
+      const { employeeId, appId } = args;
+      if (!employeeId) {
         return {
-          content: [{ type: 'text', text: 'agentId is required' }],
+          content: [{ type: 'text', text: 'employeeId is required' }],
           isError: true,
         };
       }
@@ -4652,7 +4660,7 @@ export class SystemToolsProvider {
           isError: true,
         };
       }
-      const memories = await appMemoryService.getAppMemories(agentId, appId);
+      const memories = await appMemoryService.getAppMemories(employeeId, appId);
       const data = { success: true, operation: 'retrieved', appId, memories };
       return {
         content: [{ type: 'text', text: JSON.stringify(data) }],
@@ -4668,10 +4676,10 @@ export class SystemToolsProvider {
 
   private async createAppMemory(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { agentId, appId, content } = args;
-      if (!agentId) {
+      const { employeeId, appId, content } = args;
+      if (!employeeId) {
         return {
-          content: [{ type: 'text', text: 'agentId is required' }],
+          content: [{ type: 'text', text: 'employeeId is required' }],
           isError: true,
         };
       }
@@ -4681,7 +4689,7 @@ export class SystemToolsProvider {
           isError: true,
         };
       }
-      const memory = await appMemoryService.createAppMemory(agentId, appId, content);
+      const memory = await appMemoryService.createAppMemory(employeeId, appId, content);
       const data = { success: true, operation: 'created', memory };
       return {
         content: [{ type: 'text', text: JSON.stringify(data) }],
@@ -4697,10 +4705,10 @@ export class SystemToolsProvider {
 
   private async updateAppMemory(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { agentId, appId, memoryId, content } = args;
-      if (!agentId) {
+      const { employeeId, appId, memoryId, content } = args;
+      if (!employeeId) {
         return {
-          content: [{ type: 'text', text: 'agentId is required' }],
+          content: [{ type: 'text', text: 'employeeId is required' }],
           isError: true,
         };
       }
@@ -4710,7 +4718,7 @@ export class SystemToolsProvider {
           isError: true,
         };
       }
-      const memory = await appMemoryService.updateAppMemory(agentId, appId, memoryId, content);
+      const memory = await appMemoryService.updateAppMemory(employeeId, appId, memoryId, content);
       const data = { success: !!memory, operation: 'updated', memory };
       return {
         content: [{ type: 'text', text: JSON.stringify(data) }],
@@ -4726,10 +4734,10 @@ export class SystemToolsProvider {
 
   private async deleteAppMemory(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { agentId, appId, memoryId } = args;
-      if (!agentId) {
+      const { employeeId, appId, memoryId } = args;
+      if (!employeeId) {
         return {
-          content: [{ type: 'text', text: 'agentId is required' }],
+          content: [{ type: 'text', text: 'employeeId is required' }],
           isError: true,
         };
       }
@@ -4739,7 +4747,7 @@ export class SystemToolsProvider {
           isError: true,
         };
       }
-      const success = await appMemoryService.deleteAppMemory(agentId, appId, memoryId);
+      const success = await appMemoryService.deleteAppMemory(employeeId, appId, memoryId);
       const data = { success, operation: 'deleted' };
       return {
         content: [{ type: 'text', text: JSON.stringify(data) }],
@@ -4755,15 +4763,15 @@ export class SystemToolsProvider {
 
   private async listWebsiteMemories(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { agentId, domain } = args;
-      if (!agentId) {
+      const { employeeId, domain } = args;
+      if (!employeeId) {
         return {
-          content: [{ type: 'text', text: 'agentId is required' }],
+          content: [{ type: 'text', text: 'employeeId is required' }],
           isError: true,
         };
       }
       if (domain) {
-        const memories = await websiteMemoryService.getWebsiteMemories(agentId, domain);
+        const memories = await websiteMemoryService.getWebsiteMemories(employeeId, domain);
         const data = {
           success: true,
           operation: 'listed',
@@ -4780,7 +4788,7 @@ export class SystemToolsProvider {
           _meta: { result: data },
         };
       }
-      const allMemories = await websiteMemoryService.getAllWebsiteMemories(agentId);
+      const allMemories = await websiteMemoryService.getAllWebsiteMemories(employeeId);
       const total = Object.values(allMemories).reduce((sum, arr) => sum + arr.length, 0);
       const data = { success: true, operation: 'listed', memories: allMemories, total };
       return {
@@ -4797,10 +4805,10 @@ export class SystemToolsProvider {
 
   private async getWebsiteMemories(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { agentId, domain } = args;
-      if (!agentId) {
+      const { employeeId, domain } = args;
+      if (!employeeId) {
         return {
-          content: [{ type: 'text', text: 'agentId is required' }],
+          content: [{ type: 'text', text: 'employeeId is required' }],
           isError: true,
         };
       }
@@ -4810,7 +4818,7 @@ export class SystemToolsProvider {
           isError: true,
         };
       }
-      const memories = await websiteMemoryService.getWebsiteMemories(agentId, domain);
+      const memories = await websiteMemoryService.getWebsiteMemories(employeeId, domain);
       const data = { success: true, operation: 'retrieved', domain, memories };
       return {
         content: [{ type: 'text', text: JSON.stringify(data) }],
@@ -4826,10 +4834,10 @@ export class SystemToolsProvider {
 
   private async createWebsiteMemory(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { agentId, domain, content } = args;
-      if (!agentId) {
+      const { employeeId, domain, content } = args;
+      if (!employeeId) {
         return {
-          content: [{ type: 'text', text: 'agentId is required' }],
+          content: [{ type: 'text', text: 'employeeId is required' }],
           isError: true,
         };
       }
@@ -4839,7 +4847,7 @@ export class SystemToolsProvider {
           isError: true,
         };
       }
-      const memory = await websiteMemoryService.createWebsiteMemory(agentId, domain, content);
+      const memory = await websiteMemoryService.createWebsiteMemory(employeeId, domain, content);
       const data = { success: true, operation: 'created', memory };
       return {
         content: [{ type: 'text', text: JSON.stringify(data) }],
@@ -4855,10 +4863,10 @@ export class SystemToolsProvider {
 
   private async updateWebsiteMemory(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { agentId, domain, memoryId, content } = args;
-      if (!agentId) {
+      const { employeeId, domain, memoryId, content } = args;
+      if (!employeeId) {
         return {
-          content: [{ type: 'text', text: 'agentId is required' }],
+          content: [{ type: 'text', text: 'employeeId is required' }],
           isError: true,
         };
       }
@@ -4869,7 +4877,7 @@ export class SystemToolsProvider {
         };
       }
       const memory = await websiteMemoryService.updateWebsiteMemory(
-        agentId,
+        employeeId,
         domain,
         memoryId,
         content
@@ -4889,10 +4897,10 @@ export class SystemToolsProvider {
 
   private async deleteWebsiteMemory(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { agentId, domain, memoryId } = args;
-      if (!agentId) {
+      const { employeeId, domain, memoryId } = args;
+      if (!employeeId) {
         return {
-          content: [{ type: 'text', text: 'agentId is required' }],
+          content: [{ type: 'text', text: 'employeeId is required' }],
           isError: true,
         };
       }
@@ -4902,7 +4910,7 @@ export class SystemToolsProvider {
           isError: true,
         };
       }
-      const success = await websiteMemoryService.deleteWebsiteMemory(agentId, domain, memoryId);
+      const success = await websiteMemoryService.deleteWebsiteMemory(employeeId, domain, memoryId);
       const data = { success, operation: 'deleted' };
       return {
         content: [{ type: 'text', text: JSON.stringify(data) }],
@@ -5041,7 +5049,7 @@ export class SystemToolsProvider {
     sessionId: string | undefined,
     markdownMessage: string,
     options?: {
-      agentId?: string;
+      employeeId?: string;
       agentName?: string;
       attachments?: EmailRelayAttachment[];
       auditLinkLabel?: string;
@@ -5057,26 +5065,26 @@ export class SystemToolsProvider {
         typeof options?.agentName === 'string' ? options.agentName.trim() : '';
       if (
         !resolvedAgentName &&
-        typeof options?.agentId === 'string' &&
-        options.agentId.trim().length > 0
+        typeof options?.employeeId === 'string' &&
+        options.employeeId.trim().length > 0
       ) {
         try {
-          const agentManagementService = container.resolve(AgentManagementService);
-          const agent = await agentManagementService.getAgent(options.agentId.trim());
-          resolvedAgentName = agent?.name?.trim() || options.agentId.trim();
+          const employeeManagementService = container.resolve(EmployeeManagementService);
+          const agent = await employeeManagementService.getAgent(options.employeeId.trim());
+          resolvedAgentName = agent?.name?.trim() || options.employeeId.trim();
 
         } catch {
-          resolvedAgentName = options.agentId.trim();
+          resolvedAgentName = options.employeeId.trim();
         }
       }
       const workspaceLink =
-        typeof options?.agentId === 'string' && options.agentId.trim().length > 0
-          ? await emailRelayService.createWorkspaceLink(options.agentId).catch(() => null)
+        typeof options?.employeeId === 'string' && options.employeeId.trim().length > 0
+          ? await emailRelayService.createWorkspaceLink(options.employeeId).catch(() => null)
           : null;
       const auditLink =
-        typeof options?.agentId === 'string' && options.agentId.trim().length > 0
+        typeof options?.employeeId === 'string' && options.employeeId.trim().length > 0
           ? await emailRelayService
-              .createAuditLink(options.agentId, sessionId, { workspaceUrl: workspaceLink })
+              .createAuditLink(options.employeeId, sessionId, { workspaceUrl: workspaceLink })
               .catch(() => null)
           : null;
       const result = await emailRelayService.postSessionMessage(sessionId, markdownMessage, {
@@ -5120,9 +5128,9 @@ export class SystemToolsProvider {
       typeof context?.sessionId === 'string' && context.sessionId.trim().length > 0
         ? context.sessionId.trim()
         : null;
-    const agentId =
-      typeof context?.agentId === 'string' && context.agentId.trim().length > 0
-        ? context.agentId.trim()
+    const employeeId =
+      typeof context?.employeeId === 'string' && context.employeeId.trim().length > 0
+        ? context.employeeId.trim()
         : null;
     const uiAttachments: SessionMessageAttachment[] = [];
     const emailAttachments: EmailRelayAttachment[] = [];
@@ -5224,7 +5232,7 @@ export class SystemToolsProvider {
         continue;
       }
 
-      if (!sessionId || !agentId) {
+      if (!sessionId || !employeeId) {
         return {
           uiAttachments: [],
           emailAttachments: [],
@@ -5254,7 +5262,7 @@ export class SystemToolsProvider {
       }
 
       const sessionPath = resolveSessionPath(container.resolve(FileStorageManager), {
-        agentId,
+        employeeId,
         sessionId,
         ensureDirectory: true,
       });

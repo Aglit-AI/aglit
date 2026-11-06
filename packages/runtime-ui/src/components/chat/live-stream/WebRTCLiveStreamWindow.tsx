@@ -1,4 +1,5 @@
-import { phoneControlInterface } from '@aglit-ai/types/device-control';
+import { appControlInterface, phoneControlInterface } from '@aglit-ai/types/device-control';
+import { readDeviceViewLaunchIntent, updateDeviceViewSelection } from '../../../utils/deviceViewLaunchIntent';
 import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../../../utils/native-control-ui';
@@ -16,7 +17,7 @@ import {
   WELL_KNOWN_APP_IDS,
 } from '@aglit-ai/types';
 
-import { customerHostConfiguredAgentId, isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { customerHostConfiguredEmployeeId, isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
@@ -50,7 +51,7 @@ import {
 import {
   AssignedStreamDeviceSelector,
   useAssignedStreamDevices,
-  useDeviceDesktopAgentId,
+  useDeviceDesktopEmployeeId,
 } from './useAssignedStreamDevices';
 import { getVisualStreamType } from './useVisualStreamInteraction';
 import {
@@ -80,7 +81,6 @@ import {
 } from './webRtcLiveStreamShared';
 import {
   claimWebRtcViewerForStream,
-  isWebRtcStreamSurfaceInteractive,
   releaseWebRtcViewerForStream,
   subscribeWebRtcViewerAvailability,
 } from './webRtcLiveStreamState';
@@ -216,7 +216,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const {
     streamId,
     sessionId,
-    agentId: suppliedAgentId,
+    employeeId: suppliedEmployeeId,
     appId,
     appName,
     windowId,
@@ -268,18 +268,21 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     sessionId: webRtcSignalingSessionId,
     streamType,
   });
-  const deviceOwnerAgentId = useDeviceDesktopAgentId({ deviceId: suppliedDeviceId }) ??
-    (isPrivateNativeRuntimeView() ? suppliedAgentId : null);
+  const deviceOwnerEmployeeId = useDeviceDesktopEmployeeId({ deviceId: suppliedDeviceId }) ??
+    (isPrivateNativeRuntimeView() ? suppliedEmployeeId : null);
   const assignedDevices = useAssignedStreamDevices({
     enabled: streamType === 'desktop',
     sessionId: webRtcSignalingSessionId,
-    agentId: deviceDesktop ? deviceOwnerAgentId : suppliedAgentId,
+    employeeId: deviceDesktop ? deviceOwnerEmployeeId : suppliedEmployeeId,
     deviceId: suppliedDeviceId,
-    initialDeviceId: event.registeredDeviceId,
+    initialDeviceId: event.registeredDeviceId ?? readDeviceViewLaunchIntent({
+      employeeId: suppliedEmployeeId,
+      deviceId: suppliedDeviceId,
+    }).registeredDeviceId,
   });
-  const agentId = deviceDesktop
-    ? (assignedDevices.ownerAgentId ?? deviceOwnerAgentId ?? undefined)
-    : suppliedAgentId;
+  const employeeId = deviceDesktop
+    ? (assignedDevices.ownerEmployeeId ?? deviceOwnerEmployeeId ?? undefined)
+    : suppliedEmployeeId;
   const deviceId = suppliedDeviceId ?? assignedDevices.primaryLaptopDeviceId;
   const registeredDeviceId =
     assignedDevices.selectedId && assignedDevices.selectedId !== deviceId
@@ -293,7 +296,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       streamType,
     })
       ? null
-      : agentId,
+      : employeeId,
     webRtcSignalingSessionId,
     deviceId,
     registeredDeviceId ?? deviceId,
@@ -309,8 +312,14 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const selectedPeripheral = Boolean(
     registeredDeviceId && assignedDevices.selected?.kind !== 'laptop'
   );
+  const selectedDeviceInterface = selectedPeripheral && assignedDevices.selected
+    ? assignedDevices.selected.controlInterface ?? (['ios', 'android'].includes(assignedDevices.selected.platform ?? '')
+      ? phoneControlInterface(assignedDevices.selected.platform === 'android' ? 'android' : 'ios',
+          assignedDevices.selected.capabilities)
+      : appControlInterface(assignedDevices.selected.capabilities))
+    : undefined;
   const desktopWebAuthn = useDesktopWebAuthnViewer(JSON.stringify([
-    mediaScopeKey, webrtcStreamId, agentId, streamType, selectedPeripheral,
+    mediaScopeKey, webrtcStreamId, employeeId, streamType, selectedPeripheral,
   ]), streamType === 'desktop' && !registeredDeviceId);
   useEffect(() => {
     setStreamRotationEnabled(false);
@@ -470,13 +479,13 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     () =>
       hasVisualStreamInteractionContext({
         sessionId,
-        agentId,
+        employeeId,
         streamType,
         appId,
         browserInteractionWindowId,
         browserTabId,
       }),
-    [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType]
+    [employeeId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType]
   );
 
   const canToggleFramesVisible =
@@ -597,11 +606,17 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       : isPrivateNativeRuntimeView()
         ? null
         : sessionId;
+  const registeredAppInputTarget =
+    webRtcInputSessionBinding?.viewerStateKey === webRtcStateKey &&
+    webRtcInputSessionBinding.webrtcSessionId === webRtcSessionId &&
+    webRtcInputSessionBinding.webrtcSessionId === webRtcSessionIdRef.current &&
+    webRtcInputSessionBinding.registeredAppTarget?.registeredDeviceId === registeredDeviceId
+      ? webRtcInputSessionBinding.registeredAppTarget : undefined;
   // Native default desktop signaling intentionally omits a device selector.
   // Its admitted original guest uses this same presentation selector in cards.
   const nativeOriginalAgent = streamType === 'desktop' && inputSessionId && webRtcConnected && webRtcRemoteStream &&
     !registeredDeviceId && !deviceId && isCustomerHostGuestView()
-    ? customerHostConfiguredAgentId() : null;
+    ? customerHostConfiguredEmployeeId() : null;
   const nativePreviewDeviceId = registeredDeviceId ?? deviceId ??
     (nativeOriginalAgent ? `agent:${nativeOriginalAgent}` : null);
   const nativeDesktopPreviewKey = useNativeDesktopPreviewKey(nativePreviewDeviceId);
@@ -613,6 +628,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   }, [nativeDesktopPreviewKey, nativePreviewDeviceId, streamType, inputSessionId, webRtcConnected, webRtcRemoteStream]);
 
   const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
+  const isDeviceExpanded = Boolean(isFullscreenOverride) || isNativePlayerFullscreen;
   const [desktopInputControl, setDesktopInputControl] = useState<RemoteDesktopInputControlUiState>({
     connectedEmails: [],
     hasControl: false,
@@ -684,6 +700,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     };
   }, [sessionId, shouldAttachDedicatedWebRtc, streamId, webRtcStateKey, webRtcClientActive]);
   const shouldAttachOwnedDedicatedWebRtc = shouldAttachDedicatedWebRtc && webRtcViewerClaimed;
+  const textInputSupported = !registeredDeviceId ||
+    assignedDevices.selected?.capabilities.includes('text_input') === true;
+  const pointerInputSupported = !registeredDeviceId ||
+    assignedDevices.selected?.capabilities.includes('pointer_input') === true;
   const canDispatchDesktopInput = canDispatchRemoteDesktopInput({
     streamType,
     control: desktopInputControl,
@@ -691,16 +711,13 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   });
   const isRtcInteractive =
     shouldAttachOwnedDedicatedWebRtc &&
-    (!deviceDesktop || Boolean(agentId)) &&
+    (!deviceDesktop || Boolean(employeeId)) &&
     !interactionBlocked &&
-    isWebRtcStreamSurfaceInteractive({
-      isNativeFullscreen: isNativePlayerFullscreen,
-      isPreview,
-    }) &&
+    isDeviceExpanded &&
     hasInteractionContext &&
     webRtcConnected &&
-    (!registeredDeviceId ||
-      assignedDevices.selected?.capabilities.includes('pointer_input') === true) &&
+    (!registeredDeviceId || assignedDevices.selected?.capabilities.some(capability =>
+      ['pointer_input', 'text_input', 'hardware_buttons'].includes(capability)) === true) &&
     canDispatchDesktopInput;
   useEffect(() => {
     recordNativeInputStage('surface', {
@@ -793,9 +810,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     zoom,
   } = useWebRtcLiveStreamInteractions({
     registeredDeviceId,
-    agentId,
-    appId,
-    browserInteractionWindowId,
+    supportedInputs: selectedDeviceInterface?.inputs,
+    employeeId,
+    appId: registeredAppInputTarget?.appId ?? appId,
+    browserInteractionWindowId: registeredAppInputTarget?.windowId ?? browserInteractionWindowId,
     browserTabId,
     currentFrame: usesAssignedDeviceMedia ? null : currentInteractionFrame,
     desktopDisplayId: usesAssignedDeviceMedia ? null : desktopDisplayId,
@@ -811,12 +829,20 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     // Every input packet must bind to the live peer lease, including the
     // primary desktop. The chat session identifies the conversation only.
     webrtcSessionId: webRtcSessionId ?? webRtcSessionIdRef.current,
-    streamType,
+    streamType: registeredAppInputTarget?.streamType ?? streamType,
     webRtcInputReliableChannelRef,
     webRtcInputVolatileChannelRef,
     webRtcInputReady,
     webRtcVideoRef,
   });
+
+  useEffect(() => {
+    if (isDeviceExpanded) return;
+    setShowTypePanel(false);
+    setAppControlPickerOpen(false);
+    setViewerMicrophoneEnabled(false);
+    setSpeakerAudioEnabled(false);
+  }, [isDeviceExpanded, setShowTypePanel]);
 
   const defaultAttachmentStorageKey = useAttachmentStorageKey(attachmentSessionId ?? sessionId ?? '', deviceId);
   const storageKey = attachmentStorageKey ?? defaultAttachmentStorageKey;
@@ -862,7 +888,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
   const connectionDetails = useWebRtcLiveStreamViewer({
     registeredDeviceId,
-    agentId,
+    employeeId,
     appId,
     appName,
     browserInteractionWindowId,
@@ -891,7 +917,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc:
-      shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(agentId)),
+      shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(employeeId)) &&
+      (!registeredDeviceId || Boolean(deviceId)),
     streamId: webrtcStreamId,
     streamType,
     webRtcConnectTimeoutRef,
@@ -1003,10 +1030,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   }, [pendingModifierLabel, t, typeInput]);
   const publishSelectedControlStream = useCallback(
     (stream: LiveStream) => {
-      if (!sessionId || !agentId) {
+      if (!sessionId || !employeeId) {
         return;
       }
-      useLiveStreamStore.getState().updateStream(sessionId, stream, agentId);
+      useLiveStreamStore.getState().updateStream(sessionId, stream, employeeId);
       onOpenStream?.(sessionId, stream.streamId, 'app_control_picker_direct_webrtc');
       window.setTimeout(() => {
         window.dispatchEvent(
@@ -1019,7 +1046,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         );
       }, 50);
     },
-    [agentId, onOpenStream, sessionId]
+    [employeeId, onOpenStream, sessionId]
   );
   const keepDesktopStreamPrimary = useCallback(() => {
     const desktopStream =
@@ -1034,7 +1061,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
   const handleSelectAppControlTarget = useCallback(
     async (target: AppControlTarget) => {
-      if (!sessionId || !agentId) {
+      if (!sessionId || !employeeId) {
         throw new Error('A live session is required to control an app.');
       }
       const now = Date.now();
@@ -1049,7 +1076,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
                 displayId,
                 streamTransport: 'webrtc',
                 reason: 'UI: Control desktop from live stream app picker',
-                agentId,
+                employeeId,
               },
             }
           );
@@ -1075,7 +1102,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             updatedAt: now,
             status: 'running',
             sessionId,
-            agentId,
+            employeeId,
             type: 'desktop',
           });
           return;
@@ -1091,7 +1118,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             } as any,
             'UI: Focus browser tab from live stream app picker',
             {
-              agentId,
+              employeeId,
               sessionId,
               source: 'user',
               userHidden: true,
@@ -1117,7 +1144,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             frames: [],
             annotations: [],
             sessionId,
-            agentId,
+            employeeId,
             type: 'browser',
           });
           return;
@@ -1135,7 +1162,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           } as any,
           'UI: Focus app from live stream app picker',
           {
-            agentId,
+            employeeId,
             sessionId,
             source: 'user',
             userHidden: true,
@@ -1162,7 +1189,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           } as any,
           'UI: Control desktop from live stream app picker',
           {
-            agentId,
+            employeeId,
             sessionId,
             source: 'user',
             userHidden: true,
@@ -1192,7 +1219,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           } as any,
           'UI: Start browser WebRTC control from live stream app picker',
           {
-            agentId,
+            employeeId,
             sessionId,
             source: 'user',
             userHidden: true,
@@ -1231,7 +1258,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           frames: [],
           annotations: [],
           sessionId,
-          agentId,
+          employeeId,
           type: 'browser',
         });
         return;
@@ -1250,7 +1277,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
       try {
         await p1_desktopTools.desktop(focusArgs, 'UI: Focus app from live stream app picker', {
-          agentId,
+          employeeId,
           sessionId,
           source: 'user',
           userHidden: true,
@@ -1263,7 +1290,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       keepDesktopStreamPrimary();
     },
     [
-      agentId,
+      employeeId,
       desktopDisplayId,
       keepDesktopStreamPrimary,
       onOpenStream,
@@ -1328,14 +1355,13 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     webRtcVideoRef,
   ]);
 
-  const phoneHardwareButtons = selectedPeripheral && assignedDevices.selected
-    ? phoneControlInterface(assignedDevices.selected.platform === 'android' ? 'android' : 'ios',
-        assignedDevices.selected.capabilities).actions
-    : undefined;
+  const selectedPhone = selectedPeripheral &&
+    (assignedDevices.selected?.platform === 'ios' || assignedDevices.selected?.platform === 'android');
+  const phoneHardwareButtons = selectedDeviceInterface?.actions;
 
   const handlePhoneHardwareButton = useCallback((id: string) => {
     const action = phoneHardwareButtons?.find(action => action.id === id);
-    if (action) handleDeviceButton(action.event.key);
+    if (action) handleDeviceButton(action.event);
   }, [phoneHardwareButtons, handleDeviceButton]);
 
   const deviceSelector = streamType === 'desktop' ? (
@@ -1344,7 +1370,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       selectedId={registeredDeviceId ?? deviceId}
       error={assignedDevices.error}
       onSelect={nextDeviceId => {
-        if (nextDeviceId !== (registeredDeviceId ?? deviceId)) assignedDevices.setSelectedId(nextDeviceId);
+        if (nextDeviceId !== (registeredDeviceId ?? deviceId)) {
+          assignedDevices.setSelectedId(nextDeviceId);
+          updateDeviceViewSelection(nextDeviceId);
+        }
       }}
     />
   ) : undefined;
@@ -1365,6 +1394,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         passwordScopeKey={JSON.stringify([deviceId, registeredDeviceId, sessionId, streamId, webRtcSessionId ?? webRtcSessionIdRef.current])}
         framesVisible={framesVisible}
         isInteractive={isRtcInteractive}
+        textInputSupported={textInputSupported}
+        pointerInputSupported={pointerInputSupported}
         isPreview={isPreview}
         modifierPanelRows={modifierPanelRows}
         onOpenAppPicker={() => setAppControlPickerOpen(true)}
@@ -1396,14 +1427,13 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         setShowTypePanel={setShowTypePanel}
         setTypeInput={setTypeInput}
         showTypePanel={showTypePanel}
-        isFullscreenLike={Boolean(isFullscreenOverride) || isNativePlayerFullscreen}
+        isFullscreenLike={isDeviceExpanded}
         isStreamRotated={streamRotationEnabled}
         keyboardPanelHost={keyboardPanelHost}
         showDesktopActionControls={showDesktopActionControls || selectedPeripheral}
-        phoneControls={selectedPeripheral}
+        phoneControls={selectedPhone}
         showAppPickerControl={showAppPickerControl && !selectedPeripheral}
-        hidePointerMode={selectedPeripheral}
-        deviceSelector={deviceSelector}
+        hidePointerMode={selectedPhone}
         deviceHardwareButtons={phoneHardwareButtons}
         onDeviceHardwareButton={handlePhoneHardwareButton}
         onCaptureScreenshot={selectedPeripheral ? handleCaptureScreenshot : undefined}
@@ -1415,7 +1445,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     </div>
   );
 
-  const floatingRightContent = showDesktopActionControls || selectedPeripheral
+  const floatingRightContent = isDeviceExpanded && (showDesktopActionControls || selectedPeripheral)
     ? renderKeyboardActionControl()
     : undefined;
 
@@ -1438,12 +1468,12 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             nativeGuestReady: isCustomerHostGuestView(),
             hasSession: Boolean(webRtcSignalingSessionId),
             hasStream: Boolean(webrtcStreamId),
-            hasAgent: Boolean(agentId),
+            hasAgent: Boolean(employeeId),
             deviceScoped: deviceDesktop,
             viewerEligible: shouldUseDedicatedWebRtc,
             viewerAttached: shouldAttachDedicatedWebRtc,
             viewerClaimed: webRtcViewerClaimed,
-            requestEligible: shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(agentId)),
+            requestEligible: shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(employeeId)),
             clientActive: webRtcClientActive,
             runtimeAuthReady: remoteRuntimeAuthReady,
             connected: webRtcConnected,
@@ -1526,37 +1556,39 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         streamType={streamType}
         interactiveContainerRef={interactiveContainerRef}
         keyboardCaptureInputRef={keyboardCaptureInputRef}
-        onClick={isRtcInteractive && !appControlPickerOpen ? handleClick : undefined}
-        onMouseDown={isRtcInteractive && !appControlPickerOpen ? handleMouseDown : undefined}
-        onMouseMove={isRtcInteractive && !appControlPickerOpen ? handleMouseMove : undefined}
-        onMouseUp={isRtcInteractive && !appControlPickerOpen ? handleMouseUp : undefined}
-        onPointerDown={isRtcInteractive && !appControlPickerOpen ? handlePointerDown : undefined}
-        onPointerEnter={isRtcInteractive && !appControlPickerOpen ? handlePointerEnter : undefined}
-        onPointerLeave={isRtcInteractive && !appControlPickerOpen ? handlePointerLeave : undefined}
-        onPointerMove={isRtcInteractive && !appControlPickerOpen ? handlePointerMove : undefined}
-        onPointerUp={isRtcInteractive && !appControlPickerOpen ? handlePointerUp : undefined}
+        onClick={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleClick : undefined}
+        onMouseDown={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleMouseDown : undefined}
+        onMouseMove={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleMouseMove : undefined}
+        onMouseUp={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleMouseUp : undefined}
+        onPointerDown={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handlePointerDown : undefined}
+        onPointerEnter={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handlePointerEnter : undefined}
+        onPointerLeave={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handlePointerLeave : undefined}
+        onPointerMove={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handlePointerMove : undefined}
+        onPointerUp={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handlePointerUp : undefined}
         onPointerCancel={
-          isRtcInteractive && !appControlPickerOpen ? handlePointerCancel : undefined
+          isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handlePointerCancel : undefined
         }
         onLostPointerCapture={
-          isRtcInteractive && !appControlPickerOpen ? handleLostPointerCapture : undefined
+          isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleLostPointerCapture : undefined
         }
-        onDoubleClick={isRtcInteractive && !appControlPickerOpen ? handleDoubleClick : undefined}
-        onContextMenu={isRtcInteractive && !appControlPickerOpen ? handleContextMenu : undefined}
-        onWheel={isRtcInteractive && !appControlPickerOpen ? handleWheel : undefined}
-        onTouchStart={isRtcInteractive && !appControlPickerOpen ? handleTouchStart : undefined}
-        onTouchMove={isRtcInteractive && !appControlPickerOpen ? handleTouchMove : undefined}
-        onTouchEnd={isRtcInteractive && !appControlPickerOpen ? handleTouchEnd : undefined}
-        onTouchCancel={isRtcInteractive && !appControlPickerOpen ? handleTouchCancel : undefined}
-        onKeyDown={isRtcInteractive && !appControlPickerOpen ? handleKeyDown : undefined}
+        onDoubleClick={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleDoubleClick : undefined}
+        onContextMenu={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleContextMenu : undefined}
+        onWheel={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleWheel : undefined}
+        onTouchStart={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleTouchStart : undefined}
+        onTouchMove={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleTouchMove : undefined}
+        onTouchEnd={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleTouchEnd : undefined}
+        onTouchCancel={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleTouchCancel : undefined}
+        onKeyDown={isRtcInteractive && textInputSupported && !appControlPickerOpen ? handleKeyDown : undefined}
         onKeyboardCaptureText={
-          isRtcInteractive && !appControlPickerOpen ? handleKeyboardCaptureInput : undefined
+          isRtcInteractive && textInputSupported && !appControlPickerOpen ? handleKeyboardCaptureInput : undefined
         }
         onKeyboardCaptureKey={
-          isRtcInteractive && !appControlPickerOpen ? key => handleFixedKey(key) : undefined
+          isRtcInteractive && textInputSupported && !appControlPickerOpen ? key => handleFixedKey(key) : undefined
         }
         onDropFiles={
-          isRtcInteractive && !appControlPickerOpen ? handleDropFilesForStream : undefined
+          isRtcInteractive && !appControlPickerOpen &&
+          (!selectedDeviceInterface || selectedDeviceInterface.inputs.includes('fileDrop'))
+            ? handleDropFilesForStream : undefined
         }
         attachmentSessionId={attachmentSessionId}
         webRtcConnected={webRtcConnected}
@@ -1597,7 +1629,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         className="relative z-40 w-full shrink-0 bg-black"
       />
       <AppControlPickerDialog
-        agentId={agentId}
+        employeeId={employeeId}
         deviceId={deviceId}
         isOpen={appControlPickerOpen}
         onClose={() => setAppControlPickerOpen(false)}

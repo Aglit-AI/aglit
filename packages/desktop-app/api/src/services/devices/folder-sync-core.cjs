@@ -107,6 +107,7 @@ class FolderSyncCore {
       const location=this.locations(key.employeeId,key.folderId);
       const record=await json(location.config,null);
       if (!record || record.profile !== this.profile || record.employeeId !== key.employeeId || record.folder.id !== key.folderId) throw Error('Sync configuration binding changed');
+      if(Object.hasOwn(record.scope,'workspaceId')||Object.hasOwn(record.folder.source??{},'workspace_id'))throw Error('Legacy project team metadata requires explicit migration');
       records.push(record);
     }
     return records;
@@ -116,6 +117,8 @@ class FolderSyncCore {
       await this.authorize(scope);
       if(!Array.isArray(folders) || folders.length>16 || new Set(folders.map(f=>f.id)).size!==folders.length) throw Error('At most 16 uniquely identified folders are supported');
       for(const folder of folders) {
+        if(folder.team_id!==undefined&&(!id(folder.team_id)||!folder.account_group_id))throw Error('Project team requires an account group');
+        if(Object.hasOwn(folder.source??{},'workspace_id'))throw Error('Workspace is not a synchronized connection identity');
         if(folder.account_group_id!==undefined&&(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(folder.account_group_id)))throw Error('Invalid account folder identity');
         if(!id(folder.id) || typeof folder.name!=='string' || !folder.name.trim() || folder.name.length>100 || typeof folder.enabled!=='boolean' || !['share','follow'].includes(folder.role) || !Array.isArray(folder.excludes) || folder.excludes.length>64 || folder.excludes.some(v=>typeof v!=='string'||!v||v.length>200||v.includes('\\')||v.split('/').includes('..'))) throw Error('Invalid folder configuration');
         if(folder.role==='share') {
@@ -125,15 +128,15 @@ class FolderSyncCore {
             const privateRoot=path.join(os.homedir(),privateName);
             if(path.resolve(folder.path)===privateRoot||path.resolve(folder.path).startsWith(privateRoot+path.sep))throw Error('Private application and credential directories cannot be shared');
           }
-        } else if(!folder.source || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(folder.source.device_id||'') || !id(folder.source.agent_id) || !id(folder.source.folder_id) || !/^[a-f0-9]{64}$/.test(folder.source.identity_fingerprint||'')) throw Error('Valid source connection details are required');
+        } else if(!folder.source || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(folder.source.device_id||'') || !id(folder.source.employee_id) || !id(folder.source.folder_id) || !/^[a-f0-9]{64}$/.test(folder.source.identity_fingerprint||'')) throw Error('Valid source connection details are required');
       }
       const records=await this.records();
-      const others=records.filter(r=>r.employeeId!==scope.employeeId||r.scope.ownerId!==scope.ownerId||r.scope.agentId!==scope.agentId);
+      const others=records.filter(r=>r.employeeId!==scope.employeeId||r.scope.ownerId!==scope.ownerId||r.scope.employeeId!==scope.employeeId);
       if(others.length+folders.length>256)throw Error('This runtime has reached its synchronized-folder limit');
       for(const folder of folders) {
         const location=this.locations(scope.employeeId,folder.id);
         const existing=await json(location.config,null);
-        if(existing && (existing.profile!==this.profile || existing.scope.ownerId!==scope.ownerId || existing.scope.deviceId!==scope.deviceId || existing.scope.agentId!==scope.agentId)) throw Error('Folder belongs to a different runtime or owner');
+        if(existing && (existing.profile!==this.profile || existing.scope.ownerId!==scope.ownerId || existing.scope.deviceId!==scope.deviceId || existing.scope.employeeId!==scope.employeeId)) throw Error('Folder belongs to a different runtime or owner');
         if(existing && existing.folder.role!==folder.role) throw Error('Create a new folder when changing its direction');
         if(existing && folder.role==='follow' && JSON.stringify(existing.folder.source)!==JSON.stringify(folder.source)) throw Error('Create a new folder when changing its source');
         await this.authorize(scope);
@@ -150,7 +153,7 @@ class FolderSyncCore {
       await atomic(this.index,JSON.stringify([...others.map(r=>({employeeId:r.employeeId,folderId:r.folder.id})),...folders.map(f=>({employeeId:scope.employeeId,folderId:f.id}))]));
       const enabled=new Set(folders.filter(folder=>folder.enabled).map(folder=>folder.id));
       for(const binding of this.outbound.keys()){const [owner,employee,folder]=JSON.parse(binding);if(owner===scope.ownerId&&employee===scope.employeeId&&!enabled.has(folder))this.outbound.delete(binding);}
-      for(const binding of this.sessions.keys()){const [owner,employee,agent,folder]=JSON.parse(binding);if(owner===scope.ownerId&&employee===scope.employeeId&&agent===scope.agentId&&!enabled.has(folder))this.sessions.delete(binding);}
+      for(const binding of this.sessions.keys()){const [owner,employee,agent,folder]=JSON.parse(binding);if(owner===scope.ownerId&&employee===scope.employeeId&&agent===scope.employeeId&&!enabled.has(folder))this.sessions.delete(binding);}
       if(this.timer)await this.refreshWatches(await this.records());
       return this.list(scope);
     });
@@ -158,7 +161,7 @@ class FolderSyncCore {
   }
   async list(scope) {
     await this.authorize(scope);
-    const records=(await this.records()).filter(r=>r.employeeId===scope.employeeId&&r.scope.ownerId===scope.ownerId&&r.scope.agentId===scope.agentId);
+    const records=(await this.records()).filter(r=>r.employeeId===scope.employeeId&&r.scope.ownerId===scope.ownerId&&r.scope.employeeId===scope.employeeId);
     const budget=await json(path.join(this.root,'.profiles',this.profile+'.sync-budget.json'),{});
     const transferred=budget.day===new Date(this.now()).toISOString().slice(0,10)?budget.bytes||0:0;
     return Promise.all(records.map(async record=>{
@@ -172,7 +175,7 @@ class FolderSyncCore {
   }
   async shared(scope,folderId) {
     await this.authorize(scope);
-    const record=(await this.records()).find(r=>r.employeeId===scope.employeeId&&r.scope.agentId===scope.agentId&&r.scope.ownerId===scope.ownerId&&r.folder.id===folderId&&r.folder.enabled);
+    const record=(await this.records()).find(r=>r.employeeId===scope.employeeId&&r.scope.employeeId===scope.employeeId&&r.scope.ownerId===scope.ownerId&&r.folder.id===folderId&&r.folder.enabled);
     if(!record) throw Error('Source folder is not shared');
     return record;
   }
@@ -460,7 +463,7 @@ class FolderSyncCore {
   async exchange(scope,input) {
     const record=await this.shared(scope,input.folder_id);
     for(const [key,session]of this.sessions)if(session.expires<this.now())this.sessions.delete(key);
-    const binding=JSON.stringify([scope.ownerId,scope.employeeId,scope.agentId,input.folder_id,input.session_id]);
+    const binding=JSON.stringify([scope.ownerId,scope.employeeId,scope.employeeId,input.folder_id,input.session_id]);
     let session=this.sessions.get(binding);
     if(!session){if(this.sessions.size>=4||input.offset!==0)throw Error('Synchronization session unavailable; retry later');
       session={state:null,incoming:[],size:0,outgoing:null,offset:0,expires:this.now()+600000,busy:false,wantBlock:[]};this.sessions.set(binding,session);
@@ -530,7 +533,7 @@ class FolderSyncCore {
           const generated=context.document.generate(state);state=generated[0];outgoing=generated[1];});
         if(!outgoing&&response.idle&&!peerWant.length&&!missing){
           const source=record.folder.source;
-          if(source&&['device_id','agent_id','folder_id','identity_fingerprint'].every(key=>source[key]===peer[key]))
+          if(source&&['device_id','employee_id','folder_id','identity_fingerprint'].every(key=>source[key]===peer[key]))
             await this.locked(record,async context=>{if(context.receipt.initializing)await this.apply(record,context,true);});
           this.outbound.delete(binding);return false;
         }
@@ -548,8 +551,8 @@ class FolderSyncCore {
       let members,initialRevision;
       await this.locked(record,async context=>{initialRevision=context.receipt.revision;await this.capture(record,context,resolvePaths);members=context.document.members();});
       const unique=new Map();if(record.folder.source)unique.set(JSON.stringify(record.folder.source),record.folder.source);
-      for(const member of members){if(member.device_id===scope.deviceId&&member.agent_id===scope.agentId&&member.folder_id===folderId)continue;
-        if(!id(member.agent_id)||!id(member.folder_id)||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(member.device_id||'')||!/^[a-f0-9]{64}$/.test(member.identity_fingerprint||''))throw Error('Invalid synchronized peer');
+      for(const member of members){if(member.device_id===scope.deviceId&&member.employee_id===scope.employeeId&&member.folder_id===folderId)continue;
+        if(Object.hasOwn(member,'workspace_id')||!id(member.employee_id)||!id(member.folder_id)||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(member.device_id||'')||!/^[a-f0-9]{64}$/.test(member.identity_fingerprint||''))throw Error('Invalid synchronized peer');
         unique.set(JSON.stringify(member),member);
       }
       const failures=[];let connected=0,pending=false;

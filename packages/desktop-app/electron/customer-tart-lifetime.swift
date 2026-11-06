@@ -473,8 +473,8 @@ final class WarmHostHandoff {
         directories = try [profile, profile + "/host-generations", generation].map { ($0, try directory($0)) }
         _ = try canonical(candidateBundle)
         self.oldOwner = owner; oldNonce = nonce; self.endpoint = endpoint; self.originalMaterial = originalMaterial
-        preservation = ["bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootAgentId"].reduce(into: [:]) { $0[$1] = frame[$1] as? String }
-        try need(matches(preservation["bootSessionUuid"] ?? "", "^[A-Fa-f0-9-]{36}$") && matches(preservation["rootAgentId"] ?? "", "^[a-f0-9-]{36}$") && ["enrollmentSha256", "guestStateSha256"].allSatisfy { matches(preservation[$0] ?? "", "^[a-f0-9]{64}$") })
+        preservation = ["bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootEmployeeId"].reduce(into: [:]) { $0[$1] = frame[$1] as? String }
+        try need(matches(preservation["bootSessionUuid"] ?? "", "^[A-Fa-f0-9-]{36}$") && matches(preservation["rootEmployeeId"] ?? "", "^[a-f0-9-]{36}$") && ["enrollmentSha256", "guestStateSha256"].allSatisfy { matches(preservation[$0] ?? "", "^[a-f0-9]{64}$") })
         let receipt = generation + "/receipt.json"
         let (fd, stamp) = try regular(receipt, maximum: 65536, privateFile: true)
         receiptFD = fd; receiptStamp = stamp
@@ -599,7 +599,7 @@ final class RetainedFactoryMaterial {
         let entry = try hostEntry(currentBundle)
         let generation = profile + "/host-generations/" + entry.0
         try need(currentBundle == generation + "/Aglit AI.app")
-        let baseKeys: Set<String> = ["kind", "requestId", "sessionId", "sourceCommit", "version", "receiptSha256", "endpoint", "phase", "oldOwnerPid", "oldOwnerSeconds", "oldOwnerMicros", "bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootAgentId", "originalBundle", "catalogPath", "catalogSha256", "tartExecutable"]
+        let baseKeys: Set<String> = ["kind", "requestId", "sessionId", "sourceCommit", "version", "receiptSha256", "endpoint", "phase", "oldOwnerPid", "oldOwnerSeconds", "oldOwnerMicros", "bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootEmployeeId", "originalBundle", "catalogPath", "catalogSha256", "tartExecutable"]
         func readRecord(_ stage: String, keys: Set<String>) throws -> [String: Any] {
             let name = generation + "/guardian-warm-" + stage + ".json"
             let (fd, stamp) = try regular(name, maximum: 8192, privateFile: true)
@@ -835,7 +835,7 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String, retaine
                     try need(input["kind"] as? String == "aglit-customer-tart-lifetime-update-claim-v1" && matches(claimNonce, "^[0-9a-f]{64}$") && input["sessionId"] as? String == session && input["vmId"] as? String == vm && input["configurationSha256"] as? String == configurationHash)
                     let candidate = try checkReplacement(actual); try vmLive()
                     try writePublic(accepted, admission("aglit-customer-tart-lifetime-continued-v1", nonce: claimNonce, peerPid: actual.pid, ownerPid: candidate.pid), until: now() + 2)
-                    try writePublic(accepted, ["kind":"aglit-customer-tart-lifetime-context-v1", "catalogPath":try material(catalogFD,catalogPath,catalogStamp), "catalogSha256":catalogHash,"originalBundle":try originalBundle(), "tartExecutable":try material(tartFD,executable,tartStamp), "endpoint":endpoint.path, "sessionId":session,"bootSessionUuid":bootSession,"enrollmentSha256":enrollmentHash,"guestStateSha256":guestStateHash,"rootAgentId":rootAgent], until: now() + 2)
+                    try writePublic(accepted, ["kind":"aglit-customer-tart-lifetime-context-v1", "catalogPath":try material(catalogFD,catalogPath,catalogStamp), "catalogSha256":catalogHash,"originalBundle":try originalBundle(), "tartExecutable":try material(tartFD,executable,tartStamp), "endpoint":endpoint.path, "sessionId":session,"bootSessionUuid":bootSession,"enrollmentSha256":enrollmentHash,"guestStateSha256":guestStateHash,"rootEmployeeId":rootAgent], until: now() + 2)
                     try writePublic(accepted, ["kind":"aglit-customer-tart-lifetime-private-vnc-v1", "bytes":tart.privateVnc.base64EncodedString()], until: now() + 2)
                     if activeInput > 3 { close(activeInput) }
                     activeInput = accepted; activeOutput = accepted; buffered.removeAll(); nonce = claimNonce
@@ -912,7 +912,7 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String, retaine
                 armRequest = true
                 try need(!held && warm == nil && occurrence(try NativeProcess(currentOwner.pid), currentOwner) && !tart.privateVnc.isEmpty)
                 currentOwner = try NativeProcess(currentOwner.pid)
-                let frame = try object(buffered, keys: ["kind", "nonce", "requestId", "nextSourceCommit", "nextVersion", "receiptSha256", "bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootAgentId"])
+                let frame = try object(buffered, keys: ["kind", "nonce", "requestId", "nextSourceCommit", "nextVersion", "receiptSha256", "bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootEmployeeId"])
                 try need(frame["nonce"] as? String == nonce)
                 let previous = try hostEntry(ownerBundle)
                 try need(frame["nextSourceCommit"] as? String != previous.0 && frame["nextVersion"] as? String != previous.1)
@@ -947,10 +947,10 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String, retaine
             } else if raw["kind"] as? String == "aglit-customer-tart-lifetime-update-v1" {
                 armRequest=true
                 try need(!held && warm == nil && pendingOwner == nil)
-                let arm = try object(buffered, keys: ["kind", "nonce", "nextSourceCommit", "nextVersion", "bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootAgentId"])
+                let arm = try object(buffered, keys: ["kind", "nonce", "nextSourceCommit", "nextVersion", "bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootEmployeeId"])
                 try need(arm["nonce"] as? String == nonce)
                 let source = arm["nextSourceCommit"] as! String; let version = arm["nextVersion"] as! String
-                let boot = arm["bootSessionUuid"] as! String; let enrollment = arm["enrollmentSha256"] as! String; let state = arm["guestStateSha256"] as! String;let agent = arm["rootAgentId"] as! String
+                let boot = arm["bootSessionUuid"] as! String; let enrollment = arm["enrollmentSha256"] as! String; let state = arm["guestStateSha256"] as! String;let agent = arm["rootEmployeeId"] as! String
                 try need(matches(boot,"^[A-Fa-f0-9-]{36}$") && matches(enrollment,"^[a-f0-9]{64}$") && matches(state,"^[a-f0-9]{64}$") && !tart.privateVnc.isEmpty && matches(agent,"^[a-f0-9-]{36}$"))
                 try need(matches(source,"^[0-9a-f]{40}$") && matches(version,"^[0-9]+\\.[0-9]+\\.[0-9]+$"))
                 let previous = try hostEntry(bundle); try need(source != previous.0 && version != previous.1)
@@ -1044,8 +1044,8 @@ func runProxy(parent: NativeProcess, bundle: String, standby: Bool = false) thro
             let kind = value["kind"] as? String
             let keys: Set<String>
             switch kind {
-            case "aglit-customer-tart-lifetime-update-v1": keys = ["kind","nonce","nextSourceCommit","nextVersion","bootSessionUuid","enrollmentSha256","guestStateSha256","rootAgentId"]
-            case "aglit-customer-tart-lifetime-warm-prepare-v1": keys = ["kind","nonce","requestId","nextSourceCommit","nextVersion","receiptSha256","bootSessionUuid","enrollmentSha256","guestStateSha256","rootAgentId"]
+            case "aglit-customer-tart-lifetime-update-v1": keys = ["kind","nonce","nextSourceCommit","nextVersion","bootSessionUuid","enrollmentSha256","guestStateSha256","rootEmployeeId"]
+            case "aglit-customer-tart-lifetime-warm-prepare-v1": keys = ["kind","nonce","requestId","nextSourceCommit","nextVersion","receiptSha256","bootSessionUuid","enrollmentSha256","guestStateSha256","rootEmployeeId"]
             case "aglit-customer-tart-lifetime-warm-status-v1", "aglit-customer-tart-lifetime-warm-abort-v1", "aglit-customer-tart-lifetime-warm-complete-v1": keys = ["kind","nonce","requestId","sessionId"]
             case "aglit-customer-tart-lifetime-warm-commit-v1": keys = ["kind","nonce","requestId","sessionId","candidatePid","candidateSeconds","candidateMicros","readyProofSha256"]
             case "aglit-customer-tart-lifetime-lease-v1": keys = ["kind","nonce"]

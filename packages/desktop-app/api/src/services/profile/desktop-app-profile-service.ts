@@ -36,7 +36,7 @@ export interface DesktopAppProfile {
    */
   importSource?: {
     /** Original resource ID from the source package/archive */
-    agentId: string;
+    employeeId: string;
     /** ISO timestamp when the profile was imported */
     importedAt: string;
     /** Optional source URL/identifier */
@@ -243,11 +243,6 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
   private async initialize(): Promise<void> {
     await this.loadProfiles();
     await this.ensureManagedProfiles();
-  }
-
-  private isManagedProfile(settings?: DesktopAppProfileSettings | null): boolean {
-    const metadata = settings?.metadata as DesktopAppProfileSettingsDefinition['metadata'];
-    return Boolean(metadata && (metadata as { managed?: boolean }).managed);
   }
 
   private async loadProfiles(): Promise<void> {

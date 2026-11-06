@@ -8,8 +8,6 @@ import {
 import { singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
-
-type WindowsToolCtor = new () => BaseTool;
 @singleton()
 export class WindowsProvider {
   name = 'windows';
@@ -21,25 +19,6 @@ export class WindowsProvider {
 
   hasTool(toolId: string): boolean {
     return this.tools.has(toolId);
-  }
-
-  private registerTools(toolClasses: WindowsToolCtor[], throwOnError: boolean) {
-    for (const ToolClass of toolClasses) {
-      try {
-        const tool = new ToolClass();
-        if (!tool.id || !tool.name || typeof tool.execute !== 'function') {
-          throw new Error(
-            `Tool ${ToolClass.name} does not implement required interface (id/name/execute)`
-          );
-        }
-        this.tools.set(tool.id, tool);
-      } catch (error) {
-        console.error(`[WindowsProvider] Failed to register tool ${ToolClass.name}:`, error);
-        if (throwOnError) {
-          throw error;
-        }
-      }
-    }
   }
 
   async callTool(

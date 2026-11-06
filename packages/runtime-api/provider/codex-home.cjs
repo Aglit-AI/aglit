@@ -5,7 +5,7 @@ const { validateCodexHistoryBinding } = require('./codex-history.cjs');
 
 /** Pure path selection for an admitted employee/account; does not discover, copy or create homes. */
 function resolveCodexEmployeeHome(scope, binding) {
-  for (const key of ['employeeRoot', 'originalDeviceId', 'agentId', 'accountNamespace']) {
+  for (const key of ['employeeRoot', 'originalDeviceId', 'employeeId', 'accountNamespace']) {
     if (typeof scope[key] !== 'string' || !scope[key].trim())
       throw new Error(`An admitted native ${key} is required`);
   }

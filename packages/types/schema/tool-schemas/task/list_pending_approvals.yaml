@@ -35,7 +35,7 @@ $defs:
             [
               tool_execution_id,
               session_id,
-              agent_id,
+              employee_id,
               device_id,
               tool_name,
               requested_at,
@@ -45,7 +45,6 @@ $defs:
           properties:
             tool_execution_id: { type: string }
             session_id: { type: string }
-            agent_id: { type: string }
             employee_id: { type: string }
             device_id: { type: string }
             tool_name: { type: string }

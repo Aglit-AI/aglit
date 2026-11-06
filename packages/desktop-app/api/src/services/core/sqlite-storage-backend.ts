@@ -38,7 +38,7 @@ const createBackendDiagnostics = require('./sqlite-storage-diagnostics.cjs')
 
 const classifyStorageRequest = require('./sqlite-storage-request-scope.cjs') as (message: {
   operation: StorageOperation; namespace: string; action?: unknown; payload?: unknown;
-}) => { read: boolean; scope: string };
+}) => { read: boolean; scope: string; additionalScopes?: string[] };
 
 type PendingRequest = {
   resolve: (value: unknown) => void;
@@ -524,7 +524,7 @@ export class SqliteStorageBackend {
       try { this.worker.postMessage(request.message); }
       catch (error) {
         this.pending.delete(response.id);
-        request.reject(error);
+        request.reject(error instanceof Error ? error : new Error('SQLite worker request could not be posted'));
       }
       return;
     }

@@ -340,7 +340,7 @@ export class UserInformationService {
 
   /**
    * Get the default LLM provider based on user settings
-   * Falls back to 'aglit' when not explicitly set
+   * Falls back to 'codex' when not explicitly set
    */
   async getDefaultProvider(userId: string = 'default-user'): Promise<Provider | null> {
     try {
@@ -361,9 +361,6 @@ export class UserInformationService {
           if (provider === 'gemini') {
             return 'gemini';
           }
-          if (provider === 'aglit') {
-            return 'aglit';
-          }
         } catch (systemError) {
           console.warn(
             '⚠️ [UserInformationService] Failed to read system provider setting:',
@@ -371,10 +368,10 @@ export class UserInformationService {
           );
         }
       }
-      return 'aglit';
+      return 'codex';
     } catch (error) {
       console.error('❌ [UserInformationService] Failed to get default provider:', error);
-      return 'aglit';
+      return 'codex';
     }
   }
 

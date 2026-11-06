@@ -144,14 +144,14 @@ const { handleGetEstablishedRemoteAuthSession } = load(section(authSource,
   resolveReferenceAccessForRequest: async () => ({ workspaceId: 'workspace-secret' }),
   normalizeAllowedEmailPatterns: () => [],
   isCurrentEmailAllowed: async () => true,
-  resolveWorkspaceAuthAgentId: async () => 'agent-secret',
+  resolveWorkspaceAuthEmployeeId: async () => 'agent-secret',
   resolveScopedOwnerSessionPayload: async () => null,
   identityProofResponse,
   buildRemoteSessionAuthSuccessPayload: (admitted, token) => ({
     authenticated: true, sessionId: admitted.sessionId, sessionToken: token,
     serverEncryptionPublicKey: admitted.encryptionServerPublicKey,
   }),
-  buildRemoteResolvedContextPayload: async () => ({ resolvedAgentId: 'agent-secret' }),
+  buildRemoteResolvedContextPayload: async () => ({ resolvedEmployeeId: 'agent-secret' }),
 }, ['handleGetEstablishedRemoteAuthSession']);
 
 test('established auth GET sends only bound ciphertext and no session cookie', async () => {
@@ -174,7 +174,7 @@ test('established auth GET sends only bound ciphertext and no session cookie', a
     sessionId: 'session-secret',
     sessionToken: 'session-secret-token',
     serverEncryptionPublicKey: 'desktop-encryption-public-key',
-    resolvedAgentId: 'agent-secret',
+    resolvedEmployeeId: 'agent-secret',
     aglitAccess: { workspaceId: 'workspace-secret' },
     deviceIdentityProof: { proof: 'bound-proof' },
   });
@@ -231,7 +231,7 @@ const { handleCreatePublicRouteAuthSession } = load(section(authSource,
     res.json({ authenticated: false, pairing: body.pairing });
     return true;
   },
-  resolveWorkspaceAuthAgentId: async () => 'public-agent',
+  resolveWorkspaceAuthEmployeeId: async () => 'public-agent',
   RemoteAccessAssetsServer: { loadChatResources: async () => ({ chatConfig: {} }) },
   createPublicRouteAuthSession: async (_req, res) => {
     creationCalls.push('public-email-handler');
@@ -292,7 +292,7 @@ const { handleGetPublicRouteAuthState } = load(section(authSource,
   getRemoteSessionToken: req => req.headers?.['x-aglit-remote-session'] ?? null,
   identityProofResponse: () => scopedGetCalls.push('proof-wrapper'),
   handleDeviceRemoteRouteAuthState: async () => false,
-  resolveWorkspaceAuthAgentId: async () => 'agent-1',
+  resolveWorkspaceAuthEmployeeId: async () => 'agent-1',
   RemoteAccessAssetsServer: { loadChatResources: async () => ({ chatConfig: {} }) },
   resolvePublicEmailAccess: async () => ({
     allowedEmailPatterns: [], referenceAccess: { workspaceId: 'workspace-1' },
@@ -336,7 +336,7 @@ test('reference-scoped legacy GET cannot restore or rotate a plaintext session',
   assert.equal(bootstrap.body.sessionToken, undefined);
   assert.equal(bootstrap.body.sessionId, undefined);
   assert.equal(bootstrap.body.sessionOwnerToken, undefined);
-  assert.equal(bootstrap.body.resolvedAgentId, undefined);
+  assert.equal(bootstrap.body.resolvedEmployeeId, undefined);
   assert.equal(bootstrap.body.workspaceId, undefined);
   assert.equal(bootstrap.body.runtimeConfig, undefined);
   assert.equal(bootstrap.body.aglitAccess, undefined);
@@ -359,7 +359,7 @@ test('device key-enrollment GET returns no workspace or runtime configuration', 
     normalizeAllowedEmailPatterns: () => [],
     isCurrentEmailAllowed: async () => true,
     extractExpectedDeviceId: () => 'device-1',
-    resolveWorkspaceAuthAgentId: async () => 'agent-1',
+    resolveWorkspaceAuthEmployeeId: async () => 'agent-1',
     getSystemSettingsService: () => ({ isAnywhereAccessTwoFactorRequired: async () => false }),
     buildRemoteResolvedContextPayload: async () => { throw new Error('Unexpected plaintext workspace context'); },
   }, ['handleDeviceRemoteRouteAuthState']);

@@ -10,7 +10,7 @@ export type RemoteDesktopInputTargetScope = {
 type DirectWebRtcSessionScope = {
   chatSessionId: string;
   streamId: string;
-  agentId?: string;
+  employeeId?: string;
   target?: { streamType?: string; registeredDeviceId?: string };
 };
 
@@ -34,7 +34,7 @@ export const isAuthorizedRemoteDesktopInputTarget = (input: {
   activeStream: Record<string, unknown> | null;
   chatSessionId: string;
   directSession: DirectWebRtcSessionScope | null;
-  requestAgentId: string;
+  requestEmployeeId: string;
   target: RemoteDesktopInputTargetScope;
 }): boolean => {
   if (input.target.chatSessionId !== input.chatSessionId) return false;
@@ -44,7 +44,7 @@ export const isAuthorizedRemoteDesktopInputTarget = (input: {
       input.directSession.streamId === input.target.streamId &&
       input.directSession.target?.streamType === input.target.streamType &&
       input.directSession.target?.registeredDeviceId === input.target.registeredDeviceId &&
-      (!input.target.registeredDeviceId || input.directSession.agentId === input.requestAgentId)
+      (!input.target.registeredDeviceId || input.directSession.employeeId === input.requestEmployeeId)
     );
   }
 
@@ -55,10 +55,10 @@ export const isAuthorizedRemoteDesktopInputTarget = (input: {
   const stream = input.activeStream;
   if (!stream || readString(stream.status) !== 'running') return false;
   const streamSessionId = readString(stream.sessionId);
-  const streamAgentId = readString(stream.agentId);
+  const streamEmployeeId = readString(stream.employeeId);
   const streamId = readString(stream.streamId);
   if (streamSessionId && streamSessionId !== input.chatSessionId) return false;
-  if (streamAgentId && streamAgentId !== input.requestAgentId) return false;
+  if (streamEmployeeId && streamEmployeeId !== input.requestEmployeeId) return false;
   if (streamId && streamId !== input.target.streamId) return false;
   return resolveActiveStreamType(stream) === input.target.streamType;
 };

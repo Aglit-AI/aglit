@@ -5,7 +5,7 @@ import * as path from 'path';
 
 import type { LiveStream } from '@aglit-ai/types';
 
-import { readSessionAgentIdFromPath } from '../services/chat/session-path-resolver';
+import { readSessionEmployeeIdFromPath } from '../services/chat/session-path-resolver';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { LiveStreamEventStore } from '../runtime/desktop-streams';
@@ -20,9 +20,9 @@ export interface SessionLiveStreamRouterDependencies {
 }
 
 interface LiveStreamFanoutSnapshot {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
-  sourceAgentIds: string[];
+  sourceEmployeeIds: string[];
   events: LiveStream[];
   snapshots: Record<string, LiveStream> | null;
   totalEvents: number;
@@ -74,13 +74,13 @@ const getLiveStreamFanoutCacheMs = (): number => {
 };
 
 const buildLiveStreamFanoutKey = (
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   agentCandidates: string[],
   includeSnapshots: boolean
 ): string =>
   [
-    agentId,
+    employeeId,
     sessionId,
     includeSnapshots ? 'snapshots' : 'events',
     [...agentCandidates].sort().join(','),
@@ -299,7 +299,7 @@ const filterSnapshotsByAppId = (
 
 const normalizeAssetPathForRequest = (
   value: string,
-  requestedAgentId: string,
+  requestedEmployeeId: string,
   sessionId: string
 ): string => {
   if (!value) {
@@ -329,7 +329,7 @@ const normalizeAssetPathForRequest = (
 
 const normalizeSnapshotForRequest = (
   snapshot: LiveStream,
-  requestedAgentId: string,
+  requestedEmployeeId: string,
   sessionId: string
 ): LiveStream => {
   const normalizedOfficeSnapshot = normalizeOfficePhotoSnapshot(snapshot);
@@ -345,7 +345,7 @@ const normalizeSnapshotForRequest = (
         }
         const normalizedPath = normalizeAssetPathForRequest(
           record.path,
-          requestedAgentId,
+          requestedEmployeeId,
           sessionId
         );
         if (normalizedPath === record.path) {
@@ -371,20 +371,20 @@ const normalizeSnapshotForRequest = (
 
 const normalizeEventsForRequest = (
   events: LiveStream[],
-  requestedAgentId: string,
+  requestedEmployeeId: string,
   sessionId: string
 ): LiveStream[] =>
-  events.map(event => normalizeSnapshotForRequest(event, requestedAgentId, sessionId));
+  events.map(event => normalizeSnapshotForRequest(event, requestedEmployeeId, sessionId));
 
-const normalizeAgentId = (value: string): string => value.trim();
+const normalizeEmployeeId = (value: string): string => value.trim();
 
 const candidateAgentsForSession = (
-  requestedAgentId: string,
+  requestedEmployeeId: string,
   sessionId: string,
   storageManager?: FileStorageManager
 ): string[] => {
-  const normalizedRequestedAgentId = normalizeAgentId(requestedAgentId);
-  const candidates: string[] = [normalizedRequestedAgentId];
+  const normalizedRequestedEmployeeId = normalizeEmployeeId(requestedEmployeeId);
+  const candidates: string[] = [normalizedRequestedEmployeeId];
 
   try {
     if (!storageManager) {
@@ -396,13 +396,13 @@ const candidateAgentsForSession = (
     if (!fs.existsSync(sessionPath)) {
       return candidates;
     }
-    const configuredAgentId = readSessionAgentIdFromPath(sessionPath);
+    const configuredEmployeeId = readSessionEmployeeIdFromPath(sessionPath);
     if (
-      configuredAgentId &&
-      configuredAgentId !== normalizedRequestedAgentId &&
-      !candidates.includes(configuredAgentId)
+      configuredEmployeeId &&
+      configuredEmployeeId !== normalizedRequestedEmployeeId &&
+      !candidates.includes(configuredEmployeeId)
     ) {
-      candidates.push(configuredAgentId);
+      candidates.push(configuredEmployeeId);
     }
   } catch (error) {
     console.warn(
@@ -435,8 +435,8 @@ const mergeEventsAcrossAgents = (
 
   const merged: LiveStream[] = [];
   const seenEventKeys = new Set<string>();
-  for (const candidateAgentId of agentCandidates) {
-    const candidateEvents = liveStreamEventStore.loadEvents(candidateAgentId, sessionId);
+  for (const candidateEmployeeId of agentCandidates) {
+    const candidateEvents = liveStreamEventStore.loadEvents(candidateEmployeeId, sessionId);
     for (const event of candidateEvents) {
       const key = eventIdentityKey(event);
       if (seenEventKeys.has(key)) {
@@ -610,12 +610,12 @@ const mergeSnapshotsAcrossAgents = async (
   liveStreamStateService: StreamStateRepository,
   agentCandidates: string[],
   sessionId: string,
-  requestedAgentId: string
+  requestedEmployeeId: string
 ): Promise<Record<string, LiveStream>> => {
   const merged = new Map<string, LiveStream>();
-  for (const candidateAgentId of agentCandidates) {
+  for (const candidateEmployeeId of agentCandidates) {
     const snapshots = await liveStreamStateService.loadStateWithFramesAsync(
-      candidateAgentId,
+      candidateEmployeeId,
       sessionId
     );
     for (const [streamId, snapshotValue] of Object.entries(snapshots)) {
@@ -631,7 +631,7 @@ const mergeSnapshotsAcrossAgents = async (
   }
 
   const normalizedEntries = Array.from(merged.entries()).map(([mergeKey, snapshot]) => {
-    const normalizedSnapshot = normalizeSnapshotForRequest(snapshot, requestedAgentId, sessionId);
+    const normalizedSnapshot = normalizeSnapshotForRequest(snapshot, requestedEmployeeId, sessionId);
     const normalizedStreamId =
       typeof normalizedSnapshot.streamId === 'string' &&
       normalizedSnapshot.streamId.trim().length > 0
@@ -645,14 +645,14 @@ const mergeSnapshotsAcrossAgents = async (
 const buildLiveStreamFanoutSnapshot = async (
   liveStreamEventStore: LiveStreamEventStore,
   liveStreamStateService: StreamStateRepository | undefined,
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   agentCandidates: string[],
   includeSnapshots: boolean
 ): Promise<LiveStreamFanoutSnapshot> => {
   const events = normalizeEventsForRequest(
     mergeEventsAcrossAgents(liveStreamEventStore, agentCandidates, sessionId),
-    agentId,
+    employeeId,
     sessionId
   );
   const snapshots =
@@ -661,13 +661,13 @@ const buildLiveStreamFanoutSnapshot = async (
           liveStreamStateService,
           agentCandidates,
           sessionId,
-          agentId
+          employeeId
         )
       : null;
   return {
-    agentId,
+    employeeId,
     sessionId,
-    sourceAgentIds: agentCandidates,
+    sourceEmployeeIds: agentCandidates,
     events,
     snapshots,
     totalEvents: events.length,
@@ -677,7 +677,7 @@ const buildLiveStreamFanoutSnapshot = async (
 const getLiveStreamFanoutSnapshot = async (
   liveStreamEventStore: LiveStreamEventStore,
   liveStreamStateService: StreamStateRepository | undefined,
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   agentCandidates: string[],
   includeSnapshots: boolean
@@ -687,7 +687,7 @@ const getLiveStreamFanoutSnapshot = async (
     return buildLiveStreamFanoutSnapshot(
       liveStreamEventStore,
       liveStreamStateService,
-      agentId,
+      employeeId,
       sessionId,
       agentCandidates,
       includeSnapshots
@@ -695,7 +695,7 @@ const getLiveStreamFanoutSnapshot = async (
   }
 
   const now = Date.now();
-  const key = buildLiveStreamFanoutKey(agentId, sessionId, agentCandidates, includeSnapshots);
+  const key = buildLiveStreamFanoutKey(employeeId, sessionId, agentCandidates, includeSnapshots);
   const cached = liveStreamFanoutCache.get(key);
   if (cached?.snapshot && cached.expiresAt > now) {
     return cached.snapshot;
@@ -709,7 +709,7 @@ const getLiveStreamFanoutSnapshot = async (
       buildLiveStreamFanoutSnapshot(
         liveStreamEventStore,
         liveStreamStateService,
-        agentId,
+        employeeId,
         sessionId,
         agentCandidates,
         includeSnapshots
@@ -767,12 +767,12 @@ export function createSessionLiveStreamRouter(
     specificStreamId?: string
   ): Promise<void> => {
     const { sessionId } = req.params;
-    const agentId =
-      typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
-        ? req.query.agentId.trim()
-        : typeof (req as Request & { agentId?: unknown }).agentId === 'string' &&
-            (req as Request & { agentId?: string }).agentId!.trim().length > 0
-          ? (req as Request & { agentId?: string }).agentId!.trim()
+    const employeeId =
+      typeof req.query.employeeId === 'string' && req.query.employeeId.trim().length > 0
+        ? req.query.employeeId.trim()
+        : typeof (req as Request & { employeeId?: unknown }).employeeId === 'string' &&
+            (req as Request & { employeeId?: string }).employeeId!.trim().length > 0
+          ? (req as Request & { employeeId?: string }).employeeId!.trim()
           : 'root-agent';
     if (!sessionId) {
       res.status(400).json({
@@ -787,11 +787,11 @@ export function createSessionLiveStreamRouter(
     const sinceTimestamp = parseTimestamp(req.query.since);
     const includeSnapshots = parseBooleanFlag(req.query.includeSnapshots, false);
 
-    const agentCandidates = candidateAgentsForSession(agentId, sessionId, storageManager);
+    const agentCandidates = candidateAgentsForSession(employeeId, sessionId, storageManager);
     const fanoutSnapshot = await getLiveStreamFanoutSnapshot(
       liveStreamEventStore,
       liveStreamStateService,
-      agentId,
+      employeeId,
       sessionId,
       agentCandidates,
       includeSnapshots
@@ -819,9 +819,9 @@ export function createSessionLiveStreamRouter(
 
       res.json({
         success: true,
-        agentId: fanoutSnapshot.agentId,
+        employeeId: fanoutSnapshot.employeeId,
         sessionId: fanoutSnapshot.sessionId,
-        sourceAgentIds: fanoutSnapshot.sourceAgentIds,
+        sourceEmployeeIds: fanoutSnapshot.sourceEmployeeIds,
         streamId: requestedStreamId,
         events: filtered,
         totalEvents: fanoutSnapshot.totalEvents,
@@ -832,9 +832,9 @@ export function createSessionLiveStreamRouter(
 
     res.json({
       success: true,
-      agentId: fanoutSnapshot.agentId,
+      employeeId: fanoutSnapshot.employeeId,
       sessionId: fanoutSnapshot.sessionId,
-      sourceAgentIds: fanoutSnapshot.sourceAgentIds,
+      sourceEmployeeIds: fanoutSnapshot.sourceEmployeeIds,
       events: windowedEvents,
       snapshots,
       totalEvents: fanoutSnapshot.totalEvents,
@@ -869,12 +869,12 @@ export function createSessionLiveStreamRouter(
     method: 'GET',
     handler: async (req: Request, res: Response) => {
       const { sessionId, appId } = req.params;
-      const agentId =
-        typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
-          ? req.query.agentId.trim()
-          : typeof (req as Request & { agentId?: unknown }).agentId === 'string' &&
-              (req as Request & { agentId?: string }).agentId!.trim().length > 0
-            ? (req as Request & { agentId?: string }).agentId!.trim()
+      const employeeId =
+        typeof req.query.employeeId === 'string' && req.query.employeeId.trim().length > 0
+          ? req.query.employeeId.trim()
+          : typeof (req as Request & { employeeId?: unknown }).employeeId === 'string' &&
+              (req as Request & { employeeId?: string }).employeeId!.trim().length > 0
+            ? (req as Request & { employeeId?: string }).employeeId!.trim()
             : 'root-agent';
       if (!sessionId || !appId) {
         res.status(400).json({
@@ -890,11 +890,11 @@ export function createSessionLiveStreamRouter(
       const sinceTimestamp = parseTimestamp(req.query.since);
       const includeSnapshots = parseBooleanFlag(req.query.includeSnapshots, false);
 
-      const agentCandidates = candidateAgentsForSession(agentId, sessionId, storageManager);
+      const agentCandidates = candidateAgentsForSession(employeeId, sessionId, storageManager);
       const fanoutSnapshot = await getLiveStreamFanoutSnapshot(
         liveStreamEventStore,
         liveStreamStateService,
-        agentId,
+        employeeId,
         sessionId,
         agentCandidates,
         includeSnapshots
@@ -908,9 +908,9 @@ export function createSessionLiveStreamRouter(
 
       res.json({
         success: true,
-        agentId: fanoutSnapshot.agentId,
+        employeeId: fanoutSnapshot.employeeId,
         sessionId: fanoutSnapshot.sessionId,
-        sourceAgentIds: fanoutSnapshot.sourceAgentIds,
+        sourceEmployeeIds: fanoutSnapshot.sourceEmployeeIds,
         appId,
         events: filteredEvents,
         snapshots: filteredSnapshots,
@@ -930,12 +930,12 @@ export function createSessionLiveStreamRouter(
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         const { sessionId, windowId } = req.params;
-        const agentId =
-          typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
-            ? req.query.agentId.trim()
-            : typeof (req as Request & { agentId?: unknown }).agentId === 'string' &&
-                (req as Request & { agentId?: string }).agentId!.trim().length > 0
-              ? (req as Request & { agentId?: string }).agentId!.trim()
+        const employeeId =
+          typeof req.query.employeeId === 'string' && req.query.employeeId.trim().length > 0
+            ? req.query.employeeId.trim()
+            : typeof (req as Request & { employeeId?: unknown }).employeeId === 'string' &&
+                (req as Request & { employeeId?: string }).employeeId!.trim().length > 0
+              ? (req as Request & { employeeId?: string }).employeeId!.trim()
               : 'root-agent';
         if (!sessionId || !windowId) {
           res.status(400).json({
@@ -952,7 +952,7 @@ export function createSessionLiveStreamRouter(
           const record = await terminalService.getTerminalHistoryRecord(
             windowId,
             sessionId,
-            agentId,
+            employeeId,
             {
               tailBytes,
               maxLines,

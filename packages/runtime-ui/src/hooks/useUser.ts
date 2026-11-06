@@ -43,6 +43,7 @@ const writeSubscriptionAuthRetryBlockedUntil = (value?: number): void => {
 };
 
 interface UserContextState {
+  billingEnabled: boolean;
   subscription: UserSubscriptionData & {
     tier: UserTier; // Computed property for backward compatibility
   };
@@ -63,6 +64,7 @@ const planToTier = (plan: Plan | 'Free' | undefined): UserTier => {
 };
 
 export const useUserContext = create<UserContextState>()((set, get) => ({
+  billingEnabled: true,
   subscription: {
     subscriptionID: '',
     userID: '',
@@ -121,7 +123,14 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
 
       // Call the subscription status API (backend handles token refresh automatically)
       const response = await typedApi.get('/subscriptions/status');
+      if (response.billingEnabled === false) {
+        get().clearSubscriptionData();
+        writeSubscriptionAuthRetryBlockedUntil(undefined);
+        set({billingEnabled:false,lastSyncAt:Date.now(),authRetryBlockedUntil:undefined});
+        return;
+      }
 
+      set({billingEnabled:true});
       // Update subscription with data from API, adding computed tier property
       const tier = planToTier(response.subscription.plan);
       writeSubscriptionAuthRetryBlockedUntil(undefined);
@@ -161,6 +170,7 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
   clearSubscriptionData: () => {
     // Reset subscription to default free state
     set({
+      billingEnabled:true,
       subscription: {
         subscriptionID: '',
         userID: '',

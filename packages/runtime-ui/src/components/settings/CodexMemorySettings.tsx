@@ -1,19 +1,20 @@
-import { agentSettingsAction } from './agent-settings-action';
+import { useAgentSettingsAction } from './agent-settings-action';
 import { useEffect, useState } from 'react';
 import { type RuntimeApi } from '@aglit-ai/types';
 import { CodexMemoryDocumentEditor } from './CodexMemoryDocumentEditor';
 
-export function CodexMemorySettings({ agentId }: { agentId: string }) {
+export function CodexMemorySettings({ employeeId }: { employeeId: string }) {
+  const agentSettingsAction = useAgentSettingsAction();
   const [view, setView] = useState<RuntimeApi.GetAgentCodexMemoriesOutput>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     setView(undefined); setError('');
-    void agentSettingsAction('memories',agentId).then(value => { if (!controller.signal.aborted) setView(value); })
+    void agentSettingsAction('memories',employeeId).then(value => { if (!controller.signal.aborted) setView(value); })
       .catch(() => { if (!controller.signal.aborted) setError('Couldn’t load Codex memories.'); });
     return () => controller.abort();
-  }, [agentId, attempt]);
+  }, [employeeId, attempt]);
   return <div className="space-y-4">
     <div className="flex items-center justify-between gap-3">
       <h3 className="text-sm font-semibold text-neutral-950">Codex memories</h3>
@@ -26,7 +27,7 @@ export function CodexMemorySettings({ agentId }: { agentId: string }) {
     {view?.status === 'unavailable' && <p role="status" className="text-sm text-neutral-500">This app version doesn’t support viewing native Codex memories yet.</p>}
     {view?.status === 'unsupported' && <p role="status" className="text-sm text-neutral-500">Codex memories are available when this computer uses Codex.</p>}
     {view?.documents.map(document => <section key={document.name} className="space-y-2 rounded-xl border border-neutral-200 p-4">
-      <CodexMemoryDocumentEditor key={document.name} agentId={agentId} name={document.name} text={document.text} onSaved={() => setAttempt(value => value + 1)} />
+      <CodexMemoryDocumentEditor key={document.name} employeeId={employeeId} name={document.name} text={document.text} onSaved={() => setAttempt(value => value + 1)} />
     </section>)}
   </div>;
 }

@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import {
   CallToolResult,
   ConversationSummary,
@@ -80,7 +81,7 @@ const normalizePausedAction = (action?: SessionPausedAction | null) => {
     status: action.status,
     createdAt: toIsoString(action.createdAt) ?? new Date().toISOString(),
     ...(action.updatedAt ? { updatedAt: toIsoString(action.updatedAt) ?? undefined } : {}),
-    agentId: action.agentId,
+    employeeId: action.employeeId,
     ...(action.sessionId ? { sessionId: action.sessionId } : {}),
     ...(action.tool
       ? {
@@ -203,7 +204,7 @@ const normalizeSummary = (
 
   return {
     id: conversation.id,
-    agentId: conversation.agentId,
+    employeeId: conversation.employeeId,
     agentName: conversation.agentName,
     title: sanitizedTitle,
     lastActivity: toIsoString(conversation.lastActivity) ?? new Date().toISOString(),
@@ -287,7 +288,7 @@ const resolvePreviewCandidateToLocalPath = (
     if (!sessionAssetsMatch) {
       return undefined;
     }
-    const [, encodedAgentId, encodedSessionId, encodedRest] = sessionAssetsMatch;
+    const [, encodedEmployeeId, encodedSessionId, encodedRest] = sessionAssetsMatch;
     const baseRoot = resolveSessionPathBaseRoot(sessionPath);
     if (!baseRoot) {
       return undefined;
@@ -296,14 +297,7 @@ const resolvePreviewCandidateToLocalPath = (
       .split('/')
       .filter(Boolean)
       .map(segment => decodeUriComponentSafe(segment));
-    return path.join(
-      baseRoot,
-      'agents',
-      decodeUriComponentSafe(encodedAgentId),
-      'sessions',
-      decodeUriComponentSafe(encodedSessionId),
-      ...restSegments
-    );
+    return employeeStoragePath(baseRoot, decodeUriComponentSafe(encodedEmployeeId), 'sessions', decodeUriComponentSafe(encodedSessionId), ...restSegments);
   }
 
   if (isAnySessionAssetUri(trimmed)) {
@@ -315,7 +309,7 @@ const resolvePreviewCandidateToLocalPath = (
     if (!uriMatch) {
       return undefined;
     }
-    const [, encodedAgentId, encodedSessionId, encodedRest] = uriMatch;
+    const [, encodedEmployeeId, encodedSessionId, encodedRest] = uriMatch;
     const baseRoot = resolveSessionPathBaseRoot(sessionPath);
     if (!baseRoot) {
       return undefined;
@@ -324,14 +318,7 @@ const resolvePreviewCandidateToLocalPath = (
       .split('/')
       .filter(Boolean)
       .map(segment => decodeUriComponentSafe(segment));
-    return path.join(
-      baseRoot,
-      'agents',
-      decodeUriComponentSafe(encodedAgentId),
-      'sessions',
-      decodeUriComponentSafe(encodedSessionId),
-      ...restSegments
-    );
+    return employeeStoragePath(baseRoot, decodeUriComponentSafe(encodedEmployeeId), 'sessions', decodeUriComponentSafe(encodedSessionId), ...restSegments);
   }
 
   if (path.isAbsolute(trimmed)) {
@@ -585,7 +572,7 @@ const normalizeConversation = (conversation: SessionConversation) => {
 
   return {
     id: conversation.id,
-    agentId: conversation.agentId,
+    employeeId: conversation.employeeId,
     agentName: conversation.agentName,
     sessionPath: conversation.sessionPath,
     startTime: toIsoString(conversation.startTime) ?? new Date().toISOString(),
@@ -670,7 +657,7 @@ export class ChatHistoryTool extends BaseTool {
         : 10; // Reduced default limit for faster response
     const initialScanLimit = Math.min(Math.max(requestedLimit * 6, 40), 200);
     const maxScanLimit = Math.min(Math.max(requestedLimit * 200, 800), 2000);
-    const agentId = args.agent_id;
+    const employeeId = args.employee_id;
     const includeHidden = args.include_hidden === true;
 
     const hasRealUserMessage = (conversation: SessionConversation): boolean => {
@@ -756,7 +743,7 @@ export class ChatHistoryTool extends BaseTool {
       const batchSize = Math.min(queryLimit, maxScanLimit);
 
       const query = {
-        agentId,
+        employeeId,
         limit: batchSize,
         sortBy: 'lastActivity',
         sortOrder: 'desc',
@@ -895,7 +882,7 @@ export class ChatHistoryTool extends BaseTool {
 
   private async getSession(args: ChatGetInput): Promise<CallToolResult> {
     const sessionId = args.session_id;
-    const agentId = args.agent_id;
+    const employeeId = args.employee_id;
     const includeMessages =
       typeof args.include_messages === 'boolean' ? args.include_messages : true;
     const includeToolExecutions =
@@ -916,11 +903,11 @@ export class ChatHistoryTool extends BaseTool {
     const toolExecutionLimit = Math.min(requestedToolExecutionLimit ?? 50, 200);
     const toolExecutionOffset = parseNonNegativeInt(args.tool_execution_offset) ?? 0;
 
-    if (!sessionId || !agentId) {
-      return this.createErrorResult('session_id and agent_id are required for get.');
+    if (!sessionId || !employeeId) {
+      return this.createErrorResult('session_id and employee_id are required for get.');
     }
 
-    const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId, {
+    const conversation = await this.chatHistoryService.getConversationById(sessionId, employeeId, {
       includeMessages,
       includeToolExecutions,
       includeFullToolData,
@@ -950,12 +937,12 @@ export class ChatHistoryTool extends BaseTool {
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 100)
         : 20;
 
-    const agentId = context?.agentId?.trim();
-    if (!agentId) return this.createErrorResult('The authorized employee is required for search.');
-    const results = await this.conversationSearchService.searchForAgent(query, limit, agentId);
+    const employeeId = context?.employeeId?.trim();
+    if (!employeeId) return this.createErrorResult('The authorized employee is required for search.');
+    const results = await this.conversationSearchService.searchForAgent(query, limit, employeeId);
     const normalized = results.map(result => ({
       sessionId: result.sessionId,
-      agentId: result.agentId,
+      employeeId: result.employeeId,
       agentName: result.agentName,
       title: result.title,
       snippet: result.snippet,
@@ -972,27 +959,27 @@ export class ChatHistoryTool extends BaseTool {
 
   private async renameSession(args: ChatRenameInput): Promise<CallToolResult> {
     const sessionId = args.session_id;
-    const agentId = args.agent_id;
+    const employeeId = args.employee_id;
     const title = typeof args.title === 'string' ? args.title.trim() : '';
     const tags =
       readStringList(args.tags).length > 0
         ? readStringList(args.tags)
         : readStringList(args.categories);
 
-    if (!sessionId || !agentId) {
-      return this.createErrorResult('session_id and agent_id are required for rename.');
+    if (!sessionId || !employeeId) {
+      return this.createErrorResult('session_id and employee_id are required for rename.');
     }
     if (!title) {
       return this.createErrorResult('title is required for rename.');
     }
 
     const updatedTitle = await this.chatHistoryService.updateSessionTitle(
-      agentId,
+      employeeId,
       sessionId,
       title
     );
     if (tags.length > 0) {
-      const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId, {
+      const conversation = await this.chatHistoryService.getConversationById(sessionId, employeeId, {
         includeMessages: false,
         includeToolExecutions: false,
         includeFullToolData: false,
@@ -1008,17 +995,17 @@ export class ChatHistoryTool extends BaseTool {
 
   private async addParticipant(args: ChatAddParticipantInput): Promise<CallToolResult> {
     const sessionId = args.session_id?.trim();
-    const agentId = args.agent_id?.trim();
+    const employeeId = args.employee_id?.trim();
     const email = args.email?.trim();
-    if (!sessionId || !agentId) {
-      return this.createErrorResult('session_id and agent_id are required for add_participant.');
+    if (!sessionId || !employeeId) {
+      return this.createErrorResult('session_id and employee_id are required for add_participant.');
     }
     if (!email) {
       return this.createErrorResult('email is required for add_participant.');
     }
     try {
       const participantEmails = await this.chatHistoryService.addSessionParticipantEmail(
-        agentId,
+        employeeId,
         sessionId,
         email
       );
@@ -1041,17 +1028,17 @@ export class ChatHistoryTool extends BaseTool {
 
   private async removeParticipant(args: ChatRemoveParticipantInput): Promise<CallToolResult> {
     const sessionId = args.session_id?.trim();
-    const agentId = args.agent_id?.trim();
+    const employeeId = args.employee_id?.trim();
     const email = args.email?.trim();
-    if (!sessionId || !agentId) {
-      return this.createErrorResult('session_id and agent_id are required for remove_participant.');
+    if (!sessionId || !employeeId) {
+      return this.createErrorResult('session_id and employee_id are required for remove_participant.');
     }
     if (!email) {
       return this.createErrorResult('email is required for remove_participant.');
     }
     try {
       const participantEmails = await this.chatHistoryService.removeSessionParticipantEmail(
-        agentId,
+        employeeId,
         sessionId,
         email
       );
@@ -1074,13 +1061,13 @@ export class ChatHistoryTool extends BaseTool {
 
   private async deleteSession(args: ChatDeleteInput): Promise<CallToolResult> {
     const sessionId = args.session_id;
-    const agentId = args.agent_id;
+    const employeeId = args.employee_id;
 
-    if (!sessionId || !agentId) {
-      return this.createErrorResult('session_id and agent_id are required for delete.');
+    if (!sessionId || !employeeId) {
+      return this.createErrorResult('session_id and employee_id are required for delete.');
     }
 
-    const { deleted } = await this.chatHistoryService.deleteSession(agentId, sessionId);
+    const { deleted } = await this.chatHistoryService.deleteSession(employeeId, sessionId);
     if (!deleted) {
       return this.createErrorResult(`Session not found: ${sessionId}`);
     }
@@ -1107,23 +1094,23 @@ export class ChatHistoryTool extends BaseTool {
   }
 
   private async refreshSessions(args: ChatRefreshInput): Promise<CallToolResult> {
-    const agentId = args.agent_id;
+    const employeeId = args.employee_id;
     const sessionId = args.session_id;
 
-    if (agentId && sessionId) {
-      await this.chatHistoryService.refreshSession(agentId, sessionId);
+    if (employeeId && sessionId) {
+      await this.chatHistoryService.refreshSession(employeeId, sessionId);
       return this.createSuccessResult(
         {
           success: true,
           action: 'refresh',
-          message: `Refreshed session: ${sessionId} for agent: ${agentId}`,
+          message: `Refreshed session: ${sessionId} for agent: ${employeeId}`,
         },
         'system',
         `Refreshed session ${sessionId}.`
       );
     }
 
-    await this.chatHistoryService.refreshSession(agentId ?? '', sessionId ?? '');
+    await this.chatHistoryService.refreshSession(employeeId ?? '', sessionId ?? '');
     return this.createSuccessResult(
       { success: true, action: 'refresh', message: 'Session history cache cleared' },
       'system',
@@ -1133,13 +1120,13 @@ export class ChatHistoryTool extends BaseTool {
 
   private async getSessionErrors(args: ChatErrorsInput): Promise<CallToolResult> {
     const sessionId = args.session_id;
-    const agentId = args.agent_id;
+    const employeeId = args.employee_id;
 
-    if (!sessionId || !agentId) {
-      return this.createErrorResult('session_id and agent_id are required for errors.');
+    if (!sessionId || !employeeId) {
+      return this.createErrorResult('session_id and employee_id are required for errors.');
     }
 
-    const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId);
+    const conversation = await this.chatHistoryService.getConversationById(sessionId, employeeId);
     if (!conversation) {
       return this.createErrorResult(`Session not found: ${sessionId}`);
     }
@@ -1158,7 +1145,7 @@ export class ChatHistoryTool extends BaseTool {
         success: true,
         action: 'errors',
         sessionId,
-        agentId,
+        employeeId,
         errorCount: errors.length,
         errors,
       },

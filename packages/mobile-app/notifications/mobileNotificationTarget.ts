@@ -4,7 +4,7 @@ export type NotificationTargetData = Record<string, unknown>;
 
 type NotificationSessionTarget = {
   type: 'session';
-  agentId: string;
+  employeeId: string;
   sessionId: string;
 };
 
@@ -35,7 +35,7 @@ const shouldOpenProofAudit = (data: NotificationTargetData): boolean =>
 
 const parseSessionAssetReference = (
   assetUrl?: string | null
-): { agentId: string; sessionId: string } | null => {
+): { employeeId: string; sessionId: string } | null => {
   if (!assetUrl?.startsWith('/session-assets/')) {
     return null;
   }
@@ -44,9 +44,9 @@ const parseSessionAssetReference = (
     return null;
   }
   try {
-    const agentId = decodeURIComponent(parts[1]).trim();
+    const employeeId = decodeURIComponent(parts[1]).trim();
     const sessionId = decodeURIComponent(parts[2]).trim();
-    return agentId && sessionId ? { agentId, sessionId } : null;
+    return employeeId && sessionId ? { employeeId, sessionId } : null;
   } catch {
     return null;
   }
@@ -54,17 +54,17 @@ const parseSessionAssetReference = (
 
 const readSessionAssetReference = (
   data: NotificationTargetData
-): { agentId: string; sessionId: string } | null =>
+): { employeeId: string; sessionId: string } | null =>
   parseSessionAssetReference(readNonEmptyString(data, 'proofImageUrl')) ??
   parseSessionAssetReference(readNonEmptyString(data, 'imageUrl'));
 
-const readNotificationAgentId = (
+const readNotificationEmployeeId = (
   data: NotificationTargetData,
   sessionId?: string | null
 ): string | undefined => {
-  const explicitAgentId = readNonEmptyString(data, 'agentId');
-  if (explicitAgentId) {
-    return explicitAgentId;
+  const explicitEmployeeId = readNonEmptyString(data, 'employeeId');
+  if (explicitEmployeeId) {
+    return explicitEmployeeId;
   }
   const assetReference = readSessionAssetReference(data);
   if (!assetReference) {
@@ -74,7 +74,7 @@ const readNotificationAgentId = (
   if (normalizedSessionId && assetReference.sessionId !== normalizedSessionId) {
     return undefined;
   }
-  return assetReference.agentId;
+  return assetReference.employeeId;
 };
 
 const readNotificationText = (
@@ -119,7 +119,7 @@ const appendNotificationContext = (deepLink: string, data: NotificationTargetDat
     if (url.protocol !== 'aglit-ai:') {
       return deepLink;
     }
-    const supportedParams = new Set(['agentId', 'deviceId', 'taskId', 'sessionId', 'mode', 'audit', 'loginToken', 'followup']);
+    const supportedParams = new Set(['employeeId', 'deviceId', 'taskId', 'sessionId', 'mode', 'audit', 'loginToken', 'followup']);
     for (const key of [...url.searchParams.keys()]) {
       if (!supportedParams.has(key)) url.searchParams.delete(key);
     }
@@ -133,7 +133,7 @@ const appendNotificationContext = (deepLink: string, data: NotificationTargetDat
           url.searchParams.set('audit', '1');
         }
         const query = url.searchParams.toString();
-        return `aglit-ai://employees/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
+        return `aglit-ai://devices/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
       }
     }
     if (deviceId && url.hostname !== 'devices' && !url.searchParams.has('deviceId')) {
@@ -161,7 +161,7 @@ export function buildMobileNotificationDeepLink(
     return undefined;
   }
 
-  const agentId = readNotificationAgentId(notificationData, sessionId) ?? 'root-agent';
+  const employeeId = readNotificationEmployeeId(notificationData, sessionId) ?? 'root-agent';
   const deviceId = readNonEmptyString(notificationData, 'deviceId');
   if (deviceId) {
     const params = new URLSearchParams();
@@ -169,7 +169,7 @@ export function buildMobileNotificationDeepLink(
       params.set('audit', '1');
     }
     const query = params.toString();
-    return `aglit-ai://employees/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
+    return `aglit-ai://devices/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
   }
 
   const params = new URLSearchParams();
@@ -180,7 +180,7 @@ export function buildMobileNotificationDeepLink(
     params.set('audit', '1');
   }
   const query = params.toString();
-  return `aglit-ai://session/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}${
+  return `aglit-ai://session/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}${
     query ? `?${query}` : ''
   }`;
 }
@@ -203,14 +203,14 @@ export function buildMobileNotificationSessionSnapshot(
   const body =
     readNotificationText(notificationData, 'body', 'message', 'notificationBody') ??
     'Notification proof is available.';
-  const agentName = options.agentName ?? target.agentId;
+  const agentName = options.agentName ?? target.employeeId;
   const attachment = proofImageUrl
     ? buildNotificationProofAttachment(proofImageUrl, notificationData)
     : null;
 
   return {
     id: target.sessionId,
-    agentId: target.agentId,
+    employeeId: target.employeeId,
     agentName,
     sessionPath: '',
     startTime: timestamp,

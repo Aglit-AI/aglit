@@ -10,7 +10,7 @@ function fixture({ draft = '', running = false, voice = false, attachments = [] 
   const actions = [];
   const noop = () => {};
   const react = {
-    memo: value => value, useCallback: value => value, useMemo: read => read(),
+    lazy: () => 'Lazy', Suspense: 'Suspense', memo: value => value, useCallback: value => value, useMemo: read => read(),
     useRef: current => ({ current }), useState: initial => [initial, noop],
     useEffect: noop, useLayoutEffect: noop,
   };
@@ -36,7 +36,7 @@ function fixture({ draft = '', running = false, voice = false, attachments = [] 
     '../shared/useMobileChatViewport': { useMobileChatViewport: noop },
     './useMobileVoiceComposerFocus': { useMobileVoiceComposerFocus: noop },
     '../../../config/app-execution-context': { isElectronDesktopContext: () => false },
-    '@/hooks/useRealtimeVoiceTranscription': { useRealtimeVoiceTranscription: () => ({ recordingState: 'idle', audioLevel: 0, startRecording: async () => actions.push(['capture']), cancelRecording: noop }) },
+    '@/hooks/useRealtimeVoiceTranscription': { useRealtimeVoiceTranscription: () => { throw Error('New chat must let the real voice session own microphone capture'); } },
   };
   imports['@/stores/attachmentStore'] = imports['../../../stores/attachmentStore'];
   function load(file) {
@@ -45,7 +45,7 @@ function fixture({ draft = '', running = false, voice = false, attachments = [] 
     vm.runInNewContext(code, { module, exports: module.exports, console, process: { env: { NODE_ENV: 'test' } }, window: {},
       require(name) {
         if (name in imports) return imports[name];
-        if (name === './chatInputPrimaryAction' || name === './newChatComposerState') return load(path.resolve(path.dirname(file), name + '.ts'));
+        if (name === './chatInputPrimaryAction' || name === './newChatComposerState' || name.endsWith('/chatInputAttachmentUtils')) return load(path.resolve(path.dirname(file), name + '.ts'));
         // Children and attachment helpers do not own voice action selection.
         return new Proxy({}, { get: (_, key) => key });
       },
@@ -56,10 +56,10 @@ function fixture({ draft = '', running = false, voice = false, attachments = [] 
     onMessageChange: noop, onSendClick: text => actions.push(['send', text]), followUpDisabled: false,
     ...(running ? { onAbort: () => actions.push(['abort']) } : {}) };
   const panel = load(path.join(__dirname, 'ChatInputPanel.tsx')).ChatInputPanel(props);
-  const newChat = () => load(path.join(__dirname, '../new-chat/NewChatComposer.tsx')).NewChatComposer({
-    voiceAvailable: true, agentId: 'agent', agentDisplayName: 'Lucas', attachmentSessionId: 'chat', attachmentStorageKey: 'chat', draft,
-    onDraftChange: noop, onSubmit: text => actions.push(['submit', text]), onStartVoice: noop,
-    launchingText: false, launchingVoice: false, initializingSession: false, canSend: Boolean(draft),
+  const newChat = (overrides = {}) => load(path.join(__dirname, '../new-chat/NewChatComposer.tsx')).NewChatComposer({
+    voiceAvailable: true, employeeId: 'agent', agentDisplayName: 'Lucas', attachmentSessionId: 'chat', attachmentStorageKey: 'chat', draft,
+    onDraftChange: noop, onSubmit: text => actions.push(['submit', text]), onStartVoice: transcript => actions.push(['launchVoice', transcript]),
+    launchingText: false, launchingVoice: false, initializingSession: false, canSend: Boolean(draft), ...overrides,
   });
   return { actions, panel, newChat };
 }
@@ -97,11 +97,29 @@ test('idle empty chat has one waveform and no redundant empty send', () => {
   waveform(h.panel);
   assert.equal(nodes(h.panel).some(node => node.props?.['aria-label'] === 'chat.sendFollowUp'), false);
 });
-test('new mobile chat keeps the waveform alongside Send while drafting', async () => {
+test('new chat replaces Voice with Send while drafting', () => {
   const h = fixture({ draft: 'Unsent request' });
   const tree = h.newChat();
-  assert.equal(waveform(tree).props.disabled, false);
+  assert.equal(nodes(tree).some(node => node.type === 'VoiceWaveButton'), false);
   assert.equal(nodes(tree).some(node => node.props?.['aria-label'] === 'Send message'), true);
-  await waveform(tree).props.onClick();
-  assert.deepEqual(h.actions, [['capture']]);
+  assert.deepEqual(h.actions, []);
+});
+test('new chat uses Send for attachments without text', () => {
+  const h = fixture({ attachments: [{ id: 'test-file', name: 'sample.txt', mimeType: 'text/plain', size: 1 }] });
+  const tree = h.newChat();
+  assert.equal(nodes(tree).some(node => node.type === 'VoiceWaveButton'), false);
+  assert.equal(nodes(tree).some(node => node.props?.['aria-label'] === 'Send message'), true);
+});
+
+test('new empty chat launches voice without a separate transcription recorder', () => {
+  const h = fixture();
+  waveform(h.newChat()).props.onClick();
+  assert.deepEqual(h.actions, [['launchVoice', '']]);
+});
+test('new chat does not launch another voice session while one is opening', () => {
+  const h = fixture();
+  const button = waveform(h.newChat({ launchingVoice: true }));
+  assert.equal(button.props.disabled, true);
+  button.props.onClick();
+  assert.deepEqual(h.actions, []);
 });

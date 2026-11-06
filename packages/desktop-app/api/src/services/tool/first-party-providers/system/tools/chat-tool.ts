@@ -228,7 +228,7 @@ const normalizeChatAction = (action: unknown): ChatAction | null => {
 
 import { container } from 'tsyringe';
 import { ChatHistoryTool } from './chat-history-tool';
-import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { getAgentSessionPath } from '../../../../chat/session-path-resolver';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
@@ -316,7 +316,7 @@ export class ChatTool extends ChatInvocationTool {
   private chatHistoryTool: ChatHistoryTool;
 
   constructor(
-    agentService: AgentManagementService,
+    agentService: EmployeeManagementService,
     sessionOrchestrator: ChatOrchestratorService,
     chatHistoryTool: ChatHistoryTool
   ) {
@@ -359,7 +359,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private async getMessageAuthorMetadata(
-    targetAgentId: string,
+    targetEmployeeId: string,
     context?: ToolExecutionContext,
     targetSessionId?: string
   ): Promise<Record<string, unknown>> {
@@ -374,7 +374,7 @@ export class ChatTool extends ChatInvocationTool {
     // session for initial dispatch. Preserve its canonical run provenance separately.
     const scheduledOrigin = getScheduledTaskOrigin(context);
     if (scheduledOrigin) {
-      const author = await this.agentService.getAgent(scheduledOrigin.agentId).catch(() => null);
+      const author = await this.agentService.getAgent(scheduledOrigin.employeeId).catch(() => null);
       if (!author) return {};
       let deviceId: string | undefined;
       try {
@@ -399,15 +399,15 @@ export class ChatTool extends ChatInvocationTool {
     const remoteAuth = context?.metadata?.remoteAuth as { userEmail?: unknown } | undefined;
     const authenticatedUserAuthor = createAuthenticatedUserAuthor(remoteAuth?.userEmail);
     if (authenticatedUserAuthor) return { author: authenticatedUserAuthor };
-    const sourceAgentId = context?.agentId;
+    const sourceEmployeeId = context?.employeeId;
     if (
-      !sourceAgentId ||
-      (sourceAgentId === targetAgentId &&
+      !sourceEmployeeId ||
+      (sourceEmployeeId === targetEmployeeId &&
         (!targetSessionId || !context?.sessionId || context.sessionId === targetSessionId))
     ) {
       return {};
     }
-    const author = await this.agentService.getAgent(sourceAgentId).catch(() => null);
+    const author = await this.agentService.getAgent(sourceEmployeeId).catch(() => null);
     const origin = author ? await resolveMessageOrigin(context) : undefined;
     return author
       ? {
@@ -423,12 +423,12 @@ export class ChatTool extends ChatInvocationTool {
 
   private async prepareAttributedMessage(
     message: string,
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     sessionPath: string | null,
     context?: ToolExecutionContext
   ): Promise<string> {
-    const metadata = await this.getMessageAuthorMetadata(agentId, context, sessionId);
+    const metadata = await this.getMessageAuthorMetadata(employeeId, context, sessionId);
     const author = metadata.author as
       | { kind?: 'user' | 'agent'; id?: string; displayName?: string; role?: string }
       | undefined;
@@ -449,7 +449,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private notifyAgentToAgentMessage(
-    targetAgentId: string,
+    targetEmployeeId: string,
     targetAgentName: string,
     sessionId: string,
     message: string,
@@ -463,7 +463,7 @@ export class ChatTool extends ChatInvocationTool {
     if (
       author?.kind !== 'agent' ||
       !author.id ||
-      author.id === targetAgentId ||
+      author.id === targetEmployeeId ||
       author.role === 'operator' ||
       context?.metadata?.completionProofFollowUp === true ||
       (initialTaskDispatch && Boolean(getTaskContinuationAuthor(context)))
@@ -471,7 +471,7 @@ export class ChatTool extends ChatInvocationTool {
       return;
     void this.agentService
       .sendAgentMessagePushNotification(
-        targetAgentId,
+        targetEmployeeId,
         targetAgentName,
         sessionId,
         author.displayName?.trim() || author.id,
@@ -481,7 +481,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private isPassiveCoordinationMessage(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     context?: ToolExecutionContext
   ): boolean {
@@ -496,16 +496,16 @@ export class ChatTool extends ChatInvocationTool {
     return (
       context?.metadata?.completionProofFollowUp === true ||
       Boolean(context?.sessionId && context.sessionId !== sessionId) ||
-      Boolean(context?.agentId && context.agentId !== agentId)
+      Boolean(context?.employeeId && context.employeeId !== employeeId)
     );
   }
 
   async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
-    args = omitRetiredWorkspaceSelectors(args) as P1ChatInput;
+    args = omitRetiredWorkspaceSelectors({ ...args }) as P1ChatInput;
     const rawAction = (args as any).action as unknown;
     if (typeof rawAction === 'string' && rawAction.trim().toLowerCase() === 'create') {
       return this.createErrorResult(
-        'Unsupported action: create. To start a new chat session, use action="send_message" with message and agent_id.'
+        'Unsupported action: create. To start a new chat session, use action="send_message" with message and employee_id.'
       );
     }
     const action = normalizeChatAction(rawAction);
@@ -524,7 +524,7 @@ export class ChatTool extends ChatInvocationTool {
     const unsupportedTargetAliases = [
       ['sessionId', 'session_id'],
       ['taskId', 'task_id'],
-      ['agentId', 'agent_id'],
+      ['employeeId', 'employee_id'],
       ['workspaceId', 'workspace_id'],
       ['createSessionId', 'create_session_id'],
       ['chatModel', 'chat_model'],
@@ -551,12 +551,12 @@ export class ChatTool extends ChatInvocationTool {
     const targetArgs = normalizedArgs as {
       task_id?: string;
       session_id?: string;
-      agent_id?: string;
+      employee_id?: string;
     };
     const existingSession =
       targetArgs.session_id && targetArgs.session_id !== 'hidden'
         ? this.resolveExistingSession(
-            this.resolveAgentId(targetArgs.agent_id, context)!,
+            this.resolveEmployeeId(targetArgs.employee_id, context)!,
             targetArgs.session_id
           )
         : null;
@@ -582,8 +582,8 @@ export class ChatTool extends ChatInvocationTool {
                 : null)
           );
           if (resolvedArgs !== normalizedArgs) {
-            const target = resolvedArgs as { agent_id: string; session_id: string };
-            this.assertSessionExists(target.agent_id, target.session_id);
+            const target = resolvedArgs as { employee_id: string; session_id: string };
+            this.assertSessionExists(target.employee_id, target.session_id);
           }
           normalizedArgs = resolvedArgs;
         }
@@ -648,22 +648,22 @@ export class ChatTool extends ChatInvocationTool {
 
   private async withMessagePresentation(
     result: CallToolResult,
-    args: { message?: string; agent_id?: string },
+    args: { message?: string; employee_id?: string },
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    if (result.isError || !args.message || !context?.agentId || !context.sessionId) return result;
+    if (result.isError || !args.message || !context?.employeeId || !context.sessionId) return result;
     const sessionId = result._meta?.sessionId;
-    const agentId = result._meta?.agentId ?? args.agent_id ?? context.agentId;
+    const employeeId = result._meta?.employeeId ?? args.employee_id ?? context.employeeId;
     if (
       typeof sessionId !== 'string' ||
-      typeof agentId !== 'string' ||
-      (agentId === context.agentId && sessionId === context.sessionId)
+      typeof employeeId !== 'string' ||
+      (employeeId === context.employeeId && sessionId === context.sessionId)
     )
       return result;
     try {
-      const author = await this.getMessageAuthorMetadata(agentId, context, sessionId);
-      const destination = await resolveMessageOrigin({ ...context, agentId, sessionId });
-      const recipient = await this.agentService.getAgent(agentId, { skipProviderHydration: true });
+      const author = await this.getMessageAuthorMetadata(employeeId, context, sessionId);
+      const destination = await resolveMessageOrigin({ ...context, employeeId, sessionId });
+      const recipient = await this.agentService.getAgent(employeeId, { skipProviderHydration: true });
       const presentation = buildTaskMessagePresentation(
         author.author,
         destination,
@@ -693,7 +693,7 @@ export class ChatTool extends ChatInvocationTool {
     if (!sessionId) {
       return this.createErrorResult('session_id is required for queue_message action.');
     }
-    const requestedAgentId = this.resolveAgentId(args.agent_id, context);
+    const requestedEmployeeId = this.resolveEmployeeId(args.employee_id, context);
     // The authenticated request boundary moves the composer/STT flag into trusted
     // execution metadata and strips it from tool arguments. Use the same provenance
     // for the self-reply guard and delivery policy.
@@ -704,7 +704,7 @@ export class ChatTool extends ChatInvocationTool {
     if (
       context?.id &&
       sessionId === context.sessionId &&
-      requestedAgentId === context.agentId &&
+      requestedEmployeeId === context.employeeId &&
       !userInitiated &&
       !getTaskContinuationAuthor(context)
     ) {
@@ -715,39 +715,39 @@ export class ChatTool extends ChatInvocationTool {
     const clientMessageId = (
       args as QueueMessageInput & { client_message_id?: string }
     ).client_message_id?.trim();
-    const existingSession = requestedAgentId
-      ? this.resolveExistingSession(requestedAgentId, sessionId)
+    const existingSession = requestedEmployeeId
+      ? this.resolveExistingSession(requestedEmployeeId, sessionId)
       : null;
     const requestedSessionPath = existingSession?.sessionPath ?? null;
     const requestedSessionConfig = requestedSessionPath
       ? readSessionConfig(requestedSessionPath)
       : null;
     const resolvedSession =
-      requestedAgentId &&
+      requestedEmployeeId &&
       existingSession &&
-      (!requestedSessionConfig?.agentId || requestedSessionConfig.agentId === requestedAgentId)
+      (!requestedSessionConfig?.employeeId || requestedSessionConfig.employeeId === requestedEmployeeId)
         ? existingSession
         : null;
     const requestedAgent =
-      requestedAgentId && resolvedSession?.agentId === requestedAgentId
-        ? await this.agentService.getAgent(requestedAgentId, { skipProviderHydration: true })
+      requestedEmployeeId && resolvedSession?.employeeId === requestedEmployeeId
+        ? await this.agentService.getAgent(requestedEmployeeId, { skipProviderHydration: true })
         : null;
     // A queue receipt must refer to an existing local chat. Never turn a misspelled
     // agent/employee id or a remote session id into a new local mailbox, and never
     // silently retarget an explicit agent through the legacy session lookup.
     if (
-      !requestedAgentId ||
+      !requestedEmployeeId ||
       !resolvedSession ||
-      resolvedSession.agentId !== requestedAgentId ||
+      resolvedSession.employeeId !== requestedEmployeeId ||
       !requestedAgent
     ) {
       return this.createErrorResult(
-        'queue_message requires an existing local chat owned by the canonical agent_id. It cannot create a chat or route a message to another device.'
+        'queue_message requires an existing local chat owned by the canonical employee_id. It cannot create a chat or route a message to another device.'
       );
     }
-    const agentId = requestedAgentId;
+    const employeeId = requestedEmployeeId;
     const passiveCoordination = this.isPassiveCoordinationMessage(
-      agentId ?? '',
+      employeeId ?? '',
       sessionId,
       context
     );
@@ -770,18 +770,18 @@ export class ChatTool extends ChatInvocationTool {
 
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
-      const authorMetadata = await this.getMessageAuthorMetadata(agentId ?? '', context, sessionId);
+      const authorMetadata = await this.getMessageAuthorMetadata(employeeId ?? '', context, sessionId);
       const deliveryMessage = await this.prepareAttributedMessage(
         message,
-        agentId ?? '',
+        employeeId ?? '',
         sessionId,
-        resolvedSession?.sessionPath ?? (agentId ? this.getSessionPath(agentId, sessionId) : null),
+        resolvedSession?.sessionPath ?? (employeeId ? this.getSessionPath(employeeId, sessionId) : null),
         context
       );
       // The mailbox owns acceptance; a timeline row is only a projection. Log before
       // starting an idle provider, using the acceptance time to preserve turn ordering.
       const existingMessagePath =
-        resolvedSession?.sessionPath ?? (agentId ? this.getSessionPath(agentId, sessionId) : null);
+        resolvedSession?.sessionPath ?? (employeeId ? this.getSessionPath(employeeId, sessionId) : null);
       const alreadyLogged = Boolean(
         clientMessageId &&
         existingMessagePath &&
@@ -796,21 +796,21 @@ export class ChatTool extends ChatInvocationTool {
       const explicitInactiveResume = args.resume_inactive_session;
       const employeeReportScope = getEmployeeReportScope(context);
       const acceptedEmployeeReport =
-        agentId && shouldWakeForEmployeeReport(context) && employeeReportScope
+        employeeId && shouldWakeForEmployeeReport(context) && employeeReportScope
           ? isAcceptedEmployeeReport(
               context,
               await container
                 .resolve(TaskService)
-                .getTaskForExecution(employeeReportScope.taskId, employeeReportScope.workspaceId),
-              agentId,
+                .getTaskForExecution(employeeReportScope.taskId, await getConfiguredTeamId(container.resolve(FileStorageManager))),
+              employeeId,
               sessionId
             )
           : false;
 
-      const controlled = await this.admitAcceptedChatRequest(message, agentId, sessionId,
+      const controlled = await this.admitAcceptedChatRequest(message, employeeId, sessionId,
         clientMessageId || context?.id || randomUUID(), [], context);
       if (controlled) {
-        if (!alreadyLogged) await container.resolve(ChatHistoryService).logUserMessage(sessionId, agentId, {
+        if (!alreadyLogged) await container.resolve(ChatHistoryService).logUserMessage(sessionId, employeeId, {
           content: message, timestamp: messageTimestamp,
           metadata: { ...authorMetadata, source: 'aide-chat-request', ...(clientMessageId ? { clientMessageId } : {}) },
         });
@@ -834,13 +834,13 @@ export class ChatTool extends ChatInvocationTool {
         })
       ) {
         clearUserCancelledFlag(sessionId);
-        await clearSessionTerminalState(sessionId, agentId, sessionPath);
+        await clearSessionTerminalState(sessionId, employeeId, sessionPath);
       }
       // Prepare before publishing the mailbox entry. A crash between publication and
       // ready is recovered from this exact message ID, without scanning old conversations.
       const dispatchRecord = shouldWake
         ? await dispatcher.prepare({
-            agentId,
+            employeeId,
             sessionId,
             sessionPath,
             messageId,
@@ -855,7 +855,7 @@ export class ChatTool extends ChatInvocationTool {
       if (!alreadyLogged)
         await container
           .resolve(ChatHistoryService)
-          .logUserMessage(sessionId, agentId ?? 'unknown', {
+          .logUserMessage(sessionId, employeeId ?? 'unknown', {
             content: message,
             timestamp: messageTimestamp,
             metadata: {
@@ -866,8 +866,8 @@ export class ChatTool extends ChatInvocationTool {
           });
       if (!alreadyLogged) {
         this.notifyAgentToAgentMessage(
-          agentId,
-          requestedAgent.name ?? agentId,
+          employeeId,
+          requestedAgent.name ?? employeeId,
           sessionId,
           message,
           authorMetadata,
@@ -924,10 +924,10 @@ export class ChatTool extends ChatInvocationTool {
       // Live request_clarification waiters also keep the mailbox: the waiter may already have been
       // consumed before waitForUserReply starts, and the queued copy is how it recovers.
       // clientMessageId is the durable idempotency key, so retries remain exactly-once.
-      if (agentId) {
+      if (employeeId) {
         try {
           const sessionPath =
-            resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId);
+            resolvedSession?.sessionPath ?? this.getSessionPath(employeeId, sessionId);
           await updateSessionPrewarmState(sessionPath, {
             hiddenUntilUserMessage: false,
             awaitingUserMessage: false,
@@ -993,20 +993,20 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult('Hidden chat invocation is no longer supported. Send the message to a persisted chat.');
     }
 
-    const agentId = this.resolveSendMessageAgentId(args, context);
-    if (!agentId) {
+    const employeeId = this.resolveSendMessageEmployeeId(args, context);
+    if (!employeeId) {
       return this.createErrorResult('Agent ID is required.');
     }
 
-    let agentConfig = await this.agentService.getAgent(agentId);
+    let agentConfig = await this.agentService.getAgent(employeeId);
     if (!agentConfig) {
       const workspaceId = await getConfiguredTeamId(container.resolve(FileStorageManager));
       if (workspaceId) {
-        agentConfig = await this.agentService.getManagedAgentForWorkspace(workspaceId, agentId);
+        agentConfig = await this.agentService.getManagedAgentForWorkspace(workspaceId, employeeId);
       }
     }
     if (!agentConfig) {
-      return this.createErrorResult(`Agent '${agentId}' is not registered.`);
+      return this.createErrorResult(`Agent '${employeeId}' is not registered.`);
     }
     const explicitToolIds = normalizeExplicitToolIds((args as { tool_ids?: unknown }).tool_ids);
 
@@ -1024,16 +1024,16 @@ export class ChatTool extends ChatInvocationTool {
         'Provide either session_id for an existing chat or create_session_id for a new chat, not both.'
       );
     }
-    const contextSessionId = this.resolveReusableContextSessionId(agentId, context);
+    const contextSessionId = this.resolveReusableContextSessionId(employeeId, context);
     const sessionId =
       explicitSessionId ??
       explicitCreateSessionId ??
       (contextSessionId && contextSessionId !== 'hidden' ? contextSessionId : null);
     const resolvedExistingSession =
-      sessionId && sessionId !== 'hidden' ? this.resolveExistingSession(agentId, sessionId) : null;
+      sessionId && sessionId !== 'hidden' ? this.resolveExistingSession(employeeId, sessionId) : null;
     const sessionPathForProvider =
       resolvedExistingSession?.sessionPath ??
-      (sessionId && sessionId !== 'hidden' ? this.getSessionPath(agentId, sessionId) : null);
+      (sessionId && sessionId !== 'hidden' ? this.getSessionPath(employeeId, sessionId) : null);
     const provider = await this.resolveChatProvider({
       requestedProvider: args.provider,
       agentConfig,
@@ -1048,7 +1048,7 @@ export class ChatTool extends ChatInvocationTool {
     if (hasAudioPath) {
       return this.sendAudioMessage(
         args,
-        agentId,
+        employeeId,
         agentConfig,
         provider,
         context,
@@ -1059,21 +1059,21 @@ export class ChatTool extends ChatInvocationTool {
     // Route to follow-up only when a real chat history already exists.
     // Context session IDs may be pre-seeded for tool execution before any chat messages are sent.
     if (sessionId) {
-      const resolvedAgentId = resolvedExistingSession?.agentId ?? agentId;
+      const resolvedEmployeeId = resolvedExistingSession?.employeeId ?? employeeId;
       const sessionPath =
-        resolvedExistingSession?.sessionPath ?? this.getSessionPath(agentId, sessionId);
+        resolvedExistingSession?.sessionPath ?? this.getSessionPath(employeeId, sessionId);
       const hasConversationHistory = this.sessionExists(sessionPath);
 
       if (!hasConversationHistory && explicitSessionId) {
         return this.createErrorResult(
-          `Session '${sessionId}' does not exist for agent '${agentId}'. Verify the owning agent and device before retrying this existing session. For a delegated employee task, use p1_employee action="continue" with the original task and employee identifiers. Do not create a replacement chat to recover a missing session.`
+          `Session '${sessionId}' does not exist for agent '${employeeId}'. Verify the owning agent and device before retrying this existing session. For a delegated employee task, use p1_employee action="continue" with the original task and employee identifiers. Do not create a replacement chat to recover a missing session.`
         );
       }
 
       if (!hasConversationHistory) {
         return this.createChat(
           args as SendMessageTextInput,
-          agentId,
+          employeeId,
           this.resolveInvocationAgentConfig(agentConfig, undefined, explicitToolIds),
           provider,
           context,
@@ -1087,7 +1087,7 @@ export class ChatTool extends ChatInvocationTool {
 
       return this.sendFollowUp(
         args as SendMessageTextInput,
-        resolvedAgentId,
+        resolvedEmployeeId,
         sessionId,
         this.resolveInvocationAgentConfig(agentConfig, sessionPath, explicitToolIds),
         provider,
@@ -1100,7 +1100,7 @@ export class ChatTool extends ChatInvocationTool {
     } else {
       return this.createChat(
         args as SendMessageTextInput,
-        agentId,
+        employeeId,
         this.resolveInvocationAgentConfig(agentConfig, undefined, explicitToolIds),
         provider,
         context,
@@ -1115,7 +1115,7 @@ export class ChatTool extends ChatInvocationTool {
 
   private async sendAudioMessage(
     args: SendMessageInput,
-    agentId: string,
+    employeeId: string,
     agentConfig: AgentConfig,
     provider: Provider,
     context?: ToolExecutionContext,
@@ -1147,35 +1147,35 @@ export class ChatTool extends ChatInvocationTool {
         'Provide either session_id for an existing chat or create_session_id for a new chat, not both.'
       );
     }
-    const contextSessionId = this.resolveReusableContextSessionId(agentId, context);
+    const contextSessionId = this.resolveReusableContextSessionId(employeeId, context);
     const sessionId =
       explicitSessionId ??
       explicitCreateSessionId ??
       (contextSessionId && contextSessionId !== 'hidden' ? contextSessionId : null);
     const resolvedExistingSession =
-      sessionId && sessionId !== 'hidden' ? this.resolveExistingSession(agentId, sessionId) : null;
+      sessionId && sessionId !== 'hidden' ? this.resolveExistingSession(employeeId, sessionId) : null;
     let sessionPath: string;
     let createdSessionId = sessionId;
     let createdNewSession = false;
-    let effectiveAgentId = agentId;
+    let effectiveEmployeeId = employeeId;
     let taskMetadata: ChatSessionTaskMetadata | null = null;
     if (sessionId) {
       const existingSessionPath =
-        resolvedExistingSession?.sessionPath ?? this.getSessionPath(agentId, sessionId);
+        resolvedExistingSession?.sessionPath ?? this.getSessionPath(employeeId, sessionId);
       const hasConversationHistory = this.sessionExists(existingSessionPath);
 
       if (!hasConversationHistory && explicitSessionId) {
         return this.createErrorResult(
-          `Session '${sessionId}' does not exist for agent '${agentId}'. Verify the owning agent and device before retrying this existing session. For a delegated employee task, use p1_employee action="continue" with the original task and employee identifiers. Do not create a replacement chat to recover a missing session.`
+          `Session '${sessionId}' does not exist for agent '${employeeId}'. Verify the owning agent and device before retrying this existing session. For a delegated employee task, use p1_employee action="continue" with the original task and employee identifiers. Do not create a replacement chat to recover a missing session.`
         );
       }
 
       if (hasConversationHistory) {
-        effectiveAgentId = resolvedExistingSession?.agentId ?? agentId;
-        sessionPath = this.assertSessionExists(effectiveAgentId, sessionId);
+        effectiveEmployeeId = resolvedExistingSession?.employeeId ?? employeeId;
+        sessionPath = this.assertSessionExists(effectiveEmployeeId, sessionId);
       } else {
         const created = await this.createNewSession(
-          agentId,
+          employeeId,
           agentConfig,
           explicitCreateSessionId ?? undefined
         );
@@ -1184,7 +1184,7 @@ export class ChatTool extends ChatInvocationTool {
         createdNewSession = true;
       }
     } else {
-      const created = await this.createNewSession(agentId, agentConfig);
+      const created = await this.createNewSession(employeeId, agentConfig);
       createdSessionId = created.sessionId;
       sessionPath = created.sessionPath;
       createdNewSession = true;
@@ -1231,9 +1231,9 @@ export class ChatTool extends ChatInvocationTool {
         taskMetadata = await this.ensureTaskForNewChatSession({
           sessionId: createdSessionId,
           sessionPath,
-          agentId,
+          employeeId,
           agentConfig,
-          agentName: agentConfig.name ?? agentId,
+          agentName: agentConfig.name ?? employeeId,
           title: this.isTextSendMessage(args) ? this.deriveTaskChatTitle(args.message) : null,
           context,
         });
@@ -1266,10 +1266,10 @@ export class ChatTool extends ChatInvocationTool {
     const result = await this.runVoiceWebSocketConversation({
       sessionId: runSessionId,
       sessionPath,
-      agentId: effectiveAgentId,
-      agentName: agentConfig.name ?? effectiveAgentId,
+      employeeId: effectiveEmployeeId,
+      agentName: agentConfig.name ?? effectiveEmployeeId,
       audioPath: resolvedPath,
-      authorMetadata: { author: await this.resolveAcceptedChatAuthor(effectiveAgentId, runSessionId, context) },
+      authorMetadata: { author: await this.resolveAcceptedChatAuthor(effectiveEmployeeId, runSessionId, context) },
       localSdkOperator: context?.metadata?.localSdkOperator === true,
       wakeWords,
       recordConversationAudio,
@@ -1290,7 +1290,7 @@ export class ChatTool extends ChatInvocationTool {
       content: [{ type: 'text', text: summarySource || summary }],
       isError: false,
       _meta: {
-        agentId: effectiveAgentId,
+        employeeId: effectiveEmployeeId,
         sessionId: createdSessionId ?? undefined,
         provider,
         transcript: result.transcript,
@@ -1347,12 +1347,12 @@ export class ChatTool extends ChatInvocationTool {
    * Create a new chat session
    * @param awaitResponse - If true, wait for the LLM response instead of fire-and-forget
    */
-  private async resolveAcceptedChatAuthor(agentId: string, sessionId: string, context?: ToolExecutionContext): Promise<import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender']> {
-    return (await this.getMessageAuthorMetadata(agentId, context, sessionId)).author as import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender'];
+  private async resolveAcceptedChatAuthor(employeeId: string, sessionId: string, context?: ToolExecutionContext): Promise<import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender']> {
+    return (await this.getMessageAuthorMetadata(employeeId, context, sessionId)).author as import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender'];
   }
 
   private async admitAcceptedChatRequest(
-    message: string, agentId: string, sessionId: string,
+    message: string, employeeId: string, sessionId: string,
     messageId: string, attachments: readonly unknown[], context?: ToolExecutionContext
   ): Promise<CallToolResult | null> {
     if (this.resolveTaskRuntimeIdentity(context) || getScheduledTaskOrigin(context) ||
@@ -1360,26 +1360,26 @@ export class ChatTool extends ChatInvocationTool {
     const signedAuthor = getTaskContinuationAuthor(context) ?? getEmployeeReportAuthor(context);
     // Signed agent provenance wins over a human account token or delivery flags.
     if (signedAuthor?.kind === 'agent' || context?.employeeTaskDelegation) return null;
-    const author = await this.resolveAcceptedChatAuthor(agentId, sessionId, context);
+    const author = await this.resolveAcceptedChatAuthor(employeeId, sessionId, context);
     const localOperator = context?.metadata?.localSdkOperator === true && author?.kind === 'agent' && author.id === 'local-sdk-operator';
     if (author?.kind !== 'user' && !localOperator) {
-      if ((!author || author.kind === 'unknown') && await container.resolve(ChatAideAdmissionService).willControl(agentId, sessionId))
+      if ((!author || author.kind === 'unknown') && await container.resolve(ChatAideAdmissionService).willControl(employeeId, sessionId))
         throw new Error('Substantial chat work requires its authenticated sender; a delivery flag is not identity');
       return null;
     }
     if (!author?.id) throw new Error('Authenticated chat sender identity is unavailable');
     const admission = await container.resolve(ChatAideAdmissionService).accept({
-      message, agentId, sessionId, messageId, attachments,
+      message, employeeId, sessionId, messageId, attachments,
       ...(author.kind === 'user' ? { requestedByEmail: author.id } : {}),
       sender: author,
     });
     return admission ? { content: [{ type: 'text', text: admission.message }], isError: false,
-      _meta: { ...admission, agentId, queued: true, aideController: true } } : null;
+      _meta: { ...admission, employeeId, queued: true, aideController: true } } : null;
   }
 
   private async createChat(
     args: SendMessageTextInput,
-    agentId: string,
+    employeeId: string,
     agentConfig: AgentConfig,
     provider: Provider,
     context?: ToolExecutionContext,
@@ -1399,7 +1399,7 @@ export class ChatTool extends ChatInvocationTool {
     const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
 
     const { sessionId, sessionPath } = await this.createNewSession(
-      agentId,
+      employeeId,
       agentConfig,
       preferredSessionId
     );
@@ -1456,7 +1456,7 @@ export class ChatTool extends ChatInvocationTool {
     );
     const attributedMessage = await this.prepareAttributedMessage(
       message,
-      agentId,
+      employeeId,
       sessionId,
       sessionPath,
       context
@@ -1477,7 +1477,7 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
-    const authorMetadata = await this.getMessageAuthorMetadata(agentId, context, sessionId);
+    const authorMetadata = await this.getMessageAuthorMetadata(employeeId, context, sessionId);
     this.appendConversationEntry(
       sessionPath,
       {
@@ -1496,15 +1496,15 @@ export class ChatTool extends ChatInvocationTool {
         },
       },
       {
-        agentId,
+        employeeId,
         sessionId,
-        agentName: agentConfig.name ?? agentId,
+        agentName: agentConfig.name ?? employeeId,
         windowTitle: message,
       }
     );
     this.notifyAgentToAgentMessage(
-      agentId,
-      agentConfig.name ?? agentId,
+      employeeId,
+      agentConfig.name ?? employeeId,
       sessionId,
       message,
       authorMetadata,
@@ -1517,7 +1517,7 @@ export class ChatTool extends ChatInvocationTool {
     // "running" after the provider has actually finished.
     clearFinalizedFlag(sessionId);
     clearClarificationFlag(sessionId);
-    const controlled = await this.admitAcceptedChatRequest(message, agentId, sessionId,
+    const controlled = await this.admitAcceptedChatRequest(message, employeeId, sessionId,
       args.client_message_id?.trim() || context?.id || `chat:${sessionId}`,
       [...attachmentMetadata, ...(imageAttachment ? [imageAttachment] : [])], context);
     if (controlled) return controlled;
@@ -1528,9 +1528,9 @@ export class ChatTool extends ChatInvocationTool {
       sessionId,
       sessionPath,
       startedByUserTurn: true,
-      agentId,
+      employeeId,
       agentConfig,
-      agentName: agentConfig.name ?? agentId,
+      agentName: agentConfig.name ?? employeeId,
       title: this.deriveTaskChatTitle(message),
       context,
     }).catch(error => {
@@ -1541,13 +1541,13 @@ export class ChatTool extends ChatInvocationTool {
     void taskMetadataPromise.then(metadata => {
       taskMetadata = metadata;
     });
-    const focusResult = await this.maybeFocusSession(agentId, sessionId, focusRequested, focusMode);
-    const spawnedSubsession = this.buildSpawnedSubsessionMetadata(context, agentId, sessionId);
+    const focusResult = await this.maybeFocusSession(employeeId, sessionId, focusRequested, focusMode);
+    const spawnedSubsession = this.buildSpawnedSubsessionMetadata(context, employeeId, sessionId);
 
     if (awaitFinalMessage) {
       const finalization = await this.awaitFinalizedMessage({
         sessionId,
-        agentId,
+        employeeId,
         sessionPath,
         timeoutMs: this.getAwaitFinalMessageTimeoutMs(
           sessionId,
@@ -1557,7 +1557,7 @@ export class ChatTool extends ChatInvocationTool {
         ),
         start: async signal => {
           const success = await invokeSession({
-            agentId,
+            employeeId,
             sessionId,
             query: prompt,
             provider: providerForSession,
@@ -1587,7 +1587,7 @@ export class ChatTool extends ChatInvocationTool {
       });
       const emailRelayFallbackSent = await this.maybePostEmailRelayFallback({
         sessionId,
-        agentId,
+        employeeId,
         responseText: summaryText,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
@@ -1606,7 +1606,7 @@ export class ChatTool extends ChatInvocationTool {
         content: [{ type: 'text', text: summaryText }],
         isError: emailRelayFinalResponseMissing,
         _meta: {
-          agentId,
+          employeeId,
           sessionId,
           provider: providerForSession,
           attachmentCount: attachments.length,
@@ -1639,7 +1639,7 @@ export class ChatTool extends ChatInvocationTool {
     if (awaitResponse) {
       const finalization = await this.awaitFinalizedMessage({
         sessionId,
-        agentId,
+        employeeId,
         sessionPath,
         timeoutMs: this.getAwaitFinalMessageTimeoutMs(
           sessionId,
@@ -1649,7 +1649,7 @@ export class ChatTool extends ChatInvocationTool {
         ),
         start: async signal => {
           const success = await invokeSession({
-            agentId,
+            employeeId,
             sessionId,
             query: prompt,
             provider: providerForSession,
@@ -1678,7 +1678,7 @@ export class ChatTool extends ChatInvocationTool {
       });
       const emailRelayFallbackSent = await this.maybePostEmailRelayFallback({
         sessionId,
-        agentId,
+        employeeId,
         responseText: answer,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
@@ -1697,7 +1697,7 @@ export class ChatTool extends ChatInvocationTool {
         content: [{ type: 'text', text: answer }],
         isError: emailRelayFinalResponseMissing,
         _meta: {
-          agentId,
+          employeeId,
           sessionId,
           provider: providerForSession,
           attachmentCount: attachments.length,
@@ -1729,7 +1729,7 @@ export class ChatTool extends ChatInvocationTool {
 
     // Queue-only mode
     this.scheduleBackgroundInvocation({
-      agentId,
+      employeeId,
       sessionId,
       sessionPath,
       prompt,
@@ -1751,13 +1751,13 @@ export class ChatTool extends ChatInvocationTool {
       ]);
     }
 
-    const summary = this.buildAsyncSummary(agentId, sessionId, sessionPath, attachments.length);
+    const summary = this.buildAsyncSummary(employeeId, sessionId, sessionPath, attachments.length);
 
     return {
       content: [{ type: 'text', text: summary }],
       isError: false,
       _meta: {
-        agentId,
+        employeeId,
         sessionId,
         provider,
         attachmentCount: attachments.length,
@@ -1778,7 +1778,7 @@ export class ChatTool extends ChatInvocationTool {
    */
   private async sendFollowUp(
     args: SendMessageTextInput,
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     agentConfig: AgentConfig,
     provider: Provider,
@@ -1789,8 +1789,8 @@ export class ChatTool extends ChatInvocationTool {
     focusMode: 'text' | 'voice' = 'text'
   ): Promise<CallToolResult> {
     const message = args.message;
-    const sessionPath = this.assertSessionExists(agentId, sessionId);
-    const passiveCoordination = this.isPassiveCoordinationMessage(agentId, sessionId, context);
+    const sessionPath = this.assertSessionExists(employeeId, sessionId);
+    const passiveCoordination = this.isPassiveCoordinationMessage(employeeId, sessionId, context);
     const contextTaskRunIdentity = passiveCoordination
       ? null
       : this.resolveTaskRuntimeIdentity(context);
@@ -1844,17 +1844,17 @@ export class ChatTool extends ChatInvocationTool {
       );
     }
     const codexResumeSessionId =
-      provider === 'codex' || provider === 'aglit'
+      provider === 'codex'
         ? readCodexNativeSessionId(sessionPath)
         : null;
     // Provider runtimes own their native conversation state. Replaying a synthesized transcript
     // here both duplicates user-visible messages and can grow each follow-up exponentially. A
     // missing provider-native session is an invocation error to diagnose, never a reason to inject
     // an internal history transcript into the user's conversation.
-    const authorMetadata = await this.getMessageAuthorMetadata(agentId, context, sessionId);
+    const authorMetadata = await this.getMessageAuthorMetadata(employeeId, context, sessionId);
     const deliveryMessage = await this.prepareAttributedMessage(
       message,
-      agentId,
+      employeeId,
       sessionId,
       sessionPath,
       context
@@ -1877,7 +1877,7 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
-    const persistedMessage = await container.resolve(ChatHistoryService).logUserMessage(sessionId, agentId, {
+    const persistedMessage = await container.resolve(ChatHistoryService).logUserMessage(sessionId, employeeId, {
       content: message,
       timestamp: new Date(),
       metadata: {
@@ -1895,14 +1895,14 @@ export class ChatTool extends ChatInvocationTool {
     });
     void this.publishChatStreamSnapshot({
       sessionPath,
-      agentId,
+      employeeId,
       sessionId,
-      agentName: agentConfig.name ?? agentId,
+      agentName: agentConfig.name ?? employeeId,
       windowTitle: message,
     });
     this.notifyAgentToAgentMessage(
-      agentId,
-      agentConfig.name ?? agentId,
+      employeeId,
+      agentConfig.name ?? employeeId,
       sessionId,
       message,
       authorMetadata,
@@ -1912,8 +1912,8 @@ export class ChatTool extends ChatInvocationTool {
       clearFinalizedFlag(sessionId);
       clearClarificationFlag(sessionId);
     }
-    const focusResult = await this.maybeFocusSession(agentId, sessionId, focusRequested, focusMode);
-    const controlled = await this.admitAcceptedChatRequest(message, agentId, sessionId,
+    const focusResult = await this.maybeFocusSession(employeeId, sessionId, focusRequested, focusMode);
+    const controlled = await this.admitAcceptedChatRequest(message, employeeId, sessionId,
       args.client_message_id?.trim() || `${sessionId}:timeline:${persistedMessage.sequence}`,
       [...attachmentMetadata, ...(imageAttachment ? [imageAttachment] : [])], context);
     if (controlled) return controlled;
@@ -1955,7 +1955,7 @@ export class ChatTool extends ChatInvocationTool {
           ],
           isError: !ownershipConflict,
           _meta: {
-            agentId,
+            employeeId,
             sessionId,
             provider,
             queued: true,
@@ -1972,7 +1972,7 @@ export class ChatTool extends ChatInvocationTool {
     if (awaitFinalMessage) {
       const finalization = await this.awaitFinalizedMessage({
         sessionId,
-        agentId,
+        employeeId,
         sessionPath,
         timeoutMs: this.getAwaitFinalMessageTimeoutMs(
           sessionId,
@@ -1985,7 +1985,7 @@ export class ChatTool extends ChatInvocationTool {
             return true;
           }
           const success = await invokeSession({
-            agentId,
+            employeeId,
             sessionId,
             query: prompt,
             provider,
@@ -2018,7 +2018,7 @@ export class ChatTool extends ChatInvocationTool {
       });
       const emailRelayFallbackSent = await this.maybePostEmailRelayFallback({
         sessionId,
-        agentId,
+        employeeId,
         responseText: summaryText,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
@@ -2037,7 +2037,7 @@ export class ChatTool extends ChatInvocationTool {
         content: [{ type: 'text', text: summaryText }],
         isError: emailRelayFinalResponseMissing,
         _meta: {
-          agentId,
+          employeeId,
           sessionId,
           provider,
           attachmentCount: attachments.length,
@@ -2067,7 +2067,7 @@ export class ChatTool extends ChatInvocationTool {
     if (!awaitResponse) {
       if (!passiveCoordination && !activeProviderOwnsSession) {
         this.scheduleBackgroundInvocation({
-          agentId,
+          employeeId,
           sessionId,
           sessionPath,
           prompt,
@@ -2092,7 +2092,7 @@ export class ChatTool extends ChatInvocationTool {
         ],
         isError: false,
         _meta: {
-          agentId,
+          employeeId,
           sessionId,
           provider,
           attachmentCount: attachments.length,
@@ -2111,7 +2111,7 @@ export class ChatTool extends ChatInvocationTool {
 
     const finalization = await this.awaitFinalizedMessage({
       sessionId,
-      agentId,
+      employeeId,
       sessionPath,
       timeoutMs: this.getAwaitFinalMessageTimeoutMs(
         sessionId,
@@ -2124,7 +2124,7 @@ export class ChatTool extends ChatInvocationTool {
           return true;
         }
         const success = await invokeSession({
-          agentId,
+          employeeId,
           sessionId,
           query: prompt,
           provider,
@@ -2156,7 +2156,7 @@ export class ChatTool extends ChatInvocationTool {
     });
     const emailRelayFallbackSent = await this.maybePostEmailRelayFallback({
       sessionId,
-      agentId,
+      employeeId,
       responseText: answer,
       finalMessage: finalization.finalMessage,
       finalMessageSource: finalization.finalMessageSource,
@@ -2177,7 +2177,7 @@ export class ChatTool extends ChatInvocationTool {
       content: [{ type: 'text', text: summary }],
       isError: emailRelayFinalResponseMissing,
       _meta: {
-        agentId,
+        employeeId,
         sessionId,
         provider,
         attachmentCount: attachments.length,
@@ -2206,7 +2206,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private async maybeFocusSession(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     focusRequested: boolean,
     mode: 'text' | 'voice' = 'text'
@@ -2229,7 +2229,7 @@ export class ChatTool extends ChatInvocationTool {
 
     const result = await openChatSessionDeepLink({
       desktopService,
-      agentId,
+      employeeId,
       sessionId,
       focusRequested: true,
       mode,
@@ -2237,7 +2237,7 @@ export class ChatTool extends ChatInvocationTool {
     });
     if (!result.opened) {
       console.warn('⚠️ [ChatTool] Failed to focus/open chat session deep link:', {
-        agentId,
+        employeeId,
         sessionId,
         error: result.error ?? 'unknown',
       });
@@ -2382,7 +2382,7 @@ export class ChatTool extends ChatInvocationTool {
 
   private async maybePostEmailRelayFallback(options: {
     sessionId: string;
-    agentId: string;
+    employeeId: string;
     responseText: string;
     finalMessage?: string;
     finalMessageSource?: string;
@@ -2422,29 +2422,18 @@ export class ChatTool extends ChatInvocationTool {
       return false;
     }
 
-    const agent = (await this.agentService.getAgent(options.agentId).catch(() => null)) as {
+    const agent = (await this.agentService.getAgent(options.employeeId).catch(() => null)) as {
       name?: string;
       examplePhrases?: Array<string | { phrase?: string | null } | null>;
     } | null;
-    const examplePhrases = Array.isArray(agent?.examplePhrases)
-      ? agent.examplePhrases
-          .map(entry => {
-            if (typeof entry === 'string') {
-              return entry.trim();
-            }
-            return typeof entry?.phrase === 'string' ? entry.phrase.trim() : '';
-          })
-          .filter(Boolean)
-      : [];
     const workspaceLink = await emailRelayService
-      .createWorkspaceLink(options.agentId)
+      .createWorkspaceLink(options.employeeId)
       .catch(() => null);
     const auditLink = await emailRelayService
-      .createAuditLink(options.agentId, options.sessionId, { workspaceUrl: workspaceLink })
+      .createAuditLink(options.employeeId, options.sessionId, { workspaceUrl: workspaceLink })
       .catch(() => null);
     const result = await emailRelayService.postSessionMessage(options.sessionId, responseText, {
-      agentName: agent?.name ?? options.agentId,
-      examplePhrases,
+      agentName: agent?.name ?? options.employeeId,
       workspaceLink,
       auditLink,
     });
@@ -2517,7 +2506,7 @@ export class ChatTool extends ChatInvocationTool {
 
   private async awaitFinalizedMessage(options: {
     sessionId: string;
-    agentId: string;
+    employeeId: string;
     sessionPath?: string;
     timeoutMs: number | null;
     start: (signal: AbortSignal) => Promise<boolean> | boolean;
@@ -2605,7 +2594,7 @@ export class ChatTool extends ChatInvocationTool {
       }
       try {
         const todoService = container.resolve(SessionTodoService);
-        const todoCheck = await todoService.checkCanFinalize(options.agentId, options.sessionId);
+        const todoCheck = await todoService.checkCanFinalize(options.employeeId, options.sessionId);
         if (!todoCheck.canFinalize) {
           unresolvedTodosPreventedFinalization = true;
           unresolvedTodosMessage = todoCheck.unresolvedMessage ?? todoCheck.error;
@@ -2677,7 +2666,7 @@ export class ChatTool extends ChatInvocationTool {
       }
       if (!timelineAssistantMessage) {
         const persistedHistory = loadConversationHistory({
-          agentId: options.agentId,
+          employeeId: options.employeeId,
           sessionId: options.sessionId,
           limit: 20,
         });
@@ -2754,7 +2743,7 @@ export class ChatTool extends ChatInvocationTool {
 
     const subscriber = (
       sessionId: string,
-      _agentId: string | undefined,
+      _employeeId: string | undefined,
       event: Record<string, unknown>
     ) => {
       if (sessionId !== options.sessionId) return;
@@ -2982,9 +2971,9 @@ export class ChatTool extends ChatInvocationTool {
         settings.providerSettings.chatModel.trim().length > 0
           ? settings.providerSettings.chatModel.trim()
           : null;
-      return { provider: provider ?? 'aglit', model };
+      return { provider: provider ?? 'codex', model };
     } catch {
-      return { provider: 'aglit', model: null };
+      return { provider: 'codex', model: null };
     }
   }
 
@@ -3015,8 +3004,8 @@ export class ChatTool extends ChatInvocationTool {
    * View chat history
    */
   private async viewChat(args: ViewInput, context?: ToolExecutionContext): Promise<CallToolResult> {
-    const agentId = this.resolveAgentId(args.agent_id, context);
-    if (!agentId) {
+    const employeeId = this.resolveEmployeeId(args.employee_id, context);
+    if (!employeeId) {
       return this.createErrorResult('Agent ID is required to view chat history.');
     }
 
@@ -3025,25 +3014,25 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult('Session ID is required to view chat history.');
     }
 
-    const resolvedSession = this.resolveExistingSession(agentId, sessionId);
+    const resolvedSession = this.resolveExistingSession(employeeId, sessionId);
     if (!resolvedSession) {
       return this.createErrorResult(
-        `Session '${sessionId}' does not exist for agent '${agentId}'.`
+        `Session '${sessionId}' does not exist for agent '${employeeId}'.`
       );
     }
-    const { agentId: resolvedAgentId, sessionPath } = resolvedSession;
+    const { employeeId: resolvedEmployeeId, sessionPath } = resolvedSession;
 
     const limit =
       typeof args.limit === 'number' && Number.isFinite(args.limit)
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 200)
         : 20;
-    const history = loadConversationHistory({ agentId: resolvedAgentId, sessionId, limit });
+    const history = loadConversationHistory({ employeeId: resolvedEmployeeId, sessionId, limit });
 
     if (history.length === 0) {
       return {
         content: [{ type: 'text', text: `No chat history recorded yet for session ${sessionId}.` }],
         isError: false,
-        _meta: { agentId: resolvedAgentId, sessionId, entries: [] },
+        _meta: { employeeId: resolvedEmployeeId, sessionId, entries: [] },
       };
     }
 
@@ -3059,7 +3048,7 @@ export class ChatTool extends ChatInvocationTool {
       content: [{ type: 'text', text: summary }],
       isError: false,
       _meta: {
-        agentId: resolvedAgentId,
+        employeeId: resolvedEmployeeId,
         sessionId,
         entries: formattedList,
       },
@@ -3070,13 +3059,13 @@ export class ChatTool extends ChatInvocationTool {
 
   private buildSpawnedSubsessionMetadata(
     context: ToolExecutionContext | undefined,
-    childAgentId: string,
+    childEmployeeId: string,
     childSessionId: string
   ): Record<string, string> | null {
     const parentSessionId = context?.sessionId?.trim();
-    const parentAgentId = context?.agentId?.trim();
+    const parentEmployeeId = context?.employeeId?.trim();
     const parentToolExecutionId = context?.id?.trim();
-    if (!parentSessionId || !parentAgentId || !parentToolExecutionId) {
+    if (!parentSessionId || !parentEmployeeId || !parentToolExecutionId) {
       return null;
     }
     if (parentSessionId === childSessionId) {
@@ -3084,53 +3073,53 @@ export class ChatTool extends ChatInvocationTool {
     }
     return {
       parentSessionId,
-      parentAgentId,
+      parentEmployeeId,
       parentToolExecutionId,
       childSessionId,
-      childAgentId,
+      childEmployeeId,
     };
   }
 
-  private resolveSendMessageAgentId(
-    args: { agent_id?: unknown },
+  private resolveSendMessageEmployeeId(
+    args: { employee_id?: unknown },
     context?: ToolExecutionContext
   ): string | null {
-    return this.resolveAgentId(args.agent_id, context);
+    return this.resolveEmployeeId(args.employee_id, context);
   }
 
   private resolveReusableContextSessionId(
-    targetAgentId: string,
+    targetEmployeeId: string,
     context?: ToolExecutionContext
   ): string | null {
     const contextSessionId = this.resolveSessionId(undefined, context);
     if (!contextSessionId || contextSessionId === 'hidden') {
       return contextSessionId;
     }
-    const contextAgentId = context?.agentId?.trim();
-    if (contextAgentId && contextAgentId !== targetAgentId) {
+    const contextEmployeeId = context?.employeeId?.trim();
+    if (contextEmployeeId && contextEmployeeId !== targetEmployeeId) {
       return null;
     }
     return contextSessionId;
   }
 
   private async createNewSession(
-    agentId: string,
+    employeeId: string,
     agentConfig: AgentConfig,
     preferredSessionId?: string
   ) {
     const sessionId = preferredSessionId ?? this.generateSessionId();
-    const sessionPath = getAgentSessionPath(container.resolve<FileStorageManager>('StorageManager'), agentId, sessionId, { ensureDirectory: true });
+    const sessionPath = getAgentSessionPath(container.resolve<FileStorageManager>('StorageManager'), employeeId, sessionId, { ensureDirectory: true });
     await this.ensureSessionIdentityConfig(sessionPath, {
-      agentId,
+      employeeId,
       sessionId,
-      agentName: agentConfig.name ?? agentId,
+      agentName: agentConfig.name ?? employeeId,
     });
     return { sessionId, sessionPath };
   }
 
   private async ensureSessionIdentityConfig(
     sessionPath: string,
-    identity: { agentId: string; sessionId: string; agentName?: string | null }
+    identity: { employeeId: string; sessionId: string; agentName?: string | null }
   ): Promise<void> {
     const configPath = path.join(sessionPath, 'session-config.json');
     let existing: Record<string, unknown> = {};
@@ -3146,7 +3135,7 @@ export class ChatTool extends ChatInvocationTool {
     await writeSessionConfigFile(configPath, {
       ...existing,
       sessionId: identity.sessionId,
-      agentId: identity.agentId,
+      employeeId: identity.employeeId,
       ...(identity.agentName ? { agentName: identity.agentName } : {}),
       createdAt: existing.createdAt ?? now,
       updatedAt: now,
@@ -3327,7 +3316,7 @@ export class ChatTool extends ChatInvocationTool {
     sessionId: string;
     sessionPath: string;
     startedByUserTurn?: boolean;
-    agentId: string;
+    employeeId: string;
     agentConfig?: AgentConfig | null;
     agentName?: string | null;
     title?: string | null;
@@ -3351,7 +3340,7 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     const parentSessionId = params.context?.sessionId?.trim();
-    const parentAgentId = params.context?.agentId?.trim();
+    const parentEmployeeId = params.context?.employeeId?.trim();
     const sourceTaskId =
       typeof params.context?.metadata?.taskId === 'string' &&
       params.context.metadata.taskId.trim().length > 0
@@ -3374,22 +3363,22 @@ export class ChatTool extends ChatInvocationTool {
         requestedByEmail =
           requestedByEmail ??
           (parentRequestedByEmail ||
-            (parentAgentId
+            (parentEmployeeId
               ? this.readSessionRequestedByEmail(
-                  this.getSessionPath(parentAgentId, parentSessionId)
+                  this.getSessionPath(parentEmployeeId, parentSessionId)
                 )
               : null));
-      } else if (parentAgentId) {
-        const parentSessionPath = this.getSessionPath(parentAgentId, parentSessionId);
+      } else if (parentEmployeeId) {
+        const parentSessionPath = this.getSessionPath(parentEmployeeId, parentSessionId);
         const parentConfig = readSessionConfig(parentSessionPath);
         const parentRequestedByEmail = this.readSessionRequestedByEmail(parentSessionPath);
         const parentMetadata = await taskService.ensureTaskForChatSession({
           sessionId: parentSessionId,
-          agentId: parentAgentId,
+          employeeId: parentEmployeeId,
           agentName:
             typeof parentConfig?.agentName === 'string' && parentConfig.agentName.trim()
               ? parentConfig.agentName.trim()
-              : parentAgentId,
+              : parentEmployeeId,
           title:
             typeof parentConfig?.title === 'string' && parentConfig.title.trim()
               ? parentConfig.title.trim()
@@ -3403,7 +3392,7 @@ export class ChatTool extends ChatInvocationTool {
 
     const taskMetadata = await taskService.ensureTaskForChatSession({
       sessionId: params.sessionId,
-      agentId: params.agentId,
+      employeeId: params.employeeId,
       startedByUserTurn: params.startedByUserTurn,
       taskId: sourceTaskId,
       agentName: params.agentName,
@@ -3458,7 +3447,7 @@ export class ChatTool extends ChatInvocationTool {
   private async runVoiceWebSocketConversation({
     sessionId,
     sessionPath,
-    agentId,
+    employeeId,
     agentName,
     audioPath,
     authorMetadata,
@@ -3473,7 +3462,7 @@ export class ChatTool extends ChatInvocationTool {
   }: {
     sessionId: string;
     sessionPath: string;
-    agentId: string;
+    employeeId: string;
     agentName: string;
     audioPath: string;
     authorMetadata: Record<string, unknown>;
@@ -3494,7 +3483,7 @@ export class ChatTool extends ChatInvocationTool {
     const { pcm, sampleRate } = this.readWavPcm(audioPath);
     const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
     const { voiceWebSocketService } = await import('../../../../voice/voice-websocket-service');
-    const inputId = voiceWebSocketService.registerAudioInput({ agentId, sessionId, path: audioPath, localSdkOperator,
+    const inputId = voiceWebSocketService.registerAudioInput({ employeeId, sessionId, path: audioPath, localSdkOperator,
       author: authorMetadata.author as import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender'] });
     const ws = new WebSocket(`ws://localhost:${serverPort}/voice/ws?acceptedAudioInput=${encodeURIComponent(inputId)}`,
       { headers: getLocalSdkAuthorizationHeaders() });
@@ -3593,7 +3582,7 @@ export class ChatTool extends ChatInvocationTool {
       JSON.stringify({
         type: 'config',
         sessionId,
-        agentId,
+        employeeId,
         agentName,
         language: 'en',
         sampleRate,
@@ -4085,13 +4074,13 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private buildAsyncSummary(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     sessionPath: string,
     attachmentCount: number
   ): string {
     const lines = [
-      `Chat request queued for agent ${agentId}.`,
+      `Chat request queued for agent ${employeeId}.`,
       `Session ID: ${sessionId}`,
       `Working directory: ${sessionPath}`,
     ];
@@ -4154,7 +4143,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private scheduleBackgroundInvocation(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     sessionPath: string;
     prompt: string;
@@ -4170,7 +4159,7 @@ export class ChatTool extends ChatInvocationTool {
     void (async () => {
       try {
         const success = await invokeSession({
-          agentId: params.agentId,
+          employeeId: params.employeeId,
           sessionId: params.sessionId,
           query: params.prompt,
           provider: params.provider,
@@ -4207,9 +4196,9 @@ export class ChatTool extends ChatInvocationTool {
             },
           },
           {
-            agentId: params.agentId,
+            employeeId: params.employeeId,
             sessionId: params.sessionId,
-            agentName: params.agentConfig?.name ?? params.agentId,
+            agentName: params.agentConfig?.name ?? params.employeeId,
           }
         );
       }
@@ -4233,17 +4222,17 @@ export class ChatTool extends ChatInvocationTool {
     args: SetAgentModeArgs,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const contextAgentId = this.resolveAgentId(undefined, context);
-    if (!contextAgentId) {
+    const contextEmployeeId = this.resolveEmployeeId(undefined, context);
+    if (!contextEmployeeId) {
       return this.createErrorResult('Agent ID is required.');
     }
-    const requestedAgentIdRaw = args.agent_id;
-    const requestedAgentId =
-      typeof requestedAgentIdRaw === 'string' && requestedAgentIdRaw.trim().length > 0
-        ? requestedAgentIdRaw.trim()
+    const requestedEmployeeIdRaw = args.employee_id;
+    const requestedEmployeeId =
+      typeof requestedEmployeeIdRaw === 'string' && requestedEmployeeIdRaw.trim().length > 0
+        ? requestedEmployeeIdRaw.trim()
         : null;
-    const agentId =
-      contextAgentId === 'root-agent' && requestedAgentId ? requestedAgentId : contextAgentId;
+    const employeeId =
+      contextEmployeeId === 'root-agent' && requestedEmployeeId ? requestedEmployeeId : contextEmployeeId;
 
     const sessionId = this.resolveSessionId(args.session_id, context);
     if (!sessionId) {
@@ -4253,10 +4242,10 @@ export class ChatTool extends ChatInvocationTool {
     const toolApprovalMode = args.tool_approval_mode;
     const autoApprove = toolApprovalMode ? false : args.auto_approve_tools === true;
 
-    const resolvedSession = this.resolveExistingSession(agentId, sessionId);
+    const resolvedSession = this.resolveExistingSession(employeeId, sessionId);
     if (!resolvedSession) {
       return this.createErrorResult(
-        `Session '${sessionId}' does not exist for agent '${agentId}'.`
+        `Session '${sessionId}' does not exist for agent '${employeeId}'.`
       );
     }
     const { sessionPath } = resolvedSession;
@@ -4300,8 +4289,8 @@ export class ChatTool extends ChatInvocationTool {
     args: SetVoiceModeInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId = args.agent_id || this.resolveAgentId(undefined, context);
-    if (!agentId) {
+    const employeeId = args.employee_id || this.resolveEmployeeId(undefined, context);
+    if (!employeeId) {
       return this.createErrorResult('Agent ID is required.');
     }
 
@@ -4312,10 +4301,10 @@ export class ChatTool extends ChatInvocationTool {
 
     const voiceMode = args.voice_mode === true;
 
-    const resolvedSession = this.resolveExistingSession(agentId, sessionId);
+    const resolvedSession = this.resolveExistingSession(employeeId, sessionId);
     if (!resolvedSession) {
       return this.createErrorResult(
-        `Session '${sessionId}' does not exist for agent '${agentId}'.`
+        `Session '${sessionId}' does not exist for agent '${employeeId}'.`
       );
     }
     const { sessionPath } = resolvedSession;
@@ -4345,8 +4334,8 @@ export class ChatTool extends ChatInvocationTool {
     args: SetProviderSettingsInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId = args.agent_id || this.resolveAgentId(undefined, context);
-    if (!agentId) {
+    const employeeId = args.employee_id || this.resolveEmployeeId(undefined, context);
+    if (!employeeId) {
       return this.createErrorResult('Agent ID is required.');
     }
 
@@ -4400,10 +4389,10 @@ export class ChatTool extends ChatInvocationTool {
       visionModel: normalizeModelValue(updates.visionModel) ?? undefined,
     };
 
-    const resolvedSession = this.resolveExistingSession(agentId, sessionId);
+    const resolvedSession = this.resolveExistingSession(employeeId, sessionId);
     if (!resolvedSession) {
       return this.createErrorResult(
-        `Session '${sessionId}' does not exist for agent '${agentId}'.`
+        `Session '${sessionId}' does not exist for agent '${employeeId}'.`
       );
     }
     const { sessionPath } = resolvedSession;

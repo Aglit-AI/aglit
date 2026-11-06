@@ -9,14 +9,14 @@ type DispatchContext = ToolExecutionContext & { [SCHEDULED_TASK_ORIGIN]?: Schedu
 export function withScheduledTaskDispatch(
   context: ToolExecutionContext,
   task: Task,
-  agentId: string | null,
+  employeeId: string | null,
   sessionId: string | undefined
 ): ToolExecutionContext {
-  if (!agentId || !sessionId || sessionId === 'hidden') return context;
+  if (!employeeId || !sessionId || sessionId === 'hidden') return context;
   return {
     ...context,
     [SCHEDULED_TASK_ORIGIN]: Object.freeze({
-      agentId,
+      employeeId,
       sessionId,
       kind: task.kind === 'project' ? 'project' : 'task',
       title: task.name,

@@ -9,7 +9,7 @@ import {
   rejectPendingToolRequest,
 } from '../../../utils/chatApprovalRequests';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
-import { resolveSessionActionAgentId } from './resolveInvocationAgentId';
+import { resolveSessionActionEmployeeId } from './resolveInvocationEmployeeId';
 
 type ExecuteToolResult = {
   success: boolean;
@@ -28,7 +28,7 @@ type UseToolApprovalsParams = {
   setApprovingToolId: Dispatch<SetStateAction<string | null>>;
   setRejectingToolId: Dispatch<SetStateAction<string | null>>;
   currentSessionId: string | null;
-  currentSessionAgentId?: string | null;
+  currentSessionEmployeeId?: string | null;
   storeSessionKey: string | null;
   sessionId: string | null;
   clearPausedAction: (sessionId: string) => void;
@@ -69,7 +69,7 @@ export const useToolApprovals = ({
   setApprovingToolId,
   setRejectingToolId,
   currentSessionId,
-  currentSessionAgentId,
+  currentSessionEmployeeId,
   storeSessionKey,
   sessionId,
   clearPausedAction,
@@ -107,19 +107,19 @@ export const useToolApprovals = ({
     [currentSessionId, sessionId, storeSessionKey]
   );
 
-  const resolveApprovalAgentId = useCallback(
+  const resolveApprovalEmployeeId = useCallback(
     (approval: SessionPausedAction, approvalSessionId: string | null) =>
       approvalSessionId
-        ? resolveSessionActionAgentId(
+        ? resolveSessionActionEmployeeId(
             approvalSessionId,
             useSessionConversationStore
               .getState()
               .getConversation(approvalSessionId, resolveApprovalOwnerScope(approvalSessionId)),
-            currentSessionId ? { id: currentSessionId, agentId: currentSessionAgentId } : null,
-            approval.agentId
+            currentSessionId ? { id: currentSessionId, employeeId: currentSessionEmployeeId } : null,
+            approval.employeeId
           )
-        : approval.agentId,
-    [currentSessionAgentId, currentSessionId, resolveApprovalOwnerScope]
+        : approval.employeeId,
+    [currentSessionEmployeeId, currentSessionId, resolveApprovalOwnerScope]
   );
 
   const updateLocalApprovalExecution = useCallback(
@@ -254,7 +254,7 @@ export const useToolApprovals = ({
 
         const approveResult = (await approvePendingToolRequest({
           toolExecutionId,
-          agentId: resolveApprovalAgentId(approval, approvalSessionId) ?? approval.agentId,
+          employeeId: resolveApprovalEmployeeId(approval, approvalSessionId) ?? approval.employeeId,
           sessionId: approvalSessionId ?? undefined,
           ...(resolveApprovalOwnerScope(approvalSessionId)
             ? { ownerScope: resolveApprovalOwnerScope(approvalSessionId) }
@@ -335,7 +335,7 @@ export const useToolApprovals = ({
       showError,
       info,
       onApproveSuccess,
-      resolveApprovalAgentId,
+      resolveApprovalEmployeeId,
       resolveApprovalOwnerScope,
       updateLocalApprovalExecution,
     ]
@@ -377,7 +377,7 @@ export const useToolApprovals = ({
       try {
         const rejectResult = (await rejectPendingToolRequest({
           toolExecutionId,
-          agentId: resolveApprovalAgentId(approval, approvalSessionId) ?? approval.agentId,
+          employeeId: resolveApprovalEmployeeId(approval, approvalSessionId) ?? approval.employeeId,
           sessionId: approvalSessionId ?? undefined,
           ...(resolveApprovalOwnerScope(approvalSessionId)
             ? { ownerScope: resolveApprovalOwnerScope(approvalSessionId) }
@@ -423,7 +423,7 @@ export const useToolApprovals = ({
     },
     [
       pendingToolApproval,
-      resolveApprovalAgentId,
+      resolveApprovalEmployeeId,
       resolveApprovalOwnerScope,
       handleApproveTool,
       biometricToolApprovalEnabled,

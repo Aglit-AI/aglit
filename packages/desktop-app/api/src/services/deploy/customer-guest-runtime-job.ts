@@ -6,7 +6,7 @@ import type { CustomerGuestRuntimeJobObservation } from './customer-guest-superv
  */
 export function observeCustomerRuntimeJob(
   records: readonly ProviderInvocationRecord[],
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   generations: readonly { generationId: string; ownerPids: ReadonlySet<number> }[],
   isAlive: (pid: number) => boolean
@@ -14,7 +14,7 @@ export function observeCustomerRuntimeJob(
   const active: { state: 'active'; jobId: string; generationId: string }[] = [];
   let matched = false;
   for (const { record } of records) {
-    if (record.agentId !== agentId || record.sessionId !== sessionId) continue;
+    if (record.employeeId !== employeeId || record.sessionId !== sessionId) continue;
     matched = true;
     const pid = record.pid, owner = record.ownerProcessPid;
     if (!Number.isSafeInteger(pid) || (pid as number) <= 0 || !Number.isSafeInteger(owner) || (owner as number) <= 0 ||

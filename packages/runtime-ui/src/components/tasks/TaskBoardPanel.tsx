@@ -583,7 +583,7 @@ const getPreviewFrameSrc = (
   return (
     resolveSessionAssetSrc([framePath], {
       hostFileContext: {
-        agentId: conversation?.agentId ?? summary.agentId,
+        employeeId: conversation?.employeeId ?? summary.employeeId,
         sessionId: getChatSessionId(summary),
       },
     }) ?? framePath
@@ -812,7 +812,7 @@ export function TaskBoardPanel({
       const searchable = [
         summary.id,
         summary.title,
-        summary.agentId,
+        summary.employeeId,
         summary.agentName,
         summary.preview,
         typeof context?.recentPreviewFirstMessage === 'string'
@@ -897,7 +897,7 @@ export function TaskBoardPanel({
       try {
         const result = await approvePendingToolRequest({
           toolExecutionId,
-          agentId: summary.agentId,
+          employeeId: summary.employeeId,
           sessionId: summary.id,
         });
         if (!result.success || result.isError) {
@@ -1013,7 +1013,7 @@ export function TaskBoardPanel({
               executeTool({
                 toolName: 'p1_system',
                 args: { action: 'stop_session', sessionId },
-                agentId: summary.agentId?.trim() || undefined,
+                employeeId: summary.employeeId?.trim() || undefined,
                 x_aglit_ai_tool_reason: 'UI: Stop task column sessions',
                 x_aglit_ai_risk_score: 70,
               })

@@ -1,3 +1,4 @@
+import {selectedAccountServerOrigin} from '../user/account-server-state';
 import { startClientKeyRevocationRetries } from './device-trust-revocation';
 import { RemoteSessionService } from './remote-session-service';
 import { remoteDeviceRegistrationSignature } from '@aglit-ai/types/device-registration';
@@ -66,7 +67,7 @@ export class RateLimitError extends Error {
 export class TunnelError extends Error {
   constructor(
     message: string,
-    public agentId?: string
+    public employeeId?: string
   ) {
     super(message);
     this.name = 'TunnelError';
@@ -147,7 +148,7 @@ export interface StreamSnapshotUpdates {
 }
 
 export interface RemoteAccessMapping {
-  agentId: string;
+  employeeId: string;
   subdomainHash: string;
   tunnelUrl?: string;
   tunnelPid?: number; // PID of detached cloudflared process
@@ -186,7 +187,7 @@ type RegisteredRemoteAccessDeviceInfo = {
 };
 
 export interface AgentRouterInfo {
-  agentId: string;
+  employeeId: string;
   mounted: boolean;
   // Note: MCP router is now managed by the unified remote-access-router
   // and created on-demand with proper security validation
@@ -196,7 +197,7 @@ export type TunnelTargetType = 'agent' | 'user';
 
 export interface TunnelInfo {
   targetType: TunnelTargetType;
-  agentId?: string;
+  employeeId?: string;
   userId?: string | null;
   url: string;
   localPort: number;
@@ -226,7 +227,7 @@ const PUBLIC_CHAT_SESSIONS_PERSISTENCE_RELATIVE_PATH = path.join(
   'public-chat-sessions.json'
 );
 const PUBLIC_CHAT_SESSIONS_RELOAD_MIN_INTERVAL_MS = 1000;
-const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
+const USER_REMOTE_ACCESS_EMPLOYEE_ID = '__user_remote_access__';
 const AGENT_HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
 const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000; // 15 seconds jitter
 const TUNNEL_HEALTH_CHECK_TIMEOUT_MS = 12_000;
@@ -331,7 +332,7 @@ const isFatalTunnelStartupOutput = (output: string): boolean => {
 
 interface PublicChatSession {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   deviceId?: string | null;
   authMode: PublicChatAuthMode;
   apiKey?: string;
@@ -349,7 +350,7 @@ interface PublicChatSession {
 
 interface PublicChatSessionOwner {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   ownerToken: string;
   createdAt: number;
   lastUsedAt: number;
@@ -357,7 +358,7 @@ interface PublicChatSessionOwner {
 }
 
 interface PublicChatEmailChallenge {
-  agentId: string;
+  employeeId: string;
   email: string;
   codeHash: string;
   createdAt: number;
@@ -367,7 +368,7 @@ interface PublicChatEmailChallenge {
 
 interface PublicChatLoginLink {
   token: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   authenticatedEmail: string;
   createdAt: number;
@@ -375,7 +376,7 @@ interface PublicChatLoginLink {
 }
 
 export interface AgentRemoteStatus {
-  agentId: string;
+  employeeId: string;
   isOnline: boolean;
   subdomainHash?: string;
   lastHeartbeat: Date;
@@ -386,7 +387,7 @@ export interface AgentRemoteStatus {
 }
 
 export interface AgentStatusEvent {
-  agentId: string;
+  employeeId: string;
   status: 'online' | 'offline' | 'verified' | 'error';
   timestamp: Date;
   metadata?: any;
@@ -417,7 +418,7 @@ const RSA_PUBLIC_EXPONENT = 65537;
 
 type RecentTunnelEntry = {
   targetType: TunnelTargetType;
-  agentId?: string;
+  employeeId?: string;
   userId?: string | null;
   createdAt: number;
 };
@@ -502,11 +503,20 @@ export class RemoteAccessService extends EventEmitter {
     }
   > = new Map();
   private tunnelConfig: TunnelRuntimeConfig;
-  private readonly remoteInfraConfig: RemoteInfraConfig;
-  private readonly tunnelProvider: TunnelProvider | null;
+  private get remoteInfraConfig(): RemoteInfraConfig { return getRemoteInfraConfig(); }
+  private tunnelProviderConfig: RemoteInfraConfig | null = null;
+  private cachedTunnelProvider: TunnelProvider | null = null;
+  private get tunnelProvider(): TunnelProvider | null {
+    const config = this.remoteInfraConfig;
+    if (this.tunnelProviderConfig !== config) {
+      this.cachedTunnelProvider = this.createTunnelProvider();
+      this.tunnelProviderConfig = config;
+    }
+    return this.cachedTunnelProvider;
+  }
 
   // Domain verification properties
-  private managementServiceUrl: string;
+  private get managementServiceUrl(): string { return this.remoteInfraConfig.managementApiUrl; }
 
   // Simplified tunnel tracking - no complex state management
   // Track recently created tunnels to prevent premature cleanup
@@ -539,6 +549,45 @@ export class RemoteAccessService extends EventEmitter {
   >();
 
   // User-level remote access tunnel tracking
+  private companyRelay: { origin:string; userId:string; transport:{ready:Promise<void>;stop():void;readonly connected:boolean} } | null = null;
+  private companyRelayGeneration=0;
+  private companyRelayStartup:Promise<string>|null=null;
+  public stopCompanyRelay(): void { this.companyRelayGeneration++; this.companyRelay?.transport.stop(); this.companyRelay=null; }
+  public async prepareAccountServerChange(): Promise<void> {
+    await this.stopUserRemoteAccessRuntime();
+    this.userRemoteAccessRegistrationSignature=null;
+    this.userRemoteAccessRegistrationAt=null;
+    const settings=await this.resolveSystemSettingsService();
+    if(settings)await settings.updateSettings({enableAnywhereAccess:false});
+  }
+
+  private async ensureCompanyRelay(userId:string): Promise<string> {
+    if(this.companyRelayStartup)return this.companyRelayStartup;
+    const pending=this.startCompanyRelay(userId);this.companyRelayStartup=pending;
+    try{return await pending;}finally{if(this.companyRelayStartup===pending)this.companyRelayStartup=null;}
+  }
+  private async startCompanyRelay(userId:string): Promise<string> {
+    const origin=selectedAccountServerOrigin();if(!origin)throw new Error('Company server not selected');
+    if(this.companyRelay && (this.companyRelay.origin!==origin || this.companyRelay.userId!==userId))this.stopCompanyRelay();
+    const generation=this.companyRelayGeneration;
+    if(!this.companyRelay){
+      await this.assertAnywhereAccessSubscription(userId);
+      await this.refreshUserRemoteAccessDevice(userId);
+      const identity=await this.getOrGenerateAppRSAKeypair();
+      if(selectedAccountServerOrigin()!==origin||generation!==this.companyRelayGeneration)throw new Error('Account server changed during enrollment');
+      const key=crypto.createPrivateKey(identity.privateKey);
+      const {startDeviceRelay}=require('../../../../../host-setup-shared/src/remote-relay/connector.cjs');
+      const transport=startDeviceRelay({serverOrigin:origin,deviceId:await this.getRegisteredDeviceId(),localPort:this.getUserRemoteAccessTunnelPort(),allowLoopbackHttp:process.env.NODE_ENV==='development'&&process.env.AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP==='1',sign:(payload:Buffer)=>crypto.sign('RSA-SHA256',payload,key).toString('base64')});
+      this.companyRelay={origin,userId,transport};
+    }
+    const owned=this.companyRelay;
+    try { if(!owned.transport.connected) await owned.transport.ready; }
+    catch(error){ if(this.companyRelay===owned)this.stopCompanyRelay(); throw error; }
+    if(selectedAccountServerOrigin()!==origin||this.companyRelay!==owned||generation!==this.companyRelayGeneration){owned.transport.stop();throw new Error('Account server changed during relay startup');}
+    this.userRemoteAccessUserId=userId;
+    return origin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId());
+  }
+
   private readonly userTunnelStateDatabase = 'remote-access/user-tunnels';
   private userRemoteAccessTunnel: {
     process: ManagedTunnelProcess | null;
@@ -710,17 +759,17 @@ export class RemoteAccessService extends EventEmitter {
     );
   }
 
-  private setAgentTunnelCooldown(agentId: string, durationMs: number): void {
+  private setAgentTunnelCooldown(employeeId: string, durationMs: number): void {
     const until = Date.now() + durationMs;
-    this.agentTunnelCooldowns.set(agentId, until);
+    this.agentTunnelCooldowns.set(employeeId, until);
     console.warn(
-      `⏳ [RemoteAccess] Cooling down tunnel restarts for ${agentId} until ${new Date(until).toISOString()}`
+      `⏳ [RemoteAccess] Cooling down tunnel restarts for ${employeeId} until ${new Date(until).toISOString()}`
     );
   }
 
-  private clearAgentTunnelCooldown(agentId: string): void {
-    if (this.agentTunnelCooldowns.has(agentId)) {
-      this.agentTunnelCooldowns.delete(agentId);
+  private clearAgentTunnelCooldown(employeeId: string): void {
+    if (this.agentTunnelCooldowns.has(employeeId)) {
+      this.agentTunnelCooldowns.delete(employeeId);
     }
   }
 
@@ -939,7 +988,7 @@ export class RemoteAccessService extends EventEmitter {
 
   private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
     const deviceId = await this.getRegisteredDeviceId();
-    const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('AgentManagementService').getInstalledEmployee();
+    const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('EmployeeManagementService').getInstalledEmployee();
     const info = await getDetailedDeviceInfo(employee.name);
     return {
       ...info,
@@ -996,12 +1045,12 @@ export class RemoteAccessService extends EventEmitter {
         this.log('ℹ️ [RemoteAccess] Agent tunnel provisioning disabled; skipping reconciliation');
         return;
       }
-      for (const agentId of this.enabledAgents) {
+      for (const employeeId of this.enabledAgents) {
         try {
-          await this.ensureAgentTunnelInitialized(agentId);
+          await this.ensureAgentTunnelInitialized(employeeId);
         } catch (error) {
           this.log(
-            `⚠️ [RemoteAccess] Failed to ensure tunnel for agent ${agentId} after worker mode update: ${
+            `⚠️ [RemoteAccess] Failed to ensure tunnel for agent ${employeeId} after worker mode update: ${
               error instanceof Error ? error.message : error
             }`
           );
@@ -1019,13 +1068,13 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async shutdownAllAgentTunnels(): Promise<void> {
-    const agentIds = Array.from(this.agentTunnels.keys());
-    for (const agentId of agentIds) {
+    const employeeIds = Array.from(this.agentTunnels.keys());
+    for (const employeeId of employeeIds) {
       try {
-        await this.cleanupAgentTunnel(agentId);
+        await this.cleanupAgentTunnel(employeeId);
       } catch (error) {
         this.log(
-          `⚠️ [RemoteAccess] Failed to cleanup tunnel for agent ${agentId} during worker-mode shutdown: ${
+          `⚠️ [RemoteAccess] Failed to cleanup tunnel for agent ${employeeId} during worker-mode shutdown: ${
             error instanceof Error ? error.message : error
           }`
         );
@@ -1043,9 +1092,9 @@ export class RemoteAccessService extends EventEmitter {
     this.log('🛑 [RemoteAccess] Shutting down all remote access resources...');
 
     // Stop all agent heartbeats
-    for (const [agentId, interval] of this.agentHeartbeats) {
+    for (const [employeeId, interval] of this.agentHeartbeats) {
       clearInterval(interval);
-      this.log(`🛑 [RemoteAccess] Stopped heartbeat for agent ${agentId}`);
+      this.log(`🛑 [RemoteAccess] Stopped heartbeat for agent ${employeeId}`);
     }
     this.agentHeartbeats.clear();
     this.managedTunnelHealthVerifiedAt.clear();
@@ -1164,6 +1213,8 @@ export class RemoteAccessService extends EventEmitter {
         return;
       }
 
+      const removed = await this.storageManager.get<{deviceId:string}>('remote-access/removed-employees',userId);
+      if (removed?.deviceId === (await this.getRegisteredDeviceInfo()).deviceId) { await this.stopUserRemoteAccessRuntime(); return; }
       const managedRuntime = this.isManagedRemoteAccessRuntime();
       const isEnabled = managedRuntime || (await this.getUserRemoteAccessSetting(userId));
       const hasAnywhereAccess = managedRuntime || (await this.anyUserHasAnywhereAccessEnabled());
@@ -1223,20 +1274,24 @@ export class RemoteAccessService extends EventEmitter {
     return null;
   }
 
-  private generatePlaceholderSubdomain(agentId: string): string {
-    return crypto.createHash('sha256').update(agentId).digest('hex').slice(0, 32);
+  private generatePlaceholderSubdomain(employeeId: string): string {
+    return crypto.createHash('sha256').update(employeeId).digest('hex').slice(0, 32);
   }
 
-  private async ensureChatMapping(agentId: string): Promise<RemoteAccessMapping> {
-    const existing = await this.getRemoteAccessMapping(agentId);
+  private async ensureChatMapping(employeeId: string): Promise<RemoteAccessMapping> {
+    const employee = await container.resolve<{
+      getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<unknown>;
+    }>('EmployeeManagementService').getAgent(employeeId, { skipProviderHydration: true });
+    if (!employee) throw new Error('Employee profile unavailable');
+    const existing = await this.getRemoteAccessMapping(employeeId);
     if (existing) {
       return existing;
     }
 
     const now = new Date().toISOString();
     const placeholder: RemoteAccessMapping = {
-      agentId,
-      subdomainHash: this.generatePlaceholderSubdomain(agentId),
+      employeeId,
+      subdomainHash: this.generatePlaceholderSubdomain(employeeId),
       domain: '',
       enabled: false,
       isActive: false,
@@ -1340,6 +1395,8 @@ export class RemoteAccessService extends EventEmitter {
   }> {
     const userId = await this.resolveUserRemoteAccessOwnerId();
     const systemEnabled = await this.isSystemAnywhereAccessEnabled();
+    const companyOrigin=selectedAccountServerOrigin();
+    if(companyOrigin)return {enabled:systemEnabled,tunnelUrl:systemEnabled&&this.companyRelay?.origin===companyOrigin&&this.companyRelay.transport.connected?companyOrigin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId()):null};
     if (!systemEnabled && !this.isManagedRemoteAccessRuntime()) {
       return { enabled: false, tunnelUrl: null };
     }
@@ -1403,16 +1460,16 @@ export class RemoteAccessService extends EventEmitter {
         // registered but deferred their initial run because gateway wasn't ready.
         // This handles the race condition where loadMappingsFromDisk() started heartbeats
         // before gateway was ready, causing them to defer and wait 60s for next run.
-        for (const agentId of this.agentHeartbeats.keys()) {
-          if (!this.agentHeartbeatInFlight.has(agentId)) {
-            this.log(`🔄 [RemoteAccess] Triggering immediate tunnel check for ${agentId}`);
-            this.agentHeartbeatInFlight.add(agentId);
-            void this.monitorAgentTunnel(agentId)
+        for (const employeeId of this.agentHeartbeats.keys()) {
+          if (!this.agentHeartbeatInFlight.has(employeeId)) {
+            this.log(`🔄 [RemoteAccess] Triggering immediate tunnel check for ${employeeId}`);
+            this.agentHeartbeatInFlight.add(employeeId);
+            void this.monitorAgentTunnel(employeeId)
               .catch(error => {
-                console.error(`❌ [Heartbeat] Deferred monitor failed for ${agentId}:`, error);
+                console.error(`❌ [Heartbeat] Deferred monitor failed for ${employeeId}:`, error);
               })
               .finally(() => {
-                this.agentHeartbeatInFlight.delete(agentId);
+                this.agentHeartbeatInFlight.delete(employeeId);
               });
           }
         }
@@ -1530,7 +1587,7 @@ export class RemoteAccessService extends EventEmitter {
   private statusOfflineTimeoutMs = 90000; // 90 seconds
 
   // Agent-specific Express app management
-  private agentExpressApps: Map<string, AgentRouterInfo> = new Map(); // agentId -> router info
+  private agentExpressApps: Map<string, AgentRouterInfo> = new Map(); // employeeId -> router info
 
   // OAuth access token for authentication
   private accessToken?: string;
@@ -1547,7 +1604,6 @@ export class RemoteAccessService extends EventEmitter {
     super();
     // Use storage manager for remote access configs
 
-    this.remoteInfraConfig = getRemoteInfraConfig();
 
     // Initialize tunnel configuration. Supervised managed generations must expose the
     // stable supervisor port so public traffic preserves generation-aware routing.
@@ -1559,8 +1615,6 @@ export class RemoteAccessService extends EventEmitter {
     };
 
     // Initialize domain verification configuration using the API subdomain
-    this.managementServiceUrl = this.remoteInfraConfig.managementApiUrl;
-    this.tunnelProvider = this.createTunnelProvider();
     this.publicChatSessionsPersistencePath = path.join(
       this.storageManager.userDataPath,
       PUBLIC_CHAT_SESSIONS_PERSISTENCE_RELATIVE_PATH
@@ -1841,7 +1895,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   createPublicChatSession(
-    agentId: string,
+    employeeId: string,
     apiKey: string,
     options?: {
       cryptoEnabled?: boolean;
@@ -1849,20 +1903,20 @@ export class RemoteAccessService extends EventEmitter {
       deviceId?: string | null;
     }
   ): { sessionId: string; expiresAt: number; keyHint?: string; cryptoEnabled: boolean } {
-    const trimmedAgentId = agentId?.trim();
+    const trimmedEmployeeId = employeeId?.trim();
     const trimmedApiKey = apiKey?.trim();
     const cryptoEnabled = options?.cryptoEnabled ?? false;
 
-    if (!trimmedAgentId) {
+    if (!trimmedEmployeeId) {
       throw new Error('Agent ID is required to create a public chat session');
     }
     if (!trimmedApiKey) {
       throw new Error('API key is required to create a public chat session');
     }
 
-    this.pruneExpiredPublicChatSessions(trimmedAgentId);
+    this.pruneExpiredPublicChatSessions(trimmedEmployeeId);
 
-    const sessionMap = this.getOrCreatePublicChatSessionMap(trimmedAgentId);
+    const sessionMap = this.getOrCreatePublicChatSessionMap(trimmedEmployeeId);
     if (sessionMap.size >= PUBLIC_CHAT_SESSION_MAX_PER_AGENT) {
       this.evictOldestPublicChatSession(sessionMap);
     }
@@ -1874,7 +1928,7 @@ export class RemoteAccessService extends EventEmitter {
 
     sessionMap.set(sessionId, {
       sessionId,
-      agentId: trimmedAgentId,
+      employeeId: trimmedEmployeeId,
       deviceId: options?.deviceId?.trim() || null,
       authMode: 'api_key',
       apiKey: trimmedApiKey,
@@ -1891,7 +1945,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   createPublicChatEmailSession(
-    agentId: string,
+    employeeId: string,
     authenticatedEmail: string,
     options?: {
       aglitAccess?: AglitReferenceAccess | null;
@@ -1899,19 +1953,19 @@ export class RemoteAccessService extends EventEmitter {
       deviceId?: string | null;
     }
   ): { sessionId: string; expiresAt: number } {
-    const trimmedAgentId = agentId?.trim();
+    const trimmedEmployeeId = employeeId?.trim();
     const normalizedEmail = authenticatedEmail?.trim().toLowerCase();
 
-    if (!trimmedAgentId) {
+    if (!trimmedEmployeeId) {
       throw new Error('Agent ID is required to create a public chat session');
     }
     if (!normalizedEmail) {
       throw new Error('Email is required to create a public chat session');
     }
 
-    this.pruneExpiredPublicChatSessions(trimmedAgentId);
+    this.pruneExpiredPublicChatSessions(trimmedEmployeeId);
 
-    const sessionMap = this.getOrCreatePublicChatSessionMap(trimmedAgentId);
+    const sessionMap = this.getOrCreatePublicChatSessionMap(trimmedEmployeeId);
     if (sessionMap.size >= PUBLIC_CHAT_SESSION_MAX_PER_AGENT) {
       this.evictOldestPublicChatSession(sessionMap);
     }
@@ -1926,7 +1980,7 @@ export class RemoteAccessService extends EventEmitter {
 
     sessionMap.set(sessionId, {
       sessionId,
-      agentId: trimmedAgentId,
+      employeeId: trimmedEmployeeId,
       deviceId: options?.deviceId?.trim() || null,
       authMode: 'email',
       authenticatedEmail: normalizedEmail,
@@ -1939,7 +1993,7 @@ export class RemoteAccessService extends EventEmitter {
 
     console.log('[RemoteAccessService] Created public chat email session', {
       instanceId: this.debugInstanceId,
-      agentId: trimmedAgentId,
+      employeeId: trimmedEmployeeId,
       sessionIdPreview: sessionId.slice(0, 12),
       deviceId: options?.deviceId?.trim() || null,
       workspaceId: options?.aglitAccess?.workspaceId ?? null,
@@ -1951,23 +2005,23 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   createPublicChatLoginLink(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     authenticatedEmail: string,
     options?: { ttlMs?: number }
   ): { token: string; expiresAt: number } {
-    const trimmedAgentId = agentId?.trim();
+    const trimmedEmployeeId = employeeId?.trim();
     const trimmedSessionId = sessionId?.trim();
     const normalizedEmail = authenticatedEmail?.trim().toLowerCase();
 
-    if (!trimmedAgentId || !trimmedSessionId) {
+    if (!trimmedEmployeeId || !trimmedSessionId) {
       throw new Error('Agent ID and session ID are required to create a public chat login link');
     }
     if (!normalizedEmail) {
       throw new Error('Email is required to create a public chat login link');
     }
 
-    this.pruneExpiredPublicChatLoginLinks(trimmedAgentId);
+    this.pruneExpiredPublicChatLoginLinks(trimmedEmployeeId);
 
     const token = crypto.randomBytes(32).toString('hex');
     const now = Date.now();
@@ -1976,11 +2030,11 @@ export class RemoteAccessService extends EventEmitter {
         ? options.ttlMs
         : PUBLIC_CHAT_SESSION_TTL_MS;
     const expiresAt = now + ttlMs;
-    const linkMap = this.getOrCreatePublicChatLoginLinkMap(trimmedAgentId);
+    const linkMap = this.getOrCreatePublicChatLoginLinkMap(trimmedEmployeeId);
 
     linkMap.set(token, {
       token,
-      agentId: trimmedAgentId,
+      employeeId: trimmedEmployeeId,
       sessionId: trimmedSessionId,
       authenticatedEmail: normalizedEmail,
       createdAt: now,
@@ -1991,20 +2045,20 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   consumePublicChatLoginLink(
-    agentId: string,
+    employeeId: string,
     token: string,
     requestedSessionId?: string | null
   ): { sessionId: string; authenticatedEmail: string; expiresAt: number } | null {
-    const trimmedAgentId = agentId?.trim();
+    const trimmedEmployeeId = employeeId?.trim();
     const trimmedToken = token?.trim();
     const trimmedRequestedSessionId = requestedSessionId?.trim() || null;
 
-    if (!trimmedAgentId || !trimmedToken) {
+    if (!trimmedEmployeeId || !trimmedToken) {
       return null;
     }
 
-    this.pruneExpiredPublicChatLoginLinks(trimmedAgentId);
-    const linkMap = this.publicChatLoginLinks.get(trimmedAgentId);
+    this.pruneExpiredPublicChatLoginLinks(trimmedEmployeeId);
+    const linkMap = this.publicChatLoginLinks.get(trimmedEmployeeId);
     const link = linkMap?.get(trimmedToken);
     if (!link) {
       return null;
@@ -2028,28 +2082,28 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   createPublicChatEmailChallenge(
-    agentId: string,
+    employeeId: string,
     authenticatedEmail: string
   ): { code: string; expiresAt: number } {
-    const trimmedAgentId = agentId?.trim();
+    const trimmedEmployeeId = employeeId?.trim();
     const normalizedEmail = authenticatedEmail?.trim().toLowerCase();
-    if (!trimmedAgentId) {
+    if (!trimmedEmployeeId) {
       throw new Error('Agent ID is required to create an email challenge');
     }
     if (!normalizedEmail) {
       throw new Error('Email is required to create an email challenge');
     }
 
-    this.pruneExpiredPublicChatEmailChallenges(trimmedAgentId);
+    this.pruneExpiredPublicChatEmailChallenges(trimmedEmployeeId);
 
     const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
     const now = Date.now();
     const expiresAt = now + PUBLIC_CHAT_EMAIL_CHALLENGE_TTL_MS;
-    const challengeMap = this.getOrCreatePublicChatEmailChallengeMap(trimmedAgentId);
+    const challengeMap = this.getOrCreatePublicChatEmailChallengeMap(trimmedEmployeeId);
     challengeMap.set(normalizedEmail, {
-      agentId: trimmedAgentId,
+      employeeId: trimmedEmployeeId,
       email: normalizedEmail,
-      codeHash: this.hashPublicChatEmailCode(trimmedAgentId, normalizedEmail, code),
+      codeHash: this.hashPublicChatEmailCode(trimmedEmployeeId, normalizedEmail, code),
       createdAt: now,
       expiresAt,
       attempts: 0,
@@ -2058,18 +2112,18 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   verifyPublicChatEmailChallenge(
-    agentId: string,
+    employeeId: string,
     authenticatedEmail: string,
     code: string
   ): boolean {
-    const trimmedAgentId = agentId?.trim();
+    const trimmedEmployeeId = employeeId?.trim();
     const normalizedEmail = authenticatedEmail?.trim().toLowerCase();
     const trimmedCode = code?.trim();
-    if (!trimmedAgentId || !normalizedEmail || !trimmedCode) {
+    if (!trimmedEmployeeId || !normalizedEmail || !trimmedCode) {
       return false;
     }
 
-    const challengeMap = this.publicChatEmailChallenges.get(trimmedAgentId);
+    const challengeMap = this.publicChatEmailChallenges.get(trimmedEmployeeId);
     if (!challengeMap) {
       return false;
     }
@@ -2091,7 +2145,7 @@ export class RemoteAccessService extends EventEmitter {
       return false;
     }
 
-    const expectedHash = this.hashPublicChatEmailCode(trimmedAgentId, normalizedEmail, trimmedCode);
+    const expectedHash = this.hashPublicChatEmailCode(trimmedEmployeeId, normalizedEmail, trimmedCode);
     const isMatch =
       expectedHash.length === challenge.codeHash.length &&
       crypto.timingSafeEqual(Buffer.from(expectedHash), Buffer.from(challenge.codeHash));
@@ -2107,7 +2161,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   validatePublicChatSession(
-    agentId: string,
+    employeeId: string,
     sessionId: string
   ): {
     authMode: PublicChatAuthMode;
@@ -2119,18 +2173,18 @@ export class RemoteAccessService extends EventEmitter {
     keyHint?: string;
     aglitAccess?: AglitReferenceAccess | null;
   } | null {
-    const trimmedAgentId = agentId?.trim();
+    const trimmedEmployeeId = employeeId?.trim();
     const trimmedSessionId = sessionId?.trim();
 
-    if (!trimmedAgentId || !trimmedSessionId) {
+    if (!trimmedEmployeeId || !trimmedSessionId) {
       return null;
     }
 
-    let sessionMap = this.publicChatSessions.get(trimmedAgentId);
+    let sessionMap = this.publicChatSessions.get(trimmedEmployeeId);
     let session = sessionMap?.get(trimmedSessionId);
     if (!session) {
       this.loadPersistedPublicChatSessionsFromDisk();
-      sessionMap = this.publicChatSessions.get(trimmedAgentId);
+      sessionMap = this.publicChatSessions.get(trimmedEmployeeId);
       session = sessionMap?.get(trimmedSessionId);
     }
     if (!session) {
@@ -2165,7 +2219,7 @@ export class RemoteAccessService extends EventEmitter {
     deviceId: string,
     sessionId: string
   ): {
-    agentId: string;
+    employeeId: string;
     authMode: PublicChatAuthMode;
     apiKey: string | null;
     authenticatedEmail: string | null;
@@ -2183,7 +2237,7 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     const resolveFromMaps = () => {
-      for (const [agentId, sessionMap] of this.publicChatSessions.entries()) {
+      for (const [employeeId, sessionMap] of this.publicChatSessions.entries()) {
         const session = sessionMap.get(trimmedSessionId);
         if (!session) {
           continue;
@@ -2204,7 +2258,7 @@ export class RemoteAccessService extends EventEmitter {
         }
         this.persistPublicChatSessionsToDisk();
         return {
-          agentId,
+          employeeId,
           authMode: session.authMode,
           apiKey: session.apiKey ?? null,
           authenticatedEmail: session.authenticatedEmail ?? null,
@@ -2231,7 +2285,7 @@ export class RemoteAccessService extends EventEmitter {
     workspaceId: string,
     sessionId: string
   ): {
-    agentId: string;
+    employeeId: string;
     authMode: PublicChatAuthMode;
     apiKey: string | null;
     authenticatedEmail: string | null;
@@ -2248,7 +2302,7 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     const resolveFromMaps = () => {
-      for (const [agentId, sessionMap] of this.publicChatSessions.entries()) {
+      for (const [employeeId, sessionMap] of this.publicChatSessions.entries()) {
         const session = sessionMap.get(trimmedSessionId);
         if (!session) {
           continue;
@@ -2269,7 +2323,7 @@ export class RemoteAccessService extends EventEmitter {
         }
         this.persistPublicChatSessionsToDisk();
         return {
-          agentId,
+          employeeId,
           authMode: session.authMode,
           apiKey: session.apiKey ?? null,
           authenticatedEmail: session.authenticatedEmail ?? null,
@@ -2297,13 +2351,13 @@ export class RemoteAccessService extends EventEmitter {
       instanceId: this.debugInstanceId,
       workspaceId: trimmedWorkspaceId,
       sessionIdPreview: trimmedSessionId.slice(0, 12),
-      agentIds: Array.from(this.publicChatSessions.keys()),
+      employeeIds: Array.from(this.publicChatSessions.keys()),
       matchingWorkspaceSessions: Array.from(this.publicChatSessions.entries())
-        .flatMap(([agentId, sessionMap]) =>
+        .flatMap(([employeeId, sessionMap]) =>
           Array.from(sessionMap.values())
             .filter(session => session.aglitAccess?.workspaceId === trimmedWorkspaceId)
             .map(session => ({
-              agentId,
+              employeeId,
               sessionIdPreview: session.sessionId.slice(0, 12),
               authenticatedEmail: session.authenticatedEmail ?? null,
             }))
@@ -2315,7 +2369,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   resolveWorkspacePublicChatSession(sessionId: string): {
-    agentId: string;
+    employeeId: string;
     deviceId?: string | null;
     workspaceId: string;
     authMode: PublicChatAuthMode;
@@ -2333,7 +2387,7 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     const resolveFromMaps = () => {
-      for (const [agentId, sessionMap] of this.publicChatSessions.entries()) {
+      for (const [employeeId, sessionMap] of this.publicChatSessions.entries()) {
         const session = sessionMap.get(trimmedSessionId);
         if (!session) {
           continue;
@@ -2355,7 +2409,7 @@ export class RemoteAccessService extends EventEmitter {
         }
         this.persistPublicChatSessionsToDisk();
         return {
-          agentId,
+          employeeId,
           deviceId: session.deviceId ?? null,
           workspaceId,
           authMode: session.authMode,
@@ -2379,8 +2433,8 @@ export class RemoteAccessService extends EventEmitter {
     return resolveFromMaps();
   }
 
-  resolvePublicChatSessionAgentId(
-    preferredAgentId: string | null | undefined,
+  resolvePublicChatSessionEmployeeId(
+    preferredEmployeeId: string | null | undefined,
     sessionId: string | null | undefined
   ): string | null {
     const trimmedSessionId = sessionId?.trim();
@@ -2388,19 +2442,19 @@ export class RemoteAccessService extends EventEmitter {
       return null;
     }
 
-    const trimmedPreferredAgentId = preferredAgentId?.trim() || null;
-    if (trimmedPreferredAgentId) {
+    const trimmedPreferredEmployeeId = preferredEmployeeId?.trim() || null;
+    if (trimmedPreferredEmployeeId) {
       const preferredSession = this.validatePublicChatSession(
-        trimmedPreferredAgentId,
+        trimmedPreferredEmployeeId,
         trimmedSessionId
       );
       if (preferredSession) {
-        return trimmedPreferredAgentId;
+        return trimmedPreferredEmployeeId;
       }
     }
 
-    for (const [agentId, sessionMap] of this.publicChatSessions.entries()) {
-      if (trimmedPreferredAgentId && agentId === trimmedPreferredAgentId) {
+    for (const [employeeId, sessionMap] of this.publicChatSessions.entries()) {
+      if (trimmedPreferredEmployeeId && employeeId === trimmedPreferredEmployeeId) {
         continue;
       }
       const session = sessionMap.get(trimmedSessionId);
@@ -2416,23 +2470,23 @@ export class RemoteAccessService extends EventEmitter {
       if (session.authMode !== 'email') {
         session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
       }
-      return agentId;
+      return employeeId;
     }
 
-    return trimmedPreferredAgentId;
+    return trimmedPreferredEmployeeId;
   }
 
-  createPublicChatSessionOwner(agentId: string, sessionId: string): string {
-    const trimmedAgentId = agentId?.trim();
+  createPublicChatSessionOwner(employeeId: string, sessionId: string): string {
+    const trimmedEmployeeId = employeeId?.trim();
     const trimmedSessionId = sessionId?.trim();
 
-    if (!trimmedAgentId || !trimmedSessionId) {
+    if (!trimmedEmployeeId || !trimmedSessionId) {
       throw new Error('Agent ID and session ID are required to create a public session owner');
     }
 
-    this.pruneExpiredPublicChatSessionOwners(trimmedAgentId);
+    this.pruneExpiredPublicChatSessionOwners(trimmedEmployeeId);
 
-    const ownerMap = this.getOrCreatePublicChatSessionOwnerMap(trimmedAgentId);
+    const ownerMap = this.getOrCreatePublicChatSessionOwnerMap(trimmedEmployeeId);
     const now = Date.now();
     const expiresAt = now + PUBLIC_CHAT_SESSION_OWNER_TTL_MS;
 
@@ -2447,7 +2501,7 @@ export class RemoteAccessService extends EventEmitter {
 
     ownerMap.set(trimmedSessionId, {
       sessionId: trimmedSessionId,
-      agentId: trimmedAgentId,
+      employeeId: trimmedEmployeeId,
       ownerToken,
       createdAt: now,
       lastUsedAt: now,
@@ -2457,16 +2511,16 @@ export class RemoteAccessService extends EventEmitter {
     return ownerToken;
   }
 
-  validatePublicChatSessionOwner(agentId: string, sessionId: string, ownerToken: string): boolean {
-    const trimmedAgentId = agentId?.trim();
+  validatePublicChatSessionOwner(employeeId: string, sessionId: string, ownerToken: string): boolean {
+    const trimmedEmployeeId = employeeId?.trim();
     const trimmedSessionId = sessionId?.trim();
     const trimmedOwnerToken = ownerToken?.trim();
 
-    if (!trimmedAgentId || !trimmedSessionId || !trimmedOwnerToken) {
+    if (!trimmedEmployeeId || !trimmedSessionId || !trimmedOwnerToken) {
       return false;
     }
 
-    const ownerMap = this.publicChatSessionOwners.get(trimmedAgentId);
+    const ownerMap = this.publicChatSessionOwners.get(trimmedEmployeeId);
     if (ownerMap) {
       const owner = ownerMap.get(trimmedSessionId);
       if (owner) {
@@ -2479,7 +2533,7 @@ export class RemoteAccessService extends EventEmitter {
       }
     } else {
       console.warn('[RemoteAccessService] validatePublicChatSessionOwner: no owner map for agent', {
-        agentId: trimmedAgentId,
+        employeeId: trimmedEmployeeId,
         sessionId: trimmedSessionId,
         knownAgents: Array.from(this.publicChatSessionOwners.keys()),
       });
@@ -2488,8 +2542,8 @@ export class RemoteAccessService extends EventEmitter {
     // Public remote pages can legitimately render assets for the same chat session under a
     // different execution agent (for example root-agent generated tool evidence). In that case,
     // accept the session owner token if it matches the same session across any agent owner map.
-    for (const [ownerAgentId, agentOwnerMap] of this.publicChatSessionOwners.entries()) {
-      if (ownerAgentId === trimmedAgentId) {
+    for (const [ownerEmployeeId, agentOwnerMap] of this.publicChatSessionOwners.entries()) {
+      if (ownerEmployeeId === trimmedEmployeeId) {
         continue;
       }
       const crossAgentOwner = agentOwnerMap.get(trimmedSessionId);
@@ -2507,8 +2561,8 @@ export class RemoteAccessService extends EventEmitter {
       console.warn(
         '[RemoteAccessService] validatePublicChatSessionOwner: accepted cross-agent token',
         {
-          requestedAgentId: trimmedAgentId,
-          ownerAgentId,
+          requestedEmployeeId: trimmedEmployeeId,
+          ownerEmployeeId,
           sessionId: trimmedSessionId,
         }
       );
@@ -2516,26 +2570,26 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     console.warn('[RemoteAccessService] validatePublicChatSessionOwner: token mismatch', {
-      requestedAgentId: trimmedAgentId,
+      requestedEmployeeId: trimmedEmployeeId,
       sessionId: trimmedSessionId,
       ownerMapHasSession: ownerMap?.has(trimmedSessionId) ?? false,
       knownAgents: Array.from(this.publicChatSessionOwners.keys()),
       crossAgentAgentsWithSession: Array.from(this.publicChatSessionOwners.entries())
-        .filter(([id, map]) => id !== trimmedAgentId && map.has(trimmedSessionId))
+        .filter(([id, map]) => id !== trimmedEmployeeId && map.has(trimmedSessionId))
         .map(([id]) => id),
     });
     return false;
   }
 
-  revokePublicChatSessionOwner(agentId: string, sessionId: string): boolean {
-    const trimmedAgentId = agentId?.trim();
+  revokePublicChatSessionOwner(employeeId: string, sessionId: string): boolean {
+    const trimmedEmployeeId = employeeId?.trim();
     const trimmedSessionId = sessionId?.trim();
 
-    if (!trimmedAgentId || !trimmedSessionId) {
+    if (!trimmedEmployeeId || !trimmedSessionId) {
       return false;
     }
 
-    const ownerMap = this.publicChatSessionOwners.get(trimmedAgentId);
+    const ownerMap = this.publicChatSessionOwners.get(trimmedEmployeeId);
     if (!ownerMap) {
       return false;
     }
@@ -2547,15 +2601,15 @@ export class RemoteAccessService extends EventEmitter {
    * Get a SymmetricSessionCrypto instance for a public chat session.
    * Returns null if the session doesn't exist or doesn't have crypto enabled.
    */
-  getPublicChatSessionCrypto(agentId: string, sessionId: string): SymmetricSessionCrypto | null {
-    let session = this.validatePublicChatSession(agentId, sessionId);
+  getPublicChatSessionCrypto(employeeId: string, sessionId: string): SymmetricSessionCrypto | null {
+    let session = this.validatePublicChatSession(employeeId, sessionId);
 
     if (!session) {
-      const trimmedAgentId = agentId?.trim();
+      const trimmedEmployeeId = employeeId?.trim();
       const trimmedSessionId = sessionId?.trim();
-      if (trimmedAgentId && trimmedSessionId) {
-        for (const [candidateAgentId, sessionMap] of this.publicChatSessions.entries()) {
-          if (candidateAgentId === trimmedAgentId) {
+      if (trimmedEmployeeId && trimmedSessionId) {
+        for (const [candidateEmployeeId, sessionMap] of this.publicChatSessions.entries()) {
+          if (candidateEmployeeId === trimmedEmployeeId) {
             continue;
           }
           const candidateSession = sessionMap.get(trimmedSessionId);
@@ -2589,19 +2643,19 @@ export class RemoteAccessService extends EventEmitter {
     return new SymmetricSessionCrypto(session.apiKey, sessionId);
   }
 
-  revokePublicChatSession(agentId: string, sessionId: string): boolean {
-    const trimmedAgentId = agentId?.trim();
+  revokePublicChatSession(employeeId: string, sessionId: string): boolean {
+    const trimmedEmployeeId = employeeId?.trim();
     const trimmedSessionId = sessionId?.trim();
 
-    if (!trimmedAgentId || !trimmedSessionId) {
+    if (!trimmedEmployeeId || !trimmedSessionId) {
       return false;
     }
 
-    const sessionMap = this.publicChatSessions.get(trimmedAgentId);
+    const sessionMap = this.publicChatSessions.get(trimmedEmployeeId);
     if (!sessionMap) {
       console.warn('[RemoteAccessService] revokePublicChatSession: no session map', {
         instanceId: this.debugInstanceId,
-        agentId: trimmedAgentId,
+        employeeId: trimmedEmployeeId,
         sessionIdPreview: trimmedSessionId.slice(0, 12),
       });
       return false;
@@ -2610,33 +2664,33 @@ export class RemoteAccessService extends EventEmitter {
     const removed = sessionMap.delete(trimmedSessionId);
     console.warn('[RemoteAccessService] revokePublicChatSession', {
       instanceId: this.debugInstanceId,
-      agentId: trimmedAgentId,
+      employeeId: trimmedEmployeeId,
       sessionIdPreview: trimmedSessionId.slice(0, 12),
       removed,
       remainingSessionCount: sessionMap.size,
     });
-    this.revokePublicChatSessionOwner(trimmedAgentId, trimmedSessionId);
+    this.revokePublicChatSessionOwner(trimmedEmployeeId, trimmedSessionId);
     this.persistPublicChatSessionsToDisk();
     return removed;
   }
 
-  clearPublicChatSessions(agentId: string): void {
-    const trimmedAgentId = agentId?.trim();
-    if (!trimmedAgentId) {
+  clearPublicChatSessions(employeeId: string): void {
+    const trimmedEmployeeId = employeeId?.trim();
+    if (!trimmedEmployeeId) {
       return;
     }
 
-    this.publicChatSessions.delete(trimmedAgentId);
-    this.publicChatSessionOwners.delete(trimmedAgentId);
-    this.publicChatEmailChallenges.delete(trimmedAgentId);
+    this.publicChatSessions.delete(trimmedEmployeeId);
+    this.publicChatSessionOwners.delete(trimmedEmployeeId);
+    this.publicChatEmailChallenges.delete(trimmedEmployeeId);
     this.persistPublicChatSessionsToDisk();
   }
 
-  private getOrCreatePublicChatSessionMap(agentId: string): Map<string, PublicChatSession> {
-    let sessionMap = this.publicChatSessions.get(agentId);
+  private getOrCreatePublicChatSessionMap(employeeId: string): Map<string, PublicChatSession> {
+    let sessionMap = this.publicChatSessions.get(employeeId);
     if (!sessionMap) {
       sessionMap = new Map();
-      this.publicChatSessions.set(agentId, sessionMap);
+      this.publicChatSessions.set(employeeId, sessionMap);
     }
     return sessionMap;
   }
@@ -2646,45 +2700,45 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private getOrCreatePublicChatSessionOwnerMap(
-    agentId: string
+    employeeId: string
   ): Map<string, PublicChatSessionOwner> {
-    let ownerMap = this.publicChatSessionOwners.get(agentId);
+    let ownerMap = this.publicChatSessionOwners.get(employeeId);
     if (!ownerMap) {
       ownerMap = new Map();
-      this.publicChatSessionOwners.set(agentId, ownerMap);
+      this.publicChatSessionOwners.set(employeeId, ownerMap);
     }
     return ownerMap;
   }
 
   private getOrCreatePublicChatEmailChallengeMap(
-    agentId: string
+    employeeId: string
   ): Map<string, PublicChatEmailChallenge> {
-    let challengeMap = this.publicChatEmailChallenges.get(agentId);
+    let challengeMap = this.publicChatEmailChallenges.get(employeeId);
     if (!challengeMap) {
       challengeMap = new Map();
-      this.publicChatEmailChallenges.set(agentId, challengeMap);
+      this.publicChatEmailChallenges.set(employeeId, challengeMap);
     }
     return challengeMap;
   }
 
-  private getOrCreatePublicChatLoginLinkMap(agentId: string): Map<string, PublicChatLoginLink> {
-    let linkMap = this.publicChatLoginLinks.get(agentId);
+  private getOrCreatePublicChatLoginLinkMap(employeeId: string): Map<string, PublicChatLoginLink> {
+    let linkMap = this.publicChatLoginLinks.get(employeeId);
     if (!linkMap) {
       linkMap = new Map();
-      this.publicChatLoginLinks.set(agentId, linkMap);
+      this.publicChatLoginLinks.set(employeeId, linkMap);
     }
     return linkMap;
   }
 
-  private hashPublicChatEmailCode(agentId: string, email: string, code: string): string {
+  private hashPublicChatEmailCode(employeeId: string, email: string, code: string): string {
     return crypto
       .createHmac('sha256', this.publicChatEmailCodeSecret)
-      .update(`${agentId}:${email}:${code}`)
+      .update(`${employeeId}:${email}:${code}`)
       .digest('hex');
   }
 
-  private pruneExpiredPublicChatSessions(agentId: string): void {
-    const sessionMap = this.publicChatSessions.get(agentId);
+  private pruneExpiredPublicChatSessions(employeeId: string): void {
+    const sessionMap = this.publicChatSessions.get(employeeId);
     if (!sessionMap) {
       return;
     }
@@ -2719,8 +2773,8 @@ export class RemoteAccessService extends EventEmitter {
       const parsed = JSON.parse(raw) as Record<string, PublicChatSession[] | undefined>;
       const now = Date.now();
       this.publicChatSessions.clear();
-      for (const [agentId, sessions] of Object.entries(parsed)) {
-        if (!agentId.trim() || !Array.isArray(sessions)) {
+      for (const [employeeId, sessions] of Object.entries(parsed)) {
+        if (!employeeId.trim() || !Array.isArray(sessions)) {
           continue;
         }
         const sessionMap = new Map<string, PublicChatSession>();
@@ -2737,7 +2791,7 @@ export class RemoteAccessService extends EventEmitter {
           sessionMap.set(session.sessionId, session);
         }
         if (sessionMap.size > 0) {
-          this.publicChatSessions.set(agentId, sessionMap);
+          this.publicChatSessions.set(employeeId, sessionMap);
         }
       }
       this.sharedRuntimeState.publicChatSessionsPersistenceMtimeMs = persistenceMtimeMs;
@@ -2750,12 +2804,12 @@ export class RemoteAccessService extends EventEmitter {
     try {
       const now = Date.now();
       const serialized: Record<string, PublicChatSession[]> = {};
-      for (const [agentId, sessionMap] of this.publicChatSessions.entries()) {
+      for (const [employeeId, sessionMap] of this.publicChatSessions.entries()) {
         const sessions = Array.from(sessionMap.values()).filter(
           session => typeof session.expiresAt === 'number' && session.expiresAt > now
         );
         if (sessions.length > 0) {
-          serialized[agentId] = sessions;
+          serialized[employeeId] = sessions;
         }
       }
       fs.mkdirSync(path.dirname(this.publicChatSessionsPersistencePath), { recursive: true });
@@ -2789,8 +2843,8 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private pruneExpiredPublicChatSessionOwners(agentId: string): void {
-    const ownerMap = this.publicChatSessionOwners.get(agentId);
+  private pruneExpiredPublicChatSessionOwners(employeeId: string): void {
+    const ownerMap = this.publicChatSessionOwners.get(employeeId);
     if (!ownerMap) {
       return;
     }
@@ -2803,8 +2857,8 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private pruneExpiredPublicChatEmailChallenges(agentId: string): void {
-    const challengeMap = this.publicChatEmailChallenges.get(agentId);
+  private pruneExpiredPublicChatEmailChallenges(employeeId: string): void {
+    const challengeMap = this.publicChatEmailChallenges.get(employeeId);
     if (!challengeMap) {
       return;
     }
@@ -2816,8 +2870,8 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private pruneExpiredPublicChatLoginLinks(agentId: string): void {
-    const linkMap = this.publicChatLoginLinks.get(agentId);
+  private pruneExpiredPublicChatLoginLinks(employeeId: string): void {
+    const linkMap = this.publicChatLoginLinks.get(employeeId);
     if (!linkMap) {
       return;
     }
@@ -3144,18 +3198,18 @@ export class RemoteAccessService extends EventEmitter {
   // ===============================
 
   private registerAgentStatus(
-    agentId: string,
+    employeeId: string,
     config: {
       subdomainHash?: string;
       allowedPlatforms?: string[];
     }
   ): AgentRemoteStatus {
     const now = new Date();
-    let status = this.agentStatus.get(agentId);
+    let status = this.agentStatus.get(employeeId);
 
     if (!status) {
       status = {
-        agentId,
+        employeeId,
         isOnline: false,
         subdomainHash: config.subdomainHash,
         lastHeartbeat: now,
@@ -3166,9 +3220,9 @@ export class RemoteAccessService extends EventEmitter {
         allowedPlatforms: config.allowedPlatforms || [],
         connectionCount: 0,
       };
-      this.agentStatus.set(agentId, status);
+      this.agentStatus.set(employeeId, status);
       this.emit('agent-registered', {
-        agentId,
+        employeeId,
         status: 'offline',
         timestamp: now,
       } as AgentStatusEvent);
@@ -3184,55 +3238,55 @@ export class RemoteAccessService extends EventEmitter {
     return status;
   }
 
-  private unregisterAgentStatus(agentId: string): void {
-    const status = this.agentStatus.get(agentId);
+  private unregisterAgentStatus(employeeId: string): void {
+    const status = this.agentStatus.get(employeeId);
     if (status) {
-      this.agentStatus.delete(agentId);
+      this.agentStatus.delete(employeeId);
       this.emit('agent-unregistered', {
-        agentId,
+        employeeId,
         status: 'offline',
         timestamp: new Date(),
       } as AgentStatusEvent);
     }
   }
 
-  public getAgentStatus(agentId: string): AgentRemoteStatus | null {
-    const status = this.agentStatus.get(agentId);
+  public getAgentStatus(employeeId: string): AgentRemoteStatus | null {
+    const status = this.agentStatus.get(employeeId);
     return status ? { ...status } : null;
   }
 
   public async ensureAgentStatus(
-    agentId: string,
+    employeeId: string,
     options?: { mapping?: RemoteAccessMapping | null; skipVerification?: boolean }
   ): Promise<AgentRemoteStatus | null> {
-    const existing = this.agentStatus.get(agentId);
+    const existing = this.agentStatus.get(employeeId);
     if (existing) {
       return { ...existing };
     }
 
-    const mapping = options?.mapping ?? (await this.getRemoteAccessMapping(agentId));
+    const mapping = options?.mapping ?? (await this.getRemoteAccessMapping(employeeId));
     if (mapping && mapping.enabled) {
-      const status = this.registerAgentStatus(agentId, {
+      const status = this.registerAgentStatus(employeeId, {
         subdomainHash: mapping.subdomainHash,
         allowedPlatforms: ['desktop', 'web'],
       });
       // Status is verified via tunnel reachability checks, no extra API call needed
-      this.evaluateAgentTimeout(agentId);
+      this.evaluateAgentTimeout(employeeId);
       return { ...status };
     }
 
     return null;
   }
 
-  public requestAgentStatusRefresh(agentId: string, _minIntervalMs = 15000): void {
+  public requestAgentStatusRefresh(employeeId: string, _minIntervalMs = 15000): void {
     // Status refresh via API is no longer needed - tunnel reachability checks handle this
-    this.evaluateAgentTimeout(agentId);
+    this.evaluateAgentTimeout(employeeId);
   }
 
 
 
-  private evaluateAgentTimeout(agentId: string): void {
-    const status = this.agentStatus.get(agentId);
+  private evaluateAgentTimeout(employeeId: string): void {
+    const status = this.agentStatus.get(employeeId);
     if (!status || !status.isOnline) {
       return;
     }
@@ -3242,7 +3296,7 @@ export class RemoteAccessService extends EventEmitter {
     if (now - lastHeartbeat > this.statusOfflineTimeoutMs) {
       status.isOnline = false;
       this.emit('agent-timeout', {
-        agentId,
+        employeeId,
         status: 'offline',
         timestamp: new Date(),
         metadata: { reason: 'timeout', timeSinceLastHeartbeat: now - lastHeartbeat },
@@ -3255,7 +3309,7 @@ export class RemoteAccessService extends EventEmitter {
    * Simplified: just get/generate app RSA key, calculate subdomain, add to enabled agents
    */
   async enableRemoteAccess(
-    agentId: string,
+    employeeId: string,
     accessToken?: string,
     requiresDedicatedTunnel = false,
     options?: { publicChatEnabled?: boolean; remoteMcpEnabled?: boolean }
@@ -3268,7 +3322,7 @@ export class RemoteAccessService extends EventEmitter {
       throw new Error('Remote access requires tunnel support, which is currently disabled');
     }
 
-    if (!this.ensureWorkerModeEnabled(`enable remote access for agent ${agentId}`)) {
+    if (!this.ensureWorkerModeEnabled(`enable remote access for agent ${employeeId}`)) {
       throw new Error('Remote access worker mode disabled on this instance');
     }
 
@@ -3276,15 +3330,15 @@ export class RemoteAccessService extends EventEmitter {
       this.setAccessToken(accessToken);
     }
     try {
-      verboseLog(`🚀 [RemoteAccess] Enabling remote access for agent: ${agentId}`);
+      verboseLog(`🚀 [RemoteAccess] Enabling remote access for agent: ${employeeId}`);
       const allowDedicatedTunnel = false;
       void requiresDedicatedTunnel;
 
       // Check if remote access mapping exists (enabled or disabled)
-      const existingMapping = await this.getRemoteAccessMapping(agentId);
+      const existingMapping = await this.getRemoteAccessMapping(employeeId);
       if (existingMapping && existingMapping.enabled) {
         console.log(
-          `♻️ [RemoteAccess] Remote access already enabled for ${agentId}, checking if tunnel needed...`
+          `♻️ [RemoteAccess] Remote access already enabled for ${employeeId}, checking if tunnel needed...`
         );
 
         // Check if this existing mapping now requires a dedicated tunnel
@@ -3294,17 +3348,17 @@ export class RemoteAccessService extends EventEmitter {
           );
 
           // Start heartbeat and create tunnel if needed
-          this.enabledAgents.add(agentId);
-          this.startAgentHeartbeat(agentId);
+          this.enabledAgents.add(employeeId);
+          this.startAgentHeartbeat(employeeId);
 
           try {
-            await this.monitorAgentTunnel(agentId);
+            await this.monitorAgentTunnel(employeeId);
             console.log(`✅ [RemoteAccess] Tunnel creation completed for existing mapping`);
           } catch (error) {
             console.error(`❌ [RemoteAccess] Tunnel creation failed:`, error);
           }
 
-          const updatedMapping = await this.getRemoteAccessMapping(agentId);
+          const updatedMapping = await this.getRemoteAccessMapping(employeeId);
           return updatedMapping || existingMapping;
         }
 
@@ -3312,14 +3366,14 @@ export class RemoteAccessService extends EventEmitter {
         const sharedTunnelUrl = this.userRemoteAccessTunnel?.info?.url;
         console.log(`🔍 [RemoteAccess] Using shared tunnel: ${sharedTunnelUrl || 'NOT AVAILABLE'}`);
 
-        this.enabledAgents.delete(agentId);
+        this.enabledAgents.delete(employeeId);
         if (sharedTunnelUrl) {
           console.log(
             `🌐 [RemoteAccess] Re-registering subdomain ${existingMapping.subdomainHash} with shared tunnel`
           );
           const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
           const registrationResult = await this.registerAgentWithCloudflare(
-            agentId,
+            employeeId,
             appRSAKeypair,
             sharedTunnelUrl
           );
@@ -3328,8 +3382,8 @@ export class RemoteAccessService extends EventEmitter {
           }
         }
 
-        await this.checkAndUpgradeUrlIfNeeded(agentId, existingMapping);
-        const updatedMapping = await this.getRemoteAccessMapping(agentId);
+        await this.checkAndUpgradeUrlIfNeeded(employeeId, existingMapping);
+        const updatedMapping = await this.getRemoteAccessMapping(employeeId);
         return updatedMapping || existingMapping;
       }
 
@@ -3337,7 +3391,7 @@ export class RemoteAccessService extends EventEmitter {
       const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
 
       // Step 2: Calculate unique subdomain hash for this agent
-      const subdomainHash = this.generateAgentSubdomainHash(agentId, appRSAKeypair.publicKey);
+      const subdomainHash = this.generateAgentSubdomainHash(employeeId, appRSAKeypair.publicKey);
       const domain = this.buildStableDomain(subdomainHash);
 
       // Step 3: Determine user tier and create simplified mapping
@@ -3350,7 +3404,7 @@ export class RemoteAccessService extends EventEmitter {
       );
 
       const mapping: RemoteAccessMapping = {
-        agentId,
+        employeeId,
         subdomainHash,
         domain,
         enabled: true,
@@ -3392,57 +3446,57 @@ export class RemoteAccessService extends EventEmitter {
       verboseLog(`✨ [RemoteAccess] Using stable subdomain for OAuth routing: ${routingUrl}`);
 
       // Step 6: Register agent-specific routing configurations
-      const routingRegistered = await this.registerAgentRouting(agentId, routingUrl);
+      const routingRegistered = await this.registerAgentRouting(employeeId, routingUrl);
       if (!routingRegistered) {
-        throw new Error(`Failed to register routing for agent ${agentId}`);
+        throw new Error(`Failed to register routing for agent ${employeeId}`);
       }
       // No separate expressPort needed since we're using dynamic routing
 
       // Step 6: Store mapping and register with status tracker
       await this.saveMapping(mapping);
       verboseLog(
-        `✅ [RemoteAccess] Enabled remote access for ${agentId}: ${domain} (Router mounted on main port ${process.env.SERVER_PORT || '49117'})`
+        `✅ [RemoteAccess] Enabled remote access for ${employeeId}: ${domain} (Router mounted on main port ${process.env.SERVER_PORT || '49117'})`
       );
 
       // Register agent for status monitoring
-      this.registerAgentStatus(agentId, {
+      this.registerAgentStatus(employeeId, {
         subdomainHash,
         allowedPlatforms: ['desktop', 'web'],
       });
 
       if (allowDedicatedTunnel || this.requiresDedicatedAgentTunnel(mapping)) {
         // Start heartbeat to handle tunnel creation and domain registration
-        this.enabledAgents.add(agentId);
-        this.startAgentHeartbeat(agentId);
+        this.enabledAgents.add(employeeId);
+        this.startAgentHeartbeat(employeeId);
 
         // Immediately trigger tunnel creation instead of waiting for heartbeat
         verboseLog(
-          `🚀 [RemoteAccess] Immediately creating tunnel for ${agentId} (dedicated tunnel required)`
+          `🚀 [RemoteAccess] Immediately creating tunnel for ${employeeId} (dedicated tunnel required)`
         );
         try {
-          await this.monitorAgentTunnel(agentId);
-          verboseLog(`✅ [RemoteAccess] Immediate tunnel creation completed for ${agentId}`);
+          await this.monitorAgentTunnel(employeeId);
+          verboseLog(`✅ [RemoteAccess] Immediate tunnel creation completed for ${employeeId}`);
         } catch (error) {
           console.error(
-            `❌ [RemoteAccess] Immediate tunnel creation failed for ${agentId}:`,
+            `❌ [RemoteAccess] Immediate tunnel creation failed for ${employeeId}:`,
             error
           );
           if (this.isRateLimitedError(error)) {
-            this.setAgentTunnelCooldown(agentId, 15 * 1000);
+            this.setAgentTunnelCooldown(employeeId, 15 * 1000);
           }
           // Don't throw - heartbeat will retry
         }
       } else {
-        this.stopAgentHeartbeat(agentId);
-        this.enabledAgents.delete(agentId);
+        this.stopAgentHeartbeat(employeeId);
+        this.enabledAgents.delete(employeeId);
         mapping.tunnelUrl = undefined;
         mapping.tunnelPid = undefined;
         mapping.tunnelStatus = 'stopped';
         mapping.updatedAt = new Date().toISOString();
         await this.saveMapping(mapping);
-        void this.cleanupAgentTunnel(agentId);
+        void this.cleanupAgentTunnel(employeeId);
         console.log(
-          `🔁 [RemoteAccess] Using shared user tunnel for agent ${agentId}; registering subdomain...`
+          `🔁 [RemoteAccess] Using shared user tunnel for agent ${employeeId}; registering subdomain...`
         );
 
         // Register agent subdomain with shared user tunnel URL
@@ -3453,26 +3507,26 @@ export class RemoteAccessService extends EventEmitter {
           );
           const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
           const registrationResult = await this.registerAgentWithCloudflare(
-            agentId,
+            employeeId,
             appRSAKeypair,
             sharedTunnelUrl
           );
 
           if (registrationResult.success) {
             console.log(
-              `✅ [RemoteAccess] Registered agent ${agentId} with Cloudflare using shared tunnel`
+              `✅ [RemoteAccess] Registered agent ${employeeId} with Cloudflare using shared tunnel`
             );
             mapping.isActive = true;
             mapping.updatedAt = new Date().toISOString();
             await this.saveMapping(mapping);
           } else {
             console.error(
-              `❌ [RemoteAccess] Failed to register agent ${agentId}: ${registrationResult.error}`
+              `❌ [RemoteAccess] Failed to register agent ${employeeId}: ${registrationResult.error}`
             );
           }
         } else {
           console.warn(
-            `⚠️ [RemoteAccess] No shared user tunnel available for agent ${agentId}; subdomain registration skipped`
+            `⚠️ [RemoteAccess] No shared user tunnel available for agent ${employeeId}; subdomain registration skipped`
           );
         }
       }
@@ -3483,7 +3537,7 @@ export class RemoteAccessService extends EventEmitter {
       return mapping;
     } catch (error) {
       console.error(
-        `❌ [RemoteAccess] Failed to enable remote access for agent ${agentId}:`,
+        `❌ [RemoteAccess] Failed to enable remote access for agent ${employeeId}:`,
         error
       );
       throw error;
@@ -3494,17 +3548,17 @@ export class RemoteAccessService extends EventEmitter {
    * Enable remote MCP connector access for an agent
    * Sets up infrastructure and enables remoteMcpEnabled flag
    */
-  async enableRemoteMCP(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
+  async enableRemoteMCP(employeeId: string, accessToken?: string): Promise<RemoteAccessMapping> {
     if (!this.remoteInfraConfig.features.remoteMcpEnabled) {
       throw new Error('Remote MCP is disabled by configuration');
     }
 
     try {
-      verboseLog(`🔌 [RemoteAccess] Enabling remote MCP for agent: ${agentId}`);
+      verboseLog(`🔌 [RemoteAccess] Enabling remote MCP for agent: ${employeeId}`);
 
       // Set up remote access infrastructure with dedicated tunnel for MCP
       // Pass remoteMcpEnabled: true so the mapping has it set BEFORE monitorAgentTunnel runs
-      const mapping = await this.enableRemoteAccess(agentId, accessToken, true, {
+      const mapping = await this.enableRemoteAccess(employeeId, accessToken, true, {
         remoteMcpEnabled: true,
       });
 
@@ -3514,17 +3568,17 @@ export class RemoteAccessService extends EventEmitter {
 
       // Update agent config to enable MCP
       const { container } = await import('tsyringe');
-      const agentManagementService = container.resolve('AgentManagementService') as any;
-      await agentManagementService.updateAgent(agentId, {
+      const employeeManagementService = container.resolve('EmployeeManagementService') as any;
+      await employeeManagementService.updateAgent(employeeId, {
         remoteMcpEnabled: true,
         remotePublicChatDomain: mapping.domain,
         remoteAccessPublicKey: await this.getAppPublicKey(),
       });
 
-      verboseLog(`✅ [RemoteAccess] Remote MCP enabled for agent: ${agentId}`);
+      verboseLog(`✅ [RemoteAccess] Remote MCP enabled for agent: ${employeeId}`);
       return mapping;
     } catch (error) {
-      console.error(`❌ [RemoteAccess] Failed to enable remote MCP for agent ${agentId}:`, error);
+      console.error(`❌ [RemoteAccess] Failed to enable remote MCP for agent ${employeeId}:`, error);
       throw error;
     }
   }
@@ -3533,15 +3587,15 @@ export class RemoteAccessService extends EventEmitter {
    * Enable remote webhook access for an agent
    * Uses the same subdomain hash routing as MCP servers.
    */
-  async enableRemoteWebhook(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
+  async enableRemoteWebhook(employeeId: string, accessToken?: string): Promise<RemoteAccessMapping> {
     if (!this.remoteInfraConfig.features.remoteAccessEnabled) {
       throw new Error('Remote access features are disabled by configuration');
     }
 
     try {
-      verboseLog(`🪝 [RemoteAccess] Enabling remote webhook for agent: ${agentId}`);
+      verboseLog(`🪝 [RemoteAccess] Enabling remote webhook for agent: ${employeeId}`);
 
-      const mapping = await this.enableRemoteAccess(agentId, accessToken, true);
+      const mapping = await this.enableRemoteAccess(employeeId, accessToken, true);
 
       mapping.webhookEnabled = true;
       const baseUrl = this.resolveWebhookBaseUrl(mapping);
@@ -3549,21 +3603,21 @@ export class RemoteAccessService extends EventEmitter {
       mapping.updatedAt = new Date().toISOString();
       await this.saveMapping(mapping);
 
-      verboseLog(`✅ [RemoteAccess] Remote webhook enabled for agent: ${agentId}`);
+      verboseLog(`✅ [RemoteAccess] Remote webhook enabled for agent: ${employeeId}`);
       return mapping;
     } catch (error) {
       console.error(
-        `❌ [RemoteAccess] Failed to enable remote webhook for agent ${agentId}:`,
+        `❌ [RemoteAccess] Failed to enable remote webhook for agent ${employeeId}:`,
         error
       );
       throw error;
     }
   }
 
-  async disableRemoteWebhook(agentId: string): Promise<void> {
+  async disableRemoteWebhook(employeeId: string): Promise<void> {
     try {
-      verboseLog(`🪝 [RemoteAccess] Disabling remote webhook for agent: ${agentId}`);
-      const mapping = await this.getRemoteAccessMapping(agentId);
+      verboseLog(`🪝 [RemoteAccess] Disabling remote webhook for agent: ${employeeId}`);
+      const mapping = await this.getRemoteAccessMapping(employeeId);
       if (!mapping) {
         return;
       }
@@ -3573,7 +3627,7 @@ export class RemoteAccessService extends EventEmitter {
       await this.saveMapping(mapping);
     } catch (error) {
       console.error(
-        `❌ [RemoteAccess] Failed to disable remote webhook for agent ${agentId}:`,
+        `❌ [RemoteAccess] Failed to disable remote webhook for agent ${employeeId}:`,
         error
       );
       throw error;
@@ -3585,7 +3639,7 @@ export class RemoteAccessService extends EventEmitter {
    * Sets up infrastructure and enables remotePublicChatEnabled flag
    */
   async enableRemotePublicChat(
-    agentId: string,
+    employeeId: string,
     accessToken?: string
   ): Promise<RemoteAccessMapping> {
     if (!this.remoteInfraConfig.features.publicChatEnabled) {
@@ -3594,18 +3648,18 @@ export class RemoteAccessService extends EventEmitter {
     await this.ensureRemoteChatServer();
 
     try {
-      verboseLog(`💬 [RemoteAccess] Enabling remote chat for agent: ${agentId}`);
+      verboseLog(`💬 [RemoteAccess] Enabling remote chat for agent: ${employeeId}`);
 
       // Set up remote access infrastructure with dedicated tunnel for public chat
       // Pass publicChatEnabled: true so the mapping has it set BEFORE monitorAgentTunnel runs
-      const mapping = await this.enableRemoteAccess(agentId, accessToken, true, {
+      const mapping = await this.enableRemoteAccess(employeeId, accessToken, true, {
         publicChatEnabled: true,
       });
 
       // Use the stable domain path backed by the shared named tunnel.
       const publicChatUrl =
         this.tunnelProvider && mapping.domain
-          ? this.tunnelProvider.buildPublicChatUrl('', agentId, mapping.domain)
+          ? this.tunnelProvider.buildPublicChatUrl('', employeeId, mapping.domain)
           : null;
 
       mapping.publicChatEnabled = true;
@@ -3615,27 +3669,27 @@ export class RemoteAccessService extends EventEmitter {
 
       // Update agent config to enable chat
       const { container } = await import('tsyringe');
-      const agentManagementService = container.resolve('AgentManagementService') as any;
-      await agentManagementService.updateAgent(agentId, {
+      const employeeManagementService = container.resolve('EmployeeManagementService') as any;
+      await employeeManagementService.updateAgent(employeeId, {
         remotePublicChatEnabled: true,
         remotePublicChatDomain: mapping.domain,
         remotePublicChatUrl: publicChatUrl,
         remoteAccessPublicKey: await this.getAppPublicKey(),
       });
 
-      verboseLog(`✅ [RemoteAccess] Remote public chat enabled for agent: ${agentId}`);
+      verboseLog(`✅ [RemoteAccess] Remote public chat enabled for agent: ${employeeId}`);
       return mapping;
     } catch (error) {
-      console.error(`❌ [RemoteAccess] Failed to enable remote chat for agent ${agentId}:`, error);
+      console.error(`❌ [RemoteAccess] Failed to enable remote chat for agent ${employeeId}:`, error);
       throw error;
     }
   }
 
-  async disableRemotePublicChat(agentId: string): Promise<void> {
+  async disableRemotePublicChat(employeeId: string): Promise<void> {
     try {
-      verboseLog(`🚫 [RemoteAccess] Disabling remote public chat for agent: ${agentId}`);
+      verboseLog(`🚫 [RemoteAccess] Disabling remote public chat for agent: ${employeeId}`);
 
-      const mapping = await this.getRemoteAccessMapping(agentId);
+      const mapping = await this.getRemoteAccessMapping(employeeId);
       if (mapping) {
         mapping.publicChatEnabled = false;
         mapping.publicChatUrl = null;
@@ -3643,24 +3697,24 @@ export class RemoteAccessService extends EventEmitter {
         await this.saveMapping(mapping);
 
         if (!this.requiresDedicatedAgentTunnel(mapping)) {
-          this.enabledAgents.delete(agentId);
-          this.stopAgentHeartbeat(agentId);
-          void this.cleanupAgentTunnel(agentId);
+          this.enabledAgents.delete(employeeId);
+          this.stopAgentHeartbeat(employeeId);
+          void this.cleanupAgentTunnel(employeeId);
         }
       }
 
       const { container } = await import('tsyringe');
-      const agentManagementService = container.resolve('AgentManagementService') as any;
-      await agentManagementService.updateAgent(agentId, {
+      const employeeManagementService = container.resolve('EmployeeManagementService') as any;
+      await employeeManagementService.updateAgent(employeeId, {
         remotePublicChatEnabled: false,
         remotePublicChatUrl: null,
         remotePublicChatDomain: mapping?.domain ?? null,
       });
 
-      verboseLog(`✅ [RemoteAccess] Remote public chat disabled for agent: ${agentId}`);
+      verboseLog(`✅ [RemoteAccess] Remote public chat disabled for agent: ${employeeId}`);
     } catch (error) {
       console.error(
-        `❌ [RemoteAccess] Failed to disable remote public chat for agent ${agentId}:`,
+        `❌ [RemoteAccess] Failed to disable remote public chat for agent ${employeeId}:`,
         error
       );
       throw error;
@@ -3669,13 +3723,13 @@ export class RemoteAccessService extends EventEmitter {
 
   // enableRemoteUserChat and disableRemoteUserChat removed - user-chat is now controlled by user-level enableAnywhereAccess setting
 
-  async getChatConfig(agentId: string): Promise<RemoteAccessChatConfig> {
-    const mapping = await this.ensureChatMapping(agentId);
+  async getChatConfig(employeeId: string): Promise<RemoteAccessChatConfig> {
+    const mapping = await this.ensureChatMapping(employeeId);
     return this.toChatConfig(mapping);
   }
 
   async updateChatSettings(
-    agentId: string,
+    employeeId: string,
     updates: {
       preferences?: Partial<ChatStreamPreferences>;
       requireApiKey?: boolean;
@@ -3686,7 +3740,7 @@ export class RemoteAccessService extends EventEmitter {
       defaultVoiceMode?: boolean;
     }
   ): Promise<RemoteAccessChatConfig> {
-    const mapping = await this.ensureChatMapping(agentId);
+    const mapping = await this.ensureChatMapping(employeeId);
 
     const mergedPreferences = updates.preferences
       ? this.normalizeChatPreferences({
@@ -3760,10 +3814,10 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   async updateStreamSnapshots(
-    agentId: string,
+    employeeId: string,
     updates: StreamSnapshotUpdates
   ): Promise<RemoteAccessChatConfig> {
-    const mapping = await this.ensureChatMapping(agentId);
+    const mapping = await this.ensureChatMapping(employeeId);
     const normalizedMapping = this.applyMappingDefaults({ ...mapping });
 
     const updatedMapping: RemoteAccessMapping = {
@@ -3975,9 +4029,9 @@ export class RemoteAccessService extends EventEmitter {
       await this.saveMapping(updatedMapping);
       if (flushAfterSave) {
         setImmediate(() => {
-          void this.forceFlushPendingMappings(agentId).catch(error => {
+          void this.forceFlushPendingMappings(employeeId).catch(error => {
             console.debug(
-              `ℹ️ [RemoteAccess] Deferred mapping flush failed for ${agentId}:`,
+              `ℹ️ [RemoteAccess] Deferred mapping flush failed for ${employeeId}:`,
               error instanceof Error ? error.message : error
             );
           });
@@ -3991,7 +4045,7 @@ export class RemoteAccessService extends EventEmitter {
    * Unregister agent DNS record from Cloudflare Worker (public method)
    */
   async unregisterAgentDNS(
-    agentId: string,
+    employeeId: string,
     subdomainHash: string,
     accessToken?: string
   ): Promise<RegistrationResult> {
@@ -4000,10 +4054,10 @@ export class RemoteAccessService extends EventEmitter {
     }
     try {
       const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
-      return await this.unregisterAgentFromCloudflare(agentId, appRSAKeypair, subdomainHash);
+      return await this.unregisterAgentFromCloudflare(employeeId, appRSAKeypair, subdomainHash);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      console.error(`❌ [RemoteAccess] Failed to unregister DNS for ${agentId}:`, error);
+      console.error(`❌ [RemoteAccess] Failed to unregister DNS for ${employeeId}:`, error);
       return {
         success: false,
         error: `DNS unregistration failed: ${errorMessage}`,
@@ -4015,46 +4069,46 @@ export class RemoteAccessService extends EventEmitter {
    * Disable remote access for an agent
    */
   async disableRemoteAccess(
-    agentId: string,
+    employeeId: string,
     removeMapping: boolean = false,
     accessToken?: string
   ): Promise<void> {
     if (accessToken) {
       this.setAccessToken(accessToken);
     }
-    const existing = await this.getRemoteAccessMapping(agentId);
+    const existing = await this.getRemoteAccessMapping(employeeId);
     if (existing) {
-      this.clearPublicChatSessions(agentId);
+      this.clearPublicChatSessions(employeeId);
 
       // Attempt to unregister DNS record from Cloudflare if fully removing
       if (removeMapping && existing.subdomainHash) {
         try {
-          verboseLog(`🌐 [RemoteAccess] Attempting to unregister DNS record for ${agentId}`);
+          verboseLog(`🌐 [RemoteAccess] Attempting to unregister DNS record for ${employeeId}`);
           const unregistrationResult = await this.unregisterAgentDNS(
-            agentId,
+            employeeId,
             existing.subdomainHash
           );
 
           if (unregistrationResult.success) {
             verboseLog(
-              `✅ [RemoteAccess] Successfully unregistered DNS record for agent: ${agentId}`
+              `✅ [RemoteAccess] Successfully unregistered DNS record for agent: ${employeeId}`
             );
           } else {
             console.warn(
-              `⚠️ [RemoteAccess] Failed to unregister DNS record for ${agentId}:`,
+              `⚠️ [RemoteAccess] Failed to unregister DNS record for ${employeeId}:`,
               unregistrationResult.error
             );
           }
         } catch (dnsError) {
-          console.warn(`⚠️ [RemoteAccess] DNS unregistration error for ${agentId}:`, dnsError);
+          console.warn(`⚠️ [RemoteAccess] DNS unregistration error for ${employeeId}:`, dnsError);
           // Continue with local cleanup even if DNS cleanup fails
         }
       }
 
       if (removeMapping) {
         // Completely remove the mapping file
-        await this.deleteMapping(agentId);
-        verboseLog(`🗑️ [RemoteAccess] Removed remote access mapping for agent: ${agentId}`);
+        await this.deleteMapping(employeeId);
+        verboseLog(`🗑️ [RemoteAccess] Removed remote access mapping for agent: ${employeeId}`);
       } else {
         // Just disable the mapping and clear URLs to ensure proper unpublish state
         const mapping: RemoteAccessMapping = {
@@ -4068,25 +4122,25 @@ export class RemoteAccessService extends EventEmitter {
           updatedAt: new Date().toISOString(),
         };
         await this.saveMapping(mapping);
-        verboseLog(`🔒 [RemoteAccess] Disabled remote access for agent: ${agentId}`);
+        verboseLog(`🔒 [RemoteAccess] Disabled remote access for agent: ${employeeId}`);
       }
 
       // Remove from enabled agents set and stop heartbeat
-      this.enabledAgents.delete(agentId);
-      this.stopAgentHeartbeat(agentId);
-      this.agentTunnelCooldowns.delete(agentId);
+      this.enabledAgents.delete(employeeId);
+      this.stopAgentHeartbeat(employeeId);
+      this.agentTunnelCooldowns.delete(employeeId);
 
       // Stop the agent-specific Express app
-      await this.unmountAgentRouter(agentId);
+      await this.unmountAgentRouter(employeeId);
 
       // Stop the agent-specific tunnel
-      verboseLog(`🛑 [RemoteAccess] Stopping tunnel for agent: ${agentId}`);
-      void this.cleanupAgentTunnel(agentId);
+      verboseLog(`🛑 [RemoteAccess] Stopping tunnel for agent: ${employeeId}`);
+      void this.cleanupAgentTunnel(employeeId);
       verboseLog(`✅ [RemoteAccess] Agent tunnel stopped and resources cleaned up`);
 
       // Unregister from agent status tracking
-      this.unregisterAgentStatus(agentId);
-      verboseLog(`📊 [RemoteAccess] Unregistered agent ${agentId} from status tracker`);
+      this.unregisterAgentStatus(employeeId);
+      verboseLog(`📊 [RemoteAccess] Unregistered agent ${employeeId} from status tracker`);
 
       // Check if any agents still need remote access
       const stillEnabledAgents = await this.getEnabledRemoteAccessMappings();
@@ -4120,9 +4174,9 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Internal: Get remote access mapping for an agent (used by middleware) - async
    */
-  async getRemoteAccessMapping(agentId: string): Promise<RemoteAccessMapping | null> {
+  async getRemoteAccessMapping(employeeId: string): Promise<RemoteAccessMapping | null> {
     const mappings = await this.readMappings();
-    return mappings.find(m => m.agentId === agentId) || null;
+    return mappings.find(m => m.employeeId === employeeId) || null;
   }
 
   /**
@@ -4136,21 +4190,21 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Get stable subdomain URL directly from agent ID
    */
-  async getSubdomainURLFromAgentId(agentId: string): Promise<string> {
+  async getSubdomainURLFromEmployeeId(employeeId: string): Promise<string> {
     try {
       // Get the remote access mapping for this agent
-      const mapping = await this.getRemoteAccessMapping(agentId);
+      const mapping = await this.getRemoteAccessMapping(employeeId);
       if (mapping?.subdomainHash) {
         const stableUrl = `${this.buildStableUrl(mapping.subdomainHash)}/`;
-        verboseLog(`🔗 [StableSubdomain] Resolved ${agentId} -> ${stableUrl}`);
+        verboseLog(`🔗 [StableSubdomain] Resolved ${employeeId} -> ${stableUrl}`);
         return stableUrl;
       }
 
       // No stable subdomain available
-      verboseLog(`⚠️ [StableSubdomain] No stable subdomain for ${agentId}`);
-      throw new Error(`No stable subdomain found for agent ${agentId}`);
+      verboseLog(`⚠️ [StableSubdomain] No stable subdomain for ${employeeId}`);
+      throw new Error(`No stable subdomain found for agent ${employeeId}`);
     } catch (error) {
-      console.error(`❌ [StableSubdomain] Error resolving stable subdomain for ${agentId}:`, error);
+      console.error(`❌ [StableSubdomain] Error resolving stable subdomain for ${employeeId}:`, error);
       throw error;
     }
   }
@@ -4161,19 +4215,19 @@ export class RemoteAccessService extends EventEmitter {
   async getStableSubdomainUrl(req: any): Promise<string> {
     try {
       // Try to resolve agent ID from various request sources
-      let agentId =
-        req.agentId || req.resolvedAgent?.agentId || req.params?.agentId || req.body?.agentId;
+      let employeeId =
+        req.employeeId || req.resolvedAgent?.employeeId || req.params?.employeeId || req.body?.employeeId;
 
-      // If no direct agentId, try to extract from URL path
-      if (!agentId && req.path) {
+      // If no direct employeeId, try to extract from URL path
+      if (!employeeId && req.path) {
         const pathMatch = req.path.match(/\/([^/]+)/);
         if (pathMatch) {
-          agentId = pathMatch[1];
+          employeeId = pathMatch[1];
         }
       }
 
-      // If no agentId found, try to extract from request URL or hostname
-      if (!agentId && req.get) {
+      // If no employeeId found, try to extract from request URL or hostname
+      if (!employeeId && req.get) {
         const host = req.get('host') || req.get('x-forwarded-host') || req.hostname;
         if (host && host.includes(this.domainSuffix)) {
           // Extract subdomain from stable domain
@@ -4183,21 +4237,21 @@ export class RemoteAccessService extends EventEmitter {
             const mappings = await this.readMappings();
             const mapping = mappings.find(m => m.subdomainHash === subdomain);
             if (mapping) {
-              agentId = mapping.agentId;
+              employeeId = mapping.employeeId;
             }
           }
         }
       }
 
-      if (!agentId) {
+      if (!employeeId) {
         throw new Error('Unable to resolve agent ID from request');
       }
 
       // Get the remote access mapping for this agent
-      const mapping = await this.getRemoteAccessMapping(agentId);
+      const mapping = await this.getRemoteAccessMapping(employeeId);
       if (mapping?.subdomainHash) {
         const stableUrl = `${this.buildStableUrl(mapping.subdomainHash)}/`;
-        verboseLog(`🔗 [StableSubdomain] Resolved ${agentId} -> ${stableUrl}`);
+        verboseLog(`🔗 [StableSubdomain] Resolved ${employeeId} -> ${stableUrl}`);
         return stableUrl;
       }
 
@@ -4206,7 +4260,7 @@ export class RemoteAccessService extends EventEmitter {
         req.get?.('host') || req.hostname || `localhost:${process.env.SERVER_PORT || '49117'}`;
       const fallbackUrl = `https://${fallbackHost}/`;
       verboseLog(
-        `⚠️ [StableSubdomain] No stable subdomain for ${agentId}, using fallback: ${fallbackUrl}`
+        `⚠️ [StableSubdomain] No stable subdomain for ${employeeId}, using fallback: ${fallbackUrl}`
       );
       return fallbackUrl;
     } catch (error) {
@@ -4224,22 +4278,22 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Register agent-specific OAuth and MCP configurations for dynamic routing
    */
-  private async registerAgentRouting(agentId: string, _subdomainUrl: string): Promise<boolean> {
+  private async registerAgentRouting(employeeId: string, _subdomainUrl: string): Promise<boolean> {
     // App routing remains available; public MCP/OAuth registration is retired.
-    this.agentExpressApps.set(agentId, { agentId, mounted: true });
+    this.agentExpressApps.set(employeeId, { employeeId, mounted: true });
     return true;
   }
 
   /**
    * Unmount agent-specific Express router
    */
-  private async unmountAgentRouter(agentId: string): Promise<void> {
+  private async unmountAgentRouter(employeeId: string): Promise<void> {
     try {
-      verboseLog(`🛑 [Agent Router] Unmounting router for agent: ${agentId}`);
+      verboseLog(`🛑 [Agent Router] Unmounting router for agent: ${employeeId}`);
 
-      const routerInfo = this.agentExpressApps.get(agentId);
+      const routerInfo = this.agentExpressApps.get(employeeId);
       if (!routerInfo) {
-        verboseLog(`⚠️ [Agent Router] No router found for agent: ${agentId}`);
+        verboseLog(`⚠️ [Agent Router] No router found for agent: ${employeeId}`);
         return;
       }
 
@@ -4247,24 +4301,24 @@ export class RemoteAccessService extends EventEmitter {
       // mark it as unmounted and remove from our tracking
       if (routerInfo.mounted) {
         routerInfo.mounted = false;
-        verboseLog(`✅ [Agent Router] Router unmarked as mounted for agent: ${agentId}`);
+        verboseLog(`✅ [Agent Router] Router unmarked as mounted for agent: ${employeeId}`);
       }
 
       // Remove from tracking
-      this.agentExpressApps.delete(agentId);
+      this.agentExpressApps.delete(employeeId);
 
       // Update the mapping to remove port reference
-      const mapping = await this.getRemoteAccessMapping(agentId);
+      const mapping = await this.getRemoteAccessMapping(employeeId);
       if (mapping) {
         delete mapping.expressPort;
         mapping.updatedAt = new Date().toISOString();
         await this.saveMapping(mapping);
-        verboseLog(`💾 [Agent Router] Removed port reference from mapping for agent: ${agentId}`);
+        verboseLog(`💾 [Agent Router] Removed port reference from mapping for agent: ${employeeId}`);
       }
 
-      verboseLog(`🛑 [Agent Router] Router unmounted for agent: ${agentId}`);
+      verboseLog(`🛑 [Agent Router] Router unmounted for agent: ${employeeId}`);
     } catch (error) {
-      console.error(`❌ [Agent Router] Failed to unmount router for agent ${agentId}:`, error);
+      console.error(`❌ [Agent Router] Failed to unmount router for agent ${employeeId}:`, error);
       throw error;
     }
   }
@@ -4272,8 +4326,8 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Internal: Check if an agent has remote access enabled (used by middleware) - async
    */
-  async isRemoteAccessEnabled(agentId: string): Promise<boolean> {
-    const mapping = await this.getRemoteAccessMapping(agentId);
+  async isRemoteAccessEnabled(employeeId: string): Promise<boolean> {
+    const mapping = await this.getRemoteAccessMapping(employeeId);
     return mapping ? mapping.enabled : false;
   }
 
@@ -4284,14 +4338,14 @@ export class RemoteAccessService extends EventEmitter {
     // verboseLog(`🔍 [RemoteAccess] Looking up agent for Cloudflare URL: ${tunnelUrl}`);
 
     const mappings = await this.readMappings();
-    // verboseLog(`🔍 [RemoteAccess] Available mappings:`, mappings.map(m => ({ agentId: m.agentId, tunnelUrl: m.tunnelUrl, enabled: m.enabled })));
+    // verboseLog(`🔍 [RemoteAccess] Available mappings:`, mappings.map(m => ({ employeeId: m.employeeId, tunnelUrl: m.tunnelUrl, enabled: m.enabled })));
 
     // Direct string matching on tunnelUrl for temporary Cloudflare URLs
     for (const mapping of mappings) {
       if (mapping.enabled && mapping.tunnelUrl === tunnelUrl) {
-        // verboseLog(`✅ [RemoteAccess] Found agent ${mapping.agentId} for tunnel URL: ${tunnelUrl}`);
+        // verboseLog(`✅ [RemoteAccess] Found agent ${mapping.employeeId} for tunnel URL: ${tunnelUrl}`);
         const appPublicKey = await this.getAppPublicKey();
-        return { id: mapping.agentId, publicKey: appPublicKey };
+        return { id: mapping.employeeId, publicKey: appPublicKey };
       }
     }
 
@@ -4312,7 +4366,7 @@ export class RemoteAccessService extends EventEmitter {
     for (const mapping of mappings) {
       if (mapping.enabled && mapping.subdomainHash === subdomainHash) {
         const appPublicKey = await this.getAppPublicKey();
-        return { id: mapping.agentId, publicKey: appPublicKey };
+        return { id: mapping.employeeId, publicKey: appPublicKey };
       }
     }
 
@@ -4325,8 +4379,8 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Internal: Update last used timestamp for an agent (used by middleware)
    */
-  async updateLastUsed(agentId: string): Promise<void> {
-    const mapping = await this.getRemoteAccessMapping(agentId);
+  async updateLastUsed(employeeId: string): Promise<void> {
+    const mapping = await this.getRemoteAccessMapping(employeeId);
     if (mapping) {
       mapping.lastUsed = new Date().toISOString();
       mapping.updatedAt = new Date().toISOString();
@@ -4437,16 +4491,16 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Generate subdomain hash for specific agent using app-level public key
    */
-  private generateAgentSubdomainHash(agentId: string, publicKey: string): string {
-    // Use the new deriveSubdomainHash that includes agentId
-    return deriveSubdomainHash(publicKey, agentId);
+  private generateAgentSubdomainHash(employeeId: string, publicKey: string): string {
+    // Use the new deriveSubdomainHash that includes employeeId
+    return deriveSubdomainHash(publicKey, employeeId);
   }
 
   /**
    * Register a specific agent with Cloudflare Worker using app-level RSA key
    */
   private async registerAgentWithCloudflare(
-    agentId: string,
+    employeeId: string,
     appRSAKeypair: RSAKeypairType,
     tunnelUrl: string
   ): Promise<RegistrationResult> {
@@ -4454,10 +4508,10 @@ export class RemoteAccessService extends EventEmitter {
 
     try {
       // Generate agent-specific subdomain hash
-      const subdomainHash = this.generateAgentSubdomainHash(agentId, appRSAKeypair.publicKey);
+      const subdomainHash = this.generateAgentSubdomainHash(employeeId, appRSAKeypair.publicKey);
       const domain = this.buildStableDomain(subdomainHash);
 
-      this.log(`🔐 [RSA] Registering agent ${agentId} with subdomain: ${domain}`);
+      this.log(`🔐 [RSA] Registering agent ${employeeId} with subdomain: ${domain}`);
       this.log(`🔗 [RSA] Using tunnel URL: ${tunnelUrl}`);
 
       // Generate signature using app-level private key
@@ -4471,10 +4525,10 @@ export class RemoteAccessService extends EventEmitter {
       const registrationPayload = {
         publicKey: appRSAKeypair.publicKey,
         fingerprint: appRSAKeypair.fingerprint,
-        allowedAgents: [agentId],
+        allowedAgents: [employeeId],
         signature,
         timestamp,
-        agentId, // Include agentId for subdomain hash calculation on worker side
+        employeeId, // Include employeeId for subdomain hash calculation on worker side
         mcpServerInfo: {
           localPort: this.getRemoteAccessServerPort(),
           tunnelUrl: tunnelUrl,
@@ -4490,7 +4544,7 @@ export class RemoteAccessService extends EventEmitter {
         status: string;
       }>('subdomains/register-chat', registrationPayload);
 
-      this.sharedAgentRegistrations.set(agentId, {
+      this.sharedAgentRegistrations.set(employeeId, {
         signature: JSON.stringify([appRSAKeypair.publicKey, tunnelUrl, this.getRemoteAccessServerPort()]),
         registeredAt: Date.now(),
       });
@@ -4504,10 +4558,10 @@ export class RemoteAccessService extends EventEmitter {
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown registration error';
-      this.log(`❌ [RSA] Registration failed for agent ${agentId}: ${errorMessage}`);
+      this.log(`❌ [RSA] Registration failed for agent ${employeeId}: ${errorMessage}`);
       return {
         success: false,
-        error: `Registration failed for agent ${agentId}: ${errorMessage}`,
+        error: `Registration failed for agent ${employeeId}: ${errorMessage}`,
       };
     }
   }
@@ -4516,18 +4570,18 @@ export class RemoteAccessService extends EventEmitter {
    * Unregister a specific agent from Cloudflare Worker using app-level RSA key
    */
   private async unregisterAgentFromCloudflare(
-    agentId: string,
+    employeeId: string,
     _appRSAKeypair: RSAKeypairType,
     subdomainHash: string
   ): Promise<RegistrationResult> {
-    this.sharedAgentRegistrations.delete(agentId);
+    this.sharedAgentRegistrations.delete(employeeId);
     try {
       const domain = this.buildStableDomain(subdomainHash);
-      this.log(`🔐 [RSA] Unregistering agent ${agentId} from subdomain: ${domain}`);
+      this.log(`🔐 [RSA] Unregistering agent ${employeeId} from subdomain: ${domain}`);
 
       // Generate signature using app-level private key (same pattern as registration)
 
-      this.log(`✅ [RSA] Successfully unregistered agent ${agentId} from subdomain: ${domain}`);
+      this.log(`✅ [RSA] Successfully unregistered agent ${employeeId} from subdomain: ${domain}`);
 
       return {
         success: true,
@@ -4536,10 +4590,10 @@ export class RemoteAccessService extends EventEmitter {
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown unregistration error';
-      this.log(`❌ [RSA] Unregistration failed for agent ${agentId}: ${errorMessage}`);
+      this.log(`❌ [RSA] Unregistration failed for agent ${employeeId}: ${errorMessage}`);
       return {
         success: false,
-        error: `Unregistration failed for agent ${agentId}: ${errorMessage}`,
+        error: `Unregistration failed for agent ${employeeId}: ${errorMessage}`,
       };
     }
   }
@@ -4548,7 +4602,7 @@ export class RemoteAccessService extends EventEmitter {
    * Check if an agent needs URL upgrade and perform it if necessary
    */
   private async checkAndUpgradeUrlIfNeeded(
-    agentId: string,
+    employeeId: string,
     mapping: RemoteAccessMapping
   ): Promise<void> {
     try {
@@ -4558,7 +4612,7 @@ export class RemoteAccessService extends EventEmitter {
         (await UserOAuthRouter.getCurrentSessionAccessToken(this.storageManager));
       if (!accessToken) {
         verboseLog(
-          `⚠️ [URLUpgrade] No access token found for agent ${agentId}, skipping upgrade check`
+          `⚠️ [URLUpgrade] No access token found for agent ${employeeId}, skipping upgrade check`
         );
         return;
       }
@@ -4570,11 +4624,11 @@ export class RemoteAccessService extends EventEmitter {
 
       if (hasTemporaryUrl && !hasStableDomain && mapping.tunnelUrl) {
         verboseLog(
-          `🔄 [URLUpgrade] Detected temporary URL for pro user, attempting upgrade for agent ${agentId}`
+          `🔄 [URLUpgrade] Detected temporary URL for pro user, attempting upgrade for agent ${employeeId}`
         );
 
         // Check if a stable URL exists by calling the management service
-        const stableUrlResult = await this.createStableUrlForAgent(agentId, mapping.tunnelUrl);
+        const stableUrlResult = await this.createStableUrlForAgent(employeeId, mapping.tunnelUrl);
 
         if (stableUrlResult.success && stableUrlResult.domain) {
           // Update the mapping with the new stable domain
@@ -4584,12 +4638,12 @@ export class RemoteAccessService extends EventEmitter {
           await this.saveMapping(mapping);
         } else {
           console.warn(
-            `⚠️ [URLUpgrade] Failed to create stable URL for agent ${agentId}: ${stableUrlResult.error}`
+            `⚠️ [URLUpgrade] Failed to create stable URL for agent ${employeeId}: ${stableUrlResult.error}`
           );
         }
       }
     } catch (error) {
-      console.error(`❌ [URLUpgrade] Error checking URL upgrade for agent ${agentId}:`, error);
+      console.error(`❌ [URLUpgrade] Error checking URL upgrade for agent ${employeeId}:`, error);
     }
   }
 
@@ -4597,7 +4651,7 @@ export class RemoteAccessService extends EventEmitter {
    * Create a stable URL for an agent by calling the public API
    */
   private async createStableUrlForAgent(
-    agentId: string,
+    employeeId: string,
     tunnelUrl: string
   ): Promise<{
     success: boolean;
@@ -4607,7 +4661,7 @@ export class RemoteAccessService extends EventEmitter {
     try {
       const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
       const registrationResult = await this.registerAgentWithCloudflare(
-        agentId,
+        employeeId,
         appRSAKeypair,
         tunnelUrl
       );
@@ -4648,7 +4702,7 @@ export class RemoteAccessService extends EventEmitter {
     verboseLog(`🔗 [Worker] Calling verification service: ${url}`);
     verboseLog(`🔗 [Worker] Payload:`, {
       endpoint,
-      agentId: payload.agentId ?? undefined,
+      employeeId: payload.employeeId ?? undefined,
       userId: payload.userId ?? undefined,
       tunnelUrl: payload.mcpServerInfo?.tunnelUrl ?? payload.tunnelUrl,
     });
@@ -4888,18 +4942,18 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       const mappings: RemoteAccessMapping[] = [];
-      for (const [agentId, mapping] of Object.entries(parsed)) {
+      for (const [employeeId, mapping] of Object.entries(parsed)) {
         if (!mapping || typeof mapping !== 'object') {
           continue;
         }
-        if (mapping.agentId && mapping.agentId !== agentId) {
+        if (mapping.employeeId && mapping.employeeId !== employeeId) {
           mappings.push(this.applyMappingDefaults(mapping));
           continue;
         }
         mappings.push(
           this.applyMappingDefaults({
             ...mapping,
-            agentId,
+            employeeId,
           })
         );
       }
@@ -4944,18 +4998,18 @@ export class RemoteAccessService extends EventEmitter {
 
           for (const mapping of enabledMappings) {
             // Register agent for status monitoring during recovery
-            this.registerAgentStatus(mapping.agentId, {
+            this.registerAgentStatus(mapping.employeeId, {
               subdomainHash: mapping.subdomainHash,
               allowedPlatforms: ['desktop', 'web'],
             });
             verboseLog(
-              `📊 [RemoteAccess] Registered agent ${mapping.agentId} with status tracker during recovery`
+              `📊 [RemoteAccess] Registered agent ${mapping.employeeId} with status tracker during recovery`
             );
 
             if (!this.requiresDedicatedAgentTunnel(mapping)) {
-              this.enabledAgents.delete(mapping.agentId);
-              this.stopAgentHeartbeat(mapping.agentId);
-              this.agentTunnels.delete(mapping.agentId);
+              this.enabledAgents.delete(mapping.employeeId);
+              this.stopAgentHeartbeat(mapping.employeeId);
+              this.agentTunnels.delete(mapping.employeeId);
               if (mapping.tunnelUrl || mapping.tunnelPid || mapping.tunnelStatus !== 'stopped') {
                 mapping.tunnelUrl = undefined;
                 mapping.tunnelPid = undefined;
@@ -4969,7 +5023,7 @@ export class RemoteAccessService extends EventEmitter {
                 try {
                   const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
                   const registrationResult = await this.registerAgentWithCloudflare(
-                    mapping.agentId,
+                    mapping.employeeId,
                     appRSAKeypair,
                     sharedTunnelUrl
                   );
@@ -4978,21 +5032,21 @@ export class RemoteAccessService extends EventEmitter {
                     mapping.updatedAt = new Date().toISOString();
                     await this.saveMapping(mapping);
                     verboseLog(
-                      `✅ [RemoteAccess] Re-registered recovered shared-tunnel agent ${mapping.agentId}`
+                      `✅ [RemoteAccess] Re-registered recovered shared-tunnel agent ${mapping.employeeId}`
                     );
                   } else {
                     verboseLog(
-                      `⚠️ [RemoteAccess] Failed to re-register recovered shared-tunnel agent ${mapping.agentId}: ${registrationResult.error}`
+                      `⚠️ [RemoteAccess] Failed to re-register recovered shared-tunnel agent ${mapping.employeeId}: ${registrationResult.error}`
                     );
                   }
                 } catch (error) {
                   verboseLog(
-                    `⚠️ [RemoteAccess] Error re-registering recovered shared-tunnel agent ${mapping.agentId}: ${error instanceof Error ? error.message : error}`
+                    `⚠️ [RemoteAccess] Error re-registering recovered shared-tunnel agent ${mapping.employeeId}: ${error instanceof Error ? error.message : error}`
                   );
                 }
               }
               verboseLog(
-                `🔄 [RemoteAccess] Using shared user tunnel for recovered agent ${mapping.agentId}`
+                `🔄 [RemoteAccess] Using shared user tunnel for recovered agent ${mapping.employeeId}`
               );
               continue;
             }
@@ -5003,7 +5057,7 @@ export class RemoteAccessService extends EventEmitter {
                 process: { pid: mapping.tunnelPid } as any,
                 info: {
                   targetType: 'agent' as const,
-                  agentId: mapping.agentId,
+                  employeeId: mapping.employeeId,
                   url: mapping.tunnelUrl,
                   localPort: this.tunnelConfig.localPort,
                   startedAt: new Date().toISOString(),
@@ -5012,15 +5066,15 @@ export class RemoteAccessService extends EventEmitter {
                 },
                 heartbeatInterval: null as NodeJS.Timeout | null,
               };
-              this.agentTunnels.set(mapping.agentId, tunnelEntry);
+              this.agentTunnels.set(mapping.employeeId, tunnelEntry);
               verboseLog(
-                `🔄 [RemoteAccess] Restored tunnel entry with PID ${mapping.tunnelPid} for agent ${mapping.agentId}`
+                `🔄 [RemoteAccess] Restored tunnel entry with PID ${mapping.tunnelPid} for agent ${mapping.employeeId}`
               );
               // Don't set cooldown on restored tunnels - let the health check verify they're working
               // If the tunnel is healthy, it will be detected immediately
               // If the tunnel is broken, it needs to be recreated immediately
               verboseLog(
-                `✅ [RemoteAccess] Skipping cooldown for restored tunnel ${mapping.agentId}; health check will verify connectivity`
+                `✅ [RemoteAccess] Skipping cooldown for restored tunnel ${mapping.employeeId}; health check will verify connectivity`
               );
             }
 
@@ -5037,7 +5091,7 @@ export class RemoteAccessService extends EventEmitter {
             if (routingUrl) {
               try {
                 const routingRegistered = await this.registerAgentRouting(
-                  mapping.agentId,
+                  mapping.employeeId,
                   routingUrl
                 );
                 if (routingRegistered) {
@@ -5047,25 +5101,25 @@ export class RemoteAccessService extends EventEmitter {
                     await this.saveMapping(mapping);
                   }
                   verboseLog(
-                    `✅ [RemoteAccess] Registered routing for recovered agent ${mapping.agentId} with dynamic routing`
+                    `✅ [RemoteAccess] Registered routing for recovered agent ${mapping.employeeId} with dynamic routing`
                   );
                 }
               } catch (error) {
                 console.error(
-                  `❌ [RemoteAccess] Failed to register routing for recovered agent ${mapping.agentId}:`,
+                  `❌ [RemoteAccess] Failed to register routing for recovered agent ${mapping.employeeId}:`,
                   error
                 );
               }
             } else {
               verboseLog(
-                `⏭️ [RemoteAccess] Skipping routing registration for agent ${mapping.agentId} (no domain or tunnel URL available)`
+                `⏭️ [RemoteAccess] Skipping routing registration for agent ${mapping.employeeId} (no domain or tunnel URL available)`
               );
             }
 
-            this.startAgentHeartbeat(mapping.agentId);
-            this.enabledAgents.add(mapping.agentId);
+            this.startAgentHeartbeat(mapping.employeeId);
+            this.enabledAgents.add(mapping.employeeId);
             verboseLog(
-              `🔄 [RemoteAccess] Recovered heartbeat for enabled agent ${mapping.agentId}`
+              `🔄 [RemoteAccess] Recovered heartbeat for enabled agent ${mapping.employeeId}`
             );
           }
         }
@@ -5127,12 +5181,14 @@ export class RemoteAccessService extends EventEmitter {
    * Save single mapping using StorageManager
    */
   private async saveMapping(mapping: RemoteAccessMapping): Promise<void> {
-    const pending = this.pendingMappingSaves.get(mapping.agentId);
+    if (mapping.employeeId === 'root-agent')
+      throw new Error('Persistent installed employee identity required');
+    const pending = this.pendingMappingSaves.get(mapping.employeeId);
     if (pending) {
       pending.latest = mapping;
       clearTimeout(pending.timer);
       pending.timer = setTimeout(() => {
-        void this.flushMappingSave(mapping.agentId);
+        void this.flushMappingSave(mapping.employeeId);
       }, 250);
       return pending.promise;
     }
@@ -5145,10 +5201,10 @@ export class RemoteAccessService extends EventEmitter {
     });
 
     const timer = setTimeout(() => {
-      void this.flushMappingSave(mapping.agentId);
+      void this.flushMappingSave(mapping.employeeId);
     }, 250);
 
-    this.pendingMappingSaves.set(mapping.agentId, {
+    this.pendingMappingSaves.set(mapping.employeeId, {
       timer,
       promise,
       resolve: resolveFn!,
@@ -5159,13 +5215,13 @@ export class RemoteAccessService extends EventEmitter {
     return promise;
   }
 
-  private async flushMappingSave(agentId: string): Promise<void> {
-    const pending = this.pendingMappingSaves.get(agentId);
+  private async flushMappingSave(employeeId: string): Promise<void> {
+    const pending = this.pendingMappingSaves.get(employeeId);
     if (!pending) {
       return;
     }
 
-    this.pendingMappingSaves.delete(agentId);
+    this.pendingMappingSaves.delete(employeeId);
     clearTimeout(pending.timer);
 
     try {
@@ -5173,11 +5229,11 @@ export class RemoteAccessService extends EventEmitter {
       // and should not be stored in the config file (causes 50MB+ bloat)
       const { browserSnapshotsBySession, terminalSnapshotsBySession, ...persistableMapping } =
         pending.latest;
-      await this.storageManager.put('remote-access/mappings', agentId, persistableMapping);
-      verboseLog(`💾 [RemoteAccess] Saved remote access mapping for agent: ${agentId}`);
+      await this.storageManager.put('remote-access/mappings', employeeId, persistableMapping);
+      verboseLog(`💾 [RemoteAccess] Saved remote access mapping for agent: ${employeeId}`);
       pending.resolve();
     } catch (error) {
-      console.error(`❌ [RemoteAccess] Failed to save mapping for agent ${agentId}:`, error);
+      console.error(`❌ [RemoteAccess] Failed to save mapping for agent ${employeeId}:`, error);
       pending.reject(error);
     }
   }
@@ -5186,9 +5242,9 @@ export class RemoteAccessService extends EventEmitter {
    * Force any pending mapping writes to flush immediately. Useful when we need
    * deterministic persistence (e.g., before a process shutdown or after a stream ends).
    */
-  async forceFlushPendingMappings(agentId?: string): Promise<void> {
-    if (agentId) {
-      await this.flushMappingSave(agentId);
+  async forceFlushPendingMappings(employeeId?: string): Promise<void> {
+    if (employeeId) {
+      await this.flushMappingSave(employeeId);
       return;
     }
 
@@ -5201,12 +5257,12 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Delete mapping using StorageManager
    */
-  private async deleteMapping(agentId: string): Promise<void> {
+  private async deleteMapping(employeeId: string): Promise<void> {
     try {
-      await this.storageManager.delete('remote-access/mappings', agentId);
-      verboseLog(`🗑️ [RemoteAccess] Deleted remote access mapping for agent: ${agentId}`);
+      await this.storageManager.delete('remote-access/mappings', employeeId);
+      verboseLog(`🗑️ [RemoteAccess] Deleted remote access mapping for agent: ${employeeId}`);
     } catch (error) {
-      console.error(`❌ [RemoteAccess] Failed to delete mapping for agent ${agentId}:`, error);
+      console.error(`❌ [RemoteAccess] Failed to delete mapping for agent ${employeeId}:`, error);
       throw error;
     }
   }
@@ -5260,27 +5316,27 @@ export class RemoteAccessService extends EventEmitter {
         !this.requiresDedicatedAgentTunnel(mapping)
     );
 
-    const relevantIds = new Set(relevantMappings.map(mapping => mapping.agentId));
-    for (const agentId of this.sharedAgentRegistrations.keys()) {
-      if (!relevantIds.has(agentId)) this.sharedAgentRegistrations.delete(agentId);
+    const relevantIds = new Set(relevantMappings.map(mapping => mapping.employeeId));
+    for (const employeeId of this.sharedAgentRegistrations.keys()) {
+      if (!relevantIds.has(employeeId)) this.sharedAgentRegistrations.delete(employeeId);
     }
     if (relevantMappings.length === 0) return;
 
     const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
     const signature = JSON.stringify([appRSAKeypair.publicKey, sharedTunnelUrl, this.getRemoteAccessServerPort()]);
     for (const mapping of relevantMappings) {
-      const receipt = this.sharedAgentRegistrations.get(mapping.agentId);
+      const receipt = this.sharedAgentRegistrations.get(mapping.employeeId);
       if (mapping.isActive && receipt?.signature === signature &&
           Date.now() - receipt.registeredAt < 60 * 60 * 1000) continue;
       try {
         const registrationResult = await this.registerAgentWithCloudflare(
-          mapping.agentId,
+          mapping.employeeId,
           appRSAKeypair,
           sharedTunnelUrl
         );
         if (!registrationResult.success) {
           verboseLog(
-            `⚠️ [RemoteAccess] Failed shared-tunnel reconciliation for ${mapping.agentId}: ${registrationResult.error}`
+            `⚠️ [RemoteAccess] Failed shared-tunnel reconciliation for ${mapping.employeeId}: ${registrationResult.error}`
           );
           continue;
         }
@@ -5291,7 +5347,7 @@ export class RemoteAccessService extends EventEmitter {
         }
       } catch (error) {
         verboseLog(
-          `⚠️ [RemoteAccess] Error reconciling shared-tunnel mapping ${mapping.agentId}: ${error instanceof Error ? error.message : error}`
+          `⚠️ [RemoteAccess] Error reconciling shared-tunnel mapping ${mapping.employeeId}: ${error instanceof Error ? error.message : error}`
         );
       }
     }
@@ -5317,16 +5373,16 @@ export class RemoteAccessService extends EventEmitter {
 
   /**
    * Save individual agent remote access configuration file
-   * @param agentId Agent identifier
+   * @param employeeId Agent identifier
    * @param config Configuration data to save
    */
-  async saveAgentConfig(agentId: string, config: RemoteAccessMapping): Promise<void> {
+  async saveAgentConfig(employeeId: string, config: RemoteAccessMapping): Promise<void> {
     try {
-      await this.storageManager.put('remote-access', agentId, config);
-      verboseLog(`💾 [RemoteAccess] Saved individual config for agent: ${agentId}`);
+      await this.storageManager.put('remote-access', employeeId, config);
+      verboseLog(`💾 [RemoteAccess] Saved individual config for agent: ${employeeId}`);
     } catch (error) {
       console.error(
-        `❌ [RemoteAccess] Failed to save individual config for agent ${agentId}:`,
+        `❌ [RemoteAccess] Failed to save individual config for agent ${employeeId}:`,
         error
       );
       throw error;
@@ -5335,19 +5391,19 @@ export class RemoteAccessService extends EventEmitter {
 
   /**
    * Read individual agent remote access configuration file
-   * @param agentId Agent identifier
+   * @param employeeId Agent identifier
    * @returns Configuration data or null if not found
    */
-  async readAgentConfig(agentId: string): Promise<RemoteAccessMapping | null> {
+  async readAgentConfig(employeeId: string): Promise<RemoteAccessMapping | null> {
     try {
-      const config = await this.storageManager.get<RemoteAccessMapping>('remote-access', agentId);
+      const config = await this.storageManager.get<RemoteAccessMapping>('remote-access', employeeId);
       if (config) {
-        verboseLog(`📖 [RemoteAccess] Read individual config for agent: ${agentId}`);
+        verboseLog(`📖 [RemoteAccess] Read individual config for agent: ${employeeId}`);
       }
       return config;
     } catch (error) {
       console.error(
-        `❌ [RemoteAccess] Failed to read individual config for agent ${agentId}:`,
+        `❌ [RemoteAccess] Failed to read individual config for agent ${employeeId}:`,
         error
       );
       return null;
@@ -5356,15 +5412,15 @@ export class RemoteAccessService extends EventEmitter {
 
   /**
    * Delete individual agent remote access configuration file
-   * @param agentId Agent identifier
+   * @param employeeId Agent identifier
    */
-  async deleteAgentConfig(agentId: string): Promise<void> {
+  async deleteAgentConfig(employeeId: string): Promise<void> {
     try {
-      await this.storageManager.delete('remote-access', agentId);
-      verboseLog(`🗑️ [RemoteAccess] Deleted individual config for agent: ${agentId}`);
+      await this.storageManager.delete('remote-access', employeeId);
+      verboseLog(`🗑️ [RemoteAccess] Deleted individual config for agent: ${employeeId}`);
     } catch (error) {
       console.error(
-        `❌ [RemoteAccess] Failed to delete individual config for agent ${agentId}:`,
+        `❌ [RemoteAccess] Failed to delete individual config for agent ${employeeId}:`,
         error
       );
       throw error;
@@ -5377,9 +5433,9 @@ export class RemoteAccessService extends EventEmitter {
    */
   async listAgentConfigs(): Promise<string[]> {
     try {
-      const agentIds = await this.storageManager.list('remote-access');
-      verboseLog(`📋 [RemoteAccess] Found ${agentIds.length} individual agent configs`);
-      return agentIds;
+      const employeeIds = await this.storageManager.list('remote-access');
+      verboseLog(`📋 [RemoteAccess] Found ${employeeIds.length} individual agent configs`);
+      return employeeIds;
     } catch (error) {
       console.error(`❌ [RemoteAccess] Failed to list individual agent configs:`, error);
       return [];
@@ -5397,31 +5453,31 @@ export class RemoteAccessService extends EventEmitter {
         `🧹 [RemoteAccess] Checking ${mappings.length} remote access mappings for orphaned agents...`
       );
 
-      // Get the AgentManagementService to check which agents exist
+      // Get the EmployeeManagementService to check which agents exist
       const { container } = await import('tsyringe');
 
-      // Check if AgentManagementService is registered yet
-      if (!container.isRegistered('AgentManagementService')) {
+      // Check if EmployeeManagementService is registered yet
+      if (!container.isRegistered('EmployeeManagementService')) {
         verboseLog(
-          `⏭️ [RemoteAccess] AgentManagementService not yet registered, skipping orphaned mappings cleanup`
+          `⏭️ [RemoteAccess] EmployeeManagementService not yet registered, skipping orphaned mappings cleanup`
         );
         return;
       }
 
-      const agentManagementService = container.resolve('AgentManagementService') as any;
+      const employeeManagementService = container.resolve('EmployeeManagementService') as any;
 
-      const allAgents = await agentManagementService.getAllAgents();
-      const existingAgentIds = new Set(allAgents.map((agent: any) => agent.id));
+      const allAgents = await employeeManagementService.getAllAgents();
+      const existingEmployeeIds = new Set(allAgents.map((agent: any) => agent.id));
 
       verboseLog(
-        `🔍 [RemoteAccess] Found ${existingAgentIds.size} existing agents, checking mappings...`
+        `🔍 [RemoteAccess] Found ${existingEmployeeIds.size} existing agents, checking mappings...`
       );
 
       let orphanedCount = 0;
       for (const mapping of mappings) {
-        if (!existingAgentIds.has(mapping.agentId)) {
+        if (!existingEmployeeIds.has(mapping.employeeId)) {
           verboseLog(
-            `🧹 [RemoteAccess] Found orphaned mapping for deleted agent: ${mapping.agentId}`
+            `🧹 [RemoteAccess] Found orphaned mapping for deleted agent: ${mapping.employeeId}`
           );
 
           try {
@@ -5430,7 +5486,7 @@ export class RemoteAccessService extends EventEmitter {
               try {
                 process.kill(mapping.tunnelPid, 'SIGTERM');
                 verboseLog(
-                  `🔪 [RemoteAccess] Killed orphaned tunnel process ${mapping.tunnelPid} for deleted agent: ${mapping.agentId}`
+                  `🔪 [RemoteAccess] Killed orphaned tunnel process ${mapping.tunnelPid} for deleted agent: ${mapping.employeeId}`
                 );
               } catch (killError) {
                 verboseLog(
@@ -5443,26 +5499,26 @@ export class RemoteAccessService extends EventEmitter {
             if (mapping.subdomainHash) {
               try {
                 verboseLog(
-                  `🌐 [RemoteAccess] Attempting to unregister orphaned DNS record for ${mapping.agentId}`
+                  `🌐 [RemoteAccess] Attempting to unregister orphaned DNS record for ${mapping.employeeId}`
                 );
                 const unregistrationResult = await this.unregisterAgentDNS(
-                  mapping.agentId,
+                  mapping.employeeId,
                   mapping.subdomainHash
                 );
 
                 if (unregistrationResult.success) {
                   verboseLog(
-                    `✅ [RemoteAccess] Successfully unregistered orphaned DNS record for agent: ${mapping.agentId}`
+                    `✅ [RemoteAccess] Successfully unregistered orphaned DNS record for agent: ${mapping.employeeId}`
                   );
                 } else {
                   console.warn(
-                    `⚠️ [RemoteAccess] Failed to unregister orphaned DNS record for ${mapping.agentId}:`,
+                    `⚠️ [RemoteAccess] Failed to unregister orphaned DNS record for ${mapping.employeeId}:`,
                     unregistrationResult.error
                   );
                 }
               } catch (dnsError) {
                 console.warn(
-                  `⚠️ [RemoteAccess] DNS unregistration error for orphaned agent ${mapping.agentId}:`,
+                  `⚠️ [RemoteAccess] DNS unregistration error for orphaned agent ${mapping.employeeId}:`,
                   dnsError
                 );
                 // Continue with local cleanup even if DNS cleanup fails
@@ -5470,11 +5526,11 @@ export class RemoteAccessService extends EventEmitter {
             }
 
             // Remove the mapping file
-            await this.deleteMapping(mapping.agentId);
+            await this.deleteMapping(mapping.employeeId);
             orphanedCount++;
           } catch (cleanupError) {
             console.error(
-              `❌ [RemoteAccess] Failed to cleanup orphaned mapping for ${mapping.agentId}:`,
+              `❌ [RemoteAccess] Failed to cleanup orphaned mapping for ${mapping.employeeId}:`,
               cleanupError
             );
           }
@@ -5499,7 +5555,7 @@ export class RemoteAccessService extends EventEmitter {
       const targetDescription =
         tunnel.targetType === 'user'
           ? `user remote access${tunnel.userId ? ` (${tunnel.userId})` : ''}`
-          : `agent ${tunnel.agentId ?? 'unknown'}`;
+          : `agent ${tunnel.employeeId ?? 'unknown'}`;
       verboseLog(
         `🌐 [RemoteAccess] ${this.tunnelProviderLabel()} tunnel started for ${targetDescription}: ${tunnel.url}`
       );
@@ -5522,16 +5578,16 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Start tunnel and wait for URL - simple sequential approach
    */
-  private async ensureAgentTunnelInitialized(agentId: string): Promise<string> {
-    const existingStartup = this.agentTunnelStartupPromises.get(agentId);
+  private async ensureAgentTunnelInitialized(employeeId: string): Promise<string> {
+    const existingStartup = this.agentTunnelStartupPromises.get(employeeId);
     if (existingStartup) {
-      verboseLog(`⏳ [Tunnel] Reusing in-flight tunnel startup for ${agentId}`);
+      verboseLog(`⏳ [Tunnel] Reusing in-flight tunnel startup for ${employeeId}`);
       return await existingStartup;
     }
 
     const startupPromise = this.withSerializedTunnelStartup(async () => {
       // Check if this is a dedicated tunnel (MCP/public chat) - allow even if global provisioning is disabled
-      const mapping = await this.getRemoteAccessMapping(agentId);
+      const mapping = await this.getRemoteAccessMapping(employeeId);
       const isDedicatedTunnel = mapping && this.requiresDedicatedAgentTunnel(mapping);
 
       if (!this.agentTunnelProvisioningAllowed && !isDedicatedTunnel) {
@@ -5540,15 +5596,15 @@ export class RemoteAccessService extends EventEmitter {
 
       if (isDedicatedTunnel) {
         console.log(
-          `✅ [Tunnel] Allowing dedicated tunnel creation for ${agentId} (bypassing global provisioning check)`
+          `✅ [Tunnel] Allowing dedicated tunnel creation for ${employeeId} (bypassing global provisioning check)`
         );
       }
-      if (!this.ensureWorkerModeEnabled(`agent tunnel initialization for ${agentId}`)) {
+      if (!this.ensureWorkerModeEnabled(`agent tunnel initialization for ${employeeId}`)) {
         throw new Error('Remote access worker mode disabled on this instance');
       }
 
       // Check if existing tunnel is still alive
-      const existing = this.agentTunnels.get(agentId);
+      const existing = this.agentTunnels.get(employeeId);
       if (existing?.process?.pid && existing.info?.url) {
         try {
           // Test if PID still exists (throws if dead)
@@ -5562,37 +5618,37 @@ export class RemoteAccessService extends EventEmitter {
           }
 
           // PID exists, but also check if tunnel URL is reachable
-          const isReachable = await this.checkTunnelReachability(existing.info.url, agentId);
+          const isReachable = await this.checkTunnelReachability(existing.info.url, employeeId);
           if (isReachable) {
-            verboseLog(`✅ [Tunnel] Reusing active tunnel for ${agentId}: ${existing.info.url}`);
+            verboseLog(`✅ [Tunnel] Reusing active tunnel for ${employeeId}: ${existing.info.url}`);
             return existing.info.url;
           } else {
             verboseLog(
               `🔍 [Tunnel] PID ${existing.process.pid} alive but tunnel ${existing.info.url} unreachable, creating new tunnel`
             );
             // Clean up tunnel with dead URL
-            void this.cleanupAgentTunnel(agentId);
+            void this.cleanupAgentTunnel(employeeId);
           }
         } catch (error) {
           verboseLog(
             `🔍 [Tunnel] Previous PID ${existing.process.pid} is dead, creating new tunnel`
           );
           // Clean up dead tunnel entry
-          void this.cleanupAgentTunnel(agentId);
+          void this.cleanupAgentTunnel(employeeId);
         }
       }
 
       // Start new tunnel and wait for URL
-      verboseLog(`🚀 [Tunnel] Starting new tunnel for ${agentId}`);
-      return await this.initializeAgentTunnel(agentId);
+      verboseLog(`🚀 [Tunnel] Starting new tunnel for ${employeeId}`);
+      return await this.initializeAgentTunnel(employeeId);
     });
 
-    this.agentTunnelStartupPromises.set(agentId, startupPromise);
+    this.agentTunnelStartupPromises.set(employeeId, startupPromise);
     try {
       return await startupPromise;
     } finally {
-      if (this.agentTunnelStartupPromises.get(agentId) === startupPromise) {
-        this.agentTunnelStartupPromises.delete(agentId);
+      if (this.agentTunnelStartupPromises.get(employeeId) === startupPromise) {
+        this.agentTunnelStartupPromises.delete(employeeId);
       }
     }
   }
@@ -5600,28 +5656,28 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Initialize tunnel for a specific agent
    */
-  private async initializeAgentTunnel(agentId: string): Promise<string> {
+  private async initializeAgentTunnel(employeeId: string): Promise<string> {
     try {
-      this.log(`🚀 Starting dedicated tunnel for agent: ${agentId}`);
+      this.log(`🚀 Starting dedicated tunnel for agent: ${employeeId}`);
 
       // Start tunnel for this specific agent
-      const tunnel = await this.startAgentTunnel(agentId);
-      this.log(`✅ Tunnel started for agent ${agentId}: ${tunnel.url}`);
+      const tunnel = await this.startAgentTunnel(employeeId);
+      this.log(`✅ Tunnel started for agent ${employeeId}: ${tunnel.url}`);
 
       return tunnel.url;
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      this.log(`❌ Failed to initialize tunnel for agent ${agentId}: ${errorMessage}`);
-      throw new Error(`Failed to start tunnel for agent ${agentId}: ${errorMessage}`);
+      this.log(`❌ Failed to initialize tunnel for agent ${employeeId}: ${errorMessage}`);
+      throw new Error(`Failed to start tunnel for agent ${employeeId}: ${errorMessage}`);
     }
   }
 
   /**
    * Start remote tunnel for a specific agent
    */
-  private async startAgentTunnel(agentId: string): Promise<TunnelInfo> {
+  private async startAgentTunnel(employeeId: string): Promise<TunnelInfo> {
     // Check if this is a dedicated tunnel (MCP/public chat) - allow even if global provisioning is disabled
-    const mapping = await this.getRemoteAccessMapping(agentId);
+    const mapping = await this.getRemoteAccessMapping(employeeId);
     const isDedicatedTunnel = mapping && this.requiresDedicatedAgentTunnel(mapping);
 
     if (!this.agentTunnelProvisioningAllowed && !isDedicatedTunnel) {
@@ -5630,18 +5686,18 @@ export class RemoteAccessService extends EventEmitter {
 
     if (isDedicatedTunnel) {
       console.log(
-        `✅ [Tunnel] Starting dedicated tunnel for ${agentId} (bypassing global provisioning check)`
+        `✅ [Tunnel] Starting dedicated tunnel for ${employeeId} (bypassing global provisioning check)`
       );
     }
-    if (!this.ensureWorkerModeEnabled(`starting agent tunnel for ${agentId}`)) {
+    if (!this.ensureWorkerModeEnabled(`starting agent tunnel for ${employeeId}`)) {
       throw new Error('Remote access worker mode disabled on this instance');
     }
 
     // Check if tunnel already exists for this agent
-    const existingTunnel = this.agentTunnels.get(agentId);
+    const existingTunnel = this.agentTunnels.get(employeeId);
     if (existingTunnel) {
-      this.log(`🔄 [RemoteAccess] Cleaning up existing tunnel for agent ${agentId}`);
-      void this.cleanupAgentTunnel(agentId);
+      this.log(`🔄 [RemoteAccess] Cleaning up existing tunnel for agent ${employeeId}`);
+      void this.cleanupAgentTunnel(employeeId);
       // Wait a moment for cleanup to complete
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
@@ -5652,23 +5708,23 @@ export class RemoteAccessService extends EventEmitter {
       throw new Error('Tunnel provider dependencies are unavailable');
     }
 
-    this.log(`🌐 Starting ${provider.displayName} tunnel for agent ${agentId}...`);
+    this.log(`🌐 Starting ${provider.displayName} tunnel for agent ${employeeId}...`);
 
     // Get the agent's Express app port from the mapping (before creating Promise)
     const agentPort = mapping?.expressPort || this.tunnelConfig.localPort;
 
     return new Promise((resolve, reject) => {
       const timeoutId = setTimeout(() => {
-        void this.cleanupAgentTunnel(agentId);
-        reject(new Error(`Tunnel startup timeout (30 seconds) for agent ${agentId}`));
+        void this.cleanupAgentTunnel(employeeId);
+        reject(new Error(`Tunnel startup timeout (30 seconds) for agent ${employeeId}`));
       }, 30000);
 
       verboseLog(
-        `🌐 [Tunnel] Creating tunnel for agent ${agentId} pointing to localhost:${agentPort}`
+        `🌐 [Tunnel] Creating tunnel for agent ${employeeId} pointing to localhost:${agentPort}`
       );
 
       const tunnelOptions = {
-        agentId,
+        employeeId,
         localPort: agentPort,
         metadata: { purpose: 'agent' },
       };
@@ -5680,11 +5736,11 @@ export class RemoteAccessService extends EventEmitter {
       if (tunnelProcess.pid) {
         this.recentlyCreatedTunnels.set(tunnelProcess.pid, {
           targetType: 'agent',
-          agentId,
+          employeeId,
           createdAt: Date.now(),
         });
         verboseLog(
-          `🛡️ [Protection] Protecting tunnel PID ${tunnelProcess.pid} for ${agentId} from cleanup for 60 seconds`
+          `🛡️ [Protection] Protecting tunnel PID ${tunnelProcess.pid} for ${employeeId} from cleanup for 60 seconds`
         );
       }
 
@@ -5693,7 +5749,7 @@ export class RemoteAccessService extends EventEmitter {
         process: tunnelProcess,
         info: {
           targetType: 'agent' as const,
-          agentId: agentId,
+          employeeId: employeeId,
           url: '',
           localPort: agentPort,
           startedAt: new Date().toISOString(),
@@ -5702,8 +5758,8 @@ export class RemoteAccessService extends EventEmitter {
         heartbeatInterval: null,
       };
 
-      this.agentTunnels.set(agentId, tunnelEntry);
-      this.setupAgentTunnelHandlers(agentId, provider, resolve, reject, timeoutId);
+      this.agentTunnels.set(employeeId, tunnelEntry);
+      this.setupAgentTunnelHandlers(employeeId, provider, resolve, reject, timeoutId);
     });
   }
 
@@ -5711,15 +5767,15 @@ export class RemoteAccessService extends EventEmitter {
    * Setup tunnel process handlers for a specific agent
    */
   private setupAgentTunnelHandlers(
-    agentId: string,
+    employeeId: string,
     provider: TunnelProvider,
     resolve: (value: TunnelInfo) => void,
     reject: (reason?: any) => void,
     timeoutId: NodeJS.Timeout
   ): void {
-    const tunnelEntry = this.agentTunnels.get(agentId);
+    const tunnelEntry = this.agentTunnels.get(employeeId);
     if (!tunnelEntry) {
-      reject(new Error(`Tunnel entry not found for agent ${agentId}`));
+      reject(new Error(`Tunnel entry not found for agent ${employeeId}`));
       return;
     }
 
@@ -5727,7 +5783,7 @@ export class RemoteAccessService extends EventEmitter {
     let urlFound = false;
 
     if (!processEntry || !isChildProcess(processEntry)) {
-      reject(new Error(`Tunnel process missing for agent ${agentId}`));
+      reject(new Error(`Tunnel process missing for agent ${employeeId}`));
       return;
     }
 
@@ -5739,18 +5795,18 @@ export class RemoteAccessService extends EventEmitter {
       urlFound = true;
       clearTimeout(timeoutId);
 
-      verboseLog(`✅ [Tunnel] URL found for agent ${agentId}: ${tunnelUrl}`);
+      verboseLog(`✅ [Tunnel] URL found for agent ${employeeId}: ${tunnelUrl}`);
 
       const normalizedTunnelUrl = provider.normalizeUrl(tunnelUrl);
       if (normalizedTunnelUrl !== tunnelUrl) {
-        verboseLog(`🔧 [Tunnel] Normalized tunnel URL for ${agentId}: ${normalizedTunnelUrl}`);
+        verboseLog(`🔧 [Tunnel] Normalized tunnel URL for ${employeeId}: ${normalizedTunnelUrl}`);
       }
 
       tunnelEntry.info.url = normalizedTunnelUrl;
       tunnelEntry.info.status = 'active';
 
       // Save PID to existing mapping for cleanup tracking (minimal update)
-      const mapping = await this.getRemoteAccessMapping(agentId);
+      const mapping = await this.getRemoteAccessMapping(employeeId);
       verboseLog(
         `🔍 [DEBUG] handleUrlFound mapping check: mapping=${!!mapping}, enabled=${mapping?.enabled}, pid=${tunnelProcess.pid}`
       );
@@ -5758,9 +5814,9 @@ export class RemoteAccessService extends EventEmitter {
         // Note: Only track PID in memory, don't save mapping to avoid race conditions
         // monitorAgentTunnel handles all mapping updates to disk
         verboseLog(
-          `💾 [Tunnel] Tracking PID ${tunnelProcess.pid} for agent ${agentId} (in-memory only)`
+          `💾 [Tunnel] Tracking PID ${tunnelProcess.pid} for agent ${employeeId} (in-memory only)`
         );
-        verboseLog(`🔍 [DEBUG] Tunnel ready: tunnelUrl=${tunnelUrl}, agentId=${agentId}`);
+        verboseLog(`🔍 [DEBUG] Tunnel ready: tunnelUrl=${tunnelUrl}, employeeId=${employeeId}`);
 
         // Remove from recently created protection since it's now properly tracked
         this.recentlyCreatedTunnels.delete(tunnelProcess.pid);
@@ -5771,9 +5827,9 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       this.log(
-        `✅ ${provider.displayName} tunnel active for agent ${agentId}: ${normalizedTunnelUrl}`
+        `✅ ${provider.displayName} tunnel active for agent ${employeeId}: ${normalizedTunnelUrl}`
       );
-      this.startAgentHeartbeat(agentId);
+      this.startAgentHeartbeat(employeeId);
       this.emit('tunnel-started', tunnelEntry.info);
       resolve(tunnelEntry.info);
     };
@@ -5781,7 +5837,7 @@ export class RemoteAccessService extends EventEmitter {
     // Listen for tunnel URL in stdout
     tunnelProcess.stdout?.on('data', (data: Buffer) => {
       const output = data.toString();
-      this.log(`[${agentId}] cloudflared stdout: ${output.trim()}`);
+      this.log(`[${employeeId}] cloudflared stdout: ${output.trim()}`);
 
       const matchedUrl = this.extractTunnelUrlFromOutput(output, provider);
       if (matchedUrl) {
@@ -5792,7 +5848,7 @@ export class RemoteAccessService extends EventEmitter {
     // Listen for tunnel URL in stderr (cloudflared outputs to stderr)
     tunnelProcess.stderr?.on('data', (data: Buffer) => {
       const output = data.toString();
-      this.log(`[${agentId}] cloudflared stderr: ${output.trim()}`);
+      this.log(`[${employeeId}] cloudflared stderr: ${output.trim()}`);
 
       const tunnelUrl = this.extractTunnelUrlFromOutput(output, provider);
 
@@ -5803,14 +5859,14 @@ export class RemoteAccessService extends EventEmitter {
       // Check for actual errors
       if (!urlFound && isFatalTunnelStartupOutput(output)) {
         clearTimeout(timeoutId);
-        void this.cleanupAgentTunnel(agentId);
-        reject(new Error(`Tunnel startup failed for agent ${agentId}: ${output}`));
+        void this.cleanupAgentTunnel(employeeId);
+        reject(new Error(`Tunnel startup failed for agent ${employeeId}: ${output}`));
       }
     });
 
     // Handle process exit
     tunnelProcess.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
-      this.log(`🛑 Tunnel process exited for agent ${agentId}: code=${code}, signal=${signal}`);
+      this.log(`🛑 Tunnel process exited for agent ${employeeId}: code=${code}, signal=${signal}`);
 
       if (tunnelEntry.info) {
         tunnelEntry.info.status = 'inactive';
@@ -5819,13 +5875,13 @@ export class RemoteAccessService extends EventEmitter {
 
       // Tunnel restart is handled by the heartbeat system - no auto-restart timers needed
 
-      void this.cleanupAgentTunnel(agentId);
+      void this.cleanupAgentTunnel(employeeId);
     });
 
     tunnelProcess.on('error', (error: Error) => {
       clearTimeout(timeoutId);
-      this.log(`❌ Tunnel process error for agent ${agentId}: ${error.message}`);
-      void this.cleanupAgentTunnel(agentId);
+      this.log(`❌ Tunnel process error for agent ${employeeId}: ${error.message}`);
+      void this.cleanupAgentTunnel(employeeId);
 
       if (!urlFound) {
         reject(error);
@@ -5833,7 +5889,7 @@ export class RemoteAccessService extends EventEmitter {
     });
 
     const configuredTunnelUrl = provider.getConfiguredTunnelUrl?.({
-      agentId,
+      employeeId,
       localPort: tunnelEntry.info.localPort,
       metadata: { purpose: 'agent' },
     });
@@ -5846,35 +5902,35 @@ export class RemoteAccessService extends EventEmitter {
    * Start heartbeat monitoring for a specific agent (independent of tunnel state)
    * Heartbeat continues running for enabled agents even when tunnels die
    */
-  private startAgentHeartbeat(agentId: string): void {
+  private startAgentHeartbeat(employeeId: string): void {
     // Skip heartbeat if both public chat and remote MCP features are globally disabled
     if (
       !this.remoteInfraConfig.features.publicChatEnabled &&
       !this.remoteInfraConfig.features.remoteMcpEnabled
     ) {
       verboseLog(
-        `⏭️ [Heartbeat] Skipping agent heartbeat for ${agentId} - publicChat and remoteMcp features are disabled`
+        `⏭️ [Heartbeat] Skipping agent heartbeat for ${employeeId} - publicChat and remoteMcp features are disabled`
       );
       return;
     }
 
-    const existingHeartbeat = this.agentHeartbeats.get(agentId);
+    const existingHeartbeat = this.agentHeartbeats.get(employeeId);
     if (existingHeartbeat) {
       clearInterval(existingHeartbeat);
     }
 
     const runMonitor = () => {
-      if (this.agentHeartbeatInFlight.has(agentId)) {
+      if (this.agentHeartbeatInFlight.has(employeeId)) {
         return;
       }
 
-      this.agentHeartbeatInFlight.add(agentId);
-      void this.monitorAgentTunnel(agentId)
+      this.agentHeartbeatInFlight.add(employeeId);
+      void this.monitorAgentTunnel(employeeId)
         .catch(error => {
-          console.error(`❌ [Heartbeat] Agent monitor failed for ${agentId}:`, error);
+          console.error(`❌ [Heartbeat] Agent monitor failed for ${employeeId}:`, error);
         })
         .finally(() => {
-          this.agentHeartbeatInFlight.delete(agentId);
+          this.agentHeartbeatInFlight.delete(employeeId);
         });
     };
 
@@ -5883,9 +5939,9 @@ export class RemoteAccessService extends EventEmitter {
     const heartbeatInterval = setInterval(runMonitor, intervalDelay);
     heartbeatInterval.unref?.();
 
-    this.agentHeartbeats.set(agentId, heartbeatInterval);
+    this.agentHeartbeats.set(employeeId, heartbeatInterval);
     verboseLog(
-      `🔄 [Heartbeat] Started dedicated heartbeat for ${agentId} (every ${intervalDelay}ms)`
+      `🔄 [Heartbeat] Started dedicated heartbeat for ${employeeId} (every ${intervalDelay}ms)`
     );
 
     // Immediately trigger a monitor run so we don't wait for the first interval tick
@@ -5895,17 +5951,17 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Simplified tunnel monitoring: create tunnel if needed, register with Cloudflare, update storage
    */
-  private async monitorAgentTunnel(agentId: string): Promise<void> {
+  private async monitorAgentTunnel(employeeId: string): Promise<void> {
     try {
-      console.log(`🔍 [Monitor] Starting tunnel monitoring for ${agentId}`);
+      console.log(`🔍 [Monitor] Starting tunnel monitoring for ${employeeId}`);
 
       if (!this.remoteGatewayReady) {
-        console.log(`⏳ [Monitor] Remote gateway not ready; deferring tunnel check for ${agentId}`);
+        console.log(`⏳ [Monitor] Remote gateway not ready; deferring tunnel check for ${employeeId}`);
         return;
       }
 
       // Check if this agent requires a dedicated tunnel (MCP/public chat)
-      const mapping = await this.getRemoteAccessMapping(agentId);
+      const mapping = await this.getRemoteAccessMapping(employeeId);
       const needsDedicatedTunnel = mapping && this.requiresDedicatedAgentTunnel(mapping);
 
       // Allow dedicated agent tunnels even if user tunnel provisioning is disabled
@@ -5917,7 +5973,7 @@ export class RemoteAccessService extends EventEmitter {
       if (needsDedicatedTunnel) {
         console.log(`✅ [Monitor] Dedicated tunnel required - bypassing global provisioning check`);
       }
-      if (!this.ensureWorkerModeEnabled(`monitoring agent tunnel for ${agentId}`)) {
+      if (!this.ensureWorkerModeEnabled(`monitoring agent tunnel for ${employeeId}`)) {
         console.log(`❌ [Monitor] Worker mode not enabled`);
         return;
       }
@@ -5927,14 +5983,14 @@ export class RemoteAccessService extends EventEmitter {
         return;
       }
 
-      const cooldownUntil = this.agentTunnelCooldowns.get(agentId);
+      const cooldownUntil = this.agentTunnelCooldowns.get(employeeId);
       if (cooldownUntil && cooldownUntil > Date.now()) {
         console.log(
-          `⏳ [Monitor] Skipping tunnel restart for agent ${agentId}; cooldown active for ${Math.ceil((cooldownUntil - Date.now()) / 1000)}s`
+          `⏳ [Monitor] Skipping tunnel restart for agent ${employeeId}; cooldown active for ${Math.ceil((cooldownUntil - Date.now()) / 1000)}s`
         );
         return;
       }
-      this.clearAgentTunnelCooldown(agentId);
+      this.clearAgentTunnelCooldown(employeeId);
 
       if (!mapping || !mapping.enabled) {
         console.log(`❌ [Monitor] No mapping or mapping not enabled`);
@@ -5944,9 +6000,9 @@ export class RemoteAccessService extends EventEmitter {
       // If both MCP and public chat are disabled, treat as disabled (no tunnel needed)
       if (!mapping.remoteMcpEnabled && !mapping.publicChatEnabled) {
         console.log(`❌ [Monitor] Both MCP and public chat disabled, no tunnel needed`);
-        this.enabledAgents.delete(agentId);
-        this.stopAgentHeartbeat(agentId);
-        void this.cleanupAgentTunnel(agentId);
+        this.enabledAgents.delete(employeeId);
+        this.stopAgentHeartbeat(employeeId);
+        void this.cleanupAgentTunnel(employeeId);
         return;
       }
 
@@ -5959,12 +6015,12 @@ export class RemoteAccessService extends EventEmitter {
 
       if (!this.requiresDedicatedAgentTunnel(mapping)) {
         console.log(`❌ [Monitor] Dedicated tunnel not required, returning early`);
-        if (this.agentTunnels.has(agentId)) {
+        if (this.agentTunnels.has(employeeId)) {
           verboseLog(
-            `♻️ [Monitor] Cleaning up dedicated tunnel for ${agentId}; shared user tunnel in use`
+            `♻️ [Monitor] Cleaning up dedicated tunnel for ${employeeId}; shared user tunnel in use`
           );
-          void this.cleanupAgentTunnel(agentId);
-          this.agentTunnels.delete(agentId);
+          void this.cleanupAgentTunnel(employeeId);
+          this.agentTunnels.delete(employeeId);
         }
         if (mapping.tunnelUrl || mapping.tunnelPid) {
           mapping.tunnelUrl = undefined;
@@ -5979,14 +6035,14 @@ export class RemoteAccessService extends EventEmitter {
 
       // Step 1: Check if tunnel is needed (no mapping or NXDOMAIN)
       let needsNewTunnel = false;
-      const tunnelEntry = this.agentTunnels.get(agentId);
+      const tunnelEntry = this.agentTunnels.get(employeeId);
 
       console.log(
         `🔍 [Monitor] Tunnel entry exists: ${!!tunnelEntry}, PID: ${tunnelEntry?.process?.pid || 'none'}`
       );
 
       if (!tunnelEntry) {
-        console.log(`🆕 [Monitor] No tunnel entry for agent ${agentId}, creating new one`);
+        console.log(`🆕 [Monitor] No tunnel entry for agent ${employeeId}, creating new one`);
         needsNewTunnel = true;
       } else if (!tunnelEntry.process?.pid || tunnelEntry.process.pid === 0) {
         // pid 0 means placeholder entry from heartbeat, check if actual tunnel exists
@@ -5996,7 +6052,7 @@ export class RemoteAccessService extends EventEmitter {
               `⏳ [Monitor] Gateway initializing; deferring health check for ${mapping.tunnelUrl}`
             );
           } else {
-            const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl, agentId);
+            const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl, employeeId);
             if (!isReachable) {
               verboseLog(
                 `🔍 [Monitor] Placeholder tunnel entry exists but tunnel ${mapping.tunnelUrl} unreachable, creating new one`
@@ -6009,7 +6065,7 @@ export class RemoteAccessService extends EventEmitter {
             }
           }
         } else {
-          verboseLog(`🔍 [Monitor] No tunnel URL for agent ${agentId}, creating new one`);
+          verboseLog(`🔍 [Monitor] No tunnel URL for agent ${employeeId}, creating new one`);
           needsNewTunnel = true;
         }
       } else {
@@ -6023,7 +6079,7 @@ export class RemoteAccessService extends EventEmitter {
                 `⏳ [Monitor] Gateway initializing; skipping reachability check for ${mapping.tunnelUrl}`
               );
             } else {
-              const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl, agentId);
+              const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl, employeeId);
               if (!isReachable) {
                 verboseLog(
                   `🔍 [Monitor] Tunnel ${mapping.tunnelUrl} returns NXDOMAIN, creating new tunnel`
@@ -6033,28 +6089,28 @@ export class RemoteAccessService extends EventEmitter {
             }
           }
         } catch (error) {
-          verboseLog(`💀 [Monitor] Tunnel process dead for agent ${agentId}, creating new tunnel`);
+          verboseLog(`💀 [Monitor] Tunnel process dead for agent ${employeeId}, creating new tunnel`);
           needsNewTunnel = true;
         }
       }
 
       if (needsNewTunnel) {
-        console.log(`🚀 [Monitor] Creating new tunnel for agent ${agentId}...`);
+        console.log(`🚀 [Monitor] Creating new tunnel for agent ${employeeId}...`);
         // Step 1: Create new remote tunnel
-        const newTunnelUrl = await this.ensureAgentTunnelInitialized(agentId);
-        console.log(`✅ [Monitor] Created new tunnel for agent ${agentId}: ${newTunnelUrl}`);
+        const newTunnelUrl = await this.ensureAgentTunnelInitialized(employeeId);
+        console.log(`✅ [Monitor] Created new tunnel for agent ${employeeId}: ${newTunnelUrl}`);
 
         // Step 2: Register subdomain with Cloudflare Worker to update KV storage
         const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
         const registrationResult = await this.registerAgentWithCloudflare(
-          agentId,
+          employeeId,
           appRSAKeypair,
           newTunnelUrl
         );
 
         if (registrationResult.success) {
           verboseLog(
-            `✅ [Monitor] Registered agent ${agentId} with Cloudflare: ${registrationResult.domain} and tunnel URL ${newTunnelUrl}.`
+            `✅ [Monitor] Registered agent ${employeeId} with Cloudflare: ${registrationResult.domain} and tunnel URL ${newTunnelUrl}.`
           );
 
           // Step 3: Update in-memory and persistent storage
@@ -6063,22 +6119,22 @@ export class RemoteAccessService extends EventEmitter {
           mapping.updatedAt = new Date().toISOString();
 
           // Store the tunnel PID for cleanup on restart
-          const tunnelEntry = this.agentTunnels.get(agentId);
+          const tunnelEntry = this.agentTunnels.get(employeeId);
           if (tunnelEntry?.process?.pid && tunnelEntry.process.pid > 0) {
             mapping.tunnelPid = tunnelEntry.process.pid;
           }
 
           await this.saveMapping(mapping);
           verboseLog(
-            `✅ [Monitor] Updated storage for agent ${agentId}: tunnelUrl=${mapping.tunnelUrl}`
+            `✅ [Monitor] Updated storage for agent ${employeeId}: tunnelUrl=${mapping.tunnelUrl}`
           );
         } else {
           console.error(
-            `❌ [Monitor] Failed to register agent ${agentId} with Cloudflare: ${registrationResult.error}`
+            `❌ [Monitor] Failed to register agent ${employeeId} with Cloudflare: ${registrationResult.error}`
           );
 
           if (registrationResult.error && this.isRateLimitedError(registrationResult.error)) {
-            this.setAgentTunnelCooldown(agentId, 15 * 1000);
+            this.setAgentTunnelCooldown(employeeId, 15 * 1000);
             return;
           }
 
@@ -6088,16 +6144,16 @@ export class RemoteAccessService extends EventEmitter {
             registrationResult.error.includes('Authentication failed')
           ) {
             verboseLog(
-              `🔒 [Monitor] Authentication failed for agent ${agentId}, automatically disabling remote access`
+              `🔒 [Monitor] Authentication failed for agent ${employeeId}, automatically disabling remote access`
             );
             try {
-              await this.disableRemoteAccess(agentId, false); // Disable but don't remove mapping completely
+              await this.disableRemoteAccess(employeeId, false); // Disable but don't remove mapping completely
               verboseLog(
-                `✅ [Monitor] Automatically disabled remote access for agent ${agentId} due to authentication failure`
+                `✅ [Monitor] Automatically disabled remote access for agent ${employeeId} due to authentication failure`
               );
             } catch (disableError) {
               console.error(
-                `❌ [Monitor] Failed to automatically disable remote access for ${agentId}:`,
+                `❌ [Monitor] Failed to automatically disable remote access for ${employeeId}:`,
                 disableError
               );
             }
@@ -6105,29 +6161,29 @@ export class RemoteAccessService extends EventEmitter {
         }
       } else {
         // Tunnel already exists and is working, check for URL upgrade opportunity
-        await this.checkAndUpgradeUrlIfNeeded(agentId, mapping);
+        await this.checkAndUpgradeUrlIfNeeded(employeeId, mapping);
       }
     } catch (error) {
-      console.error(`❌ [Monitor] Error monitoring agent ${agentId}:`, error);
+      console.error(`❌ [Monitor] Error monitoring agent ${employeeId}:`, error);
 
       if (this.isTransientTunnelStartupError(error)) {
-        this.setAgentTunnelCooldown(agentId, 15 * 1000);
+        this.setAgentTunnelCooldown(employeeId, 15 * 1000);
         return;
       }
 
       // Check if this is an authentication error and automatically disable remote access
       if (error instanceof RegistrationError && error.message.includes('Authentication failed')) {
         verboseLog(
-          `🔒 [Monitor] Authentication error during monitoring for agent ${agentId}, automatically disabling remote access`
+          `🔒 [Monitor] Authentication error during monitoring for agent ${employeeId}, automatically disabling remote access`
         );
         try {
-          await this.disableRemoteAccess(agentId, false); // Disable but don't remove mapping completely
+          await this.disableRemoteAccess(employeeId, false); // Disable but don't remove mapping completely
           verboseLog(
-            `✅ [Monitor] Automatically disabled remote access for agent ${agentId} due to authentication failure`
+            `✅ [Monitor] Automatically disabled remote access for agent ${employeeId} due to authentication failure`
           );
         } catch (disableError) {
           console.error(
-            `❌ [Monitor] Failed to automatically disable remote access for ${agentId}:`,
+            `❌ [Monitor] Failed to automatically disable remote access for ${employeeId}:`,
             disableError
           );
         }
@@ -6139,7 +6195,7 @@ export class RemoteAccessService extends EventEmitter {
     return tunnelUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
   }
 
-  private async checkTunnelReachability(tunnelUrl: string, agentId?: string): Promise<boolean> {
+  private async checkTunnelReachability(tunnelUrl: string, employeeId?: string): Promise<boolean> {
     const normalizedUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
     const baseUrl = normalizedUrl.endsWith('/') ? normalizedUrl : `${normalizedUrl}/`;
 
@@ -6168,7 +6224,7 @@ export class RemoteAccessService extends EventEmitter {
       } catch { return false; }
     }
     const healthPath =
-      isManagedTunnelHostname && agentId === USER_REMOTE_ACCESS_AGENT_ID
+      isManagedTunnelHostname && employeeId === USER_REMOTE_ACCESS_EMPLOYEE_ID
         ? MANAGED_TUNNEL_ORIGIN_HEALTH_PATH
         : '/health';
     const healthUrl = new URL(healthPath, baseUrl);
@@ -6182,7 +6238,7 @@ export class RemoteAccessService extends EventEmitter {
       if (
         Date.now() - lastVerifiedAt < MANAGED_TUNNEL_HEALTH_CACHE_TTL_MS &&
         !(
-          agentId === USER_REMOTE_ACCESS_AGENT_ID &&
+          employeeId === USER_REMOTE_ACCESS_EMPLOYEE_ID &&
           this.userRemoteAccessPendingReachabilityVerification
         )
       ) {
@@ -6192,7 +6248,7 @@ export class RemoteAccessService extends EventEmitter {
         return true;
       }
 
-      if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+      if (employeeId === USER_REMOTE_ACCESS_EMPLOYEE_ID) {
         const currentUrl =
           this.userRemoteAccessTunnel?.info?.url &&
           this.normalizeTunnelHostname(this.userRemoteAccessTunnel.info.url);
@@ -6205,8 +6261,8 @@ export class RemoteAccessService extends EventEmitter {
             verboseLog(`🔍 [Reachability] Verifying managed user tunnel ${hostname} on heartbeat`);
           }
         }
-      } else if (agentId) {
-        const tunnelEntry = this.agentTunnels.get(agentId);
+      } else if (employeeId) {
+        const tunnelEntry = this.agentTunnels.get(employeeId);
         if (tunnelEntry?.info?.url) {
           const activeUrl = this.normalizeTunnelHostname(tunnelEntry.info.url);
           if (activeUrl === hostname && tunnelEntry.info.lastHeartbeat) {
@@ -6223,7 +6279,7 @@ export class RemoteAccessService extends EventEmitter {
 
         if (!skipNetworkCheck) {
           try {
-            const mapping = await this.getRemoteAccessMapping(agentId);
+            const mapping = await this.getRemoteAccessMapping(employeeId);
             if (mapping?.tunnelUrl) {
               const mappedUrl = this.normalizeTunnelHostname(mapping.tunnelUrl);
               // For stored mappings, always do health check since we don't have lastHeartbeat
@@ -6235,7 +6291,7 @@ export class RemoteAccessService extends EventEmitter {
             }
           } catch (error) {
             verboseLog(
-              `⚠️ [Reachability] Failed to load mapping for ${agentId} while checking tunnel reachability: ${error instanceof Error ? error.message : String(error)}`
+              `⚠️ [Reachability] Failed to load mapping for ${employeeId} while checking tunnel reachability: ${error instanceof Error ? error.message : String(error)}`
             );
           }
         }
@@ -6278,7 +6334,7 @@ export class RemoteAccessService extends EventEmitter {
             cfRay ? ` cf-ray=${cfRay}` : ''
           }${server ? ` server=${server}` : ''}${bodySnippet ? ` body="${bodySnippet}"` : ''}`
         );
-        if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+        if (employeeId === USER_REMOTE_ACCESS_EMPLOYEE_ID) {
           this.logUserTunnelDiagnostics('health-cloudflare-origin-failure', {
             healthUrl: healthUrl.toString(),
             status: response.status,
@@ -6297,7 +6353,7 @@ export class RemoteAccessService extends EventEmitter {
             cfRay ? ` cf-ray=${cfRay}` : ''
           }${server ? ` server=${server}` : ''}`
         );
-        if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+        if (employeeId === USER_REMOTE_ACCESS_EMPLOYEE_ID) {
           this.logUserTunnelDiagnostics('health-origin-error', {
             healthUrl: healthUrl.toString(),
             status: response.status,
@@ -6306,7 +6362,7 @@ export class RemoteAccessService extends EventEmitter {
             server,
           });
         }
-      } else if (this.tunnelDiagnosticsEnabled() && agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+      } else if (this.tunnelDiagnosticsEnabled() && employeeId === USER_REMOTE_ACCESS_EMPLOYEE_ID) {
         this.logUserTunnelDiagnostics('health-ok', {
           healthUrl: healthUrl.toString(),
           status: response.status,
@@ -6317,14 +6373,14 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       // Update lastHeartbeat on successful reachability check
-      if (agentId) {
+      if (employeeId) {
         if (isManagedTunnelHostname) {
           this.managedTunnelHealthVerifiedAt.set(hostname, Date.now());
         }
-        if (agentId === USER_REMOTE_ACCESS_AGENT_ID && this.userRemoteAccessTunnel?.info) {
+        if (employeeId === USER_REMOTE_ACCESS_EMPLOYEE_ID && this.userRemoteAccessTunnel?.info) {
           this.userRemoteAccessTunnel.info.lastHeartbeat = new Date().toISOString();
         } else {
-          const tunnelEntry = this.agentTunnels.get(agentId);
+          const tunnelEntry = this.agentTunnels.get(employeeId);
           if (tunnelEntry?.info) {
             tunnelEntry.info.lastHeartbeat = new Date().toISOString();
           }
@@ -6357,7 +6413,7 @@ export class RemoteAccessService extends EventEmitter {
         console.warn(
           `❌ [Reachability] Tunnel ${tunnelUrl} failed after ${elapsedMs}ms with ${errorCode || error.name || 'network-error'}`
         );
-        if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+        if (employeeId === USER_REMOTE_ACCESS_EMPLOYEE_ID) {
           this.logUserTunnelDiagnostics('health-network-failure', {
             healthUrl: healthUrl.toString(),
             elapsedMs,
@@ -6372,7 +6428,7 @@ export class RemoteAccessService extends EventEmitter {
       // For timeouts and other network errors, also treat as unreachable
       if (error.name === 'AbortError') {
         console.warn(`❌ [Reachability] Tunnel ${tunnelUrl} timed out after ${elapsedMs}ms`);
-        if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+        if (employeeId === USER_REMOTE_ACCESS_EMPLOYEE_ID) {
           this.logUserTunnelDiagnostics('health-timeout', {
             healthUrl: healthUrl.toString(),
             elapsedMs,
@@ -6387,7 +6443,7 @@ export class RemoteAccessService extends EventEmitter {
         console.warn(
           `❌ [Reachability] Managed tunnel ${tunnelUrl} health check failed after ${elapsedMs}ms with ${errorCode || error.name || 'network-error'}; treating as unreachable`
         );
-        if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+        if (employeeId === USER_REMOTE_ACCESS_EMPLOYEE_ID) {
           this.logUserTunnelDiagnostics('health-managed-network-failure', {
             healthUrl: healthUrl.toString(),
             elapsedMs,
@@ -6412,7 +6468,7 @@ export class RemoteAccessService extends EventEmitter {
     let attempt = 1;
 
     while (true) {
-      const reachable = await this.checkTunnelReachability(tunnelUrl, USER_REMOTE_ACCESS_AGENT_ID);
+      const reachable = await this.checkTunnelReachability(tunnelUrl, USER_REMOTE_ACCESS_EMPLOYEE_ID);
       if (reachable) {
         return true;
       }
@@ -6518,7 +6574,7 @@ export class RemoteAccessService extends EventEmitter {
       } else {
         reachable = await this.checkTunnelReachability(
           storedState.tunnelUrl,
-          USER_REMOTE_ACCESS_AGENT_ID
+          USER_REMOTE_ACCESS_EMPLOYEE_ID
         );
       }
     } else {
@@ -6536,7 +6592,7 @@ export class RemoteAccessService extends EventEmitter {
       );
       reachable = await this.checkTunnelReachability(
         storedState.tunnelUrl,
-        USER_REMOTE_ACCESS_AGENT_ID
+        USER_REMOTE_ACCESS_EMPLOYEE_ID
       );
     }
 
@@ -6560,7 +6616,7 @@ export class RemoteAccessService extends EventEmitter {
     const nowIso = new Date().toISOString();
     const tunnelInfo: TunnelInfo = {
       targetType: 'user',
-      agentId: undefined,
+      employeeId: undefined,
       userId,
       url: storedState.tunnelUrl,
       localPort: storedState.localPort ?? desiredPort,
@@ -6638,7 +6694,7 @@ export class RemoteAccessService extends EventEmitter {
         const nowIso = new Date().toISOString();
         const tunnelInfo: TunnelInfo = {
           targetType: 'user',
-          agentId: undefined,
+          employeeId: undefined,
           userId: userId || this.userRemoteAccessUserId || null,
           url: tunnelUrl,
           localPort: desiredPort,
@@ -6682,7 +6738,7 @@ export class RemoteAccessService extends EventEmitter {
 
             const reachable = await this.checkTunnelReachability(
               currentEntry.info.url,
-              USER_REMOTE_ACCESS_AGENT_ID
+              USER_REMOTE_ACCESS_EMPLOYEE_ID
             );
             if (reachable) {
               return currentEntry.info;
@@ -6774,7 +6830,7 @@ export class RemoteAccessService extends EventEmitter {
 
       const tunnelInfo: TunnelInfo = {
         targetType: 'user',
-        agentId: undefined,
+        employeeId: undefined,
         userId: normalizedUserId,
         url: '',
         localPort,
@@ -6980,6 +7036,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async cleanupUserRemoteAccessTunnel(): Promise<void> {
+    this.stopCompanyRelay();
     const entry = this.userRemoteAccessTunnel;
     if (!entry) {
       return;
@@ -7046,6 +7103,18 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async monitorUserRemoteAccessTunnel(): Promise<void> {
+    if(selectedAccountServerOrigin()){
+      if(this.userRemoteAccessMonitorRunning)return;
+      const userId=this.userRemoteAccessUserId;
+      if(!userId)return;
+      this.userRemoteAccessMonitorRunning=true;
+      try{
+        if(!await this.isSystemAnywhereAccessEnabled()||!await this.getUserRemoteAccessSetting(userId)){this.stopCompanyRelay();return;}
+        if(!this.companyRelay)await this.enableUserRemoteAccess(userId);
+      }catch{this.log('Company relay registration/health is unavailable');}finally{this.userRemoteAccessMonitorRunning=false;}
+      return;
+    }
+
     if (this.userRemoteAccessMonitorRunning) {
       this.logUserTunnelDiagnostics('monitor-skip-in-flight');
       return;
@@ -7156,7 +7225,7 @@ export class RemoteAccessService extends EventEmitter {
             } else {
               const reachable = await this.checkTunnelReachability(
                 tunnelUrl,
-                USER_REMOTE_ACCESS_AGENT_ID
+                USER_REMOTE_ACCESS_EMPLOYEE_ID
               );
               if (reachable) {
                 this.userRemoteAccessFailureCount = 0;
@@ -7327,138 +7396,38 @@ export class RemoteAccessService extends EventEmitter {
       return;
     }
 
-    for (const agentId of this.enabledAgents) {
-      this.startAgentHeartbeat(agentId);
+    for (const employeeId of this.enabledAgents) {
+      this.startAgentHeartbeat(employeeId);
     }
   }
 
-  /**
-   * Cleanup orphaned cloudflared processes and stale mappings
-   * COMMENTED OUT - This method was causing premature tunnel termination
-   * The heartbeat system with checkTunnelReachability now handles tunnel lifecycle
-   */
-  /*
-  private async cleanupOrphanedTunnels(): Promise<void> {
-    try {
-      const { exec } = require('child_process');
-      const util = require('util');
-      const execAsync = util.promisify(exec);
 
-      // Get all cloudflared processes - handle case where no processes exist
-      let stdout = '';
-      try {
-        const result = await execAsync('ps aux | grep "cloudflared tunnel" | grep -v grep');
-        stdout = result.stdout;
-      } catch (error: any) {
-        // If grep finds no matches, it returns exit code 1 - this is normal
-        if (error.code === 1 && error.stdout === '') {
-          verboseLog(`🧹 [Cleanup] No cloudflared processes found - cleanup complete`);
-          return;
-        }
-        // Re-throw if it's a different error
-        throw error;
-      }
-
-      const processLines = stdout.trim().split('\n').filter((line: string) => line.length > 0);
-
-      verboseLog(`🧹 [Cleanup] Found ${processLines.length} cloudflared processes running`);
-
-      const mappings = await this.readMappings();
-      const enabledMappings = mappings.filter(m => m.enabled);
-      const trackedPids = new Set(enabledMappings.map(m => m.tunnelPid).filter(pid => pid));
-
-      verboseLog(`🧹 [Cleanup] ${enabledMappings.length} enabled agents, ${trackedPids.size} tracked PIDs`);
-
-      // Clean up old entries from recently created tunnels map (over 5 minutes old)
-      const fiveMinutesAgo = Date.now() - 5 * 60 * 1000;
-      for (const [pid, info] of this.recentlyCreatedTunnels.entries()) {
-        if (info.createdAt < fiveMinutesAgo) {
-          this.recentlyCreatedTunnels.delete(pid);
-          verboseLog(`🧹 [Cleanup] Removed stale protection for PID ${pid} (${Math.floor((Date.now() - info.createdAt) / 1000)}s old)`);
-        }
-      }
-
-      for (const processLine of processLines) {
-        const parts = processLine.trim().split(/\s+/);
-        const pid = parseInt(parts[1]);
-
-        if (isNaN(pid)) continue;
-
-        // Check if this PID belongs to any enabled agent or is recently created
-        const recentTunnel = this.recentlyCreatedTunnels.get(pid);
-        const isRecentlyCreated = recentTunnel && (Date.now() - recentTunnel.createdAt) < 60000; // 60 seconds
-
-        if (!trackedPids.has(pid)) {
-          if (isRecentlyCreated) {
-            const recentDesc =
-              recentTunnel?.targetType === 'user'
-                ? `user remote access${recentTunnel.userId ? ` (${recentTunnel.userId})` : ''}`
-                : `agent ${recentTunnel?.agentId ?? 'unknown'}`;
-            verboseLog(`🛡️ [Cleanup] Skipping recently created tunnel PID ${pid} for ${recentDesc} (${Math.floor((Date.now() - recentTunnel!.createdAt) / 1000)}s old)`);
-            continue;
-          }
-
-          verboseLog(`🧹 [Cleanup] Found orphaned cloudflared process PID ${pid}, terminating...`);
-
-          try {
-            process.kill(pid, 'SIGTERM');
-            verboseLog(`✅ [Cleanup] Terminated orphaned tunnel process ${pid}`);
-            // Remove from recently created if it was there
-            this.recentlyCreatedTunnels.delete(pid);
-          } catch (error) {
-            verboseLog(`⚠️ [Cleanup] Could not terminate process ${pid}: ${error}`);
-          }
-        }
-      }
-
-      // Also cleanup mappings with PIDs that no longer exist
-      for (const mapping of enabledMappings) {
-        if (mapping.tunnelPid) {
-          try {
-            // Check if process still exists
-            process.kill(mapping.tunnelPid, 0);
-          } catch (error) {
-            // Process doesn't exist anymore
-            verboseLog(`🧹 [Cleanup] Clearing stale PID ${mapping.tunnelPid} for agent ${mapping.agentId}`);
-            mapping.tunnelPid = undefined;
-            mapping.tunnelStatus = 'stopped';
-            mapping.updatedAt = new Date().toISOString();
-            await this.saveMapping(mapping);
-          }
-        }
-      }
-
-    } catch (error) {
-      console.error(`❌ [Cleanup] Failed to cleanup orphaned tunnels:`, error);
-    }
-  }
-  */
 
   /**
    * Stop heartbeat monitoring for a specific agent
    */
-  private stopAgentHeartbeat(agentId: string): void {
-    const heartbeatInterval = this.agentHeartbeats.get(agentId);
+  private stopAgentHeartbeat(employeeId: string): void {
+    const heartbeatInterval = this.agentHeartbeats.get(employeeId);
     if (!heartbeatInterval) return;
 
     clearInterval(heartbeatInterval);
-    this.agentHeartbeats.delete(agentId);
-    this.agentHeartbeatInFlight.delete(agentId);
-    verboseLog(`🛑 [Heartbeat] Stopped agent-based heartbeat for ${agentId}`);
+    this.agentHeartbeats.delete(employeeId);
+    this.agentHeartbeatInFlight.delete(employeeId);
+    verboseLog(`🛑 [Heartbeat] Stopped agent-based heartbeat for ${employeeId}`);
   }
 
   private stopAllAgentHeartbeats(): void {
-    for (const agentId of Array.from(this.agentHeartbeats.keys())) {
-      this.stopAgentHeartbeat(agentId);
+    for (const employeeId of Array.from(this.agentHeartbeats.keys())) {
+      this.stopAgentHeartbeat(employeeId);
     }
   }
 
   /**
    * Cleanup agent tunnel resources
    */
-  private async cleanupAgentTunnel(agentId: string): Promise<void> {
-    const tunnelEntry = this.agentTunnels.get(agentId);
-    const mapping = await this.getRemoteAccessMapping(agentId);
+  private async cleanupAgentTunnel(employeeId: string): Promise<void> {
+    const tunnelEntry = this.agentTunnels.get(employeeId);
+    const mapping = await this.getRemoteAccessMapping(employeeId);
 
     // Note: Heartbeat management is now handled by enabledAgents set
     // Don't stop heartbeat here - let it continue for enabled agents to restart tunnels
@@ -7475,11 +7444,11 @@ export class RemoteAccessService extends EventEmitter {
     if (mapping?.tunnelPid) {
       try {
         process.kill(mapping.tunnelPid, 'SIGTERM');
-        this.log(`🔪 Killed detached tunnel process ${mapping.tunnelPid} for agent ${agentId}`);
+        this.log(`🔪 Killed detached tunnel process ${mapping.tunnelPid} for agent ${employeeId}`);
       } catch (error) {
         // Process may already be dead, which is fine
         this.log(
-          `⚠️ Could not kill tunnel process ${mapping.tunnelPid} for agent ${agentId}: ${error}`
+          `⚠️ Could not kill tunnel process ${mapping.tunnelPid} for agent ${employeeId}: ${error}`
         );
       }
 
@@ -7492,11 +7461,11 @@ export class RemoteAccessService extends EventEmitter {
 
     // Remove from runtime map
     if (tunnelEntry) {
-      this.agentTunnels.delete(agentId);
+      this.agentTunnels.delete(employeeId);
     }
     // State management simplified - no complex tracking needed
 
-    this.log(`🧹 Cleaned up tunnel resources for agent ${agentId}`);
+    this.log(`🧹 Cleaned up tunnel resources for agent ${employeeId}`);
   }
 
   /**
@@ -7550,9 +7519,10 @@ export class RemoteAccessService extends EventEmitter {
 
       let publicUrl: string | undefined;
       if (enableAnywhereAccess) {
+        await this.storageManager.put('remote-access/removed-employees',userId,{deviceId:null});
         // Account enrollment is independent of the optional network connector.
         if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId);
-        if (!this.remoteInfraConfig.features.tunnelsEnabled && !this.privateDevelopmentOrigin()) return { success: true, user };
+        if (!selectedAccountServerOrigin() && !this.remoteInfraConfig.features.tunnelsEnabled && !this.privateDevelopmentOrigin()) return { success: true, user };
         if (!this.ensureWorkerModeEnabled('update user remote access setting')) {
           this.log('⚠️ Worker mode disabled; skipping tunnel enablement');
           return {
@@ -7617,6 +7587,15 @@ export class RemoteAccessService extends EventEmitter {
    * This makes remote-user-access routes accessible remotely (OAuth-authenticated full access)
    */
   private async enableUserRemoteAccess(userId: string): Promise<string> {
+    if(selectedAccountServerOrigin()){
+      if(!this.ensureWorkerModeEnabled('company remote access enable'))throw new Error('Worker mode disabled');
+      if(!await this.getUserRemoteAccessSetting(userId))throw new Error('Anywhere access is not enabled for this user');
+      await this.ensureRemoteChatServer();
+      const url=await this.ensureCompanyRelay(userId);
+      if(!this.userRemoteAccessHeartbeat)this.startUserRemoteAccessHeartbeat();
+      return url;
+    }
+
     if (!this.remoteInfraConfig.features.remoteAccessEnabled) {
       throw new Error('Remote access features are disabled by configuration');
     }
@@ -7702,6 +7681,7 @@ export class RemoteAccessService extends EventEmitter {
 
   /** Disable user-level remote access, including its public registration. */
   private async disableUserRemoteAccess(userId: string): Promise<void> {
+    this.stopCompanyRelay();
     this.log(`🔒 Disabling user remote access for user ${userId}`);
 
     // Stop the user remote access tunnel if it exists
@@ -7814,6 +7794,35 @@ export class RemoteAccessService extends EventEmitter {
    * published only on enablement or metadata changes; monitors send telemetry.
    */
   /** Republish profile metadata without changing enrollment, identity or access. */
+  /** Explicit employee removal only revokes this original account enrollment.
+   * Keys, local files, chats and other computers are retained. */
+  async removeEmployeeRegistration(deviceId: string): Promise<void> {
+    const original = await this.getRegisteredDeviceInfo();
+    if (original.deviceId !== deviceId) throw Error('Selected employee device does not match this runtime');
+    const { currentModelOwner } = await import('../provider/user-model-connections');
+    const owner = await currentModelOwner(this.storageManager);
+    const assertOwner = async () => {
+      const current = await currentModelOwner(this.storageManager);
+      if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId ||
+          (await this.getRegisteredDeviceInfo()).deviceId !== deviceId)
+        throw Error('Employee registration owner changed');
+    };
+    await assertOwner();
+    const result = await this.callManagementService<{success?:boolean;alreadyDeleted?:boolean}>(
+      `users/me/devices/${encodeURIComponent(deviceId)}`,{},0,'DELETE');
+    if (result.success !== true || result.alreadyDeleted) throw Error('Only the account owner can remove this employee registration');
+    await assertOwner();
+    // Persist before stopping transport, so startup/heartbeat cannot re-enroll it.
+    await this.storageManager.put('remote-access/removed-employees',owner.ownerId,{deviceId});
+    const directory = await this.callManagementService<{devices?:{deviceId:string}[]}>('users/me/devices',{},0,'GET');
+    if (!Array.isArray(directory.devices) || directory.devices.some(device=>device.deviceId===deviceId))
+      throw Error('Employee removal could not be verified; refresh the employee list before retrying');
+    await assertOwner();
+    // Keep the outstanding signed response alive; removal already revokes new public requests.
+    // The normal reconciler observes the persisted exclusion and closes this runtime transport.
+    this.stopUserRemoteAccessHeartbeat();
+  }
+
   async refreshEmployeeRegistration(): Promise<void> {
     if (this.userRemoteAccessUserId)
       await this.refreshUserRemoteAccessDevice(this.userRemoteAccessUserId);
@@ -7825,6 +7834,8 @@ export class RemoteAccessService extends EventEmitter {
   ): Promise<void> {
     const { deviceId, deviceName, platform, specs } =
       registeredDevice ?? (await this.getRegisteredDeviceInfo());
+    const removed = await this.storageManager.get<{deviceId:string}>('remote-access/removed-employees',userId);
+    if (removed?.deviceId === deviceId) return;
     const appVersion =
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
@@ -8019,8 +8030,8 @@ export class RemoteAccessService extends EventEmitter {
 
   destroy(): void {
     // Clean up all agent heartbeats
-    for (const agentId of this.agentHeartbeats.keys()) {
-      this.stopAgentHeartbeat(agentId);
+    for (const employeeId of this.agentHeartbeats.keys()) {
+      this.stopAgentHeartbeat(employeeId);
     }
 
     this.stopUserRemoteAccessHeartbeat();
@@ -8031,8 +8042,8 @@ export class RemoteAccessService extends EventEmitter {
     this.shutdownRemoteChatServer();
 
     // Clean up all agent tunnels
-    for (const agentId of this.agentTunnels.keys()) {
-      void this.cleanupAgentTunnel(agentId);
+    for (const employeeId of this.agentTunnels.keys()) {
+      void this.cleanupAgentTunnel(employeeId);
     }
 
     this.removeAllListeners();

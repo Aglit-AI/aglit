@@ -38,7 +38,7 @@ $defs:
             taskId: { type: string }
             ticketId: { type: string }
             name: { type: string }
-            ownerAgentId: { type: string }
+            ownerEmployeeId: { type: string }
             chatUrl: { type: string }
             reasons:
               type: array
@@ -50,10 +50,10 @@ $defs:
             chatTarget:
               type: object
               additionalProperties: false
-              required: [sessionId, agentId, deviceId]
+              required: [sessionId, employeeId, deviceId]
               properties:
                 sessionId: { type: string }
-                agentId: { type: string }
+                employeeId: { type: string }
                 deviceId: { type: string }
                 workspaceId: { type: string }
             dependencies:

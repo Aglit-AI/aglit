@@ -95,7 +95,7 @@ export function groupChatCards(
           new Map(
             chain
               .flatMap(message => message.subtasks ?? [])
-              .map(subtask => [`${subtask.childAgentId}:${subtask.childSessionId}`, subtask])
+              .map(subtask => [`${subtask.childEmployeeId}:${subtask.childSessionId}`, subtask])
           ).values()
         ),
         tools,

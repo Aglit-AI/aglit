@@ -24,7 +24,7 @@ type Props = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id:
 
 export function NativeComputerHostPage(props: Props) {
   const [reviewTerms, setReviewTerms] = useState(false);
-  return <MobileComputerTermsGate review={reviewTerms} onContinue={() => setReviewTerms(false)}><ReadyNativeComputerHostPage {...props} active={props.active !== false && !reviewTerms} onReviewTerms={() => setReviewTerms(true)} /></MobileComputerTermsGate>;
+  return <MobileComputerTermsGate review={reviewTerms} onContinue={() => setReviewTerms(false)} onSignIn={props.onSignIn} onClose={props.onClose}><ReadyNativeComputerHostPage {...props} active={props.active !== false && !reviewTerms} onReviewTerms={() => setReviewTerms(true)} /></MobileComputerTermsGate>;
 }
 
 function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, authorized = true, active = true, editRequest = 0, sourceUrl, onClose, onCancelSetup, onSignIn, onDiagnostic, computerRef, computers, onNamed, onReviewTerms, employeeTool }: Props & { onReviewTerms(): void }) {
@@ -32,6 +32,16 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
   employeeToolRef.current = employeeTool;
   const employeeToolProxy = useRef<Props['employeeTool']>(undefined);
   if (employeeTool && !employeeToolProxy.current) employeeToolProxy.current = {
+    inspectEmployee(deviceId) {
+      const current = employeeToolRef.current;
+      if (!current) throw new Error('Employee account unavailable');
+      return current.inspectEmployee(deviceId);
+    },
+    removeRegistration(deviceId) {
+      const current = employeeToolRef.current;
+      if (!current) throw new Error('Employee account unavailable');
+      return current.removeRegistration(deviceId);
+    },
     ssh(input, signal) {
       const current = employeeToolRef.current;
       if (!current) throw new Error('Employee account unavailable');
@@ -71,9 +81,14 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
   const desktopView = useRef<View>(null);
   const inputSurface = useRef<DesktopInputSurfaceHandle>(null);
   const editing = useRef(false);
+  const editDesktop = useRef<boolean | null>(null);
   useEffect(() => {
-    if (!editRequest) return;
-    setDesktop(false);
+    if (editRequest) {
+      if (editDesktop.current === null) editDesktop.current = desktop;
+      setDesktop(false);
+    } else if (editDesktop.current !== null) {
+      setDesktop(editDesktop.current); editDesktop.current = null;
+    }
   }, [editRequest]);
   useEffect(() => {
     if (!active || !desktop || Platform.OS !== 'android') return;
@@ -171,7 +186,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     return () => { cancelled = true; clearTimeout(timer); clearInterval(interval); };
   }, [host, runtimeReady, computerRef, active, desktop]);
   const showDesktop = desktop;
-  const back = () => { if (configured) onClose(); else if (onCancelSetup) onCancelSetup(); else onReviewTerms(); };
+  const back = () => { if (editRequest || configured) onClose(); else if (onCancelSetup) onCancelSetup(); else onReviewTerms(); };
   return <View pointerEvents={host && !runtimeReady ? 'none' : 'auto'} accessibilityElementsHidden={Boolean(host && !runtimeReady)} style={[s.root, host && !runtimeReady && { opacity: 0 }, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>
     {showDesktop && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: '#24485e' }]} />}
     <SafeAreaView style={[s.flex, Platform.OS === 'android' && { paddingTop: StatusBar.currentHeight ?? 0 }]}>
@@ -203,10 +218,10 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
         </DesktopInputSurface>
       </View>
       <MobileSshConsole employeeTool={employeeTool} />
-      {!configured && <Pressable accessibilityRole="button" style={[s.link, { backgroundColor: '#fff', alignItems: 'center' }]} onPress={onSignIn ?? onClose}><Text style={s.linkText}>{onSignIn ? 'Sign in to Aglit for shared models' : 'Your computers'}</Text></Pressable>}
+      {!configured && onSignIn && <Pressable accessibilityRole="button" style={[s.link, { backgroundColor: '#fff', alignItems: 'center' }]} onPress={onSignIn}><Text style={s.linkText}>Sign in to Aglit for shared models</Text></Pressable>}
       {/* Preserve the chat viewport as well as its document while the desktop is open. */}
       {<View collapsable={false} style={[s.flex, { backgroundColor: '#fff' }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
-        <NativeRuntimeWebView authorized={runtimeReady} onSignIn={onSignIn} agentSettingsRequest={configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); Keyboard.dismiss(); setDesktop(true); }} />
+        <NativeRuntimeWebView authorized={runtimeReady} onSignIn={onSignIn} agentSettingsRequest={runtimeReady && configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); Keyboard.dismiss(); setDesktop(true); }} />
       </View>}
     </> : <View style={[s.content, { flex: 1, justifyContent: 'center', alignItems: 'center' }]}>
       {!error && <ActivityIndicator color="#171717" accessibilityLabel="Opening computer" />}

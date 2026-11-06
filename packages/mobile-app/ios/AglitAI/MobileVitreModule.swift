@@ -699,9 +699,9 @@ final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
        ["console.aglit.ai", "console.aglit.app"].contains(origin.host),
        let url = action.request.url, url.scheme == "aglit-ai", url.user == nil, url.password == nil,
        url.port == nil, url.absoluteString.count <= 2048,
-       ["invitations", "employees", "session", "remote", "chat", "text", "voice", "dashboard", "home", "account"].contains(url.host ?? ""),
+       ["invitations", "devices", "session", "remote", "chat", "text", "voice", "dashboard", "home", "account"].contains(url.host ?? ""),
        let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-       (components.queryItems ?? []).allSatisfy({ ["agentId", "deviceId", "mode", "taskId", "audit"].contains($0.name) }) {
+       (components.queryItems ?? []).allSatisfy({ ["employeeId", "deviceId", "mode", "taskId", "audit"].contains($0.name) }) {
       decisionHandler(.cancel)
       var destination = components
       if Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true { destination.scheme = "aglit-ai-dev" }

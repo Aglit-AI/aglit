@@ -88,6 +88,7 @@ export type RealtimeVoiceEvent =
   | { type: 'request'; text: string }
   | { type: 'speaking'; active: boolean }
   | { type: 'level'; value: number }
+  | { type: 'output-level'; value: number }
   | { type: 'error'; message: string };
 
 /** OAuth call protocol shared by browser and native audio adapters. */
@@ -187,6 +188,7 @@ export class RealtimeVoiceSession {
           .then(stats => {
             if (this.stopped) return;
             stats.forEach(report => {
+              if (report.type === 'inbound-rtp' && report.kind === 'audio' && typeof report.audioLevel === 'number' && Number.isFinite(report.audioLevel)) this.emit({ type: 'output-level', value: Math.min(1, Math.max(0, Number(report.audioLevel ?? 0))) });
               if (report.type === 'media-source' && report.kind === 'audio') {
                 this.emit({
                   type: 'level',

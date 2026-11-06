@@ -1,14 +1,14 @@
+import { getApiUrl } from '../config/api';
 import type { SessionConversation } from '@aglit-ai/types';
 import { getRemoteSessionClientId } from '../config/api-auth-storage';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
-import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, getRemoteClientEnrollmentKeys, prepareRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
+import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, getOrCreateRemoteEnrollmentKeys, prepareRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
 import { createRemoteBootstrapNonce, openPublicApiSecurityBootstrapResponse } from '@aglit-ai/public-api-client/browser-remote-session-manager';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
 import { buildRuntimeApiPath, RuntimeApiEndpoint, privateAssetRequest } from '@aglit-ai/types';
-import { generateEncryptionKeyPair } from '@aglit-ai/crypto/browser-remote-session-encryption';
-import { generateKeyPair, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
+import { signRequestWithKey } from '@aglit-ai/crypto/request-signing';
 import {
   decryptRemoteSessionPayload,
   encryptRemoteSessionPayload,
@@ -138,14 +138,15 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
   };
   assertAccount();
   const sharedClientId = getRemoteSessionClientId();
-  const enrollmentKeys = await getRemoteClientEnrollmentKeys(scope.deviceId, account, sharedClientId);
+  // A transport retry is still the same requesting browser. Creating an ephemeral
+  // identity here produces unrelated native approval codes that the page cannot use.
+  // Local keys do not establish enrollment; the PAKE and verified-device checks below do.
+  const enrollmentKeys = await getOrCreateRemoteEnrollmentKeys(account, sharedClientId);
   assertAccount();
-  const [encryption, signing] = enrollmentKeys
-    ? [enrollmentKeys.encryption, enrollmentKeys.signing] as const
-    : await Promise.all([generateEncryptionKeyPair(), generateKeyPair()]);
-  const clientInstanceId = enrollmentKeys ? sharedClientId : crypto.randomUUID();
+  const [encryption, signing] = [enrollmentKeys.encryption, enrollmentKeys.signing] as const;
+  const clientInstanceId = sharedClientId;
   const url = new URL(
-    buildRuntimeApiPath(RuntimeApiEndpoint.AUTHENTICATE, {}, 'remote'),
+    getApiUrl(buildRuntimeApiPath(RuntimeApiEndpoint.AUTHENTICATE, {}, 'remote')),
     window.location.origin
   );
   url.searchParams.set('deviceId', scope.deviceId);
@@ -276,7 +277,7 @@ async function requestScopedRemote<T>(
     cache?: RequestCache;
     rawResponse?: boolean;
     verifiedConnectionOnly?: boolean;
-    protectedChatRead?: { sessionId: string; agentId: string | null };
+    protectedChatRead?: { sessionId: string; employeeId: string | null };
   },
   authRecoveryAttempted = false
 ): Promise<T> {
@@ -338,10 +339,10 @@ async function requestScopedRemote<T>(
         crypto.getRandomValues(new Uint8Array(length))
       )
     : undefined;
-  const agentId =
-    (body as { context?: { agentId?: string }; agentId?: string } | undefined)?.context?.agentId ||
-    (body as { agentId?: string } | undefined)?.agentId;
-  if (payload && agentId) Object.assign(payload, { agentId });
+  const employeeId =
+    (body as { context?: { employeeId?: string }; employeeId?: string } | undefined)?.context?.employeeId ||
+    (body as { employeeId?: string } | undefined)?.employeeId;
+  if (payload && employeeId) Object.assign(payload, { employeeId });
   const nonce = crypto.randomUUID();
   const timestamp = String(Date.now());
   const headers = buildRemoteSessionHeaders({
@@ -366,7 +367,7 @@ async function requestScopedRemote<T>(
     payload,
   });
   assertAccount();
-  const response = await fetch(path, {
+  const response = await fetch(getApiUrl(path), {
     method,
     ...remoteRequestPriority(path),
     headers,
@@ -432,7 +433,7 @@ async function requestScopedRemote<T>(
     new URL(buildRuntimeApiPath(RuntimeApiEndpoint.GET_CHAT, { sessionId: chatRead.sessionId }, 'remote'), window.location.origin).pathname;
   if (method === 'GET' && exactChatPath && chatRead && result?.success !== false && conversation &&
       conversation.id === chatRead.sessionId &&
-      (!chatRead.agentId || conversation.agentId === chatRead.agentId)) {
+      (!chatRead.employeeId || conversation.employeeId === chatRead.employeeId)) {
     rememberWarmChatRead(account, scope.deviceId, conversation, () =>
       sessions.get(key) === pending && sessionAccount === account &&
       getRemoteUserEmail()?.trim().toLowerCase() === account &&

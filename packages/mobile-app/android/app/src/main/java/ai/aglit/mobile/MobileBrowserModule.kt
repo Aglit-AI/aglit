@@ -32,6 +32,9 @@ import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.UUID
 
+private fun profileOwners(context: android.content.Context): android.content.SharedPreferences =
+  context.getSharedPreferences("aglit.browser-profile-owners.v1", android.content.Context.MODE_PRIVATE)
+
 private fun profileUUID(value: String): Boolean = runCatching {
   UUID.fromString(value).toString().equals(value, ignoreCase = true)
 }.getOrDefault(false)
@@ -63,6 +66,18 @@ class MobileBrowserScope(context: ThemedReactContext) : ReactViewGroup(context) 
   var aglitCookies = "{}"
     set(value) { field = value; prepareChildren(this) }
   var aglitOrigin = ""
+  var linuxHandle = ""
+  private fun linuxModule() = (context as? com.facebook.react.uimanager.ThemedReactContext)
+    ?.getNativeModule(MobileLinuxModule::class.java)
+  fun linuxOrigin() = if (profileReady) linuxModule()?.previewOrigin(linuxHandle, computerId) else null
+  fun linuxCookie() = if (profileReady) linuxModule()?.previewCookie(linuxHandle, computerId) else null
+  fun allowsLinux(raw: String): Boolean = runCatching {
+    val uri = java.net.URI(raw)
+    val origin = linuxOrigin() ?: return false
+    uri.scheme == "http" && uri.host == "127.0.0.1" && uri.rawUserInfo == null &&
+      "http://127.0.0.1:${uri.port}" == origin
+  }.getOrDefault(false)
+
   private fun prepareChildren(group: ViewGroup) {
     for (i in 0 until group.childCount) {
       val child = group.getChildAt(i)
@@ -233,6 +248,7 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
         override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
           val url = request.url.toString()
           val inline = !request.isForMainFrame && (url == "about:blank" || url == "about:srcdoc" || request.url.scheme in listOf("data", "blob"))
+          if (owner.allowsLinux(url)) return false
           if (!securePageNavigation(url) && !inline) return true
           return if (inline) false else delegate.shouldOverrideUrlLoading(v, request)
         }
@@ -307,6 +323,18 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
     require(securePageNavigation(address)) { "Enter an HTTPS website address" }
     afterCookies(promise) { runCatching { tab(tabId); web!!.loadUrl(address); promise.resolve(null) }.onFailure { promise.reject("browser", it.message, it) } }
   }
+  fun loopback(address: String, promise: Promise) {
+    val owner = scope() ?: error("Browser unavailable")
+    check(owner === boundScope && owner.allowsLinux(address)) { "Owned Linux preview required" }
+    val cookie = owner.linuxCookie() ?: error("Linux computer closed")
+    val view = web ?: error("Browser unavailable")
+    WebViewCompat.getProfile(view).cookieManager.setCookie(owner.linuxOrigin()!!,
+      "${cookie.first}=${cookie.second}; Path=/; HttpOnly; SameSite=Strict") { accepted ->
+      if (!accepted || scope() !== owner || !owner.allowsLinux(address) || disposed) {
+        promise.reject("browser", "Linux preview capability changed")
+      } else { view.loadUrl(address); promise.resolve(null) }
+    }
+  }
   fun navigation(operation: String) {
     val v = web ?: error("Browser unavailable")
     when (operation) {
@@ -365,7 +393,7 @@ class MobileBrowserScopeManager : ViewGroupManager<MobileBrowserScope>() {
   @ReactProp(name = "profileId") fun profile(view: MobileBrowserScope, value: String?) { view.profileId = value.orEmpty() }
   @ReactProp(name = "aglitCookies") fun cookies(view: MobileBrowserScope, value: String?) { view.aglitCookies = value ?: "{}" }
   @ReactProp(name = "aglitOrigin") fun origin(view: MobileBrowserScope, value: String?) { view.aglitOrigin = value.orEmpty() }
-  @ReactProp(name = "linuxHandle") fun linux(view: MobileBrowserScope, value: String?) {}
+  @ReactProp(name = "linuxHandle") fun linux(view: MobileBrowserScope, value: String?) { view.linuxHandle = value.orEmpty() }
 }
 class MobileBrowserViewManager : SimpleViewManager<MobileBrowserView>() {
   override fun getName() = "MobileBrowserView"
@@ -439,7 +467,7 @@ class MobileBrowserModule(context: ReactApplicationContext) : ReactContextBaseJa
   }
   @ReactMethod fun cancelForTab(id: String, call: String) { UiThreadUtil.runOnUiThread { runCatching { MobileBrowserView.tab(id).cancel(call) } } }
   @ReactMethod fun approveForTab(id: String, request: Double, allow: Boolean) { UiThreadUtil.runOnUiThread { runCatching { MobileBrowserView.tab(id).approve(request.toLong(), allow) } } }
-  @ReactMethod fun loopbackForTab(id: String, address: String, promise: Promise) { promise.reject("unavailable", "Local Linux website previews are not available on Android") }
+  @ReactMethod fun loopbackForTab(id: String, address: String, promise: Promise) = action(id, promise) { it.loopback(address, promise) }
   @ReactMethod fun previewForTab(id: String, message: String, promise: Promise) { promise.reject("unavailable", "Workspace website previews are not available in this Android build") }
   @ReactMethod fun addListener(name: String) {}
   @ReactMethod fun removeListeners(count: Double) {}

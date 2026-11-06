@@ -95,7 +95,7 @@ export interface TerminalProfileLaunchStreamInfo {
 }
 
 export interface TerminalProfileLaunchSession extends TerminalProfileLaunchStreamInfo {
-  agentId?: string;
+  employeeId?: string;
   createdAt?: string;
   workingDirectory?: string;
   shell?: string;
@@ -104,7 +104,7 @@ export interface TerminalProfileLaunchSession extends TerminalProfileLaunchStrea
 export interface TerminalProfileLaunchStats {
   sessionId?: string;
   windowId?: string;
-  agentId?: string;
+  employeeId?: string;
   executionMode?: 'container' | 'unrestricted';
   createdAt?: string | Date;
   lastActivity?: string | Date;

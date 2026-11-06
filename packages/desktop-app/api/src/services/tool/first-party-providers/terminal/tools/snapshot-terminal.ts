@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -14,10 +15,10 @@ export class SnapshotTerminalTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId = context?.agentId?.trim();
+    const employeeId = context?.employeeId?.trim();
     const sessionId = context?.sessionId?.trim();
     const executionId = context?.id?.trim();
-    if (!agentId || !sessionId || !executionId) {
+    if (!employeeId || !sessionId || !executionId) {
       return {
         content: [
           {
@@ -53,17 +54,11 @@ export class SnapshotTerminalTool {
     // New proof producers must persist into the authenticated agent/session namespace.
     // Shared top-level session storage remains readable for legacy history, but cannot
     // mint proof that satisfies a new todo completion.
-    const sessionPath = path.join(
-      PathManager.getUserDataPath(),
-      'agents',
-      agentId,
-      'sessions',
-      sessionId
-    );
+    const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
     fs.mkdirSync(sessionPath, { recursive: true });
     const snapshot = await createTerminalSnapshotProofImage({
       sessionPath,
-      agentId,
+      employeeId,
       sessionId,
       windowId,
       executionId,

@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isPendingNativeApprovalRecord } from '../services/tool/deferred-tool-result-contract';
@@ -8,7 +9,7 @@ import { MAX_DURABLE_JSON_BYTES } from '@aglit-ai/runtime-api/node/approvals/nat
  * Native pending approvals keep their existing authorization path. */
 export function isOwnedToolResult(input: {
   userDataPath: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   deviceId: string;
   workspaceId?: string;
@@ -16,17 +17,17 @@ export function isOwnedToolResult(input: {
   requireUniqueMatch?: boolean;
 }): boolean {
   const safeId = (value: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(value);
-  if (![input.agentId, input.sessionId, input.toolExecutionId].every(safeId))
+  if (![input.employeeId, input.sessionId, input.toolExecutionId].every(safeId))
     throw Error('Closed tool result identity required');
   assertCanonicalChatScope({ userDataPath: input.userDataPath, sessionId: input.sessionId,
-    authorizedAgentId: input.agentId, authorizedDeviceId: input.deviceId, requirePersistedScope: true });
+    authorizedEmployeeId: input.employeeId, authorizedDeviceId: input.deviceId, requirePersistedScope: true });
   const root = fs.realpathSync(input.userDataPath);
   const samePath = (left: string, right: string) => process.platform === 'win32'
     ? left.toLowerCase() === right.toLowerCase() : left === right;
   const suffix = `_${input.toolExecutionId}.json`;
   // Match handleViewToolResult's canonical/top-level then agent-owned precedence.
   for (const sessionPath of [path.join(root, 'sessions', input.sessionId),
-    path.join(root, 'agents', input.agentId, 'sessions', input.sessionId)]) {
+    employeeStoragePath(root, input.employeeId, 'sessions', input.sessionId)]) {
     const directory = path.join(sessionPath, 'tool-use');
     let names: string[];
     try {
@@ -74,7 +75,7 @@ export function isOwnedToolResult(input: {
     const metadata = record.metadata;
     if (isPendingNativeApprovalRecord(record)) return false;
     if (!metadata || typeof metadata.isExecuting !== 'boolean') throw Error('Stored tool execution receipt required');
-    if (record.deviceId !== input.deviceId || metadata.agentId !== input.agentId ||
+    if (record.deviceId !== input.deviceId || metadata.employeeId !== input.employeeId ||
         record.response?._meta?.executionId !== undefined && record.response._meta.executionId !== input.toolExecutionId ||
         metadata.toolUseFileName !== selected.name ||
         typeof metadata.toolUseFilePath !== 'string' || !samePath(metadata.toolUseFilePath, selected.file) ||

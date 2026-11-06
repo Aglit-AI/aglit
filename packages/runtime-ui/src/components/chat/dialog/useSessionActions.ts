@@ -7,7 +7,7 @@ import { p1_todoTools } from '../../../generated/tool-client';
 
 interface UseSessionActionsParams {
   currentSession: SessionConversation | null;
-  agentId?: string | null;
+  employeeId?: string | null;
   sessionId?: string | null;
   refreshQueuedMessages?: (
     targetSessionId?: string,
@@ -27,7 +27,7 @@ interface UseSessionActionsParams {
 
 export function useSessionActions({
   currentSession,
-  agentId,
+  employeeId,
   sessionId,
   refreshQueuedMessages,
   abortStreaming,
@@ -48,11 +48,11 @@ export function useSessionActions({
 
   const handleCancelTodo = useCallback(
     async (todoId: string) => {
-      const targetAgentId = currentSession?.agentId ?? agentId;
+      const targetEmployeeId = currentSession?.employeeId ?? employeeId;
       const targetSessionId = currentSession?.id ?? sessionId;
 
-      if (!targetAgentId || !targetSessionId) {
-        console.warn('[ChatDialog] Cannot cancel todo: missing agentId or sessionId');
+      if (!targetEmployeeId || !targetSessionId) {
+        console.warn('[ChatDialog] Cannot cancel todo: missing employeeId or sessionId');
         return;
       }
 
@@ -69,7 +69,7 @@ export function useSessionActions({
           },
           'User cancelled todo item',
           {
-            agentId: targetAgentId,
+            employeeId: targetEmployeeId,
             sessionId: targetSessionId,
             source: 'user',
             userInitiated: true,
@@ -85,8 +85,8 @@ export function useSessionActions({
       }
     },
     [
-      agentId,
-      currentSession?.agentId,
+      employeeId,
+      currentSession?.employeeId,
       currentSession?.id,
       refreshQueuedMessages,
       sessionId,
@@ -97,11 +97,11 @@ export function useSessionActions({
 
   const handleAddTodo = useCallback(
     async (content: string) => {
-      const targetAgentId = currentSession?.agentId ?? agentId;
+      const targetEmployeeId = currentSession?.employeeId ?? employeeId;
       const targetSessionId = currentSession?.id ?? sessionId;
 
-      if (!targetAgentId || !targetSessionId) {
-        console.warn('[ChatDialog] Cannot add todo: missing agentId or sessionId');
+      if (!targetEmployeeId || !targetSessionId) {
+        console.warn('[ChatDialog] Cannot add todo: missing employeeId or sessionId');
         return;
       }
 
@@ -121,7 +121,7 @@ export function useSessionActions({
           },
           'User added todo item',
           {
-            agentId: targetAgentId,
+            employeeId: targetEmployeeId,
             sessionId: targetSessionId,
             source: 'user',
             userInitiated: true,
@@ -137,8 +137,8 @@ export function useSessionActions({
       }
     },
     [
-      agentId,
-      currentSession?.agentId,
+      employeeId,
+      currentSession?.employeeId,
       currentSession?.id,
       refreshQueuedMessages,
       sessionId,
@@ -166,12 +166,12 @@ export function useSessionActions({
       setCloseResourcesLoading(true);
       await abortStreaming();
 
-      const agentIdentifier = currentSession?.agentId ?? agentId ?? undefined;
+      const employeeIdentifier = currentSession?.employeeId ?? employeeId ?? undefined;
       await executeTool({
         toolName: 'p1_system',
         args: { action: 'stop_session', sessionId: targetSessionId },
         x_aglit_ai_tool_reason: 'UI: Stop chat session',
-        agentId: agentIdentifier,
+        employeeId: employeeIdentifier,
       }).catch(error => {
         console.warn(`⚠️ Failed to cancel session ${targetSessionId}:`, error);
       });
@@ -183,8 +183,8 @@ export function useSessionActions({
     }
   }, [
     abortStreaming,
-    agentId,
-    currentSession?.agentId,
+    employeeId,
+    currentSession?.employeeId,
     currentSession?.id,
     sessionId,
       showError,

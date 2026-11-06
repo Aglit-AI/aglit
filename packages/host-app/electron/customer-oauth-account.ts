@@ -14,6 +14,7 @@ type OAuthAccountDependencies = {
   assertCredentialOwner?(): Promise<unknown>;
   openOAuthUrl(url: string): Promise<void>;
   registerCodeCompletion?(complete:(code:string)=>Promise<void>):()=>void;
+  oauthWindow?(): import('electron').BrowserWindow | null;
 };
 export async function customerOAuthAccount(deps:OAuthAccountDependencies & {provider:CustomerOAuthProvider}) {
   if(!customerOAuthProviders.includes(deps.provider))throw new Error('OAuth provider unavailable');return runOAuthAccount(deps);
@@ -72,10 +73,25 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
     if (deps.provider === 'codex' && deps.mode === 'refresh' && credential)
       await library.refreshCredential();
     if (deps.mode === 'connect') {
-      const login = await library.beginLogin();
+      const login = deps.provider === 'muse' ? await library.beginDeviceLogin() : await library.beginLogin();
       if(deps.provider==='grok')unregisterCodeCompletion=deps.registerCodeCompletion?.(code=>library!.completeLoginCode(code));
       await deps.assertOwner(); deps.signal.throwIfAborted();
-      const deadline = Date.now() + 10 * 60 * 1000;
+      const deadline = Date.now() + ('expiresIn' in login ? login.expiresIn * 1000 : 10 * 60 * 1000);
+      // Meta normally returns a complete browser URL. Its fallback verification
+      // page needs the transient user code; do not persist it or invent a URL.
+      if ('userCode' in login && ![...new URL(login.url).searchParams.values()].includes(login.userCode)) {
+        const { dialog } = await import('electron');
+        await deps.assertOwner(); deps.signal.throwIfAborted();
+        const parent = deps.oauthWindow?.();
+        if (!parent || parent.isDestroyed()) throw new Error('Original provider sign-in window unavailable');
+        const choice = await dialog.showMessageBox(parent, { type: 'info', title: 'Sign in with Muse',
+          signal: AbortSignal.any([deps.signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))]),
+          message: 'Enter this code on the Muse sign-in page', detail: login.userCode,
+          buttons: ['Continue', 'Cancel'], defaultId: 0, cancelId: 1 });
+        await deps.assertOwner(); deps.signal.throwIfAborted();
+        if (choice.response !== 0) throw new Error('Provider sign-in cancelled');
+      }
+      if (Date.now() >= deadline) throw new Error('Provider sign-in did not complete');
       await deps.openOAuthUrl(login.url);
       for (;;) {
         await deps.assertOwner(); deps.signal.throwIfAborted();

@@ -22,9 +22,9 @@ async function pair(t, windows = false) {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-sync-seed-')));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const root = path.join(dir, 'canonical'); await fs.mkdir(root);
-  const scope = deviceId => ({ employeeId: 'employee', agentId: 'root-agent', ownerId: 'owner', deviceId });
+  const scope = deviceId => ({  employeeId: 'root-agent', ownerId: 'owner', deviceId });
   const sourceScope = scope('source-device'), followerScope = scope('follower-device');
-  const endpoint = device_id => ({ device_id, agent_id: 'root-agent', folder_id: 'folder', identity_fingerprint: 'a'.repeat(64) });
+  const endpoint = device_id => ({ device_id, employee_id: 'root-agent', folder_id: 'folder', identity_fingerprint: 'a'.repeat(64) });
   let source, follower, requests = 0;
   const sentToFollower = [];
   const options = (name, own, other) => ({

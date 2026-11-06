@@ -7,7 +7,7 @@ export type PersistentDesktopPublisherRelease = {
 };
 
 export type PersistentDesktopPublisherOrchestration = {
-  agentId: string;
+  employeeId: string;
   deviceId: string;
   displayId?: number | null;
   streamId: string;
@@ -109,7 +109,7 @@ export class PersistentDesktopPublisherLifecycle {
     return [
       request.deviceId,
       request.sessionId,
-      request.agentId,
+      request.employeeId,
       request.streamId,
     ].join('\u001f');
   }

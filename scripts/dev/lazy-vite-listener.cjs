@@ -7,6 +7,7 @@ async function listenLazyVite({port, create}) {
   let starting;
   let vite;
   let closed = false;
+  let reloading = Promise.resolve();
   const sockets = new Set();
   const track = socket => {
     sockets.add(socket);
@@ -52,10 +53,33 @@ async function listenLazyVite({port, create}) {
   });
   return {
     get port() {return listener.address()?.port;},
+    // Config-file-disabled servers cannot reread their original plugin graph via
+    // Vite.restart(). Replace the graph behind this same loopback listener.
+    reload() {
+      reloading = reloading.catch(() => {}).then(async () => {
+        if (closed || !starting) return;
+        const previous = await starting;
+        let candidate;
+        try {
+          candidate = await create();
+          await candidate.listen();
+          if (closed) { await candidate.close(); return; }
+          vite = candidate;
+          starting = Promise.resolve(candidate);
+          previous.ws.send({type: 'full-reload', path: '*'});
+          await previous.close();
+        } catch (error) {
+          await candidate?.close().catch(() => {});
+          throw error;
+        }
+      });
+      return reloading;
+    },
     async close() {
       closed = true;
       const stopped = new Promise(resolve => listener.close(resolve));
       for (const socket of sockets) socket.destroy();
+      await reloading.catch(() => {});
       await starting?.catch(() => {});
       await vite?.close();
       await stopped;

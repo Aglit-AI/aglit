@@ -36,11 +36,11 @@ export function buildTaskLifecycleEvent(
           navigation: {
             kind: 'chat' as const,
             path: buildRemoteBrowserRoutePath('deviceChatSession', {
-              employeeId: source.deviceId,
+              deviceId: source.deviceId,
               sessionId: source.sessionId,
             }),
             sessionId: source.sessionId,
-            agentId: source.agentId,
+            employeeId: source.employeeId,
             deviceId: source.deviceId,
           },
         }
@@ -52,12 +52,12 @@ export function buildTaskLifecycleEvent(
 export function persistTaskLifecycleEvent(
   task: Task,
   previousStatus: Task['status'] | undefined,
-  resolvePath: (agentId: string, sessionId: string) => string
+  resolvePath: (employeeId: string, sessionId: string) => string
 ) {
   const event = buildTaskLifecycleEvent(task, previousStatus, getTaskLifecycleActor());
-  const agentId = task.sequence?.tool?.config?.agentId;
-  if (!event || !agentId || !task.chatSessionId) return;
-  return appendSessionTimelineEntry(resolvePath(agentId, task.chatSessionId), {
+  const employeeId = task.sequence?.tool?.config?.employeeId;
+  if (!event || !employeeId || !task.chatSessionId) return;
+  return appendSessionTimelineEntry(resolvePath(employeeId, task.chatSessionId), {
     role: 'system',
     content: `${event.actorLabel} ${event.action} this task`,
     timestamp: task.updatedAt,

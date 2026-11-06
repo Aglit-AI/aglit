@@ -11,7 +11,7 @@ import {parseCustomerOAuthCodeRequest} from '../../host-setup-shared/src/contrac
 
 /** Same OAuth lifecycle and sealed account vault as Mac; Windows supplies native
  * SID/host custody and the existing Windows record encoding. Never renderer paths. */
-export function createCustomerWindowsOAuthAccounts(deps:{profile:string;resources:string;storage:CustomerWindowsStorage;assertRuntime():void;openOAuthUrl(url:string):Promise<void>}){
+export function createCustomerWindowsOAuthAccounts(deps:{profile:string;resources:string;storage:CustomerWindowsStorage;assertRuntime():void;oauthWindow?():import('electron').BrowserWindow|null;openOAuthUrl(url:string):Promise<void>}){
   const root=path.join(deps.profile,'windows-oauth-accounts-v1'),storage=windowsRecordStorage(deps.storage);
   let owner:string|undefined,key:Buffer|undefined,vault:LocalAccountVault|undefined,pending=false;
   let completeCode:((code:string)=>Promise<void>)|undefined;
@@ -43,7 +43,7 @@ export function createCustomerWindowsOAuthAccounts(deps:{profile:string;resource
       try{return await customerOAuthAccount({provider,mode,ownerId:scope,vault:vault!,signal,
         executable:path.join(deps.resources,'cli-proxy-api','cli-proxy-api.exe'),profileRoot:root,
         assertOwner:async()=>{await live();await assertScope();signal.throwIfAborted();},
-        assertCredentialOwner:live,
+        assertCredentialOwner:live, oauthWindow:deps.oauthWindow,
         registerCodeCompletion(complete){completeCode=async code=>{await live();await assertScope();signal.throwIfAborted();await complete(code);};return()=>{completeCode=undefined;};},
         openOAuthUrl:deps.openOAuthUrl});
       }finally{pending=false;}

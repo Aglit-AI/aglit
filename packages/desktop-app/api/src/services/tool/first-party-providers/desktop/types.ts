@@ -28,7 +28,7 @@ export interface DesktopTool {
  */
 export interface RecordingState {
   sessionId: string;
-  agentId?: string;
+  employeeId?: string;
   pid: number;
   startTime: number;
   outputPath: string;
@@ -48,7 +48,7 @@ export interface RecordingState {
  */
 export interface DesktopSessionRecord {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   startTime: string;
   endTime?: string;
   duration?: number;
@@ -254,6 +254,6 @@ export interface AccessibilityTreeResponse {
  */
 export interface DesktopExecutionContext {
   sessionId?: string;
-  agentId?: string;
+  employeeId?: string;
   workingDirectory?: string;
 }

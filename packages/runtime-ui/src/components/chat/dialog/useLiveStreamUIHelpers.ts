@@ -426,22 +426,6 @@ export function resolveCollapsedPreviewExpansionTarget({
   return desktopStream;
 }
 
-export function shouldMountCollapsedPreviewActivityDialog({
-  isCompactPublicViewport,
-  isMiniChat = false,
-}: {
-  isCompactPublicViewport: boolean;
-  isMiniChat?: boolean;
-}): boolean {
-  if (isMiniChat) {
-    return true;
-  }
-  // Compact public chat already expands the persistent live-stream surface to
-  // fullscreen. Opening ActivityStreamDialog in parallel mounts a second WebRTC
-  // viewer and overflows the JS stack on physical iOS WebViews.
-  return !isCompactPublicViewport;
-}
-
 export function getVisibleCollapsedStreams({
   orderedStreams,
   isPublicLayout,

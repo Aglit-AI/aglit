@@ -264,11 +264,13 @@ export interface PushNotificationPayload {
    */
   imageUrl?: string;
   data?: {
+    /** Endpoint-authorized recipient audience; content redaction must preserve this restriction. */
+    allowedNotificationRecipientEmails?: string[];
     /** Canonical attention identity shared by authenticated SSE and push delivery. */
     eventId?: string;
     /** Producer timestamp; transport delivery must not reset replay freshness. */
     createdAt?: string;
-    agentId?: string;
+    employeeId?: string;
     agentName?: string;
     sessionId?: string;
     taskId?: string;
@@ -373,7 +375,7 @@ export interface PushNotificationAuditAttempt {
 /** Durable, token-free record of one notification dispatch for the authenticated recipient. */
 export interface PushNotificationAuditAttention {
   eventId?: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   deviceId: string;
   taskId?: string;

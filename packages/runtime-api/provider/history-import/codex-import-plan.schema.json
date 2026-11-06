@@ -8,11 +8,11 @@
     "kind": { "const": "aglit-offline-codex-import-plan-v1" },
     "owner": {
       "type": "object", "additionalProperties": false,
-      "required": ["deviceId", "agentId", "accountNamespace", "profileRoot", "employeeRoot"],
+      "required": ["deviceId", "employeeId", "accountNamespace", "profileRoot", "employeeRoot"],
       "properties": {
         "deviceId": { "type": "string", "minLength": 1 },
         "accountNamespace": { "type": "string", "minLength": 1 },
-        "agentId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+        "employeeId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
         "profileRoot": { "type": "string", "minLength": 1 },
         "employeeRoot": { "type": "string", "minLength": 1 }
       }

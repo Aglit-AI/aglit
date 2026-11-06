@@ -20,7 +20,7 @@ export type AgentPreviewTabType =
 
 export interface DailyEvaluationAggregate {
   date: string;
-  agentId: string;
+  employeeId: string;
   agentVersion?: string;
   desktopBuild?: string;
   source?: string;

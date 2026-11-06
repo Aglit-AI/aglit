@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '../identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -10,7 +11,7 @@ export type SessionStopAuditRecord = {
   routeToolOrigin: 'chat_stop_route' | 'p1_system_stop_session';
   requestedTarget: {
     sessionId: string;
-    agentId: string | null;
+    employeeId: string | null;
   };
   taskBinding: {
     taskId: string | null;
@@ -24,9 +25,9 @@ export function createSessionLifecycleService(runtimePaths: { getUserDataPath():
   // Native capabilities are invalidated synchronously before durable terminal writes.
   // A listener cannot delay or cancel Stop persistence, and clearing a terminal state
   // never resurrects a previously approved lease.
-  const terminalListeners = new Set<(sessionId: string, agentId?: string | null, reason?: SessionTerminalReason) => void>();
+  const terminalListeners = new Set<(sessionId: string, employeeId?: string | null, reason?: SessionTerminalReason) => void>();
   const onSessionTerminalState = (
-    listener: (sessionId: string, agentId?: string | null, reason?: SessionTerminalReason) => void
+    listener: (sessionId: string, employeeId?: string | null, reason?: SessionTerminalReason) => void
   ): (() => void) => {
     terminalListeners.add(listener);
     return () => {
@@ -36,21 +37,14 @@ export function createSessionLifecycleService(runtimePaths: { getUserDataPath():
 
   const getSessionConfigPaths = (
     sessionId: string,
-    agentId?: string | null,
+    employeeId?: string | null,
     explicitSessionPath?: string | null
   ): string[] => {
     const paths = new Set<string>();
     if (explicitSessionPath) paths.add(path.join(explicitSessionPath, 'session-config.json'));
-    if (agentId) {
+    if (employeeId) {
       paths.add(
-        path.join(
-          runtimePaths.getUserDataPath(),
-          'agents',
-          agentId,
-          'sessions',
-          sessionId,
-          'session-config.json'
-        )
+        employeeStoragePath(runtimePaths.getUserDataPath(), employeeId, 'sessions', sessionId, 'session-config.json')
       );
     }
     paths.add(path.join(runtimePaths.getUserDataPath(), 'sessions', sessionId, 'session-config.json'));
@@ -60,7 +54,7 @@ export function createSessionLifecycleService(runtimePaths: { getUserDataPath():
   const updateSessionTerminalState = async (
     sessionId: string,
     options: {
-      agentId?: string | null;
+      employeeId?: string | null;
       explicitSessionPath?: string | null;
       reason?: SessionTerminalReason | null;
       stopAudit?: Omit<SessionStopAuditRecord, 'timestamp' | 'taskBinding'> & {
@@ -72,7 +66,7 @@ export function createSessionLifecycleService(runtimePaths: { getUserDataPath():
     let updated = false;
     for (const configPath of getSessionConfigPaths(
       sessionId,
-      options.agentId,
+      options.employeeId,
       options.explicitSessionPath
     )) {
       try {
@@ -131,7 +125,7 @@ export function createSessionLifecycleService(runtimePaths: { getUserDataPath():
     sessionId: string,
     reason: SessionTerminalReason,
     options: {
-      agentId?: string | null;
+      employeeId?: string | null;
       stopAudit?: Omit<SessionStopAuditRecord, 'timestamp' | 'taskBinding'> & {
         timestamp?: string;
         taskBinding?: SessionStopAuditRecord['taskBinding'];
@@ -140,7 +134,7 @@ export function createSessionLifecycleService(runtimePaths: { getUserDataPath():
   ): Promise<boolean> => {
     for (const listener of terminalListeners) {
       try {
-        listener(sessionId, options.agentId, reason);
+        listener(sessionId, options.employeeId, reason);
       } catch {
         console.warn('[SessionLifecycleState] Native terminal cleanup failed');
       }
@@ -150,18 +144,18 @@ export function createSessionLifecycleService(runtimePaths: { getUserDataPath():
 
   const clearSessionTerminalState = (
     sessionId: string,
-    agentId?: string | null,
+    employeeId?: string | null,
     explicitSessionPath?: string | null
   ): Promise<boolean> =>
-    updateSessionTerminalState(sessionId, { agentId, explicitSessionPath, reason: null });
+    updateSessionTerminalState(sessionId, { employeeId, explicitSessionPath, reason: null });
 
   /** An admitted queued turn supersedes completion of the previous turn, never a user Stop. */
   const clearCompletedSessionTerminalState = async (
     sessionId: string,
-    agentId?: string | null,
+    employeeId?: string | null,
     explicitSessionPath?: string | null
   ): Promise<void> => {
-    for (const configPath of getSessionConfigPaths(sessionId, agentId, explicitSessionPath)) {
+    for (const configPath of getSessionConfigPaths(sessionId, employeeId, explicitSessionPath)) {
       // Read inside the config write queue so a Stop written while dispatch waits survives.
       await patchSessionConfigFile(configPath, current =>
         current.terminalReason === 'completed'
@@ -173,11 +167,11 @@ export function createSessionLifecycleService(runtimePaths: { getUserDataPath():
 
   const readSessionTerminalReason = (
     sessionId: string,
-    agentId?: string | null,
+    employeeId?: string | null,
     explicitSessionPath?: string | null,
     invocationStartedAt?: number
   ): SessionTerminalReason | null => {
-    for (const configPath of getSessionConfigPaths(sessionId, agentId, explicitSessionPath)) {
+    for (const configPath of getSessionConfigPaths(sessionId, employeeId, explicitSessionPath)) {
       try {
         const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
         // Read-only migration compatibility. Every subsequent lifecycle write removes these fields.
@@ -217,9 +211,9 @@ export function createSessionLifecycleService(runtimePaths: { getUserDataPath():
 
   const isSessionPersistentlyTerminal = (
     sessionId: string,
-    agentId?: string | null,
+    employeeId?: string | null,
     explicitSessionPath?: string | null
-  ): boolean => readSessionTerminalReason(sessionId, agentId, explicitSessionPath) !== null;
+  ): boolean => readSessionTerminalReason(sessionId, employeeId, explicitSessionPath) !== null;
 
   return { onSessionTerminalState, persistSessionTerminalState, clearSessionTerminalState, clearCompletedSessionTerminalState, readSessionTerminalReason, isSessionPersistentlyTerminal };
 }

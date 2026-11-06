@@ -35,7 +35,7 @@ export function createComputerUseUpdateControl(deps: {
     const file = path.join(deps.root, 'update-activation.json');
     const stat = accepted ? null : fs.lstatSync(file);
     if (stat && (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 65536 ||
-      (process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077))))
+      (process.platform !== 'win32' && (stat.uid !== process.getuid?.() || stat.mode & 0o077))))
       throw Error('Private update activation receipt required');
     const hold = accepted || JSON.parse(fs.readFileSync(file, 'utf8'));
     if (hold.kind !== 'aglit-computer-use-update-activation-v1' || hold.root !== deps.root || hold.profile !== deps.profile ||

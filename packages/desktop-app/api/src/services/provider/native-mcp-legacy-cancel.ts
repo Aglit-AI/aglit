@@ -54,7 +54,7 @@ function immutableDescriptor(file: string, value: string): void {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || read(file).toString() !== value) throw error;
   }
 }
-function requireClearApprovals(database: any, sessionId: string, agentId: string): void {
+function requireClearApprovals(database: any, sessionId: string, employeeId: string): void {
   if (!database.prepare('SELECT namespace FROM storage_migrations WHERE namespace = ?').get('tool-approvals'))
     throw new Error('Durable approval namespace not verified');
   const rows = database.prepare('SELECT key, value FROM storage_entries WHERE namespace = ? AND deleted = 0 LIMIT 513').all('tool-approvals');
@@ -62,9 +62,9 @@ function requireClearApprovals(database: any, sessionId: string, agentId: string
   for (const row of rows) {
     const entry = JSON.parse(row.value);
     if (!entry || typeof entry !== 'object' || Array.isArray(entry) || entry.id !== row.key ||
-        typeof entry.agentId !== 'string' || !entry.agentId || typeof entry.sessionId !== 'string' || !entry.sessionId ||
+        typeof entry.employeeId !== 'string' || !entry.employeeId || typeof entry.sessionId !== 'string' || !entry.sessionId ||
         !['pending','approved','rejected'].includes(entry.status)) throw new Error('Unknown durable approval');
-    if (entry.sessionId === sessionId && (entry.agentId !== agentId || entry.status === 'pending'))
+    if (entry.sessionId === sessionId && (entry.employeeId !== employeeId || entry.status === 'pending'))
       throw new Error('Protected approval prevents legacy abandonment');
   }
 }
@@ -74,11 +74,11 @@ export type LegacyCancelInput = {
 };
 /** Authenticated runtime scope only. No terminality assertion and no pending registry mutation. */
 function nativeMcpLegacyCancelFenced(options: {
-  statePath: string; sessionPath: string; sessionId: string; agentId: string; store: RecoveryApprovalStore;
+  statePath: string; sessionPath: string; sessionId: string; employeeId: string; store: RecoveryApprovalStore;
   input: LegacyCancelInput; inspectVolatileState: () => 'pending' | 'clear' | 'unknown';
 }) {
-  const { statePath, sessionPath, sessionId, agentId, store, input } = options;
-  if (!sessionId || !agentId || path.resolve(statePath) !== path.resolve(sessionPath,'.codex-home','.codex','pending-native-mcp.json'))
+  const { statePath, sessionPath, sessionId, employeeId, store, input } = options;
+  if (!sessionId || !employeeId || path.resolve(statePath) !== path.resolve(sessionPath,'.codex-home','.codex','pending-native-mcp.json'))
     throw new Error('Authenticated original writable session required');
   if (!['preview','request_cancel'].includes(input.mode) || !Array.isArray(input.selectedIds) ||
       !input.selectedIds.length || input.selectedIds.length > 32 || new Set(input.selectedIds).size !== input.selectedIds.length ||
@@ -98,16 +98,16 @@ function nativeMcpLegacyCancelFenced(options: {
     database.exec(input.mode === 'preview' ? 'BEGIN' : 'BEGIN IMMEDIATE');
     transaction = true;
     const check = () => {
-      if (inspectApprovalProjection(sessionPath,agentId,true).status !== 'clear')
+      if (inspectApprovalProjection(sessionPath,employeeId,true).status !== 'clear')
         throw new Error('Complete exact-scope approval coverage required');
-      if (options.inspectVolatileState() !== 'clear' || inspectRecoverySession(sessionPath, agentId) !== 'clear')
+      if (options.inspectVolatileState() !== 'clear' || inspectRecoverySession(sessionPath, employeeId) !== 'clear')
         throw new Error('Protected approval, human hold or unknown runtime state prevents abandonment');
-      requireClearApprovals(database, sessionId, agentId);
+      requireClearApprovals(database, sessionId, employeeId);
     };
     check();
     const selected = [...input.selectedIds].sort();
     const initial = snapshot(statePath, selected);
-    const approvalCoverage = inspectApprovalProjection(sessionPath,agentId,true);
+    const approvalCoverage = inspectApprovalProjection(sessionPath,employeeId,true);
     const result = { action: 'native_mcp_legacy_cancel' as const, status: 'preview' as 'preview' | 'operator_abandoned',
       snapshot_sha256: initial.snapshotSha256, selected_ids: selected, ownership: 'unknown' as const, registry_mutated: false as const };
     if (input.mode === 'preview') {
@@ -115,12 +115,12 @@ function nativeMcpLegacyCancelFenced(options: {
       return result;
     }
     if (initial.snapshotSha256 !== input.expectedSnapshotSha256) throw new Error('Legacy recovery snapshot changed; preview again');
-    const receiptKey = sha(sessionId + '\0' + agentId + '\0' + initial.baseSha256 + '\0' + selected.join('\0'));
+    const receiptKey = sha(sessionId + '\0' + employeeId + '\0' + initial.baseSha256 + '\0' + selected.join('\0'));
     const previous = database.prepare('SELECT value, deleted FROM storage_entries WHERE namespace = ? AND key = ?').get(NAMESPACE, receiptKey);
     if (previous) {
       if (previous.deleted) throw new Error('Immutable abandonment receipt was changed');
       const receipt = JSON.parse(previous.value);
-      if (receipt.sessionId !== sessionId || receipt.agentId !== agentId || receipt.baseSha256 !== initial.baseSha256 ||
+      if (receipt.sessionId !== sessionId || receipt.employeeId !== employeeId || receipt.baseSha256 !== initial.baseSha256 ||
           JSON.stringify(receipt.selectedIds) !== JSON.stringify(selected) || receipt.event !== 'operator_abandoned')
         throw new Error('Immutable abandonment receipt mismatch');
       check();
@@ -130,13 +130,13 @@ function nativeMcpLegacyCancelFenced(options: {
     }
     const eventId = randomUUID(), now = Date.now();
     const receipt = { schemaVersion: 1, event: 'operator_abandoned', eventId, observedAt: new Date(now).toISOString(),
-      sessionId, agentId, baseSha256: initial.baseSha256, snapshotSha256: initial.snapshotSha256,
+      sessionId, employeeId, baseSha256: initial.baseSha256, snapshotSha256: initial.snapshotSha256,
       selectedIds: selected, reason: input.reason!.trim(), originalBaseBase64: initial.bytes.toString('base64'), approvalCoverage,
       generationInventory: initial.generations, ownership: 'unknown', toolOutcome: 'unknown', humanStop: false };
     // Immutable evidence and authorization commit together under the real approval writer lock.
     // The descriptor alone cannot authorize exclusions: the hook requires this committed exact receipt.
     immutableDescriptor(statePath + '.recovery.json', JSON.stringify({ schemaVersion: 1,
-      sessionId, agentId, sessionPath, databasePath: fs.realpathSync(store.filePath) }));
+      sessionId, employeeId, sessionPath, databasePath: fs.realpathSync(store.filePath) }));
     database.prepare('INSERT INTO storage_entries(namespace,key,value,deleted,updated_at) VALUES (?,?,?,0,?)')
       .run(NAMESPACE, receiptKey, JSON.stringify(receipt), now);
     check();
@@ -155,7 +155,7 @@ export function nativeMcpLegacyCancel(options: Parameters<typeof nativeMcpLegacy
 
 /** Self-contained JavaScript after transpilation; embedded in the generated stop hook. */
 export function applyLegacyCancellationOverlay(statePath: string, pending: string[],
-  coverage: (sessionPath: string, agentId: string) => { status: string }): string[] {
+  coverage: (sessionPath: string, employeeId: string) => { status: string }): string[] {
   const fs = require('fs'), path = require('path'), crypto = require('crypto');
   const descriptorPath = statePath + '.recovery.json';
   if (!fs.existsSync(descriptorPath)) return pending;
@@ -167,14 +167,14 @@ export function applyLegacyCancellationOverlay(statePath: string, pending: strin
   };
   const descriptor = JSON.parse(read(descriptorPath).toString());
   if (!descriptor || descriptor.schemaVersion !== 1 || typeof descriptor.sessionId !== 'string' || !descriptor.sessionId ||
-      typeof descriptor.agentId !== 'string' || !descriptor.agentId || typeof descriptor.sessionPath !== 'string' ||
+      typeof descriptor.employeeId !== 'string' || !descriptor.employeeId || typeof descriptor.sessionPath !== 'string' ||
       typeof descriptor.databasePath !== 'string' || !path.isAbsolute(descriptor.databasePath) ||
       path.resolve(statePath) !== path.resolve(descriptor.sessionPath,'.codex-home','.codex','pending-native-mcp.json'))
     throw new Error('Recovery authority mismatch');
   const config = JSON.parse(read(path.join(descriptor.sessionPath,'session-config.json')).toString());
-  if (coverage(descriptor.sessionPath,descriptor.agentId).status !== 'clear')
+  if (coverage(descriptor.sessionPath,descriptor.employeeId).status !== 'clear')
     throw new Error('Approval projection coverage unknown or pending');
-  if (config.agentId !== descriptor.agentId || config.pausedByUser === true || config.terminalReason === 'stopped' ||
+  if (config.employeeId !== descriptor.employeeId || config.pausedByUser === true || config.terminalReason === 'stopped' ||
       config.terminalReason === 'cancelled' || (config.terminalReason != null && config.terminalReason !== 'completed'))
     throw new Error('Protected original session hold');
   const bytes = read(statePath), baseSha256 = sha(bytes);
@@ -193,9 +193,9 @@ export function applyLegacyCancellationOverlay(statePath: string, pending: strin
     for (const row of approvals) {
       const value = JSON.parse(row.value);
       if (!value || typeof value !== 'object' || Array.isArray(value) || value.id !== row.key ||
-          typeof value.agentId !== 'string' || !value.agentId || typeof value.sessionId !== 'string' || !value.sessionId ||
+          typeof value.employeeId !== 'string' || !value.employeeId || typeof value.sessionId !== 'string' || !value.sessionId ||
           !['pending','approved','rejected'].includes(value.status)) throw new Error('Approval state unknown');
-      if (value.sessionId === descriptor.sessionId && (value.agentId !== descriptor.agentId || value.status === 'pending'))
+      if (value.sessionId === descriptor.sessionId && (value.employeeId !== descriptor.employeeId || value.status === 'pending'))
         throw new Error('Protected original approval');
     }
     const rows = database.prepare('SELECT key,value FROM storage_entries WHERE namespace = ? AND deleted = 0 LIMIT 65')
@@ -204,13 +204,13 @@ export function applyLegacyCancellationOverlay(statePath: string, pending: strin
     const excluded = new Set<string>();
     for (const row of rows) {
       const receipt = JSON.parse(row.value);
-      if (receipt.sessionId !== descriptor.sessionId || receipt.agentId !== descriptor.agentId || receipt.baseSha256 !== baseSha256) continue;
+      if (receipt.sessionId !== descriptor.sessionId || receipt.employeeId !== descriptor.employeeId || receipt.baseSha256 !== baseSha256) continue;
       if (receipt.schemaVersion !== 1 || receipt.event !== 'operator_abandoned' || receipt.ownership !== 'unknown' ||
           receipt.toolOutcome !== 'unknown' || receipt.humanStop !== false || !Array.isArray(receipt.selectedIds) ||
           !receipt.selectedIds.length || receipt.selectedIds.length > 32 || new Set(receipt.selectedIds).size !== receipt.selectedIds.length ||
           receipt.selectedIds.some((id: any) => typeof id !== 'string' || !/^exec-[a-f0-9-]{36}$/.test(id) || !pending.includes(id)) ||
           sha(Buffer.from(receipt.originalBaseBase64,'base64')) !== baseSha256 ||
-          row.key !== sha(descriptor.sessionId+'\0'+descriptor.agentId+'\0'+baseSha256+'\0'+receipt.selectedIds.join('\0')))
+          row.key !== sha(descriptor.sessionId+'\0'+descriptor.employeeId+'\0'+baseSha256+'\0'+receipt.selectedIds.join('\0')))
         throw new Error('Invalid immutable abandonment receipt');
       receipt.selectedIds.forEach((id: string) => excluded.add(id));
     }

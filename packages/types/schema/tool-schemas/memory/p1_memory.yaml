@@ -185,7 +185,7 @@ $defs:
       browserProfileId:
         type: string
         description: Associated profile ID.
-      agentId:
+      employeeId:
         type: string
         description: Agent that owns the session.
       windowId:
@@ -198,7 +198,7 @@ $defs:
     required:
       - sessionId
       - browserProfileId
-      - agentId
+      - employeeId
       - windowId
       - createdAt
     additionalProperties: false
@@ -211,7 +211,7 @@ $defs:
       resourceId:
         type: string
         description: Resource identifier.
-      agentId:
+      employeeId:
         type: string
         description: Agent that owns the resource.
       url:
@@ -226,7 +226,7 @@ $defs:
     required:
       - sessionId
       - resourceId
-      - agentId
+      - employeeId
       - registeredAt
     additionalProperties: false
   DesktopSession:
@@ -241,7 +241,7 @@ $defs:
       profileId:
         type: string
         description: Associated desktop app profile ID.
-      agentId:
+      employeeId:
         type: string
         description: Agent that owns the session.
       appId:
@@ -299,7 +299,7 @@ $defs:
       importSource:
         type: object
         properties:
-          agentId:
+          employeeId:
             type: string
             description: Agent ID.
           importedAt:
@@ -460,7 +460,7 @@ $defs:
       profileId:
         type: string
         description: Associated profile ID.
-      agentId:
+      employeeId:
         type: string
         description: Agent that owns the session.
       windowId:
@@ -503,7 +503,7 @@ $defs:
       resourceId:
         type: string
         description: Resource identifier.
-      agentId:
+      employeeId:
         type: string
         description: Agent that owns the resource.
       windowId:
@@ -518,7 +518,7 @@ $defs:
     required:
       - sessionId
       - resourceId
-      - agentId
+      - employeeId
       - registeredAt
     additionalProperties: false
   DesktopAppProfile:
@@ -615,7 +615,7 @@ $defs:
       resourceId:
         type: string
         description: Resource identifier.
-      agentId:
+      employeeId:
         type: string
         description: Agent that owns the resource.
       appId:
@@ -636,7 +636,7 @@ $defs:
     required:
       - sessionId
       - resourceId
-      - agentId
+      - employeeId
       - appId
       - registeredAt
     additionalProperties: false

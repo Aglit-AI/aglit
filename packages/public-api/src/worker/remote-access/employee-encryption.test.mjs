@@ -45,17 +45,17 @@ const fixture = {
       employeeTeams: [{ managerDeviceId: 'source', icDeviceIds: ['target'] }],
       deviceAssignments: [
         {
-          employeeId: 'manager',
+
           primaryLaptopDeviceId: 'source',
           primaryLaptopPublicKey: sourceKey.publicKey,
-          agentId: 'manager-agent',
+          employeeId: 'manager-agent',
         },
         {
-          employeeId: 'employee',
+
           managerEmployeeId: 'manager',
           primaryLaptopDeviceId: 'target',
           primaryLaptopPublicKey: targetKey.publicKey,
-          agentId: 'target-agent',
+          employeeId: 'target-agent',
         },
       ],
     },
@@ -160,7 +160,7 @@ test('no key, substituted response, bad signature, unregistered target and plain
   const sealed = cryptoApi.sealManagedDeviceEnvelope(requestOptions.body, targetKey.publicKey, {
     sourceDeviceId: 'source',
     targetDeviceId: 'target',
-    agentId: 'target-agent',
+    employeeId: 'target-agent',
     method: 'POST',
     path,
   }).envelope;

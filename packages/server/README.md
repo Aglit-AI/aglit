@@ -2,7 +2,7 @@
 
 Self-hosted, single-instance Aglit API/auth gateway and outbound device relay. Runs on Unix with Node 24+, listening only on loopback. Put your HTTPS reverse proxy in front. Configure company-owned OIDC servers or a company-owned Google OAuth web client; no Aglit Google, Stripe or Cloudflare credentials are needed. Storage stays in the supplied private state directory. No Cloudflare deployment or resource provisioning occurs.
 
-Internal and unpublished. The standalone connector is available; native Desktop/Mobile endpoint selection and login handoff remain pending.
+Internal and unpublished. Updated source clients include company endpoint selection and OIDC login. Existing released apps require a release containing these changes. Native Desktop starts the outbound company relay after the user enables Anywhere Access through its existing local OS-authenticated settings.
 
 ## Quick start: company endpoint and login
 
@@ -34,9 +34,27 @@ Create the state directory with mode 0700. Installation signing keys are generat
 
 The CLI starts a child with a minimal environment, rather than forwarding shell credentials. It reads the explicit secret file into memory and Worker bindings; it never writes it to an env file or prints its values. Runtime logs are disabled to prevent upstream errors leaking credentials. Hosted Aglit configuration is never loaded.
 
-Desktop/Mobile users will select the public origin and sign in through the advertised provider after the native app update; they should not need environment variables. That production-app flow is not implemented by this package alone.
+Users open Account Management → Account server, enter the public HTTPS origin, choose Check server → Use this server, then Continue with their advertised provider. Sign out before switching servers. The source app also exposes `/account/server` for setup before sign-in. Native Mobile offers Use a company server on its login page; changing its server requires closing and reopening the app before login. No client environment variables are needed for this selection. These changes require an updated app build; installing this server package alone does not update an existing production app.
+
+When a browser UI is served from a separate origin, explicitly list that exact HTTPS origin in `clientOrigins` in server.json. No wildcard origins are supported. Native login uses a short-lived, one-use PKCE exchange; provider credentials stay on the server and existing account credentials are never forwarded to the new endpoint.
+
+The API endpoint is separate from the trusted app UI. Selecting a company server must not give that server native-renderer authority. This package contains no UI assets; Mobile retains its configured trusted renderer. A fully disconnected Mobile UI deployment has not been qualified.
 
 ## Connect a desktop outward
+
+In an updated native Desktop, select the company account server, sign in, then enable Anywhere Access in local settings and complete OS authentication. Desktop supervises its own outbound relay using its existing device key; no exported private key or separate connector file is needed.
+
+The updated `aglit` CLI uses the same native account-provider controller:
+
+```sh
+aglit account-server --server https://aglit.company.com
+aglit account-server --auth-provider work
+aglit account-server --json
+```
+
+Sign out before changing servers. `--auth-provider` is the configured provider ID, including a company-owned Google OIDC provider. It is separate from AI model providers. These commands do not bypass local OS approval for Anywhere Access.
+
+For an independently supervised connector (advanced):
 
 Enroll the desktop's existing public identity through normal authenticated device registration and enable Anywhere Access. A device ID alone is not enrollment. On that desktop, create an operator-owned, mode-0600 connector configuration outside the package and source checkout:
 
@@ -59,7 +77,7 @@ The connector makes an authenticated outbound WSS connection. No inbound desktop
 
 For a private CA, set `trustedCaFile` to the local CA PEM file, with the same private-file permissions. TLS verification stays enabled. HTTP/WS is allowed only on explicit loopback development with `allowLoopbackHttp: true`. WSS is transport encryption to the company relay; it does not itself hide traffic from the server operator.
 
-Automatic Desktop connector supervision, native endpoint selection and native login handoff still need integration/release. A transport check is not native Desktop/Mobile E2E acceptance.
+Automatic Desktop connector supervision, endpoint selection, origin-bound worker-key pinning and PKCE login handoff are implemented in source. The isolated development qualification completed company OIDC login, native OS approval, outbound relay connection, owner-approved viewer pairing, advancing 1024×576 desktop video, full-screen expansion and reversible keyboard input from a separate Windows browser through the company API. This used an explicit loopback development origin forwarded between machines; it does not qualify public production TLS or Mobile. Mobile qualification remains a release gate.
 
 ## Optional license and login reporting
 
@@ -69,7 +87,7 @@ A valid signed enterprise license disables **all** of this login reporting, incl
 
 ## Publisher build and inspection
 
-This package is not published yet (`private: true`). Production release is gated on selecting Aglit's licensing public key, production/backup/security qualification, and the native app server-selection and auth-handoff work. Browser/API verification does not establish native Desktop/Mobile onboarding. The current runtime uses embedded workerd through Miniflare; it is a single-instance implementation, not a qualified HA server. No web UI assets are included. The internal fleet/release UI is deliberately excluded; normal authenticated device-owned Pipeline transport is retained. Private tailnet hostnames are rejected by the artifact scan.
+This package is not published yet (`private: true`). Production release is gated on selecting Aglit's licensing public key, production/backup/security qualification, and native build/device qualification for server selection and auth handoff. The documented development Desktop qualification does not establish production Desktop releases or Mobile onboarding. The current runtime uses embedded workerd through Miniflare; it is a single-instance implementation, not a qualified HA server. No web UI assets are included. The internal fleet/release UI is deliberately excluded; normal authenticated device-owned Pipeline transport is retained. Private tailnet hostnames are rejected by the artifact scan.
 
 From the canonical checkout, run `node packages/server/scripts/build.cjs --license-public-key /absolute/reviewed-publisher-public-key.pem`. The build requires an Ed25519 PUBLIC key; private keys are rejected. It compiles/minifies the real Public API in a clean temporary configuration, excluding hosted vars, resource IDs, environment files and source maps. Only local `--dry-run` compilation occurs.
 

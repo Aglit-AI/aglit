@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
 import {
   hasAuthenticatedEmployeeTaskDelegation,
@@ -42,7 +43,6 @@ import { RemoteAccessAssetsServer } from './routers/remote-access-assets-server'
 import { createRemoteAccessRouter } from './routers/remote-access-router';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router';
 import { createRemoteAccessWebhookRouter } from './routers/remote-access-webhook-router';
-import { createWorkspaceRouter } from './routers/workspaces-router';
 import type {
   ConversationSummary,
   RemoteClientSession,
@@ -51,12 +51,12 @@ import type {
 import {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
   REMOTE_ACCESS_PREFIXES,
-  ROOT_AGENT_ID,
+  ROOT_EMPLOYEE_ID,
   buildRuntimeApiPath,
 } from '@aglit-ai/types';
-import { AgentManagementService } from './services/agent/agent-management-service';
+import { EmployeeManagementService } from './services/agent/employee-management-service';
 import { ChatHistoryService } from './services/chat/chat-history-service';
-import { readSessionAgentIdFromPath } from './services/chat/session-path-resolver';
+import { readSessionEmployeeIdFromPath } from './services/chat/session-path-resolver';
 import { resumePausedSession } from './services/chat/chat-orchestrator-service';
 import { getCandidateChatEventReadiness } from './services/deploy/candidate-chat-event-readiness';
 import { PendingUserMessageService } from './services/chat/pending-user-message-service';
@@ -66,7 +66,7 @@ import { FileStorageManager } from './services/core/file-storage-manager';
 import { WindowRecordingService } from './services/core/window/window-recording-service';
 import { TaskService } from './services/task/task-service';
 import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service';
-import { resolveManagedWorkspacePrimaryAgentId } from './services/workspace/workspace-service';
+import { resolveManagedWorkspacePrimaryEmployeeId } from './services/workspace/workspace-service';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
@@ -100,10 +100,10 @@ import { voiceWebSocketService } from './services/voice/voice-websocket-service'
 const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 const REMOTE_ACCESS_SHELL_PREFIX = '/remote-access';
 const LOOPBACK_SESSION_ASSETS_PROXY_PREFIX = '/session-assets-proxy';
-const DEVICE_LATEST_FRAME_AGENT_ID = ROOT_AGENT_ID;
+const DEVICE_LATEST_FRAME_EMPLOYEE_ID = ROOT_EMPLOYEE_ID;
 const DEVICE_LATEST_FRAME_SESSION_ID = 'device-latest-frame';
 const DEVICE_LATEST_FRAME_SEGMENTS = [
-  DEVICE_LATEST_FRAME_AGENT_ID,
+  DEVICE_LATEST_FRAME_EMPLOYEE_ID,
   DEVICE_LATEST_FRAME_SESSION_ID,
   'desktop',
   'latest.png',
@@ -139,26 +139,10 @@ let latestDeviceFrameInFlight: Promise<Buffer> | null = null;
 let latestDeviceFrameLastFailure: { failedAt: number; message: string } | null = null;
 
 const getPersistedLatestDeviceFramePath = (): string =>
-  path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    DEVICE_LATEST_FRAME_AGENT_ID,
-    'sessions',
-    DEVICE_LATEST_FRAME_SESSION_ID,
-    'desktop',
-    'latest.png'
-  );
+  employeeStoragePath(PathManager.getUserDataPath(), DEVICE_LATEST_FRAME_EMPLOYEE_ID, 'sessions', DEVICE_LATEST_FRAME_SESSION_ID, 'desktop', 'latest.png');
 
 const getPersistedLatestDeviceFrameMetadataPath = (): string =>
-  path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    DEVICE_LATEST_FRAME_AGENT_ID,
-    'sessions',
-    DEVICE_LATEST_FRAME_SESSION_ID,
-    'desktop',
-    'latest.json'
-  );
+  employeeStoragePath(PathManager.getUserDataPath(), DEVICE_LATEST_FRAME_EMPLOYEE_ID, 'sessions', DEVICE_LATEST_FRAME_SESSION_ID, 'desktop', 'latest.json');
 
 const readPersistedLatestDeviceFrame = async (): Promise<Buffer | null> => {
   try {
@@ -189,7 +173,7 @@ const writePersistedLatestDeviceFrame = async (buffer: Buffer): Promise<void> =>
           updatedAt,
           source: 'remote_access_latest_frame_capture',
           latestFramePath: `/session-assets/${encodeURIComponent(
-            DEVICE_LATEST_FRAME_AGENT_ID
+            DEVICE_LATEST_FRAME_EMPLOYEE_ID
           )}/${encodeURIComponent(DEVICE_LATEST_FRAME_SESSION_ID)}/desktop/latest.png`,
         },
         null,
@@ -629,7 +613,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Get services from DI container
   const getRemoteAccessService = (): RemoteAccessService =>
     container.resolve<RemoteAccessService>('RemoteAccessService');
-  const agentManagementSvc = container.resolve<AgentManagementService>('AgentManagementService');
+  const agentManagementSvc = container.resolve<EmployeeManagementService>('EmployeeManagementService');
   const getStorageManager = (): FileStorageManager => {
     try {
       return container.resolve<FileStorageManager>('FileStorageManager');
@@ -724,8 +708,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return undefined;
   };
 
-  const extractAgentIdFromApiPath = (req: any): string | null => {
-    const readPathAgentId = (pathname: string): string | null => {
+  const extractEmployeeIdFromApiPath = (req: any): string | null => {
+    const readPathEmployeeId = (pathname: string): string | null => {
       const match = pathname.match(/(?:^|\/)agents\/([^/?#]+)(?:\/|$)/);
       if (!match) {
         return null;
@@ -739,15 +723,15 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     const body = req?.body;
     if (body && typeof body === 'object' && !Array.isArray(body)) {
-      const bodyAgentId = (body as { agentId?: unknown }).agentId;
-      if (typeof bodyAgentId === 'string' && bodyAgentId.trim().length > 0) {
-        return bodyAgentId.trim();
+      const bodyEmployeeId = (body as { employeeId?: unknown }).employeeId;
+      if (typeof bodyEmployeeId === 'string' && bodyEmployeeId.trim().length > 0) {
+        return bodyEmployeeId.trim();
       }
     }
 
-    const queryAgentId = req?.query?.agentId;
-    if (typeof queryAgentId === 'string' && queryAgentId.trim().length > 0) {
-      return queryAgentId.trim();
+    const queryEmployeeId = req?.query?.employeeId;
+    if (typeof queryEmployeeId === 'string' && queryEmployeeId.trim().length > 0) {
+      return queryEmployeeId.trim();
     }
 
     const originalUrl =
@@ -762,13 +746,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     try {
       const parsed = new URL(originalUrl, 'http://localhost');
-      return readPathAgentId(parsed.pathname);
+      return readPathEmployeeId(parsed.pathname);
     } catch {
-      return readPathAgentId(originalUrl);
+      return readPathEmployeeId(originalUrl);
     }
   };
 
-  const resolveWorkspaceReferenceAgentId = async (workspaceId: string): Promise<string | null> => {
+  const resolveWorkspaceReferenceEmployeeId = async (workspaceId: string): Promise<string | null> => {
     const trimmedWorkspaceId = workspaceId.trim();
     if (!trimmedWorkspaceId) {
       return null;
@@ -776,7 +760,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     try {
       const storageManager = getStorageManager();
-      return await resolveManagedWorkspacePrimaryAgentId(storageManager, trimmedWorkspaceId);
+      return await resolveManagedWorkspacePrimaryEmployeeId(storageManager, trimmedWorkspaceId);
     } catch (error) {
       console.warn(
         `⚠️ [RemoteAccess] Failed to resolve primary assistant for workspace ${trimmedWorkspaceId}:`,
@@ -787,21 +771,15 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return null;
   };
 
-  const doesSessionExistForAgent = (agentId: string, sessionId: string): boolean => {
-    const normalizedAgentId = agentId.trim();
+  const doesSessionExistForAgent = (employeeId: string, sessionId: string): boolean => {
+    const normalizedEmployeeId = employeeId.trim();
     const normalizedSessionId = sessionId.trim();
-    if (!normalizedAgentId || !normalizedSessionId) {
+    if (!normalizedEmployeeId || !normalizedSessionId) {
       return false;
     }
     try {
       const storageManager = getStorageManager();
-      const sessionPath = path.join(
-        storageManager.userDataPath,
-        'agents',
-        normalizedAgentId,
-        'sessions',
-        normalizedSessionId
-      );
+      const sessionPath = employeeStoragePath(storageManager.userDataPath, normalizedEmployeeId, 'sessions', normalizedSessionId);
       return fs.existsSync(sessionPath) && fs.statSync(sessionPath).isDirectory();
     } catch {
       return false;
@@ -810,32 +788,32 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const resolvePersistedSessionAgentCandidates = (
     sessionId: string,
-    explicitAgentId?: string | null
+    explicitEmployeeId?: string | null
   ): string[] => {
     const normalizedSessionId = sessionId.trim();
-    const normalizedExplicitAgentId = explicitAgentId?.trim() || '';
+    const normalizedExplicitEmployeeId = explicitEmployeeId?.trim() || '';
     if (!normalizedSessionId) {
       return [];
     }
 
     if (
-      normalizedExplicitAgentId &&
-      doesSessionExistForAgent(normalizedExplicitAgentId, normalizedSessionId)
+      normalizedExplicitEmployeeId &&
+      doesSessionExistForAgent(normalizedExplicitEmployeeId, normalizedSessionId)
     ) {
-      return [normalizedExplicitAgentId];
+      return [normalizedExplicitEmployeeId];
     }
 
     try {
       const storageManager = getStorageManager();
       const canonicalPath = path.join(storageManager.userDataPath, 'sessions', normalizedSessionId);
       if (fs.existsSync(canonicalPath) && fs.statSync(canonicalPath).isDirectory()) {
-        const canonicalAgentId = readSessionAgentIdFromPath(canonicalPath);
-        if (canonicalAgentId) {
-          return [canonicalAgentId];
+        const canonicalEmployeeId = readSessionEmployeeIdFromPath(canonicalPath);
+        if (canonicalEmployeeId) {
+          return [canonicalEmployeeId];
         }
       }
-      if (normalizedExplicitAgentId) {
-        return [normalizedExplicitAgentId];
+      if (normalizedExplicitEmployeeId) {
+        return [normalizedExplicitEmployeeId];
       }
       return [];
     } catch {
@@ -843,10 +821,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  const resolvePersistedSessionAgentId = (
+  const resolvePersistedSessionEmployeeId = (
     sessionId: string,
-    explicitAgentId?: string | null
-  ): string | null => resolvePersistedSessionAgentCandidates(sessionId, explicitAgentId)[0] ?? null;
+    explicitEmployeeId?: string | null
+  ): string | null => resolvePersistedSessionAgentCandidates(sessionId, explicitEmployeeId)[0] ?? null;
   const isReferenceScopedRemoteAccess = (req: any): boolean =>
     req?.apiKeyValidationSource === 'aglit_reference' || Boolean(req?.aglitAccess?.workspaceId);
   const rejectReferenceScopedAccess = (res: any, resourceLabel: string) =>
@@ -1127,19 +1105,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     const expectedReferenceId = extractExpectedAglitReferenceId(req);
-    const isWorkspaceReferenceIconRequest =
-      req.method === 'GET' &&
-      typeof expectedReferenceId === 'string' &&
-      expectedReferenceId.trim().length > 0 &&
-      typeof req.path === 'string' &&
-      req.path === `/workspaces/${encodeURIComponent(expectedReferenceId.trim())}/icon`;
-    const requestedReferenceIdFromPath =
-      typeof req.path === 'string'
-        ? (req.path.match(/\/workspaces\/([^/]+)\/icon$/)?.[1] ?? '')
-        : '';
-    const requestedReferenceId =
-      (typeof req.params?.workspaceId === 'string' ? req.params.workspaceId.trim() : '') ||
-      (requestedReferenceIdFromPath ? decodeURIComponent(requestedReferenceIdFromPath) : '');
+    const requestedReferenceId = typeof req.params?.workspaceId === 'string'
+      ? req.params.workspaceId.trim() : '';
     const isWorkspaceScopeRequest =
       typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX);
 
@@ -1184,35 +1151,35 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       hostWithoutPort === '::1' ||
       hostWithoutPort.endsWith('.localhost');
 
-    let agentId =
-      typeof req.resolvedAgent?.agentId === 'string' && req.resolvedAgent.agentId.trim().length > 0
-        ? req.resolvedAgent.agentId.trim()
+    let employeeId =
+      typeof req.resolvedAgent?.employeeId === 'string' && req.resolvedAgent.employeeId.trim().length > 0
+        ? req.resolvedAgent.employeeId.trim()
         : null;
 
-    if (!agentId) {
-      const requestAgentId = extractAgentIdFromApiPath(req);
-      if (requestAgentId) {
-        agentId = requestAgentId;
+    if (!employeeId) {
+      const requestEmployeeId = extractEmployeeIdFromApiPath(req);
+      if (requestEmployeeId) {
+        employeeId = requestEmployeeId;
         req.resolvedAgent = {
           ...(req.resolvedAgent ?? {}),
-          agentId: requestAgentId,
-          subdomainHash: req.resolvedAgent?.subdomainHash ?? requestAgentId,
+          employeeId: requestEmployeeId,
+          subdomainHash: req.resolvedAgent?.subdomainHash ?? requestEmployeeId,
           isVerified: req.resolvedAgent?.isVerified ?? false,
         };
       }
     }
 
-    if (!agentId && isLoopbackHost) {
-      const queryAgentId =
-        typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
-          ? req.query.agentId.trim()
+    if (!employeeId && isLoopbackHost) {
+      const queryEmployeeId =
+        typeof req.query?.employeeId === 'string' && req.query.employeeId.trim().length > 0
+          ? req.query.employeeId.trim()
           : null;
-      if (queryAgentId) {
-        agentId = queryAgentId;
+      if (queryEmployeeId) {
+        employeeId = queryEmployeeId;
         req.resolvedAgent = {
           ...(req.resolvedAgent ?? {}),
-          agentId: queryAgentId,
-          subdomainHash: `loopback-${queryAgentId}`,
+          employeeId: queryEmployeeId,
+          subdomainHash: `loopback-${queryEmployeeId}`,
           isVerified: false,
         };
       }
@@ -1220,62 +1187,54 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     if (expectedReferenceId) {
       const referenceLookupStartedAt = Date.now();
-      const workspaceAgentId = await resolveWorkspaceReferenceAgentId(expectedReferenceId);
+      const workspaceEmployeeId = await resolveWorkspaceReferenceEmployeeId(expectedReferenceId);
       if (isChatsInitRequest) {
         logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:reference-agent', {
           expectedReferenceId,
-          resolved: Boolean(workspaceAgentId),
+          resolved: Boolean(workspaceEmployeeId),
           elapsedMs: Date.now() - referenceLookupStartedAt,
           totalMs: Date.now() - chatsInitStartedAt,
         });
       }
-      if (workspaceAgentId) {
-        agentId = workspaceAgentId;
+      if (workspaceEmployeeId) {
+        employeeId = workspaceEmployeeId;
         req.resolvedAgent = {
           ...(req.resolvedAgent ?? {}),
-          agentId: workspaceAgentId,
-          subdomainHash: workspaceAgentId,
+          employeeId: workspaceEmployeeId,
+          subdomainHash: workspaceEmployeeId,
           isVerified: true,
         };
       }
     }
 
-    if (!agentId) {
-      agentId = ROOT_AGENT_ID;
+    if (!employeeId) {
+      employeeId = (await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee()).id;
       req.resolvedAgent = {
         ...(req.resolvedAgent ?? {}),
-        agentId: ROOT_AGENT_ID,
-        subdomainHash: req.resolvedAgent?.subdomainHash ?? ROOT_AGENT_ID,
+        employeeId,
+        subdomainHash: req.resolvedAgent?.subdomainHash ?? employeeId,
         isVerified: req.resolvedAgent?.isVerified ?? false,
       };
-    }
-
-    if (isWorkspaceReferenceIconRequest) {
-      const referenceAccess = expectedReferenceId
-        ? await resolveAglitReferenceAccessByReferenceId(expectedReferenceId, getStorageManager())
-        : null;
-      req.aglitAccess = referenceAccess ?? null;
-      return next();
     }
 
     if (hasRemoteOwnerContext(req)) {
       if (isChatsInitRequest) {
         logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:remote-owner-context', {
-          agentId,
+          employeeId,
           totalMs: Date.now() - chatsInitStartedAt,
         });
       }
       return next();
     }
 
-    req.agentId = agentId;
+    req.employeeId = employeeId;
 
     try {
       const loadResourcesStartedAt = Date.now();
-      const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(agentId);
+      const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(employeeId);
       if (isChatsInitRequest) {
         logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:resources-loaded', {
-          agentId,
+          employeeId,
           elapsedMs: Date.now() - loadResourcesStartedAt,
           totalMs: Date.now() - chatsInitStartedAt,
         });
@@ -1311,7 +1270,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       req.aglitAccess = authState.aglitAccess ?? null;
       if (isChatsInitRequest) {
         logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:next', {
-          agentId,
+          employeeId,
           totalMs: Date.now() - chatsInitStartedAt,
         });
       }
@@ -1328,7 +1287,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   const { staticRouter: workspaceChatStaticRouter, bootstrapRouter, apiRouter: workspaceRuntimeApiRouter } =
     createRemoteAccessRouter({ renderBootstrapShell: (_req, res) => sendDesktopAppIndex(res, { injectApiBaseUrl: REMOTE_ACCESS_API_PREFIX }) });
   const loopbackChatsRouter = createChatsRouter();
-  const workspaceRouter = createWorkspaceRouter(undefined, { prefix: 'workspaces' });
   const normalizeSnapshotSegment = (value: unknown, fallback: string): string => {
     const raw = typeof value === 'string' ? value.trim() : '';
     return (raw || fallback).replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 160);
@@ -1463,7 +1421,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use('/', mountLoopbackOnly(createCustomerGuestConsoleRouter()));
   app.use('/chats', mountLoopbackOnly(loopbackChatsRouter));
   app.use('/chats', mountLoopbackOnly(proxyLoopbackChatsRoute));
-  app.use('/workspaces', mountLoopbackOnly(workspaceRouter));
   mountRemoteChannelBoundary(app, REMOTE_ACCESS_API_PREFIX, {
     transport: requireRemoteWorkerIdentity, bootstrap: bootstrapRouter,
     encryptedAsset: encryptedNotificationAssetHandler,
@@ -1506,7 +1463,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         async scope => {
           const suppliedScope = req.body ?? {};
           for (const key of [
-            'agentId',
+            'employeeId',
             'sessionId',
             'taskId',
             'todoId',
@@ -1524,7 +1481,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           const history = container.resolve(ChatHistoryService);
           const queueFollowUp = async (message: string) => {
             pendingMessages.queue(scope.sessionId, message, { source: 'notification_action' });
-            await history.logUserMessage(scope.sessionId, scope.agentId, {
+            await history.logUserMessage(scope.sessionId, scope.employeeId, {
               content: message,
               timestamp: new Date(),
               metadata: { source: 'notification_action', action },
@@ -1537,14 +1494,14 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
               .map((item: string) => item.trim())
               .filter(Boolean);
             if (items.length === 0) throw new Error('At least one todo is required');
-            const added = await todoService.addTodos(scope.agentId, scope.sessionId, items);
+            const added = await todoService.addTodos(scope.employeeId, scope.sessionId, items);
             return { success: true, action, addedTodoIds: added.addedItems.map(item => item.id) };
           }
           if (action === 'reopen_todo') {
             if (!reason) throw new Error('A reopen reason is required');
             if (!scope.todoId) throw new Error('Todo scope is missing');
             const reopened = await todoService.reopenTodo(
-              scope.agentId,
+              scope.employeeId,
               scope.sessionId,
               scope.todoId,
               reason
@@ -1563,7 +1520,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           const toolExecutionId = scope.toolExecutionId;
           if (!toolExecutionId) throw new Error('Tool approval scope is missing');
           const pausedTools = container.resolve<PausedToolService>('PausedToolService');
-          const agents = container.resolve<AgentManagementService>('AgentManagementService');
+          const agents = container.resolve<EmployeeManagementService>('EmployeeManagementService');
           await pausedTools.ensureStorageLoaded();
           const pending =
             pausedTools.getPendingApproval(toolExecutionId) ??
@@ -1574,10 +1531,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             return { success: true, action, toolExecutionId, alreadyResolved: true };
           }
           if (action === 'approve') {
-            await agents.approvePendingTool(pending.agentId, pending.id);
+            await agents.approvePendingTool(pending.employeeId, pending.id);
           } else {
             await agents.rejectPendingTool(
-              pending.agentId,
+              pending.employeeId,
               pending.id,
               'Rejected from notification'
             );
@@ -1601,7 +1558,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
   });
-  app.use(`${REMOTE_ACCESS_API_PREFIX}/workspaces`, workspaceRouter);
   app.get(
     `${REMOTE_ACCESS_API_PREFIX}/snapshots/:deviceId/:workspaceId/:kind`,
     requireApiKey,
@@ -1618,17 +1574,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       if (isReferenceScopedRemoteAccess(req)) {
         return rejectReferenceScopedAccess(res, 'agent resources');
       }
-      const agentId = req.params.agentId;
-      if (!agentId) {
-        return res.status(400).json({ error: 'agentId is required' });
+      const employeeId = req.params.employeeId;
+      if (!employeeId) {
+        return res.status(400).json({ error: 'employeeId is required' });
       }
 
       const isChatConfig = req.originalUrl.endsWith('/chat-config');
       // Use type-safe path builder from generated OpenAPI types
       const context = 'remote';
       const targetPath = isChatConfig
-        ? buildRuntimeApiPath('getAgentChatConfig', { agentId }, context)
-        : buildRuntimeApiPath('getAgent', { agentId }, context);
+        ? buildRuntimeApiPath('getAgentChatConfig', { employeeId }, context)
+        : buildRuntimeApiPath('getAgent', { employeeId }, context);
 
       const originalQueryIndex = req.originalUrl.indexOf('?');
       const querySuffix =
@@ -1923,8 +1879,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     console.warn(`⚠️ [RemoteAccess] logo.png not found at ${logoPath}`);
   }
 
-  const workspaceRoutePrefixes = ['/workspaces', '/workspaces/'];
-
   const sendRemoteAccessHealth = (req: any, res: any) => {
     const continuity = getCandidateChatEventReadiness();
     if (continuity === 'pending' || continuity === 'failed') {
@@ -2032,7 +1986,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use(REMOTE_ACCESS_API_PREFIX, requireApiKey, workspaceRuntimeApiRouter);
   // Static remote chat pages should render before auth so the login UI can be shown.
   app.use(REMOTE_ACCESS_SHELL_PREFIX, workspaceChatStaticRouter);
-  app.use('/employees', workspaceChatStaticRouter);
+  app.use('/devices', workspaceChatStaticRouter);
 
 
   // /chats remains a thin alias for the canonical remote page in local/dev flows.
@@ -2056,9 +2010,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.get('/chats/:sessionId', serveRemoteChatPage);
   app.get('/', (req: any, res: any, next: NextFunction) => {
     const expectedReferenceId = extractExpectedAglitReferenceId(req);
-    const resolvedAgentId =
-      typeof req.resolvedAgent?.agentId === 'string' ? req.resolvedAgent.agentId.trim() : '';
-    if (expectedReferenceId || resolvedAgentId) {
+    const resolvedEmployeeId =
+      typeof req.resolvedAgent?.employeeId === 'string' ? req.resolvedAgent.employeeId.trim() : '';
+    if (expectedReferenceId || resolvedEmployeeId) {
       return serveRemoteChatPage(req, res, next);
     }
     return res.redirect(302, '/chats');
@@ -2066,25 +2020,25 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Route agent-scoped chat pages to the appropriate scope
   const handleChatRoutes = (req: any, res: any) => {
-    const agentId = req.params.agentId || req.query.agentId;
+    const employeeId = req.params.employeeId || req.query.employeeId;
     const sessionId = req.params.sessionId || req.query.sessionId;
 
     const query = new URLSearchParams(req.query);
-    if (agentId && !query.has('agentId')) {
-      query.set('agentId', agentId);
+    if (employeeId && !query.has('employeeId')) {
+      query.set('employeeId', employeeId);
     }
     if (sessionId && !query.has('sessionId')) {
       query.set('sessionId', sessionId);
     }
 
-    if (agentId) {
+    if (employeeId) {
       res.redirect(301, `${REMOTE_ACCESS_SHELL_PREFIX}?${query.toString()}`);
       return;
     }
     res.redirect(301, `/chats${query.toString() ? `?${query.toString()}` : ''}`);
   };
 
-  app.use('/agents/:agentId/chats', handleChatRoutes);
+  app.use('/agents/:employeeId/chats', handleChatRoutes);
   app.use('/sessions/:sessionId/chat', handleChatRoutes);
 
   // Historical temporary screenshot URLs are never exposed by the tunnel.
@@ -2121,7 +2075,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         if (
           !path.startsWith('/remote-access/') &&
           !path.startsWith('/devices') &&
-          !path.startsWith('/workspaces') &&
           !path.startsWith('/chats')
         )
           return false;
@@ -2130,7 +2083,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         if (path.startsWith(REMOTE_ACCESS_API_PREFIX)) return false;
         // Don't proxy static assets - they're served by express.static from dist/assets
         if (path.startsWith('/chats/assets/')) return false;
-        if (path.startsWith('/workspaces/assets/')) return false;
         if (path.startsWith('/remote-access/assets/')) return false;
         if (path.startsWith('/devices/assets/')) return false;
         return (
@@ -2193,10 +2145,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     options: { targetPath?: string } = {}
   ) => {
     try {
-      if (
-        isReferenceScopedRemoteAccess(req) &&
-        !String(req.path || '').startsWith('/workspaces/')
-      ) {
+      if (isReferenceScopedRemoteAccess(req)) {
         return rejectReferenceScopedAccess(res, 'non-package API routes');
       }
       const verifiedRemoteWorkerRequest = requireVerifiedRemoteWorkerRequest(req, res);
@@ -2395,9 +2344,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
 
-    const targetAgentId =
-      typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
-        ? req.body.agentId.trim()
+    const targetEmployeeId =
+      typeof req.body?.employeeId === 'string' && req.body.employeeId.trim().length > 0
+        ? req.body.employeeId.trim()
         : undefined;
     const targetSessionId =
       typeof req.body?.targetSessionId === 'string' && req.body.targetSessionId.trim().length > 0
@@ -2406,7 +2355,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           ? req.body.sessionId.trim()
           : undefined;
 
-    if (!targetAgentId) {
+    if (!targetEmployeeId) {
       return res.status(400).json({
         success: false,
         error: 'Agent ID is required for tool approval decisions',
@@ -2416,10 +2365,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     try {
       // The remote HTTP server stays alive across service HMR. String tokens point at the
       // replacement bootstrap graph; class constructor tokens can silently auto-construct a
-      // detached AgentManagementService with no PausedToolService and strand approvals.
+      // detached EmployeeManagementService with no PausedToolService and strand approvals.
       const pausedToolService = container.resolve<PausedToolService>('PausedToolService');
-      const agentManagementService =
-        container.resolve<AgentManagementService>('AgentManagementService');
+      const employeeManagementService =
+        container.resolve<EmployeeManagementService>('EmployeeManagementService');
       await pausedToolService.ensureStorageLoaded();
 
       if (action === 'approve_all') {
@@ -2439,8 +2388,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
         for (const approval of pendingBatch) {
           try {
-            await agentManagementService.approvePendingTool(
-              approval.agentId,
+            await employeeManagementService.approvePendingTool(
+              approval.employeeId,
               approval.id
             );
             approvedTools.push(approval.presentation.displayName || approval.toolName);
@@ -2489,7 +2438,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
-      if (pendingEntry.agentId !== targetAgentId) {
+      if (pendingEntry.employeeId !== targetEmployeeId) {
         return res.status(403).json({
           success: false,
           error: 'Pending approval does not belong to the requested agent scope',
@@ -2497,8 +2446,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       if (action === 'approve') {
-        await agentManagementService.approvePendingTool(
-          pendingEntry.agentId,
+        await employeeManagementService.approvePendingTool(
+          pendingEntry.employeeId,
           pendingEntry.id,
           typeof req.body?.manualActionId === 'string' && req.body.manualActionId.trim().length > 0
             ? req.body.manualActionId.trim()
@@ -2518,8 +2467,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
-      await agentManagementService.rejectPendingTool(
-        pendingEntry.agentId,
+      await employeeManagementService.rejectPendingTool(
+        pendingEntry.employeeId,
         pendingEntry.id,
         typeof req.body?.reason === 'string' ? req.body.reason : undefined,
         {
@@ -2573,9 +2522,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // - Canonical remote chat: requireApiKey middleware
   //
   // Route pattern:
-  // - /agents/:agentId/tools/execute - explicit agent ID (validated against subdomain)
+  // - /agents/:employeeId/tools/execute - explicit agent ID (validated against subdomain)
 
-  // NOTE: /agents/:agentId/tools/execute is now handled through the unified remote-access router
+  // NOTE: /agents/:employeeId/tools/execute is now handled through the unified remote-access router
   // and the shared remote-access API forwarding path.
 
   // Proxy agent-mode (auto-approve) toggle to main server
@@ -2584,16 +2533,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     ...remoteApiMiddlewares,
     async (req: any, res: any) => {
       const { sessionId } = req.params;
-      const agentId = req.query?.agentId || req.body?.agentId;
+      const employeeId = req.query?.employeeId || req.body?.employeeId;
 
-      if (!sessionId || !agentId) {
+      if (!sessionId || !employeeId) {
         return res.status(400).json({
           success: false,
-          error: 'sessionId and agentId are required',
+          error: 'sessionId and employeeId are required',
         });
       }
 
-      const targetPath = `/chats/${encodeURIComponent(sessionId as string)}/agent-mode?agentId=${encodeURIComponent(agentId as string)}`;
+      const targetPath = `/chats/${encodeURIComponent(sessionId as string)}/agent-mode?employeeId=${encodeURIComponent(employeeId as string)}`;
 
       try {
         const url = `${getMainServerUrl()}${targetPath}`;
@@ -2625,18 +2574,18 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     `${REMOTE_ACCESS_API_PREFIX}/remote-session/:sessionId`,
     ...remoteApiMiddlewares,
     async (req: any, res: any) => {
-      const agentId = req.resolvedAgent?.agentId;
+      const employeeId = req.resolvedAgent?.employeeId;
       const { sessionId } = req.params;
 
-      if (!agentId || !sessionId) {
+      if (!employeeId || !sessionId) {
         return res.status(400).json({
           success: false,
-          error: 'agentId and sessionId are required',
+          error: 'employeeId and sessionId are required',
         });
       }
 
-      const targetPath = `/chats/${encodeURIComponent(sessionId as string)}?agentId=${encodeURIComponent(
-        agentId
+      const targetPath = `/chats/${encodeURIComponent(sessionId as string)}?employeeId=${encodeURIComponent(
+        employeeId
       )}`;
 
       try {
@@ -2738,12 +2687,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Validate that all registered routes are documented in the OpenAPI schema
   // This fails at startup if there are undocumented routes
   try {
-    validateRuntimeApiRoutes(workspaceRuntimeApiRouter, 'remote', {
-      onlyPathPrefixes: workspaceRoutePrefixes,
-    });
-    validateRuntimeApiRoutes(workspaceRuntimeApiRouter, 'remote', {
-      skipPathPrefixes: workspaceRoutePrefixes,
-    });
+    validateRuntimeApiRoutes(workspaceRuntimeApiRouter, 'remote');
   } catch (error) {
     // In production, fail hard. In development, log a warning.
     const isDev = process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';

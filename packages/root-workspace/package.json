@@ -50,7 +50,9 @@
     "private-sites.cjs",
     "skills/private-sites/SKILL.md",
     "skills/custom-model-endpoints/SKILL.md",
-    "scripts"
+    "scripts",
+    "storybook-avatar.cjs",
+    "skills/storybook-avatar/SKILL.md"
   ],
   "dependencies": {
     "@aglit-ai/runtime-api": "workspace:*",

@@ -10,7 +10,7 @@ type Context = NativeDeviceAssetContext;
 type ManagerInput = {
   action: 'list_roster' | 'list_tasks' | 'get_task' | 'get_run' | 'create_task' | 'continue_task' | 'run_task';
   source_device_id: string;
-  source_agent_id: string;
+  source_employee_id: string;
   source_session_id: string;
   employee_id?: string;
   task_id?: string;
@@ -47,7 +47,7 @@ export function createMobileRemoteManagerTasks(
   roster: () => MobileEmployee[],
 ): MobileRemoteManagerTasks {
   return {
-    description: 'Manage tasks through already paired computers. Owned personal registrations form Personal Team; each target uses its own normal task authority. Select employee_id from list_roster for Personal Team task operations. Managed computers retain their signed team delegation. Use list_roster to obtain the exact team employee_id, then list_tasks/get_task/get_run to inspect existing work. create_task starts or queues one durable implementation task; run_task starts an existing Personal Team task after an approval or interrupted creation; continue_task follows up by exact task_id in its original chat. approval_pending means work is not complete: approve the exact action in approval_chat_session_id and inspect its original receipt, never repeat creation. source_device_id, source_agent_id, and source_session_id must identify a saved chat on the selected source computer. A timeout has an unknown outcome: inspect tasks before retrying. A run acknowledgement is not task completion. Actions: list_roster(source_device_id,source_agent_id,source_session_id); list_tasks(the source fields, employee_id?,search?,status?,view?,limit?,cursor?); get_task(the source fields,employee_id,task_id); get_run(the source fields,employee_id,task_id,run_id); run_task(the source fields,employee_id,task_id); create_task(the source fields,employee_id,name,description,delegation_message,complexity?,priority?,project_id?); continue_task(the source fields,employee_id,task_id,objective,employee_instructions,user_summary?,session_id?,run_id?). Unknown fields are rejected.',
+    description: 'Manage tasks through already paired computers. Owned personal registrations form Personal Team; each target uses its own normal task authority. Select employee_id from list_roster for Personal Team task operations. Managed computers retain their signed team delegation. Use list_roster to obtain the exact team employee_id, then list_tasks/get_task/get_run to inspect existing work. create_task starts or queues one durable implementation task; run_task starts an existing Personal Team task after an approval or interrupted creation; continue_task follows up by exact task_id in its original chat. approval_pending means work is not complete: approve the exact action in approval_chat_session_id and inspect its original receipt, never repeat creation. source_device_id, source_employee_id, and source_session_id must identify a saved chat on the selected source computer. A timeout has an unknown outcome: inspect tasks before retrying. A run acknowledgement is not task completion. Actions: list_roster(source_device_id,source_employee_id,source_session_id); list_tasks(the source fields, employee_id?,search?,status?,view?,limit?,cursor?); get_task(the source fields,employee_id,task_id); get_run(the source fields,employee_id,task_id,run_id); run_task(the source fields,employee_id,task_id); create_task(the source fields,employee_id,name,description,delegation_message,complexity?,priority?,project_id?); continue_task(the source fields,employee_id,task_id,objective,employee_instructions,user_summary?,session_id?,run_id?). Unknown fields are rejected.',
     async execute(rawInput, signal, metadata) {
       if (signal?.aborted) throw new Error('Manager action stopped');
       validateNativeInput(schema, rawInput);
@@ -64,7 +64,7 @@ export function createMobileRemoteManagerTasks(
       const client = createRuntimeApiClient({ baseUrl: context.runtimeBaseUrl, context: 'remote' });
       const source = {
         deviceId: input.source_device_id,
-        agentId: input.source_agent_id,
+        employeeId: input.source_employee_id,
         sessionId: input.source_session_id,
       };
 
@@ -72,13 +72,13 @@ export function createMobileRemoteManagerTasks(
       const chat = await performVerifiedMobileDeviceRequest(context.scopeId, source.deviceId, {
         method: 'GET',
         path: client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId: source.sessionId }, {
-          query: { deviceId: source.deviceId, agentId: source.agentId, includeMessages: false, includeToolExecutions: false },
+          query: { deviceId: source.deviceId, employeeId: source.employeeId, includeMessages: false, includeToolExecutions: false },
         }),
       }, currentContext);
       const conversation = record(chat.conversation), chatMetadata = record(chat.chat);
       if (chat.success !== true || !chat.conversation ||
           (conversation.id ?? conversation.sessionId ?? chat.sessionId) !== source.sessionId ||
-          (conversation.agentId ?? chatMetadata.agentId) !== source.agentId)
+          (conversation.employeeId ?? chatMetadata.employeeId) !== source.employeeId)
         throw new Error('Original source computer chat is unavailable');
 
       // Personal registration comes from the signed-in account catalog, never a name or role.
@@ -95,7 +95,7 @@ export function createMobileRemoteManagerTasks(
         });
         const request = {
           ...tool,
-          context: { agentId: source.agentId, sessionId: source.sessionId },
+          context: { employeeId: source.employeeId, sessionId: source.sessionId },
           _meta: { sessionId: source.sessionId, conversationSessionId: source.sessionId, stream: false, source: 'user' },
         };
         let response: Record<string, unknown>;
@@ -103,7 +103,7 @@ export function createMobileRemoteManagerTasks(
           response = await performVerifiedMobileDeviceRequest(context.scopeId, source.deviceId, {
             method: 'POST',
             path: client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, {
-              query: { deviceId: source.deviceId, agentId: source.agentId },
+              query: { deviceId: source.deviceId, employeeId: source.employeeId },
             }),
             body: request,
             timeoutMs: ['create', 'continue'].includes(String(argumentsValue.action)) ? 120000 :
@@ -125,12 +125,12 @@ export function createMobileRemoteManagerTasks(
       const sourceRoster = async () => {
         const reply = await call({ action: 'list' }, 'Read the authenticated team roster for this source computer');
         const self = record(reply.outcome.self), capability = record(reply.outcome.delegationCapability);
-        if (reply.outcome.action !== 'list' || self.device_id !== source.deviceId || self.agent_id !== source.agentId ||
+        if (reply.outcome.action !== 'list' || self.device_id !== source.deviceId || self.employee_id !== source.employeeId ||
             !Array.isArray(reply.outcome.teammates))
           throw new Error('Manager source identity is not assigned to this team');
         const capabilitySource = record(capability.source);
         if (capabilitySource.deviceId && capabilitySource.deviceId !== source.deviceId ||
-            capabilitySource.agentId && capabilitySource.agentId !== source.agentId)
+            capabilitySource.employeeId && capabilitySource.employeeId !== source.employeeId)
           throw new Error('Manager delegation capability changed source');
         return { self, teammates: reply.outcome.teammates as unknown[], capability };
       };
@@ -146,26 +146,26 @@ export function createMobileRemoteManagerTasks(
           throw new Error('Delegated task receipt does not match the source and employee');
         const manager = record(metadata.task);
         if (Object.keys(manager).length &&
-            (manager.deviceId !== source.deviceId || manager.agentId !== source.agentId ||
+            (manager.deviceId !== source.deviceId || manager.employeeId !== source.employeeId ||
              manager.sessionId !== source.sessionId || manager.taskId !== delegation.employeeTaskId))
           throw new Error('Canonical manager task receipt changed identity');
         // Peer coordination returns its original persisted receipt without manager UI decoration.
         const latest = record(reference.latestResult), latestTask = record(latest.task);
         const employee = Object.keys(record(reference.employee)).length ? record(reference.employee) : {
-          employeeId: delegation.employeeId, deviceId: delegation.targetDeviceId, agentId: delegation.agentId,
+           deviceId: delegation.targetDeviceId, employeeId: delegation.employeeId,
           taskId: delegation.employeeTaskId,
           sessionId: latest.sessionId ?? latest.selectedChatSessionId ?? latestTask.chatSessionId,
           result: latest,
         };
         if (Object.keys(employee).length &&
             (employee.employeeId !== input.employee_id || employee.deviceId !== delegation.targetDeviceId ||
-             employee.agentId !== delegation.agentId || employee.taskId !== delegation.employeeTaskId))
+             employee.employeeId !== delegation.employeeId || employee.taskId !== delegation.employeeTaskId))
           throw new Error('Employee task receipt changed identity');
         return { delegation, employee };
       };
       if (input.action === 'list_roster') {
         const roster = await sourceRoster();
-        return { success: true, source_device_id: source.deviceId, source_agent_id: source.agentId,
+        return { success: true, source_device_id: source.deviceId, source_employee_id: source.employeeId,
           self: roster.self, teammates: roster.teammates, delegation_capability: roster.capability };
       }
       if (input.action === 'list_tasks') {

@@ -20,7 +20,7 @@ export type CameraStreamState = {
   status: CameraStreamStatus;
   startedAt: string;
   updatedAt: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   latestFrameSessionAssetUri?: string;
   latestFrameAbsolutePath?: string;
@@ -55,7 +55,7 @@ export class CameraCaptureService {
   }
 
   async startStream(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     deviceId?: string;
     fps?: number;
@@ -92,7 +92,7 @@ export class CameraCaptureService {
       status: 'running',
       startedAt: now,
       updatedAt: now,
-      agentId: params.agentId,
+      employeeId: params.employeeId,
       sessionId: params.sessionId,
     };
 
@@ -186,9 +186,9 @@ export class CameraCaptureService {
     return true;
   }
 
-  async stopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
+  async stopStreamsForSession(employeeId: string, sessionId: string): Promise<void> {
     const targets = Array.from(this.streams.values()).filter(
-      stream => stream.agentId === agentId && stream.sessionId === sessionId
+      stream => stream.employeeId === employeeId && stream.sessionId === sessionId
     );
 
     for (const stream of targets) {
@@ -228,10 +228,10 @@ export class CameraCaptureService {
 
     stream.updatedAt = new Date().toISOString();
 
-    await this.liveStreamController.publishEvent(stream.agentId, stream.sessionId, {
+    await this.liveStreamController.publishEvent(stream.employeeId, stream.sessionId, {
       streamId: stream.streamId,
       sessionId: stream.sessionId,
-      agentId: stream.agentId,
+      employeeId: stream.employeeId,
       appId: 'camera',
       appName: 'Camera',
       windowId: stream.streamId,
@@ -241,14 +241,14 @@ export class CameraCaptureService {
     });
 
     await this.liveStreamController.persistStreamSnapshot({
-      agentId: stream.agentId,
+      employeeId: stream.employeeId,
       sessionId: stream.sessionId,
       streamId: stream.streamId,
       streamType: 'app',
       snapshot: {
         streamId: stream.streamId,
         sessionId: stream.sessionId,
-        agentId: stream.agentId,
+        employeeId: stream.employeeId,
         appId: 'camera',
         appName: 'Camera',
         windowId: stream.streamId,
@@ -266,10 +266,10 @@ export class CameraCaptureService {
     status: 'running' | 'ended' | 'error'
   ) {
     const timestamp = Date.now();
-    await this.liveStreamController.publishEvent(stream.agentId, stream.sessionId, {
+    await this.liveStreamController.publishEvent(stream.employeeId, stream.sessionId, {
       streamId: stream.streamId,
       sessionId: stream.sessionId,
-      agentId: stream.agentId,
+      employeeId: stream.employeeId,
       appId: 'camera',
       appName: 'Camera',
       windowId: stream.streamId,
@@ -279,14 +279,14 @@ export class CameraCaptureService {
     });
 
     await this.liveStreamController.persistStreamSnapshot({
-      agentId: stream.agentId,
+      employeeId: stream.employeeId,
       sessionId: stream.sessionId,
       streamId: stream.streamId,
       streamType: 'app',
       snapshot: {
         streamId: stream.streamId,
         sessionId: stream.sessionId,
-        agentId: stream.agentId,
+        employeeId: stream.employeeId,
         appId: 'camera',
         appName: 'Camera',
         windowId: stream.streamId,
@@ -314,8 +314,8 @@ export class CameraCaptureService {
 
     const match = relative.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/?(.*)$/);
     if (match) {
-      const [, agentId, sessionId, remaining] = match;
-      const encodedAgent = encodeURIComponent(agentId);
+      const [, employeeId, sessionId, remaining] = match;
+      const encodedAgent = encodeURIComponent(employeeId);
       const encodedSession = encodeURIComponent(sessionId);
       const encodedRest = remaining
         ? remaining

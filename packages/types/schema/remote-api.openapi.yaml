@@ -7,7 +7,7 @@ info:
 
     Scoped browser navigation contract:
     - Device routes in x-aglit-browser-routes and /remote-access navigation carrying deviceId,
-      workspaceId, sessionId, or agentId require authentication at the consolidated parent
+      workspaceId, sessionId, or employeeId require authentication at the consolidated parent
       boundary before canonical redirects, proxying, bootstrap payloads, or application shells.
     - Unauthenticated scoped navigation returns metadata-free 401/403 responses. Identifiers
       provide routing context only; authentication does not establish workspace membership.
@@ -64,19 +64,19 @@ x-aglit-browser-routes:
     path: /tasks
     page: tasks
   deviceHome:
-    path: /employees/{employeeId}
+    path: /devices/{deviceId}
     page: new-chat
   deviceFileEditor:
-    path: /employees/{employeeId}/files
+    path: /devices/{deviceId}/files
     page: file-editor
   deviceTasks:
-    path: /employees/{employeeId}/tasks
+    path: /devices/{deviceId}/tasks
     page: tasks
   deviceChat:
-    path: /employees/{employeeId}/chats
+    path: /devices/{deviceId}/chats
     page: new-chat
   deviceChatSession:
-    path: /employees/{employeeId}/chats/{sessionId}
+    path: /devices/{deviceId}/chats/{sessionId}
     page: chat
 components:
   securitySchemes:
@@ -154,7 +154,7 @@ components:
       $ref: runtime-api.openapi.yaml#/components/schemas/RemoteClientEnrollment
     RemoteClientEnrollmentRequest:
       $ref: runtime-api.openapi.yaml#/components/schemas/RemoteClientEnrollmentRequest
-    ChatMessageAcceptanceReceipt: {"type":"object","additionalProperties":false,"required":["requestId","agentId","sessionId","action","completionMode"],"properties":{"requestId":{"type":"string","format":"uuid"},"agentId":{"type":"string","minLength":1,"maxLength":128},"sessionId":{"type":"string","format":"uuid"},"action":{"enum":["queue_message","send_message"]},"completionMode":{"enum":["queued","finalized"]},"provider":{"type":"string","maxLength":100},"finalMessage":{"type":"string","maxLength":65536},"finalMessageSource":{"type":"string","maxLength":100},"awaitFinalMessage":{"type":"boolean"},"awaitFinalMessageTimedOut":{"type":"boolean"},"awaitFinalMessageBlockedByUnresolvedTodos":{"type":"boolean"},"aideController":{"type":"boolean"},"taskId":{"type":"string","format":"uuid"},"runId":{"type":"string","format":"uuid"},"status":{"enum":["pending","admitted","accepted"]}}}
+    ChatMessageAcceptanceReceipt: {"type":"object","additionalProperties":false,"required":["requestId","employeeId","sessionId","action","completionMode"],"properties":{"requestId":{"type":"string","format":"uuid"},"employeeId":{"type":"string","minLength":1,"maxLength":128},"sessionId":{"type":"string","format":"uuid"},"action":{"enum":["queue_message","send_message"]},"completionMode":{"enum":["queued","finalized"]},"provider":{"type":"string","maxLength":100},"finalMessage":{"type":"string","maxLength":65536},"finalMessageSource":{"type":"string","maxLength":100},"awaitFinalMessage":{"type":"boolean"},"awaitFinalMessageTimedOut":{"type":"boolean"},"awaitFinalMessageBlockedByUnresolvedTodos":{"type":"boolean"},"aideController":{"type":"boolean"},"taskId":{"type":"string","format":"uuid"},"runId":{"type":"string","format":"uuid"},"status":{"enum":["pending","admitted","accepted"]}}}
     EmployeeFileTransferReceipt:
       $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeFileTransferReceipt
     EmployeeCapacityRequest:
@@ -167,8 +167,8 @@ components:
       $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeTaskRequest
     EmployeeFileTransferManifest:
       $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeFileTransferManifest
-    AgentId:
-      $ref: runtime-api.openapi.yaml#/components/schemas/AgentId
+    EmployeeId:
+      $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeId
     SessionId:
       $ref: runtime-api.openapi.yaml#/components/schemas/SessionId
     RemoteDesktopWebRtcInputPayload:
@@ -290,7 +290,7 @@ components:
       additionalProperties: false
       required:
         - date
-        - agentId
+        - employeeId
         - agentVersion
         - source
         - anonymized
@@ -305,7 +305,7 @@ components:
           type: string
           pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
           description: UTC date for the aggregate (YYYY-MM-DD)
-        agentId:
+        employeeId:
           type: string
           maxLength: 128
         agentVersion:
@@ -548,14 +548,14 @@ paths:
   /system/user-settings:
     get:
       $ref: 'runtime-api.openapi.yaml#/paths/~1system~1user-settings/get'
-  /agents/{agentId}/folder-sync:
-    $ref: "runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1folder-sync"
-  /agents/{agentId}/folder-sync/run:
-    $ref: "runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1folder-sync~1run"
-  /agents/{agentId}/folder-sync/exchange:
-    $ref: "runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1folder-sync~1exchange"
-  /agents/{agentId}/devices:
-    $ref: 'runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1devices'
+  /agents/{employeeId}/folder-sync:
+    $ref: "runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1folder-sync"
+  /agents/{employeeId}/folder-sync/run:
+    $ref: "runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1folder-sync~1run"
+  /agents/{employeeId}/folder-sync/exchange:
+    $ref: "runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1folder-sync~1exchange"
+  /agents/{employeeId}/devices:
+    $ref: 'runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1devices'
   /pipelines/{pipelineId}/commands/{commandId}/gate: {"post":{"operationId":"setDevicePipelineGate","tags":["Pipelines"],"description":"Requires the authenticated encrypted device-owner channel. Compare-and-set inputs reject stale controls before changing admission.","parameters":[{"in":"path","name":"pipelineId","required":true,"schema":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[a-zA-Z0-9._:-]{1,200}$"}},{"in":"path","name":"commandId","required":true,"schema":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^[a-zA-Z0-9._:-]{1,200}(?:/[a-zA-Z0-9._:-]{1,200})*$"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["enabled","expectedRevision"],"properties":{"enabled":{"type":"boolean"},"expectedRevision":{"type":"integer","minimum":0}}}}}},"responses":{"200":{"description":"Saved pipeline control","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipeline"}}}},"400":{"description":"Invalid inputs"},"403":{"description":"Pipeline management denied"},"409":{"description":"Pipeline or attempt changed; refresh before retrying"}}}}
   /pipelines/{pipelineId}/runs/{runId}/commands/{commandId}/retry: {"post":{"operationId":"retryDevicePipelineCommand","tags":["Pipelines"],"description":"Requires the authenticated encrypted device-owner channel. Compare-and-set inputs reject stale controls before changing admission.","parameters":[{"in":"path","name":"pipelineId","required":true,"schema":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[a-zA-Z0-9._:-]{1,200}$"}},{"in":"path","name":"runId","required":true,"schema":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[a-zA-Z0-9._:-]{1,200}$"}},{"in":"path","name":"commandId","required":true,"schema":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^[a-zA-Z0-9._:-]{1,200}(?:/[a-zA-Z0-9._:-]{1,200})*$"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["attemptId"],"properties":{"attemptId":{"type":"string","minLength":1,"maxLength":200}}}}}},"responses":{"200":{"description":"Saved pipeline control","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/DevicePipelineRun"}}}},"400":{"description":"Invalid inputs"},"403":{"description":"Pipeline management denied"},"409":{"description":"Pipeline or attempt changed; refresh before retrying"}}}}
   /pipelines/native/bindings: {"post":{"operationId":"setPipelineNativeBinding","tags":["Pipelines"],"description":"Canonical source owner records routing only through the authenticated encrypted owner channel. This record never authorizes destination execution. Target owner authorization is independently required and revalidated.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeBindingRequest"}}}},"responses":{"200":{"description":"Installed source routing binding","content":{"application/json":{"schema":{"$ref":"runtime-api.openapi.yaml#/components/schemas/PipelineNativeBinding"}}}},"403":{"description":"Source owner management denied"}}}}
@@ -646,7 +646,7 @@ paths:
                   teamId,
                   recipientEmail,
                   deviceId,
-                  agentId,
+                  employeeId,
                   sessionId,
                   invitationId,
                   inviterEmail,
@@ -659,7 +659,7 @@ paths:
                 teamId: { type: string }
                 recipientEmail: { type: string, format: email }
                 deviceId: { type: string }
-                agentId: { type: string }
+                employeeId: { type: string }
                 sessionId: { type: string, format: uuid }
                 invitationId: { type: string, format: uuid }
                 inviterEmail: { type: string, format: email }
@@ -681,7 +681,7 @@ paths:
                       teamId: { type: string }
                       recipientEmail: { type: string }
                       deviceId: { type: string }
-                      agentId: { type: string }
+                      employeeId: { type: string }
                       sessionId: { type: string }
                       taskId: { type: string }
                       ticketId: { type: string }
@@ -695,8 +695,8 @@ paths:
   /assets/read:
     $ref: runtime-api.openapi.yaml#/paths/~1assets~1read
 
-  /session-assets/{agentId}/{sessionId}/{assetPath}:
-    $ref: runtime-api.openapi.yaml#/paths/~1session-assets~1{agentId}~1{sessionId}~1{assetPath}
+  /session-assets/{employeeId}/{sessionId}/{assetPath}:
+    $ref: runtime-api.openapi.yaml#/paths/~1session-assets~1{employeeId}~1{sessionId}~1{assetPath}
   /notification-assets/{assetId}:
     get:
       operationId: getEncryptedNotificationAsset
@@ -756,7 +756,7 @@ paths:
             schema:
               type: object
               properties:
-                agentId:
+                employeeId:
                   type: string
                   description: Agent identifier
                   example: root-agent
@@ -769,6 +769,11 @@ paths:
                 forkSessionId:
                   type: string
                   description: Session ID to fork from
+                workingDirectory:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                  description: Existing absolute project folder on the authorized computer for this session only.
                 context:
                   type: string
                   description: Initial context/instructions
@@ -780,7 +785,7 @@ paths:
                   description: If true, open/focus the created session in the desktop app via deep
                     link
               required:
-                - agentId
+                - employeeId
       responses:
         '200':
           description: Session initialized
@@ -837,13 +842,13 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
-        - name: agentId
+        - name: employeeId
           in: query
           required: true
           description: Agent that owns the session.
           schema:
             type: string
-        - name: agentId
+        - name: employeeId
           in: query
           schema:
             type: string
@@ -864,7 +869,7 @@ paths:
                         type: string
                         format: uuid
                         description: Chat session identifier
-                      agentId:
+                      employeeId:
                         type: string
                         description: Agent identifier
                         example: root-agent
@@ -887,7 +892,7 @@ paths:
                           - error
                     required:
                       - sessionId
-                      - agentId
+                      - employeeId
                   messages:
                     type: array
                     items:
@@ -1015,7 +1020,7 @@ paths:
             schema:
               type: object
               properties:
-                agentId:
+                employeeId:
                   type: string
                   description: Agent identifier
                   example: root-agent
@@ -1084,7 +1089,7 @@ paths:
                 message:
                   type: string
                   minLength: 1
-                agentId:
+                employeeId:
                   type: string
                   description: Routing selector checked against the authenticated chat owner.
                 clientMessageId:
@@ -1360,10 +1365,10 @@ paths:
             schema:
               type: object
               required:
-                - agentId
+                - employeeId
                 - targetSessionId
               properties:
-                agentId:
+                employeeId:
                   type: string
                   description: Explicit agent scope that owns the pending approval.
                 targetSessionId:
@@ -1404,10 +1409,10 @@ paths:
             schema:
               type: object
               required:
-                - agentId
+                - employeeId
                 - targetSessionId
               properties:
-                agentId:
+                employeeId:
                   type: string
                   description: Explicit agent scope that owns the pending approval.
                 targetSessionId:
@@ -1438,10 +1443,10 @@ paths:
             schema:
               type: object
               required:
-                - agentId
+                - employeeId
                 - sessionId
               properties:
-                agentId:
+                employeeId:
                   type: string
                   description: Explicit agent scope that owns the pending approvals.
                 sessionId:
@@ -1541,9 +1546,9 @@ paths:
             schema:
               type: object
               required:
-                - agentId
+                - employeeId
               properties:
-                agentId:
+                employeeId:
                   type: string
                   description: Target agent identifier for the provider stream
                 query:
@@ -1590,7 +1595,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-                  agentId:
+                  employeeId:
                     type: string
                     description: Agent identifier
                     example: root-agent
@@ -1607,40 +1612,7 @@ paths:
                         type: array
                         items:
                           type: string
-  /workspaces:
-    get:
-      operationId: listWorkspacePackageReferences
-      summary: List workspace package references
-      tags:
-        - Workspace
-      parameters:
-        - name: workspaceId
-          in: query
-          required: false
-          schema:
-            type: string
-        - name: includeInternal
-          in: query
-          required: false
-          schema:
-            type: boolean
-      responses:
-        '200':
-          description: Workspace package reference payload
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  references:
-                    type: array
-                    items:
-                      type: object
-                required:
-                  - success
-  /agents/{agentId}/tools/execute:
+  /agents/{employeeId}/tools/execute:
     post:
       operationId: executeEmployeeTask
       summary: Execute an employee task operation or an ordinary authenticated agent tool
@@ -1657,7 +1629,7 @@ paths:
         - oauth: []
         - employeeDeviceSignature: []
       parameters:
-        - name: agentId
+        - name: employeeId
           in: path
           required: true
           schema:
@@ -2052,7 +2024,7 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
-        - name: agentId
+        - name: employeeId
           in: query
           required: false
           schema:
@@ -2135,7 +2107,7 @@ paths:
         - Management
       parameters:
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
-        - name: agentId
+        - name: employeeId
           in: query
           schema:
             type: string
@@ -2184,7 +2156,7 @@ paths:
                           type: string
                           format: uuid
                           description: Chat session identifier
-                        agentId:
+                        employeeId:
                           type: string
                           description: Agent identifier
                           example: root-agent
@@ -2207,7 +2179,7 @@ paths:
                             - error
                       required:
                         - sessionId
-                        - agentId
+                        - employeeId
                   total:
                     type: integer
                     deprecated: true
@@ -2219,12 +2191,12 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [id, agentId]
+                      required: [id, employeeId]
                       additionalProperties: true
                       properties:
                         id:
                           type: string
-                        agentId:
+                        employeeId:
                           type: string
                   totalCount:
                     type: integer
@@ -2317,9 +2289,9 @@ paths:
                         importSource:
                           type: object
                           properties:
-                            agentId:
+                            employeeId:
                               type: string
-                            externalAgentId:
+                            externalEmployeeId:
                               type: string
                             externalVersion:
                               type: integer
@@ -2380,16 +2352,16 @@ paths:
                 required:
                   - success
                   - agents
-  /agents/{agentId}/model-catalog:
-    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1model-catalog'
-  /agents/{agentId}:
+  /agents/{employeeId}/model-catalog:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1model-catalog'
+  /agents/{employeeId}:
     get:
       operationId: getAgent
       summary: Get agent metadata
       tags:
         - Agents
       parameters:
-        - name: agentId
+        - name: employeeId
           in: path
           required: true
           schema:
@@ -2469,9 +2441,9 @@ paths:
                       importSource:
                         type: object
                         properties:
-                          agentId:
+                          employeeId:
                             type: string
-                          externalAgentId:
+                          externalEmployeeId:
                             type: string
                           externalVersion:
                             type: integer
@@ -2533,96 +2505,6 @@ paths:
                   - success
         '404':
           description: Agent not found
-  /workspaces/sync-server:
-    post:
-      operationId: syncWorkspacePackageReferences
-      summary: Sync workspace package references from server
-      tags:
-        - Workspace
-      responses:
-        '200':
-          description: Sync result
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  error:
-                    type: string
-  /workspaces/{workspaceId}/resources:
-    get:
-      operationId: getWorkspaceReferenceResources
-      summary: Get workspace reference resources
-      tags:
-        - Workspace
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Workspace reference resources payload
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  resources:
-                    type: object
-                required:
-                  - success
-  /workspaces/{workspaceId}/assets/{assetPath}:
-    get:
-      operationId: getWorkspaceReferenceAsset
-      summary: Fetch workspace package asset
-      tags:
-        - Workspace
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-        - name: assetPath
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Asset binary
-          content:
-            application/octet-stream:
-              schema:
-                type: string
-                format: binary
-  /workspaces/{workspaceId}/icon:
-    get:
-      operationId: getWorkspaceReferenceIcon
-      summary: Fetch workspace reference icon
-      tags:
-        - Workspace
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Icon binary
-          content:
-            image/*:
-              schema:
-                type: string
-                format: binary
-
   /models/connections: {"get":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections/get"},"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections/post"}}
   /models/connections/preference: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1preference/put"}}
   /models/connections/publication: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1publication/put"}}
@@ -2630,23 +2512,23 @@ paths:
   /models/catalog: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1catalog/post"}}
   /models/credentials: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1credentials/post"}}
 
-  /agents/{agentId}/memories:
-    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories'
+  /agents/{employeeId}/memories:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1memories'
 
-  /agents/{agentId}/skills:
-    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1skills'
+  /agents/{employeeId}/skills:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1skills'
 
-  /agents/{agentId}/memories/overall:
-    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories~1overall'
+  /agents/{employeeId}/memories/overall:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1memories~1overall'
 
-  /agents/{agentId}/memories/apps/{appId}/{memoryId}:
-    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories~1apps~1{appId}~1{memoryId}'
+  /agents/{employeeId}/memories/apps/{appId}/{memoryId}:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1memories~1apps~1{appId}~1{memoryId}'
 
-  /agents/{agentId}/memories/websites/{memoryId}:
-    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories~1websites~1{memoryId}'
+  /agents/{employeeId}/memories/websites/{memoryId}:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1memories~1websites~1{memoryId}'
 
-  /agents/{agentId}/approval-settings:
-    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1approval-settings'
+  /agents/{employeeId}/approval-settings:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1approval-settings'
 
   /models/responses: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1responses/post"}}
 

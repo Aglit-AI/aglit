@@ -22,14 +22,14 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
     const st = fs.lstatSync(profile);
     if (!st.isDirectory() || st.isSymbolicLink() || fs.realpathSync(profile).toLowerCase() !== profile.toLowerCase()) throw new Error('Original private guest profile required');
     if (windows) windows.prove(profile, true);
-    else if (st.uid !== owner.guestUid || (st.mode & 0o077)) throw new Error('Private native guest profile required');
+    else if (owner.kind !== 'customer-local-guest-owner-v1' || st.uid !== owner.guestUid || (st.mode & 0o077)) throw new Error('Private native guest profile required');
   };
   const prove = (file: string, privateMode = true) => {
     if (path.dirname(file) !== profile) throw new Error('Fixed broker leaf required');
     const st = fs.lstatSync(file);
     if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || fs.realpathSync(file).toLowerCase() !== file.toLowerCase()) throw new Error('Original broker leaf required');
     if (windows) windows.prove(file, false, false, !privateMode);
-    else if (st.uid !== owner.guestUid || (privateMode ? (st.mode & 0o777) !== 0o600 : Boolean(st.mode & 0o022))) throw new Error('Private native broker leaf required');
+    else if (owner.kind !== 'customer-local-guest-owner-v1' || st.uid !== owner.guestUid || (privateMode ? (st.mode & 0o777) !== 0o600 : Boolean(st.mode & 0o022))) throw new Error('Private native broker leaf required');
     return st;
   };
   const readJson = (name: string) => {
@@ -50,7 +50,7 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
     if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== expected.sort().join(',') ||
         value.kind !== (windows ? 'customer-windows-model-selection-v1' : 'customer-mac-model-selection-v1') ||
         ['installationId', 'vmId', 'enrollmentRevision'].some(k => value[k] !== owner[k as keyof CustomerGuestLocalOwner]) ||
-        (windows ? value.guestSid !== owner.guestSid : value.guestUid !== owner.guestUid || value.hostBinding !== owner.hostBinding) ||
+        (owner.kind === 'customer-windows-local-guest-owner-v1' ? value.guestSid !== owner.guestSid : value.guestUid !== owner.guestUid || value.hostBinding !== owner.hostBinding) ||
         !isCustomerGuestWorkerProvider(value.provider, windows ? 'windows' : 'mac') || !uuid.test(value.accountId) ||
         (value.browserAccountId !== undefined && !uuid.test(value.browserAccountId)) || typeof value.model !== 'string' || !/^[A-Za-z0-9._:/-]{1,128}$/.test(value.model))
       throw new Error('Original closed selected guest account required');
@@ -106,7 +106,7 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
       const receiptRow = query.get('customer-local-guest-configuration-v1', 'agent', 4096), agentsRow = query.get('agents', 'list', 4194304);
       const receipt = receiptRow && JSON.parse(receiptRow.value), agents = agentsRow && JSON.parse(agentsRow.value);
       if (!matchesCustomerGuestLocalConfigurationReceipt(receipt, owner) || !Array.isArray(agents) || agents.length > 4096) throw new Error('Actual configured guest agent receipt required');
-      const actual = agents.filter(agent => agent?.id === receipt.agentId && !agent.deletedAt);
+      const actual = agents.filter(agent => agent?.id === receipt.employeeId && !agent.deletedAt);
       // Mac model settings can select another model on the same copied account.
       // Each inference grant independently checks that account's live catalog.
       if (actual.length !== 1 || !((selected.provider === 'claude' ? ['codex', 'claude'] : [['grok', 'muse', 'antigravity'].includes(selected.provider) ? 'codex' : selected.provider]).includes(actual[0].providerSettings?.chatProvider)) ||
@@ -116,7 +116,7 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
         throw new Error('Actual registered selected guest agent required');
       db.exec('COMMIT'); await assertOwner(); if (JSON.stringify(selection()) !== JSON.stringify(selected) || identity(prove(file, false)) !== identity(original)) throw new Error('Original canary scope changed');
       for (const side of sidecars) if (identity(fs.fstatSync(side.fd)) !== identity(side.st) || identity(prove(side.file, false)) !== identity(side.st)) throw new Error('Original database sidecar changed');
-      return receipt.agentId;
+      return receipt.employeeId;
     } catch { throw new Error('Actual original guest canary unavailable'); }
     finally { try { db?.close(); } finally { fs.closeSync(fd); for (const side of sidecars) fs.closeSync(side.fd); } }
   };

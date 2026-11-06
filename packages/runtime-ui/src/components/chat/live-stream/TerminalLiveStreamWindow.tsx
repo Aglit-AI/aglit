@@ -54,7 +54,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const {
     streamId,
     sessionId,
-    agentId,
+    employeeId,
     windowId,
     appName,
     windowName,
@@ -105,7 +105,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   // Check if we have the required context for interactive mode
   // Allow interaction as long as we have the required identifiers - the PTY may still be alive
   // even if the session has stopped. The backend will return an error if the resource is gone.
-  const hasInteractionContext = Boolean(sessionId && agentId && windowId);
+  const hasInteractionContext = Boolean(sessionId && employeeId && windowId);
 
   // Internal mode state - only used in full variant
   const defaultMode: LiveStreamInteractionMode =
@@ -131,7 +131,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     sessionId: sessionId ?? '',
     streamId,
     terminalSessionId: windowId,
-    agentId: agentId ?? '', // hasInteractionContext ensures this is valid when enabled
+    employeeId: employeeId ?? '', // hasInteractionContext ensures this is valid when enabled
     metadata: { deviceId },
     enabled: shouldStreamLiveTerminal,
     hideUserActionsFromAgent,

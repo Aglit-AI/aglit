@@ -5,6 +5,8 @@ Production transport: /dev/virtio-ports/ai.aglit.control. --stdio is for an
 explicit development shell. No network listener or provider credentials.
 """
 import argparse
+import base64
+import errno
 import json
 import os
 from pathlib import Path
@@ -22,10 +24,12 @@ import uuid
 MAX_LINE = 8 * 1024 * 1024  # Two 256K text fields, including escaped Unicode.
 MAX_OUTPUT = 32768
 MAX_FILE = 262144
+SYNC_CHUNK = 24 * 1024
+SYNC_ROOT = Path('/home/mobile/aglit-ai/folder-sync')
 FIELDS = {
     'execute': {'command', 'cwd'}, 'poll': {'job'}, 'cancel': {'job'},
     'read': {'path'}, 'list': {'path'}, 'write': {'path', 'content'},
-    'mkdir': {'path'}, 'remove': {'path'},
+    'mkdir': {'path'}, 'remove': {'path'}, 'sync': {'operation'},
 }
 JOBS = {}
 SELECTOR = selectors.DefaultSelector()
@@ -46,6 +50,9 @@ def validate(message):
         raise ValueError('Unsupported guest protocol')
     if not isinstance(message['id'], str) or not re.fullmatch(r'[a-zA-Z0-9-]{1,64}', message['id']):
         raise ValueError('Invalid correlation id')
+    if action == 'sync':
+        validate_sync(message['operation'])
+        return action
     for key in FIELDS[action] | ({'expected_content'} if 'expected_content' in message else set()):
         value = message[key]
         limit = MAX_FILE if key in ('content', 'expected_content') else 16000 if key == 'command' else 512
@@ -56,6 +63,163 @@ def validate(message):
     if 'job' in message and not re.fullmatch('[a-f0-9]{32}', message['job']):
         raise ValueError('Invalid job')
     return action
+
+
+SYNC_FIELDS = {
+    'stat': {'path'}, 'list': {'path'}, 'mkdir': {'path'},
+    'read': {'path', 'offset', 'length'}, 'create': {'path', 'exclusive'},
+    'write': {'path', 'offset', 'data'}, 'unlink': {'path'},
+    'rename': {'path', 'target'}, 'free': set(), 'binding': set(),
+}
+
+
+def sync_parts(value):
+    if not isinstance(value, str) or len(value) > 4096 or (value != '/sync' and not value.startswith('/sync/')):
+        raise ValueError('Scoped sync path required')
+    parts = value[6:].split('/') if value != '/sync' else []
+    if any(not part or part in ('.', '..') or any(ord(c) < 32 or c in '\\:' for c in part) for part in parts):
+        raise ValueError('Invalid sync path')
+    return parts
+
+
+def validate_sync(value):
+    if not isinstance(value, dict) or value.get('method') not in SYNC_FIELDS:
+        raise ValueError('Unknown sync operation')
+    method = value['method']
+    if set(value) != {'method'} | SYNC_FIELDS[method]:
+        raise ValueError('Closed sync operation required')
+    for name in ('path', 'target'):
+        if name in value:
+            sync_parts(value[name])
+    for name in ('offset', 'length'):
+        if name in value and (type(value[name]) is not int or not 0 <= value[name] <= (SYNC_CHUNK if name == 'length' else 2**53 - 1)):
+            raise ValueError('Bounded sync offset required')
+    if 'exclusive' in value and type(value['exclusive']) is not bool:
+        raise ValueError('Explicit sync creation required')
+    if 'data' in value:
+        if not isinstance(value['data'], str) or len(value['data']) > SYNC_CHUNK // 3 * 4:
+            raise ValueError('Bounded binary sync chunk required')
+        decoded = base64.b64decode(value['data'], validate=True)
+        if base64.b64encode(decoded).decode('ascii') != value['data']:
+            raise ValueError('Canonical binary sync chunk required')
+
+
+def sync_root():
+    # The native computer handle selects this unprivileged container. Never a
+    # host mount, account path, browser-supplied root, or provider home.
+    parent = SYNC_ROOT.parent
+    if not parent.exists():
+        parent.mkdir(mode=0o700)
+    parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            os.mkdir(SYNC_ROOT.name, mode=0o700, dir_fd=parent_fd)
+        except FileExistsError:
+            pass
+        return os.open(SYNC_ROOT.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    finally:
+        os.close(parent_fd)
+
+
+def sync_parent(value):
+    parts = sync_parts(value)
+    fd = sync_root()
+    try:
+        for part in parts[:-1]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd, parts[-1] if parts else '.'
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def sync_regular(fd):
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('Regular sync file required')
+    return info
+
+
+def sync_io(value):
+    validate_sync(value)
+    method = value['method']
+    if method in ('binding', 'free'):
+        fd = sync_root()
+        try:
+            if method == 'binding':
+                return {'version': 1, 'projectRoot': str(SYNC_ROOT)}
+            disk = os.fstatvfs(fd)
+            return {'bytes': disk.f_bavail * disk.f_frsize}
+        finally:
+            os.close(fd)
+    parent = None
+    try:
+        parent, name = sync_parent(value['path'])
+        if method == 'stat':
+            info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+                raise ValueError('Regular sync entry required')
+            return {'directory': stat.S_ISDIR(info.st_mode), 'size': info.st_size, 'modified': info.st_mtime_ns / 1000000}
+        if method == 'list':
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            try:
+                return {'entries': sorted(os.listdir(fd))}
+            finally:
+                os.close(fd)
+        if name == '.':
+            raise ValueError('Cannot replace the sync root')
+        if method == 'mkdir':
+            os.mkdir(name, mode=0o700, dir_fd=parent)
+        elif method in ('read', 'write', 'create'):
+            flags = os.O_RDONLY | os.O_NONBLOCK if method == 'read' else os.O_WRONLY | os.O_NONBLOCK
+            if method == 'create':
+                flags |= os.O_CREAT | (os.O_EXCL if value['exclusive'] else os.O_TRUNC)
+            fd = os.open(name, flags | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+            try:
+                info = sync_regular(fd)
+                if method == 'read':
+                    return {'data': base64.b64encode(os.pread(fd, value['length'], value['offset'])).decode('ascii')}
+                if method == 'write':
+                    if value['offset'] > info.st_size:
+                        raise ValueError('Sync write cannot create a sparse hole')
+                    data = base64.b64decode(value['data'], validate=True)
+                    written = 0
+                    while written < len(data):
+                        count = os.pwrite(fd, data[written:], value['offset'] + written)
+                        if count <= 0:
+                            raise OSError('Sync file write did not complete')
+                        written += count
+                    os.fsync(fd)
+            finally:
+                os.close(fd)
+        elif method in ('unlink', 'rename'):
+            info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError('Only regular sync files can be replaced')
+            if method == 'unlink':
+                os.unlink(name, dir_fd=parent)
+            else:
+                target_parent, target = sync_parent(value['target'])
+                try:
+                    if target == '.':
+                        raise ValueError('Cannot replace the sync root')
+                    try:
+                        existing = os.stat(target, dir_fd=target_parent, follow_symlinks=False)
+                        if not stat.S_ISREG(existing.st_mode):
+                            raise ValueError('Regular sync target required')
+                    except FileNotFoundError:
+                        pass
+                    os.replace(name, target, src_dir_fd=parent, dst_dir_fd=target_parent)
+                finally:
+                    os.close(target_parent)
+        return {}
+    except OSError as error:
+        return {'error': {'code': errno.errorcode.get(error.errno, 'EIO'), 'message': 'Guest sync filesystem operation failed'}}
+    finally:
+        if parent is not None:
+            os.close(parent)
 
 
 def path(value, workspace=True):
@@ -105,6 +269,8 @@ def kill(job):
 
 def handle(message):
     action = validate(message)  # Validate before any subprocess or filesystem write.
+    if action == 'sync':
+        return sync_io(message['operation'])
     if action == 'execute':
         if len(JOBS) >= 8:
             raise ValueError('Finish or cancel an existing command first')

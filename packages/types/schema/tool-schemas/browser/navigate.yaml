@@ -52,7 +52,7 @@ $defs:
         items:
           type: object
           additionalProperties: true
-      agentId:
+      employeeId:
         type: string
       initiatedBy:
         type: string

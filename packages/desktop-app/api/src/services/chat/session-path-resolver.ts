@@ -1,3 +1,4 @@
+import { canonicalStoredEmployeeId } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -46,11 +47,11 @@ const getLegacySessionPath = (
 export const getCanonicalSessionPath = (
   storageManager: FileStorageManager,
   sessionId: string,
-  options?: { agentId?: string; ensureDirectory?: boolean; ensureParent?: boolean }
+  options?: { employeeId?: string; ensureDirectory?: boolean; ensureParent?: boolean }
 ): string => {
   const resolved = resolveSessionPath(storageManager, {
     sessionId,
-    agentId: options?.agentId,
+    employeeId: options?.employeeId,
     ensureDirectory: options?.ensureDirectory,
   });
   if (options?.ensureParent) fs.mkdirSync(path.dirname(resolved), { recursive: true });
@@ -59,23 +60,25 @@ export const getCanonicalSessionPath = (
 
 export const getAgentSessionPath = (
   storageManager: FileStorageManager,
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   options?: { ensureDirectory?: boolean; ensureParent?: boolean }
-): string => storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], options);
+): string => storageManager.getFullFilePath(['agents', employeeId, 'sessions', sessionId], options);
 
-export const readSessionAgentIdFromPath = (sessionPath: string): string | null => {
+export const readSessionEmployeeIdFromPath = (sessionPath: string): string | null => {
   const config = readJsonObject(path.join(sessionPath, 'session-config.json'));
-  const agentId = config && typeof config.agentId === 'string' ? config.agentId.trim() : '';
-  if (agentId) {
-    return agentId;
+  const employeeId = config && typeof config.employeeId === 'string' ? config.employeeId.trim() : '';
+  if (employeeId) {
+    return employeeId;
   }
 
   const parts = sessionPath.split(path.sep);
   const sessionsIndex = parts.lastIndexOf('sessions');
   if (sessionsIndex > 1 && parts[sessionsIndex - 2] === 'agents') {
-    const legacyAgentId = parts[sessionsIndex - 1]?.trim();
-    return legacyAgentId || null;
+    const legacyEmployeeId = parts[sessionsIndex - 1]?.trim();
+    return legacyEmployeeId
+      ? canonicalStoredEmployeeId(path.resolve(sessionPath, '../../../..'), legacyEmployeeId)
+      : null;
   }
 
   return null;
@@ -83,11 +86,11 @@ export const readSessionAgentIdFromPath = (sessionPath: string): string | null =
 
 export const resolveSessionPath = (
   storageManager: FileStorageManager,
-  params: { sessionId: string; agentId?: string; ensureDirectory?: boolean }
+  params: { sessionId: string; employeeId?: string; ensureDirectory?: boolean }
 ): string => {
-  const normalizedAgentId = params.agentId?.trim();
-  const ownedSessionPath = normalizedAgentId
-    ? getAgentSessionPath(storageManager, normalizedAgentId, params.sessionId, {
+  const normalizedEmployeeId = params.employeeId?.trim();
+  const ownedSessionPath = normalizedEmployeeId
+    ? getAgentSessionPath(storageManager, normalizedEmployeeId, params.sessionId, {
         ensureParent: params.ensureDirectory,
       })
     : getLegacySessionPath(storageManager, params.sessionId, {
@@ -97,14 +100,14 @@ export const resolveSessionPath = (
   // Agent identity makes the location deterministic. Never redirect an owned session to the
   // legacy global tree: provider-native state (including Codex rollouts) lives with the agent
   // session, and splitting the transcript from that state makes exact native resume impossible.
-  if (normalizedAgentId) {
+  if (normalizedEmployeeId) {
     const recordedOwner = readJsonObject(
       path.join(ownedSessionPath, 'session-config.json')
-    )?.agentId;
+    )?.employeeId;
     if (
       typeof recordedOwner === 'string' &&
       recordedOwner.trim() &&
-      recordedOwner.trim() !== normalizedAgentId
+      recordedOwner.trim() !== normalizedEmployeeId
     ) {
       throw new Error('Session ownership conflicts with the requested agent');
     }
@@ -125,7 +128,7 @@ export const resolveSessionPath = (
   if (
     fs.existsSync(ownedSessionPath) &&
     hasSessionConversationState(ownedSessionPath) &&
-    readSessionAgentIdFromPath(ownedSessionPath)
+    readSessionEmployeeIdFromPath(ownedSessionPath)
   ) {
     rememberSessionPath(params.sessionId, {
       path: ownedSessionPath,
@@ -144,7 +147,7 @@ export const resolveSessionPath = (
       cached.found &&
       fs.existsSync(cached.path) &&
       hasSessionConversationState(cached.path) &&
-      readSessionAgentIdFromPath(cached.path)
+      readSessionEmployeeIdFromPath(cached.path)
     ) {
       return cached.path;
     }
@@ -161,20 +164,21 @@ export const resolveSessionPath = (
     if (fs.existsSync(agentsRoot)) {
       for (const entry of fs.readdirSync(agentsRoot, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
-        const candidate = getAgentSessionPath(storageManager, entry.name, params.sessionId, {
+        const ownerId = canonicalStoredEmployeeId(storageManager.userDataPath, entry.name);
+        const candidate = getAgentSessionPath(storageManager, ownerId, params.sessionId, {
           ensureParent: false,
         });
         if (
           fs.existsSync(candidate) &&
           hasSessionConversationState(candidate) &&
-          readJsonObject(path.join(candidate, 'session-config.json'))?.agentId === entry.name
+          readJsonObject(path.join(candidate, 'session-config.json'))?.employeeId === ownerId
         ) {
           matches.push(candidate);
           if (matches.length > 1) break;
         }
       }
     }
-    if (matches.length > 1) throw new Error('Ambiguous session ownership; specify agentId');
+    if (matches.length > 1) throw new Error('Ambiguous session ownership; specify employeeId');
     if (matches.length === 1) {
       rememberSessionPath(params.sessionId, {
         path: matches[0],

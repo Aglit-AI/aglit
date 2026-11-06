@@ -4,11 +4,11 @@ import { createHash, randomBytes } from 'crypto';
 export const BACKGROUND_MESSAGE_AUTHOR_HEADER = 'x-aglit-background-message-author';
 const TTL_MS = 30_000;
 const MAX_PENDING = 256;
-type Scope = { agentId: string; sessionId: string; body: unknown };
+type Scope = { employeeId: string; sessionId: string; body: unknown };
 const pending = new Map<string, { email: string; scope: string; expiresAt: number }>();
-const scopeKey = ({ agentId, sessionId, body }: Scope): string =>
+const scopeKey = ({ employeeId, sessionId, body }: Scope): string =>
   createHash('sha256')
-    .update(JSON.stringify([agentId, sessionId, body]))
+    .update(JSON.stringify([employeeId, sessionId, body]))
     .digest('hex');
 
 /** Call only with identity already established by the request authentication boundary. */

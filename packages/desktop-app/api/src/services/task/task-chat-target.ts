@@ -8,17 +8,17 @@ const nonEmpty = (value: string | undefined): string | undefined => value?.trim(
 export function resolveTaskChatTarget(
   task: Task,
   localDeviceId: string,
-  configuredAgentId: string | undefined
+  configuredEmployeeId: string | undefined
 ): TaskChatTarget | undefined {
   const delegation = task.delegatedExecution;
   const sessionId = nonEmpty(delegation?.sessionId) ?? nonEmpty(task.chatSessionId);
   const deviceId = nonEmpty(delegation?.employeeDeviceId) ?? nonEmpty(localDeviceId);
-  const agentId = nonEmpty(delegation?.employeeAgentId) ?? nonEmpty(configuredAgentId);
-  if (!sessionId || !deviceId || !agentId) return undefined;
+  const employeeId = nonEmpty(delegation?.employeeId) ?? nonEmpty(configuredEmployeeId);
+  if (!sessionId || !deviceId || !employeeId) return undefined;
   return {
     sessionId,
     deviceId,
-    agentId,
+    employeeId,
   };
 }
 
@@ -26,10 +26,10 @@ export function resolveTaskChatTarget(
 export function withResolvedTaskChatTarget(
   task: Task,
   localDeviceId: string,
-  configuredAgentId: string | undefined
+  configuredEmployeeId: string | undefined
 ): Task {
   const { chatTarget: _storedChatTarget, workspaceId: _retiredWorkspaceId, ...persistedTask } = task;
-  const chatTarget = resolveTaskChatTarget(task, localDeviceId, configuredAgentId);
+  const chatTarget = resolveTaskChatTarget(task, localDeviceId, configuredEmployeeId);
   return {
     ...persistedTask,
     ...(chatTarget ? { chatTarget } : {}),

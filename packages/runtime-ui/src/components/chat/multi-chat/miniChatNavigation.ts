@@ -26,16 +26,16 @@ const resolveReturnView = (chat: Pick<MiniChatDescriptor, 'returnView'>): MiniCh
   chat.returnView === 'tasks' ? 'tasks' : 'new-chat';
 
 const requestDesktopStreamHandoff = (
-  chat: Pick<MiniChatDescriptor, 'agentId' | 'deviceId' >,
+  chat: Pick<MiniChatDescriptor, 'employeeId' | 'deviceId' >,
   streamId = 'display-1'
 ): void => {
-  const agentId = chat.agentId.trim();
+  const employeeId = chat.employeeId.trim();
   const deviceId = chat.deviceId?.trim();
-  if (!agentId || !deviceId) {
+  if (!employeeId || !deviceId) {
     return;
   }
   requestCloudflareRealtimeViewerHandoff({
-    agentId,
+    employeeId,
     deviceId,
     streamId,
   });
@@ -80,7 +80,7 @@ export function expandMiniChat(chat: MiniChatDescriptor): void {
     navigateToRemoteScopedChatSession(chat.sessionId, {
       fullScreen: true,
       mode: 'text',
-      agentId: chat.agentId,
+      employeeId: chat.employeeId,
       deviceId: chat.deviceId,
     });
     usePageStore.getState().setCurrentView('new-chat');
@@ -89,15 +89,15 @@ export function expandMiniChat(chat: MiniChatDescriptor): void {
 
 /** Select the outer desktop stage without opening the dock's conversation. */
 export function selectMiniChatDesktop(
-  chat: Pick<MiniChatDescriptor, 'agentId' | 'deviceId' >
+  chat: Pick<MiniChatDescriptor, 'employeeId' | 'deviceId' >
 ): void {
-  if (!chat.agentId?.trim() || !chat.deviceId?.trim()) return;
+  if (!chat.employeeId?.trim() || !chat.deviceId?.trim()) return;
   requestDesktopStreamHandoff(chat);
   useRemoteRouteStore.getState().pushRoute({
     view: 'new-chat',
     sessionId: null,
-    agentId: chat.agentId,
-    sessionInitAgentId: chat.agentId,
+    employeeId: chat.employeeId,
+    sessionInitEmployeeId: chat.employeeId,
     deviceId: chat.deviceId,
   });
   usePageStore.getState().setCurrentView('new-chat');

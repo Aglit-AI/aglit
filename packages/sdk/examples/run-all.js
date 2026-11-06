@@ -4,7 +4,7 @@ const { runAppExample } = require('./app');
 const { runChatExample } = require('./chat');
 const { runOpenAIExample } = require('./openai-sdk');
 const { runMcpExample } = require('./mcp');
-const { baseUrl, agentId } = require('./shared');
+const { baseUrl, employeeId } = require('./shared');
 
 async function checkServerAvailable() {
   try {
@@ -16,7 +16,7 @@ async function checkServerAvailable() {
 }
 
 async function run() {
-  console.log('Using baseUrl:', baseUrl, 'agentId:', agentId);
+  console.log('Using baseUrl:', baseUrl, 'employeeId:', employeeId);
 
   // Check if server is available before running examples
   const serverAvailable = await checkServerAvailable();

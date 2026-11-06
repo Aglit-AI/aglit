@@ -100,6 +100,7 @@ const signing={identity:mode==='distribution'?team:identity,provisioningProfile:
     if(signingRequire('@electron/osx-sign/package.json').version!=='1.3.3')throw Error('Pinned MAS signer required');
     const osxSign=signingRequire('@electron/osx-sign');
     preparePublicPayload(options.app,profileBytes);
+    if(mode==='distribution')require('../../scripts/deploy/mac-store-unlock-existing.cjs').unlockExisting(process.env.CSC_KEYCHAIN||options.keychain);
     const previousMask=process.umask(0o022);
     try{
     await osxSign.signAsync({...options,keychain:process.env.CSC_KEYCHAIN||options.keychain,identity,platform:'mas',type:mode,version:'43.4.1',provisioningProfile:profile,preAutoEntitlements:false,entitlements,entitlementsInherit:inherit,
@@ -137,6 +138,7 @@ module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',buildVer
     command(['--verify','--strict','-R','=anchor apple generic and identifier "'+bundle+'.oauth-library" and certificate leaf[subject.OU] = "'+team+'"',path.join(root,'cli-proxy-api/cli-proxy-api')]);
     if(!read(path.join(appPath,'Contents/embedded.provisionprofile'),1048576).equals(profileBytes))throw Error('Embedded MAS provisioning differs');
     icon.verifyCopied(appPath);
+    if(mode==='distribution')require('../../scripts/deploy/mac-store-unlock-existing.cjs').unlockExisting(process.env.CSC_KEYCHAIN);
   },
   artifactBuildCompleted:async event=>{
     if(mode!=='distribution'||!event.file?.endsWith('.pkg'))return;

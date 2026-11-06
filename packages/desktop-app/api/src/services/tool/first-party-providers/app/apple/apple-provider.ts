@@ -54,47 +54,6 @@ export class AppleProvider {
     return this.tools.has(toolId);
   }
 
-  /**
-   * Register Apple Script tools dynamically from tool classes
-   */
-  private registerTools(toolClasses: any[]) {
-    for (const ToolClass of toolClasses) {
-      try {
-        if (!ToolClass) {
-          throw new Error('Tool class is undefined');
-        }
-        const tool = new ToolClass();
-
-        // Validate that tool implements the AppleTool interface properly
-        if (
-          !tool.id ||
-          !tool.name ||
-          !tool.description ||
-          !tool.inputSchema ||
-          typeof tool.execute !== 'function'
-        ) {
-          throw new Error(
-            `Tool ${ToolClass.name} does not implement AppleTool interface properly. Missing: ${[
-              !tool.id && 'id',
-              !tool.name && 'name',
-              !tool.description && 'description',
-              !tool.inputSchema && 'inputSchema',
-              typeof tool.execute !== 'function' && 'execute method',
-            ]
-              .filter(Boolean)
-              .join(', ')}`
-          );
-        }
-
-        this.tools.set(tool.id, tool);
-        // logger.log(`✅ [AppleProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
-      } catch (error) {
-        console.error(`❌ [AppleProvider] Failed to register tool ${ToolClass.name}:`, error);
-        throw error; // Fail fast - don't allow improperly implemented tools
-      }
-    }
-  }
-
   async callTool(
     toolName: string,
     args: any,
@@ -124,9 +83,9 @@ export class AppleProvider {
       tool.validateArgs?.(args);
 
       const securityBundleId = this.resolveSecurityBundleId(tool, args);
-      if (securityBundleId && context?.agentId) {
+      if (securityBundleId && context?.employeeId) {
         await this.desktopAppSecurityService.ensureBundleAccess(
-          context.agentId,
+          context.employeeId,
           securityBundleId,
           tool.displayName || tool.name
         );
@@ -436,8 +395,8 @@ Some tools may require user permissions on first use:
   ): Promise<void> {
     try {
       const sessionId = context?.sessionId;
-      const agentId = context?.agentId;
-      if (!sessionId || !agentId) {
+      const employeeId = context?.employeeId;
+      if (!sessionId || !employeeId) {
         return;
       }
 
@@ -487,7 +446,7 @@ Some tools may require user permissions on first use:
 
       // Ensure the desktop stream is started for this app
       await this.desktopService.ensureDesktopStreamStarted({
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         label: streamLabel,
@@ -516,7 +475,7 @@ Some tools may require user permissions on first use:
       // Annotate the stream action
       const streamControllerService = container.resolve(LiveStreamControllerService);
       await streamControllerService.annotateStreamAction({
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         streamType: 'app',

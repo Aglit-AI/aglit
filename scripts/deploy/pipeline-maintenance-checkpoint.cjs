@@ -85,7 +85,7 @@ function registryIdentity(input, allowExited = false) {
   let record;
   try { record = JSON.parse(readOwned(filename, 65536)); }
   catch (error) { if (allowExited && error.code === 'ENOENT') return; throw error; }
-  check(record.agentId === 'root-agent' && record.sessionId === input.sessionId && record.streamId === input.sessionId &&
+  check(record.employeeId === 'root-agent' && record.sessionId === input.sessionId && record.streamId === input.sessionId &&
     record.taskId === input.taskId && record.pid === input.providerPid && record.ownerProcessPid === input.ownerPid &&
     record.provider === 'grok' && record.startTime === input.providerStartTime &&
     ['active', 'releasing'].includes(record.status), 'Original provider registry binding changed');
@@ -115,14 +115,14 @@ function custody(input, approvals) {
   const session = path.join(userData, 'agents/root-agent/sessions', input.sessionId); requireDirectory(session);
   const configBytes = readOwned(path.join(session, 'session-config.json'), 65536);
   const config = JSON.parse(configBytes);
-  check(config.agentId === 'root-agent' && config.deviceId === input.deviceId && config.taskId === input.taskId &&
+  check(config.employeeId === 'root-agent' && config.deviceId === input.deviceId && config.taskId === input.taskId &&
     config.taskRunId === input.runId, 'Original canonical task/run/chat required');
   const canonical = path.join(userData, 'sessions', input.sessionId, 'session-config.json');
   let canonicalSha256 = null;
   if (fs.existsSync(canonical)) {
     requireDirectory(path.dirname(canonical));
     const bytes = readOwned(canonical, 65536), value = JSON.parse(bytes);
-    check(value.agentId === 'root-agent' && value.deviceId === input.deviceId &&
+    check(value.employeeId === 'root-agent' && value.deviceId === input.deviceId &&
       (!value.taskId || value.taskId === input.taskId) && (!value.taskRunId || value.taskRunId === input.runId), 'Canonical chat scope changed');
     canonicalSha256 = sha(bytes);
   }
@@ -134,7 +134,7 @@ function custody(input, approvals) {
     check(matches.length > 0 && matches.length <= 4, 'Exact pending approval recovery records required');
     return matches.map(name => {
       const bytes = readOwned(path.join(toolDirectory, name), 1024 * 1024), value = JSON.parse(bytes);
-      check(value.metadata?.status === 'pending' && value.metadata.agentId === 'root-agent' &&
+      check(value.metadata?.status === 'pending' && value.metadata.employeeId === 'root-agent' &&
         value.metadata.sessionId === input.sessionId && value.metadata.id === approval.id, 'Pending approval recovery binding changed');
       return { name, sha256: sha(bytes) };
     });

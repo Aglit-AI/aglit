@@ -11,7 +11,7 @@ import {
   getMessageIdentityKeys,
 } from './dedupeSessionMessages';
 import { reconcileAuthoritativeApprovalClear } from './reconcileAuthoritativeApprovalClear';
-import { resolveConversationAgentIdentity } from './resolveConversationAgentIdentity';
+import { resolveConversationEmployeeIdentity } from './resolveConversationEmployeeIdentity';
 import { resolveMessageTimelineSequence, sortMessagesByCausalOrder } from './sessionMessageOrder';
 
 type SessionContext = SessionConversation['sessionContext'];
@@ -19,19 +19,19 @@ type LastDialogKind = SessionContext['lastDialogKind'];
 
 export type ConversationScope = {
   deviceId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
 };
 
 export const scopedConversationKey = (sessionId: string, scope: ConversationScope): string =>
   JSON.stringify([
     scope.deviceId ?? null,
-    scope.agentId ?? null,
+    scope.employeeId ?? null,
     sessionId,
   ]);
 
 const readConversationScope = (conversation: SessionConversation): ConversationScope => ({
   deviceId: conversation.sessionContext?.deviceId as string | undefined,
-  agentId: conversation.agentId,
+  employeeId: conversation.employeeId,
 });
 
 export const selectScopedConversation = (
@@ -66,7 +66,7 @@ export const selectEmployeeConversation = (
     if (
       conversation.id === sessionId &&
       owner.deviceId === scope.deviceId &&
-      owner.agentId
+      owner.employeeId
     ) {
       candidates.set(scopedConversationKey(sessionId, owner), conversation);
     }
@@ -118,7 +118,7 @@ const belongsToChatDevice = (conversation: SessionConversation): boolean => {
     .chats.some(
       chat =>
         chat.sessionId === conversation.id &&
-        chat.agentId === identity.agentId &&
+        chat.employeeId === identity.employeeId &&
         chat.deviceId === identity.deviceId
     );
   return (
@@ -287,7 +287,7 @@ const readPersistedConversationCache = (): PersistedConversationCache => {
       if (revived && belongsToChatDevice(revived)) {
         conversations[sessionId] = revived;
         const owner = readConversationScope(revived);
-        if (owner.deviceId && owner.agentId) {
+        if (owner.deviceId && owner.employeeId) {
           conversations[scopedConversationKey(revived.id, owner)] = revived;
         }
       }
@@ -414,7 +414,7 @@ const upsertConversation = (
   conversation: SessionConversation
 ): Record<string, SessionConversation> => {
   const scope = readConversationScope(conversation);
-  const explicitScope = Boolean(scope.deviceId && scope.agentId);
+  const explicitScope = Boolean(scope.deviceId && scope.employeeId);
   const key = explicitScope ? scopedConversationKey(conversation.id, scope) : sessionId;
   const nextConversations: Record<string, SessionConversation> = {
     ...conversations,
@@ -427,7 +427,7 @@ const upsertConversation = (
     const previousKey = scopedConversationKey(alias.id, previousScope);
     if (
       previousScope.deviceId &&
-      previousScope.agentId &&
+      previousScope.employeeId &&
       previousKey !== key
     ) {
       nextConversations[previousKey] = alias;
@@ -1086,7 +1086,7 @@ const mergeConversationPreservingLocalStateUnsafe = (
     ...(incomingSnapshotPrecedesExisting && !incomingIsCompleteAuthoritativeWindow
       ? { lastActivity: existing.lastActivity }
       : {}),
-    ...resolveConversationAgentIdentity(existing, sanitizedConversation),
+    ...resolveConversationEmployeeIdentity(existing, sanitizedConversation),
     messages: mergedMessages,
     toolExecutions: reconciledApprovalState.toolExecutions,
     ...(reconciledApprovalState.sessionContext
@@ -1107,7 +1107,7 @@ export const mergeConversationPreservingLocalState = (
 };
 
 export type SessionConversationIdentity = ConversationScope & {
-  agentId?: string | null;
+  employeeId?: string | null;
   agentName?: string | null;
 };
 
@@ -1148,7 +1148,7 @@ const buildMinimalConversation = (
   identity?: SessionConversationIdentity
 ): SessionConversation => ({
   id: sessionId,
-  agentId: identity?.agentId?.trim() || '',
+  employeeId: identity?.employeeId?.trim() || '',
   agentName: identity?.agentName?.trim() || '',
   sessionPath: '',
   startTime: new Date(),
@@ -1170,7 +1170,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
     set(state => {
       try {
         const scope = readConversationScope(conversation);
-        const explicitScope = Boolean(scope.deviceId && scope.agentId);
+        const explicitScope = Boolean(scope.deviceId && scope.employeeId);
         const key = explicitScope ? scopedConversationKey(sessionId, scope) : sessionId;
         const existing = explicitScope
           ? selectScopedConversation(state.conversations, sessionId, scope)
@@ -1208,7 +1208,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
     });
   },
   appendMessage: (sessionId, message, identity) => {
-    const scoped = Boolean(identity?.deviceId && identity?.agentId);
+    const scoped = Boolean(identity?.deviceId && identity?.employeeId);
     const cacheKey = scoped ? scopedConversationKey(sessionId, identity!) : sessionId;
     set(state => {
       const existing = scoped
@@ -1230,7 +1230,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
             lastDialogUpdatedAt: normalizeDialogTimestamp(normalizedMessage.timestamp),
           }
         : null;
-      const nextAgentId = identity?.agentId?.trim() || '';
+      const nextEmployeeId = identity?.employeeId?.trim() || '';
       const nextAgentName = identity?.agentName?.trim() || '';
 
       if (!existing) {
@@ -1280,7 +1280,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
       }
       const nextConversation = {
         ...existing,
-        ...(nextAgentId && !existing.agentId?.trim() ? { agentId: nextAgentId } : {}),
+        ...(nextEmployeeId && !existing.employeeId?.trim() ? { employeeId: nextEmployeeId } : {}),
         ...(nextAgentName && !existing.agentName?.trim() ? { agentName: nextAgentName } : {}),
         messages: dedupeMessages(nextMessages),
         lastActivity: new Date(),
@@ -1438,7 +1438,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
       const hydratedAtBySessionId = {
         ...state.hydratedAtBySessionId,
         [normalizedSessionId]: hydratedAt,
-        ...(scope?.deviceId && scope.agentId
+        ...(scope?.deviceId && scope.employeeId
           ? { [scopedConversationKey(conversation!.id, scope)]: hydratedAt }
           : {}),
       };

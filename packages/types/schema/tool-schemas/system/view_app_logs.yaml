@@ -43,7 +43,7 @@ $defs:
         minLength: 1
         maxLength: 256
         description: Exact task ID from logging context.
-      agent_id:
+      employee_id:
         type: string
         minLength: 1
         maxLength: 256

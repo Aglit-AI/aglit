@@ -16,7 +16,7 @@ import type { DefaultWorkspaceAgent } from './index';
 
 export interface AgentArchiveMetadata {
   generatedAt: string;
-  agentId?: string;
+  employeeId?: string;
   agentName?: string;
   counts: {
     agents: number;
@@ -175,7 +175,7 @@ export function buildSingleAgentArchive(input: AgentArchiveInput): AgentArchive 
 
   const metadata: AgentArchiveMetadata = {
     generatedAt: now,
-    agentId: agent.id,
+    employeeId: agent.id,
     agentName: agent.name ?? agent.id,
     counts: {
       agents: 1,
@@ -361,7 +361,7 @@ export function extractPublishableInfo(
   const now = new Date().toISOString();
 
   return {
-    agentId: agent.id,
+    employeeId: agent.id,
     name: agent.name ?? agent.id,
     shortDescription: agent.shortDescription,
     systemPrompt: agent.systemPrompt,

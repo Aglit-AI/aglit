@@ -42,7 +42,7 @@ export function createCustomerHostChatReadOwner(deps:{
    const scope=snapshot();if(!scope)throw Error('Original native continuity unavailable');
    return{scope,identity,connection};
   },
-  async complete(ticket:{scope:CustomerHostChatReadScope;identity:CustomerHostBridgeIdentity;connection:CustomerHostProductConnection},request:{sessionId:string;agentId?:string;deviceId?:string},status:number,bytes:Buffer,observation?:CustomerHostChatReadObservation):Promise<{bytes:Buffer;receipt:CustomerHostChatReadReceipt}|null>{
+  async complete(ticket:{scope:CustomerHostChatReadScope;identity:CustomerHostBridgeIdentity;connection:CustomerHostProductConnection},request:{sessionId:string;employeeId?:string;deviceId?:string},status:number,bytes:Buffer,observation?:CustomerHostChatReadObservation):Promise<{bytes:Buffer;receipt:CustomerHostChatReadReceipt}|null>{
    const identity=await qualified(ticket.connection,observation);
    if(held?.connection===ticket.connection&&epoch===ticket.scope.epoch)held.expires=Date.now()+5000;
    const scope=snapshot();
@@ -55,13 +55,13 @@ export function createCustomerHostChatReadOwner(deps:{
    let data:any;
    try{data=JSON.parse(bytes.toString('utf8'));}catch(error){observation?.mark('body-scope','invalid-json');throw error;}
    const chat=data?.conversation;
-   if(data?.success===false||!chat||chat.id!==request.sessionId||typeof chat.agentId!=='string'||!chat.agentId||
-      request.agentId&&chat.agentId!==request.agentId||request.deviceId&&request.deviceId!==identity.deviceId||
+   if(data?.success===false||!chat||chat.id!==request.sessionId||typeof chat.employeeId!=='string'||!chat.employeeId||
+      request.employeeId&&chat.employeeId!==request.employeeId||request.deviceId&&request.deviceId!==identity.deviceId||
       chat.sessionContext?.deviceId&&chat.sessionContext.deviceId!==identity.deviceId||chat.sessionContext?.__aglitPlaceholderSnapshot){observation?.mark('body-scope','invalid-body-scope');throw Error('Original protected chat response required');}
    const workspace=chat.sessionContext?.workspaceId??null;
    if(workspace!==null&&typeof workspace!=='string'){observation?.mark('body-scope','invalid-body-scope');throw Error('Original chat workspace required');}
    observation?.mark('body-scope');
-   const receipt={...scope,deviceId:identity.deviceId,agentId:chat.agentId,sessionId:chat.id,workspaceId:workspace};
+   const receipt={...scope,deviceId:identity.deviceId,employeeId:chat.employeeId,sessionId:chat.id,workspaceId:workspace};
    return{receipt,bytes:Buffer.from(JSON.stringify({...data,conversation:{...chat,sessionContext:{...chat.sessionContext,deviceId:identity.deviceId}}}))};
   },
  };

@@ -14,7 +14,7 @@ $defs:
       requestedAt:
         type: string
         description: ISO timestamp when approval was requested.
-      agentId:
+      employeeId:
         type: string
         description: Agent that requested the tool.
     required:

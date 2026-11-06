@@ -1,4 +1,4 @@
-import { agentSettingsAction } from '../../settings/agent-settings-action';
+import { AgentSettingsDeviceContext, useAgentSettingsAction } from '../../settings/agent-settings-action';
 import { CodexMemorySettings } from '../../settings/CodexMemorySettings';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { useTypedTranslation } from '@/i18n';
@@ -92,7 +92,7 @@ interface AgentMemoryDialogProps {
   isOpen: boolean;
   localVmSettingsOnly?: boolean;
   onClose: () => void;
-  agentId: string;
+  employeeId: string;
   agentName?: string;
   targetDeviceId?: string;
   initialAgentConfig?: AgentConfigData | null;
@@ -102,13 +102,14 @@ interface AgentMemoryDialogProps {
 const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   isOpen,
   onClose,
-  agentId,
+  employeeId,
   agentName,
   targetDeviceId,
   initialAgentConfig = null,
   equipmentDevices = [],
 }: AgentMemoryDialogProps) {
   const { t } = useTypedTranslation();
+  const agentSettingsAction = useAgentSettingsAction();
   const [localVmSettingsAvailable, setLocalVmSettingsAvailable] = useState(false);
   const [localVmControlsOnly,setLocalVmControlsOnly]=useState(false);
   useEffect(() => {
@@ -122,11 +123,11 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
       try{const state=await bridge.getVmControlState?.();if(current&&state&&(state.state!=='unavailable'||state.disk)){setLocalVmControlsOnly(true);setLocalVmSettingsAvailable(true);}}catch{/* Adopted managed hosts do not mount fresh VM setup. */}
     });
     return () => { current = false; };
-  }, [isOpen, agentId]);
+  }, [isOpen, employeeId]);
   const { selectedWorkspace, deviceId } = useRemoteWorkspaceSelection();
   const queryIdentity = useTaskQueryIdentity();
   const settingsIdentity = { ...queryIdentity, ready: queryIdentity.ready && (!targetDeviceId || deviceId === targetDeviceId) };
-  const skillsScope = JSON.stringify([agentId, targetDeviceId, deviceId, selectedWorkspace.id, settingsIdentity.key, settingsIdentity.ready]);
+  const skillsScope = JSON.stringify([employeeId, targetDeviceId, deviceId, selectedWorkspace.id, settingsIdentity.key, settingsIdentity.ready]);
   const scopeGeneration = useRef({ key: skillsScope, generation: 0 });
   if (scopeGeneration.current.key !== skillsScope) {
     scopeGeneration.current = { key: skillsScope, generation: scopeGeneration.current.generation + 1 };
@@ -187,7 +188,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
 
   // Settings reads use authenticated APIs, without creating model tool approvals.
   useEffect(() => {
-    if (!isOpen || !agentId || !settingsIdentity.ready) return;
+    if (!isOpen || !employeeId || !settingsIdentity.ready) return;
     let cancelled = false;
     const generation = scopeGeneration.current.generation;
     const isCurrent = () => !cancelled && scopeGeneration.current.generation === generation;
@@ -199,11 +200,9 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
       setSkillsError(null);
       setError(null);
       try {
-        const { agent } = await withAgentSettingsTimeout(getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT, {
-          input: { agentId }, cache: 'no-store',
-        }), 'Agent config');
+        const { agent } = await withAgentSettingsTimeout(agentSettingsAction('overview',employeeId), 'Agent config');
         if (!isCurrent()) return;
-        if (!agent || agent.id !== agentId) throw new Error('Agent settings unavailable');
+        if (!agent || agent.id !== employeeId) throw new Error('Agent settings unavailable');
         setAgentConfig(agent);
         setMemoryEnabled(agent.memoryEnabled ?? true);
         setLoadedSettings({ key: skillsScope, generation });
@@ -215,14 +214,14 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     };
     void load();
     return () => { cancelled = true; };
-  }, [isOpen, agentId, skillsScope, settingsIdentity.ready, loadAttempt]);
+  }, [isOpen, employeeId, skillsScope, settingsIdentity.ready, loadAttempt, agentSettingsAction]);
 
   useEffect(() => {
     if (!isOpen || !settingsReady || activeTab !== 'memory' || usesCodexMemories || isCustomerHostGuestView()) return;
     let current = true;
     setMemoryLoading(true); setMemoryError('');
     void withAgentSettingsTimeout(getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_MEMORY_OVERVIEW, {
-      input: { agentId }, cache: 'no-store',
+      input: { employeeId }, cache: 'no-store',
     }), 'Agent memories').then(value => {
       if (!current) return;
       if (!value.success) throw new Error('Memories unavailable');
@@ -230,18 +229,18 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     }).catch(() => { if (current) setMemoryError('Couldn’t load memories.'); })
       .finally(() => { if (current) setMemoryLoading(false); });
     return () => { current = false; };
-  }, [isOpen, settingsReady, activeTab, usesCodexMemories, agentId, skillsScope, loadAttempt]);
+  }, [isOpen, settingsReady, activeTab, usesCodexMemories, employeeId, skillsScope, loadAttempt]);
 
   useEffect(() => {
     if (!isOpen || !settingsReady || activeTab !== 'skills') return;
     let current = true;
-    void withAgentSettingsTimeout(agentSettingsAction('skills',agentId), 'Agent skills').then(value => {
+    void withAgentSettingsTimeout(agentSettingsAction('skills',employeeId), 'Agent skills').then(value => {
       if (!current) return;
       if (!value.success) throw new Error('Skills unavailable');
       setSkills(value.skills); setLoadedSkillsScope(skillsScope);
     }).catch(() => { if (current) { setSkillsError('Skills are unavailable. Close and reopen settings to retry.'); setLoadedSkillsScope(skillsScope); } });
     return () => { current = false; };
-  }, [isOpen, settingsReady, activeTab, agentId, skillsScope]);
+  }, [isOpen, settingsReady, activeTab, employeeId, skillsScope]);
 
   // --- Learnings editing handlers ---
 
@@ -259,7 +258,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     setError(null);
     try {
       const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_OVERALL_MEMORY, {
-        input: { agentId, text: overallEditText }, transport: 'http',
+        input: { employeeId, text: overallEditText }, transport: 'http',
       });
       if (!isCurrent()) return;
       if (!result.success) throw new Error('Failed to update overall memories');
@@ -285,7 +284,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     } finally {
       if (isCurrent()) setSaving(false);
     }
-  }, [agentId, overallEditText, isSettingsScopeCurrent, settingsReady]);
+  }, [employeeId, overallEditText, isSettingsScopeCurrent, settingsReady]);
 
   // Delete overall memories
   const handleDeleteOverall = useCallback(async () => {
@@ -295,7 +294,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     setError(null);
     try {
       const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.DELETE_AGENT_OVERALL_MEMORY, {
-        input: { agentId }, transport: 'http',
+        input: { employeeId }, transport: 'http',
       });
       if (!isCurrent()) return;
       if (!result.success) throw new Error('Failed to delete overall memories');
@@ -306,7 +305,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     } finally {
       if (isCurrent()) setSaving(false);
     }
-  }, [agentId, isSettingsScopeCurrent, settingsReady]);
+  }, [employeeId, isSettingsScopeCurrent, settingsReady]);
 
   // Cancel editing overall
   const handleCancelEditOverall = useCallback(() => {
@@ -334,10 +333,10 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
       const { type, key, memoryId } = editingMemory;
       const result = type === 'app'
         ? await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_APP_MEMORY, {
-            input: { agentId, appId: key, memoryId, content: memoryEditContent }, transport: 'http',
+            input: { employeeId, appId: key, memoryId, content: memoryEditContent }, transport: 'http',
           })
         : await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_WEBSITE_MEMORY, {
-            input: { agentId, memoryId, urlKey: key, content: memoryEditContent }, transport: 'http',
+            input: { employeeId, memoryId, urlKey: key, content: memoryEditContent }, transport: 'http',
           });
       if (!isCurrent()) return;
       if (!result.success || !result.memory) throw new Error('Failed to update memory');
@@ -371,7 +370,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     } finally {
       if (isCurrent()) setSaving(false);
     }
-  }, [agentId, editingMemory, memoryEditContent, isSettingsScopeCurrent, settingsReady]);
+  }, [employeeId, editingMemory, memoryEditContent, isSettingsScopeCurrent, settingsReady]);
 
   // Delete a memory
   const handleDeleteMemory = useCallback(
@@ -383,10 +382,10 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
       try {
         const result = type === 'app'
           ? await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.DELETE_AGENT_APP_MEMORY, {
-              input: { agentId, appId: key, memoryId }, transport: 'http',
+              input: { employeeId, appId: key, memoryId }, transport: 'http',
             })
           : await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.DELETE_AGENT_WEBSITE_MEMORY, {
-              input: { agentId, memoryId, urlKey: key }, transport: 'http',
+              input: { employeeId, memoryId, urlKey: key }, transport: 'http',
             });
         if (!isCurrent()) return;
         if (!result.success) throw new Error('Failed to delete memory');
@@ -421,7 +420,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
         if (isCurrent()) setSaving(false);
       }
     },
-    [agentId, isSettingsScopeCurrent, settingsReady]
+    [employeeId, isSettingsScopeCurrent, settingsReady]
   );
 
   // Cancel editing memory
@@ -493,7 +492,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     const globalSkills = skills?.globalSkills ?? [];
     return (
       <div className="space-y-3">
-        <AgentSkillNotesSettingsPanel key={skillsScope} agentId={agentId} text={skills?.text ?? ''} onSaved={text => setSkills(value => ({ ...value, text, globalSkills: value?.globalSkills ?? [] }))} />
+        <AgentSkillNotesSettingsPanel key={skillsScope} employeeId={employeeId} text={skills?.text ?? ''} onSaved={text => setSkills(value => ({ ...value, text, globalSkills: value?.globalSkills ?? [] }))} />
         <div className="rounded-xl border border-neutral-200/80 bg-white/75 p-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="text-xs font-semibold text-neutral-950">Agent skills</div>
@@ -535,7 +534,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
                     {skill.readOnly ? (
                       <p className="text-[10px] text-neutral-500">Managed skill · read only</p>
                     ) : null}
-                    <AgentGlobalSkillSettingsPanel key={skill.id} agentId={agentId} skill={skill}
+                    <AgentGlobalSkillSettingsPanel key={skill.id} employeeId={employeeId} skill={skill}
                       onSaved={updated => setSkills(value => value ? { ...value, globalSkills: value.globalSkills.map(item => item.id === updated.id ? updated : item) } : value)} />
                   </div>
                 </details>
@@ -885,7 +884,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     );
   };
 
-  const renderApprovalSettingsTab = () => <AgentApprovalSettingsPanel key={skillsScope} agentId={agentId}
+  const renderApprovalSettingsTab = () => <AgentApprovalSettingsPanel key={skillsScope} employeeId={employeeId}
     settings={{ enableAutopilotByDefault: agentConfig?.enableAutopilotByDefault === true,
       riskInstructions: agentConfig?.riskInstructions ?? '' }}
     onSaved={settings => { if (isSettingsScopeCurrent()) setAgentConfig(previous => previous ? { ...previous, ...settings } : previous); }} />;
@@ -959,7 +958,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           Open Agent Settings from the device dropdown to see this agent&apos;s assigned equipment.
         </div>
       )}
-      <AgentDevicesSettings key={agentId} agentId={agentId} />
+      <AgentDevicesSettings key={employeeId} employeeId={employeeId} />
     </div>
   );
 
@@ -1026,14 +1025,14 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           <div className="max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain pr-1 sm:max-h-[520px]">
             {activeTab === 'virtual-machine' && localVmSettingsAvailable ? localVmControlsOnly ? <CustomerVmControls /> : <CustomerLocalSetupPage embedded /> : activeTab === 'equipment' && isCustomerHostGuestView() ? renderEquipmentTab() : settingsReady ? (
               <>
-            {activeTab === 'name' && <AgentNameSettingsPanel key={skillsScope} agentId={agentId} name={agentDisplayName} onSaved={name => setAgentConfig(value => ({ ...value, name }))} />}
-            {activeTab === 'overview' && <AgentSystemPromptSettingsPanel key={skillsScope} agentId={agentId} systemPrompt={agentConfig?.systemPrompt} onSaved={systemPrompt => setAgentConfig(value => ({ ...value, systemPrompt }))} />}
-            {activeTab === 'memory' && (usesCodexMemories ? <CodexMemorySettings key={skillsScope} agentId={agentId} /> : renderLearningsTab())}
+            {activeTab === 'name' && <AgentNameSettingsPanel key={skillsScope} employeeId={employeeId} name={agentDisplayName} onSaved={name => setAgentConfig(value => ({ ...value, name }))} />}
+            {activeTab === 'overview' && <AgentSystemPromptSettingsPanel key={skillsScope} employeeId={employeeId} systemPrompt={agentConfig?.systemPrompt} onSaved={systemPrompt => setAgentConfig(value => ({ ...value, systemPrompt }))} />}
+            {activeTab === 'memory' && (usesCodexMemories ? <CodexMemorySettings key={skillsScope} employeeId={employeeId} /> : renderLearningsTab())}
             {activeTab === 'skills' && renderSkillsTab()}
             {activeTab === 'equipment' && renderEquipmentTab()}
             {activeTab === 'passwords' && renderPasswordsTab()}
             {activeTab === 'approvals' && renderApprovalSettingsTab()}
-            {activeTab === 'models' && <AgentModelsSettings key={skillsScope} agentId={agentId} providerSettings={agentConfig?.providerSettings} />}
+            {activeTab === 'models' && <AgentModelsSettings key={skillsScope} employeeId={employeeId} providerSettings={agentConfig?.providerSettings} />}
               </>
             ) : (
               <div className="py-8 text-center text-xs text-neutral-600">
@@ -1053,5 +1052,5 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog(props: AgentMem
   return props.localVmSettingsOnly ? <Dialog isOpen={props.isOpen} onClose={props.onClose}
     title="Agent Settings" description="Virtual machine" maxWidth="3xl" zIndex={100015}>
     <CustomerLocalSetupPage embedded />
-  </Dialog> : <AgentMemoryDialogContent {...props} />;
+  </Dialog> : <AgentSettingsDeviceContext.Provider value={props.targetDeviceId}><AgentMemoryDialogContent {...props} /></AgentSettingsDeviceContext.Provider>;
 });

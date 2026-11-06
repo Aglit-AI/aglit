@@ -1,4 +1,3 @@
-import { useRealtimeVoiceTranscription } from '@/hooks/useRealtimeVoiceTranscription';
 import { reportStartupTiming } from '../../../utils/startupTiming';
 import { useToast } from '@/hooks/useToast';
 import { normalizePendingAttachments, useAttachmentStore } from '@/stores/attachmentStore';
@@ -21,11 +20,9 @@ import { useMobileChatViewport } from '../shared/useMobileChatViewport';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { NewChatAttachmentChip } from './NewChatAttachmentChip';
 import { shouldShowNewChatSpeakAction } from './newChatComposerState';
-import { isElectronDesktopContext } from '../../../config/app-execution-context';
-import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 
 interface NewChatComposerProps {
-  agentId: string;
+  employeeId: string;
   agentDisplayName: string;
   placeholderText?: string;
   attachmentSessionId: string;
@@ -45,7 +42,6 @@ interface NewChatComposerProps {
 }
 
 export const NewChatComposer = React.memo(function NewChatComposer({
-  agentId,
   agentDisplayName,
   placeholderText,
   attachmentSessionId,
@@ -68,91 +64,19 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const inputRef = React.useRef<HTMLDivElement | null>(null);
   const isSubmitAwaitingDraftClearRef = React.useRef(false);
   const { error: showError } = useToast();
-  const [listening, setListening] = React.useState(false);
-  const [startupPending, setStartupPending] = React.useState(false);
-  const startupPendingRef = React.useRef(false);
-  const captureGenerationRef = React.useRef(0);
-  const acceptingTranscriptRef = React.useRef(false);
-  const recorder: ReturnType<typeof useRealtimeVoiceTranscription> = useRealtimeVoiceTranscription({
-    agentId,
-    agentName: agentDisplayName,
-    onTranscription: text => {
-      const transcript = text.trim();
-      // A recognizer can finalize silence as punctuation (for example "-").
-      // Keep listening until it recognizes speech before creating a chat.
-      if (!acceptingTranscriptRef.current || !/[\p{L}\p{N}]/u.test(transcript)) return;
-      // Claim the first final transcript before dispatch. Repeated finals and late
-      // callbacks after cancel cannot create a second chat or send another turn.
-      acceptingTranscriptRef.current = false;
-      captureGenerationRef.current += 1;
-      recorder.cancelRecording();
-      setListening(false);
-      onStartVoice(transcript);
-    },
-  });
-  const recorderRef = React.useRef(recorder);
-  recorderRef.current = recorder;
-  const cancelListening = React.useCallback(() => {
-    acceptingTranscriptRef.current = false;
-    captureGenerationRef.current += 1;
-    recorder.cancelRecording();
-    setListening(false);
-  }, [recorder.cancelRecording]);
-  const toggleListening = async () => {
-    if (!voiceAvailable) return;
-    if (isMobileNativeRuntimeView()) {
-      if (launchingVoice || initializingSession || connectionPending) return;
-      inputRef.current?.blur();
-      // Native voice starts in its real chat; the first utterance must not be
-      // transcribed in a separate conversation and submitted a second time.
-      onStartVoice('');
+  const startVoice = () => {
+    if (!voiceAvailable) {
+      showError('Voice is unavailable for the selected account. Choose a connected account with voice support in Settings.');
       return;
     }
-    if (acceptingTranscriptRef.current) {
-      cancelListening();
-      return;
-    }
-    if (startupPendingRef.current) return;
-    const generation = ++captureGenerationRef.current;
-    acceptingTranscriptRef.current = true;
-    startupPendingRef.current = true;
-    setStartupPending(true);
-    setListening(true);
+    if (launchingText || launchingVoice || initializingSession || connectionPending || activeSessionLaunch) return;
     inputRef.current?.blur();
-    (
-      window as Window & { ReactNativeWebView?: { postMessage?: (message: string) => void } }
-    ).ReactNativeWebView?.postMessage?.(JSON.stringify({ type: 'mobileNewChatKeyboardDismiss' }));
-    try {
-      await recorder.startRecording();
-    } catch {
-      // The recorder reports startup failures through its error state below.
-      // Keep expected mic failures out of the WebView's global crash recovery.
-    } finally {
-      // Permission and connection may resolve after cancellation or unmount.
-      // Do not allow a new startup until the cancelled startup releases its mic.
-      if (generation !== captureGenerationRef.current) {
-        recorder.cancelRecording();
-      }
-      startupPendingRef.current = false;
-      setStartupPending(false);
-    }
+    (window as Window & { ReactNativeWebView?: { postMessage?: (message: string) => void } })
+      .ReactNativeWebView?.postMessage?.(JSON.stringify({ type: 'mobileNewChatKeyboardDismiss' }));
+    // Create the real conversation first. Its Codex voice hook owns microphone,
+    // transcription and playback on every platform; no separate legacy recorder.
+    flushSync(() => onStartVoice(''));
   };
-  React.useEffect(() => {
-    if (!voiceAvailable) cancelListening();
-  }, [voiceAvailable, cancelListening]);
-  React.useEffect(() => {
-    if (!recorder.error) return;
-    cancelListening();
-    showError(recorder.error);
-  }, [recorder.error, cancelListening, showError]);
-  React.useEffect(() => {
-    setListening(false);
-    return () => {
-      acceptingTranscriptRef.current = false;
-      captureGenerationRef.current += 1;
-      recorderRef.current.cancelRecording();
-    };
-  }, [agentId]);
   const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
   const [liveDraftValue, setLiveDraftValue] = React.useState(draft);
   const pendingAttachments = useAttachmentStore(state =>
@@ -173,16 +97,9 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     hasPendingAttachments,
   });
   const primaryDisabled =
-    connectionPending ||
-    (listening
-      ? false
-      : shouldShowSpeakAction
-        ? startupPending ||
-          launchingText ||
-          launchingVoice ||
-          initializingSession ||
-          activeSessionLaunch
-        : launchingText || !canSendNow);
+    connectionPending || (shouldShowSpeakAction
+      ? launchingText || launchingVoice || initializingSession || activeSessionLaunch
+      : launchingText || !canSendNow);
 
   React.useLayoutEffect(() => {
     if (!autoFocus || typeof window === 'undefined') return;
@@ -212,7 +129,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       bridge.postMessage(JSON.stringify({ type: 'mobileNewChatKeyboardRequest' }));
     };
     const focusComposer = (retry = false) => {
-      if (acceptingTranscriptRef.current || keyboardDismissed) return;
+      if (keyboardDismissed) return;
       const input = inputRef.current;
       if (!input || document.visibilityState === 'hidden') return;
       if (input.closest('[aria-hidden="true"], [inert]')) return;
@@ -765,39 +682,20 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           />
         </div>
 
-        {(voiceAvailable && !isElectronDesktopContext()) || listening ? (
+        {shouldShowSpeakAction ? (
           <VoiceWaveButton
-            onClick={() => {
-              void toggleListening();
-            }}
-            disabled={
-              !listening &&
-              (connectionPending || startupPending || launchingText || launchingVoice || initializingSession || activeSessionLaunch)
-            }
-            recordingState={
-              listening
-                ? startupPending && recorder.recordingState === 'idle'
-                  ? 'connecting'
-                  : recorder.recordingState
-                : launchingVoice
-                  ? 'connecting'
-                  : 'idle'
-            }
-            audioLevel={recorder.audioLevel}
+            onClick={startVoice}
+            disabled={connectionPending || launchingText || launchingVoice || initializingSession || activeSessionLaunch}
+            recordingState={launchingVoice ? 'connecting' : 'idle'}
+            audioLevel={0}
             size={40}
-            label={
-              listening
-                ? recorder.recordingState === 'recording'
-                  ? 'Cancel listening'
-                  : 'Cancel voice startup'
-                : 'Speak'
-            }
+            label="Speak"
             iconOnly
             className="aglit-new-chat-speak-action shrink-0"
-            captureConfirmed={listening && recorder.recordingState === 'recording'}
+            captureConfirmed={false}
           />
         ) : null}
-        {!shouldShowSpeakAction && !listening ? (
+        {!shouldShowSpeakAction ? (
           <button
             type="button"
             onClick={submitWithLiveDraft}

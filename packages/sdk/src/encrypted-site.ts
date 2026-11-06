@@ -4,7 +4,7 @@ import type { FetchLike } from './http';
 export type EncryptedSiteOptions = {
   siteName: string;
   deviceId: string;
-  agentId: string;
+  employeeId: string;
   initialPath: string;
   runtimeFetch: FetchLike;
   workerUrl?: string;
@@ -38,7 +38,7 @@ export async function mountEncryptedSite(container: HTMLElement, options: Encryp
   if (window.top !== window || window.location.pathname !== '/_sites/bootstrap' || !window.isSecureContext || !navigator.serviceWorker) {
     throw new Error('Open the trusted private-site bootstrap to connect');
   }
-  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(options.siteName) || !options.deviceId?.trim() || !options.agentId?.trim()) {
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(options.siteName) || !options.deviceId?.trim() || !options.employeeId?.trim()) {
     throw new Error('The authenticated site binding is required');
   }
   const initialPath = contentPath(options.initialPath);
@@ -93,7 +93,7 @@ export async function mountEncryptedSite(container: HTMLElement, options: Encryp
       const prepared = runtime.prepare(RuntimeApiEndpoint.PROXY_PRIVATE_SITE_REQUEST, {
         site_name: options.siteName,
         deviceId: options.deviceId,
-        agentId: options.agentId,
+        employeeId: options.employeeId,
         body: {
           method: request.method as 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS',
           path: contentPath(request.path),

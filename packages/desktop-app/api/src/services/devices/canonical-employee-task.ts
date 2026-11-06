@@ -8,17 +8,17 @@ import path from 'node:path';
 
 export function delegatedTaskExecution(
   scope: EmployeeTaskDelegation,
-  managerAgentId: string,
+  managerEmployeeId: string,
   role: 'manager' | 'employee'
 ): NonNullable<Task['delegatedExecution']> {
   return {
     role,
-    managerEmployeeId: scope.managerEmployeeId,
+
     managerDeviceId: scope.sourceDeviceId,
-    managerAgentId,
-    employeeId: scope.employeeId,
+    managerEmployeeId,
+
     employeeDeviceId: scope.targetDeviceId,
-    employeeAgentId: scope.agentId,
+    employeeId: scope.employeeId,
     taskId: scope.employeeTaskId,
     originSessionId: scope.originSessionId,
   };
@@ -91,7 +91,7 @@ function employeeOutcomeRunScope(
 export async function ensureCanonicalManagerTask(
   tasks: TaskService,
   reference: EmployeeTaskReference,
-  managerAgentId: string,
+  managerEmployeeId: string,
   input: Record<string, unknown> = {}
 ): Promise<Task> {
   const scope = reference.delegation;
@@ -102,11 +102,11 @@ export async function ensureCanonicalManagerTask(
     scope.sourceDeviceId,
     scope.employeeTaskId,
     parentTaskId,
-    managerAgentId,
+    managerEmployeeId,
     scope.managerEmployeeId,
     scope.employeeId,
     scope.targetDeviceId,
-    scope.agentId,
+    scope.employeeId,
     scope.originSessionId,
   ]);
   const pending = allocations.get(key);
@@ -126,20 +126,20 @@ export async function ensureCanonicalManagerTask(
       const parent = await tasks.getTaskForExecution(id);
       if (
         !parent ||
-        (parent.sequence.tool.config as { agentId?: string }).agentId !== managerAgentId
+        (parent.sequence.tool.config as { employeeId?: string }).employeeId !== managerEmployeeId
       ) {
         throw new Error('Canonical delegation parent does not belong to the manager');
       }
     };
     const execution = {
-      ...delegatedTaskExecution(scope, managerAgentId, 'manager'),
+      ...delegatedTaskExecution(scope, managerEmployeeId, 'manager'),
       ...employeeOutcomeRunScope(scope.employeeTaskId, reference.latestResult ?? {}),
     };
     let task = await tasks.getTaskForExecution(scope.employeeTaskId);
     if (task) {
       if (
         !task.delegatedExecution ||
-        Object.entries(delegatedTaskExecution(scope, managerAgentId, 'manager')).some(
+        Object.entries(delegatedTaskExecution(scope, managerEmployeeId, 'manager')).some(
           ([field, value]) =>
             task!.delegatedExecution![field as keyof NonNullable<Task['delegatedExecution']>] !==
             value
@@ -154,7 +154,7 @@ export async function ensureCanonicalManagerTask(
       task = await tasks.linkDelegatedTaskExecution(task.id, {
         ...execution,
         ...task.delegatedExecution,
-        ...delegatedTaskExecution(scope, managerAgentId, 'manager'),
+        ...delegatedTaskExecution(scope, managerEmployeeId, 'manager'),
       });
       if (task.status === 'draft' && reference.lastKnownStatus?.status === 'active') {
         task = await tasks.updateTask(task.id, { status: 'active' });
@@ -189,7 +189,7 @@ export async function ensureCanonicalManagerTask(
             description: 'Run the existing execution on the assigned employee.',
             config: {
               toolId: 'p1_employee',
-              agentId: managerAgentId,
+              employeeId: managerEmployeeId,
               arguments: {
                 action: 'run',
                 employee_id: scope.employeeId,
@@ -231,7 +231,7 @@ export async function ensureCanonicalManagerTask(
 export async function syncCanonicalManagerTaskResult(
   tasks: TaskService,
   reference: EmployeeTaskReference,
-  managerAgentId: string
+  managerEmployeeId: string
 ): Promise<Task> {
   const evidenceSnapshot = reference.latestResult?.task as Partial<Task> | undefined;
   if (evidenceSnapshot?.acceptanceEvidence !== undefined) {
@@ -239,19 +239,19 @@ export async function syncCanonicalManagerTaskResult(
     const current = await tasks.getTaskForLifecycle(reference.delegation.employeeTaskId);
     if (!current || reference.latestResult?.success !== true || reference.latestResult?.action !== 'get' ||
         evidenceSnapshot.id !== current.id ||
-        (evidenceSnapshot.sequence?.tool?.config as { agentId?: string } | undefined)?.agentId !== reference.delegation.agentId ||
+        (evidenceSnapshot.sequence?.tool?.config as { employeeId?: string } | undefined)?.employeeId !== reference.delegation.employeeId ||
         !evidenceSnapshot.delegatedExecution ||
-        Object.entries(delegatedTaskExecution(reference.delegation, managerAgentId, 'employee'))
+        Object.entries(delegatedTaskExecution(reference.delegation, managerEmployeeId, 'employee'))
           .some(([field, value]) => evidenceSnapshot.delegatedExecution![field as keyof NonNullable<Task['delegatedExecution']>] !== value) ||
         !current.delegatedExecution ||
-        Object.entries(delegatedTaskExecution(reference.delegation, managerAgentId, 'manager'))
+        Object.entries(delegatedTaskExecution(reference.delegation, managerEmployeeId, 'manager'))
           .some(([field, value]) => current.delegatedExecution![field as keyof NonNullable<Task['delegatedExecution']>] !== value))
       throw new Error('Acceptance evidence requires an existing authenticated canonical delegation');
     const runScope = employeeOutcomeRunScope(current.id, reference.latestResult ?? {});
     await tasks.recordDelegatedAcceptanceEvidence(current, evidenceSnapshot.acceptanceEvidence,
       runScope.runId, runScope.sessionId);
   }
-  let task = await ensureCanonicalManagerTask(tasks, reference, managerAgentId);
+  let task = await ensureCanonicalManagerTask(tasks, reference, managerEmployeeId);
   const outcome = reference.latestResult ?? {};
   const observedScope = employeeOutcomeRunScope(task.id, outcome);
   const currentRunId = task.delegatedExecution?.runId;
@@ -335,7 +335,7 @@ export async function migrateCanonicalManagerTaskReceipts(
       storage.userDataPath,
       'employee-task-delegation',
       'outbound',
-      manager.agentId
+      manager.employeeId
     );
     let names: string[];
     try {
@@ -348,7 +348,7 @@ export async function migrateCanonicalManagerTaskReceipts(
       try {
         const reference = await readEmployeeTaskReference(
           storage,
-          manager.agentId,
+          manager.employeeId,
           name.slice(0, -5)
         );
         const scope = reference.delegation;
@@ -358,17 +358,17 @@ export async function migrateCanonicalManagerTaskReceipts(
           !peers.some(
             employee =>
               employee.employeeId === scope.employeeId &&
-              employee.agentId === scope.agentId &&
+              employee.employeeId === scope.employeeId &&
               employee.primaryLaptopDeviceId === scope.targetDeviceId
           )
         )
           continue;
         const before = reference.delegation.canonicalTicketId;
-        await ensureCanonicalManagerTask(tasks, reference, manager.agentId);
-        if (!before) await saveEmployeeTaskReference(storage, manager.agentId, reference);
+        await ensureCanonicalManagerTask(tasks, reference, manager.employeeId);
+        if (!before) await saveEmployeeTaskReference(storage, manager.employeeId, reference);
       } catch (error) {
         console.warn('[CanonicalEmployeeTask] Receipt migration rejected', {
-          managerAgentId: manager.agentId,
+          managerEmployeeId: manager.employeeId,
           workspaceId,
           taskId: name.slice(0, -5),
           reason: error instanceof Error ? error.message : 'Invalid receipt',

@@ -212,12 +212,12 @@ p1_task:
             additionalProperties: false
             required:
               - toolId
-              - agentId
+              - employeeId
             properties:
               toolId:
                 type: string
                 description: Tool ID.
-              agentId:
+              employeeId:
                 type: string
                 description: Agent ID that owns and runs this task sequence.
               arguments:
@@ -495,7 +495,7 @@ p1_task:
             items:
               type: object
               additionalProperties: false
-              required: [imageAssetUri, name, mimeType, sizeBytes, agentId, sessionId]
+              required: [imageAssetUri, name, mimeType, sizeBytes, employeeId, sessionId]
               properties:
                 imageAssetUri:
                   type: string
@@ -508,7 +508,7 @@ p1_task:
                   type: integer
                   minimum: 1
                   maximum: 5242880
-                agentId:
+                employeeId:
                   type: string
                 sessionId:
                   type: string

@@ -832,7 +832,7 @@ export const shouldImmediatelyReconnectTerminalWebRtcPeer = ({
   iceConnectionState === 'closed';
 
 // Viewer timing metadata augments the canonical desktop/device event contract.
-import type { WebRtcInputMessage as ControlMessage, WebRtcInputTarget, WebRtcInputCoordinateSystem } from '@aglit-ai/types/device-control';
+import type { WebRtcInputMessage as ControlMessage, WebRtcInputCoordinateSystem } from '@aglit-ai/types/device-control';
 export type { WebRtcInputTarget, WebRtcInputCoordinateSystem } from '@aglit-ai/types/device-control';
 export type WebRtcInputModifiers = NonNullable<Extract<ControlMessage, { type: 'key' }>['modifiers']>;
 type ViewerMessage<T extends ControlMessage['type']> = Extract<ControlMessage, { type: T }> & {

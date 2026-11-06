@@ -503,8 +503,8 @@ const buildManagedWorkspaceReferences = (
         routingTarget: { deviceId: device.deviceId },
         ...(companyId ? { companyId } : {}),
         ...(workspace.companyName?.trim() ? { companyName: workspace.companyName.trim() } : {}),
-        ...(workspace.primaryAssistantAgentId?.trim()
-          ? { primaryAssistantAgentId: workspace.primaryAssistantAgentId.trim() }
+        ...(workspace.primaryAssistantEmployeeId?.trim()
+          ? { primaryAssistantEmployeeId: workspace.primaryAssistantEmployeeId.trim() }
           : {}),
         ...(workspace.primaryAssistantName?.trim()
           ? { primaryAssistantName: workspace.primaryAssistantName.trim() }

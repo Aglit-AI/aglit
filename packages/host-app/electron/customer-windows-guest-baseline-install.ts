@@ -1,3 +1,4 @@
+import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import fs from 'node:fs';
 import path from 'node:path';
 import {selectedCustomerGuestRelease,openSelectedCustomerGuestArchive} from './customer-guest-release';
@@ -26,7 +27,7 @@ export function customerWindowsGuestArchivePath():string {
 }
 
 /** Guest-only immutable archive acquisition. No host software or account is copied. */
-function windowsInstallBaselineProgram(development:boolean):string { return String.raw`
+function windowsInstallBaselineProgram(development:boolean):string { return customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cnotin @('baseline,owner','archivePath,baseline,owner')){throw 'Closed native baseline request required'}
@@ -53,21 +54,39 @@ if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-Ci
 $parent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest';$profile=Join-Path $parent 'profile';$application=Join-Path $parent 'application'
 function PrivateDirectory($file){$st=Get-Item -LiteralPath $file -Force;$acl=Get-Acl -LiteralPath $file;if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Original private native directory required'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Original private native directory required'}}}
 foreach($file in @($parent,$profile,$application)){PrivateDirectory $file}
-$owner=Get-Content -LiteralPath (Join-Path $profile 'native-local-owner.json') -Raw|ConvertFrom-Json
+$marker=Join-Path $profile 'native-local-owner.json';[AglitPrivateGuestFile]::Verify($marker,$sid.Value,$true)
+$owner=Get-Content -LiteralPath $marker -Raw|ConvertFrom-Json
 foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($owner.$name -cne $r.owner.$name){throw 'Guest enrollment changed'}}
 # The earlier exact copy plan reserves this original VM/source before any network or writes.
 $copy=Get-Content -LiteralPath (Join-Path $profile 'application-copy.json') -Raw|ConvertFrom-Json
 if($copy.installationId -cne $owner.installationId -or $copy.vmId -cne $owner.vmId -or $copy.guestSid -cne $sid.Value -or $copy.sourceCommit -cne $b.sourceCommit -or $copy.version -cne $b.version){throw 'Actual baseline copy reservation required'}
 $archive=Join-Path $parent ('native-baseline-'+$b.sha256+'.zip')
-if($r.archivePath){
- if($r.archivePath -isnot [string] -or $r.archivePath -cne $archive){throw 'Original private archive destination required'}
- $st=Get-Item -LiteralPath $archive -Force;$acl=Get-Acl -LiteralPath $archive
- if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -ne $b.bytes -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value){throw 'Original private archive required'}
- foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private archive access required'}}
-}else{
- $archive=Join-Path $parent ('native-baseline-'+[guid]::NewGuid().ToString()+'.zip')
-$output=[IO.File]::Open($archive,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-try{
+function AdmitArchive([string]$file){
+ [AglitPrivateGuestFile]::RepairBaselineOwner($parent,$file,$sid.Value,[long]$b.bytes,[string]$b.sha256)
+ [AglitPrivateGuestFile]::Verify($file,$sid.Value,$true)
+}
+if($r.archivePath -and ($r.archivePath -isnot [string] -or $r.archivePath -cne $archive)){throw 'Original private archive destination required'}
+if([AglitPrivateGuestFile]::Exists($archive)){AdmitArchive $archive}
+elseif($r.archivePath){throw 'Transferred private archive unavailable'}
+else{
+ $partial=Join-Path $parent ('native-baseline-'+$b.sha256+'.partial')
+ if([AglitPrivateGuestFile]::Exists($partial)){AdmitArchive $partial}
+ else{
+  # Adopt only exact public legacy bytes; preserve the old path for separately
+  # coordinated retirement instead of renaming another reader's archive.
+  $sourceArchive=$null;$candidates=@(Get-ChildItem -LiteralPath $parent -Filter 'native-baseline-*.zip' -File -Force|Select-Object -First 65)
+  if($candidates.Count -gt 64){throw 'Bounded original archive inventory required'}
+  foreach($candidate in $candidates){
+   if($candidate.Name -cnotmatch '^native-baseline-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.zip$' -or $candidate.Length -ne $b.bytes -or ($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint)){continue}
+   try{AdmitArchive $candidate.FullName;$sourceArchive=$candidate.FullName;break}catch{continue}
+  }
+  $fileAcl=[Security.AccessControl.FileSecurity]::new();$fileAcl.SetOwner($sid);$fileAcl.SetAccessRuleProtection($true,$false);foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$fileAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($who,'FullControl','Allow'))}
+  $output=[IO.FileStream]::new($partial,[IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::FullControl,[IO.FileShare]::None,65536,[IO.FileOptions]::WriteThrough,$fileAcl)
+  try{
+   if($sourceArchive){
+    $sourceStream=[IO.File]::Open($sourceArchive,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try{$buffer=New-Object byte[] 65536;$size=0L;$deadline=[DateTime]::UtcNow.AddMinutes(20);while(($count=$sourceStream.Read($buffer,0,$buffer.Length)) -gt 0){$size+=$count;if($size -gt $b.bytes -or [DateTime]::UtcNow -gt $deadline){throw 'Pinned archive copy budget exceeded'};$output.Write($buffer,0,$count)};if($size -ne $b.bytes){throw 'Actual baseline archive size differs'};$output.Flush($true)}finally{$sourceStream.Dispose()}
+   }else{
  $url=[string]$b.url;$response=$null
  for($redirect=0;$redirect -le 4;$redirect++){
   $uri=[Uri]$url;if($uri.Scheme -cne 'https' -or !$uri.IsDefaultPort -or $uri.UserInfo -or $uri.Fragment -or $uri.Host -notin @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')){throw 'Public GitHub archive transport required'}
@@ -79,7 +98,12 @@ try{
  $downloadStream=$response.GetResponseStream();$buffer=New-Object byte[] 65536;$size=0L;$deadline=[DateTime]::UtcNow.AddMinutes(20)
  try{while(($count=$downloadStream.Read($buffer,0,$buffer.Length)) -gt 0){$size+=$count;if($size -gt $b.bytes -or [DateTime]::UtcNow -gt $deadline){throw 'Pinned archive download budget exceeded'};$output.Write($buffer,0,$count)}}finally{$downloadStream.Dispose();$response.Dispose()}
  if($size -ne $b.bytes){throw 'Actual baseline archive size differs'};$output.Flush($true)
-}finally{$output.Dispose()}
+   }
+  }finally{$output.Dispose()}
+  AdmitArchive $partial
+ }
+ [IO.File]::Move($partial,$archive)
+ AdmitArchive $archive
 }
 if((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $b.sha256){throw 'Actual baseline archive checksum differs'}
 Add-Type -AssemblyName System.IO.Compression

@@ -1,4 +1,4 @@
-type PublisherInputRequest = { agentId: string; sessionId: string };
+type PublisherInputRequest = { employeeId: string; sessionId: string };
 
 // Coalescing is transport backpressure, never authorization. Keep each exact
 // viewer/target and coordinate system in its own lane before the runtime checks it.
@@ -8,7 +8,7 @@ export const publisherInputCoalesceKey = (
 ): string | null => {
   if (packet.type !== 'move' && packet.type !== 'scroll') return null;
   return JSON.stringify([
-    request.agentId,
+    request.employeeId,
     request.sessionId,
     packet.type,
     packet.target,

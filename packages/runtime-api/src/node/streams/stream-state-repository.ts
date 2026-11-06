@@ -13,7 +13,7 @@ export interface StreamSnapshotUpdates {
 
 export interface StreamRuntimeBindings {
   appScheme: string;
-  remoteSnapshots(): { updateStreamSnapshots(agentId: string, updates: StreamSnapshotUpdates): Promise<unknown> } | null;
+  remoteSnapshots(): { updateStreamSnapshots(employeeId: string, updates: StreamSnapshotUpdates): Promise<unknown> } | null;
 }
 
 export interface StreamStorage {
@@ -1201,18 +1201,18 @@ export class StreamStateRepository {
    * - Smart metadata merging (preserves actionHistory, etc.)
    * - Automatic dirty tracking for periodic flushing
    */
-  updateStream(agentId: string, sessionId: string, streamId: string, updates: Partial<any>): void {
+  updateStream(employeeId: string, sessionId: string, streamId: string, updates: Partial<any>): void {
     const normalizedStreamId = this.coerceStreamId(streamId);
     if (!normalizedStreamId) {
       return;
     }
-    const cacheKey = this.cacheKey(agentId, sessionId);
+    const cacheKey = this.cacheKey(employeeId, sessionId);
 
     // Get or initialize session state
     let sessionState = this.inMemoryState.get(cacheKey);
     if (!sessionState) {
       // Load from disk if not in memory
-      sessionState = this.readStateFromDisk(agentId, sessionId);
+      sessionState = this.readStateFromDisk(employeeId, sessionId);
       this.inMemoryState.set(cacheKey, sessionState);
     }
 
@@ -1244,17 +1244,17 @@ export class StreamStateRepository {
   }
 
   removeStreams(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     predicate: (streamId: string, entry: any) => boolean
   ): void {
     if (!predicate) {
       return;
     }
-    const cacheKey = this.cacheKey(agentId, sessionId);
+    const cacheKey = this.cacheKey(employeeId, sessionId);
     let sessionState = this.inMemoryState.get(cacheKey);
     if (!sessionState) {
-      sessionState = this.readStateFromDisk(agentId, sessionId);
+      sessionState = this.readStateFromDisk(employeeId, sessionId);
       this.inMemoryState.set(cacheKey, sessionState);
     }
 
@@ -1532,11 +1532,11 @@ export class StreamStateRepository {
     // console.log(`💾 [StreamStateRepository] Flushing ${keysToFlush.length} dirty state(s) to disk`);
 
     for (const cacheKey of keysToFlush) {
-      const [agentId, sessionId] = cacheKey.split(':');
+      const [employeeId, sessionId] = cacheKey.split(':');
       const state = this.inMemoryState.get(cacheKey);
 
       if (state) {
-        this.writeStateToDisk(agentId, sessionId, state);
+        this.writeStateToDisk(employeeId, sessionId, state);
       }
     }
   }
@@ -1870,7 +1870,7 @@ export class StreamStateRepository {
             ? this.sanitizeAnnotationsForState(existing.annotations as ToolAnnotation[])
             : []),
         sessionId: update.sessionId ?? existing.sessionId ?? session,
-        agentId: update.agentId ?? existing.agentId ?? agent,
+        employeeId: update.employeeId ?? existing.employeeId ?? agent,
         latestAnnotationTimestamp: resolvedLatestAnnotationTimestamp,
       };
 
@@ -1934,17 +1934,17 @@ export class StreamStateRepository {
    * Flush any pending state writes for a session immediately
    * Called during session finalization to ensure state.json is persisted
    */
-  flushPendingStateWrites(agentId: string, sessionId: string): void {
-    const cacheKey = this.cacheKey(agentId, sessionId);
+  flushPendingStateWrites(employeeId: string, sessionId: string): void {
+    const cacheKey = this.cacheKey(employeeId, sessionId);
 
     // Check if this session is dirty and needs flushing
     if (this.dirtyKeys.has(cacheKey)) {
       const state = this.inMemoryState.get(cacheKey);
       if (state) {
-        this.writeStateToDisk(agentId, sessionId, state);
+        this.writeStateToDisk(employeeId, sessionId, state);
         this.dirtyKeys.delete(cacheKey);
         verboseLog(
-          `💾 [StreamStateRepository] Flushed dirty state immediately for ${agentId}/${sessionId}`
+          `💾 [StreamStateRepository] Flushed dirty state immediately for ${employeeId}/${sessionId}`
         );
       }
     }
@@ -1953,7 +1953,7 @@ export class StreamStateRepository {
     const pending = this.pendingStateWrites.get(cacheKey);
     if (pending) {
       clearTimeout(pending.timer);
-      this.writeStateToDisk(agentId, sessionId, pending.state);
+      this.writeStateToDisk(employeeId, sessionId, pending.state);
       this.pendingStateWrites.delete(cacheKey);
     }
   }
@@ -2345,7 +2345,7 @@ export class StreamStateRepository {
       this.persistLiveStreamSnapshot(agent, session, streamId, {
         streamId,
         sessionId: session,
-        agentId: agent,
+        employeeId: agent,
         appId: existingSnapshot.appId ?? 'desktop',
         appName: existingSnapshot.appName ?? this.getDesktopDeviceName(),
         windowId: existingSnapshot.windowId ?? streamId,

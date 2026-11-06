@@ -6,7 +6,7 @@ $defs:
       - action
       - email
     anyOf:
-      - required: [session_id, agent_id]
+      - required: [session_id, employee_id]
       - required: [task_id]
     properties:
       action:
@@ -20,7 +20,7 @@ $defs:
       session_id:
         type: string
         description: Existing session ID or task UUID/full public ticket ID.
-      agent_id:
+      employee_id:
         type: string
         description: Agent ID.
       email:

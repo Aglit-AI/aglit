@@ -130,7 +130,7 @@ const configPath = path.resolve(readOption('config', defaultConfigPath));
 const mcpPath = path.resolve(readOption('mcp-path', defaultMcpPath));
 const nodePath = path.resolve(readOption('node', process.execPath));
 const serverName = readOption('server-name', 'aglit');
-const agentId = readOption('agent-id', 'root-agent');
+const employeeId = readOption('employee-id', 'root-agent');
 const sessionId = readOption('session-id', 'codex-cli-aglit');
 const serverPort = await resolveServerPort(args.get('server-port'));
 const supervisorPort = readOption('supervisor-port', '49118');
@@ -174,7 +174,7 @@ const envLines = [
 const block = `
 [mcp_servers."${serverName}"]
 command = "${escapeToml(nodePath)}"
-args = ["${escapeToml(mcpPath)}", "--agent-id", "${escapeToml(agentId)}", "--session-id", "${escapeToml(sessionId)}"]
+args = ["${escapeToml(mcpPath)}", "--employee-id", "${escapeToml(employeeId)}", "--session-id", "${escapeToml(sessionId)}"]
 tool_timeout_sec = 3153600000
 
 [mcp_servers."${serverName}".env]
@@ -208,7 +208,7 @@ console.log(
       serverName,
       mcpPath,
       nodePath,
-      agentId,
+      employeeId,
       sessionId,
       serverPort,
       supervisorPort,

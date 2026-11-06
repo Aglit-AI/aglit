@@ -311,7 +311,7 @@ client marks cached encryption material ready.
 ## Opening existing chat links
 
 An explicit employee-device/session route can resolve before its conversation
-owner is known. Do not gate its authenticated history read on `agentId` or assume
+owner is known. Do not gate its authenticated history read on `employeeId` or assume
 the selected employee is the chat owner. The URL's device takes precedence over
 retained page context. Saved owners are hints; only a fresh authorized conversation
 read supplies the owner committed with the resolved device and session.
@@ -474,7 +474,7 @@ scrolls that window into view after mount. If the source is currently expanded,
 return it to its windowed layout rather than opening the legacy drawer. Modified
 clicks and unsupported or external URLs retain normal browser link behavior.
 
-An opened web chat belongs to the complete `(deviceId, workspaceId, agentId, sessionId)` tuple.
+An opened web chat belongs to the complete `(deviceId, workspaceId, employeeId, sessionId)` tuple.
 Dock merging, presentation state, attention dismissals, React keys and transcript reads must use
 that identity. Session-only actions may resolve a unique saved chat; collisions require an
 explicit descriptor and must never select the first owner. Switching teams on one device retains

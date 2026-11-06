@@ -30,7 +30,7 @@ export type DefaultAssetType = 'agents' | 'browsers' | 'containers' | 'tools';
 export interface RemoteAgentDownloadOptions {
   url?: string;
   ownerId?: string;
-  agentId?: string;
+  employeeId?: string;
 }
 
 const getManagedDefaults = (type: DefaultAssetType): any[] => {
@@ -92,8 +92,8 @@ export class AgentSyncService {
   }
 
   constructor(
-    @inject('AgentManagementService')
-    private readonly agentManagementService: unknown,
+    @inject('EmployeeManagementService')
+    private readonly employeeManagementService: unknown,
     @inject(BrowserProfileService) private readonly browserProfileService: BrowserProfileService,
     @inject(DesktopAppProfileService)
     private readonly desktopAppProfileService: DesktopAppProfileService,
@@ -101,13 +101,13 @@ export class AgentSyncService {
   ) {}
 
   private getAgentManagementService(): {
-    getAgent(agentId: string): Promise<AgentConfig | null>;
+    getAgent(employeeId: string): Promise<AgentConfig | null>;
     getAllAgents(includeHidden?: boolean): Promise<AgentConfig[]>;
     saveAgent(agent: AgentConfig): Promise<void>;
     createAgent(agent: Omit<AgentConfig, 'id'> & { id?: string }): Promise<AgentConfig>;
   } {
-    return this.agentManagementService as {
-      getAgent(agentId: string): Promise<AgentConfig | null>;
+    return this.employeeManagementService as {
+      getAgent(employeeId: string): Promise<AgentConfig | null>;
       getAllAgents(includeHidden?: boolean): Promise<AgentConfig[]>;
       saveAgent(agent: AgentConfig): Promise<void>;
       createAgent(agent: Omit<AgentConfig, 'id'> & { id?: string }): Promise<AgentConfig>;
@@ -185,14 +185,14 @@ export class AgentSyncService {
 
   private async restoreIntroPhraseAssetsFromArchive(
     zip: AdmZip,
-    agentIdMap: Map<string, string>
+    employeeIdMap: Map<string, string>
   ): Promise<void> {
-    if (agentIdMap.size === 0) {
+    if (employeeIdMap.size === 0) {
       return;
     }
 
-    for (const [sourceAgentId, targetAgentId] of agentIdMap.entries()) {
-      const prefix = `defaults/agents/intro-assets/${sourceAgentId}/`;
+    for (const [sourceEmployeeId, targetEmployeeId] of employeeIdMap.entries()) {
+      const prefix = `defaults/agents/intro-assets/${sourceEmployeeId}/`;
       const entries = zip.getEntries().filter(entry => entry.entryName.startsWith(prefix));
       if (entries.length === 0) {
         continue;
@@ -255,7 +255,7 @@ export class AgentSyncService {
 
   private sanitizeAgentForImport(
     agent: AgentConfig,
-    importSource: { agentId: string; sourceUrl?: string }
+    importSource: { employeeId: string; sourceUrl?: string }
   ): AgentConfig {
     const clone = serializeRecord(agent);
     const originalId = clone.id;
@@ -278,7 +278,7 @@ export class AgentSyncService {
 
     // Add import source tracking
     clone.importSource = {
-      agentId: importSource.agentId,
+      employeeId: importSource.employeeId,
       importedAt: new Date().toISOString(),
       sourceUrl: importSource.sourceUrl,
     };
@@ -287,20 +287,20 @@ export class AgentSyncService {
   }
 
   /**
-   * Parse archive import URLs that still use an /agents/{agentId} shape.
+   * Parse archive import URLs that still use an /agents/{employeeId} shape.
    */
-  private parseImportUrl(url: string): { agentId: string } | null {
+  private parseImportUrl(url: string): { employeeId: string } | null {
     try {
       const parsed = new URL(url);
       const match = parsed.pathname.match(/^\/agents\/([^/]+)\/?$/);
       if (match) {
-        return { agentId: match[1] };
+        return { employeeId: match[1] };
       }
     } catch {
       // Not a valid URL, try parsing as path
       const match = url.match(/^\/agents\/([^/]+)\/?$/);
       if (match) {
-        return { agentId: match[1] };
+        return { employeeId: match[1] };
       }
     }
     return null;
@@ -313,12 +313,12 @@ export class AgentSyncService {
     const zip = new AdmZip(zipBuffer);
 
     const parsed = sourceUrl ? this.parseImportUrl(sourceUrl) : null;
-    const sourceAgentId = parsed?.agentId || 'unknown';
+    const sourceEmployeeId = parsed?.employeeId || 'unknown';
 
     await this.restoreToolDirectoriesFromArchive(zip);
 
     const importSource = {
-      agentId: sourceAgentId,
+      employeeId: sourceEmployeeId,
       importedAt: new Date().toISOString(),
       sourceUrl,
     };
@@ -326,11 +326,11 @@ export class AgentSyncService {
 
     const parsedAgents = await this.createAgentsFromZip(zipBuffer);
     const createdAgents: AgentConfig[] = [];
-    const agentIdMap = new Map<string, string>();
+    const employeeIdMap = new Map<string, string>();
 
     for (const agent of parsedAgents) {
       const sanitized = this.sanitizeAgentForImport(agent, {
-        agentId: sourceAgentId,
+        employeeId: sourceEmployeeId,
         sourceUrl,
       });
       const created = await this.getAgentManagementService().createAgent({
@@ -338,11 +338,11 @@ export class AgentSyncService {
       });
       createdAgents.push(created);
       if (agent.id && created.id) {
-        agentIdMap.set(agent.id, created.id);
+        employeeIdMap.set(agent.id, created.id);
       }
     }
 
-    await this.restoreIntroPhraseAssetsFromArchive(zip, agentIdMap);
+    await this.restoreIntroPhraseAssetsFromArchive(zip, employeeIdMap);
 
     return createdAgents;
   }
@@ -352,7 +352,7 @@ export class AgentSyncService {
    */
   private async importProfilesFromArchive(
     zip: AdmZip,
-    importSource: { agentId: string; importedAt: string; sourceUrl?: string }
+    importSource: { employeeId: string; importedAt: string; sourceUrl?: string }
   ): Promise<void> {
     // Import browser profiles
     const browserEntry = zip.getEntry('defaults/browsers/browser-profiles.json');
@@ -457,7 +457,10 @@ export class AgentSyncService {
       let message: string | undefined;
       try {
         const payload = await response.json();
-        message = payload?.message || payload?.error;
+        if (payload && typeof payload === 'object') {
+          const candidate = 'message' in payload ? payload.message : 'error' in payload ? payload.error : undefined;
+          if (typeof candidate === 'string') message = candidate;
+        }
       } catch {
         message = await response.text();
       }

@@ -1267,12 +1267,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     return (
       resolveSessionAssetSrc([fallbackFramePath], {
         hostFileContext: {
-          agentId: stream.agentId,
+          employeeId: stream.employeeId,
           sessionId: stream.sessionId,
         },
       }) ?? fallbackFramePath
     );
-  }, [fallbackFramePath, stream.agentId, stream.sessionId]);
+  }, [fallbackFramePath, stream.employeeId, stream.sessionId]);
   const showFallbackFrame = shouldShowWebRtcFallbackFrame({
     latestFramePath: fallbackFramePath,
     hasConnectedRemoteVideoTrack,
@@ -1497,7 +1497,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   ) : null;
 
   const floatingDesktopControls = useMemo(() => {
-    if (!showControls || isPreview) {
+    if (!showControls || isPreview || !isFullscreenLike) {
       return null;
     }
     const controlsContent = floatingRightContent;
@@ -1537,7 +1537,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             landscapeSide={mobileLandscapeActionRailSide}
           >
             <div
-              className={`pointer-events-auto flex h-full w-full items-center ${
+              className={`pointer-events-auto flex h-full w-full items-center justify-center ${
                 isPhysicalLandscapeViewport ? 'flex-col' : 'flex-row'
               }`}
             >
@@ -1622,7 +1622,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             onMouseUp={stopControlEvent}
           >
             <div
-              className={`pointer-events-auto flex items-center bg-black px-1 py-1 ${
+              className={`pointer-events-auto flex items-center justify-center bg-black px-1 py-1 ${
                 useDesktopBottomActionRail
                   ? 'h-full w-full flex-row border-t border-white/25 [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-h-full [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-x-auto [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-y-hidden'
                   : 'max-h-[inherit] w-14 flex-col overflow-visible rounded-2xl'
@@ -1746,14 +1746,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           ? 'rounded-none'
           : 'rounded-[24px]';
   const showDesktopControlWarning = Boolean(
-    desktopControlBanner.warning &&
-    (isFullscreenLike || (!mobileClient && (viewportSize?.width ?? 640) >= 640))
+    desktopControlBanner.warning && isFullscreenLike
   );
   const showDesktopControlStatusRow = Boolean(
     showDesktopControlWarning ||
     (desktopControlBanner.showTakeControl &&
-      onTakeDesktopControl &&
-      (!mobileClient || isFullscreenLike))
+      onTakeDesktopControl && isFullscreenLike)
   );
   const showDemoDeviceBanner = !mobileClient && (viewportSize?.width ?? 640) >= 640;
   const showDesktopControlBanner =
@@ -2225,7 +2223,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               ref={setPrimaryVideoRef}
               data-aglit-voice-preview={streamType === 'desktop' ? 'desktop' : undefined}
               data-aglit-voice-session={stream.sessionId}
-              data-aglit-voice-agent={stream.agentId}
+              data-aglit-voice-agent={stream.employeeId}
               data-testid={
                 mobileClient ? 'webrtc-live-stream-video-mobile' : 'webrtc-live-stream-video'
               }

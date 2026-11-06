@@ -43,12 +43,12 @@ export const normalizeDevicePreviewSrc = (
     }
 
     if (
-      url.pathname ===
-      '/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png'
+      url.pathname === '/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png' ||
+      url.pathname === '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png'
     ) {
       url.pathname =
         '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png';
-      url.searchParams.set('agentId', 'root-agent');
+      url.searchParams.delete('employeeId');
       url.searchParams.set('deviceId', options.deviceId);
     }
 
@@ -156,21 +156,21 @@ export function EmployeeStreamThumbnail({
         ) : undefined
       }
     >
+      {/* Keep a visible device icon until the image itself paints, including decoding. */}
+      <div className="absolute inset-0 flex items-center justify-center">
+        <PlatformFallback platform={platform} />
+      </div>
       {src && hasEnteredViewport && refreshedSrc ? (
         <SecureImage
           src={refreshedSrc}
           loading="eager"
           alt=""
-          className="h-full w-full object-cover"
+          className="absolute inset-0 h-full w-full object-cover"
           draggable={false}
-          fallback={<PlatformFallback platform={platform} />}
+          fallback={<></>}
           onError={onError}
         />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center">
-          <PlatformFallback platform={platform} />
-        </div>
-      )}
+      ) : null}
     </StreamPreviewThumbnailFrame>
   );
 }

@@ -36,12 +36,12 @@ export const normalizeUserFacingRemoteRedirectTarget = (currentUrl: string): str
 
   if (deviceId && sessionId) {
     redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceChatSession', {
-      employeeId: deviceId,
+      deviceId: deviceId,
       sessionId,
     });
   } else if (deviceId) {
     redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceChat', {
-      employeeId: deviceId,
+      deviceId: deviceId,
     });
   } else {
     redirectUrl.pathname = '/';

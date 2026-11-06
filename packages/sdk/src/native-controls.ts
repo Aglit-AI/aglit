@@ -5,7 +5,7 @@ export type NativeControlRequest = {
   toolName: string;
   args: Record<string, unknown>;
   reason: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   internalCustomToolId?: string;
   timeoutMs?: number;
@@ -25,7 +25,7 @@ export function unwrapNativeControlResult(response: unknown): Record<string, any
 export async function executeNativeControl(request: NativeControlRequest): Promise<{ data: any }> {
   const invoke = async (native: NativeControlRequest) => {
     const deadline = Date.now() + (native.timeoutMs ?? 60_000);
-    let response = await executeTool({ agentId: native.agentId, timeoutMs:native.timeoutMs, request: {
+    let response = await executeTool({ employeeId: native.employeeId, timeoutMs:native.timeoutMs, request: {
       method: 'tools/call',
       params: { name: native.toolName, arguments: { ...native.args, x_aglit_ai_tool_reason: native.reason } },
       _meta: { sessionId: native.sessionId, ...(native.internalCustomToolId ? {internalCustomToolId:native.internalCustomToolId} : {}) },
@@ -46,7 +46,7 @@ export async function executeNativeControl(request: NativeControlRequest): Promi
         if (remaining <= 0) {
           throw new Error(`Native execution ${executionId} is still pending; inspect that execution before continuing or retrying.`);
         }
-        const polled = await executeTool({ agentId: native.agentId,
+        const polled = await executeTool({ employeeId: native.employeeId,
           timeoutMs: Math.min(remaining, 10_000), request: {
             method: 'tools/call',
             params: { name: 'p1_system', arguments: { action: 'view_tool_result',

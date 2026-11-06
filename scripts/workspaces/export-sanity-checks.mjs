@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-const BUILTIN_AGENT_IDS = new Set(['root-agent']);
+const BUILTIN_EMPLOYEE_IDS = new Set(['root-agent']);
 const BUILTIN_BROWSER_PROFILE_IDS = new Set(['browser-profile-no-sandbox']);
 const BUILTIN_DESKTOP_APP_PROFILE_IDS = new Set(['desktop-app-profile-all-access']);
 const HTTP_URL_PATTERN = /^https?:\/\//i;
@@ -69,12 +69,12 @@ export async function assertExportSanity(options) {
     packageRoot,
     packageName,
     companyLogoUrl,
-    primaryAssistantAgentId,
+    primaryAssistantEmployeeId,
     primaryAssistantName,
   } = options;
   const errors = [];
 
-  const agentIds = collectIds('agents', resources.agents || [], errors);
+  const employeeIds = collectIds('agents', resources.agents || [], errors);
   const taskIds = collectIds('tasks', resources.tasks || [], errors);
   collectIds('customTools', resources.customTools || [], errors);
   const browserProfileIds = collectIds('browserProfiles', resources.browserProfiles || [], errors);
@@ -85,39 +85,39 @@ export async function assertExportSanity(options) {
   );
   collectIds('widgets', resources.widgets || [], errors);
 
-  const normalizedPrimaryAssistantAgentId = asTrimmedString(primaryAssistantAgentId);
+  const normalizedPrimaryAssistantEmployeeId = asTrimmedString(primaryAssistantEmployeeId);
   const normalizedPrimaryAssistantName = asTrimmedString(primaryAssistantName);
-  if (!normalizedPrimaryAssistantAgentId) {
-    errors.push('primaryAssistantAgentId is required.');
+  if (!normalizedPrimaryAssistantEmployeeId) {
+    errors.push('primaryAssistantEmployeeId is required.');
   }
   if (!normalizedPrimaryAssistantName) {
     errors.push('primaryAssistantName is required.');
   }
   if (
-    normalizedPrimaryAssistantAgentId &&
-    !agentIds.has(normalizedPrimaryAssistantAgentId) &&
-    !BUILTIN_AGENT_IDS.has(normalizedPrimaryAssistantAgentId)
+    normalizedPrimaryAssistantEmployeeId &&
+    !employeeIds.has(normalizedPrimaryAssistantEmployeeId) &&
+    !BUILTIN_EMPLOYEE_IDS.has(normalizedPrimaryAssistantEmployeeId)
   ) {
     errors.push(
-      `primaryAssistantAgentId references missing agent: ${normalizedPrimaryAssistantAgentId}`
+      `primaryAssistantEmployeeId references missing agent: ${normalizedPrimaryAssistantEmployeeId}`
     );
   }
-  if (normalizedPrimaryAssistantAgentId && normalizedPrimaryAssistantName) {
+  if (normalizedPrimaryAssistantEmployeeId && normalizedPrimaryAssistantName) {
     const primaryAssistant = resources.agents.find(agentRaw => {
       const agent = asRecord(agentRaw) || {};
-      return asTrimmedString(agent.id) === normalizedPrimaryAssistantAgentId;
+      return asTrimmedString(agent.id) === normalizedPrimaryAssistantEmployeeId;
     });
     const exportedAgentName = asTrimmedString(asRecord(primaryAssistant)?.name);
     if (exportedAgentName && exportedAgentName !== normalizedPrimaryAssistantName) {
       errors.push(
-        `primaryAssistantName "${normalizedPrimaryAssistantName}" does not match agent "${normalizedPrimaryAssistantAgentId}" name "${exportedAgentName}".`
+        `primaryAssistantName "${normalizedPrimaryAssistantName}" does not match agent "${normalizedPrimaryAssistantEmployeeId}" name "${exportedAgentName}".`
       );
     }
   }
 
   for (const agentRaw of resources.agents || []) {
     const agent = asRecord(agentRaw) || {};
-    const agentId = asTrimmedString(agent.id) || '<unknown-agent>';
+    const employeeId = asTrimmedString(agent.id) || '<unknown-agent>';
     const security = asRecord(agent.securityConfig);
     if (security) {
       const browserProfileId = asTrimmedString(security.browserProfileId);
@@ -126,7 +126,7 @@ export async function assertExportSanity(options) {
         !browserProfileIds.has(browserProfileId) &&
         !BUILTIN_BROWSER_PROFILE_IDS.has(browserProfileId)
       ) {
-        errors.push(`Agent ${agentId} references missing browser profile: ${browserProfileId}`);
+        errors.push(`Agent ${employeeId} references missing browser profile: ${browserProfileId}`);
       }
       const desktopAppProfileId = asTrimmedString(security.desktopAppProfileId);
       if (
@@ -135,7 +135,7 @@ export async function assertExportSanity(options) {
         !BUILTIN_DESKTOP_APP_PROFILE_IDS.has(desktopAppProfileId)
       ) {
         errors.push(
-          `Agent ${agentId} references missing desktop app profile: ${desktopAppProfileId}`
+          `Agent ${employeeId} references missing desktop app profile: ${desktopAppProfileId}`
         );
       }
     }
@@ -150,9 +150,9 @@ export async function assertExportSanity(options) {
     const config = asRecord(toolNode.config) || {};
 
     const args = asRecord(config.arguments) || {};
-    const taskAgentId = asTrimmedString(args.agent_id);
-    if (taskAgentId && !agentIds.has(taskAgentId) && !BUILTIN_AGENT_IDS.has(taskAgentId)) {
-      errors.push(`Task ${taskTemplateId} references unknown agent_id "${taskAgentId}".`);
+    const taskEmployeeId = asTrimmedString(args.employee_id);
+    if (taskEmployeeId && !employeeIds.has(taskEmployeeId) && !BUILTIN_EMPLOYEE_IDS.has(taskEmployeeId)) {
+      errors.push(`Task ${taskTemplateId} references unknown employee_id "${taskEmployeeId}".`);
     }
   }
 
@@ -178,13 +178,13 @@ export async function assertExportSanity(options) {
 
   for (const overrideRaw of resources.agentOverrides || []) {
     const override = asRecord(overrideRaw) || {};
-    const agentId = asTrimmedString(override.agentId);
-    if (!agentId) {
-      errors.push('agentOverrides entry is missing agentId.');
+    const employeeId = asTrimmedString(override.employeeId);
+    if (!employeeId) {
+      errors.push('agentOverrides entry is missing employeeId.');
       continue;
     }
-    if (!agentIds.has(agentId) && !BUILTIN_AGENT_IDS.has(agentId)) {
-      errors.push(`agentOverrides references missing agent: ${agentId}`);
+    if (!employeeIds.has(employeeId) && !BUILTIN_EMPLOYEE_IDS.has(employeeId)) {
+      errors.push(`agentOverrides references missing agent: ${employeeId}`);
     }
   }
 

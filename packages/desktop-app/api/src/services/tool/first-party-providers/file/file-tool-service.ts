@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { getCodexNativeIoService } from '../../../provider/codex-native-io-service';
 import { resolveSessionPath } from '../../../chat/session-path-resolver';
 import * as fs from 'fs';
@@ -34,8 +35,8 @@ type CanonicalFilePermissions = { read: string[]; write: string[] };
 const canonicalFilePermissions = new WeakMap<object, CanonicalFilePermissions>();
 
 
-function bindCanonicalFilePermissions(scope: NonNullable<ReturnType<TerminalService['getSession']>>, settings: Partial<TerminalSecurityOptions>, agentId: string, sessionId: string): void {
-  const sessionPath = buildSessionPath(agentId, sessionId);
+function bindCanonicalFilePermissions(scope: NonNullable<ReturnType<TerminalService['getSession']>>, settings: Partial<TerminalSecurityOptions>, employeeId: string, sessionId: string): void {
+  const sessionPath = buildSessionPath(employeeId, sessionId);
   const expand = (dir: string): string => {
     if (dir === '*') return '*';
     if (dir === '${session}') return sessionPath;
@@ -58,8 +59,8 @@ export async function ensureTerminalSessionForFileOps(
   requestedTerminalId?: string
 ): Promise<TerminalResolutionResult> {
   const conversationSessionId = context?.sessionId?.trim();
-  const agentId = context?.agentId?.trim();
-  if (!agentId || !conversationSessionId) {
+  const employeeId = context?.employeeId?.trim();
+  if (!employeeId || !conversationSessionId) {
     throw new Error('File access requires an authenticated agent and chat execution context.');
   }
   // Authorization comes from the current registry scope. Persisted terminal
@@ -90,7 +91,7 @@ export async function ensureTerminalSessionForFileOps(
   });
 
   const existingScope = resolvedTerminalId ? terminalService.getSession(resolvedTerminalId) : undefined;
-  if (existingScope && (existingScope.agentId !== agentId || existingScope.sessionId !== conversationSessionId)) {
+  if (existingScope && (existingScope.employeeId !== employeeId || existingScope.sessionId !== conversationSessionId)) {
     throw new Error('File permission scope belongs to another agent or chat.');
   }
   if (existingScope) {
@@ -109,7 +110,7 @@ export async function ensureTerminalSessionForFileOps(
       privacyMode: 'private',
     };
 
-    await terminalService.getOrCreateSession(autoSessionId, securityOptions, context?.agentId);
+    await terminalService.getOrCreateSession(autoSessionId, securityOptions, context?.employeeId);
     resolvedTerminalId = autoTerminalId;
   }
 
@@ -132,16 +133,16 @@ export async function ensureTerminalSessionForFileOps(
     await terminalService.getOrCreateSession(
       resolvedSessionId,
       securityOptions,
-      agentId
+      employeeId
     );
   }
 
   const scope = terminalService.getSession(resolvedTerminalId);
-  if (!scope || scope.agentId !== agentId || scope.sessionId !== conversationSessionId) {
+  if (!scope || scope.employeeId !== employeeId || scope.sessionId !== conversationSessionId) {
     throw new Error('File permission scope is not bound to the current authenticated agent and chat.');
   }
 
-  bindCanonicalFilePermissions(scope, assignedSecurity, agentId, conversationSessionId);
+  bindCanonicalFilePermissions(scope, assignedSecurity, employeeId, conversationSessionId);
 
   return {
     sessionId: resolvedSessionId,
@@ -331,9 +332,9 @@ export function resolveSessionRelativeFilePath(
 }
 
 /**
- * Build session directory path from agentId and sessionId.
+ * Build session directory path from employeeId and sessionId.
  */
-export function buildSessionPath(agentId: string, sessionId: string): string {
+export function buildSessionPath(employeeId: string, sessionId: string): string {
   const basePath = PathManager.getUserDataPath();
   return path.join(basePath, 'sessions', sessionId);
 }
@@ -342,11 +343,11 @@ export type SessionReadLinkType = 'source' | 'existing' | 'symlink' | 'hardlink'
 
 export async function ensureSessionReadLink(params: {
   sourcePath: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
 }): Promise<{ sessionReadPath: string; linkType: SessionReadLinkType }> {
-  const { sourcePath, agentId, sessionId } = params;
-  const sessionPath = buildSessionPath(agentId, sessionId);
+  const { sourcePath, employeeId, sessionId } = params;
+  const sessionPath = buildSessionPath(employeeId, sessionId);
   const normalizedSource = path.resolve(sourcePath);
 
   const assertReadableFile = (candidatePath: string): void => {
@@ -520,13 +521,13 @@ export async function createFileBackup(
 
 export async function createSessionFileBackup(params: {
   sourcePath: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
 }): Promise<string | null> {
-  const { sourcePath, agentId, sessionId } = params;
+  const { sourcePath, employeeId, sessionId } = params;
   try {
     const sessionPath = resolveSessionPath(storageManager, {
-      agentId,
+      employeeId,
       sessionId,
       ensureDirectory: true,
     });
@@ -733,7 +734,7 @@ export function inferMimeTypeFromPath(filePath: string): string {
 
 export async function persistFilePreviewAsset(params: {
   sourcePath: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   subdirectory?: string;
 }): Promise<{
@@ -742,39 +743,24 @@ export async function persistFilePreviewAsset(params: {
   destinationPath: string;
   fileName: string;
 }> {
-  const { sourcePath, agentId, sessionId, subdirectory } = params;
+  const { sourcePath, employeeId, sessionId, subdirectory } = params;
   const relativeSegments = (
     subdirectory ? subdirectory.split('/') : ['terminal', 'shared-files']
   ).filter(Boolean);
-  const targetDir = path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    agentId,
-    'sessions',
-    sessionId,
-    ...relativeSegments
-  );
+  const targetDir = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId, ...relativeSegments);
   await getCodexNativeIoService().createDirectory(targetDir);
 
   const fileName = `${Date.now()}-${path.basename(sourcePath)}`;
   const destinationPath = path.join(targetDir, fileName);
   await getCodexNativeIoService().copyFile(sourcePath, destinationPath);
 
-  const encodedAgent = encodeURIComponent(agentId);
+  const encodedAgent = encodeURIComponent(employeeId);
   const encodedSession = encodeURIComponent(sessionId);
   const encodedRelative = relativeSegments.map(segment => encodeURIComponent(segment)).join('/');
   const sessionAssetUri = encodedRelative
     ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRelative}/${encodeURIComponent(fileName)}`
     : `/session-assets/${encodedAgent}/${encodedSession}/${encodeURIComponent(fileName)}`;
-  const sharedPath = path.join(
-    '~/.aglit-ai',
-    'agents',
-    agentId,
-    'sessions',
-    sessionId,
-    ...relativeSegments,
-    fileName
-  );
+  const sharedPath = employeeStoragePath('~/.aglit-ai', employeeId, 'sessions', sessionId, ...relativeSegments, fileName);
 
   return {
     sessionAssetUri,

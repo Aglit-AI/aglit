@@ -7,10 +7,13 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../..');
-if (process.argv.length !== 4 || process.argv[2] !== '--yaml-module' || !path.isAbsolute(process.argv[3]))
+const args = process.argv.slice(2);
+const checkOnly = args[0] === '--check';
+if (checkOnly) args.shift();
+if (args.length !== 2 || args[0] !== '--yaml-module' || !path.isAbsolute(args[1]))
   throw new Error('Use --yaml-module with the installed Host YAML parser directory');
 const require = createRequire(import.meta.url);
-const yamlRoot = fs.realpathSync(process.argv[3]);
+const yamlRoot = fs.realpathSync(args[1]);
 const yamlVersion = JSON.parse(fs.readFileSync(path.join(repo,'packages/host-app/package.json'),'utf8')).devDependencies.yaml;
 if (!/^\d+\.\d+\.\d+$/.test(yamlVersion) || JSON.parse(fs.readFileSync(path.join(yamlRoot,'package.json'),'utf8')).version !== yamlVersion) throw new Error('Declared pinned Host YAML parser required');
 const yaml = require(yamlRoot);
@@ -96,5 +99,8 @@ export function managedViewerSdkSecured(method: string, target: string): boolean
   return false;
 }
 `;
-fs.writeFileSync(path.join(repo,'packages/host-app/src/managed-viewer-route-policy.ts'),output);
+const outputPath = path.join(repo,'packages/host-app/src/managed-viewer-route-policy.ts');
+if (checkOnly) {
+  if (fs.readFileSync(outputPath,'utf8') !== output) throw new Error('Managed viewer policy is stale; regenerate from authoritative schemas');
+} else fs.writeFileSync(outputPath,output);
 console.log(JSON.stringify({routes:routes.length,sdkSecured:routes.filter(row=>row.sdkSecured).length,authoritativeInputs:inputPaths.length}));

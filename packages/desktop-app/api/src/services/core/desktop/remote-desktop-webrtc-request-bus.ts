@@ -7,7 +7,7 @@ type RemoteDesktopWebRtcRequestPayload = {
   streamId: string;
   webrtcSessionId: string;
   chatSessionId: string;
-  agentId?: string;
+  employeeId?: string;
   iceServers?: RemoteDesktopWebRtcIceServer[];
   streamType?: 'desktop' | 'app' | 'browser';
   appId?: string;

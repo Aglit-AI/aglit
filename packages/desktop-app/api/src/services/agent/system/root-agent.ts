@@ -17,7 +17,7 @@ export interface OsWorldStat {
   unit?: string;
 }
 
-export const ROOT_AGENT_ID = 'root-agent';
+export const ROOT_EMPLOYEE_ID = 'root-agent';
 
 export const BASE_SYSTEM_PROMPT = ROOT_ASSISTANT_SYSTEM_PROMPT;
 
@@ -61,7 +61,7 @@ export const ROOT_AGENT_PROFILES = {
 };
 
 export const ROOT_AGENT: AgentConfig = {
-  id: ROOT_AGENT_ID,
+  id: ROOT_EMPLOYEE_ID,
   name: 'Lucas',
   isDefault: true,
   shortDescription: 'Aglit AI root assistant and orchestrator.',
@@ -78,6 +78,6 @@ export const ROOT_AGENT: AgentConfig = {
 
 export {
   ROOT_AGENT as ROOT_PUBLISHED_AGENT,
-  ROOT_AGENT_ID as ROOT_PUBLISHED_AGENT_ID,
+  ROOT_EMPLOYEE_ID as ROOT_PUBLISHED_EMPLOYEE_ID,
   ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS,
 };

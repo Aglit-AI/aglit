@@ -7,27 +7,27 @@ export interface AgentSkillsOverview {
 }
 
 export async function getAgentSkillsOverview({
-  agentId,
+  employeeId,
 }: {
-  agentId: string;
+  employeeId: string;
 }): Promise<AgentSkillsOverview> {
   const { listGlobalSkillsForAgent } = await import('./global-skills-service');
   const [stored, globalSkills] = await Promise.all([
-    readAgentSkillsWithMetadata(agentId),
-    listGlobalSkillsForAgent(agentId),
+    readAgentSkillsWithMetadata(employeeId),
+    listGlobalSkillsForAgent(employeeId),
   ]);
   return { stored, globalSkills };
 }
 
 /** Refresh mutable saved skills independently of one-time provider asset preparation. */
-export async function refreshCodexAgentSkills(agentId: string, codexSkillsDirectory: string) {
+export async function refreshCodexAgentSkills(employeeId: string, codexSkillsDirectory: string) {
   const [{ listGlobalSkillsForAgent }, { materializeCodexAgentSkills }] = await Promise.all([
     import('./global-skills-service'),
     import('./codex-agent-skills'),
   ]);
   const [stored, globalSkills] = await Promise.all([
-    readAgentSkillsWithMetadata(agentId),
-    listGlobalSkillsForAgent(agentId),
+    readAgentSkillsWithMetadata(employeeId),
+    listGlobalSkillsForAgent(employeeId),
   ]);
-  return materializeCodexAgentSkills({ agentId, stored, globalSkills, codexSkillsDirectory });
+  return materializeCodexAgentSkills({ employeeId, stored, globalSkills, codexSkillsDirectory });
 }

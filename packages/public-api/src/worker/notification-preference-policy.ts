@@ -2,32 +2,32 @@ import { enrolledTeamForDevice, type EnrolledTeamEnv } from './enrolled-team';
 
 export type VerifiedNotificationSource = {
   role: 'ic' | 'manager';
-  agentId: string;
+  employeeId: string;
   deviceId: string;
   teamIds: string[];
   companyId?: string;
-  manager?: { employeeId: string; agentId: string; deviceId: string };
+  manager?: {  employeeId: string; deviceId: string };
 };
 
 /** Only call with device identity obtained from consolidated signature authentication. */
 export async function resolveVerifiedNotificationSource(
   env: EnrolledTeamEnv,
   verifiedDeviceId: string | undefined,
-  agentId?: string
+  employeeId?: string
 ): Promise<VerifiedNotificationSource | undefined> {
   if (!verifiedDeviceId) return undefined;
   const enrolled = await enrolledTeamForDevice(env, verifiedDeviceId);
   if (!enrolled) return undefined;
-  const actualAgentId = enrolled.agentId(verifiedDeviceId);
-  if (!actualAgentId || agentId && actualAgentId !== agentId) throw new Error('Notification agent is not assigned to the authenticated device');
+  const actualEmployeeId = enrolled.employeeId(verifiedDeviceId);
+  if (!actualEmployeeId || employeeId && actualEmployeeId !== employeeId) throw new Error('Notification agent is not assigned to the authenticated device');
   const { team } = enrolled;
   const isManager = team.managerDeviceId === verifiedDeviceId;
-  const managerAgentId = team.managerDeviceId ? enrolled.agentId(team.managerDeviceId) : undefined;
+  const managerEmployeeId = team.managerDeviceId ? enrolled.employeeId(team.managerDeviceId) : undefined;
   return {
-    role: isManager ? 'manager' : 'ic', agentId: actualAgentId, deviceId: verifiedDeviceId,
+    role: isManager ? 'manager' : 'ic', employeeId: actualEmployeeId, deviceId: verifiedDeviceId,
     companyId: team.companyId, teamIds: [team.teamId],
-    ...(!isManager && team.managerDeviceId && managerAgentId && enrolled.keys.has(team.managerDeviceId)
-      ? { manager: { employeeId: team.managerDeviceId, deviceId: team.managerDeviceId, agentId: managerAgentId } } : {}),
+    ...(!isManager && team.managerDeviceId && managerEmployeeId && enrolled.keys.has(team.managerDeviceId)
+      ? { manager: {  deviceId: team.managerDeviceId, employeeId: managerEmployeeId } } : {}),
   };
 }
 

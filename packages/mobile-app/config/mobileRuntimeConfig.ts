@@ -1,3 +1,4 @@
+import {readMobileAccountServer} from './accountServerSelection';
 import * as Device from 'expo-device';
 import { NativeModules, Platform } from 'react-native';
 import {
@@ -135,10 +136,14 @@ const RAW_REMOTE_ACCESS_API_URL =
     ? `${localRemoteAccessOriginOverride.replace(/\/+$/, '')}/remote-access/api`
     : undefined);
 
-let resolvedApiBaseUrl = normalizeDevLoopbackHost(normalizeLocalhostForAndroid(RAW_API_BASE_URL));
+export const DEFAULT_ACCOUNT_SERVER_ORIGIN=new URL(RAW_API_BASE_URL).origin;
+const savedAccountServer=readMobileAccountServer().origin;
+const defaultApiBaseUrl = normalizeDevLoopbackHost(normalizeLocalhostForAndroid(RAW_API_BASE_URL));
+let resolvedApiBaseUrl = savedAccountServer ? savedAccountServer+'/api' : defaultApiBaseUrl;
 let resolvedAppHostUrl = DEFAULT_PUBLIC_API_ROOT_URL;
 try {
-  resolvedAppHostUrl = new URL(resolvedApiBaseUrl).origin;
+  // An account endpoint does not grant native-renderer authority to that server.
+  resolvedAppHostUrl = new URL(defaultApiBaseUrl).origin;
 } catch (error) {
   console.warn('[config] Failed to derive APP_HOST_URL from API_BASE_URL:', error);
 }
@@ -168,8 +173,10 @@ const resolvePublicApiOrigin = (apiBaseUrl: string, appHostUrl: string): string 
 const resolveRemoteAccessApiUrl = (
   rawRemoteAccessApiUrl: string | undefined,
   apiBaseUrl: string,
-  appHostUrl: string
+  appHostUrl: string,
+  useSelectedAccountServer = true
 ): string => {
+  if(useSelectedAccountServer&&savedAccountServer)return savedAccountServer+'/remote-access/api';
   if (rawRemoteAccessApiUrl && rawRemoteAccessApiUrl.trim().length > 0) {
     return stripTrailingSlashes(
       normalizeDevLoopbackHost(normalizeLocalhostForAndroid(rawRemoteAccessApiUrl.trim()))
@@ -212,7 +219,10 @@ const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: str
 
   let origin = appHostUrl.replace(/\/+$/, '');
   try {
-    origin = new URL(remoteAccessApiUrl).origin.replace(/\/+$/, '');
+    const uiApiUrl = savedAccountServer
+      ? resolveRemoteAccessApiUrl(RAW_REMOTE_ACCESS_API_URL, defaultApiBaseUrl, appHostUrl, false)
+      : remoteAccessApiUrl;
+    origin = new URL(uiApiUrl).origin.replace(/\/+$/, '');
   } catch {
     // Use the app host fallback.
   }

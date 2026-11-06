@@ -20,7 +20,7 @@ export function projectMobileDelegation(tool: ToolExecutionRecord, originName: s
   const meta = record(reply._meta), reference = record(meta.employeeTask), employee = record(reference.employee);
   const employeeName = reply.employee_name || reference.employeeDisplayName || record(reference.handoff).employee_name || 'Employee';
   const binding = {deviceId:reply.target_device_id || employee.deviceId || args.employee_id,
-    agentId:reply.agent_id || employee.agentId, sessionId:reply.session_id,taskId:reply.task_id,
+    employeeId:reply.employee_id || employee.employeeId, sessionId:reply.session_id,taskId:reply.task_id,
     runId:reply.run_id || args.run_id,ticketId:reply.ticket_id || record(reference.delegation).canonicalTicketId,
     employeeName,originName};
   if (binding.deviceId !== args.employee_id) return tool;
@@ -28,8 +28,8 @@ export function projectMobileDelegation(tool: ToolExecutionRecord, originName: s
     message:args.user_summary || args.delegation_message || args.objective || args.name});
   return {...tool,toolName:'p1_employee',presentation:{...tool.presentation,resolvedToolId:'p1_employee',displayName:'Employees'},
     metadata:{...tool.metadata,...meta,...presentation,
-      ...([binding.agentId,binding.runId,args.source_device_id,args.source_agent_id,args.source_session_id].every(present)
-        ? {nativeDelegation:{...binding,source:{source_device_id:args.source_device_id,source_agent_id:args.source_agent_id,source_session_id:args.source_session_id},employeeId:args.employee_id}}:{})}};
+      ...([binding.employeeId,binding.runId,args.source_device_id,args.source_employee_id,args.source_session_id].every(present)
+        ? {nativeDelegation:{...binding,source:{source_device_id:args.source_device_id,source_employee_id:args.source_employee_id,source_session_id:args.source_session_id},employeeId:args.employee_id}}:{})}};
 }
 
 /** Native-owned origin; remote tool arguments can never choose another phone chat. */

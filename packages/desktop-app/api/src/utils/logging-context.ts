@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'async_hooks';
 export interface LoggingContext {
   sessionId?: string;
   taskId?: string;
-  agentId?: string;
+  employeeId?: string;
   userId?: string;
 }
 
@@ -16,7 +16,7 @@ export function runWithSessionId<T>(sessionId: string, fn: () => T): T {
 /** Diagnostic metadata only; never use these IDs to authorize a request. */
 export function runWithLoggingContext<T>(context: LoggingContext, fn: () => T): T {
   const merged = { ...loggingContext.getStore() };
-  for (const key of ['sessionId', 'taskId', 'agentId', 'userId'] as const) {
+  for (const key of ['sessionId', 'taskId', 'employeeId', 'userId'] as const) {
     const value = context[key];
     if (value !== undefined) {
       // Bound and reject controls to prevent IDs from injecting log lines.

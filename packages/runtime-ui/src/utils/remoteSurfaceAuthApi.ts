@@ -14,6 +14,7 @@ export type RemoteSurfaceAuthPayload = {
   requiresTwoFactor?: boolean;
   requiresEmail?: boolean;
   challenge?: unknown;
+  pairing?: unknown;
   reason?: unknown;
   error?: unknown;
   message?: unknown;

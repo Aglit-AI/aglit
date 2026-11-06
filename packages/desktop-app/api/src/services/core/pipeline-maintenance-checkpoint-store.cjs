@@ -18,7 +18,7 @@ module.exports = function createMaintenanceCheckpointStore(database, transaction
   const event = key => database.prepare('SELECT payload FROM task_runtime_events WHERE idempotency_key=?').get(key);
   const approvalSnapshot = input => {
     const rows = database.prepare(`SELECT key,value FROM storage_entries WHERE namespace='tool-approvals'
-      AND deleted=0 AND json_extract(value,'$.sessionId')=? AND json_extract(value,'$.agentId')='root-agent'
+      AND deleted=0 AND json_extract(value,'$.sessionId')=? AND json_extract(value,'$.employeeId')='root-agent'
       AND json_extract(value,'$.status')='pending'
       ORDER BY key LIMIT 51`).all(input.sessionId);
     requireMatch(rows.length <= 50, 'Maintenance approval lookup incomplete');
@@ -33,9 +33,9 @@ module.exports = function createMaintenanceCheckpointStore(database, transaction
       // TaskService projects chatTarget at read time for legacy system tasks.
       // Its absence is not an owner: the run, private journal and canonical
       // session config must independently bind the exact original chat.
-      (!target || (target.deviceId === input.deviceId && target.agentId === 'root-agent' && target.sessionId === input.sessionId)) &&
+      (!target || (target.deviceId === input.deviceId && target.employeeId === 'root-agent' && target.sessionId === input.sessionId)) &&
       node?.id === 'pipeline-device-cleanup' && node.type === 'call-tool' &&
-      node.config?.toolId === 'p1_chat' && node.config.agentId === 'root-agent' &&
+      node.config?.toolId === 'p1_chat' && node.config.employeeId === 'root-agent' &&
       Array.isArray(task.value.trigger) && task.value.trigger.length === 0,
     'Original Pipeline maintenance task binding changed');
     requireMatch(!task.value.latestRunId || task.value.latestRunId === input.runId, 'Maintenance latest run changed');

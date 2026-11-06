@@ -1,3 +1,5 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
+import { installedAndroidVideoServer } from './android-video-installation';
 import { dispatchNativeDeviceAction } from '../../../../devices/device-control-events';
 import fs from 'fs';
 import os from 'os';
@@ -95,6 +97,13 @@ export class AndroidTool extends BaseTool {
     return ['Device', 'Mobile', 'Android'];
   }
 
+  /** Explicit loopback endpoint only when this original user's platform tools exist. */
+  localAdbEndpoint(): { host: string; port: number } | null {
+    const executable = this.adbPath();
+    return path.isAbsolute(executable) && fs.existsSync(executable)
+      ? { host: '127.0.0.1', port: 5037 } : null;
+  }
+
   /** Private discovery on the provisioned original host; never use the default ADB server. */
   async listRegisteredDevices(connection: { host: string; port: number }, signal?: AbortSignal): Promise<AdbDevice[]> {
     const result = await this.runAdb(['-H', connection.host, '-P', String(connection.port), 'devices', '-l'],
@@ -149,11 +158,14 @@ export class AndroidTool extends BaseTool {
     signal?: AbortSignal
   ): Promise<ReadableStream<Uint8Array>> {
     await this.assertRegisteredRuntime(connection);
-    const serverPath = process.env.AGLIT_ANDROID_SCRCPY_SERVER_PATH?.trim();
-    const serverVersion = process.env.AGLIT_ANDROID_SCRCPY_SERVER_VERSION?.trim();
+    const explicitPath = process.env.AGLIT_ANDROID_SCRCPY_SERVER_PATH?.trim();
+    const explicitVersion = process.env.AGLIT_ANDROID_SCRCPY_SERVER_VERSION?.trim();
+    const installed = !explicitPath && !explicitVersion ? installedAndroidVideoServer() : null;
+    const serverPath = explicitPath || installed?.serverPath;
+    const serverVersion = explicitVersion || installed?.serverVersion;
     if (!serverPath || !serverVersion || !fs.existsSync(serverPath)) {
       throw new Error(
-        'Continuous Android video requires a configured scrcpy 3.x server artifact and version'
+        'Continuous Android video requires the original-host install-video-server.cjs setup or both explicit scrcpy server path and version'
       );
     }
     return Readable.toWeb(
@@ -207,7 +219,7 @@ export class AndroidTool extends BaseTool {
       if (action === 'list' || action === 'status') {
         result = await this.executeControlAction(action, args, context);
       } else {
-        if (!context?.sessionId || !context.agentId)
+        if (!context?.sessionId || !context.employeeId)
           throw Error('An admitted employee session is required for Android control');
         if (action === 'stream' || action === 'install')
           throw Error('Android install and persistent streams require a separately admitted lifecycle');
@@ -217,13 +229,13 @@ export class AndroidTool extends BaseTool {
               ? 'pointer_input' : ['press', 'lock', 'wake', 'unlock', 'launch'].includes(action) ? 'hardware_buttons' : null;
         if (!capability) throw Error(`Unsupported Android action: ${action}`);
         const serial = this.requiredString(args.serial, 'serial');
-        const admitted = await admitRegisteredDevice(context.agentId, { androidSerial: serial }, capability);
+        const admitted = await admitRegisteredDevice(context.employeeId, { androidSerial: serial }, capability);
         if (admitted.connection.transport !== 'adb') throw Error('Registered Android connection required');
         const connection = admitted.connection;
         const binding = JSON.stringify(admitted);
         const registered = new AndroidTool();
         registered.hostAdbPrefix = ['-H', connection.host, '-P', String(connection.port)];
-        if (JSON.stringify(await admitRegisteredDevice(context.agentId, { androidSerial: serial }, capability)) !== binding)
+        if (JSON.stringify(await admitRegisteredDevice(context.employeeId, { androidSerial: serial }, capability)) !== binding)
           throw Error('Registered Android ownership or routing changed');
         await registered.assertRegisteredRuntime(connection);
         result = await registered.executeControlAction(action, { ...args, serial: connection.serial }, context);
@@ -708,23 +720,15 @@ export class AndroidTool extends BaseTool {
     if (typeof value === 'string' && value.trim())
       return { outputPath: path.resolve(value.trim()) };
     const sessionId = typeof context?.sessionId === 'string' ? context.sessionId.trim() : '';
-    const agentId = typeof context?.agentId === 'string' ? context.agentId.trim() : '';
-    if (!sessionId || sessionId === 'hidden' || !agentId) return null;
-    const safeAgentId = sanitizePathPart(agentId);
+    const employeeId = typeof context?.employeeId === 'string' ? context.employeeId.trim() : '';
+    if (!sessionId || sessionId === 'hidden' || !employeeId) return null;
+    const safeEmployeeId = sanitizePathPart(employeeId);
     const safeSessionId = sanitizePathPart(sessionId);
     const fileName = `android-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
     return {
-      outputPath: path.join(
-        defaultUserDataPath(),
-        'agents',
-        safeAgentId,
-        'sessions',
-        safeSessionId,
-        'android',
-        fileName
-      ),
+      outputPath: employeeStoragePath(defaultUserDataPath(), safeEmployeeId, 'sessions', safeSessionId, 'android', fileName),
       sessionAssetUri:
-        `/session-assets/${encodeURIComponent(safeAgentId)}/${encodeURIComponent(safeSessionId)}` +
+        `/session-assets/${encodeURIComponent(safeEmployeeId)}/${encodeURIComponent(safeSessionId)}` +
         `/android/${encodeURIComponent(fileName)}`,
     };
   }

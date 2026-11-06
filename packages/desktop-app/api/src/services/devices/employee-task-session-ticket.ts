@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import path from 'node:path';
 import type { Task, TaskRun } from '@aglit-ai/types';
 import { patchSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -11,21 +12,14 @@ export async function adoptEmployeeTaskSessionTicket(
   const execution = task.delegatedExecution;
   if (execution?.role !== 'employee' || !task.ticketId || !task.ticketNumber) return [];
   const safeSegment = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-  if (!safeSegment.test(execution.employeeAgentId)) throw new Error('Invalid employee agent scope');
+  if (!safeSegment.test(execution.employeeId)) throw new Error('Invalid employee agent scope');
   const updated = new Set<string>();
   for (const run of runs) {
     const sessionId = run.chatSessionId;
     if (run.taskId !== task.id || typeof sessionId !== 'string' || !sessionId) continue;
     if (!safeSegment.test(sessionId)) throw new Error('Invalid employee session scope');
     for (const configPath of [
-      path.join(
-        userDataPath,
-        'agents',
-        execution.employeeAgentId,
-        'sessions',
-        sessionId,
-        'session-config.json'
-      ),
+      employeeStoragePath(userDataPath, execution.employeeId, 'sessions', sessionId, 'session-config.json'),
       path.join(userDataPath, 'sessions', sessionId, 'session-config.json'),
     ]) {
       await patchSessionConfigFile(configPath, current => {
@@ -33,7 +27,7 @@ export async function adoptEmployeeTaskSessionTicket(
         if (
           current.taskId !== task.id ||
           (current.sessionId !== undefined && current.sessionId !== sessionId) ||
-          (current.agentId !== undefined && current.agentId !== execution.employeeAgentId) ||
+          (current.employeeId !== undefined && current.employeeId !== execution.employeeId) ||
           (current.taskRunId !== undefined && current.taskRunId !== run.id)
         )
           return null;

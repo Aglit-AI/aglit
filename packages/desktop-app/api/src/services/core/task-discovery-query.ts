@@ -5,7 +5,7 @@ export type TaskDiscoveryRecord = {
   ticket_id: string;
   name: string;
   status: string;
-  agent_id: string;
+  employee_id: string;
   parent_id: string;
   kind: string;
   updated_at: number;
@@ -24,8 +24,8 @@ export type TaskDiscoveryPage = {
 };
 export type AuthorizedTaskDiscoveryQuery = {
   teamConfigurationId: string;
-  agentId: string;
-  authorizedAgentIds?: string[];
+  employeeId: string;
+  authorizedEmployeeIds?: string[];
   query: EmployeeTaskDiscoveryQuery;
 };
 

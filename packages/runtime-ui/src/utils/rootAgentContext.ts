@@ -32,6 +32,9 @@ const CONTEXT_FALLBACKS: Record<
   tool_builder_mcp: {
     defaultMessage: 'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
   },
+  container_profile_builder: {
+    defaultMessage: 'Help me configure a container profile for my agent.',
+  },
   browser_profile_builder: {
     defaultMessage: 'Audit this profile and lock it down to *.company.com domains.',
   },

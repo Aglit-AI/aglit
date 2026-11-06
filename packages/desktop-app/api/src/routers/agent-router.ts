@@ -11,7 +11,7 @@ import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handl
 import { createAgentFolderSyncHandlers } from './agent-folder-sync-handlers';
 import { container } from 'tsyringe';
 
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import {
   readAgentMemoriesWithMetadata,
   writeAgentMemories,
@@ -37,7 +37,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => undefined;
 
 export interface AgentRouterDependencies {
-  agentManagementService?: AgentManagementService; // Optional - will create new if not provided
+  employeeManagementService?: EmployeeManagementService; // Optional - will create new if not provided
 }
 
 export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRouterConfig) {
@@ -45,8 +45,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const restRouter = new BaseRouter({ ...config, mode: 'rest' });
 
   // Initialize services - use provided services or resolve from container
-  const agentManagementService =
-    deps.agentManagementService || container.resolve(AgentManagementService);
+  const employeeManagementService =
+    deps.employeeManagementService || container.resolve(EmployeeManagementService);
   const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
   const serializeAgentMetadata = (agent: any) => ({
     id: typeof agent?.id === 'string' ? agent.id : '',
@@ -95,11 +95,12 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     try {
       const scope = customerGuestConsoleReceipt(_req);
       const agents = scope
-        ? [await agentManagementService.getAgent(scope.agentId, { skipProviderHydration: true })].filter(Boolean)
-        : await agentManagementService.getAllAgents(true);
+        ? [await employeeManagementService.getAgent(scope.employeeId, { skipProviderHydration: true })].filter(Boolean)
+        : await employeeManagementService.getAllAgents(true);
       await scope?.assertCurrent();
       return res.json({
         success: true,
+        installedEmployeeId: scope?.employeeId ?? (await employeeManagementService.getInstalledEmployee()).id,
         agents: agents.map(serializeAgentMetadata),
       });
     } catch (error) {
@@ -113,11 +114,11 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   const getAgentMetadataHandler = async (req: any, res: any) => {
     try {
-      const agentId = typeof req.params?.agentId === 'string' ? req.params.agentId.trim() : '';
-      if (!agentId) {
-        return res.status(400).json({ success: false, error: 'agentId is required' });
+      const employeeId = typeof req.params?.employeeId === 'string' ? req.params.employeeId.trim() : '';
+      if (!employeeId) {
+        return res.status(400).json({ success: false, error: 'employeeId is required' });
       }
-      const agent = await agentManagementService.getAgent(agentId, {
+      const agent = await employeeManagementService.getAgent(employeeId, {
         skipProviderHydration: true,
       });
       if (!agent) {
@@ -147,22 +148,22 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // MCP-compliant tools execution endpoint with optional streaming
   const executeToolHandler = async (req: any, res: any) => {
     verboseLog(
-      '🔧 [AgentRouter] Direct tool execution via /agents/:agentId/tools/execute endpoint'
+      '🔧 [AgentRouter] Direct tool execution via /agents/:employeeId/tools/execute endpoint'
     );
-    return agentManagementService.executeAgentTool(req, res);
+    return employeeManagementService.executeAgentTool(req, res);
   };
 
   // Read the settings memory overview.
   const getAgentMemoriesHandler = async (req: any, res: any) => {
     try {
-      const { agentId } = req.params;
+      const { employeeId } = req.params;
 
       // Fetch agent config, overall memories, app memories, and website memories in parallel
       const [agentConfig, overallMemories, appMemories, websiteMemories] = await Promise.all([
-        agentManagementService.getAgent(agentId),
-        readAgentMemoriesWithMetadata(agentId),
-        getAllAppMemories(agentId),
-        getAllWebsiteMemories(agentId),
+        employeeManagementService.getAgent(employeeId),
+        readAgentMemoriesWithMetadata(employeeId),
+        getAllAppMemories(employeeId),
+        getAllWebsiteMemories(employeeId),
       ]);
       if (!agentConfig) {
         return res.status(404).json({ error: 'Agent not found' });
@@ -170,7 +171,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       res.json({
         success: true,
-        agentId,
+        employeeId,
         memories: {
           // Overall cross-session memory text
           overall: overallMemories,
@@ -193,7 +194,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // Update overall memories for an agent
   const updateOverallMemoriesHandler = async (req: any, res: any) => {
     try {
-      const { agentId } = req.params;
+      const { employeeId } = req.params;
       const { text } = req.body;
 
       if (text === undefined) {
@@ -206,15 +207,15 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       if (text.trim().length === 0) {
         // If empty, clear the memories
-        await clearAgentMemories(agentId);
+        await clearAgentMemories(employeeId);
       } else {
-        await writeAgentMemories(agentId, text.trim());
+        await writeAgentMemories(employeeId, text.trim());
       }
 
-      const updatedMemories = await readAgentMemoriesWithMetadata(agentId);
+      const updatedMemories = await readAgentMemoriesWithMetadata(employeeId);
       res.json({
         success: true,
-        agentId,
+        employeeId,
         overall: updatedMemories,
       });
     } catch (error) {
@@ -229,9 +230,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // Delete overall memories for an agent
   const deleteOverallMemoriesHandler = async (req: any, res: any) => {
     try {
-      const { agentId } = req.params;
-      await clearAgentMemories(agentId);
-      res.json({ success: true, agentId });
+      const { employeeId } = req.params;
+      await clearAgentMemories(employeeId);
+      res.json({ success: true, employeeId });
     } catch (error) {
       console.error('❌ [AgentRouter] Failed to delete overall memories:', error);
       res.status(500).json({
@@ -268,7 +269,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // Update an app memory
   const updateAppMemoryHandler = async (req: any, res: any) => {
     try {
-      const { agentId, appId, memoryId } = req.params;
+      const { employeeId, appId, memoryId } = req.params;
       const { content } = req.body;
 
       if (!content || typeof content !== 'string') {
@@ -276,7 +277,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       }
 
       const updated = await updateAppMemory(
-        agentId,
+        employeeId,
         decodeURIComponent(appId),
         memoryId,
         content.trim()
@@ -298,8 +299,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // Delete an app memory
   const deleteAppMemoryHandler = async (req: any, res: any) => {
     try {
-      const { agentId, appId, memoryId } = req.params;
-      const deleted = await deleteAppMemory(agentId, decodeURIComponent(appId), memoryId);
+      const { employeeId, appId, memoryId } = req.params;
+      const deleted = await deleteAppMemory(employeeId, decodeURIComponent(appId), memoryId);
       if (!deleted) {
         return res.status(404).json({ error: 'Memory not found' });
       }
@@ -316,7 +317,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // Update a website memory
   const updateWebsiteMemoryHandler = async (req: any, res: any) => {
     try {
-      const { agentId, memoryId } = req.params;
+      const { employeeId, memoryId } = req.params;
       const { urlKey, content } = req.body;
 
       if (!urlKey || typeof urlKey !== 'string') {
@@ -326,7 +327,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         return res.status(400).json({ error: 'content must be a non-empty string' });
       }
 
-      const updated = await updateWebsiteMemory(agentId, urlKey, memoryId, content.trim());
+      const updated = await updateWebsiteMemory(employeeId, urlKey, memoryId, content.trim());
       if (!updated) {
         return res.status(404).json({ error: 'Memory not found' });
       }
@@ -344,14 +345,14 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // Delete a website memory
   const deleteWebsiteMemoryHandler = async (req: any, res: any) => {
     try {
-      const { agentId, memoryId } = req.params;
+      const { employeeId, memoryId } = req.params;
       const { urlKey } = req.body;
 
       if (!urlKey || typeof urlKey !== 'string') {
         return res.status(400).json({ error: 'urlKey must be a non-empty string' });
       }
 
-      const deleted = await deleteWebsiteMemory(agentId, urlKey, memoryId);
+      const deleted = await deleteWebsiteMemory(employeeId, urlKey, memoryId);
       if (!deleted) {
         return res.status(404).json({ error: 'Memory not found' });
       }
@@ -369,21 +370,21 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // Model tools retain their execution boundary; settings use runtime HTTP routes.
   const toolExecutionRoutes: RouteDefinition[] = [
     // Tool execution endpoints are mounted on REST for the local SDK HTTP transport.
-    { path: '/:agentId/tools/execute', method: 'POST', handler: executeToolHandler },
+    { path: '/:employeeId/tools/execute', method: 'POST', handler: executeToolHandler },
 
   ];
 
   // Consolidated remote authentication validates these routing selectors. They
   // locate the authorized device; they never supply settings or grant access.
   const hasUnknownSettingsQuery = (req: Request, extra: string[] = []) =>
-    Object.keys(req.query).some(key => !['deviceId', 'workspaceId', 'agentId',...extra].includes(key));
+    Object.keys(req.query).some(key => !['deviceId', 'workspaceId', 'employeeId',...extra].includes(key));
 
   const settingsWriteScope = (req: Request) => {
     const scope = customerGuestConsoleReceipt(req) ?? (req as RemoteAccessRequest).authorizedAgentSettingsScope ??
       (req as RemoteAccessRequest).authorizedDeviceSettingsScope;
     const sourceOperator = () => isAuthenticatedLocalSdkRequest(req) &&
       isSourceDevelopmentSdkOperator(req, storageManager.userDataPath);
-    if (scope ? scope.agentId !== req.params.agentId : !sourceOperator()) return null;
+    if (scope ? scope.employeeId !== req.params.employeeId : !sourceOperator()) return null;
     return async () => {
       if (scope) await scope.assertCurrent();
       else if (!sourceOperator()) throw new Error('Original development operator required');
@@ -396,35 +397,35 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       section==='approvals'?{enable_autopilot_by_default:body.enableAutopilotByDefault,risk_instructions:body.riskInstructions}:
       section==='skills'?{text:body.text}:section==='memories'?{name:body.name,text:body.text,expected_text:body.expectedText}:
       {skill_id:req.params.skillId,name:body.name,description:body.description,content:body.content,actions:body.actions};
-    return agentSettings(storageManager,{action:write?'update_agent_settings':'get_agent_settings',agent_id:req.params.agentId,section,...(write?values:{})},assertCurrent);
+    return agentSettings(storageManager,{action:write?'update_agent_settings':'get_agent_settings',employee_id:req.params.employeeId,section,...(write?values:{})},assertCurrent);
   };
 
   const deviceSettings = createAgentDeviceSettingsHandlers(() => storageManager);
   const syncedFolders = createAgentFolderSyncHandlers(storageManager, settingsWriteScope);
   const metadataRoutes: RouteDefinition[] = [
-    { path: '/:agentId/folder-sync', method: 'GET', handler: syncedFolders.get },
-    { path: '/:agentId/folder-sync', method: 'PUT', handler: syncedFolders.configure },
-    { path: '/:agentId/folder-sync/run', method: 'POST', handler: syncedFolders.run },
-    { path: '/:agentId/folder-sync/exchange', method: 'POST', handler: syncedFolders.exchange },
-    { path: '/:agentId/devices', method: 'GET', handler: deviceSettings.get },
-    { path: '/:agentId/devices', method: 'POST', handler: deviceSettings.attach },
+    { path: '/:employeeId/folder-sync', method: 'GET', handler: syncedFolders.get },
+    { path: '/:employeeId/folder-sync', method: 'PUT', handler: syncedFolders.configure },
+    { path: '/:employeeId/folder-sync/run', method: 'POST', handler: syncedFolders.run },
+    { path: '/:employeeId/folder-sync/exchange', method: 'POST', handler: syncedFolders.exchange },
+    { path: '/:employeeId/devices', method: 'GET', handler: deviceSettings.get },
+    { path: '/:employeeId/devices', method: 'POST', handler: deviceSettings.attach },
     { path: '/', method: 'GET', handler: listAgentMetadataHandler },
-    { path: '/:agentId', method: 'GET', handler: getAgentMetadataHandler },
-    { path: '/:agentId/codex-memories', method: 'GET', handler: async (req, res) => {
+    { path: '/:employeeId', method: 'GET', handler: getAgentMetadataHandler },
+    { path: '/:employeeId/codex-memories', method: 'GET', handler: async (req, res) => {
       if (hasUnknownSettingsQuery(req) || req.body && Object.keys(req.body).length) return res.status(400).json({ error: 'Unknown memory input' });
       try {
         await customerGuestConsoleReceipt(req)?.assertCurrent();
-        const agent = await agentManagementService.getAgent(req.params.agentId, { skipProviderHydration: true });
+        const agent = await employeeManagementService.getAgent(req.params.employeeId, { skipProviderHydration: true });
         if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
         const settings = agent.providerSettings;
         if (settings?.chatProvider && settings.chatProvider !== 'codex') return res.json({ status: 'unsupported', documents: [] });
-        const view = await readAgentCodexMemories(storageManager, req.params.agentId);
+        const view = await readAgentCodexMemories(storageManager, req.params.employeeId);
         await customerGuestConsoleReceipt(req)?.assertCurrent();
         res.setHeader('cache-control', 'no-store');
         return res.json(view);
       } catch { return res.status(503).json({ error: 'Codex memories unavailable' }); }
     } },
-    { path: '/:agentId/name', method: 'PUT', handler: async (req, res) => {
+    { path: '/:employeeId/name', method: 'PUT', handler: async (req, res) => {
       if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid agent name' });
       try { validateModelOperation('updateAgentName', req.body); }
       catch { return res.status(400).json({ error: 'Invalid agent name' }); }
@@ -436,7 +437,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         return res.json(result);
       } catch { return res.status(503).json({ error: 'Couldn’t save agent name' }); }
     } },
-    { path: '/:agentId/codex-memories', method: 'PUT', handler: async (req, res) => {
+    { path: '/:employeeId/codex-memories', method: 'PUT', handler: async (req, res) => {
       if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid memory input' });
       try { validateModelOperation('updateAgentCodexMemory', req.body); }
       catch { return res.status(400).json({ error: 'Invalid memory input' }); }
@@ -448,7 +449,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         return res.json(result);
       } catch { return res.status(409).json({ error: 'Memory could not be saved. Refresh before retrying.' }); }
     } },
-    { path: '/:agentId/skills/:skillId', method: 'PUT', handler: async (req, res) => {
+    { path: '/:employeeId/skills/:skillId', method: 'PUT', handler: async (req, res) => {
       if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid skill input' });
       try { validateModelOperation('updateAgentSkill', req.body); }
       catch { return res.status(400).json({ error: 'Invalid skill input' }); }
@@ -460,7 +461,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         return res.json(result);
       } catch { return res.status(503).json({ error: 'Couldn’t save skill' }); }
     } },
-    { path: '/:agentId/system-prompt', method: 'PUT', handler: async (req, res) => {
+    { path: '/:employeeId/system-prompt', method: 'PUT', handler: async (req, res) => {
       if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid system prompt' });
       try { validateModelOperation('updateAgentSystemPrompt', req.body); }
       catch { return res.status(400).json({ error: 'Invalid system prompt' }); }
@@ -472,7 +473,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         return res.json(result);
       } catch { return res.status(503).json({ error: 'Couldn’t save system prompt' }); }
     } },
-    { path: '/:agentId/approval-settings', method: 'PUT', handler: async (req, res) => {
+    { path: '/:employeeId/approval-settings', method: 'PUT', handler: async (req, res) => {
       if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid approval settings' });
       try { validateModelOperation('updateAgentApprovalSettings', req.body); }
       catch { return res.status(400).json({ error: 'Invalid approval settings' }); }
@@ -484,14 +485,14 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         return res.json(result);
       } catch { return res.status(503).json({ error: 'Approval settings unavailable' }); }
     } },
-    { path: '/:agentId/model-catalog', method: 'GET', handler: async (req, res) => {
+    { path: '/:employeeId/model-catalog', method: 'GET', handler: async (req, res) => {
       if (hasUnknownSettingsQuery(req,['useModelProxy','connectionId']) || (req.body && Object.keys(req.body).length) ||
           (req.query.useModelProxy !== undefined && !['true','false'].includes(String(req.query.useModelProxy))) ||
           req.query.connectionId !== undefined && (typeof req.query.connectionId !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(req.query.connectionId)))
         return res.status(400).json({error:'Unknown model catalog input'});
       try {
         await settingsWriteScope(req)?.();
-        const result = await readAgentModelCatalog(storageManager,req.params.agentId,{
+        const result = await readAgentModelCatalog(storageManager,req.params.employeeId,{
           useModelProxy:req.query.useModelProxy === undefined ? undefined : req.query.useModelProxy === 'true',
           connectionId:typeof req.query.connectionId === 'string' ? req.query.connectionId : undefined,
         },async()=>{await settingsWriteScope(req)?.();});
@@ -499,7 +500,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         return res.json(result);
       } catch {return res.status(503).json({error:'Connected account model catalog unavailable'});}
     } },
-    { path: '/:agentId/model-catalog', method: 'PUT', handler: async (req, res) => {
+    { path: '/:employeeId/model-catalog', method: 'PUT', handler: async (req, res) => {
       if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid model selection' });
       try { validateModelOperation('updateAgentModelSelection', req.body); }
       catch { return res.status(400).json({ error: 'Invalid model selection' }); }
@@ -508,7 +509,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       if (!assertCurrent) return res.status(403).json({ error: 'Original agent owner required' });
       try {
         await assertCurrent();
-        const result = await saveAgentModelSelection(storageManager,req.params.agentId,req.body,assertCurrent,Boolean(nativeScope));
+        const result = await saveAgentModelSelection(storageManager,req.params.employeeId,req.body,assertCurrent,Boolean(nativeScope));
         res.setHeader('cache-control','no-store');
         return res.json(result);
       } catch { return res.status(503).json({ error: 'Connected account model selection unavailable' }); }
@@ -524,31 +525,31 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   // Memory settings use authenticated runtime HTTP operations.
   const memoryRoutes: RouteDefinition[] = [
-    { path: '/:agentId/memories', method: 'GET', handler: getAgentMemoriesHandler },
-    { path: '/:agentId/skills', method: 'GET', handler: getAgentSkillsHandler },
-    { path: '/:agentId/skills', method: 'PUT', handler: updateAgentSkillsHandler },
+    { path: '/:employeeId/memories', method: 'GET', handler: getAgentMemoriesHandler },
+    { path: '/:employeeId/skills', method: 'GET', handler: getAgentSkillsHandler },
+    { path: '/:employeeId/skills', method: 'PUT', handler: updateAgentSkillsHandler },
     // Overall memory endpoints
-    { path: '/:agentId/memories/overall', method: 'PUT', handler: settingsInput('updateAgentOverallMemory', updateOverallMemoriesHandler) },
-    { path: '/:agentId/memories/overall', method: 'DELETE', handler: deleteOverallMemoriesHandler },
+    { path: '/:employeeId/memories/overall', method: 'PUT', handler: settingsInput('updateAgentOverallMemory', updateOverallMemoriesHandler) },
+    { path: '/:employeeId/memories/overall', method: 'DELETE', handler: deleteOverallMemoriesHandler },
     // App memory endpoints
     {
-      path: '/:agentId/memories/apps/:appId/:memoryId',
+      path: '/:employeeId/memories/apps/:appId/:memoryId',
       method: 'PUT',
       handler: settingsInput('updateAgentAppMemory', updateAppMemoryHandler),
     },
     {
-      path: '/:agentId/memories/apps/:appId/:memoryId',
+      path: '/:employeeId/memories/apps/:appId/:memoryId',
       method: 'DELETE',
       handler: deleteAppMemoryHandler,
     },
     // Website memory endpoints
     {
-      path: '/:agentId/memories/websites/:memoryId',
+      path: '/:employeeId/memories/websites/:memoryId',
       method: 'PUT',
       handler: settingsInput('updateAgentWebsiteMemory', updateWebsiteMemoryHandler),
     },
     {
-      path: '/:agentId/memories/websites/:memoryId',
+      path: '/:employeeId/memories/websites/:memoryId',
       method: 'DELETE',
       handler: settingsInput('deleteAgentWebsiteMemory', deleteWebsiteMemoryHandler),
     },

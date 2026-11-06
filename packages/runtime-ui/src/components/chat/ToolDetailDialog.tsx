@@ -102,7 +102,7 @@ const { executeTool } = require('@aglit-ai/sdk');
   const toolName = '${toolName}';
   const requestId = 'docs-' + toolName + '-' + Date.now();
   const response = await executeTool({
-    agentId: process.env.AGLIT_AGENT_ID || 'root-agent',
+    employeeId: process.env.AGLIT_EMPLOYEE_ID || 'root-agent',
     request: {
       jsonrpc: '2.0',
       id: requestId,
@@ -111,7 +111,7 @@ const { executeTool } = require('@aglit-ai/sdk');
         arguments: ${argsJson.replace(/[\\`$]/g, '\\$&')},
       },
       context: {
-        agentId: process.env.AGLIT_AGENT_ID || 'root-agent',
+        employeeId: process.env.AGLIT_EMPLOYEE_ID || 'root-agent',
         sessionId: 'docs-session',
       },
     },
@@ -226,7 +226,7 @@ function ToolDetailDialogComponent({
           arguments: pendingApproval.tool.arguments,
           metadata: {
             ...(pendingApproval.tool.metadata ?? {}),
-            agentId: pendingApproval.agentId,
+            employeeId: pendingApproval.employeeId,
             ...(pendingSessionId ? { sessionId: pendingSessionId } : {}),
           },
           timestamp: pendingApproval.createdAt,

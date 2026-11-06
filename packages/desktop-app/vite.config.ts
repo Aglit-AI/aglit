@@ -1,3 +1,4 @@
+import { mobileFolderSyncPlugin } from '../../scripts/mobile/folder-sync-vite-plugin.cjs';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { devChatDocumentRequest } from '../runtime-ui/src/utils/devChatDocumentRequest';
 import { createRequire } from 'node:module';
@@ -11,12 +12,6 @@ import { defineConfig, loadEnv, normalizePath } from 'vite';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
 import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
 import { operatorConfigurationRoots, readOperatorFile } from '../../scripts/deploy/pipeline-operator-config.cjs';
-
-// Keep the source-browser transport out of production configuration bundling.
-const devBrowserTransport = (env: Record<string, string | undefined>): Plugin =>
-  (createRequire(path.join(__dirname, 'package.json'))('./scripts/dev-browser-transport.cjs') as {
-    devBrowserTransport: (env: Record<string, string | undefined>) => Plugin;
-  }).devBrowserTransport(env);
 
 const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } =
   require('./scripts/dev-user-data') as {
@@ -360,7 +355,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   const baseEnv = sourceHostUi ? {} : loadOperatorViteEnvironment({packageRoot:__dirname,mode,loadEnv,prefixes:'',allowEmptyPrefix:true}) ?? loadEnv(mode, __dirname, '');
   const operatorEnvPlugin = sourceHostUi ? null : createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
   const env: Record<string, string | undefined> = sourceHostUi
-    ? { NODE_ENV: 'development', AGLIT_SOURCE_HOST_UI: '1', AGLIT_LOCAL_DEV_BUILD: '1', AGLIT_DEV_WITH_PUBLIC_API: '1', AGLIT_LOCAL_PUBLIC_API_ORIGIN: 'http://127.0.0.1:8787', VITE_DESKTOP_APP_PORT: '5174' }
+    ? { NODE_ENV: 'development', AGLIT_SOURCE_HOST_UI: '1', AGLIT_LOCAL_DEV_BUILD: '1', AGLIT_DEV_WITH_PUBLIC_API: '1', AGLIT_LOCAL_PUBLIC_API_ORIGIN: 'http://127.0.0.1:8787', VITE_DESKTOP_APP_PORT: '5174', ...(process.env.AGLIT_DEV_COMPUTER_USE_ROOT ? {AGLIT_DEV_COMPUTER_USE_ROOT:process.env.AGLIT_DEV_COMPUTER_USE_ROOT,AGLIT_DEV_SOURCE_ROOT:path.resolve(__dirname,'../..')} : {}) }
     : { ...baseEnv, ...monorepoEnv, ...process.env };
 
   // Use bundled env vars for production builds. Local dev runtime is served over HTTP,
@@ -480,9 +475,9 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     // Bundled DEV assets use the production JSX transform while the runtime
     // stays in development mode; JSX self metadata must not reference CJS exports.
     ...(command === 'build' ? { oxc: { jsx: { development: false } } } : {}),
-    plugins: [...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
+    plugins: [mobileFolderSyncPlugin(), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
       ...(command === 'serve'
-        ? [rewriteViteClientHmrForPublicHttpsOrigin(), ...(sourceHostUi ? [] : [env.AGLIT_DEV_COMPUTER_USE_ROOT ? devBrowserTransport(env) : localSdkToolExecutionBridge()])]
+        ? [rewriteViteClientHmrForPublicHttpsOrigin(), ...(sourceHostUi || env.AGLIT_DEV_COMPUTER_USE_ROOT ? [] : [localSdkToolExecutionBridge()])]
         : []),
       // Excalidraw embeds its hosted-app Firebase configuration in the library.
       // Aglit does not use that service; omit its default from browser assets.
@@ -550,8 +545,11 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         path: LOCAL_DESKTOP_VITE_HMR_PATH,
       },
       watch: {
-        // Native file watching (FSEvents/inotify) is fast on macOS/Linux but unreliable on Windows
-        usePolling: process.platform === 'win32',
+        // Native notifications avoid continuously statting every source file on Windows.
+        // Explicit polling remains available for filesystems without reliable notifications.
+        usePolling: env.AGLIT_VITE_USE_POLLING === '1',
+        interval: 1000,
+        binaryInterval: 1000,
         ignored: [
           '**/__tests__/**',
           '**/*.test.*',

@@ -1,7 +1,7 @@
 const {
   executeTool,
   baseUrl,
-  agentId,
+  employeeId,
   makeSessionId,
   enableAutoApproveTools,
   unwrapResult,
@@ -13,7 +13,7 @@ async function runAppExample() {
 
   const add = await executeTool({
     baseUrl,
-    agentId,
+    employeeId,
     request: {
       jsonrpc: '2.0',
       id: `todo-add-${sessionId}`,
@@ -25,13 +25,13 @@ async function runAppExample() {
           x_aglit_ai_tool_reason: 'SDK examples: add a todo',
         },
       },
-      context: { sessionId, agentId },
+      context: { sessionId, employeeId },
     },
   });
 
   const view = await executeTool({
     baseUrl,
-    agentId,
+    employeeId,
     request: {
       jsonrpc: '2.0',
       id: `todo-view-${sessionId}`,
@@ -42,7 +42,7 @@ async function runAppExample() {
           x_aglit_ai_tool_reason: 'SDK example: view todos',
         },
       },
-      context: { sessionId, agentId },
+      context: { sessionId, employeeId },
     },
   });
 

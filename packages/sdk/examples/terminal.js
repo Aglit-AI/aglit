@@ -1,7 +1,7 @@
 const {
   executeTool,
   baseUrl,
-  agentId,
+  employeeId,
   makeSessionId,
   enableAutoApproveTools,
   unwrapResult,
@@ -13,7 +13,7 @@ async function runTerminalExample() {
 
   const open = await executeTool({
     baseUrl,
-    agentId,
+    employeeId,
     request: {
       jsonrpc: '2.0',
       id: `open-${sessionId}`,
@@ -24,7 +24,7 @@ async function runTerminalExample() {
           x_aglit_ai_tool_reason: 'SDK example: open terminal',
         },
       },
-      context: { sessionId, agentId },
+      context: { sessionId, employeeId },
     },
   });
 
@@ -36,7 +36,7 @@ async function runTerminalExample() {
 
   const type = await executeTool({
     baseUrl,
-    agentId,
+    employeeId,
     request: {
       jsonrpc: '2.0',
       id: `type-${sessionId}`,
@@ -50,7 +50,7 @@ async function runTerminalExample() {
           x_aglit_ai_tool_reason: 'SDK example: run echo in terminal',
         },
       },
-      context: { sessionId, agentId },
+      context: { sessionId, employeeId },
     },
   });
 

@@ -31,7 +31,7 @@ export function HomeAgentSettingsDialogs({ agent, isOpen, onClose }: HomeAgentSe
       return;
     }
     try {
-      await updateAgent.mutateAsync({ agentId: agent.id, updates: { name: name.trim(), systemPrompt } });
+      await updateAgent.mutateAsync({ employeeId: agent.id, updates: { name: name.trim(), systemPrompt } });
       toast.success('Employee settings updated.');
       onClose();
     } catch (error) {

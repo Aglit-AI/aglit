@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { getMobileComputersBridge, parseMobileRemoteEmployeeSelection, type MobileComputerPage } from '../../../../host-setup-shared/src/contracts/mobile-computers';
 import { ComputerEmployeeOptions, type ComputerEmployeeSource } from './ComputerEmployeeOptions';
 
-export function MobileComputerEmployees({ onClose }: { onClose(): void }) {
+export function MobileComputerEmployees({ onClose, includeRemote = true }: { onClose(): void; includeRemote?: boolean }) {
   const [bridge, setBridge] = useState(getMobileComputersBridge);
   useEffect(() => {
     const update = () => setBridge(getMobileComputersBridge());
@@ -25,7 +25,7 @@ export function MobileComputerEmployees({ onClose }: { onClose(): void }) {
       select: id => bridge.select({ id }),
       ...(bridge.edit ? { edit: (id: string) => bridge.edit!({ id }) } : {}),
     };
-    if (!bridge.listRemote || !bridge.selectRemote) return [local];
+    if (!includeRemote || !bridge.listRemote || !bridge.selectRemote) return [local];
     const remote: ComputerEmployeeSource = {
       label: 'Computers',
       grouped: true,
@@ -36,13 +36,15 @@ export function MobileComputerEmployees({ onClose }: { onClose(): void }) {
               try { parseMobileRemoteEmployeeSelection({ id: item.id }); } catch { return true; }
               return Object.keys(item).some(key => !['id', 'name', 'team'].includes(key)) || typeof item.name !== 'string' || item.name.length > 256 || (item.team !== undefined && (typeof item.team !== 'string' || item.team.length > 256));
             })) throw new Error('Remote employee list unavailable');
-        return { computers: page.employees.map(employee => ({ id: employee.id, name: employee.name, group: employee.team })) };
+        return { computers: page.employees.map(employee => ({ id: employee.id, name: employee.name, group: employee.team, canDelete: Boolean(bridge.removeRemote) })) };
       },
+      removalKind: 'registration',
+      ...(bridge.removeRemote ? { delete: (id: string) => bridge.removeRemote!({ id }) } : {}),
       select: id => bridge.selectRemote!({ id }),
       ...(bridge.editRemote ? { edit: (id: string) => bridge.editRemote!({ id }) } : {}),
     };
     return [local, remote];
-  }, [bridge]);
+  }, [bridge, includeRemote]);
   return <>{sources.map(source => <ComputerEmployeeOptions key={source.label} source={source} onClose={onClose} />)}</>;
 }
 

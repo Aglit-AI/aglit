@@ -15,7 +15,7 @@ type UseSessionTerminationEventsParams = any;
 
 export const useSessionTerminationEvents = (params: UseSessionTerminationEventsParams) => {
   const {
-    agentId,
+    employeeId,
     currentSession,
     resolvedAgent,
     setCurrentSession,
@@ -163,11 +163,11 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
       }
 
       if (event.type === 'agent_learning_updated') {
-        const updatedAgentId =
-          typeof (event as any)?.agentId === 'string'
-            ? (event as any).agentId
-            : resolvedAgent?.id || agentId || null;
-        if (updatedAgentId) {
+        const updatedEmployeeId =
+          typeof (event as any)?.employeeId === 'string'
+            ? (event as any).employeeId
+            : resolvedAgent?.id || employeeId || null;
+        if (updatedEmployeeId) {
           void useAgentStore.getState().refreshAgents();
         }
         return true;
@@ -348,13 +348,13 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
         syntheticFillerTextRef.current = null;
 
         void hydrateSession(trackedSessionId, { force: true, terminal: true }).then(() => {
-          const envelopeAgentId =
-            typeof (event as any)?.agentId === 'string' && (event as any).agentId.trim().length > 0
-              ? (event as any).agentId.trim()
+          const envelopeEmployeeId =
+            typeof (event as any)?.employeeId === 'string' && (event as any).employeeId.trim().length > 0
+              ? (event as any).employeeId.trim()
               : null;
-          const streamsAgentId = envelopeAgentId ?? resolvedAgent?.id ?? agentId ?? null;
-          if (streamsAgentId) {
-            void hydrateSessionLiveStreams(streamsAgentId, trackedSessionId, { force: true });
+          const streamsEmployeeId = envelopeEmployeeId ?? resolvedAgent?.id ?? employeeId ?? null;
+          if (streamsEmployeeId) {
+            void hydrateSessionLiveStreams(streamsEmployeeId, trackedSessionId, { force: true });
           }
         });
 
@@ -368,7 +368,7 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
       return false;
     },
     [
-      agentId,
+      employeeId,
       currentSession,
       hydrateSession,
       hydrateSessionLiveStreams,

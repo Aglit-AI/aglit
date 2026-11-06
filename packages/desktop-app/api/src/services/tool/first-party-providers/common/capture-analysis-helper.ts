@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { EventEmitter } from 'events';
 import * as fs from 'fs/promises';
 import * as path from 'path';
@@ -6,7 +7,7 @@ import sharp from 'sharp';
 import { container } from 'tsyringe';
 
 import { AgentConfig } from '@aglit-ai/types';
-import { AgentManagementService } from '../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../agent/employee-management-service';
 import {
   ProviderInvocationHandle,
   ChatOrchestratorService,
@@ -36,7 +37,7 @@ interface PrepareOptions {
 }
 
 interface AnalyzeParams {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   query: string;
   imagePath: string;
@@ -151,18 +152,18 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
   }
 
   console.log('[CaptureAnalysisHelper] Starting visual analysis:', {
-    agentId: params.agentId,
+    employeeId: params.employeeId,
     sessionId: params.sessionId,
     query: params.query,
     imagePath: params.imagePath,
   });
 
-  const agentService = container.resolve('AgentManagementService') as AgentManagementService;
+  const agentService = container.resolve('EmployeeManagementService') as EmployeeManagementService;
   const orchestrator = container.resolve(ChatOrchestratorService);
 
-  const agentConfig = await agentService.getAgent(params.agentId);
+  const agentConfig = await agentService.getAgent(params.employeeId);
   if (!agentConfig) {
-    throw new Error(`Agent '${params.agentId}' is not registered.`);
+    throw new Error(`Agent '${params.employeeId}' is not registered.`);
   }
 
   const provider =
@@ -170,7 +171,7 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
     (() => {
       throw new Error('No chat provider configured for agent');
     })();
-  const sessionPath = await ensureSessionDirectory(params.agentId, params.sessionId);
+  const sessionPath = await ensureSessionDirectory(params.employeeId, params.sessionId);
   const mimeType = inferMimeTypeFromPath(params.imagePath) || 'image/png';
   const model = await resolveModelForSession(agentConfig, sessionPath);
 
@@ -191,7 +192,7 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
     // This is a short-lived synchronous invocation that cleans up in the finally block.
     const handle = await orchestrator.startInvocation({
       provider,
-      agentId: params.agentId,
+      employeeId: params.employeeId,
       sessionId: params.sessionId,
       sessionPath,
       prompt: params.query,
@@ -229,14 +230,8 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
   }
 }
 
-async function ensureSessionDirectory(agentId: string, sessionId: string): Promise<string> {
-  const sessionPath = path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    agentId,
-    'sessions',
-    sessionId
-  );
+async function ensureSessionDirectory(employeeId: string, sessionId: string): Promise<string> {
+  const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
   await fs.mkdir(sessionPath, { recursive: true });
   return sessionPath;
 }

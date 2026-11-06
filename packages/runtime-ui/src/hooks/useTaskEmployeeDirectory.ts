@@ -11,36 +11,38 @@ import { useTaskQueryIdentity } from './useTaskQueryIdentity';
 
 export type TaskCollectionScope = {
   deviceId: string;
-  agentId: string;
+  employeeId: string;
 };
 export type TaskDirectoryEmployee = {
-  employeeId: string;
+
   managerEmployeeId?: string;
   name: string;
-  agentId: string;
+  employeeId: string;
   deviceId: string;
 };
 
-const employeeFromResponse = (entry: TaskEmployeeDirectoryEntry): TaskDirectoryEmployee => ({
-  employeeId: entry.employee_id,
-  managerEmployeeId: entry.manager_employee_id,
-  name: entry.name,
-  agentId: entry.agent_id,
-  deviceId: entry.device_id,
-});
+const employeeFromResponse = (entry: TaskEmployeeDirectoryEntry): TaskDirectoryEmployee | null => {
+  if (!entry.device_id?.trim()) return null;
+  return {
+    managerEmployeeId: entry.manager_employee_id,
+    name: entry.name,
+    employeeId: entry.employee_id,
+    deviceId: entry.device_id,
+  };
+};
 
 export const taskDirectoryFromResponse = (response: P1EmployeeListOutput) => ({
   self: response.self ? employeeFromResponse(response.self) : null,
   manager: response.manager ? employeeFromResponse(response.manager) : null,
-  employees: response.employees.map(employeeFromResponse),
-  teammates: (response.teammates ?? []).map(employeeFromResponse),
+  employees: response.employees.map(employeeFromResponse).filter((entry): entry is TaskDirectoryEmployee => entry !== null),
+  teammates: (response.teammates ?? []).map(employeeFromResponse).filter((entry): entry is TaskDirectoryEmployee => entry !== null),
 });
 
 async function loadDirectory(scope: TaskCollectionScope) {
   if (isMobileNativeRuntimeView()) {
-    const agentId = await privateNativeRuntimeConfiguredAgent(), deviceId = mobileNativeRuntimeDeviceId();
-    if (!deviceId || scope.deviceId !== deviceId || scope.agentId !== agentId) throw new Error('Foreign native task scope');
-    const self: TaskDirectoryEmployee = { employeeId: agentId, agentId, deviceId, name: 'Assistant on this phone' };
+    const employeeId = await privateNativeRuntimeConfiguredAgent(), deviceId = mobileNativeRuntimeDeviceId();
+    if (!deviceId || scope.deviceId !== deviceId || scope.employeeId !== employeeId) throw new Error('Foreign native task scope');
+    const self: TaskDirectoryEmployee = {  employeeId, deviceId, name: 'Assistant on this phone' };
     return { self, manager: null, employees: [], teammates: [] };
   }
   const result = await executeTool({
@@ -63,12 +65,12 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
   const remoteAuthReady = useRemoteScopeStore(state => state.authReady);
   const runtime = getRemoteRuntime();
   const authReady = isMobileNativeRuntimeView() || !hasRemoteWorkspaceContext(runtime) || remoteAuthReady || runtime.authReady;
-  const ready = enabled && identity.ready && authReady && Boolean(scope.deviceId && scope.agentId);
+  const ready = enabled && identity.ready && authReady && Boolean(scope.deviceId && scope.employeeId);
   const directoryKey = (target: TaskCollectionScope) => [
     'task-employees',
     identity.key,
     target.deviceId,
-    target.agentId,
+    target.employeeId,
   ];
   const source = useQuery({
     queryKey: directoryKey(scope),
@@ -81,7 +83,7 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
   const collectionScope = manager
     ? {
         deviceId: manager.deviceId,
-        agentId: manager.agentId,
+        employeeId: manager.employeeId,
       }
     : scope;
   const managerDirectory = useQuery({

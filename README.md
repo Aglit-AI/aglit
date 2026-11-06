@@ -164,7 +164,7 @@ Each agent configuration follows the `RemoteAccessMapping` interface:
 
 ```typescript
 {
-  "agentId": string,
+  "employeeId": string,
   "subdomainHash": string,
   "tunnelUrl": string,
   "tunnelPid": number | null,
@@ -179,7 +179,7 @@ Each agent configuration follows the `RemoteAccessMapping` interface:
 }
 ```
 
-These files live under `{userDataPath}/remote-access-{agentId}.json` at runtime and are created automatically when remote access is enabled.
+These files live under `{userDataPath}/remote-access-{employeeId}.json` at runtime and are created automatically when remote access is enabled.
 
 #### Infrastructure Provider Configuration
 
@@ -219,7 +219,7 @@ sequenceDiagram
     participant Agent as Agent Runtime
 
     Browser->>Browser: Read Google access token from local storage
-    Browser->>Worker: GET /remote-access/user?agentId=…\nHeaders: Authorization & X-Aglit-Authorization
+    Browser->>Worker: GET /remote-access/user?employeeId=…\nHeaders: Authorization & X-Aglit-Authorization
     Worker->>Google: verifyGoogleToken(token)
     Google-->>Worker: Validated email + subject id
     Worker->>KV: Lookup user tunnel mapping
@@ -308,7 +308,7 @@ https://user123.aglit.ai/agent-789/mcp  // Terminal access agent
 class SecureToolExecution {
   async executeBrowserTool(params: any, userContext: UserContext) {
     // Validate user owns this agent
-    if (!this.validateAgentOwnership(userContext.userId, params.agentId)) {
+    if (!this.validateAgentOwnership(userContext.userId, params.employeeId)) {
       throw new Error('Unauthorized agent access');
     }
 

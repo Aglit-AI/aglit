@@ -10,7 +10,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
  * to prevent unnecessary agent versioning when keys are created/deleted.
  *
  * Storage: Uses folder-based structure for better concurrency and isolation
- * Location: ~/.aglit-ai/api-keys/{agentId}.json
+ * Location: ~/.aglit-ai/api-keys/{employeeId}.json
  * Structure: Each agent has its own file containing [ApiKey[], ...]
  */
 @singleton()
@@ -33,17 +33,17 @@ export class ApiKeyService {
   /**
    * Get all API keys for a specific agent
    */
-  async getApiKeys(agentId: string): Promise<ApiKey[]> {
+  async getApiKeys(employeeId: string): Promise<ApiKey[]> {
     try {
-      console.log(`🔑 [ApiKeyService] Getting API keys for agent: ${agentId}`);
+      console.log(`🔑 [ApiKeyService] Getting API keys for agent: ${employeeId}`);
 
       const agentApiKeys = await this.storageManager.get<ApiKey[]>(
-        `${this.API_KEYS_FOLDER}/${agentId}`,
+        `${this.API_KEYS_FOLDER}/${employeeId}`,
         'keys'
       );
       const keys = agentApiKeys || [];
 
-      console.log(`🔑 [ApiKeyService] Storage result for agent ${agentId}:`, {
+      console.log(`🔑 [ApiKeyService] Storage result for agent ${employeeId}:`, {
         rawResult: agentApiKeys ? 'found' : 'null/undefined',
         resultType: typeof agentApiKeys,
         isArray: Array.isArray(agentApiKeys),
@@ -52,7 +52,7 @@ export class ApiKeyService {
 
       if (keys.length > 0) {
         console.log(
-          `🔑 [ApiKeyService] Keys summary for agent ${agentId}:`,
+          `🔑 [ApiKeyService] Keys summary for agent ${employeeId}:`,
           keys.map(key => ({
             id: key.id,
             name: key.name,
@@ -62,12 +62,12 @@ export class ApiKeyService {
           }))
         );
       } else {
-        console.log(`🔑 [ApiKeyService] No API keys found in storage for agent ${agentId}`);
+        console.log(`🔑 [ApiKeyService] No API keys found in storage for agent ${employeeId}`);
       }
 
       return keys;
     } catch (error) {
-      console.error(`❌ [ApiKeyService] Failed to get API keys for agent ${agentId}:`, error);
+      console.error(`❌ [ApiKeyService] Failed to get API keys for agent ${employeeId}:`, error);
       return [];
     }
   }
@@ -75,9 +75,9 @@ export class ApiKeyService {
   /**
    * Create a new API key for a specific agent
    */
-  async createApiKey(agentId: string, name: string): Promise<ApiKey> {
+  async createApiKey(employeeId: string, name: string): Promise<ApiKey> {
     try {
-      console.log(`🔑 [ApiKeyService] Creating API key for agent: ${agentId}, name: ${name}`);
+      console.log(`🔑 [ApiKeyService] Creating API key for agent: ${employeeId}, name: ${name}`);
 
       if (!name || typeof name !== 'string' || !name.trim()) {
         throw new Error('API key name is required');
@@ -95,7 +95,7 @@ export class ApiKeyService {
       };
 
       // Get existing keys for this agent
-      const currentKeys = await this.getApiKeys(agentId);
+      const currentKeys = await this.getApiKeys(employeeId);
 
       // Check for duplicate names
       const trimmedName = name.trim();
@@ -111,12 +111,12 @@ export class ApiKeyService {
       const updatedKeys = [...currentKeys, newApiKey];
 
       // Save updated keys list using atomic operation
-      await this.storageManager.put(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys', updatedKeys);
+      await this.storageManager.put(`${this.API_KEYS_FOLDER}/${employeeId}`, 'keys', updatedKeys);
 
-      console.log(`✅ [ApiKeyService] Created API key ${keyId} for agent ${agentId}`);
+      console.log(`✅ [ApiKeyService] Created API key ${keyId} for agent ${employeeId}`);
       return newApiKey;
     } catch (error) {
-      console.error(`❌ [ApiKeyService] Failed to create API key for agent ${agentId}:`, error);
+      console.error(`❌ [ApiKeyService] Failed to create API key for agent ${employeeId}:`, error);
       throw error;
     }
   }
@@ -124,17 +124,17 @@ export class ApiKeyService {
   /**
    * Delete an API key for a specific agent
    */
-  async deleteApiKey(agentId: string, keyId: string): Promise<boolean> {
+  async deleteApiKey(employeeId: string, keyId: string): Promise<boolean> {
     try {
-      console.log(`🔑 [ApiKeyService] Deleting API key ${keyId} for agent: ${agentId}`);
+      console.log(`🔑 [ApiKeyService] Deleting API key ${keyId} for agent: ${employeeId}`);
 
       // Get current keys for this agent
-      const currentKeys = await this.getApiKeys(agentId);
+      const currentKeys = await this.getApiKeys(employeeId);
 
       // Check if key exists
       const keyExists = currentKeys.find(key => key.id === keyId);
       if (!keyExists) {
-        console.log(`❌ [ApiKeyService] API key ${keyId} not found for agent ${agentId}`);
+        console.log(`❌ [ApiKeyService] API key ${keyId} not found for agent ${employeeId}`);
         return false;
       }
 
@@ -142,32 +142,32 @@ export class ApiKeyService {
       const updatedKeys = currentKeys.filter(key => key.id !== keyId);
 
       // Save updated keys list using atomic operation
-      await this.storageManager.put(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys', updatedKeys);
+      await this.storageManager.put(`${this.API_KEYS_FOLDER}/${employeeId}`, 'keys', updatedKeys);
 
-      console.log(`✅ [ApiKeyService] Deleted API key ${keyId} for agent ${agentId}`);
+      console.log(`✅ [ApiKeyService] Deleted API key ${keyId} for agent ${employeeId}`);
       return true;
     } catch (error) {
       console.error(
-        `❌ [ApiKeyService] Failed to delete API key ${keyId} for agent ${agentId}:`,
+        `❌ [ApiKeyService] Failed to delete API key ${keyId} for agent ${employeeId}:`,
         error
       );
       throw error;
     }
   }
 
-  async renameApiKey(agentId: string, keyId: string, name: string): Promise<ApiKey> {
+  async renameApiKey(employeeId: string, keyId: string, name: string): Promise<ApiKey> {
     if (!name || typeof name !== 'string' || !name.trim()) {
       throw new Error('API key name is required');
     }
 
     try {
-      console.log(`🔑 [ApiKeyService] Renaming API key ${keyId} for agent: ${agentId}`);
+      console.log(`🔑 [ApiKeyService] Renaming API key ${keyId} for agent: ${employeeId}`);
 
-      const currentKeys = await this.getApiKeys(agentId);
+      const currentKeys = await this.getApiKeys(employeeId);
       const targetIndex = currentKeys.findIndex(key => key.id === keyId);
 
       if (targetIndex === -1) {
-        throw new Error(`API key ${keyId} not found for agent ${agentId}`);
+        throw new Error(`API key ${keyId} not found for agent ${employeeId}`);
       }
 
       const trimmedName = name.trim();
@@ -187,15 +187,15 @@ export class ApiKeyService {
         name: trimmedName,
       };
 
-      await this.storageManager.put(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys', currentKeys);
+      await this.storageManager.put(`${this.API_KEYS_FOLDER}/${employeeId}`, 'keys', currentKeys);
 
       console.log(
-        `✅ [ApiKeyService] Renamed API key ${keyId} to "${trimmedName}" for agent ${agentId}`
+        `✅ [ApiKeyService] Renamed API key ${keyId} to "${trimmedName}" for agent ${employeeId}`
       );
       return currentKeys[targetIndex];
     } catch (error) {
       console.error(
-        `❌ [ApiKeyService] Failed to rename API key ${keyId} for agent ${agentId}:`,
+        `❌ [ApiKeyService] Failed to rename API key ${keyId} for agent ${employeeId}:`,
         error
       );
       throw error;
@@ -205,9 +205,9 @@ export class ApiKeyService {
   /**
    * Update last used timestamp for an API key
    */
-  async updateLastUsed(agentId: string, keyId: string): Promise<void> {
+  async updateLastUsed(employeeId: string, keyId: string): Promise<void> {
     try {
-      const currentKeys = await this.getApiKeys(agentId);
+      const currentKeys = await this.getApiKeys(employeeId);
       const keyIndex = currentKeys.findIndex(key => key.id === keyId);
 
       if (keyIndex === -1) {
@@ -219,7 +219,7 @@ export class ApiKeyService {
       currentKeys[keyIndex].lastUsed = new Date().toISOString();
 
       // Save updated keys list
-      await this.storageManager.put(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys', currentKeys);
+      await this.storageManager.put(`${this.API_KEYS_FOLDER}/${employeeId}`, 'keys', currentKeys);
 
       console.log(`🔑 [ApiKeyService] Updated last used for key ${keyId}`);
     } catch (error) {
@@ -227,12 +227,12 @@ export class ApiKeyService {
     }
   }
 
-  private buildValidationCacheKey(agentId: string, apiKey: string): string {
-    return crypto.createHash('sha256').update(`${agentId}\u0000${apiKey}`).digest('hex');
+  private buildValidationCacheKey(employeeId: string, apiKey: string): string {
+    return crypto.createHash('sha256').update(`${employeeId}\u0000${apiKey}`).digest('hex');
   }
 
-  private shouldWriteLastUsed(agentId: string, keyId: string): boolean {
-    const throttleKey = `${agentId}:${keyId}`;
+  private shouldWriteLastUsed(employeeId: string, keyId: string): boolean {
+    const throttleKey = `${employeeId}:${keyId}`;
     const now = Date.now();
     const lastWriteAt = this.lastUsedWriteThrottle.get(throttleKey) ?? 0;
     if (now - lastWriteAt < this.LAST_USED_UPDATE_MIN_INTERVAL_MS) {
@@ -245,20 +245,20 @@ export class ApiKeyService {
   /**
    * Validate if an API key exists and is valid for an agent
    */
-  async validateApiKey(agentId: string, apiKey: string): Promise<boolean> {
+  async validateApiKey(employeeId: string, apiKey: string): Promise<boolean> {
     try {
-      console.log(`🔍 [ApiKeyService] Validating API key for agent: ${agentId}`, {
+      console.log(`🔍 [ApiKeyService] Validating API key for agent: ${employeeId}`, {
         apiKeyPrefix: apiKey ? apiKey.substring(0, 10) + '...' : 'none',
         apiKeyLength: apiKey?.length,
       });
 
-      const cacheKey = this.buildValidationCacheKey(agentId, apiKey);
+      const cacheKey = this.buildValidationCacheKey(employeeId, apiKey);
       const cached = this.validationCache.get(cacheKey);
       const now = Date.now();
       if (cached && cached.expiresAt > now) {
-        if (cached.valid && cached.keyId && this.shouldWriteLastUsed(agentId, cached.keyId)) {
+        if (cached.valid && cached.keyId && this.shouldWriteLastUsed(employeeId, cached.keyId)) {
           console.log(`🔍 [ApiKeyService] Updating last used for key ${cached.keyId}`);
-          this.updateLastUsed(agentId, cached.keyId).catch(error =>
+          this.updateLastUsed(employeeId, cached.keyId).catch(error =>
             console.warn(`Failed to update last used for key ${cached.keyId}:`, error)
           );
         }
@@ -268,8 +268,8 @@ export class ApiKeyService {
         this.validationCache.delete(cacheKey);
       }
 
-      const keys = await this.getApiKeys(agentId);
-      console.log(`🔍 [ApiKeyService] Found ${keys.length} stored API keys for agent ${agentId}`);
+      const keys = await this.getApiKeys(employeeId);
+      console.log(`🔍 [ApiKeyService] Found ${keys.length} stored API keys for agent ${employeeId}`);
 
       if (keys.length > 0) {
         console.log(
@@ -298,7 +298,7 @@ export class ApiKeyService {
         return matches;
       });
 
-      console.log(`🔍 [ApiKeyService] Validation result for agent ${agentId}:`, {
+      console.log(`🔍 [ApiKeyService] Validation result for agent ${employeeId}:`, {
         keyExists,
         totalKeysChecked: keys.length,
       });
@@ -311,9 +311,9 @@ export class ApiKeyService {
 
       if (keyExists) {
         // Update last used timestamp asynchronously
-        if (matchedKeyId && this.shouldWriteLastUsed(agentId, matchedKeyId)) {
+        if (matchedKeyId && this.shouldWriteLastUsed(employeeId, matchedKeyId)) {
           console.log(`🔍 [ApiKeyService] Updating last used for key ${matchedKeyId}`);
-          this.updateLastUsed(agentId, matchedKeyId).catch(error =>
+          this.updateLastUsed(employeeId, matchedKeyId).catch(error =>
             console.warn(`Failed to update last used for key ${matchedKeyId}:`, error)
           );
         }
@@ -321,7 +321,7 @@ export class ApiKeyService {
 
       return keyExists;
     } catch (error) {
-      console.error(`❌ [ApiKeyService] Failed to validate API key for agent ${agentId}:`, error);
+      console.error(`❌ [ApiKeyService] Failed to validate API key for agent ${employeeId}:`, error);
       return false;
     }
   }
@@ -332,22 +332,22 @@ export class ApiKeyService {
   async getTotalApiKeyCount(): Promise<number> {
     try {
       // List all agent ID keys in the api-keys database
-      const agentIds = await this.storageManager.list(this.API_KEYS_FOLDER);
+      const employeeIds = await this.storageManager.list(this.API_KEYS_FOLDER);
 
       let total = 0;
 
       // Count keys for each agent
-      for (const agentId of agentIds) {
+      for (const employeeId of employeeIds) {
         try {
           const agentKeys = await this.storageManager.get<ApiKey[]>(
-            `${this.API_KEYS_FOLDER}/${agentId}`,
+            `${this.API_KEYS_FOLDER}/${employeeId}`,
             'keys'
           );
           if (agentKeys && Array.isArray(agentKeys)) {
             total += agentKeys.length;
           }
         } catch (error) {
-          console.warn(`Failed to count API keys for agent ${agentId}:`, error);
+          console.warn(`Failed to count API keys for agent ${employeeId}:`, error);
         }
       }
 

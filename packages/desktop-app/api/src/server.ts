@@ -50,10 +50,6 @@ import { createTerminalSessionsRouter } from './routers/terminal-sessions-router
 import { shutdownNativeIoBackend } from './services/provider/codex-native-io-service';
 import { closeDevicePipelineRuntime } from './services/core/device-pipeline-runtime';
 import { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
-import {
-  createWorkspaceRouter,
-  startPackageReferencesAutoRefreshJob,
-} from './routers/workspaces-router';
 // MCP SSE router removed - unguarded HTTP endpoint is a security vulnerability
 // Use stdio-based MCP server instead (mcp-stdio-server.ts)
 
@@ -102,7 +98,7 @@ export interface RouterFactoryEntry {
 
 export function buildRouterFactories(services: BootstrapResult): RouterFactoryEntry[] {
   const {
-    agentManagementService,
+    employeeManagementService,
     toolsProviderService,
     toolMetricsService,
     oauthManager,
@@ -122,9 +118,9 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const liveStreamStateService = container.resolve<StreamStateRepository>('StreamStateRepository');
 
   const buildAgentRouter = () =>
-    createAgentRouter({ agentManagementService }, { prefix: 'agents' });
+    createAgentRouter({ employeeManagementService }, { prefix: 'agents' });
   const buildSessionsRouter = () =>
-    createSessionsRouter({ agentManagementService }, { prefix: 'sessions' });
+    createSessionsRouter({ employeeManagementService }, { prefix: 'sessions' });
   const buildUserRouter = () =>
     createUserRouter(
       { oauthManager, toolsProviderService, toolMetricsService },
@@ -136,7 +132,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     createUserSettingsRouter({ userService: userInformationService, storageManager });
   const buildPublicApiRouter = () =>
     createPublicApiRouter({
-      agentManagementService,
+      employeeManagementService,
       sessionsService: chatHistoryService,
       conversationSearchService,
       userService: userInformationService,
@@ -145,7 +141,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     });
   const buildRemoteUserAccessRouter = () =>
     createRemoteUserAccessRouter({
-      agentManagementService,
+      employeeManagementService,
       sessionsService: chatHistoryService,
       userService: userInformationService,
       storageManager,
@@ -164,7 +160,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     createDesktopSessionRouter({
       desktopService,
       desktopCapturerService,
-      chromeExtensionService: services.chromeExtensionService,
     });
   const buildChatsRouter = () => createChatsRouter();
   const buildSessionAssetsRouter = (prefix = 'session-assets') =>
@@ -192,7 +187,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     );
   const buildTerminalSessionsRouter = () => createTerminalSessionsRouter({ terminalService });
   const buildPerformanceMetricsRouter = () => createPerformanceMetricsRouter();
-  const buildWorkspaceRouter = () => createWorkspaceRouter(undefined, { prefix: 'workspaces' });
 
   return [
     { sourceFile: path.join(__dirname, 'routers/local-model-connections-router.ts'), path: '/models', name: 'Local Model Settings', build: () => createLocalModelConnectionsRouter(storageManager) },
@@ -206,7 +200,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     { sourceFile: path.join(__dirname, 'routers/remote-user-access-router.ts'), path: '/remote-user-access', name: 'Remote User Access', build: buildRemoteUserAccessRouter },
     { sourceFile: path.join(__dirname, 'routers/push-notification-router.ts'), path: '/me/push', name: 'Push Notifications', build: buildPushNotificationRouter },
     { sourceFile: path.join(__dirname, 'routers/setup-router.ts'), path: '/system/setup', name: 'Setup', aliases: ['/setup'], build: buildSetupRouter },
-    { sourceFile: path.join(__dirname, 'routers/workspaces-router.ts'), path: '/workspaces', name: 'Workspaces', build: buildWorkspaceRouter },
     { sourceFile: path.join(__dirname, 'routers/system-router.ts'), path: '/system', name: 'System', build: buildSystemRouter },
     { sourceFile: path.join(__dirname, 'routers/remote-access-management-router.ts'), path: '/remote-access', name: 'Remote Access', build: buildRemoteAccessRouter },
     { sourceFile: path.join(__dirname, 'routers/desktop-session-router.ts'), path: '/desktop-sessions', name: 'Desktop Session', build: buildDesktopSessionRouter },
@@ -705,10 +698,6 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
   // Bound runtime CLI diagnostics and, in dev, local helper logs.
   startDevLogJanitor();
 
-  // Daily package pointer metadata check + conditional update application.
-  const stopPackageReferencesAutoRefresh = startPackageReferencesAutoRefreshJob(
-    services.storageManager
-  );
   let localSdkServer: LocalSdkServerHandle['server'] | null = null;
   try {
     const sdkHandle = startLocalSdkServer();
@@ -753,11 +742,10 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
   const close = async () => {
     console.log('[API Server] Shutting down...');
 
-    stopPackageReferencesAutoRefresh();
     stopLocalSdkServer(localSdkServer);
     await closeDevicePipelineRuntime();
     await shutdownNativeIoBackend();
-    await terminalService.shutdown();
+    await services.terminalService.shutdown();
 
     // Stop task scheduler
     services.taskScheduler.stop();

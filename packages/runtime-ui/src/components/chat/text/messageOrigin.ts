@@ -17,21 +17,21 @@ export function getMessageOriginLink(message: {
     !["task", "chat", "project"].includes(origin.kind) ||
     typeof origin.title !== "string" ||
     !origin.title.trim() ||
-    ["agentId", "sessionId", "deviceId"].some(
+    ["employeeId", "sessionId", "deviceId"].some(
       (key) =>
         typeof origin[key as keyof MessageOrigin] !== "string" ||
         !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(
           String(origin[key as keyof MessageOrigin]),
         ),
     ) ||
-    origin.agentId !== author.id
+    origin.employeeId !== author.id
   )
     return null;
   const senderName =
     typeof author.displayName === "string" ? author.displayName.trim() : "";
   if (!senderName) return null;
   const href = buildRemoteBrowserRoutePath("deviceChatSession", {
-    employeeId: origin.deviceId,
+    deviceId: origin.deviceId,
     sessionId: origin.sessionId,
   });
   const source =

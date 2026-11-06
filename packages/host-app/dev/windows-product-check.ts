@@ -51,7 +51,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   }catch(error){return {captured:false,reason:error instanceof Error&&['UnknownVizError','Host capture deadline exceeded'].includes(error.message)?error.message:'Host capture unavailable'};}
   finally{if(timeout)clearTimeout(timeout);}
  };
- let agentId:string|undefined,sessionId:string|undefined,auditDeviceId:string|undefined;
+ let employeeId:string|undefined,sessionId:string|undefined,auditDeviceId:string|undefined;
  const native=async(expression:string)=>window.webContents.executeJavaScript(expression);
  const request=async(operationId:string,pathParams:Record<string,string>={},query:Record<string,string>={},body?:unknown)=>{
   const packet:CustomerHostRequest={version:1,operationId,pathParams,query,...(operationId==='getChat'?{chatRead:true as const}:{}),...(body===undefined?{}:{body})};
@@ -60,7 +60,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   if(typeof response.bodyBase64!=='string'||response.bodyBase64.length>4*1024*1024)throw Error('Bounded native response required');
   if(operationId==='getChat'){
    const receipt=response.chatReadReceipt;
-   if(receipt?.kind!=='customer-host'||receipt.agentId!==query.agentId||receipt.sessionId!==pathParams.sessionId||
+   if(receipt?.kind!=='customer-host'||receipt.employeeId!==query.employeeId||receipt.sessionId!==pathParams.sessionId||
       typeof receipt.deviceId!=='string'||!/^[a-zA-Z0-9_-]{1,160}$/.test(receipt.deviceId)||auditDeviceId&&auditDeviceId!==receipt.deviceId)
     throw Error('Original protected chat identity required');
    auditDeviceId=receipt.deviceId;
@@ -70,9 +70,9 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
  try{
   const initial=await native('window.electronAPI.customerSetup.getState()');
   if(initial?.vm?.state!=='enrolled'||!initial.draft)throw Error('Existing configured development computer required');
-  agentId=initial.vm.configuration?.agentId;
+  employeeId=initial.vm.configuration?.employeeId;
   evidence.resources=(await native('window.electronAPI.customerSetup.getVmResources()')).values;
-  if(initial.vm.selectionLocked&&agentId){
+  if(initial.vm.selectionLocked&&employeeId){
    // Match the real renderer: a configured computer keeps its enrolled account.
    // Account detection requires live guest proof and is for editable setup.
    evidence.model=initial.draft.model;evidence.preservedAccount=true;
@@ -130,17 +130,17 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
    evidence.phase='chat';save();
   }
   const agents=await request('listAgents');
-  if(!agentId||!Array.isArray(agents.agents)||!agents.agents.some((value:any)=>value.id===agentId))throw Error('Original configured agent not present');
-  const initialized=await request('initSession',{}, {},{agentId,userInitiated:true,focus:false});
+  if(!employeeId||!Array.isArray(agents.agents)||!agents.agents.some((value:any)=>value.id===employeeId))throw Error('Original configured agent not present');
+  const initialized=await request('initSession',{}, {},{employeeId,userInitiated:true,focus:false});
   if(initialized.success!==true||typeof initialized.sessionId!=='string'||!/^[a-f0-9-]{36}$/.test(initialized.sessionId))throw Error('Native chat initialization unavailable');
-  sessionId=initialized.sessionId;evidence.sessionId=sessionId;evidence.agentId=agentId;save();
+  sessionId=initialized.sessionId;evidence.sessionId=sessionId;evidence.employeeId=employeeId;save();
   const nonce='AGLIT_LOCAL_'+id.replace(/-/g,'');
   const query=replyOnly?'Reply with exactly '+nonce+'. This is a chat-only check; no tools or task list are needed.':toolReply?nativeFocusBindingQuery(nonce):'This is an authorized local mini-computer check. First read the documented browser API, then use your browser tool to open https://example.org. In a separate execute call bind that exact observed tab with cua.getTab(observedTabId,{browser:observedBrowserId}), using only its actual returned IDs, and retain the returned Tab object. In another separate execute call read getAXState on that bound tab and its page title. Then capture that same bound tab with nodeRepl.emitImage(await originalTab.screenshot()), using your actual variable name, and retain its observed native stream for the later focus check. For Chrome, omit the optional visible setting because that browser has no visibility capability; its window stays inside the visible mini-computer desktop. Keep browser interaction in the browser tool. Next use your computer tool to open a new Windows Notepad window, type '+nonce+' into its new unsaved document, and capture that Notepad window. With Notepad in front, use the browser tool focus action on the original observed Chrome stream and confirm that exact tab is active. With Chrome in front, use the computer tool focus action on the observed Notepad stream and confirm that same Notepad window is selected. Select the observed Notepad target from the native inventory. Close only your new unsaved Notepad window without saving after capture. Next use your terminal tool to print '+nonce+'. Keep all operations inside this mini computer. Do not speak or play audio, read credentials, send messages to people, install software, or interact with the physical host. Then reply with '+nonce+' and each observed result.';
-  const packet:CustomerHostRequest={version:1,operationId:'providerStreamPublic',pathParams:{},query:{},body:{agentId,sessionId,query}};
+  const packet:CustomerHostRequest={version:1,operationId:'providerStreamPublic',pathParams:{},query:{},body:{employeeId,sessionId,query}};
   const runStream=(packet:CustomerHostRequest,timeout:number)=>native('(async()=>{const result={status:null,ended:false,error:false,timedOut:false,bytes:0};let close;await new Promise(async(resolve,reject)=>{const timer=setTimeout(()=>{result.timedOut=true;close?.();resolve(undefined)},'+timeout+');try{close=await window.electronAPI.customerHost.openStream('+JSON.stringify(packet)+',event=>{if(event.type==="open")result.status=event.status;if(event.type==="data")result.bytes+=event.bytesBase64.length;if(event.type==="end"||event.type==="error"){result.ended=event.type==="end";result.error=event.type==="error";clearTimeout(timer);resolve(undefined)}})}catch(error){clearTimeout(timer);reject(error)}});close?.();return result})()');
   evidence.stream=await runStream(packet,replyOnly?90000:20*60000);save();
   evidence.phase='chat-result';save();
-  const chat=await request('getChat',{sessionId:sessionId!},{agentId:agentId!,messageLimit:'50',toolExecutionLimit:'50',includeMessages:'true',includeToolExecutions:'true',includeFullToolData:'true'});
+  const chat=await request('getChat',{sessionId:sessionId!},{employeeId:employeeId!,messageLimit:'50',toolExecutionLimit:'50',includeMessages:'true',includeToolExecutions:'true',includeFullToolData:'true'});
   const conversation=chat.conversation??{};
   const messages=Array.isArray(chat.messages)?chat.messages:Array.isArray(conversation.messages)?conversation.messages:[];
   evidence.chatKeys=Object.keys(chat);evidence.conversationKeys=Object.keys(conversation);
@@ -180,8 +180,8 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     evidence.phase='repeat-replies';const repeated:Array<unknown>=[];evidence.repeatedReplies=repeated;save();
     for(let i=1;i<=2;i++){
       const marker=nonce+'_FOLLOWUP_'+i;
-      const result=await runStream({...packet,body:{agentId,sessionId,query:'Reply with exactly '+marker+'. No tools are needed.'}},90000);
-      const stored=await request('getChat',{sessionId:sessionId!},{agentId:agentId!,messageLimit:'100',includeMessages:'true'});
+      const result=await runStream({...packet,body:{employeeId,sessionId,query:'Reply with exactly '+marker+'. No tools are needed.'}},90000);
+      const stored=await request('getChat',{sessionId:sessionId!},{employeeId:employeeId!,messageLimit:'100',includeMessages:'true'});
       const history=stored.messages??stored.conversation?.messages??[];
       const delivered=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes(marker));
       const retry=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes('Retrying your request; your task is still open.'));
@@ -216,7 +216,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     reopenTiming.stopMs=Math.round(performance.now()-stopStarted);reopenTiming.stoppedAt=new Date().toISOString();save();
     await window.loadURL(entry);
     const preserved=await native('window.electronAPI.customerSetup.getState()');
-    if(preserved.vm?.vmId!==initial.vm.vmId||preserved.vm?.configuration?.agentId!==agentId)throw Error('Mini computer identity changed after save');
+    if(preserved.vm?.vmId!==initial.vm.vmId||preserved.vm?.configuration?.employeeId!==employeeId)throw Error('Mini computer identity changed after save');
     // Reopen includes the same two-minute guest boot and eight-minute installed
     // app bootstrap budgets. An observation deadline must not imply VM loss.
     const activateStarted=performance.now();reopenTiming.activateRequestedAt=new Date().toISOString();save();
@@ -227,8 +227,8 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     if((await native('window.electronAPI.customerHost.getConnectionState()'))?.state!=='ready')throw Error('Original Desktop did not reconnect');
     reopenTiming.connectedAt=new Date().toISOString();reopenTiming.activateToReadyMs=Math.round(performance.now()-activateStarted);save();
     const marker=nonce+'_RECONNECTED';
-    evidence.reconnectStream=await runStream({...packet,body:{agentId,sessionId,query:'Reply with exactly '+marker+'. No tools are needed.'}},90000);
-    const restored=await request('getChat',{sessionId:sessionId!},{agentId:agentId!,messageLimit:'100',includeMessages:'true'});
+    evidence.reconnectStream=await runStream({...packet,body:{employeeId,sessionId,query:'Reply with exactly '+marker+'. No tools are needed.'}},90000);
+    const restored=await request('getChat',{sessionId:sessionId!},{employeeId:employeeId!,messageLimit:'100',includeMessages:'true'});
     const history=restored.messages??restored.conversation?.messages??[];
     const returned=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes(marker));
     const retained=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes(nonce)&&!JSON.stringify(message.content??message.text??'').includes(marker));
@@ -253,8 +253,8 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   if(!replyOnly&&(evidence.acceptance as Record<string,boolean>).chat){
     evidence.phase='audit-ui';save();
     if(!auditDeviceId)throw Error('Original protected audit device required');
-    const auditPath=buildRemoteBrowserRoutePath('deviceChatSession',{employeeId:auditDeviceId,sessionId:sessionId!});
-    await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+auditPath+'?audit=1&agentId='+encodeURIComponent(agentId!));
+    const auditPath=buildRemoteBrowserRoutePath('deviceChatSession',{deviceId:auditDeviceId,sessionId:sessionId!});
+    await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+auditPath+'?audit=1&employeeId='+encodeURIComponent(employeeId!));
     const until=Date.now()+20000;
     while(Date.now()<until&&!await native('document.body.innerText.includes('+JSON.stringify(nonce)+')'))await new Promise(resolve=>setTimeout(resolve,500));
     if(!await native('document.body.innerText.includes('+JSON.stringify(nonce)+')')){
@@ -266,5 +266,5 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   }
   evidence.phase=Object.values(evidence.acceptance as Record<string,boolean>).every(Boolean)?'passed':'incomplete';evidence.completedAt=new Date().toISOString();save();
  }catch(error){evidence.phase='failed';evidence.reason=error instanceof Error?error.message.replace(/(?:https?|wss?):\/\/\S+/g,'[endpoint]').slice(0,512):'Native product inspection unavailable';save();}
- finally{if(agentId&&sessionId&&!window.isDestroyed()&&window.webContents.getURL().startsWith(CUSTOMER_HOST_CONSOLE_ORIGIN+'/')){await request('stopChat',{sessionId},{},{source:'stop_button'}).catch(()=>{});}}
+ finally{if(employeeId&&sessionId&&!window.isDestroyed()&&window.webContents.getURL().startsWith(CUSTOMER_HOST_CONSOLE_ORIGIN+'/')){await request('stopChat',{sessionId},{},{source:'stop_button'}).catch(()=>{});}}
 }

@@ -1,3 +1,5 @@
+import {MobileAccountServerSetup} from '../account/MobileAccountServerSetup';
+import {readMobileAccountServer} from '../../config/accountServerSelection';
 import { Platform, Text, View } from 'react-native';
 import productCopy from '../../../types/src/product-copy.json';
 import subscriptionCopy from '../../../host-setup-shared/src/ui/subscription-copy.json';
@@ -391,7 +393,7 @@ export function MobileLoginPage({ onViewPlans }: { onViewPlans?: () => void }) {
 
   return (
     <>
-      <MobileUnauthenticatedHero
+      {readMobileAccountServer().origin?<View style={{padding:24,paddingTop:56}}><Text style={{fontSize:28,fontWeight:'700'}}>Company sign-in</Text><Text style={{marginTop:12,color:'#555'}}>Your account is hosted at {readMobileAccountServer().origin}</Text></View>:<MobileUnauthenticatedHero
         styles={newChatLoginStyles}
         titleFirstAccent=""
         titleFirstRest={productCopy.headline}
@@ -412,7 +414,8 @@ export function MobileLoginPage({ onViewPlans }: { onViewPlans?: () => void }) {
         })}
         logoBadge={<NewChatLoginWordmark />}
         {...state}
-      />
+      />}
+      <MobileAccountServerSetup/>
       <MobileEmailAuthDialog
         visible={state.isEmailLoginVisible}
         styles={newChatLoginStyles}

@@ -9,7 +9,7 @@ import { validateNativeInput } from './schemaValidation';
 type TerminalInput = {
   action: 'open_terminal' | 'execute_command' | 'read_terminal' | 'close_terminal';
   source_device_id: string;
-  source_agent_id: string;
+  source_employee_id: string;
   source_session_id: string;
   window_id?: string;
   command?: string;
@@ -18,7 +18,7 @@ type Capability = {
   accountId: string;
   accountScopeId: string;
   deviceId: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionToken: string;
   identityFingerprint: string;
@@ -111,7 +111,7 @@ export function createMobileRemoteManagerTerminal(
   // UI component recreation must not erase a pending approved command's receipt.
   const opened = openedTerminals;
   return {
-    description: 'Open a new dedicated terminal on one paired managed source computer, execute a single command, read its saved output, and close it. Use a saved source chat and its exact agent. open_terminal chooses a new server window; never pass an existing terminal ID. execute_command/read_terminal/close_terminal require the window_id returned here for this account and source chat. A submitted command can still be running; read until completion_observed is true. Another command is blocked while its outcome is unknown. A timeout has an unknown outcome, so inspect the source chat before retrying. This uses Aglit terminal authorization and is not native phone SSH. Never read or print credentials. Actions: open_terminal(source_device_id,source_agent_id,source_session_id); execute_command(the source fields,window_id,command); read_terminal(the source fields,window_id); close_terminal(the source fields,window_id). Unknown fields are rejected.',
+    description: 'Open a new dedicated terminal on one paired managed source computer, execute a single command, read its saved output, and close it. Use a saved source chat and its exact agent. open_terminal chooses a new server window; never pass an existing terminal ID. execute_command/read_terminal/close_terminal require the window_id returned here for this account and source chat. A submitted command can still be running; read until completion_observed is true. Another command is blocked while its outcome is unknown. A timeout has an unknown outcome, so inspect the source chat before retrying. This uses Aglit terminal authorization and is not native phone SSH. Never read or print credentials. Actions: open_terminal(source_device_id,source_employee_id,source_session_id); execute_command(the source fields,window_id,command); read_terminal(the source fields,window_id); close_terminal(the source fields,window_id). Unknown fields are rejected.',
     async execute(rawInput, signal, metadata) {
       if (signal?.aborted) throw new Error('Remote terminal action stopped');
       validateNativeInput(schema, rawInput);
@@ -124,20 +124,20 @@ export function createMobileRemoteManagerTerminal(
       if (context.accountId !== initial.accountId || context.scopeId !== initial.scopeId ||
           !context.deviceIds.includes(input.source_device_id) || signal?.aborted)
         throw new Error('Remote terminal account scope changed');
-      const source = { deviceId: input.source_device_id, agentId: input.source_agent_id, sessionId: input.source_session_id };
+      const source = { deviceId: input.source_device_id, employeeId: input.source_employee_id, sessionId: input.source_session_id };
       const currentContext = () => ({ ...getContext(), ...(signal ? { signal } : {}) });
       const client = createRuntimeApiClient({ baseUrl: context.runtimeBaseUrl, context: 'remote' });
       // A saved chat read establishes the original source. Selectors do not grant access.
       const chat = await performVerifiedMobileDeviceRequest(context.scopeId, source.deviceId, {
         method: 'GET',
         path: client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId: source.sessionId }, {
-          query: { deviceId: source.deviceId, agentId: source.agentId, includeMessages: false, includeToolExecutions: false },
+          query: { deviceId: source.deviceId, employeeId: source.employeeId, includeMessages: false, includeToolExecutions: false },
         }),
       }, currentContext);
       const conversation = record(chat.conversation), chatMetadata = record(chat.chat);
       if (chat.success !== true || !chat.conversation ||
           (conversation.id ?? conversation.sessionId ?? chat.sessionId) !== source.sessionId ||
-          (conversation.agentId ?? chatMetadata.agentId) !== source.agentId)
+          (conversation.employeeId ?? chatMetadata.employeeId) !== source.employeeId)
         throw new Error('Original source computer chat is unavailable');
 
       const call = async (args: Record<string, unknown>, reason: string) => {
@@ -152,11 +152,11 @@ export function createMobileRemoteManagerTerminal(
           response = await performVerifiedMobileDeviceRequest(context.scopeId, source.deviceId, {
             method: 'POST',
             path: client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, {
-              query: { deviceId: source.deviceId, agentId: source.agentId },
+              query: { deviceId: source.deviceId, employeeId: source.employeeId },
             }),
             body: {
               ...tool,
-              context: { agentId: source.agentId, sessionId: source.sessionId, userHidden: false },
+              context: { employeeId: source.employeeId, sessionId: source.sessionId, userHidden: false },
               _meta: { sessionId: source.sessionId, conversationSessionId: source.sessionId, stream: false, source: 'user' },
             },
             // Type and close may wait for the source computer's normal tool approval.
@@ -182,7 +182,7 @@ export function createMobileRemoteManagerTerminal(
       const capability = (windowId: string) => {
         const entry = opened.get(windowId);
         if (!entry || !matchesPairing(entry, getContext()) ||
-            entry.deviceId !== source.deviceId || entry.agentId !== source.agentId || entry.sessionId !== source.sessionId)
+            entry.deviceId !== source.deviceId || entry.employeeId !== source.employeeId || entry.sessionId !== source.sessionId)
           throw new Error('Open a dedicated terminal in this source chat first');
         if (entry.busy) throw new Error('The dedicated terminal already has an action in progress');
         return entry;
@@ -208,13 +208,13 @@ export function createMobileRemoteManagerTerminal(
         const detail = await performVerifiedMobileDeviceRequest(context.scopeId, source.deviceId, {
           method: 'GET',
           path: client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId: source.sessionId }, {
-            query: { deviceId: source.deviceId, agentId: source.agentId, includeMessages: false,
+            query: { deviceId: source.deviceId, employeeId: source.employeeId, includeMessages: false,
               includeToolExecutions: true, includeFullToolData: true, toolExecutionLimit: 20 },
           }),
         }, currentContext);
         const conversation = record(detail.conversation), chatMetadata = record(detail.chat);
         if (detail.success !== true || (conversation.id ?? conversation.sessionId ?? detail.sessionId) !== source.sessionId ||
-            (conversation.agentId ?? chatMetadata.agentId) !== source.agentId || !Array.isArray(conversation.toolExecutions))
+            (conversation.employeeId ?? chatMetadata.employeeId) !== source.employeeId || !Array.isArray(conversation.toolExecutions))
           throw new Error('Original terminal tool history is unavailable');
         return conversation.toolExecutions.map(record);
       };
@@ -263,11 +263,11 @@ export function createMobileRemoteManagerTerminal(
         if (!pairing?.sessionToken || !pairing.verifiedIdentityFingerprint || !pairing.serverPublicKey)
           throw new Error('Verified source computer pairing changed during terminal open');
         opened.set(windowId, { accountId: context.accountId!, accountScopeId: context.accountScopeId ?? context.scopeId,
-          deviceId: source.deviceId, agentId: source.agentId, sessionId: source.sessionId,
+          deviceId: source.deviceId, employeeId: source.employeeId, sessionId: source.sessionId,
           sessionToken: pairing.sessionToken, identityFingerprint: pairing.verifiedIdentityFingerprint,
           serverPublicKey: pairing.serverPublicKey, signingPublicKey: context.signing.publicKeyBase64,
           encryptionPublicKey: context.encryption.publicKeyBase64, shell, busy: false });
-        return { success: true, source_device_id: source.deviceId, source_agent_id: source.agentId,
+        return { success: true, source_device_id: source.deviceId, source_employee_id: source.employeeId,
           source_session_id: source.sessionId, window_id: windowId, opened: true,
           command_execution_supported: shell !== 'unsupported' };
       }

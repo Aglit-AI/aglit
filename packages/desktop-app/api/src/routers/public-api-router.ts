@@ -14,7 +14,7 @@
 import { Request, Response } from 'express';
 import { SessionHistoryQuery } from '@aglit-ai/types';
 import { container } from 'tsyringe';
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { getActiveProviderInvocations } from '../services/chat/chat-orchestrator-service';
 import { DurableTaskRuntimeStore } from '../runtime/desktop-task-runtime';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
@@ -39,7 +39,7 @@ import {
  * Dependencies for public API router
  */
 export interface PublicApiRouterDependencies {
-  agentManagementService: AgentManagementService;
+  employeeManagementService: EmployeeManagementService;
   sessionsService: ChatHistoryService;
   conversationSearchService?: ConversationSearchService;
   userService: UserInformationService;
@@ -55,7 +55,7 @@ export function createPublicApiRouter(
   config?: BaseRouterConfig
 ) {
   const {
-    agentManagementService,
+    employeeManagementService,
     sessionsService,
     conversationSearchService,
     storageManager,
@@ -153,7 +153,7 @@ export function createPublicApiRouter(
       }
 
       // Get all agents
-      const agents = await agentManagementService.getAllAgents(true);
+      const agents = await employeeManagementService.getAllAgents(true);
 
       // Enhance agents with remote access status if service is available
       let enhancedAgents = agents;
@@ -161,11 +161,11 @@ export function createPublicApiRouter(
         // OPTIMIZATION: Read all remote access mappings once instead of per-agent
         // This avoids redundant disk I/O (was reading all mappings 15 times for 15 agents)
         const allMappings = await remoteAccessService.getAllRemoteAccessMappings();
-        const mappingsByAgentId = new Map(allMappings.map(m => [m.agentId, m]));
+        const mappingsByEmployeeId = new Map(allMappings.map(m => [m.employeeId, m]));
 
         enhancedAgents = agents.map(agent => {
           const agentRecord = agent as any;
-          const remoteMapping = mappingsByAgentId.get(agent.id);
+          const remoteMapping = mappingsByEmployeeId.get(agent.id);
           const agentRemotePublicChatUrl =
             typeof agentRecord.remotePublicChatUrl === 'string'
               ? agentRecord.remotePublicChatUrl
@@ -235,7 +235,7 @@ export function createPublicApiRouter(
    * Query parameters:
    * - limit: number of conversations to return (default: 20)
    * - offset: number of newest matching conversations to skip (default: 0)
-   * - agentId: filter by specific agent
+   * - employeeId: filter by specific agent
    * - sortBy: 'lastActivity' | 'startTime' | 'title'
    * - sortOrder: 'asc' | 'desc'
    */
@@ -259,7 +259,7 @@ export function createPublicApiRouter(
       console.log(`✅ [Security] OAuth email validated: ${requestUserEmail}`);
 
       const query: SessionHistoryQuery = {
-        agentId: req.query.agentId as string | undefined,
+        employeeId: req.query.employeeId as string | undefined,
         limit: parseNonNegativeIntQuery(req.query.limit, 20),
         offset: parseNonNegativeIntQuery(req.query.offset, 0),
         sortBy: (req.query.sortBy as any) || 'lastActivity',
@@ -307,19 +307,19 @@ export function createPublicApiRouter(
   };
 
   /**
-   * GET /public/chats/:sessionId?agentId=xxx
+   * GET /public/chats/:sessionId?employeeId=xxx
    * Get full conversation details by session ID.
    *
-   * agentId is accepted only as an optional hint; sessions/{sessionId}/session-config.json
+   * employeeId is accepted only as an optional hint; sessions/{sessionId}/session-config.json
    * is the canonical owner for restore.
    */
   const getPublicChatDetailsHandler = async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { sessionId } = req.params;
-      const agentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : null;
+      const employeeId = typeof req.query.employeeId === 'string' ? req.query.employeeId.trim() : null;
 
       console.log(
-        `💬 [PublicAPI] Getting chat details for session: ${sessionId}, agent hint: ${agentId ?? 'none'}, OAuth user: ${req.userEmail}`
+        `💬 [PublicAPI] Getting chat details for session: ${sessionId}, agent hint: ${employeeId ?? 'none'}, OAuth user: ${req.userEmail}`
       );
 
       // Verify OAuth email matches the desktop app owner
@@ -337,7 +337,7 @@ export function createPublicApiRouter(
 
       console.log(`✅ [Security] OAuth email validated: ${requestUserEmail}`);
 
-      const conversation = await sessionsService.getConversationById(sessionId, agentId, {
+      const conversation = await sessionsService.getConversationById(sessionId, employeeId, {
         includeMessages: parseBooleanQuery(req.query.includeMessages, true),
         includeToolExecutions: parseBooleanQuery(req.query.includeToolExecutions, true),
         includeFullToolData: parseBooleanQuery(req.query.includeFullToolData, false),

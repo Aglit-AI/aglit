@@ -4,7 +4,7 @@ import { isAuthenticatedLocalSdkRequest, hasValidLocalSdkHttpAuthorization } fro
 import { container } from 'tsyringe';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { PausedToolService, type PendingApprovalEntry } from '../runtime/desktop-approvals';
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { TaskService } from '../services/task/task-service';
@@ -23,8 +23,8 @@ async function answerSourceOperatorQuestion(req: Request, res: Response, action:
  try {
   const body = req.body;
   if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      Object.keys(body).some(key => !['agentId', 'targetSessionId', 'reason', 'userInputAnswers'].includes(key)) ||
-      typeof body.agentId !== 'string' || typeof body.targetSessionId !== 'string' ||
+      Object.keys(body).some(key => !['employeeId', 'targetSessionId', 'reason', 'userInputAnswers'].includes(key)) ||
+      typeof body.employeeId !== 'string' || typeof body.targetSessionId !== 'string' ||
       body.reason !== undefined && (typeof body.reason !== 'string' || body.reason.length > 4096))
     throw Error('Exact native question answer required');
   const paused = container.resolve<PausedToolService>('PausedToolService');
@@ -33,18 +33,18 @@ async function answerSourceOperatorQuestion(req: Request, res: Response, action:
   if (!original?.userInputRequest) throw Error('Original native question unavailable');
   const validate = (entry: PendingApprovalEntry) => {
    if (entry !== original || entry.status !== 'pending' || entry.id !== req.params.toolExecutionId ||
-       entry.agentId !== body.agentId || entry.sessionId !== body.targetSessionId ||
+       entry.employeeId !== body.employeeId || entry.sessionId !== body.targetSessionId ||
        entry.requestedAt !== original.requestedAt || !entry.userInputRequest ||
        !paused.hasExecutionOwner(entry.id) || !isAuthenticatedLocalSdkRequest(req) ||
        !hasValidLocalSdkHttpAuthorization(req.headers) ||
        !isSourceDevelopmentSdkOperator(req, storage.userDataPath)) throw Error('Original native question unavailable');
    if (wasSessionUserCancelled(body.targetSessionId) ||
-       readSessionTerminalReason(body.targetSessionId, body.agentId) !== null)
+       readSessionTerminalReason(body.targetSessionId, body.employeeId) !== null)
      throw Error('Stopped chat cannot be resumed by an answer');
   };
   const assertScope = async (entry: PendingApprovalEntry) => {
    validate(entry);
-   const config = readSessionConfig(resolveSessionPath(storage, {sessionId: body.targetSessionId, agentId: body.agentId}));
+   const config = readSessionConfig(resolveSessionPath(storage, {sessionId: body.targetSessionId, employeeId: body.employeeId}));
    if (config?.taskId) {
     const task = await container.resolve(TaskService).getTask(config.taskId);
     if (!task || task.status !== 'active') throw Error('Held task cannot be resumed by an answer');
@@ -54,13 +54,13 @@ async function answerSourceOperatorQuestion(req: Request, res: Response, action:
   const guard = async () => { const entry = paused.getPendingApproval(original.id);
    if (!entry) throw Error('Original native question unavailable'); await assertScope(entry); };
   await guard();
-  const management = container.resolve<AgentManagementService>('AgentManagementService');
+  const management = container.resolve<EmployeeManagementService>('EmployeeManagementService');
   if (action === 'approve') {
-   const result = await management.approvePendingTool(original.agentId, original.id, undefined,
+   const result = await management.approvePendingTool(original.employeeId, original.id, undefined,
     {validate, beforeDecision: assertScope}, guard, body.userInputAnswers);
    res.json({success: result.isError !== true});
   } else {
-   await management.rejectPendingTool(original.agentId, original.id, body.reason, {decisionGuard: guard});
+   await management.rejectPendingTool(original.employeeId, original.id, body.reason, {decisionGuard: guard});
    res.json({success: true});
   }
  } catch { res.status(403).json({success: false, error: 'Original native question answer is unavailable or invalid'}); }
@@ -74,22 +74,22 @@ export function createCustomerGuestConsoleRouter(){
   const principal=customerGuestConsoleReceipt(req);if(!principal){if(await answerSourceOperatorQuestion(req,res,action))return;next();return;}
   try{
    const body=req.body;
-   if(!principal||!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['agentId','targetSessionId','reason','manualActionId','userInputAnswers'].includes(key))||
-      body.agentId!==principal.agentId||typeof body.targetSessionId!=='string'||typeof req.params.toolExecutionId!=='string'||
+   if(!principal||!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['employeeId','targetSessionId','reason','manualActionId','userInputAnswers'].includes(key))||
+      body.employeeId!==principal.employeeId||typeof body.targetSessionId!=='string'||typeof req.params.toolExecutionId!=='string'||
       body.reason!==undefined&&(typeof body.reason!=='string'||body.reason.length>4096)||
       body.manualActionId!==undefined&&(typeof body.manualActionId!=='string'||body.manualActionId.length>256)||action==='reject'&&body.manualActionId!==undefined)throw Error('Exact native decision required');
    const paused=container.resolve(PausedToolService);await paused.ensureStorageLoaded();
-   await paused.rehydratePendingApprovalsForSession(body.targetSessionId,principal.agentId);
+   await paused.rehydratePendingApprovalsForSession(body.targetSessionId,principal.employeeId);
    const original=paused.getPendingApproval(req.params.toolExecutionId);
    if(!original)throw Error('Original pending approval unavailable');
    const storage=container.resolve<FileStorageManager>('StorageManager');
    const validate=(entry:PendingApprovalEntry)=>{
-    if(entry.id!==original.id||entry.agentId!==principal.agentId||entry.sessionId!==body.targetSessionId||entry.requestedAt!==original.requestedAt||entry.pausedType!==original.pausedType||entry.status!=='pending')throw Error('Pending request changed');
-    if(!principal.canReadSession(body.targetSessionId,principal.agentId)||wasSessionUserCancelled(body.targetSessionId)||readSessionTerminalReason(body.targetSessionId,principal.agentId)!==null)throw Error('Stopped chat cannot be resumed by approval');
+    if(entry.id!==original.id||entry.employeeId!==principal.employeeId||entry.sessionId!==body.targetSessionId||entry.requestedAt!==original.requestedAt||entry.pausedType!==original.pausedType||entry.status!=='pending')throw Error('Pending request changed');
+    if(!principal.canReadSession(body.targetSessionId,principal.employeeId)||wasSessionUserCancelled(body.targetSessionId)||readSessionTerminalReason(body.targetSessionId,principal.employeeId)!==null)throw Error('Stopped chat cannot be resumed by approval');
    };
    const assertScope=async(entry:PendingApprovalEntry)=>{
     await principal.assertCurrent();validate(entry);
-    const config=readSessionConfig(resolveSessionPath(storage,{sessionId:body.targetSessionId,agentId:principal.agentId}));
+    const config=readSessionConfig(resolveSessionPath(storage,{sessionId:body.targetSessionId,employeeId:principal.employeeId}));
     if(config?.taskId){const task=await container.resolve(TaskService).getTask(config.taskId);if(!task||task.status!=='active'||!principal.canReadTask(task))throw Error('Held task cannot be resumed by approval');}
     await principal.assertCurrent();validate(entry);
    };
@@ -103,15 +103,15 @@ export function createCustomerGuestConsoleRouter(){
     const admission=await requireBiometricToolApproval({cacheKey:`native-console:${principal.deviceId}:${original.id}`,reason:'Approve this mini computer action',systemSettingsService:container.resolve(SystemSettingsService)});
     if(!admission.success)return res.status(403).json({success:false,error:'Native approval confirmation required'});
    }
-   await guard();const management=container.resolve(AgentManagementService);
+   await guard();const management=container.resolve(EmployeeManagementService);
    if(action==='approve'){
-    const result=await management.approvePendingTool(principal.agentId,original.id,body.manualActionId,
+    const result=await management.approvePendingTool(principal.employeeId,original.id,body.manualActionId,
       // After durable consumption there is no pending-map entry. Recheck live
       // principal/task/stop scope without requiring the consumed entry to reappear.
       {validate,beforeDecision:assertScope},guard,body.userInputAnswers);
     return res.json({success:result.isError!==true,...(result.isError?{error:'Approved action did not complete successfully'}:{})});
    }
-   await management.rejectPendingTool(principal.agentId,original.id,body.reason,{decisionGuard:guard});
+   await management.rejectPendingTool(principal.employeeId,original.id,body.reason,{decisionGuard:guard});
    return res.json({success:true});
   }catch(error){
    const knownReasons=['Exact native decision required','Original pending approval unavailable','Pending request changed','Stopped chat cannot be resumed by approval','Pending request resolved','Held task cannot be resumed by approval','Manager decision requires the original approval execution record.','ToolsProviderService is not initialized'];
@@ -125,10 +125,10 @@ export function createCustomerGuestConsoleRouter(){
  router.get('/chats/:sessionId/queue',async(req,res,next)=>{
   const principal=customerGuestConsoleReceipt(req);if(!principal){next();return;}
   try{
-   if(!principal.canReadSession(req.params.sessionId,principal.agentId))throw Error();
+   if(!principal.canReadSession(req.params.sessionId,principal.employeeId))throw Error();
    await principal.assertCurrent();const paused=container.resolve(PausedToolService);await paused.ensureStorageLoaded();
-   await paused.rehydratePendingApprovalsForSession(req.params.sessionId,principal.agentId);
-   const pendingApprovals=paused.listPendingApprovalsForSession(req.params.sessionId).filter(entry=>entry.agentId===principal.agentId);
+   await paused.rehydratePendingApprovalsForSession(req.params.sessionId,principal.employeeId);
+   const pendingApprovals=paused.listPendingApprovalsForSession(req.params.sessionId).filter(entry=>entry.employeeId===principal.employeeId);
    const pendingMessages=container.resolve(PendingUserMessageService).peekNativeUserEntries(req.params.sessionId).map(entry=>({message:entry.displayMessage??entry.message,...(entry.queuedAt!==undefined?{queuedAt:entry.queuedAt}:{})}));
    await principal.assertCurrent();return res.json({pendingMessages,pendingApprovals});
   }catch{return res.status(403).json({error:'Original native chat scope required'});}

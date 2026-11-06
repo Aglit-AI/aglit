@@ -6,7 +6,7 @@ import { PathManager } from '../../../../utils/path-manager';
 export interface TerminalHistoryPaths {
   sessionId: string;
   windowId: string;
-  agentId: string;
+  employeeId: string;
   storageNamespace: string;
   terminalJsonPath: string;
   metadataPath: string;
@@ -46,7 +46,7 @@ const toShellSessionPath = (value?: string): string | undefined => {
 export function buildTerminalHistoryPaths(
   sessionId: string,
   windowId: string,
-  agentId?: string
+  employeeId?: string
 ): TerminalHistoryPaths {
   if (!sessionId || !sessionId.trim()) {
     throw new Error('sessionId is required to build terminal history paths.');
@@ -62,7 +62,7 @@ export function buildTerminalHistoryPaths(
   return {
     sessionId: resolvedSessionId,
     windowId: resolvedTerminalId,
-    agentId: agentId && agentId.trim() ? agentId.trim() : 'default',
+    employeeId: employeeId && employeeId.trim() ? employeeId.trim() : 'default',
     storageNamespace,
     terminalJsonPath: `${storageNamespace}.json`,
     metadataPath: `${storageNamespace}/metadata.json`,
@@ -77,7 +77,7 @@ export function augmentResultWithTerminalHistory(
   result: CallToolResult,
   sessionId: string,
   windowId: string,
-  agentId?: string,
+  employeeId?: string,
   options?: { includeInstructions?: boolean; metadataMode?: 'full' | 'minimal' }
 ): CallToolResult {
   if (!sessionId) {
@@ -85,7 +85,7 @@ export function augmentResultWithTerminalHistory(
   }
 
   const { includeInstructions = true, metadataMode = 'full' } = options || {};
-  const paths = buildTerminalHistoryPaths(sessionId, windowId, agentId);
+  const paths = buildTerminalHistoryPaths(sessionId, windowId, employeeId);
 
   const content = Array.isArray(result.content) ? [...result.content] : [];
 
@@ -100,7 +100,7 @@ export function augmentResultWithTerminalHistory(
       : ({
           sessionId: paths.sessionId,
           windowId: paths.windowId,
-          agentId: paths.agentId,
+          employeeId: paths.employeeId,
           terminalJsonPath: shellTerminalJsonPath ?? paths.terminalJsonPath,
         } as const);
 
@@ -131,7 +131,7 @@ export function augmentResultWithTerminalHistory(
       ...result._meta,
       ...(metadataMode !== 'minimal' ? { terminalSessionId: paths.windowId } : {}),
       windowId: paths.windowId,
-      ...(metadataMode !== 'minimal' ? { terminalAgentId: paths.agentId } : {}),
+      ...(metadataMode !== 'minimal' ? { terminalEmployeeId: paths.employeeId } : {}),
       terminal: {
         ...(result._meta?.terminal ?? {}),
         ...terminalMetadata,
@@ -155,7 +155,7 @@ export function augmentResultWithTerminalHistory(
           terminalSessionId: paths.windowId,
           sessionId: paths.sessionId,
           windowId: paths.windowId,
-          agentId: paths.agentId,
+          employeeId: paths.employeeId,
           terminalJsonPath: shellTerminalJsonPath ?? paths.terminalJsonPath,
         }
   );

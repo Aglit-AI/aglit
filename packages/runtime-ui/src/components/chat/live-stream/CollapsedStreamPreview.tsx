@@ -223,7 +223,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const [localAuditOpen, setLocalAuditOpen] = useState(false);
   const stablePreviewFrameSrcRef = useRef<string | null>(null);
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
-  const liveVideoScope = JSON.stringify([sessionId, streamId, deviceId, liveEntry?.agentId]);
+  const liveVideoScope = JSON.stringify([sessionId, streamId, deviceId, liveEntry?.employeeId]);
   const [readyLiveVideoScope, setReadyLiveVideoScope] = useState<string | null>(null);
   const onPreviewFrameReady = useCallback(() => setReadyLiveVideoScope(liveVideoScope), [liveVideoScope]);
   const liveSurfaceNodeRef = useRef<HTMLDivElement | null>(null);
@@ -277,7 +277,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const previewFrameSrc = latestFramePath
     ? (resolveSessionAssetSrc([latestFramePath], {
         hostFileContext: {
-          agentId: previewEntry?.agentId,
+          employeeId: previewEntry?.employeeId,
           sessionId: previewEntry?.sessionId,
         },
       }) ?? latestFramePath)
@@ -504,7 +504,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         isOpen
         stream={displayEntry}
         sessionId={displayEntry.sessionId ?? sessionId}
-        agentId={displayEntry.agentId}
+        employeeId={displayEntry.employeeId}
         deviceId={deviceId}
         onClose={() => setLocalAuditOpen(false)}
       />

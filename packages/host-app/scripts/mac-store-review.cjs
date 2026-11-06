@@ -90,7 +90,8 @@ async function review({request,candidate,buildId,verify=async()=>{},authorize=as
   await mutate('attach-version','/v1/reviewSubmissionItems',{data:{type:'reviewSubmissionItems',relationships:{reviewSubmission:{data:{type:'reviewSubmissions',id:submission.id}},appStoreVersion:{data:{type:'appStoreVersions',id:version.id}}}}});
  }
  const guarded=async(route,init)=>{
-  if(!init)return read(route);
+  // Subscription helpers use the shared version-relative route convention.
+  if(!init)return read(route.startsWith('/v1/')?route:'/v1'+route);
   const body=JSON.parse(init.body);
   return mutate('subscription-'+body.data.relationships.subscriptionVersion?.data?.id+'-'+body.data.relationships.subscriptionGroupVersion?.data?.id,route.startsWith('/v1/')?route:'/v1'+route,body);
  };
@@ -131,6 +132,7 @@ function appleRequest(credential,key){
   const response=await fetch(url,{...init,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(20000)});
   const text=await response.text();need(text.length<=1048576,'Apple review response exceeds bound');
   need(response.ok,'Apple rejected Host review operation (HTTP '+response.status+'); inspect App Store Connect');
+  if(response.status===204){need(text==='','Unexpected Apple no-content response');return null;}
   return JSON.parse(text);
  };
 }
@@ -178,7 +180,7 @@ async function main({source,preview=false,verifyOnly=false}={}){
  console.log(JSON.stringify({store:'mac-app-store',...result}));
  return result;
 }
-module.exports={review,verifyPublication,main};
+module.exports={review,verifyPublication,appleRequest,main};
 if(require.main===module){
  const args=process.argv.slice(2);
  if(args.length>1||args.length===1&&args[0]!=='--preview'){console.error('Use mac-store-review.cjs [--preview]');process.exitCode=1;}

@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -16,20 +17,14 @@ export interface ChatHistoryEntry {
 }
 
 export function loadConversationHistory(options: {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   limit?: number;
 }): ChatHistoryEntry[] {
-  const { agentId, sessionId, limit = 20 } = options;
+  const { employeeId, sessionId, limit = 20 } = options;
   // Tool history uses the same agent-owned timeline as native provider state and
   // visible replies. A leftover global transcript must not shadow this session.
-  const sessionPath = path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    agentId,
-    'sessions',
-    sessionId
-  );
+  const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
   if (!fs.existsSync(sessionPath)) {
     return [];
   }

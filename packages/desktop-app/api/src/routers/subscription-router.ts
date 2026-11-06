@@ -1,3 +1,4 @@
+import {selectedAccountServerOrigin} from '../services/user/account-server-state';
 /**
  * Subscription Router - Handles subscription management endpoints
  *
@@ -12,6 +13,12 @@ import { UserOAuthRouter } from './user-oauth-router';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../utils/public-api-client';
+
+const requireSubscriptionObject = (value: unknown): Record<string, unknown> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Invalid subscription response');
+  return value as Record<string, unknown>;
+};
 
 export interface SubscriptionRouterDependencies {
   storageManager: FileStorageManager; // FileStorageManager for accessing OAuth tokens
@@ -152,8 +159,8 @@ export function createSubscriptionRouter(
 
       res.json({
         success: true,
-        user: result.user,
-        message: result.message,
+        user: requireSubscriptionObject(result).user,
+        message: requireSubscriptionObject(result).message,
       });
     } catch (error) {
       if (error instanceof PublicApiClientError) {
@@ -208,8 +215,8 @@ export function createSubscriptionRouter(
 
       res.json({
         success: true,
-        user: result.user,
-        message: result.message,
+        user: requireSubscriptionObject(result).user,
+        message: requireSubscriptionObject(result).message,
       });
     } catch (error) {
       if (error instanceof PublicApiClientError) {
@@ -268,6 +275,8 @@ export function createSubscriptionRouter(
       } catch (error) {
         if (error instanceof PublicApiClientError) {
           const payload = (error.payload ?? {}) as { error?: string };
+          if (selectedAccountServerOrigin() && error.status === 404 && payload.error === 'billing_disabled')
+            return res.json({success:true,subscription:null,billingEnabled:false});
           if (!isExpectedSubscriptionAuthError(error.status, payload?.error)) {
             console.error(
               '❌ [SubscriptionRouter] Status check failed:',
@@ -307,7 +316,7 @@ export function createSubscriptionRouter(
 
       res.json({
         success: true,
-        receipts: result.receipts,
+        receipts: requireSubscriptionObject(result).receipts,
       });
     } catch (error) {
       if (error instanceof PublicApiClientError) {

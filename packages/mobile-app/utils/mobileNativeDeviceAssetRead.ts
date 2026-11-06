@@ -40,7 +40,7 @@ export async function readMobileNativeDeviceRequest(
     const client = createRuntimeApiClient({ baseUrl: context.runtimeBaseUrl, context: 'remote' });
     request = { method: 'GET', path: client.url(RuntimeApiEndpoint.LIST_CHATS, {}, { query: {
       deviceId, limit: value.limit as number, offset: value.offset as number,
-      ...(value.agentId ? { agentId: value.agentId as string } : {}),
+      ...(value.employeeId ? { employeeId: value.employeeId as string } : {}),
       ...(value.includeHidden !== undefined ? { includeHidden: value.includeHidden as boolean } : {}),
       ...(value.remoteAuthUserEmail ? { remoteAuthUserEmail: value.remoteAuthUserEmail as string } : {}),
     } }) };
@@ -51,9 +51,9 @@ export async function readMobileNativeDeviceRequest(
     if (url.origin !== new URL(context.runtimeBaseUrl).origin || url.hash ||
         url.searchParams.get('deviceId') !== deviceId ||
         new Set(keys).size !== keys.length ||
-        (url.searchParams.has('agentId') && url.searchParams.get('agentId') !== 'root-agent') ||
+        (url.searchParams.has('employeeId') && url.searchParams.get('employeeId') !== 'root-agent') ||
         keys.some(key =>
-          !['deviceId', 'agentId', 'workspaceId', 'devicePreviewVersion', 't', 'captureMode'].includes(key)) ||
+          !['deviceId', 'employeeId', 'workspaceId', 'devicePreviewVersion', 't', 'captureMode'].includes(key)) ||
         (url.searchParams.has('captureMode') && url.searchParams.get('captureMode') !== 'cached')) throw denied('invalid_asset_request', 400);
     const assetRequest = privateAssetRequest('GET', path);
     if (assetRequest.method !== 'POST' || !assetRequest.path.startsWith('/remote-access/api/assets/read?') ||

@@ -1,3 +1,4 @@
+import {selectedAccountServerOrigin} from '../services/user/account-server-state';
 import { PathManager } from '../utils/path-manager';
 
 export type RemoteInfraProviderId = 'cloudflare' | 'aws' | 'gcp' | 'custom';
@@ -40,6 +41,7 @@ export interface RemoteInfraConfig {
 }
 
 let cachedConfig: RemoteInfraConfig | null = null;
+let cachedAccountOrigin:string|null|undefined;
 
 function parseBooleanEnv(value: string | undefined, fallback: boolean): boolean {
   if (typeof value === 'undefined' || value === null) {
@@ -79,20 +81,20 @@ function resolveTunnelBinaryCandidates(): string[] {
  * This centralizes provider, domain, and feature flag decisions so both the
  * Electron runtime and backend services can remain provider agnostic.
  */
-export function getRemoteInfraConfig(): RemoteInfraConfig {
-  if (cachedConfig) {
+export function getRemoteInfraConfig(accountOrigin: string | null = selectedAccountServerOrigin()): RemoteInfraConfig {
+  if (cachedConfig && cachedAccountOrigin===accountOrigin) {
     return cachedConfig;
   }
 
   const providerEnv = process.env.AGLIT_REMOTE_PROVIDER ?? process.env.AGLIT_INFRA_PROVIDER;
-  const providerId = (providerEnv?.toLowerCase() as RemoteInfraProviderId) || 'cloudflare';
+  const providerId = accountOrigin?'custom':(providerEnv?.toLowerCase() as RemoteInfraProviderId) || 'cloudflare';
 
-  const domainRoot =
+  const domainRoot = accountOrigin?new URL(accountOrigin).hostname:
     process.env.AGLIT_REMOTE_DOMAIN || process.env.DOMAIN || process.env.AGLIT_DOMAIN ||
     ((process.env.AGLIT_RUNTIME_MODE || process.env.NODE_ENV) === 'development' ? 'aglit.app' : 'aglit.ai');
 
   const defaultAppHostname = `console.${domainRoot}`;
-  const appHostname =
+  const appHostname = accountOrigin?new URL(accountOrigin).host:
     process.env.AGLIT_REMOTE_APP_HOST ||
     process.env.AGLIT_APP_HOST ||
     process.env.AGLIT_DOMAIN_HOST ||
@@ -100,22 +102,22 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
 
   const managementUrlEnv =
     process.env.AGLIT_REMOTE_MANAGEMENT_URL || process.env.AGLIT_DOMAIN_URL || '';
-  const managementApiUrl =
+  const managementApiUrl = accountOrigin?accountOrigin+'/api':
     normalizeBaseUrl(
       managementUrlEnv.length > 0 ? managementUrlEnv : `https://${appHostname}/api`
     ) || `https://${appHostname}/api`;
 
   const publicApiUrlEnv = process.env.AGLIT_PUBLIC_API_URL || process.env.AGLIT_PUBLIC_API_BASE_URL || process.env.PUBLIC_API_URL;
-  const publicApiUrl = publicApiUrlEnv ? normalizeBaseUrl(publicApiUrlEnv) : undefined;
+  const publicApiUrl = accountOrigin?accountOrigin+'/api':publicApiUrlEnv ? normalizeBaseUrl(publicApiUrlEnv) : undefined;
 
   const managedRuntime = process.env.AGLIT_MANAGED_DEVICE === '1' ||
     process.env.AGLIT_MANAGED_RUNTIME === '1';
-  const masterSwitch = process.env.AGLIT_LOCAL_GUEST === '1'
+  const masterSwitch = accountOrigin?true:process.env.AGLIT_LOCAL_GUEST === '1'
     ? parseBooleanEnv(process.env.AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED, false)
     : parseBooleanEnv(process.env.AGLIT_REMOTE_ACCESS_ENABLED, managedRuntime);
 
   const tunnelsEnabledFallback = providerId === 'cloudflare';
-  const tunnelsEnabled = masterSwitch
+  const tunnelsEnabled = !accountOrigin && masterSwitch
     ? parseBooleanEnv(process.env.AGLIT_REMOTE_TUNNELS_ENABLED, tunnelsEnabledFallback)
     : false;
 
@@ -149,7 +151,7 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
   const userChatEnabled = masterSwitch
     ? parseBooleanEnv(
         process.env.AGLIT_REMOTE_USER_CHAT_ENABLED,
-        tunnelsEnabled && providerId === 'cloudflare'
+        (Boolean(accountOrigin)||tunnelsEnabled) && (Boolean(accountOrigin)||providerId === 'cloudflare')
       )
     : false;
 
@@ -157,6 +159,7 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
     ? parseBooleanEnv(process.env.AGLIT_REMOTE_MCP_ENABLED, tunnelsEnabled)
     : false;
 
+  cachedAccountOrigin=accountOrigin;
   cachedConfig = Object.freeze({
     providerId,
     tunnelProviderId,
@@ -183,6 +186,7 @@ export function resetRemoteInfraConfigCache(): void {
 }
 
 export function getAppBaseUrl(): string {
+  const selected=selectedAccountServerOrigin();if(selected)return selected;
   const config = getRemoteInfraConfig();
   const explicitAppHost = process.env.AGLIT_REMOTE_APP_HOST || process.env.AGLIT_APP_HOST || process.env.AGLIT_DOMAIN_HOST;
   if (config.publicApiUrl) {
@@ -202,9 +206,16 @@ export function getManagementApiBaseUrl(): string {
 }
 
 export function getPublicApiBaseUrl(): string {
+  const selected=selectedAccountServerOrigin();if(selected)return selected;
   const config = getRemoteInfraConfig();
   if (config.publicApiUrl) {
     return config.publicApiUrl;
   }
   return config.managementApiUrl.replace(/\/api\/?$/, '');
+}
+
+/** Hosted/dev endpoint before an account-specific selection is applied. */
+export function getDefaultPublicApiBaseUrl(): string {
+  const config = getRemoteInfraConfig(null);
+  return config.publicApiUrl || config.managementApiUrl.replace(/\/api\/?$/, '');
 }

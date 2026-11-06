@@ -28,20 +28,20 @@ export const parseSessionFocusFlag = (value: unknown): boolean => {
 };
 
 export const buildChatSessionDeepLink = ({
-  agentId,
+  employeeId,
   sessionId,
   mode = 'text',
   skipIntroPhrase = false,
   scheme = APP_SCHEME,
 }: {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   mode?: 'text' | 'voice';
   skipIntroPhrase?: boolean;
   scheme?: string;
 }): string => {
   const queryParams: Record<string, string> = {
-    agentId,
+    employeeId,
     mode,
   };
   if (skipIntroPhrase) {
@@ -59,14 +59,14 @@ const getAlternateAppScheme = (scheme: string): string | null => {
 
 export const openChatSessionDeepLink = async ({
   desktopService,
-  agentId,
+  employeeId,
   sessionId,
   focusRequested,
   mode = 'text',
   skipIntroPhrase = false,
 }: {
   desktopService: DesktopService | undefined;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   focusRequested: boolean;
   mode?: 'text' | 'voice';
@@ -94,7 +94,7 @@ export const openChatSessionDeepLink = async ({
       const response = await fetch(`http://127.0.0.1:${receipt.ports[4]}/bridge/open-chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-aglit-bridge-token': config.token },
-        body: JSON.stringify({ agentId, sessionId, mode, skipIntroPhrase, focus: true }),
+        body: JSON.stringify({ employeeId, sessionId, mode, skipIntroPhrase, focus: true }),
         signal: AbortSignal.timeout(5000),
       });
       const result = await response.json() as { success?: boolean };
@@ -123,7 +123,7 @@ export const openChatSessionDeepLink = async ({
   }
 
   const deepLinkUrl = buildChatSessionDeepLink({
-    agentId,
+    employeeId,
     sessionId,
     mode,
     skipIntroPhrase,
@@ -141,7 +141,7 @@ export const openChatSessionDeepLink = async ({
   const alternateScheme = getAlternateAppScheme(APP_SCHEME);
   if (alternateScheme) {
     const alternateDeepLinkUrl = buildChatSessionDeepLink({
-      agentId,
+      employeeId,
       sessionId,
       mode,
       skipIntroPhrase,

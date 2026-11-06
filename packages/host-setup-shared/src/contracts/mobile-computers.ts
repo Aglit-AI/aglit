@@ -3,6 +3,8 @@ export type MobileComputerPage = { computers: { id: string; name: string; previe
 export type MobileRemoteEmployee = { id: string; name: string; team?: string };
 export interface MobileComputersBridge {
   version: 1; kind: 'mobile-computers';
+  /** App-owned, account-bound disk adapter for the shared synchronization engine. */
+  syncStorage?(input: unknown): Promise<unknown>;
   create?(): Promise<void>;
   delete?(input: { id: string }): Promise<void>;
   list(input?: { cursor?: string }): Promise<MobileComputerPage>;
@@ -10,6 +12,7 @@ export interface MobileComputersBridge {
   signIn?(): Promise<void>;
   listRemote?(): Promise<{ employees: MobileRemoteEmployee[] }>;
   editRemote?(input: { id: string }): Promise<void>;
+  removeRemote?(input: { id: string }): Promise<void>;
   selectRemote?(input: { id: string }): Promise<void>;
   select(input: { id: string }): Promise<void>;
   edit?(input: { id: string }): Promise<void>;

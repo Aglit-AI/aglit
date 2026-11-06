@@ -81,8 +81,9 @@ async function start() {
       settings.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL && settings.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY);
   let email, workerEnvFile = envFile;
   if (!hasSender && !(settings.AGLIT_DEV_GMAIL_SEND_URL && settings.AGLIT_DEV_GMAIL_SEND_TOKEN)) {
-    email = await require('./private-dev-email.cjs').startPrivateDevEmail();
-    try {
+    try { email = await require('./private-dev-email.cjs').startPrivateDevEmail(); }
+    catch { console.error('Real development email is unavailable. Email sign-in returns unavailable; existing authenticated sessions remain usable.'); }
+    if (email) try {
       // Preserve the operator's signing keys/settings. Only a per-session local
       // transport token is added; production credentials remain in Cloudflare.
       const privateEnvDirectory = path.join(state, 'runtime-email');

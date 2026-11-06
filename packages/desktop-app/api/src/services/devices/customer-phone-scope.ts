@@ -7,7 +7,7 @@ import { readComputerUseHistoryOwner } from '../provider/computer-use-history-ow
 
 /** Local enrollment is private OS authority. The partition below is only a storage
  * and inventory key; it neither creates nor authorizes a cloud workspace. */
-export async function customerPhoneScope(storage: FileStorageManager, agentId: string) {
+export async function customerPhoneScope(storage: FileStorageManager, employeeId: string) {
   const owner = readCustomerGuestLocalOwner();
   const primaryLaptopDeviceId = getLocalSessionDeviceId();
   // Reuse the native personal owner already verified by the private tunnel's
@@ -15,18 +15,18 @@ export async function customerPhoneScope(storage: FileStorageManager, agentId: s
   // Installed packages do not replace the verified native installation owner.
   // Its catalogue below remains private to this original employee/device.
   const personal = !owner
-    ? await readComputerUseHistoryOwner(storage.userDataPath, primaryLaptopDeviceId, agentId) : null;
+    ? await readComputerUseHistoryOwner(storage.userDataPath, primaryLaptopDeviceId, employeeId) : null;
   if (!owner && !personal) return null;
   const configuration = owner ? await storage.get('customer-local-guest-configuration-v1', 'agent') : null;
-  if (owner && (!matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) || configuration.agentId !== agentId))
+  if (owner && (!matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) || configuration.employeeId !== employeeId))
     throw Error('Original configured employee required');
   const binding = JSON.stringify([owner, configuration, personal]);
   const workspaceId = owner ? `native:${owner.installationId}:${owner.enrollmentRevision}` :
     `native-personal:${personal!.ownerId}:${primaryLaptopDeviceId}`;
-  const scope = { workspaceId, agentId, primaryLaptopDeviceId, assertCurrent: async () => {
+  const scope = { workspaceId, employeeId, primaryLaptopDeviceId, assertCurrent: async () => {
     const currentOwner = readCustomerGuestLocalOwner();
     const current = owner ? await storage.get('customer-local-guest-configuration-v1', 'agent') : null;
-    const currentPersonal = personal ? await readComputerUseHistoryOwner(storage.userDataPath, primaryLaptopDeviceId, agentId) : null;
+    const currentPersonal = personal ? await readComputerUseHistoryOwner(storage.userDataPath, primaryLaptopDeviceId, employeeId) : null;
     if (JSON.stringify([currentOwner, current, currentPersonal]) !== binding || getLocalSessionDeviceId() !== primaryLaptopDeviceId)
       throw Error('Original phone enrollment changed');
   } };
@@ -35,7 +35,7 @@ export async function customerPhoneScope(storage: FileStorageManager, agentId: s
     capabilities: ['screen_view', 'pointer_input', 'text_input'],
   } }], runtimeRegistrations: [{ deviceId: primaryLaptopDeviceId, availability: 'online',
     connection: { transport: 'desktop', hostDeviceId: primaryLaptopDeviceId } }] };
-  const base: EmployeeDeviceAssignment[] = [{ employeeId: owner?.installationId ?? personal!.agentId, agentId,
+  const base: EmployeeDeviceAssignment[] = [{  employeeId,
     primaryLaptopDeviceId, additionalDeviceIds: [] }];
   const loadAssignments = () => extendAttachedDeviceAssignments(storage, workspaceId, base, registry);
   const assignments = await loadAssignments();

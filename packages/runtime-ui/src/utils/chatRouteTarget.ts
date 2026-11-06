@@ -1,6 +1,6 @@
 import type { Task } from '@aglit-ai/types';
 
-export type ChatRouteScope = { deviceId: string; agentId: string | null };
+export type ChatRouteScope = { deviceId: string; employeeId: string | null };
 export type ChatRouteTarget = ChatRouteScope & { sessionId: string };
 export type ChatRouteTask = Pick<Task, 'id' | 'ticketId'> & {
   chatTarget?: unknown;
@@ -33,15 +33,15 @@ export async function resolveChatRouteTarget(
     !target.sessionId.trim() ||
     typeof target.deviceId !== 'string' ||
     !target.deviceId.trim() ||
-    typeof target.agentId !== 'string' ||
-    !target.agentId.trim()
+    typeof target.employeeId !== 'string' ||
+    !target.employeeId.trim()
   )
     return null;
   // Confirm the bound conversation itself is readable; never create or launch a chat.
   const resolved = {
     sessionId: target.sessionId,
     deviceId: target.deviceId,
-    agentId: target.agentId,
+    employeeId: target.employeeId,
   };
   if (!(await reads.readSession(resolved.sessionId, resolved))) return null;
   return resolved;

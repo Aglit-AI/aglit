@@ -7,10 +7,10 @@ const { createHash } = require('node:crypto');
 // their own table and triggers. Both observe the same canonical storage_entries.
 module.exports = function createTaskDiscoveryIndex(database, { readOnly = false } = {}) {
   const columns =
-    'id, agent_id, ticket, name, title, status, parent_id, kind, updated_at, chat_session_id';
+    'id, employee_id, ticket, name, title, status, parent_id, kind, updated_at, chat_session_id';
   const source = ref => `
     json_extract(${ref}.value, '$.id'),
-    COALESCE(json_extract(${ref}.value, '$.sequence.tool.config.agentId'), ''),
+    COALESCE(json_extract(${ref}.value, '$.sequence.tool.config.employeeId'), ''),
     lower(COALESCE(json_extract(${ref}.value, '$.ticketId'), '')),
     COALESCE(json_extract(${ref}.value, '$.name'), ''),
     lower(COALESCE(json_extract(${ref}.value, '$.name'), '')),
@@ -32,11 +32,11 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
       const installed = database
         .prepare('SELECT version FROM task_discovery_schema_v2 WHERE id = 1')
         .get();
-      if (installed && ![1, 2].includes(installed.version))
+      if (installed && ![1, 2, 3].includes(installed.version))
         throw new Error('Unsupported task discovery projection version');
       // Bump the version and migrate here when projection fields or triggers change.
       // Unversioned experimental projections are rebuilt atomically from canonical rows.
-      const rebuild = !installed || installed.version === 1;
+      const rebuild = !installed || installed.version < 3;
       if (rebuild)
         database.exec(`
         DROP TRIGGER IF EXISTS task_discovery_insert_v2;
@@ -46,21 +46,21 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
       `);
       database.exec(`
         CREATE TABLE IF NOT EXISTS task_discovery_index_v2 (
-          id TEXT PRIMARY KEY, agent_id TEXT NOT NULL,
+          id TEXT PRIMARY KEY, employee_id TEXT NOT NULL,
           ticket TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
           parent_id TEXT NOT NULL, kind TEXT NOT NULL, updated_at INTEGER NOT NULL,
           chat_session_id TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS task_discovery_owner_cursor_v2
-          ON task_discovery_index_v2(agent_id, updated_at DESC, id DESC);
+          ON task_discovery_index_v2(employee_id, updated_at DESC, id DESC);
         CREATE INDEX IF NOT EXISTS task_discovery_owner_status_cursor_v2
-          ON task_discovery_index_v2(agent_id, status, updated_at DESC, id DESC);
+          ON task_discovery_index_v2(employee_id, status, updated_at DESC, id DESC);
         CREATE INDEX IF NOT EXISTS task_discovery_owner_ticket_v2
-          ON task_discovery_index_v2(agent_id, ticket, updated_at DESC, id DESC);
+          ON task_discovery_index_v2(employee_id, ticket, updated_at DESC, id DESC);
         CREATE INDEX IF NOT EXISTS task_discovery_owner_title_v2
-          ON task_discovery_index_v2(agent_id, title, updated_at DESC, id DESC);
+          ON task_discovery_index_v2(employee_id, title, updated_at DESC, id DESC);
         CREATE INDEX IF NOT EXISTS task_discovery_parent_v2
-          ON task_discovery_index_v2(parent_id, agent_id);
+          ON task_discovery_index_v2(parent_id, employee_id);
         CREATE TRIGGER IF NOT EXISTS task_discovery_insert_v2 AFTER INSERT ON storage_entries
           WHEN NEW.namespace = 'tasks' AND NEW.key LIKE 'task:%'
         BEGIN
@@ -85,7 +85,7 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
         database.exec(`
         INSERT INTO task_discovery_index_v2 (${columns})
         SELECT ${source('entry')} FROM storage_entries entry WHERE ${valid('entry')};
-        INSERT INTO task_discovery_schema_v2 VALUES(1, 2)
+        INSERT INTO task_discovery_schema_v2 VALUES(1, 3)
           ON CONFLICT(id) DO UPDATE SET version=excluded.version;
       `);
       database.exec('RELEASE task_discovery_install_v2');
@@ -125,26 +125,26 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
 
   function buildQuery({
     teamConfigurationId,
-    agentId,
-    authorizedAgentIds = [agentId],
+    employeeId,
+    authorizedEmployeeIds = [employeeId],
     query = {},
   }) {
     if (
       typeof teamConfigurationId !== 'string' ||
       !teamConfigurationId ||
-      typeof agentId !== 'string' ||
-      !agentId
+      typeof employeeId !== 'string' ||
+      !employeeId
     )
       throw new Error('Authenticated configured team and owner are required');
     if (
-      !Array.isArray(authorizedAgentIds) ||
-      !authorizedAgentIds.length ||
-      authorizedAgentIds.length > 100 ||
-      !authorizedAgentIds.includes(agentId) ||
-      authorizedAgentIds.some(id => typeof id !== 'string' || !id)
+      !Array.isArray(authorizedEmployeeIds) ||
+      !authorizedEmployeeIds.length ||
+      authorizedEmployeeIds.length > 100 ||
+      !authorizedEmployeeIds.includes(employeeId) ||
+      authorizedEmployeeIds.some(id => typeof id !== 'string' || !id)
     )
       throw new Error('Authorized ancestry owners are required');
-    const ancestryOwners = [...new Set(authorizedAgentIds)].sort();
+    const ancestryOwners = [...new Set(authorizedEmployeeIds)].sort();
     const allowed = new Set([
       'search',
       'status',
@@ -191,7 +191,7 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
       .update(
         JSON.stringify([
           teamConfigurationId,
-          agentId,
+          employeeId,
           ancestryOwners,
           search,
           query.status,
@@ -201,8 +201,8 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
         ])
       )
       .digest('hex');
-    const params = [agentId];
-    const where = ['task.agent_id = ?'];
+    const params = [employeeId];
+    const where = ['task.employee_id = ?'];
     if (query.current_only) where.push("task.status IN ('active', 'paused')");
     if (query.status) {
       where.push('task.status = ?');
@@ -218,9 +218,9 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
           .prepare(
             `
           SELECT id FROM task_discovery_index_v2
-          WHERE agent_id = ? AND id = ?`
+          WHERE employee_id = ? AND id = ?`
           )
-          .get(agentId, query.search.trim());
+          .get(employeeId, query.search.trim());
         if (query.details && !exact)
           throw new Error('Task details require an exact ticket or canonical task ID');
         where.push(exact ? 'task.id = ?' : 'task.title = ?');
@@ -233,10 +233,10 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
       where.push(`task.id IN (
         WITH RECURSIVE descendants(id) AS (
           SELECT id FROM task_discovery_index_v2
-          WHERE id = ? AND kind = 'project' AND agent_id IN (${ancestryOwners.map(() => '?').join(',')})
+          WHERE id = ? AND kind = 'project' AND employee_id IN (${ancestryOwners.map(() => '?').join(',')})
           UNION
           SELECT child.id FROM task_discovery_index_v2 child JOIN descendants parent ON child.parent_id = parent.id
-          WHERE child.agent_id IN (${ancestryOwners.map(() => '?').join(',')})
+          WHERE child.employee_id IN (${ancestryOwners.map(() => '?').join(',')})
         ) SELECT id FROM descendants
       )`);
       params.push(query.project_id, ...ancestryOwners, ...ancestryOwners);
@@ -270,7 +270,7 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
     }
     return {
       sql: `SELECT task.id AS task_id, upper(task.ticket) AS ticket_id, task.name, task.status,
-        task.agent_id, task.parent_id, task.kind, task.updated_at, task.chat_session_id
+        task.employee_id, task.parent_id, task.kind, task.updated_at, task.chat_session_id
         FROM task_discovery_index_v2 task WHERE ${where.join(' AND ')}
         ORDER BY ${currentOrder}task.updated_at DESC, task.id DESC LIMIT ?`,
       params: [...params, limit + 1],
@@ -302,7 +302,7 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
             )
             .get('task:' + row.task_id);
           const task = source ? JSON.parse(source.value) : null;
-          if (task && task.sequence?.tool?.config?.agentId === request.agentId)
+          if (task && task.sequence?.tool?.config?.employeeId === request.employeeId)
             details = Object.fromEntries(
               ['id', 'ticketId', 'name', 'description', 'status', 'kind', 'parentTaskId']
                 .filter(key => typeof task[key] === 'string')

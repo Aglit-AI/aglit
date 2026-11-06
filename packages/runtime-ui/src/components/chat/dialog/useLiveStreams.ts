@@ -37,7 +37,7 @@ const summarizeHydratedLiveStream = (entry: LiveStream | null | undefined) => {
   return {
     streamId: entry.streamId,
     sessionId: entry.sessionId ?? null,
-    agentId: entry.agentId ?? null,
+    employeeId: entry.employeeId ?? null,
     appId: entry.appId ?? null,
     appName: entry.appName ?? null,
     windowId: entry.windowId ?? null,
@@ -61,11 +61,11 @@ const summarizeHydratedLiveStream = (entry: LiveStream | null | undefined) => {
 };
 
 type UseLiveStreamsParams = {
-  agentId: string | null | undefined;
+  employeeId: string | null | undefined;
   deviceId?: string | null | undefined;
   currentSessionId: string | null | undefined;
-  currentSessionAgentId: string | null | undefined;
-  resolvedAgentId: string | null | undefined;
+  currentSessionEmployeeId: string | null | undefined;
+  resolvedEmployeeId: string | null | undefined;
   sessionId: string | null;
   sessionIdRef: MutableRefObject<string | null>;
   liveStreamHydrationStateRef: MutableRefObject<LiveStreamHydrationState>;
@@ -74,11 +74,11 @@ type UseLiveStreamsParams = {
 };
 
 export const useLiveStreams = ({
-  agentId,
+  employeeId,
   deviceId,
   currentSessionId,
-  currentSessionAgentId,
-  resolvedAgentId: resolvedAgentIdFromContext,
+  currentSessionEmployeeId,
+  resolvedEmployeeId: resolvedEmployeeIdFromContext,
   sessionId,
   sessionIdRef,
   liveStreamHydrationStateRef,
@@ -88,11 +88,11 @@ export const useLiveStreams = ({
   const applySnapshotsToLiveStreamStore = useCallback(
     (
       targetSessionId: string | null | undefined,
-      targetAgentId: string | null | undefined,
+      targetEmployeeId: string | null | undefined,
       snapshots?: Record<string, LiveStream> | null,
       options: { force?: boolean; assumeFinalized?: boolean } = {}
     ) => {
-      if (!targetSessionId || !targetAgentId || !snapshots || Object.keys(snapshots).length === 0) {
+      if (!targetSessionId || !targetEmployeeId || !snapshots || Object.keys(snapshots).length === 0) {
         return;
       }
 
@@ -111,7 +111,7 @@ export const useLiveStreams = ({
 
       const snapshotEntries = Object.values(snapshots)
         .map(snapshot =>
-          snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId, {
+          snapshotToLiveStreamEvent(snapshot, targetSessionId, targetEmployeeId, {
             assumeFinalized: options.assumeFinalized,
           })
         )
@@ -173,7 +173,7 @@ export const useLiveStreams = ({
       if (entriesToHydrate.length > 0) {
         useLiveStreamStore
           .getState()
-          .hydrateStreams(targetSessionId, entriesToHydrate, targetAgentId ?? undefined);
+          .hydrateStreams(targetSessionId, entriesToHydrate, targetEmployeeId ?? undefined);
       }
     },
     [snapshotToLiveStreamEvent]
@@ -181,12 +181,12 @@ export const useLiveStreams = ({
 
   const hydrateSessionLiveStreams = useCallback(
     async (
-      targetAgentId: string | null,
+      targetEmployeeId: string | null,
       targetSessionId: string | null,
       options: { force?: boolean } = {}
     ) => {
-      if (!targetAgentId || !isResolvedChatSessionId(targetSessionId)) {
-        console.warn('⚠️ [ChatDialog] Missing agentId or sessionId for hydration');
+      if (!targetEmployeeId || !isResolvedChatSessionId(targetSessionId)) {
+        console.warn('⚠️ [ChatDialog] Missing employeeId or sessionId for hydration');
         return;
       }
 
@@ -219,7 +219,7 @@ export const useLiveStreams = ({
 
       debugLogToMain('hydrateSessionLiveStreams:start', {
         sessionId: targetSessionId,
-        agentId: targetAgentId,
+        employeeId: targetEmployeeId,
         force: forceRefresh,
         storeEntries: storeEntries.length,
       });
@@ -228,11 +228,11 @@ export const useLiveStreams = ({
       try {
         const isRemoteRuntime = runtimeAPI.isRemote();
         const isPublicRemote = runtimeAPI.isSharedRemoteContext();
-        const requestedAgentIds = isRemoteRuntime || isMobileNativeRuntimeView()
-          ? [targetAgentId]
+        const requestedEmployeeIds = isRemoteRuntime || isMobileNativeRuntimeView()
+          ? [targetEmployeeId]
           : Array.from(
               new Set(
-                [targetAgentId, currentSessionAgentId, resolvedAgentIdFromContext, agentId].filter(
+                [targetEmployeeId, currentSessionEmployeeId, resolvedEmployeeIdFromContext, employeeId].filter(
                   (candidate): candidate is string =>
                     typeof candidate === 'string' &&
                     candidate.trim().length > 0 &&
@@ -241,30 +241,30 @@ export const useLiveStreams = ({
               )
             );
 
-        debugLogToMain('hydrateSessionLiveStreams:requested-agent-ids', {
+        debugLogToMain('hydrateSessionLiveStreams:requested-employee-ids', {
           sessionId: targetSessionId,
-          agentId: targetAgentId,
+          employeeId: targetEmployeeId,
           isRemoteRuntime,
           isPublicRemote,
-          requestedAgentIds,
+          requestedEmployeeIds,
         });
 
         const snapshotFetchResults = await Promise.allSettled(
-          requestedAgentIds.map(async candidateAgentId => {
+          requestedEmployeeIds.map(async candidateEmployeeId => {
             const response = await runtimeAPI.getLiveStreamSnapshots(
               targetSessionId,
-              candidateAgentId,
+              candidateEmployeeId,
               {
                 tail: liveStreamHydrationTail,
                 includeSnapshots: true,
               },
               deviceId ?? undefined
             );
-            return { candidateAgentId, response };
+            return { candidateEmployeeId, response };
           })
         );
 
-        const discoveredAgentIds = new Set<string>(requestedAgentIds);
+        const discoveredEmployeeIds = new Set<string>(requestedEmployeeIds);
         const events: LiveStream[] = [];
         let snapshotEntries: LiveStream[] = [];
 
@@ -272,17 +272,17 @@ export const useLiveStreams = ({
           if (result.status !== 'fulfilled') {
             continue;
           }
-          const { candidateAgentId, response } = result.value;
+          const { candidateEmployeeId, response } = result.value;
           if (!response) {
             continue;
           }
-          discoveredAgentIds.add(candidateAgentId);
+          discoveredEmployeeIds.add(candidateEmployeeId);
 
-          const responseAgentIds = (response as { sourceAgentIds?: unknown }).sourceAgentIds;
-          if (Array.isArray(responseAgentIds)) {
-            for (const sourceAgentId of responseAgentIds) {
-              if (typeof sourceAgentId === 'string' && sourceAgentId.trim().length > 0) {
-                discoveredAgentIds.add(sourceAgentId.trim());
+          const responseEmployeeIds = (response as { sourceEmployeeIds?: unknown }).sourceEmployeeIds;
+          if (Array.isArray(responseEmployeeIds)) {
+            for (const sourceEmployeeId of responseEmployeeIds) {
+              if (typeof sourceEmployeeId === 'string' && sourceEmployeeId.trim().length > 0) {
+                discoveredEmployeeIds.add(sourceEmployeeId.trim());
               }
             }
           }
@@ -293,7 +293,7 @@ export const useLiveStreams = ({
               events.push({
                 ...normalized,
                 sessionId: normalized.sessionId || targetSessionId,
-                agentId: normalized.agentId || candidateAgentId,
+                employeeId: normalized.employeeId || candidateEmployeeId,
               });
             }
           }
@@ -304,7 +304,7 @@ export const useLiveStreams = ({
                 snapshotToLiveStreamEvent(
                   snapshot as unknown as LiveStream,
                   targetSessionId,
-                  candidateAgentId
+                  candidateEmployeeId
                 )
               )
               .filter((entry): entry is LiveStream => Boolean(entry));
@@ -316,9 +316,9 @@ export const useLiveStreams = ({
 
         debugLogToMain('hydrateSessionLiveStreams:response', {
           sessionId: targetSessionId,
-          agentId: targetAgentId,
-          sourceAgentIds: Array.from(discoveredAgentIds),
-          requestedAgentIds,
+          employeeId: targetEmployeeId,
+          sourceEmployeeIds: Array.from(discoveredEmployeeIds),
+          requestedEmployeeIds,
           events: events.length,
           snapshots: snapshotEntries.length,
           eventSummaries: events.map(summarizeHydratedLiveStream),
@@ -327,28 +327,28 @@ export const useLiveStreams = ({
 
         // Scoped getLiveStreamSnapshots already returns state snapshots. Only use the
         // separate state recovery path when the primary hydration returned none.
-        const stateAgentIds = snapshotEntries.length > 0 ? [] : requestedAgentIds;
-        if (discoveredAgentIds.size > requestedAgentIds.length) {
-          debugLogToMain('hydrateSessionLiveStreams:ignoring-expanded-source-agent-ids', {
+        const stateEmployeeIds = snapshotEntries.length > 0 ? [] : requestedEmployeeIds;
+        if (discoveredEmployeeIds.size > requestedEmployeeIds.length) {
+          debugLogToMain('hydrateSessionLiveStreams:ignoring-expanded-source-employee-ids', {
             sessionId: targetSessionId,
-            agentId: targetAgentId,
-            requestedAgentIds,
-            ignoredSourceAgentIds: Array.from(discoveredAgentIds).filter(
-              candidate => !requestedAgentIds.includes(candidate)
+            employeeId: targetEmployeeId,
+            requestedEmployeeIds,
+            ignoredSourceEmployeeIds: Array.from(discoveredEmployeeIds).filter(
+              candidate => !requestedEmployeeIds.includes(candidate)
             ),
           });
         }
         const stateFetchResults = await Promise.allSettled(
-          stateAgentIds.map(async candidateAgentId => {
-            if (!candidateAgentId) {
-              return { candidateAgentId: targetAgentId, state: null };
+          stateEmployeeIds.map(async candidateEmployeeId => {
+            if (!candidateEmployeeId) {
+              return { candidateEmployeeId: targetEmployeeId, state: null };
             }
             const state = await runtimeAPI.getLiveStreamState(
               targetSessionId,
-              candidateAgentId,
+              candidateEmployeeId,
               deviceId ?? undefined
             );
-            return { candidateAgentId, state };
+            return { candidateEmployeeId, state };
           })
         );
 
@@ -356,13 +356,13 @@ export const useLiveStreams = ({
           if (result.status !== 'fulfilled') {
             continue;
           }
-          const { candidateAgentId, state } = result.value;
+          const { candidateEmployeeId, state } = result.value;
           if (!state || typeof state !== 'object') {
             continue;
           }
           const stateEntries = Object.values(state)
             .map(snapshot =>
-              snapshotToLiveStreamEvent(snapshot as LiveStream, targetSessionId, candidateAgentId)
+              snapshotToLiveStreamEvent(snapshot as LiveStream, targetSessionId, candidateEmployeeId)
             )
             .filter((entry): entry is LiveStream => Boolean(entry));
           if (stateEntries.length > 0) {
@@ -383,7 +383,7 @@ export const useLiveStreams = ({
 
         debugLogToMain('hydrateSessionLiveStreams:snapshots-resolved', {
           sessionId: targetSessionId,
-          agentId: targetAgentId,
+          employeeId: targetEmployeeId,
           snapshotEntries: snapshotEntries.length,
           visualFrames: snapshotEntries.filter(entry =>
             (entry.frames ?? []).some(frame => frame.type === 'visual')
@@ -397,7 +397,7 @@ export const useLiveStreams = ({
           );
 
           snapshotEntries.forEach(entry => {
-            useLiveStreamStore.getState().updateStream(targetSessionId, entry, entry.agentId);
+            useLiveStreamStore.getState().updateStream(targetSessionId, entry, entry.employeeId);
           });
           hydrationSucceeded = true;
 
@@ -453,7 +453,7 @@ export const useLiveStreams = ({
 
         debugLogToMain('hydrateSessionLiveStreams:done', {
           sessionId: targetSessionId,
-          agentId: targetAgentId,
+          employeeId: targetEmployeeId,
           hydrationSucceeded,
           postStoreEntries: postStoreEntries.length,
           postHasVisualFrames,
@@ -472,9 +472,9 @@ export const useLiveStreams = ({
     [
       liveStreamHydrationStateRef,
       debugLogToMain,
-      currentSessionAgentId,
-      resolvedAgentIdFromContext,
-      agentId,
+      currentSessionEmployeeId,
+      resolvedEmployeeIdFromContext,
+      employeeId,
       snapshotToLiveStreamEvent,
       liveStreamHydrationTail,
       markSessionEnded,
@@ -482,23 +482,23 @@ export const useLiveStreams = ({
   );
 
   const forceHydrateLiveStreams = useCallback(
-    (targetSessionId?: string | null, targetAgentId?: string | null) => {
+    (targetSessionId?: string | null, targetEmployeeId?: string | null) => {
       const resolvedSessionId =
         targetSessionId ?? sessionIdRef.current ?? sessionId ?? currentSessionId ?? null;
-      const resolvedTargetAgentId =
-        targetAgentId ?? currentSessionAgentId ?? agentId ?? resolvedAgentIdFromContext;
-      if (!resolvedSessionId || !resolvedTargetAgentId) {
+      const resolvedTargetEmployeeId =
+        targetEmployeeId ?? currentSessionEmployeeId ?? employeeId ?? resolvedEmployeeIdFromContext;
+      if (!resolvedSessionId || !resolvedTargetEmployeeId) {
         return;
       }
-      void hydrateSessionLiveStreams(resolvedTargetAgentId, resolvedSessionId, { force: true });
+      void hydrateSessionLiveStreams(resolvedTargetEmployeeId, resolvedSessionId, { force: true });
     },
     [
       sessionIdRef,
       sessionId,
       currentSessionId,
-      currentSessionAgentId,
-      agentId,
-      resolvedAgentIdFromContext,
+      currentSessionEmployeeId,
+      employeeId,
+      resolvedEmployeeIdFromContext,
       hydrateSessionLiveStreams,
     ]
   );

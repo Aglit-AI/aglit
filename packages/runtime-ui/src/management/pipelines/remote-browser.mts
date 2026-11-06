@@ -214,7 +214,7 @@ function taskReference(task: Json) {
   const status = ['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(effectiveStatus)
     ? effectiveStatus : effectiveStatus === 'ready' ? 'queued' : 'unknown';
   return { taskId: task.taskId, runId: task.runId, status, nativeStatus,
-    ...(typeof task.agentId === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(task.agentId) ? { agentId: task.agentId } : {}),
+    ...(typeof task.employeeId === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(task.employeeId) ? { employeeId: task.employeeId } : {}),
     ...(typeof task.sessionId === 'string' && task.sessionId ? { sessionId: task.sessionId } : {}),
     ...(isPipelineDeviceId(task.deviceId) ? { deviceId: task.deviceId } : {}) };
 }
@@ -376,10 +376,10 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
     const owner = attempts.get(parameters.attemptId);
     const attempt = owner?.command.attempts.find((item: Json) => item.id === parameters.attemptId);
     const reference = parameters.reference;
-    if (!owner || owner.run.id !== parameters.runId || !proofImageReference(reference, attempt?.task?.sessionId, attempt?.task?.agentId))
+    if (!owner || owner.run.id !== parameters.runId || !proofImageReference(reference, attempt?.task?.sessionId, attempt?.task?.employeeId))
       throw Error('Workflow evidence scope could not be confirmed.');
     const asset = parseSessionAssetReference(reference);
-    if (asset.agentId && asset.agentId !== attempt.task.agentId) throw Error('Workflow evidence owner could not be confirmed.');
+    if (asset.employeeId && asset.employeeId !== attempt.task.employeeId) throw Error('Workflow evidence owner could not be confirmed.');
     const assetDeviceId = attempt.task.deviceId === undefined ? owner.device.deviceId : attempt.task.deviceId;
     if (!isPipelineDeviceId(assetDeviceId)) throw Error('Workflow evidence device could not be confirmed.');
     assertScope(assetDeviceId, requestEpoch);
@@ -387,13 +387,13 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
     const log = await read<Json>(owner.device, '/' + encodeURIComponent(owner.pipeline.id) + '/runs/' +
       encodeURIComponent(owner.run.id) + '/commands/' + encodeURIComponent(owner.command.key) + '/logs',
       '&attemptId=' + encodeURIComponent(parameters.attemptId));
-    const proof = log.result && readPipelineProof(log.result.message, log.result.truncated);
+    const proof = log.result ? readPipelineProof(log.result.message, log.result.truncated) : null;
     if (proof?.sourceCommit !== owner.run.sourceCommit || !proof?.cases.some(item => item.evidence.includes(reference)))
       throw Error('Evidence is absent from this run’s saved report.');
     assertScope(owner.device.deviceId, requestEpoch);
     const response = await transport.requestScopedRemoteRaw({ deviceId: assetDeviceId },
       '/remote-access/api/assets/read?deviceId=' + encodeURIComponent(assetDeviceId), {
-        method: 'POST', body: { reference, sessionId: asset.sessionId, agentId: attempt.task.agentId }, timeoutMs: 30000,
+        method: 'POST', body: { reference, sessionId: asset.sessionId, employeeId: attempt.task.employeeId }, timeoutMs: 30000,
       }).catch(error => {
         if (epoch === requestEpoch && (error as {status?: number}).status === 403) forgetDevice(assetDeviceId);
         throw error;
@@ -409,7 +409,7 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
       await response.body?.cancel(); throw Error('Screenshot exceeds preview size.');
     }
     if (!response.body) throw Error('Screenshot body is unavailable.');
-    const reader = response.body.getReader(), chunks: Uint8Array[] = []; let bytes = 0;
+    const reader = response.body.getReader(), chunks: ArrayBuffer[] = []; let bytes = 0;
     try {
       while (true) {
         assertScope(assetDeviceId, requestEpoch);
@@ -418,7 +418,7 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
         if (chunk.done) break;
         bytes += chunk.value.byteLength;
         if (bytes > limit) throw Error('Screenshot exceeds preview size.');
-        chunks.push(chunk.value);
+        chunks.push(new Uint8Array(chunk.value).buffer);
       }
     } catch (error) { await reader.cancel().catch(() => undefined); throw error; }
     finally { reader.releaseLock(); }

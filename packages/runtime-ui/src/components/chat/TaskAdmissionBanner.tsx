@@ -17,7 +17,7 @@ import {
 type Props = {
   taskId: string | null;
   sessionId: string | null;
-  agentId: string;
+  employeeId: string;
   executionStatus?: string | null;
   userStopped?: boolean;
   awaitingClarification?: boolean;
@@ -34,7 +34,7 @@ type ActiveTask = {
 type DelegatedExecution = {
   role?: string;
   managerDeviceId?: string;
-  managerAgentId?: string;
+  managerEmployeeId?: string;
   employeeId?: string;
   originSessionId?: string;
 };
@@ -45,11 +45,11 @@ const taskAdmissionKey = (
   deviceId?: string | null,
   sessionId?: string | null,
   identityKey?: string,
-  agentId?: string
+  employeeId?: string
 ) => [
   'task-admission',
   identityKey,
-  agentId,
+  employeeId,
   deviceId || 'local',
   taskId,
   sessionId || 'no-session',
@@ -58,7 +58,7 @@ const taskAdmissionKey = (
 export function TaskAdmissionBanner({
   taskId,
   sessionId,
-  agentId,
+  employeeId,
   executionStatus,
   userStopped = false,
   awaitingClarification = false,
@@ -68,7 +68,7 @@ export function TaskAdmissionBanner({
   const queryClient = useQueryClient();
   const identity = useTaskQueryIdentity();
   const queryKey = taskId
-    ? taskAdmissionKey(taskId, deviceId, sessionId, identity.key, agentId)
+    ? taskAdmissionKey(taskId, deviceId, sessionId, identity.key, employeeId)
     : ['task-admission', 'disabled'];
   useLiveTaskChanges(
     Boolean(taskId) && identity.ready,
@@ -85,7 +85,7 @@ export function TaskAdmissionBanner({
     queryFn: async () => {
       if (!taskId) return null;
       const scope = {
-        agentId,
+        employeeId,
         ...(sessionId ? { sessionId } : {}),
         ...(deviceId ? { deviceId } : {}),
         persistExecution: false,
@@ -204,7 +204,7 @@ export function TaskAdmissionBanner({
       if (
         !taskId ||
         delegation.role !== 'employee' ||
-        !delegation.managerAgentId ||
+        !delegation.managerEmployeeId ||
         !delegation.managerDeviceId ||
         !delegation.employeeId ||
         !delegation.originSessionId
@@ -213,7 +213,7 @@ export function TaskAdmissionBanner({
       const result = await executeTool({
         toolName: 'p1_employee',
         args: { action: 'update', employee_id: delegation.employeeId, taskId, priority: 'p0' },
-        agentId: delegation.managerAgentId,
+        employeeId: delegation.managerEmployeeId,
         deviceId: delegation.managerDeviceId,
         sessionId: delegation.originSessionId,
         userInitiated: true,
@@ -224,7 +224,7 @@ export function TaskAdmissionBanner({
     },
     onSuccess: () =>
       queryClient.invalidateQueries({
-        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId, identity.key, agentId),
+        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId, identity.key, employeeId),
       }),
   });
 
@@ -240,7 +240,7 @@ export function TaskAdmissionBanner({
           task_id: taskId,
           run_id: query.data.latestRunId,
         },
-        agentId,
+        employeeId,
         ...(sessionId ? { sessionId } : {}),
         ...(deviceId ? { deviceId } : {}),
         userInitiated: true,
@@ -253,7 +253,7 @@ export function TaskAdmissionBanner({
     onSuccess: async () => {
       setReviewOpen(false);
       await queryClient.invalidateQueries({
-        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId, identity.key, agentId),
+        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId, identity.key, employeeId),
       });
     },
   });
@@ -298,7 +298,7 @@ export function TaskAdmissionBanner({
     queued &&
     task.priority !== 'p0' &&
     delegation.role === 'employee' &&
-    Boolean(delegation.managerAgentId && delegation.managerDeviceId && delegation.originSessionId);
+    Boolean(delegation.managerEmployeeId && delegation.managerDeviceId && delegation.originSessionId);
   const detailDialog =
     reviewOpen && typeof document !== 'undefined'
       ? ReactDOM.createPortal(

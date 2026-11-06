@@ -79,7 +79,7 @@ async function openGuestAuthority(input){
  assertEndpointFresh();assertSocketOwner();
  const handshake=await ipc(null,8000);
 
- const observation={checkedAt:Date.now(),deviceId:check.deviceId,physicalHost:check.physicalHost,sourceCommit:generation.gitCommit,generationId:generation.id,deviceFingerprint:fingerprint,packageSha256:input.packageSha256,sdkState:handshake.ready?'ready':'blocked',sdkReason:handshake.ready?'none':'auth-denied',scopeState:'missing',agentId:null,taskId:null,sessionId:null,records:[]};
+ const observation={checkedAt:Date.now(),deviceId:check.deviceId,physicalHost:check.physicalHost,sourceCommit:generation.gitCommit,generationId:generation.id,deviceFingerprint:fingerprint,packageSha256:input.packageSha256,sdkState:handshake.ready?'ready':'blocked',sdkReason:handshake.ready?'none':'auth-denied',scopeState:'missing',employeeId:null,taskId:null,sessionId:null,records:[]};
  async function finalizeObservation(){
   assertEndpointFresh();assertSocketOwner();
   const current=await inventory(),active=current.generations?.find(g=>g.id===current.activeGenerationId&&g.live);
@@ -87,36 +87,36 @@ async function openGuestAuthority(input){
   assertEndpointFresh();assertSocketOwner();observation.checkedAt=Date.now();return observation;
  }
  const validId=value=>typeof value==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(value);
- if(scope&&(typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).some(k=>!['agentId','taskId','sessionId','searchRoot','searchFile','searchPattern','taskName','proxyPort','proxyModel','delegationEmployeeId'].includes(k))))throw Error('Closed protected canonical feature context required');
+ if(scope&&(typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).some(k=>!['employeeId','taskId','sessionId','searchRoot','searchFile','searchPattern','taskName','proxyPort','proxyModel','delegationEmployeeId'].includes(k))))throw Error('Closed protected canonical feature context required');
  // Capability comes only from this authenticated loaded server, never source
  // provenance. Preserve any already-admitted canonical scope and attempted IDs;
  // missing support cannot authorize a probe, reset an attempt or release custody.
  if(input.requireValidationRejection&&!handshake.validationRejection){
   observation.sdkState='blocked';observation.sdkReason='validation-rejection-unavailable';
-  if(check.scope&&['agentId','taskId','sessionId'].every(k=>validId(check.scope[k])))for(const key of ['agentId','taskId','sessionId'])observation[key]=check.scope[key];
+  if(check.scope&&['employeeId','taskId','sessionId'].every(k=>validId(check.scope[k])))for(const key of ['employeeId','taskId','sessionId'])observation[key]=check.scope[key];
   return {ready:false,generation,observation:await finalizeObservation()};
  }
- if(!scope||!['agentId','taskId','sessionId'].every(k=>validId(scope[k])))return {ready:false,generation,observation:await finalizeObservation()};
- function payload(name,args,executionId){return {jsonrpc:'2.0',id:executionId,method:'tools/call',params:{name,arguments:{...args,x_aglit_ai_tool_reason:reason,x_aglit_ai_risk_score:0}},context:{agentId:scope.agentId,sessionId:scope.sessionId},_meta:{source:'operator_diagnostic',sessionId:scope.sessionId,conversationSessionId:scope.sessionId,useDesktopApprovals:true,requestedToolExecutionId:executionId}};}
- const call=async(name,args,id,timeout=15000)=>ipc({method:'POST',path:'/agents/'+encodeURIComponent(scope.agentId)+'/tools/execute',body:payload(name,args,id)},timeout);
+ if(!scope||!['employeeId','taskId','sessionId'].every(k=>validId(scope[k])))return {ready:false,generation,observation:await finalizeObservation()};
+ function payload(name,args,executionId){return {jsonrpc:'2.0',id:executionId,method:'tools/call',params:{name,arguments:{...args,x_aglit_ai_tool_reason:reason,x_aglit_ai_risk_score:0}},context:{employeeId:scope.employeeId,sessionId:scope.sessionId},_meta:{source:'operator_diagnostic',sessionId:scope.sessionId,conversationSessionId:scope.sessionId,useDesktopApprovals:true,requestedToolExecutionId:executionId}};}
+ const call=async(name,args,id,timeout=15000)=>ipc({method:'POST',path:'/agents/'+encodeURIComponent(scope.employeeId)+'/tools/execute',body:payload(name,args,id)},timeout);
  const unpack=response=>{const r=response?.result??response;let value=r?._meta?.result??r?.structuredContent;if(!value){try{value=JSON.parse(r?.content?.find(c=>c.type==='text')?.text);}catch{}}return value;};
  const taskResponse=await call('p1_task',{action:'get',taskId:scope.taskId},crypto.randomUUID());const taskResult=unpack(taskResponse),task=taskResult?.task;
  // Configuration supplies routing only. The existing runtime task and its original
  // chat must prove that exact binding before any terminal/search invocation.
- if(taskResult?.success!==true||taskResult.taskId!==undefined&&taskResult.taskId!==scope.taskId||task?.id!==scope.taskId||task.chatTarget?.deviceId!==check.deviceId||task.chatTarget?.agentId!==scope.agentId||task.chatTarget?.sessionId!==scope.sessionId)return {ready:false,generation,observation:await finalizeObservation()};
+ if(taskResult?.success!==true||taskResult.taskId!==undefined&&taskResult.taskId!==scope.taskId||task?.id!==scope.taskId||task.chatTarget?.deviceId!==check.deviceId||task.chatTarget?.employeeId!==scope.employeeId||task.chatTarget?.sessionId!==scope.sessionId)return {ready:false,generation,observation:await finalizeObservation()};
  // Employees already own this canonical chat API but need not have the manager's
  // p1_chat tool. Keep the configured authenticated SDK connection and its normal
  // enrolled agent/device/session authorization; do not add a tool grant/fallback.
- const query=new URLSearchParams({agentId:scope.agentId,deviceId:check.deviceId,
+ const query=new URLSearchParams({employeeId:scope.employeeId,deviceId:check.deviceId,
   includeMessages:'false',includeToolExecutions:'false',includeFullToolData:'false',
   messageLimit:'1',toolExecutionLimit:'1'});
  const chat=await ipc({method:'GET',path:'/chats/'+encodeURIComponent(scope.sessionId)+'?'+query.toString()});
  const conversation=chat?.conversation;
  const chatTasks=[conversation?.taskId,conversation?.sessionContext?.taskId].filter(value=>value!==undefined&&value!==null);
- if(chat?.success!==true||conversation?.id!==scope.sessionId||conversation.agentId!==scope.agentId||
+ if(chat?.success!==true||conversation?.id!==scope.sessionId||conversation.employeeId!==scope.employeeId||
     conversation.sessionContext?.deviceId!==check.deviceId||!chatTasks.length||
     chatTasks.some(taskId=>taskId!==scope.taskId))return {ready:false,generation,observation:await finalizeObservation()};
- observation.agentId=scope.agentId;observation.taskId=scope.taskId;observation.sessionId=scope.sessionId;
+ observation.employeeId=scope.employeeId;observation.taskId=scope.taskId;observation.sessionId=scope.sessionId;
  if(['paused','cancelled','canceled'].includes(task.status)||task.pauseUntil||task.pausedUntil){observation.scopeState='paused';return {ready:false,generation,observation:await finalizeObservation()};}
  observation.scopeState='ready';
  return {ready:true,task,observation,finalizeObservation,readPrivate,root,ipcDir,fs,path,crypto,sdk,configBytes,configFile,endpointStamp,generation,assertEndpointFresh,assertSocketOwner,inventory,call,unpack,payload,ipc,scope};

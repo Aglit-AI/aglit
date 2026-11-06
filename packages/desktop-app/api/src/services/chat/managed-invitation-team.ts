@@ -7,7 +7,7 @@ type Workspace = {
   workspaceId: string;
   displayName: string;
   employeeTeams?: Array<{ id: string; name: string; managerDeviceId: string; icDeviceIds: string[] }>;
-  deviceAssignments?: Array<{ agentId: string; primaryLaptopDeviceId: string }>;
+  deviceAssignments?: Array<{ employeeId: string; primaryLaptopDeviceId: string }>;
   retiredEmployeeDeviceIds?: string[];
 };
 
@@ -32,11 +32,11 @@ export function projectManagedInvitationTeam(
   if (!workspace.companyId || new Set(deviceIds).size !== deviceIds.length ||
       deviceIds.some(id => devices.filter(device => device.deviceId === id).length !== 1) ||
       workspace.retiredEmployeeDeviceIds?.includes(team.managerDeviceId) ||
-      assignments.length !== 1 || !assignments[0].agentId?.trim())
+      assignments.length !== 1 || !assignments[0].employeeId?.trim())
     throw Error('Canonical local invitation target unavailable');
   const manager = devices.find(device => device.deviceId === team.managerDeviceId)!;
   const boxes = manager.emailTaskTriggers?.enabled === true
-    ? (manager.agentEmailBoxes ?? []).filter(box => box.agentId === assignments[0].agentId) : [];
+    ? (manager.agentEmailBoxes ?? []).filter(box => box.employeeId === assignments[0].employeeId) : [];
   if (boxes.length > 1) throw Error('Ambiguous invitation sender');
   const mailbox = boxes[0];
   for (const value of [mailbox?.emailAlias, mailbox?.actualEmail])
@@ -46,7 +46,7 @@ export function projectManagedInvitationTeam(
   return {
     teamId: team.id, teamName: team.name, companyId: workspace.companyId,
     workspaceId: workspace.workspaceId, workspaceName: workspace.displayName,
-    managerDeviceId: team.managerDeviceId, managerAgentId: assignments[0].agentId,
+    managerDeviceId: team.managerDeviceId, managerEmployeeId: assignments[0].employeeId,
     managerName: manager.deviceName,
     managerEmail: mailbox?.emailAlias || `${manager.deviceName.toLowerCase()}@aglit.ai`,
     ...(mailbox?.actualEmail ? { managerMailboxEmail: mailbox.actualEmail } : {}),

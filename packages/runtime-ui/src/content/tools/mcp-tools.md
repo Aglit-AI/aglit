@@ -56,7 +56,7 @@ INTEGRATE_RESPONSE=$(curl -sS -X POST "${API}/agents/root-agent/tools/execute" \
     },
     "context": {
       "sessionId": "mcp-docs-session",
-      "agentId": "root-agent"
+      "employeeId": "root-agent"
     },
     "_meta": {
       "sessionId": "mcp-docs-session",

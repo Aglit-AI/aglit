@@ -8,6 +8,7 @@ export type DeploymentEnv = {
   AGLIT_AUTH_BUILTIN_PROVIDERS?: string;
   AGLIT_AUTH_PROVIDERS?: string;
   AGLIT_SELF_HOSTED_LOGIN_DOMAINS?: string;
+  AGLIT_ACCOUNT_CLIENT_ORIGINS?: string;
   SESSION_HMAC_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   GOOGLE_LOGIN_CLIENT_ID?: string;
@@ -86,7 +87,10 @@ export function deploymentPolicy(env: DeploymentEnv) {
   const loginDomains = (env.AGLIT_SELF_HOSTED_LOGIN_DOMAINS ?? '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
   if ((!selfHosted && loginDomains.length) || loginDomains.some(value => !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}$/.test(value)))
     throw Error('Invalid self-hosted login domains');
-  return { mode, selfHosted, billing, allowLoopback, builtinIds, oidc, loginDomains };
+  let clientOrigins:string[]=[];
+  if(env.AGLIT_ACCOUNT_CLIENT_ORIGINS){const value=JSON.parse(env.AGLIT_ACCOUNT_CLIENT_ORIGINS);if(!selfHosted||!Array.isArray(value)||value.length>16||value.some(o=>typeof o!=='string'||secureAuthUrl(o,allowLoopback).origin!==o))throw Error('Invalid account client origins');clientOrigins=value;}
+  return { mode, selfHosted, billing, allowLoopback, builtinIds, oidc, loginDomains, clientOrigins };
+
 }
 export function validateDeploymentEnvironment(env: DeploymentEnv): string[] {
   const policy = deploymentPolicy(env);

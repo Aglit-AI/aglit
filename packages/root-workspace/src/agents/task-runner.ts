@@ -13,7 +13,7 @@ import {
   MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
 } from '@aglit-ai/types';
 
-export const TASK_RUNNER_AGENT_ID = 'task-runner-agent';
+export const TASK_RUNNER_EMPLOYEE_ID = 'task-runner-agent';
 
 const TASK_RUNNER_TOOLS: ToolId[] = [
   'p1_codex_browser',
@@ -54,7 +54,7 @@ const mapProfile = (
 });
 
 export const TASK_RUNNER_AGENT: AgentConfig = {
-  id: TASK_RUNNER_AGENT_ID,
+  id: TASK_RUNNER_EMPLOYEE_ID,
   name: 'Task Runner',
   version: 2,
   shortDescription: 'Hidden restricted agent for task execution.',

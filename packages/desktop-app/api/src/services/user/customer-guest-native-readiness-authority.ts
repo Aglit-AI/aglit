@@ -13,7 +13,7 @@ export type CustomerGuestNativeReadinessStatus = {
   validatedAt?: number; imageAssetUri?: string;
 };
 type Challenge = {
-  agentId: string; sessionId: string; owner: string; invocation: string; configuration: string; taskId?: string;
+  employeeId: string; sessionId: string; owner: string; invocation: string; configuration: string; taskId?: string;
   expiresAt: number; createHash: string; captureHash: string; url: string;
   sawCreate: boolean; status: CustomerGuestNativeReadinessStatus;
 };
@@ -33,9 +33,9 @@ export class CustomerGuestNativeReadinessAuthority {
   private readonly removeTerminalObserver: () => void;
   constructor(private readonly deps: Dependencies) {
     held?.dispose(); held = this;
-    this.removeTerminalObserver = onSessionTerminalState((sessionId, agentId, reason) => {
+    this.removeTerminalObserver = onSessionTerminalState((sessionId, employeeId, reason) => {
       const challenge = this.challenges.get(sessionId);
-      if (!challenge || (agentId && challenge.agentId !== agentId)) return;
+      if (!challenge || (employeeId && challenge.employeeId !== employeeId)) return;
       if (reason === 'completed' && challenge.status.state === 'validated') return;
       challenge.status = { state: 'revoked', sessionId, reason: 'owner-or-invocation-changed' };
     });
@@ -52,7 +52,7 @@ export class CustomerGuestNativeReadinessAuthority {
     if (local) {
       const receipt = await this.deps.storage.get<Record<string, unknown>>('customer-local-guest-configuration-v1', 'agent');
       if (!matchesCustomerGuestLocalConfigurationReceipt(receipt, local)) throw new Error('Configured native guest owner required');
-      return { agentId: receipt.agentId, fingerprint: digest(JSON.stringify({ local, receipt })), localInstallationId: local.installationId, ownerEmail: undefined as string | undefined };
+      return { employeeId: receipt.employeeId, fingerprint: digest(JSON.stringify({ local, receipt })), localInstallationId: local.installationId, ownerEmail: undefined as string | undefined };
     }
     const [{ OAuthStorageHelper }, { readCustomerHostOwner }] = await Promise.all([import('../core/oauth-storage-schema'), import('./customer-host-owner')]);
     const sessions = await this.deps.storage.get<import('../core/oauth-storage-schema').UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
@@ -62,10 +62,10 @@ export class CustomerGuestNativeReadinessAuthority {
     await readCustomerHostOwner(this.deps.storage, principal);
     const receipt = await this.deps.storage.get<Record<string, unknown>>('customer-guest-configuration', 'agent');
     if (!receipt || receipt.version !== 1 || receipt.ownerId !== principal.ownerId || receipt.ownerEmail !== principal.ownerEmail ||
-      typeof receipt.agentId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(receipt.agentId)) throw new Error('Configured guest owner required');
-    return { agentId: receipt.agentId, fingerprint: digest(JSON.stringify({ principal, receipt })), localInstallationId: undefined as string | undefined, ownerEmail: principal.ownerEmail };
+      typeof receipt.employeeId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(receipt.employeeId)) throw new Error('Configured guest owner required');
+    return { employeeId: receipt.employeeId, fingerprint: digest(JSON.stringify({ principal, receipt })), localInstallationId: undefined as string | undefined, ownerEmail: principal.ownerEmail };
   }
-  private async configuredAgent(): Promise<string> { return (await this.configuredBinding()).agentId; }
+  private async configuredAgent(): Promise<string> { return (await this.configuredBinding()).employeeId; }
   private async publicStatus(status: CustomerGuestNativeReadinessStatus): Promise<CustomerGuestNativeReadinessStatus> {
     const binding = await this.configuredBinding();
     if (status.state === 'validated' && this.challenges.get(status.sessionId ?? '')?.configuration !== binding.fingerprint)
@@ -73,10 +73,10 @@ export class CustomerGuestNativeReadinessAuthority {
     return { ...status, ...(binding.localInstallationId ? { local_installation_id: binding.localInstallationId } : {}) };
   }
   private async resolveSession(): Promise<string | undefined | null> {
-    const agentId = await this.configuredAgent();
+    const employeeId = await this.configuredAgent();
     const { getActiveProviderInvocations } = await import('../chat/chat-orchestrator-service');
     const sessions = [...new Set(getActiveProviderInvocations(true, 'runtime').filter(entry =>
-      entry.agentId === agentId && entry.status === 'active' && entry.providerProcessAlive === true &&
+      entry.employeeId === employeeId && entry.status === 'active' && entry.providerProcessAlive === true &&
       ['codex', 'claude'].includes(String(entry.provider))).map(entry => entry.sessionId).filter((id): id is string => typeof id === 'string'))];
     if (sessions.length !== 1) return sessions.length > 1 ? null : undefined;
     await this.authorize(sessions[0]); return sessions[0];
@@ -89,10 +89,10 @@ export class CustomerGuestNativeReadinessAuthority {
     const { getActiveProviderInvocations, getProviderInvocationEntry } = await import('../chat/chat-orchestrator-service');
     // Runtime scope excludes durable/synthetic records from another process generation.
     const live = getActiveProviderInvocations(true, 'runtime').filter(entry =>
-      entry.sessionId === sessionId && entry.agentId === conversation?.agentId &&
+      entry.sessionId === sessionId && entry.employeeId === conversation?.employeeId &&
       entry.status === 'active' && entry.providerProcessAlive === true &&
       ['codex', 'claude'].includes(String(entry.provider)));
-    if (!conversation?.agentId || conversation.agentId !== await this.configuredAgent() || live.length !== 1) return;
+    if (!conversation?.employeeId || conversation.employeeId !== await this.configuredAgent() || live.length !== 1) return;
     const entry = getProviderInvocationEntry(live[0].streamId);
     // Bind the held CLI process handle, not a turn/stream timestamp. A next turn
     // on this process retains its lease; a replacement CLI cannot inherit it.
@@ -102,21 +102,21 @@ export class CustomerGuestNativeReadinessAuthority {
     if (!lease) { lease = randomUUID(); this.processLeases.set(handle, lease); }
     const binding = await this.configuredBinding();
     const taskId = conversation.taskId || (conversation.sessionContext as { taskId?: string })?.taskId;
-    return { owner: JSON.stringify(owner), agentId: conversation.agentId, configuration: binding.fingerprint, taskId,
+    return { owner: JSON.stringify(owner), employeeId: conversation.employeeId, configuration: binding.fingerprint, taskId,
       invocation: JSON.stringify([lease, entry.pid, live[0].provider]), pendingApproval: live[0].hasPendingApproval, paused: live[0].pausedByUser };
   }
   /** Historical proof is not authority to execute in a completed conversation. */
   private async assertHistorical(challenge: Challenge): Promise<boolean> {
     const binding = await this.configuredBinding();
-    if (binding.agentId !== challenge.agentId || binding.fingerprint !== challenge.configuration) return false;
+    if (binding.employeeId !== challenge.employeeId || binding.fingerprint !== challenge.configuration) return false;
     const conversation = await this.deps.chats.getConversationById(challenge.sessionId, null, {
       includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
     });
     const [{ wasSessionUserCancelled, getActiveProviderInvocations, getProviderInvocationEntry }, { readSessionTerminalReason }] = await Promise.all([
       import('../chat/chat-orchestrator-service'), import('../../runtime/desktop-conversation-lifecycle'),
     ]);
-    if (!conversation || conversation.id !== challenge.sessionId || conversation.agentId !== challenge.agentId || wasSessionUserCancelled(challenge.sessionId)) return false;
-    const terminal = readSessionTerminalReason(challenge.sessionId, challenge.agentId);
+    if (!conversation || conversation.id !== challenge.sessionId || conversation.employeeId !== challenge.employeeId || wasSessionUserCancelled(challenge.sessionId)) return false;
+    const terminal = readSessionTerminalReason(challenge.sessionId, challenge.employeeId);
     if (terminal !== null && terminal !== 'completed') return false;
     const taskId = conversation.taskId || (conversation.sessionContext as { taskId?: string })?.taskId;
     if (taskId !== challenge.taskId) return false;
@@ -128,7 +128,7 @@ export class CustomerGuestNativeReadinessAuthority {
     // The current runtime map is native-owned. Durable/other-generation records do
     // not qualify; a new process handle cannot adopt a completed challenge.
     for (const live of getActiveProviderInvocations(true, 'runtime').filter(entry =>
-      entry.sessionId === challenge.sessionId && entry.agentId === challenge.agentId && ['codex', 'claude'].includes(String(entry.provider)))) {
+      entry.sessionId === challenge.sessionId && entry.employeeId === challenge.employeeId && ['codex', 'claude'].includes(String(entry.provider)))) {
       const entry = getProviderInvocationEntry(live.streamId), handle = entry?.process?.kill;
       if (!handle || !entry?.pid || entry.syntheticPendingApproval ||
         JSON.stringify([this.processLeases.get(handle), entry.pid, live.provider]) !== challenge.invocation) return false;
@@ -145,7 +145,7 @@ export class CustomerGuestNativeReadinessAuthority {
     }
     let current;
     try { current = await this.scope(challenge.sessionId); } catch { /* deny */ }
-    if (!current || current.agentId !== challenge.agentId || current.owner !== challenge.owner || current.invocation !== challenge.invocation || current.configuration !== challenge.configuration) {
+    if (!current || current.employeeId !== challenge.employeeId || current.owner !== challenge.owner || current.invocation !== challenge.invocation || current.configuration !== challenge.configuration) {
       challenge.status = { state: 'revoked', sessionId: challenge.sessionId, reason: 'owner-or-invocation-changed' }; return false;
     }
     return challenge.status.state !== 'revoked';
@@ -162,10 +162,10 @@ export class CustomerGuestNativeReadinessAuthority {
       await this.assertCurrent(challenge);
       return this.publicStatus(challenge.status);
     }
-    const agentId = await this.configuredAgent();
-    const validated = [...this.challenges.values()].filter(challenge => challenge.agentId === agentId && challenge.status.state === 'validated');
+    const employeeId = await this.configuredAgent();
+    const validated = [...this.challenges.values()].filter(challenge => challenge.employeeId === employeeId && challenge.status.state === 'validated');
     if (validated.length === 1) { await this.assertCurrent(validated[0]); return this.publicStatus(validated[0].status); }
-    const existing = [...this.challenges.values()].filter(challenge => challenge.agentId === agentId);
+    const existing = [...this.challenges.values()].filter(challenge => challenge.employeeId === employeeId);
     if (existing.length === 1) { await this.assertCurrent(existing[0]); return this.publicStatus(existing[0].status); }
     return this.publicStatus({ state: 'waiting-for-native-onboarding', reason: 'start-chat' });
   }
@@ -189,16 +189,16 @@ export class CustomerGuestNativeReadinessAuthority {
       status: { state: 'validating', sessionId, reason: 'browser-action-pending' } };
     // A newly authorized live validation supersedes this configured agent's
     // completed history, so cold-reopen evidence cannot resolve an old session.
-    for (const [id, prior] of this.challenges) if (id !== sessionId && prior.agentId === current.agentId) this.challenges.delete(id);
+    for (const [id, prior] of this.challenges) if (id !== sessionId && prior.employeeId === current.employeeId) this.challenges.delete(id);
     this.challenges.set(sessionId, challenge);
     try {
       if (!await this.assertCurrent(challenge)) return this.publicStatus(challenge.status);
       const [{ container }, { ToolsProviderService }] = await Promise.all([import('tsyringe'), import('../tool/tools-provider-service')]);
       const result = await container.resolve(ToolsProviderService).executeTool('p1_chat', {
-        action: 'queue_message', agent_id: current.agentId, session_id: sessionId,
+        action: 'queue_message', employee_id: current.employeeId, session_id: sessionId,
         resume_inactive_session: false, focus: false,
         message: 'Validate native browser setup inside this VM in this same conversation. Keep normal approvals. Use your native cua_repl js tool (or p1_codex_browser execute with Claude). Run the following two JavaScript calls exactly, separately and in order; read the native documentation returned by the first before the second. Do not alter the code, substitute screenshots, reuse existing user tabs, or retry a failed mutation. If a permission or API is unavailable, report that actual blocker. Leave the disposable validation tab visible for review. After the browser capture, use the native computer tool to capture an actual nonblank app screenshot, and prefer the canonical p1_terminal tool to print exactly AGLIT_FRESH_TERMINAL_' + nonce + ' with exit status zero. Do not substitute model prose or a browser screenshot for either result. Finish with a normal reply only after all actual tools complete.\nFirst call:\n' + createCode + '\nSecond call:\n' + captureCode,
-      }, { id: randomUUID(), agentId: current.agentId, sessionId, metadata: { userInitiated: true } });
+      }, { id: randomUUID(), employeeId: current.employeeId, sessionId, metadata: { userInitiated: true } });
       if (result.isError) challenge.status = { state: 'waiting-for-native-onboarding', sessionId, reason: 'browser-action-rejected' };
       await this.assertCurrent(challenge);
     } catch {
@@ -209,7 +209,7 @@ export class CustomerGuestNativeReadinessAuthority {
   }
   async observe(context: NativeControlContext, projection: NativeControlProjection, frame?: { data: string; mimeType: string }, nativeDenied = false): Promise<void> {
     const challenge = this.challenges.get(context.sessionId);
-    if (!challenge || challenge.agentId !== context.agentId || challenge.status.state !== 'validating') return;
+    if (!challenge || challenge.employeeId !== context.employeeId || challenge.status.state !== 'validating') return;
     const hash = projection.arguments.code_sha256;
     if (hash !== challenge.createHash && hash !== challenge.captureHash) return;
     if (!await this.assertCurrent(challenge)) return;
@@ -226,7 +226,7 @@ export class CustomerGuestNativeReadinessAuthority {
     // printed by the model. The image exists only after frame/target validation.
     if (!challenge.sawCreate || meta.appId !== 'com.google.Chrome' || meta.url !== challenge.url ||
       typeof meta.tabId !== 'string' || !/^[1-9][0-9]{0,15}$/.test(meta.tabId) || !Number.isSafeInteger(Number(meta.tabId)) ||
-      typeof meta.imageAssetUri !== 'string' || !meta.imageAssetUri.startsWith(`/session-assets/${encodeURIComponent(context.agentId)}/${encodeURIComponent(context.sessionId)}/native-control/browser/`) ||
+      typeof meta.imageAssetUri !== 'string' || !meta.imageAssetUri.startsWith(`/session-assets/${encodeURIComponent(context.employeeId)}/${encodeURIComponent(context.sessionId)}/native-control/browser/`) ||
       (Array.isArray(meta.evidenceDiagnostics) && meta.evidenceDiagnostics.length)) {
       challenge.status = { state: 'waiting-for-native-onboarding', sessionId: challenge.sessionId, reason: 'browser-action-rejected' }; return;
     }

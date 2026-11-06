@@ -76,7 +76,7 @@ export function mountCustomerWindowsStoreBilling(options: { window: () => Browse
               if (request.action === 'catalog') {
                 const plan = request.plan ?? 'monthly', product = WINDOWS_STORE_PRODUCTS[plan];
                 if (reply.plan !== plan || reply.storeId !== product.storeId || reply.billingPeriod !== product.billingPeriod || typeof reply.price !== 'string' || !reply.price.trim() || reply.price.length > 256 || typeof reply.trialAvailable !== 'boolean') { complete(new Error('Selected subscription unavailable in Microsoft Store')); return; }
-                complete(undefined, { price: reply.price, trialAvailable: reply.trialAvailable, plan, storeId: reply.storeId, billingPeriod: reply.billingPeriod });
+                complete(undefined, { price: reply.price, trialAvailable: reply.trialAvailable, plan, storeId: product.storeId, billingPeriod: product.billingPeriod });
               } else if (reply.cancelled === true) complete(undefined, { cancelled: true });
               else if (typeof reply.storeKey === 'string' && reply.storeKey.length > 0 && reply.storeKey.length <= 16384) complete(undefined, { storeKey: reply.storeKey });
               else complete(new Error('Store purchase details are unavailable. Try Restore purchases.'));

@@ -28,7 +28,7 @@ const cases = [
   id: entry.id,
   title: entry.title,
   preview: 'Local component acceptance sample',
-  agentId: 'preview-agent',
+  employeeId: 'preview-agent',
   agentName: 'Preview Agent',
   lastActivity: new Date().toISOString(),
   messageCount: 1,

@@ -2,7 +2,7 @@ import { RuntimeApiEndpoint, type OpenAiCodexRealtimeVoice } from '@aglit-ai/typ
 import type { RuntimeAPI } from '../api/runtime-api';
 
 export type CodexVoiceScope = {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   runtimeDeviceId?: string | null;
 };
@@ -14,7 +14,7 @@ export function createCodexVoiceTransport(
   request: RuntimeAPI['requestEndpoint'],
   callId = crypto.randomUUID()
 ) {
-  const target = { agentId: scope.agentId, sessionId: scope.sessionId, callId };
+  const target = { employeeId: scope.employeeId, sessionId: scope.sessionId, callId };
   const query = scope.runtimeDeviceId ? { deviceId: scope.runtimeDeviceId } : undefined;
   const controller = new AbortController();
   let offered = false;

@@ -42,7 +42,7 @@ export type RemoteRouteInputs = Readonly<{
   target: Readonly<{
     deviceId: string | null;
     workspaceId: string | null;
-    agentId: string | null;
+    employeeId: string | null;
     sessionId: string | null;
     deviceSource: "query" | "agent" | "cookie" | null;
     explicitDevice: boolean;
@@ -99,7 +99,7 @@ export const isRemoteRequest = (request: Request): boolean => {
   return url.pathname === REMOTE_PIPELINE_DEVICE_CATALOG_PATH ||
     url.pathname === '/auth/session/sync' ||
     url.pathname === "/" ||
-    /^\/(?:remote-access|employees|workspaces)(?:\/|$)/.test(url.pathname) ||
+    /^\/(?:remote-access|devices|employees|workspaces)(?:\/|$)/.test(url.pathname) ||
     (safe && [
       "/api/workspace-branding/logo",
       "/workspace-branding/logo",
@@ -139,13 +139,13 @@ export const resolveRemoteRouteInputs = (
   const realtime = matchManagedDeviceRealtimeAuthRoute(method, pathname);
   const match = matchRemoteBrowserRoute(pathname);
   const params = match?.params as
-    | { employeeId?: string; workspaceId?: string; sessionId?: string }
+    | { deviceId?: string; workspaceId?: string; sessionId?: string }
     | undefined;
   const safe = method === "GET" || method === "HEAD";
   const isPage =
     safe &&
     (pathname === "/remote-access" ||
-      pathname === "/employees" ||
+      pathname === "/devices" ||
       Boolean(match));
   const isExplicitLogin = isRoot && url.searchParams.get("login") === "1";
   const cookies = parseRemoteCookies(request.headers.get("cookie"));
@@ -177,8 +177,7 @@ export const resolveRemoteRouteInputs = (
     const value = segments[index + 1];
     if (!value) continue;
     if (
-      segments[index] === "devices" ||
-      (segments[index] === "employees" && !["assets", "icons"].includes(value))
+      segments[index] === "devices" && !["assets", "icons"].includes(value)
     ) {
       add(devices, value);
       pathDevice ??= id(value);
@@ -190,7 +189,7 @@ export const resolveRemoteRouteInputs = (
     if (segments[index] === "agents") pathAgent ??= value;
   }
   const agents = [
-    ...url.searchParams.getAll("agentId"),
+    ...url.searchParams.getAll("employeeId"),
     ...url.searchParams.getAll("agent"),
     ...(pathAgent ? [pathAgent] : []),
   ];
@@ -226,7 +225,7 @@ export const resolveRemoteRouteInputs = (
   const bearer = extractBearerCredential(request.headers);
   const isStatic =
     safe &&
-    /^(?:\/remote-access|\/employees)\/(?:assets|icons)(?:\/|$)/.test(pathname);
+    /^(?:\/remote-access|\/devices)\/(?:assets|icons)(?:\/|$)/.test(pathname);
   let publicCapability: RemoteRouteInputs["publicCapability"] = null;
   if (method === "OPTIONS") publicCapability = "preflight";
   else if (safe && rawPathname === "/health") publicCapability = "health";
@@ -291,7 +290,7 @@ export const resolveRemoteRouteInputs = (
         pathWorkspace ||
         headerWorkspace?.trim() ||
         null,
-      agentId: realtime?.agentId || agents[0]?.trim() || null,
+      employeeId: realtime?.employeeId || agents[0]?.trim() || null,
       sessionId:
         realtime?.sessionId ||
         params?.sessionId ||

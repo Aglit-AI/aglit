@@ -36,7 +36,7 @@ export function useUserNotificationAttention(enabled: boolean, accountScopeKey: 
         return;
       const attention = record.attention;
       if (
-        !attention.agentId ||
+        !attention.employeeId ||
         !attention.sessionId ||
         !attention.deviceId
       )

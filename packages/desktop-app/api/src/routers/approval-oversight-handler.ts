@@ -27,7 +27,7 @@ export function createApprovalOversightHandlers(deps: {
     snapshot.requesterEmail.toLowerCase() === scope.actorEmail.toLowerCase();
   const checkedRead = async (scope: Scope) => {
     const snapshot = await deps.read(scope);
-    for (const key of ['agentId', 'sessionId', 'deviceId', 'workspaceId'] as const) {
+    for (const key of ['employeeId', 'sessionId', 'deviceId', 'workspaceId'] as const) {
       if (snapshot.context[key] !== scope[key]) throw new Error('Original scope changed');
     }
     return snapshot;
@@ -101,7 +101,7 @@ export function createApprovalOversightHandlers(deps: {
             'Original request authorization or hold prevents this decision.'
           );
         const original = snapshot.actions.find(
-          row => row.id === id && row.agentId === scope.agentId && row.sessionId === scope.sessionId
+          row => row.id === id && row.employeeId === scope.employeeId && row.sessionId === scope.sessionId
         );
         if (!original || original.status !== 'pending') return outcome('already_resolved');
         if (original.type === 'manual')
@@ -112,7 +112,7 @@ export function createApprovalOversightHandlers(deps: {
         if (!eligible(scope, snapshot))
           return outcome('denied', 'Original request is now held or unavailable.');
         const beforeConfirmation = snapshot.actions.find(
-          row => row.id === id && row.agentId === scope.agentId && row.sessionId === scope.sessionId
+          row => row.id === id && row.employeeId === scope.employeeId && row.sessionId === scope.sessionId
         );
         if (!beforeConfirmation || beforeConfirmation.status !== 'pending')
           return outcome('already_resolved');
@@ -125,7 +125,7 @@ export function createApprovalOversightHandlers(deps: {
         if (!eligible(scope, snapshot))
           return outcome('denied', 'Original request is now held or unavailable.');
         const current = snapshot.actions.find(
-          row => row.id === id && row.agentId === scope.agentId && row.sessionId === scope.sessionId
+          row => row.id === id && row.employeeId === scope.employeeId && row.sessionId === scope.sessionId
         );
         if (!current || current.status !== 'pending') return outcome('already_resolved');
         if (!sameRequest(current, original))

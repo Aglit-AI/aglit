@@ -28,7 +28,7 @@ object ChatExample extends App {
   )
   val api = new ChatsApi(ApiInvoker(cfg))
 
-  val body = CreateChatRequest(agentId = Some("root-agent"), initialText = Some("Hello from @aglit-ai/sdk-scala"))
+  val body = CreateChatRequest(employeeId = Some("root-agent"), initialText = Some("Hello from @aglit-ai/sdk-scala"))
   val resp = api.createChat(body)
   println(s"chat id ${resp.chat.flatMap(_.id)}")
 }

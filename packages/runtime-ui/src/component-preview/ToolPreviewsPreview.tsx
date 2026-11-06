@@ -38,7 +38,7 @@ export default function ToolPreviewsPreview() {
         <div className="grid grid-cols-1 gap-4 min-[560px]:grid-cols-2">
           {cases.map((item, index) => {
             const args = { action: item.action, ...item.args, x_aglit_ai_tool_reason: item.reason };
-            const execution = { id: `preview-${index}`, toolName: item.tool, arguments: args,
+            const execution = { id: `preview-${index}`, filePath: '', toolName: item.tool, arguments: args,
               result: response ? item.result : undefined, isError: false,
               timestamp: new Date('2026-11-02T16:00:00Z'),
               metadata: { displayName: item.name, toolReason: item.reason, ...('metadata' in item ? item.metadata : {}) },

@@ -1,13 +1,13 @@
-import { modelProxyAction } from '../setup/model-proxy-action';
+import { useAgentSettingsAction, useAgentSettingsDeviceId } from './agent-settings-action';
+import { modelProxyAction as executeModelProxyAction } from '../setup/model-proxy-action';
 import { customerOAuthUnsupportedProviders } from '../../../../host-setup-shared/src/contracts/customer-oauth-account';
 import { CustomerProviderModelSelection } from '../../../../host-setup-shared/src/ui/CustomerProviderModelSelection';
 import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import { ProviderSetupDialog } from '../setup/ProviderSetupDialog';
 import { useEffect, useState } from 'react';
-import { RuntimeApiEndpoint, providerDisplayLabel, type Provider, type RuntimeApi } from '@aglit-ai/types';
+import { providerDisplayLabel, type Provider, type RuntimeApi } from '@aglit-ai/types';
 import { GlassSelectMenu } from '../shared/GlassSelectMenu';
 import { customerProviderLabels } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
-import { getRuntimeAPI } from '../../api/runtime-api';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
@@ -19,21 +19,25 @@ import { ProviderIcon } from './ProviderIcon';
 type Catalog = { models: { id: string; name: string; provider: string }[]; defaultModel: string | null };
 type Account = RuntimeApi.ModelConnectionSnapshot['connections'][number];
 interface Props {
-  agentId: string; provider: Provider | null; model: string; onChange(provider: Provider, model: string): void;
+  employeeId: string; provider: Provider | null; model: string; onChange(provider: Provider, model: string): void;
   connectionId?: string | null; onConnectionChange?(id: string | null): void;
   showAccountControls?: boolean; disabled?: boolean; appearance?: 'light' | 'dark'; onValidityChange?(valid: boolean): void;
   useModelProxy?: boolean; onModelProxyChange?(enabled: boolean): void;
 }
-export function ProviderModelSelector({ agentId, provider, model, onChange, connectionId = null, onConnectionChange,
+export function ProviderModelSelector({ employeeId, provider, model, onChange, connectionId = null, onConnectionChange,
   disabled = false, appearance = 'dark', onValidityChange, useModelProxy = false, onModelProxyChange, showAccountControls = true }: Props) {
   const { user } = useAuth();
+  const settingsDeviceId = useAgentSettingsDeviceId();
+  const agentSettingsAction = useAgentSettingsAction();
+  const modelProxyAction = (args: Parameters<typeof executeModelProxyAction>[0]) => executeModelProxyAction({...args,employee_id:args.employee_id??employeeId},settingsDeviceId);
   const [proxyOpen, setProxyOpen] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
-  const localDesktop = !getRemoteRuntime().enabled && typeof window !== 'undefined' && typeof (window as unknown as { electronAPI?: { invoke?: unknown } }).electronAPI?.invoke === 'function';
+  const localDesktop = !settingsDeviceId && !getRemoteRuntime().enabled && typeof window !== 'undefined' && typeof (window as unknown as { electronAPI?: { invoke?: unknown } }).electronAPI?.invoke === 'function';
   const settingsOpen = useSettingsStore(state => state.isOpen);
-  const deviceId = useRemoteScopeStore(state => state.deviceId), epoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const routeDeviceId = useRemoteScopeStore(state => state.deviceId), epoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const deviceId = settingsDeviceId ?? routeDeviceId;
   const [attempt, setAttempt] = useState(0), [failure, setFailure] = useState<string | null>(null);
-  const scope = JSON.stringify([agentId, deviceId, epoch, attempt, useModelProxy, connectionId, settingsOpen, user?.id ?? user?.email ?? null]);
+  const scope = JSON.stringify([employeeId, deviceId, epoch, attempt, useModelProxy, connectionId, settingsOpen, user?.id ?? user?.email ?? null]);
   const [result, setResult] = useState<{ scope: string; catalog: Catalog | null; accounts?: Account[]; proxyingEnabled: boolean; supportsProxySelection: boolean; localProxyId?: string; proxyName: string } | null>(null);
   const loaded = result?.scope === scope, catalog = loaded ? result.catalog : null;
   useEffect(() => {
@@ -41,9 +45,9 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
     const timeout = setTimeout(() => { setFailure(scope); controller.abort(); }, 15000);
     setFailure(null);
     void Promise.all([
-      modelProxyAction({model_action:'catalog',agent_id:agentId,...(result?.supportsProxySelection?{use_model_proxy:useModelProxy,connection_id:connectionId}:{})}).then(value=>value.catalog_result),
+      modelProxyAction({model_action:'catalog',employee_id:employeeId,...(result?.supportsProxySelection?{use_model_proxy:useModelProxy,connection_id:connectionId}:{})}).then(value=>value.catalog_result),
       isMobileNativeRuntimeView() ? Promise.resolve(null) : modelProxyAction({model_action:'list'}).then(value=>value.snapshot).catch(()=>null),
-          getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT, { input: { agentId }, signal: controller.signal }).catch(() => null),
+          agentSettingsAction('overview',employeeId).catch(() => null),
     ]).then(([value, proxy, agent]) => {
       if (!value?.success || value.catalog && (!Array.isArray(value.catalog.models))) throw Error('Invalid catalog');
       if (!controller.signal.aborted) setResult({ scope, catalog: value.catalog,
@@ -54,7 +58,7 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
         supportsProxySelection: typeof value.proxyingEnabled === 'boolean' });
     }).catch(() => { if (!controller.signal.aborted) setFailure(scope); }).finally(() => clearTimeout(timeout));
     return () => { controller.abort(); clearTimeout(timeout); };
-  }, [agentId, scope, useModelProxy]);
+  }, [employeeId, scope, useModelProxy]);
   const accounts = loaded ? result.accounts : undefined;
   const localProxy = accounts?.find(value => value.id === result?.localProxyId && value.available && value.models.length);
   const directModels = accounts ? accounts.filter(account => account.kind === 'local' && account.available && !account.id.startsWith('local:pool:')).flatMap(account => account.models) : catalog?.models;

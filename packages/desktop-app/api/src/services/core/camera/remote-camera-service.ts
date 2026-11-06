@@ -25,7 +25,7 @@ type RemoteCameraStreamStatus = 'pending' | 'running' | 'stopped' | 'error';
 
 export interface RemoteCameraStreamState {
   streamId: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   label: string;
   fps: number;
@@ -47,7 +47,7 @@ export interface RemoteCameraStreamState {
 }
 
 export interface RemoteCameraStartParams {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   streamId?: string;
   fps?: number;
@@ -103,7 +103,7 @@ export class RemoteCameraService {
     const label = params.label?.trim() || 'Camera';
     const streamState: RemoteCameraStreamState = {
       streamId,
-      agentId: params.agentId,
+      employeeId: params.employeeId,
       sessionId: params.sessionId,
       label,
       fps: params.fps ?? 5,
@@ -264,10 +264,10 @@ export class RemoteCameraService {
       };
 
       // Publish to live stream
-      await this.liveStreamController.publishEvent(stream.agentId, stream.sessionId, {
+      await this.liveStreamController.publishEvent(stream.employeeId, stream.sessionId, {
         streamId: stream.streamId,
         sessionId: stream.sessionId,
-        agentId: stream.agentId,
+        employeeId: stream.employeeId,
         appId: 'remote-camera',
         appName: 'Camera',
         windowId: stream.streamId,
@@ -278,14 +278,14 @@ export class RemoteCameraService {
 
       // Persist snapshot
       await this.liveStreamController.persistStreamSnapshot({
-        agentId: stream.agentId,
+        employeeId: stream.employeeId,
         sessionId: stream.sessionId,
         streamId: stream.streamId,
         streamType: 'app',
         snapshot: {
           streamId: stream.streamId,
           sessionId: stream.sessionId,
-          agentId: stream.agentId,
+          employeeId: stream.employeeId,
           appId: 'remote-camera',
           appName: 'Camera',
           windowId: stream.streamId,
@@ -333,9 +333,9 @@ export class RemoteCameraService {
   /**
    * Stop all streams for a session
    */
-  async stopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
+  async stopStreamsForSession(employeeId: string, sessionId: string): Promise<void> {
     const targets = Array.from(this.streams.values()).filter(
-      stream => stream.agentId === agentId && stream.sessionId === sessionId
+      stream => stream.employeeId === employeeId && stream.sessionId === sessionId
     );
 
     for (const stream of targets) {
@@ -408,10 +408,10 @@ export class RemoteCameraService {
     status: 'running' | 'ended' | 'error'
   ): Promise<void> {
     const timestamp = Date.now();
-    await this.liveStreamController.publishEvent(stream.agentId, stream.sessionId, {
+    await this.liveStreamController.publishEvent(stream.employeeId, stream.sessionId, {
       streamId: stream.streamId,
       sessionId: stream.sessionId,
-      agentId: stream.agentId,
+      employeeId: stream.employeeId,
       appId: 'remote-camera',
       appName: 'Camera',
       windowId: stream.streamId,
@@ -421,14 +421,14 @@ export class RemoteCameraService {
     });
 
     await this.liveStreamController.persistStreamSnapshot({
-      agentId: stream.agentId,
+      employeeId: stream.employeeId,
       sessionId: stream.sessionId,
       streamId: stream.streamId,
       streamType: 'app',
       snapshot: {
         streamId: stream.streamId,
         sessionId: stream.sessionId,
-        agentId: stream.agentId,
+        employeeId: stream.employeeId,
         appId: 'remote-camera',
         appName: 'Camera',
         windowId: stream.streamId,
@@ -456,8 +456,8 @@ export class RemoteCameraService {
 
     const match = relative.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/?(.*)$/);
     if (match) {
-      const [, agentId, sessionId, remaining] = match;
-      const encodedAgent = encodeURIComponent(agentId);
+      const [, employeeId, sessionId, remaining] = match;
+      const encodedAgent = encodeURIComponent(employeeId);
       const encodedSession = encodeURIComponent(sessionId);
       const encodedRest = remaining
         ? remaining

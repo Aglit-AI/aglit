@@ -12,10 +12,10 @@ export const PRIVATE_SITES: readonly PrivateSite[] = sites;
 const devices = normalizeManagedDeviceRegistry(registry);
 
 /** Existing original-device assignment supplies the SDK owner; visitors never select it. */
-export function privateSiteAgentId(site: PrivateSite, workspaceId: string): string | undefined {
+export function privateSiteEmployeeId(site: PrivateSite, workspaceId: string): string | undefined {
   const device = devices.find(entry => entry.deviceId === site.deviceId);
   const matches = device?.workspaces?.filter(entry => entry.workspaceId === workspaceId) ?? [];
-  return matches.length === 1 ? matches[0].primaryAssistantAgentId : undefined;
+  return matches.length === 1 ? matches[0].primaryAssistantEmployeeId : undefined;
 }
 
 export const privateSiteHostname = (site: PrivateSite): string =>

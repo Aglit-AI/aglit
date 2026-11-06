@@ -5,6 +5,20 @@ import productCopy from '../../product-copy.json';
  */
 export const en = {
   translation: {
+    devicesPage: {
+      connectedSmartHome: {
+        capabilityLabels: {
+          colorModes: 'Color modes',
+          effects: 'Effects',
+          minMireds: 'Minimum color temperature',
+          maxMireds: 'Maximum color temperature',
+          brightness: 'Brightness',
+          colorTemp: 'Color temperature',
+          onOff: 'On/off',
+        },
+        moreCount: '+{{count}} more',
+      },
+    },
     common: {
       action: {
         save: 'Save',
@@ -1386,7 +1400,7 @@ export const en = {
       details: {
         importSource: 'Import Source',
         importedAt: 'Imported At',
-        originalAgentId: 'Original Agent ID',
+        originalEmployeeId: 'Original Agent ID',
         sourceUrl: 'Source URL',
       },
       detailsTab: {
@@ -3077,7 +3091,7 @@ export const en = {
         description: 'Description',
         toolId: 'Tool ID',
         version: 'Version',
-        agentId: 'Agent ID',
+        employeeId: 'Agent ID',
         message: 'Message',
         role: 'Role',
         baseAgent: 'Base Agent',
@@ -3091,7 +3105,7 @@ export const en = {
         cloneFrom: 'Clone From',
         importUrl: 'Import URL',
         importOwner: 'Import Owner',
-        importAgentId: 'Import Agent',
+        importEmployeeId: 'Import Agent',
         systemPrompt: 'System Prompt',
         examplePhrases: 'Example Phrases',
         securitySettings: 'Security Settings',
@@ -3520,7 +3534,7 @@ export const en = {
         template: 'Template',
         clonedFrom: 'Cloned From',
         exitCode: 'Exit Code',
-        agentId: 'Agent ID',
+        employeeId: 'Agent ID',
         provider: 'Provider',
         taskId: 'Task ID',
         profileId: 'Profile ID',
@@ -5053,7 +5067,7 @@ export const en = {
         overview: {
           streamId: 'Stream ID',
           sessionId: 'Session ID',
-          agentId: 'Agent ID',
+          employeeId: 'Agent ID',
           appId: 'App ID',
           appName: 'App Name',
           windowId: 'Window ID',

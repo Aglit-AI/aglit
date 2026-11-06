@@ -1,5 +1,5 @@
 import type { ComputerSetupResourceOffer } from './customer-computer-resources';
-import {customerWindowsConfiguredAgentIdPattern} from './customer-windows-configured-agent';
+import {customerWindowsConfiguredEmployeeIdPattern} from './customer-windows-configured-agent';
 /** Presentation only. The MAS producer additionally requires native admission;
  * neither this enum nor a renderer claim grants VM/runtime authority. */
 export const customerMacHostPlatformSchema={type:'object',additionalProperties:false,required:['supported','os','vmEngine'],properties:{supported:{const:true},os:{const:'mac'},vmEngine:{enum:['tart','apple-virtualization']}}} as const;
@@ -49,32 +49,32 @@ export interface CustomerLocalDraft {
 /** Main-owned completion only; never a renderer claim or runtime authorization. */
 export const customerLocalNativeSetupCompleteSchema = {
   type: 'object', additionalProperties: false,
-  required: ['kind', 'uid', 'installationId', 'hostBinding', 'vmId', 'enrollmentRevision', 'agentId'],
+  required: ['kind', 'uid', 'installationId', 'hostBinding', 'vmId', 'enrollmentRevision', 'employeeId'],
   properties: {
     kind: { const: 'customer-local-native-setup-complete-v1' },
     uid: { type: 'integer', minimum: 1 },
     installationId: { type: 'string', format: 'uuid' },
     hostBinding: { type: 'string', pattern: '^customer-mac:[a-f0-9]{64}$' },
     vmId: { type: 'string', pattern: '^aglit-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' },
-    enrollmentRevision: { type: 'string', format: 'uuid' }, agentId: { type: 'string', format: 'uuid' },
+    enrollmentRevision: { type: 'string', format: 'uuid' }, employeeId: { type: 'string', format: 'uuid' },
   },
 } as const;
 export type CustomerLocalNativeSetupComplete = Readonly<{
   kind: 'customer-local-native-setup-complete-v1'; uid: number; installationId: string;
-  hostBinding: string; vmId: string; enrollmentRevision: string; agentId: string;
+  hostBinding: string; vmId: string; enrollmentRevision: string; employeeId: string;
 }>;
 export function parseCustomerLocalNativeSetupComplete(value: unknown): CustomerLocalNativeSetupComplete {
   const v = value as CustomerLocalNativeSetupComplete;
   const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
   if (!v || typeof v !== 'object' || Array.isArray(v) ||
-      Object.keys(v).sort().join(',') !== 'agentId,enrollmentRevision,hostBinding,installationId,kind,uid,vmId' ||
+      Object.keys(v).sort().join(',') !== 'employeeId,enrollmentRevision,hostBinding,installationId,kind,uid,vmId' ||
       v.kind !== 'customer-local-native-setup-complete-v1' || !Number.isSafeInteger(v.uid) || v.uid < 1 ||
-      [v.installationId, v.enrollmentRevision, v.agentId, v.hostBinding, v.vmId].some(item => typeof item !== 'string') ||
-      !uuid.test(v.installationId) || !uuid.test(v.enrollmentRevision) || !uuid.test(v.agentId) ||
+      [v.installationId, v.enrollmentRevision, v.employeeId, v.hostBinding, v.vmId].some(item => typeof item !== 'string') ||
+      !uuid.test(v.installationId) || !uuid.test(v.enrollmentRevision) || !uuid.test(v.employeeId) ||
       !/^customer-mac:[a-f0-9]{64}$/.test(v.hostBinding) || !v.vmId.startsWith('aglit-') || !uuid.test(v.vmId.slice(6)))
     throw Error('Mini computer enrollment receipt does not match its original identity');
   return Object.freeze({ kind: v.kind, uid: v.uid, installationId: v.installationId,
-    hostBinding: v.hostBinding, vmId: v.vmId, enrollmentRevision: v.enrollmentRevision, agentId: v.agentId });
+    hostBinding: v.hostBinding, vmId: v.vmId, enrollmentRevision: v.enrollmentRevision, employeeId: v.employeeId });
 }
 export interface CustomerLocalDetection {
   provider: CustomerLocalProvider;
@@ -93,13 +93,13 @@ export const customerWindowsActivationSchema = {
   type: 'object', additionalProperties: false, required: ['state'],
   properties: {
     state: { enum: ['bootstrapping', 'waiting-for-codex-installation', 'installed', 'error'] },
-    agentId: { type: 'string', pattern: customerWindowsConfiguredAgentIdPattern },
+    employeeId: { type: 'string', pattern: customerWindowsConfiguredEmployeeIdPattern },
   },
-  if: { required: ['agentId'] }, then: { properties: { state: { const: 'installed' } } },
+  if: { required: ['employeeId'] }, then: { properties: { state: { const: 'installed' } } },
 } as const;
 export interface CustomerWindowsActivationCheckpoint {
   state: 'bootstrapping' | 'waiting-for-codex-installation' | 'installed' | 'error';
-  agentId?: string;
+  employeeId?: string;
 }
 export const customerWindowsApplicationBootstrapSchema = {
   oneOf: [
@@ -134,13 +134,13 @@ export type CustomerWindowsApplicationBootstrap = {
 export function parseCustomerWindowsActivation(value: unknown): CustomerWindowsActivationCheckpoint {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Native Windows setup checkpoint unavailable');
   const v = value as Record<string, unknown>;
-  if (Object.keys(v).some(key => !['state', 'agentId'].includes(key)) ||
+  if (Object.keys(v).some(key => !['state', 'employeeId'].includes(key)) ||
       !customerWindowsActivationSchema.properties.state.enum.some(state => state === v.state) ||
-      (v.agentId !== undefined && (v.state !== 'installed' || typeof v.agentId !== 'string' ||
-        !new RegExp(customerWindowsActivationSchema.properties.agentId.pattern).test(v.agentId))))
+      (v.employeeId !== undefined && (v.state !== 'installed' || typeof v.employeeId !== 'string' ||
+        !new RegExp(customerWindowsActivationSchema.properties.employeeId.pattern).test(v.employeeId))))
     throw new Error('Closed native Windows setup checkpoint required');
   return { state: v.state as CustomerWindowsActivationCheckpoint['state'],
-    ...(v.agentId !== undefined ? { agentId: v.agentId as string } : {}) };
+    ...(v.employeeId !== undefined ? { employeeId: v.employeeId as string } : {}) };
 }
 export function parseCustomerWindowsApplicationBootstrap(value: unknown, sourceCommit: string, version: string): CustomerWindowsApplicationBootstrap {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Native Windows app setup receipt unavailable');
@@ -197,7 +197,7 @@ export interface CustomerLocalSetupState {
     runtime?: { state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; error?: string };
     configuration?: {
       state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'waiting-for-codex-installation' | 'ready' | 'error';
-      agentId?: string;
+      employeeId?: string;
     };
   };
 }
@@ -235,7 +235,7 @@ export function parseCustomerNativeValidation(value: unknown, installationId: st
 /** A configured guest can open its product UI to perform native onboarding.
  * This does not promote installation to validated readiness. */
 export function canOpenCustomerHostProduct(setup: CustomerLocalSetupState): boolean {
-  return setup.vm.state === 'enrolled' && Boolean(setup.vm.configuration?.agentId) &&
+  return setup.vm.state === 'enrolled' && Boolean(setup.vm.configuration?.employeeId) &&
     ['installed', 'ready'].includes(setup.vm.configuration?.state ?? '') &&
     setup.vm.runtime?.state === 'ready' &&
     // Windows tool readiness belongs to Desktop and cannot block reconnecting

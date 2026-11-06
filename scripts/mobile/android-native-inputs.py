@@ -43,16 +43,25 @@ with (build / "build.lock").open("w") as lock:
     missing = [TARGETS[abi] for abi in abis if TARGETS[abi] not in installed]
     if missing:
         raise SystemExit("Provision Rust targets before building: rustup target add " + " ".join(missing))
+    from android_native_cache import input_signature, load_cache, store_cache, native_commands
     for abi in abis:
-        subprocess.run([sys.executable, str(ROOT / "scripts/mobile/build-codex-embed.py"),
-                        "--build-dir", str(build), "--android-ndk", str(args.ndk),
-                        "--target", TARGETS[abi], "--release", "--jobs", "2"], check=True, env=environment)
         proxy = build / "proxy" / abi
-        subprocess.run([sys.executable, str(ROOT / "scripts/mobile/cli-proxy-embed/build.py"),
-                        "--source-archive", str(Path.home() / ".aglit-ai/toolchains/cliproxyapi-ceb045a129d43f805e93a5e4aef3a59b108f34f7.tar.gz"),
-                        "--go", str(Path.home() / ".aglit-ai/toolchains/go1.26.10/bin/go"),
-                        "--output", str(proxy), "--cache-root", str(build / "go-cache"),
-                        "--target", "android", "--android-abi", abi, "--android-ndk", str(args.ndk)], check=True, env=environment)
+        commands = native_commands(ROOT, build, args.ndk, abi)
+        signature = input_signature(ROOT, build, args.ndk, environment, commands)
+        cached = load_cache(build, abi, signature)
+        if not cached and os.environ.get("AGLIT_ANDROID_NATIVE_CACHE_ONLY") == "1":
+            raise SystemExit("Verified completed native inputs required for cache-only validation: " + abi)
+        if cached:
+            print("[native-inputs] Verified completed native inputs for " + abi, flush=True)
+        else:
+            for command in commands:
+                subprocess.run(command, check=True, env=environment)
+            # Cargo can initialize its lock on the first successful preparation.
+            signature = input_signature(ROOT, build, args.ndk, environment, commands)
+            store_cache(build, abi, signature, {
+                "kind": "native-commands-completed",
+                "sourceCommit": os.environ.get("AGLIT_PACKAGE_CD_SOURCE_COMMIT"),
+            })
         shutil.copyfile(proxy / "CLIProxyAPI-LICENSE", build / "licenses/CLIProxyAPI-LICENSE")
         libraries = build / "jniLibs" / abi
         libraries.mkdir(parents=True, exist_ok=True)

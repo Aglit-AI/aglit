@@ -74,14 +74,14 @@ export function disposeAllDesktopServiceInstances(): void {
   }
 }
 
-const DEVICE_LATEST_FRAME_AGENT_ID = 'root-agent';
+const DEVICE_LATEST_FRAME_EMPLOYEE_ID = 'root-agent';
 const DEVICE_LATEST_FRAME_SESSION_ID = 'device-latest-frame';
 const DEVICE_LATEST_FRAME_RELATIVE_PATH = ['desktop', 'latest.png'];
 const DEVICE_LATEST_FRAME_METADATA_RELATIVE_PATH = ['desktop', 'latest.json'];
 
 type PersistedRecordingState = {
   sessionId: string;
-  agentId?: string;
+  employeeId?: string;
   pid: number;
   outputPath: string;
   startTime: number;
@@ -432,7 +432,7 @@ export class DesktopService {
   private static readonly MAX_CAPTURE_CACHE_ENTRIES = 8;
   private static readonly MAX_CONSECUTIVE_CAPTURE_ERRORS = 3;
   private automation: IDesktopAutomation;
-  private sessionHistory: Map<string, Map<string, DesktopSessionRecord>> = new Map(); // agentId -> Map<sessionId, record>
+  private sessionHistory: Map<string, Map<string, DesktopSessionRecord>> = new Map(); // employeeId -> Map<sessionId, record>
   private storageManager: FileStorageManager;
   public desktopCapturerService: WindowRecordingService | null = null;
   private liveStreamStateService: StreamStateRepository | null = null;
@@ -560,7 +560,7 @@ export class DesktopService {
   async persistActiveRecording(recording: RecordingState): Promise<void> {
     const persisted: PersistedRecordingState = {
       sessionId: recording.sessionId,
-      agentId: recording.agentId,
+      employeeId: recording.employeeId,
       pid: recording.pid,
       outputPath: recording.outputPath,
       startTime: recording.startTime,
@@ -697,7 +697,7 @@ export class DesktopService {
         if (supervisor?.activeGenerationId !== generationId) return;
       }
       const cachedFramePath = this.storageManager.getFullFilePath([
-        'agents', DEVICE_LATEST_FRAME_AGENT_ID, 'sessions', DEVICE_LATEST_FRAME_SESSION_ID,
+        'agents', DEVICE_LATEST_FRAME_EMPLOYEE_ID, 'sessions', DEVICE_LATEST_FRAME_SESSION_ID,
         ...DEVICE_LATEST_FRAME_RELATIVE_PATH,
       ]);
       try {
@@ -720,7 +720,7 @@ export class DesktopService {
       const latestFramePath = this.storageManager.getFullFilePath(
         [
           'agents',
-          DEVICE_LATEST_FRAME_AGENT_ID,
+          DEVICE_LATEST_FRAME_EMPLOYEE_ID,
           'sessions',
           DEVICE_LATEST_FRAME_SESSION_ID,
           ...DEVICE_LATEST_FRAME_RELATIVE_PATH,
@@ -730,7 +730,7 @@ export class DesktopService {
       const latestMetadataPath = this.storageManager.getFullFilePath(
         [
           'agents',
-          DEVICE_LATEST_FRAME_AGENT_ID,
+          DEVICE_LATEST_FRAME_EMPLOYEE_ID,
           'sessions',
           DEVICE_LATEST_FRAME_SESSION_ID,
           ...DEVICE_LATEST_FRAME_METADATA_RELATIVE_PATH,
@@ -758,7 +758,7 @@ export class DesktopService {
             displayId: primaryDisplay.id,
             displayBounds: primaryDisplay.bounds,
             latestFramePath: `/session-assets/${encodeURIComponent(
-              DEVICE_LATEST_FRAME_AGENT_ID
+              DEVICE_LATEST_FRAME_EMPLOYEE_ID
             )}/${encodeURIComponent(DEVICE_LATEST_FRAME_SESSION_ID)}/${DEVICE_LATEST_FRAME_RELATIVE_PATH.map(
               segment => encodeURIComponent(segment)
             ).join('/')}`,
@@ -938,18 +938,18 @@ export class DesktopService {
     return this.automation instanceof MacOSDesktopAutomation ? this.automation : null;
   }
 
-  private getDesktopStreamKey(agentId: string, sessionId: string, streamId: string): string {
-    return `${agentId}:${sessionId}:${streamId}`;
+  private getDesktopStreamKey(employeeId: string, sessionId: string, streamId: string): string {
+    return `${employeeId}:${sessionId}:${streamId}`;
   }
 
   // Allow external callers (e.g., tools reusing frames) to bump activity
-  public touchStreamActivity(agentId: string, sessionId: string, streamId: string): void {
-    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+  public touchStreamActivity(employeeId: string, sessionId: string, streamId: string): void {
+    const key = this.getDesktopStreamKey(employeeId, sessionId, streamId);
     this.streamLastActivity.set(key, Date.now());
   }
 
-  public isDesktopStreamActive(agentId: string, sessionId: string, streamId: string): boolean {
-    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+  public isDesktopStreamActive(employeeId: string, sessionId: string, streamId: string): boolean {
+    const key = this.getDesktopStreamKey(employeeId, sessionId, streamId);
     return this.activeDesktopStreams.has(key) && this.desktopStreamCaptureTargets.has(key);
   }
 
@@ -984,8 +984,8 @@ export class DesktopService {
 
     const match = relative.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/?(.*)$/);
     if (match) {
-      const [, agentId, sessionId, remaining] = match;
-      const encodedAgent = encodeURIComponent(agentId);
+      const [, employeeId, sessionId, remaining] = match;
+      const encodedAgent = encodeURIComponent(employeeId);
       const encodedSession = encodeURIComponent(sessionId);
       const encodedRest = remaining
         ? remaining
@@ -1002,7 +1002,7 @@ export class DesktopService {
 
   private async persistLatestDeviceDesktopFrame(params: {
     hostPath: string;
-    sourceAgentId: string;
+    sourceEmployeeId: string;
     sourceSessionId: string;
     sourceStreamId: string;
     sourceFramePath: string;
@@ -1012,7 +1012,7 @@ export class DesktopService {
       const latestFramePath = this.storageManager.getFullFilePath(
         [
           'agents',
-          DEVICE_LATEST_FRAME_AGENT_ID,
+          DEVICE_LATEST_FRAME_EMPLOYEE_ID,
           'sessions',
           DEVICE_LATEST_FRAME_SESSION_ID,
           ...DEVICE_LATEST_FRAME_RELATIVE_PATH,
@@ -1022,7 +1022,7 @@ export class DesktopService {
       const latestMetadataPath = this.storageManager.getFullFilePath(
         [
           'agents',
-          DEVICE_LATEST_FRAME_AGENT_ID,
+          DEVICE_LATEST_FRAME_EMPLOYEE_ID,
           'sessions',
           DEVICE_LATEST_FRAME_SESSION_ID,
           ...DEVICE_LATEST_FRAME_METADATA_RELATIVE_PATH,
@@ -1035,12 +1035,12 @@ export class DesktopService {
         JSON.stringify(
           {
             updatedAt: new Date(params.timestamp).toISOString(),
-            sourceAgentId: params.sourceAgentId,
+            sourceEmployeeId: params.sourceEmployeeId,
             sourceSessionId: params.sourceSessionId,
             sourceStreamId: params.sourceStreamId,
             sourceFramePath: params.sourceFramePath,
             latestFramePath: `/session-assets/${encodeURIComponent(
-              DEVICE_LATEST_FRAME_AGENT_ID
+              DEVICE_LATEST_FRAME_EMPLOYEE_ID
             )}/${encodeURIComponent(DEVICE_LATEST_FRAME_SESSION_ID)}/${DEVICE_LATEST_FRAME_RELATIVE_PATH.map(
               segment => encodeURIComponent(segment)
             ).join('/')}`,
@@ -1055,7 +1055,7 @@ export class DesktopService {
   }
 
   public async ensureDesktopStreamStarted(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     streamId: string;
     label: string;
@@ -1079,7 +1079,7 @@ export class DesktopService {
       return;
     }
 
-    const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
+    const key = this.getDesktopStreamKey(params.employeeId, params.sessionId, params.streamId);
     const streamType = params.streamType ?? 'desktop';
     const shouldStartCaptureLoop = params.startCaptureLoop !== false;
     if (params.alwaysOn) {
@@ -1111,7 +1111,7 @@ export class DesktopService {
       }
 
       // Publish event without frame text - the UI will show a loading spinner
-      await this.liveStreamControllerService.publishEvent(params.agentId, params.sessionId, {
+      await this.liveStreamControllerService.publishEvent(params.employeeId, params.sessionId, {
         streamId: params.streamId,
         appId: identity.appId,
         windowId: identity.windowId,
@@ -1123,12 +1123,12 @@ export class DesktopService {
         timestamp: Date.now(),
         status: 'running',
         sessionId: params.sessionId,
-        agentId: params.agentId,
+        employeeId: params.employeeId,
       });
 
       const now = Date.now();
       await this.liveStreamControllerService.persistStreamSnapshot({
-        agentId: params.agentId,
+        employeeId: params.employeeId,
         sessionId: params.sessionId,
         streamId: params.streamId,
         streamType,
@@ -1147,7 +1147,7 @@ export class DesktopService {
           // No media - frames array is populated as frames arrive
           frames: [],
           sessionId: params.sessionId,
-          agentId: params.agentId,
+          employeeId: params.employeeId,
         },
       });
     }
@@ -1175,7 +1175,7 @@ export class DesktopService {
 
       if (shouldStartCaptureLoop && (!wasActive || targetChanged)) {
         void this.seedStreamFromCache({
-          agentId: params.agentId,
+          employeeId: params.employeeId,
           sessionId: params.sessionId,
           streamId: params.streamId,
           streamType,
@@ -1186,7 +1186,7 @@ export class DesktopService {
 
       if (shouldStartCaptureLoop && (targetChanged || !hasActiveCapture)) {
         void this.startDesktopStreamCaptureLoop({
-          agentId: params.agentId,
+          employeeId: params.employeeId,
           sessionId: params.sessionId,
           streamId: params.streamId,
           streamType,
@@ -1197,7 +1197,7 @@ export class DesktopService {
 
     console.log('[DesktopService] ensureDesktopStreamStarted timing', {
       sessionId: params.sessionId,
-      agentId: params.agentId,
+      employeeId: params.employeeId,
       streamId: params.streamId,
       streamType,
       captureTargetType: params.captureTarget?.type ?? null,
@@ -1211,11 +1211,11 @@ export class DesktopService {
   }
 
   public getCaptureTarget(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string
   ): DesktopStreamCaptureTarget | undefined {
-    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    const key = this.getDesktopStreamKey(employeeId, sessionId, streamId);
     return this.desktopStreamCaptureTargets.get(key);
   }
 
@@ -1223,11 +1223,11 @@ export class DesktopService {
    * Start the default desktop stream (primary display) for a session if needed.
    */
   public async ensureDefaultDesktopStream(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     options?: { label?: string; alwaysOn?: boolean }
   ): Promise<string | undefined> {
-    if (!agentId || !sessionId) {
+    if (!employeeId || !sessionId) {
       return undefined;
     }
 
@@ -1245,7 +1245,7 @@ export class DesktopService {
       const streamId = windowId;
       const label = options?.label ?? `Desktop (${primaryDisplay.id})`;
       await this.ensureDesktopStreamStarted({
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         label,
@@ -1268,8 +1268,8 @@ export class DesktopService {
    * This is used to keep capture loops alive when the session is busy
    * (user messages, model responses, tool executions, etc.).
    */
-  public markSessionActivity(agentId: string, sessionId: string, reason?: string): void {
-    const prefix = `${agentId}:${sessionId}:`;
+  public markSessionActivity(employeeId: string, sessionId: string, reason?: string): void {
+    const prefix = `${employeeId}:${sessionId}:`;
     const now = Date.now();
     let updated = false;
 
@@ -1296,7 +1296,7 @@ export class DesktopService {
 
     if (updated) {
       verboseLog(
-        `🔄 [DesktopService] Recorded session activity for ${agentId}/${sessionId}${
+        `🔄 [DesktopService] Recorded session activity for ${employeeId}/${sessionId}${
           reason ? ` (${reason})` : ''
         }`
       );
@@ -1304,7 +1304,7 @@ export class DesktopService {
   }
 
   async publishDesktopFrame(params: {
-    agentId?: string;
+    employeeId?: string;
     sessionId?: string;
     streamId?: string;
     hostPath: string;
@@ -1314,8 +1314,8 @@ export class DesktopService {
     if (!this.liveStreamControllerService) {
       return;
     }
-    const { agentId, sessionId, streamId, hostPath, metadata, forceFrameBroadcast } = params;
-    if (!agentId || !sessionId || !streamId) {
+    const { employeeId, sessionId, streamId, hostPath, metadata, forceFrameBroadcast } = params;
+    if (!employeeId || !sessionId || !streamId) {
       return;
     }
     if (typeof hostPath === 'string' && hostPath.startsWith('data:')) {
@@ -1349,7 +1349,7 @@ export class DesktopService {
     const timestamp = Date.now();
 
     // Get capture target to derive identity
-    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    const key = this.getDesktopStreamKey(employeeId, sessionId, streamId);
     let captureTarget = this.desktopStreamCaptureTargets.get(key);
 
     // If capture target is missing, try to auto-register based on metadata
@@ -1374,7 +1374,7 @@ export class DesktopService {
             windowName: metadata.windowTitle as string | undefined,
           };
           await this.ensureDesktopStreamStarted({
-            agentId,
+            employeeId,
             sessionId,
             streamId,
             label: (metadata.appName as string) || appId,
@@ -1389,7 +1389,7 @@ export class DesktopService {
             displayId,
           };
           await this.ensureDesktopStreamStarted({
-            agentId,
+            employeeId,
             sessionId,
             streamId,
             label: `Display ${displayId}`,
@@ -1453,12 +1453,12 @@ export class DesktopService {
     };
 
     await this.liveStreamControllerService.publishEvent(
-      agentId,
+      employeeId,
       sessionId,
       {
         streamId,
         sessionId,
-        agentId,
+        employeeId,
         appId: identity.appId,
         type: streamType,
         windowId: identity.windowId,
@@ -1471,14 +1471,14 @@ export class DesktopService {
 
     // Persist the frame path so we have a preview when reloading the session
     await this.liveStreamControllerService.persistStreamSnapshot({
-      agentId,
+      employeeId,
       sessionId,
       streamId,
       streamType,
       snapshot: {
         streamId,
         sessionId,
-        agentId,
+        employeeId,
         appId: identity.appId,
         type: streamType,
         windowId: identity.windowId,
@@ -1493,7 +1493,7 @@ export class DesktopService {
     if (streamType === 'desktop') {
       void this.persistLatestDeviceDesktopFrame({
         hostPath,
-        sourceAgentId: agentId,
+        sourceEmployeeId: employeeId,
         sourceSessionId: sessionId,
         sourceStreamId: streamId,
         sourceFramePath: framePath,
@@ -1503,7 +1503,7 @@ export class DesktopService {
   }
 
   async stopDesktopStream(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string,
     reason?: string,
@@ -1516,7 +1516,7 @@ export class DesktopService {
       );
       return;
     }
-    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    const key = this.getDesktopStreamKey(employeeId, sessionId, streamId);
     if (this.stoppingDesktopStreams.has(key)) {
       verboseLog(`🛑 [DesktopService] stopDesktopStream already in progress for ${key}`);
       return;
@@ -1540,7 +1540,7 @@ export class DesktopService {
         this.liveStreamControllerService
       ) {
         const existingStream = this.liveStreamControllerService.getStreamState(
-          agentId,
+          employeeId,
           sessionId
         )?.[streamId] as
           | {
@@ -1597,7 +1597,7 @@ export class DesktopService {
       const stopSnapshot = {
         streamId,
         sessionId,
-        agentId,
+        employeeId,
         appId: identity.appId,
         appName: identity.appName ?? 'Desktop',
         windowId: identity.windowId,
@@ -1611,7 +1611,7 @@ export class DesktopService {
       try {
         // Publish event without frame text - the status is enough.
         // The UI will show the last captured frame instead of "stream ended" text.
-        await this.liveStreamControllerService.publishEvent(agentId, sessionId, stopSnapshot);
+        await this.liveStreamControllerService.publishEvent(employeeId, sessionId, stopSnapshot);
       } catch (error) {
         console.warn(
           `⚠️ [DesktopService] Failed to publish stream stop event for ${streamId}:`,
@@ -1621,7 +1621,7 @@ export class DesktopService {
 
       try {
         await this.liveStreamControllerService.persistStreamSnapshot({
-          agentId,
+          employeeId,
           sessionId,
           streamId,
           streamType,
@@ -1642,12 +1642,12 @@ export class DesktopService {
    * Stop all desktop/app capture streams for a session.
    * Called during session termination to clean up resources and prevent CPU leak.
    */
-  async stopDesktopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
-    const prefix = `${agentId}:${sessionId}:`;
+  async stopDesktopStreamsForSession(employeeId: string, sessionId: string): Promise<void> {
+    const prefix = `${employeeId}:${sessionId}:`;
     const targets = new Set<string>();
 
     console.log(
-      `🛑 [DesktopService] stopAllStreamsForSession called for agent=${agentId}, session=${sessionId}`
+      `🛑 [DesktopService] stopAllStreamsForSession called for agent=${employeeId}, session=${sessionId}`
     );
     console.log(`   Looking for keys with prefix: "${prefix}"`);
     console.log(
@@ -1695,7 +1695,7 @@ export class DesktopService {
       }
       try {
         console.log(`   Stopping stream: ${streamId}`);
-        await this.stopDesktopStream(agentId, sessionId, streamId);
+        await this.stopDesktopStream(employeeId, sessionId, streamId);
       } catch (error) {
         console.warn(
           `⚠️ [DesktopService] Failed to stop desktop stream ${streamId} during session cleanup:`,
@@ -1742,8 +1742,8 @@ export class DesktopService {
    * This is used when a session is temporarily paused (e.g., waiting for tool approval)
    * so we can resume streaming later without rebuilding identity metadata.
    */
-  async pauseDesktopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
-    const prefix = `${agentId}:${sessionId}:`;
+  async pauseDesktopStreamsForSession(employeeId: string, sessionId: string): Promise<void> {
+    const prefix = `${employeeId}:${sessionId}:`;
     const targets = Array.from(this.activeDesktopStreams).filter(key => key.startsWith(prefix));
     const pausableTargets = targets.filter(key => !this.alwaysOnDesktopStreams.has(key));
 
@@ -1765,8 +1765,8 @@ export class DesktopService {
   /**
    * Resume capture loops that were previously paused for a session.
    */
-  async resumeDesktopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
-    const prefix = `${agentId}:${sessionId}:`;
+  async resumeDesktopStreamsForSession(employeeId: string, sessionId: string): Promise<void> {
+    const prefix = `${employeeId}:${sessionId}:`;
     const pausedKeys = Array.from(this.pausedDesktopStreams).filter(key => key.startsWith(prefix));
 
     if (!pausedKeys.length) {
@@ -1795,7 +1795,7 @@ export class DesktopService {
       }
 
       void this.startDesktopStreamCaptureLoop({
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         streamType,
@@ -1810,7 +1810,7 @@ export class DesktopService {
    * even after the agent session has ended.
    */
   async startInteractiveCapture(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     streamId: string;
     streamType: VisualDesktopStreamType;
@@ -1823,8 +1823,8 @@ export class DesktopService {
       return { success: false, message: 'Capture services not available' };
     }
 
-    const { agentId, sessionId, streamId, streamType, captureTarget } = params;
-    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    const { employeeId, sessionId, streamId, streamType, captureTarget } = params;
+    const key = this.getDesktopStreamKey(employeeId, sessionId, streamId);
     const label =
       params.label ??
       (captureTarget.type === 'display'
@@ -1842,7 +1842,7 @@ export class DesktopService {
       this.desktopStreamCaptureTargets.set(key, captureTarget);
       this.desktopStreamLabels.set(key, label);
       await this.stopDesktopCaptureForStream(key);
-      this.liveStreamControllerService!.setInteractiveMode(agentId, sessionId, streamId, true);
+      this.liveStreamControllerService!.setInteractiveMode(employeeId, sessionId, streamId, true);
       console.log(
         `[DesktopService] Reusing active interactive WebRTC transport for ${streamId} (${label})`
       );
@@ -1866,7 +1866,7 @@ export class DesktopService {
           });
           console.log('[DesktopService] preflightInteractiveCapture timing', {
             sessionId,
-            agentId,
+            employeeId,
             streamId,
             requestedTransport,
             totalMs: Date.now() - preflightStartedAt,
@@ -1880,7 +1880,7 @@ export class DesktopService {
         // from recreating the live-stream snapshot.
         const ensureStartedAt = Date.now();
         await this.ensureDesktopStreamStarted({
-          agentId,
+          employeeId,
           sessionId,
           streamId,
           label,
@@ -1922,7 +1922,7 @@ export class DesktopService {
         const startFrameCaptureStartedAt = Date.now();
         if (requestedTransport !== 'webrtc') {
           void this.startDesktopStreamCaptureLoop({
-            agentId,
+            employeeId,
             sessionId,
             streamId,
             streamType,
@@ -1932,11 +1932,11 @@ export class DesktopService {
         const startFrameCaptureKickoffMs = Date.now() - startFrameCaptureStartedAt;
 
         // Enable interactive mode for faster frame broadcasts
-        this.liveStreamControllerService!.setInteractiveMode(agentId, sessionId, streamId, true);
+        this.liveStreamControllerService!.setInteractiveMode(employeeId, sessionId, streamId, true);
 
         console.log('[DesktopService] startInteractiveCapture timing', {
           sessionId,
-          agentId,
+          employeeId,
           streamId,
           streamType,
           requestedTransport,
@@ -1998,9 +1998,9 @@ export class DesktopService {
    * Stop interactive capture mode for a stream.
    * This removes the interactive flag and resets the capture interval.
    */
-  stopInteractiveCapture(params: { agentId: string; sessionId: string; streamId: string }): void {
-    const { agentId, sessionId, streamId } = params;
-    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+  stopInteractiveCapture(params: { employeeId: string; sessionId: string; streamId: string }): void {
+    const { employeeId, sessionId, streamId } = params;
+    const key = this.getDesktopStreamKey(employeeId, sessionId, streamId);
 
     // Remove interactive mode flag
     this.interactiveStreams.delete(key);
@@ -2011,7 +2011,7 @@ export class DesktopService {
 
     // Disable interactive mode in live stream controller
     if (this.liveStreamControllerService) {
-      this.liveStreamControllerService.setInteractiveMode(agentId, sessionId, streamId, false);
+      this.liveStreamControllerService.setInteractiveMode(employeeId, sessionId, streamId, false);
     }
 
     if (!shouldCaptureSessionLiveStreams(sessionId)) {
@@ -2022,7 +2022,7 @@ export class DesktopService {
   }
 
   async seedInteractiveStreamFrame(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     streamId: string;
     streamType: VisualDesktopStreamType;
@@ -2038,7 +2038,7 @@ export class DesktopService {
         : (params.captureTarget.appName ?? params.captureTarget.appId ?? 'App'));
     try {
       return await this.captureFrameForTarget({
-        agentId: params.agentId,
+        employeeId: params.employeeId,
         sessionId: params.sessionId,
         streamId: params.streamId,
         streamType: params.streamType,
@@ -2073,7 +2073,7 @@ export class DesktopService {
    * Capture a desktop frame and write it to the source directory for continuous persistence
    */
   async captureDesktopFrame(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     streamId: string;
     displayId: string;
@@ -2086,10 +2086,10 @@ export class DesktopService {
     }
 
     try {
-      const { agentId, sessionId, streamId, displayId } = params;
+      const { employeeId, sessionId, streamId, displayId } = params;
       const streamLabel = params.label ?? `Display ${displayId}`;
       const captureMetadata = params.metadata;
-      const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+      const key = this.getDesktopStreamKey(employeeId, sessionId, streamId);
 
       // Don't restart streams that were explicitly stopped
       const wasExplicitlyStopped =
@@ -2102,7 +2102,7 @@ export class DesktopService {
       }
 
       await this.ensureDesktopStreamStarted({
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         label: streamLabel,
@@ -2112,7 +2112,7 @@ export class DesktopService {
       this.streamLastActivity.set(key, Date.now());
 
       return await this.captureFrameForTarget({
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         streamType: 'desktop',
@@ -2134,7 +2134,7 @@ export class DesktopService {
    * Capture an app window frame and write it to the source directory for continuous persistence
    */
   async captureAppFrame(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     streamId: string;
     appId: string;
@@ -2152,10 +2152,10 @@ export class DesktopService {
     }
 
     try {
-      const { agentId, sessionId, streamId, appId, windowId } = params;
+      const { employeeId, sessionId, streamId, appId, windowId } = params;
       const streamLabel = params.label ?? params.appName ?? appId ?? 'App';
       const captureMetadata = params.metadata;
-      const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+      const key = this.getDesktopStreamKey(employeeId, sessionId, streamId);
 
       // Don't restart streams that were explicitly stopped
       const wasExplicitlyStopped =
@@ -2168,7 +2168,7 @@ export class DesktopService {
       }
 
       await this.ensureDesktopStreamStarted({
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         label: streamLabel,
@@ -2186,7 +2186,7 @@ export class DesktopService {
       this.streamLastActivity.set(key, Date.now());
 
       return await this.captureFrameForTarget({
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         streamType: 'app',
@@ -2412,7 +2412,7 @@ export class DesktopService {
   }
 
   private async seedStreamFromCache(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     streamId: string;
     streamType: VisualDesktopStreamType;
@@ -2481,7 +2481,7 @@ export class DesktopService {
       }
 
       await this.publishDesktopFrame({
-        agentId: params.agentId,
+        employeeId: params.employeeId,
         sessionId: params.sessionId,
         streamId: streamIdStr,
         hostPath,
@@ -2531,13 +2531,13 @@ export class DesktopService {
   }
 
   private startDesktopStreamCaptureLoop(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     streamId: string;
     streamType: VisualDesktopStreamType;
     label: string;
   }): void {
-    const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
+    const key = this.getDesktopStreamKey(params.employeeId, params.sessionId, params.streamId);
     if (this.desktopStreamCaptureLoopHandles.has(key)) {
       console.log(
         `[DesktopService] Capture loop already exists for ${params.streamId}, skipping start`
@@ -2557,7 +2557,7 @@ export class DesktopService {
 
   private async runDesktopStreamCaptureLoop(
     params: {
-      agentId: string;
+      employeeId: string;
       sessionId: string;
       streamId: string;
       streamType: VisualDesktopStreamType;
@@ -2565,7 +2565,7 @@ export class DesktopService {
     },
     captureLoopToken: number
   ): Promise<void> {
-    const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
+    const key = this.getDesktopStreamKey(params.employeeId, params.sessionId, params.streamId);
     const isCurrentLoop = (): boolean =>
       (this.desktopStreamCaptureLoopTokens.get(key) ?? 0) === captureLoopToken;
     if (!isCurrentLoop()) {
@@ -2711,7 +2711,7 @@ export class DesktopService {
             `⚠️ [DesktopService] Capture infrastructure unavailable for stream ${params.streamId}; stopping stream to avoid retry storm.`
           );
           await this.stopDesktopStream(
-            params.agentId,
+            params.employeeId,
             params.sessionId,
             params.streamId,
             'error',
@@ -2735,7 +2735,7 @@ export class DesktopService {
         this.streamErrorCounts.set(key, consecutiveErrors);
         if (consecutiveErrors >= DesktopService.MAX_CONSECUTIVE_CAPTURE_ERRORS) {
           await this.stopDesktopStream(
-            params.agentId,
+            params.employeeId,
             params.sessionId,
             params.streamId,
             'error',
@@ -2774,7 +2774,7 @@ export class DesktopService {
         this.streamErrorCounts.set(key, consecutiveErrors);
         if (consecutiveErrors >= DesktopService.MAX_CONSECUTIVE_CAPTURE_ERRORS) {
           await this.stopDesktopStream(
-            params.agentId,
+            params.employeeId,
             params.sessionId,
             params.streamId,
             'error',
@@ -2824,7 +2824,7 @@ export class DesktopService {
         );
         // Ensure we break the loop by returning after stop
         await this.stopDesktopStream(
-          params.agentId,
+          params.employeeId,
           params.sessionId,
           params.streamId,
           'inactivity_timeout',
@@ -2892,7 +2892,7 @@ export class DesktopService {
   }
 
   private async tryRecoverCaptureTarget(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     streamId: string;
     streamType: VisualDesktopStreamType;
@@ -2985,7 +2985,7 @@ export class DesktopService {
   }
 
   private async captureFrameForTarget(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     streamId: string;
     streamType: VisualDesktopStreamType;
@@ -3181,7 +3181,7 @@ export class DesktopService {
     }
 
     await this.publishDesktopFrame({
-      agentId: params.agentId,
+      employeeId: params.employeeId,
       sessionId: params.sessionId,
       streamId: streamIdStr,
       hostPath,
@@ -3442,7 +3442,9 @@ export class DesktopService {
         const listed = await fromListedApplications(
           (await this.windowManagementService.listRunningApplications()) ?? []
         );
-        if (listed) {
+        // macOS app input must bind the exact native process. Application summaries
+        // omit pid; continue to the native window lookup instead of losing ownership.
+        if (listed && (process.platform !== 'darwin' || listed.ownerProcessId)) {
           return listed;
         }
       } catch (error) {
@@ -3674,9 +3676,9 @@ export class DesktopService {
       if (!this.liveStreamControllerService) {
         break;
       }
-      const [agentId, sessionId, streamId] = key.split(':');
-      if (agentId && sessionId && streamId) {
-        await this.stopDesktopStream(agentId, sessionId, streamId);
+      const [employeeId, sessionId, streamId] = key.split(':');
+      if (employeeId && sessionId && streamId) {
+        await this.stopDesktopStream(employeeId, sessionId, streamId);
       }
     }
   }
@@ -4315,11 +4317,11 @@ export class DesktopService {
     });
     const filename = `prompt-${randomUUID()}.png`;
     const directory = this.storageManager.getFullFilePath(
-      ['agents', scope.agentId, 'sessions', scope.sessionId, 'system-prompts'],
+      ['agents', scope.employeeId, 'sessions', scope.sessionId, 'system-prompts'],
       { ensureDirectory: true }
     );
     await fs.promises.writeFile(path.join(directory, filename), buffer, { flag: 'wx', mode: 0o600 });
-    return `/session-assets/${encodeURIComponent(scope.agentId)}/${encodeURIComponent(scope.sessionId)}/system-prompts/${filename}`;
+    return `/session-assets/${encodeURIComponent(scope.employeeId)}/${encodeURIComponent(scope.sessionId)}/system-prompts/${filename}`;
   }
 
   async inspectSystemPrompt(scope: SystemPromptScope, authorize: () => Promise<void>, signal?: AbortSignal) {
@@ -4415,33 +4417,33 @@ export class DesktopService {
     return frontmostWindow?.ownerProcessId ?? null;
   }
 
-  private getAgentHistoryMap(agentId: string): Map<string, DesktopSessionRecord> {
-    let history = this.sessionHistory.get(agentId);
+  private getAgentHistoryMap(employeeId: string): Map<string, DesktopSessionRecord> {
+    let history = this.sessionHistory.get(employeeId);
     if (!history) {
       history = new Map();
-      this.sessionHistory.set(agentId, history);
+      this.sessionHistory.set(employeeId, history);
       // Load persisted history from disk
-      this.loadSessionHistoryFromDisk(agentId, history);
+      this.loadSessionHistoryFromDisk(employeeId, history);
     }
     return history;
   }
 
-  private getSessionHistoryFilePath(agentId: string): string {
+  private getSessionHistoryFilePath(employeeId: string): string {
     const storageManager = this.storageManager as FileStorageManager;
     const userDataRoot = storageManager.userDataPath;
     const historyDir = path.join(userDataRoot, '.desktop-session-history');
     if (!fs.existsSync(historyDir)) {
       fs.mkdirSync(historyDir, { recursive: true });
     }
-    return path.join(historyDir, `${agentId}.json`);
+    return path.join(historyDir, `${employeeId}.json`);
   }
 
   private loadSessionHistoryFromDisk(
-    agentId: string,
+    employeeId: string,
     history: Map<string, DesktopSessionRecord>
   ): void {
     try {
-      const historyPath = this.getSessionHistoryFilePath(agentId);
+      const historyPath = this.getSessionHistoryFilePath(employeeId);
       if (fs.existsSync(historyPath)) {
         const data = fs.readFileSync(historyPath, 'utf-8');
         const records: DesktopSessionRecord[] = JSON.parse(data);
@@ -4449,29 +4451,29 @@ export class DesktopService {
           history.set(record.sessionId, record);
         }
         verboseLog(
-          `📂 [DesktopService] Loaded ${records.length} session records for agent ${agentId}`
+          `📂 [DesktopService] Loaded ${records.length} session records for agent ${employeeId}`
         );
       }
     } catch (error) {
-      console.warn(`⚠️ [DesktopService] Failed to load session history for ${agentId}:`, error);
+      console.warn(`⚠️ [DesktopService] Failed to load session history for ${employeeId}:`, error);
     }
   }
 
-  private saveSessionHistoryToDisk(agentId: string): void {
+  private saveSessionHistoryToDisk(employeeId: string): void {
     try {
-      const history = this.sessionHistory.get(agentId);
+      const history = this.sessionHistory.get(employeeId);
       if (!history || history.size === 0) {
         return;
       }
 
       const records = Array.from(history.values());
-      const historyPath = this.getSessionHistoryFilePath(agentId);
+      const historyPath = this.getSessionHistoryFilePath(employeeId);
       fs.writeFileSync(historyPath, JSON.stringify(records, null, 2), 'utf-8');
       verboseLog(
-        `💾 [DesktopService] Saved ${records.length} session records for agent ${agentId}`
+        `💾 [DesktopService] Saved ${records.length} session records for agent ${employeeId}`
       );
     } catch (error) {
-      console.warn(`⚠️ [DesktopService] Failed to save session history for ${agentId}:`, error);
+      console.warn(`⚠️ [DesktopService] Failed to save session history for ${employeeId}:`, error);
     }
   }
 
@@ -4480,15 +4482,15 @@ export class DesktopService {
    */
   registerSessionStart(
     sessionId: string,
-    agentId: string,
+    employeeId: string,
     appName?: string,
     appId?: string,
     display?: number
   ): void {
-    const history = this.getAgentHistoryMap(agentId);
+    const history = this.getAgentHistoryMap(employeeId);
     const record: DesktopSessionRecord = {
       sessionId,
-      agentId,
+      employeeId,
       startTime: new Date().toISOString(),
       status: 'active',
       appName,
@@ -4496,7 +4498,7 @@ export class DesktopService {
       display,
     };
     history.set(sessionId, record);
-    this.saveSessionHistoryToDisk(agentId);
+    this.saveSessionHistoryToDisk(employeeId);
     verboseLog(`📝 [DesktopService] Registered session start: ${sessionId}`);
   }
 
@@ -4505,19 +4507,19 @@ export class DesktopService {
    */
   finalizeSession(
     sessionId: string,
-    agentId: string,
+    employeeId: string,
     recordingPath?: string,
     thumbnailPath?: string,
     status: 'ended' | 'failed' = 'ended'
   ): void {
-    const history = this.getAgentHistoryMap(agentId);
+    const history = this.getAgentHistoryMap(employeeId);
     let record = history.get(sessionId);
 
     if (!record) {
       // Create record if it doesn't exist
       record = {
         sessionId,
-        agentId,
+        employeeId,
         startTime: new Date().toISOString(),
         status,
       };
@@ -4535,15 +4537,15 @@ export class DesktopService {
       record.duration = Math.round((endTime.getTime() - startTime.getTime()) / 1000);
     }
 
-    this.saveSessionHistoryToDisk(agentId);
+    this.saveSessionHistoryToDisk(employeeId);
     verboseLog(`✅ [DesktopService] Finalized session: ${sessionId}`);
   }
 
   /**
    * Get all sessions for an agent
    */
-  getAgentSessions(agentId: string): DesktopSessionRecord[] {
-    const history = this.getAgentHistoryMap(agentId);
+  getAgentSessions(employeeId: string): DesktopSessionRecord[] {
+    const history = this.getAgentHistoryMap(employeeId);
     return Array.from(history.values()).sort(
       (a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime()
     );
@@ -4552,8 +4554,8 @@ export class DesktopService {
   /**
    * Get a specific session
    */
-  getSession(sessionId: string, agentId: string): DesktopSessionRecord | undefined {
-    const history = this.getAgentHistoryMap(agentId);
+  getSession(sessionId: string, employeeId: string): DesktopSessionRecord | undefined {
+    const history = this.getAgentHistoryMap(employeeId);
     return history.get(sessionId);
   }
 
@@ -4575,10 +4577,10 @@ export class DesktopService {
    */
   getSessionFolderPath(
     sessionId: string,
-    agentId: string,
+    employeeId: string,
     category: 'desktop' | 'app' = 'desktop'
   ): string {
-    if (!agentId) {
+    if (!employeeId) {
       throw new Error('Agent ID is required for desktop session management');
     }
     const categoryDir = category === 'app' ? 'apps' : 'desktop';
@@ -4592,11 +4594,11 @@ export class DesktopService {
    */
   generateSessionAssetUri(
     sessionId: string,
-    agentId: string,
+    employeeId: string,
     filename: string,
     category: 'desktop' | 'app' = 'desktop'
   ): string {
-    const encodedAgent = encodeURIComponent(agentId);
+    const encodedAgent = encodeURIComponent(employeeId);
     const encodedSession = encodeURIComponent(sessionId);
     const encodedFilename = encodeURIComponent(filename);
     const categorySegment = category === 'app' ? 'apps' : 'desktop';
@@ -4608,14 +4610,14 @@ export class DesktopService {
    */
   generateExpectedRecordingPath(
     sessionId: string,
-    agentId: string,
+    employeeId: string,
     streamId: string,
     category: 'desktop' | 'app' = 'desktop'
   ): string {
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const baseName = this.sanitizeFilenameSegment(streamId, 'app');
     const videoFilename = `${baseName}-${timestamp}.webm`;
-    return this.generateSessionAssetUri(sessionId, agentId, videoFilename, category);
+    return this.generateSessionAssetUri(sessionId, employeeId, videoFilename, category);
   }
 
   /**
@@ -4723,11 +4725,11 @@ export class DesktopService {
 
   private async locateDesktopRecordingAssets(
     sessionId: string,
-    agentId: string,
+    employeeId: string,
     category: 'desktop' | 'app' = 'desktop'
   ): Promise<{ recordingHostPath?: string; thumbnailHostPath?: string }> {
     try {
-      const sessionPath = this.getSessionFolderPath(sessionId, agentId, category);
+      const sessionPath = this.getSessionFolderPath(sessionId, employeeId, category);
       const entries = await fs.promises.readdir(sessionPath);
 
       let latestVideo: { path: string; mtime: number } | null = null;
@@ -4773,7 +4775,7 @@ export class DesktopService {
 
   async ensureDesktopRecordingAssetsFromImage(
     sessionId: string,
-    agentId: string,
+    employeeId: string,
     streamId: string,
     imagePath?: string | null,
     options?: {
@@ -4787,16 +4789,16 @@ export class DesktopService {
     }
   ): Promise<{ recordingPath?: string; thumbnailPath?: string; durationMs?: number } | null> {
     const targetCategory = options?.targetCategory ?? 'desktop';
-    const existing = await this.locateDesktopRecordingAssets(sessionId, agentId, targetCategory);
+    const existing = await this.locateDesktopRecordingAssets(sessionId, employeeId, targetCategory);
     let recordingPath: string | undefined;
     let thumbnailPath: string | undefined;
     let recordingDurationMs: number | undefined;
-    const sessionPath = this.getSessionFolderPath(sessionId, agentId, targetCategory);
+    const sessionPath = this.getSessionFolderPath(sessionId, employeeId, targetCategory);
 
     if (existing.recordingHostPath && fs.existsSync(existing.recordingHostPath)) {
       recordingPath = this.generateSessionAssetUri(
         sessionId,
-        agentId,
+        employeeId,
         path.basename(existing.recordingHostPath),
         targetCategory
       );
@@ -4804,7 +4806,7 @@ export class DesktopService {
     if (existing.thumbnailHostPath && fs.existsSync(existing.thumbnailHostPath)) {
       thumbnailPath = this.generateSessionAssetUri(
         sessionId,
-        agentId,
+        employeeId,
         path.basename(existing.thumbnailHostPath),
         targetCategory
       );
@@ -4840,7 +4842,7 @@ export class DesktopService {
       // Generate expected recording path BEFORE synthesis starts so frontend can poll it
       const expectedRecordingPath = this.generateSessionAssetUri(
         sessionId,
-        agentId,
+        employeeId,
         videoFilename,
         targetCategory
       );
@@ -4861,7 +4863,7 @@ export class DesktopService {
       if (synthesizedVideo) {
         recordingPath = this.generateSessionAssetUri(
           sessionId,
-          agentId,
+          employeeId,
           videoFilename,
           targetCategory
         );
@@ -4874,14 +4876,14 @@ export class DesktopService {
         if (synthesizedThumbnail) {
           thumbnailPath = this.generateSessionAssetUri(
             sessionId,
-            agentId,
+            employeeId,
             thumbnailFilename,
             targetCategory
           );
         }
         await this.cleanupFrameDirectory(frameAssetsDir, frameFiles);
         if (recordingPath) {
-          this.promoteRecordingAsset(agentId, sessionId, streamId, {
+          this.promoteRecordingAsset(employeeId, sessionId, streamId, {
             recordingPath,
             thumbnailPath,
             durationMs: recordingDurationMs,
@@ -4892,7 +4894,7 @@ export class DesktopService {
       }
 
       if (recordingPath || thumbnailPath) {
-        this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
+        this.finalizeSession(sessionId, employeeId, recordingPath, thumbnailPath);
         return {
           recordingPath: recordingPath ?? undefined,
           thumbnailPath: thumbnailPath ?? undefined,
@@ -4904,7 +4906,7 @@ export class DesktopService {
     const hasSource = imagePath && fs.existsSync(imagePath);
     if (!hasSource) {
       if (hasExistingAssets) {
-        this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
+        this.finalizeSession(sessionId, employeeId, recordingPath, thumbnailPath);
         return { recordingPath, thumbnailPath };
       }
       return null;
@@ -4930,7 +4932,7 @@ export class DesktopService {
 
       recordingPath = this.generateSessionAssetUri(
         sessionId,
-        agentId,
+        employeeId,
         videoFilename,
         targetCategory
       );
@@ -4941,20 +4943,20 @@ export class DesktopService {
       ) {
         thumbnailPath = this.generateSessionAssetUri(
           sessionId,
-          agentId,
+          employeeId,
           path.basename(existing.thumbnailHostPath),
           targetCategory
         );
       }
 
       if (recordingPath) {
-        this.promoteRecordingAsset(agentId, sessionId, streamId, {
+        this.promoteRecordingAsset(employeeId, sessionId, streamId, {
           recordingPath,
           thumbnailPath,
         });
       }
 
-      this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
+      this.finalizeSession(sessionId, employeeId, recordingPath, thumbnailPath);
 
       return {
         recordingPath,
@@ -4996,7 +4998,7 @@ export class DesktopService {
     if (synthesizedVideo) {
       recordingPath = this.generateSessionAssetUri(
         sessionId,
-        agentId,
+        employeeId,
         videoFilename,
         targetCategory
       );
@@ -5004,7 +5006,7 @@ export class DesktopService {
     if (synthesizedThumbnail) {
       thumbnailPath = this.generateSessionAssetUri(
         sessionId,
-        agentId,
+        employeeId,
         thumbnailFilename,
         targetCategory
       );
@@ -5019,14 +5021,14 @@ export class DesktopService {
     }
 
     if (synthesizedVideo && recordingPath) {
-      this.promoteRecordingAsset(agentId, sessionId, streamId, {
+      this.promoteRecordingAsset(employeeId, sessionId, streamId, {
         recordingPath,
         thumbnailPath,
         durationMs: recordingDurationMs,
       });
     }
 
-    this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
+    this.finalizeSession(sessionId, employeeId, recordingPath, thumbnailPath);
 
     return {
       recordingPath: recordingPath ?? undefined,
@@ -5036,7 +5038,7 @@ export class DesktopService {
   }
 
   private promoteRecordingAsset(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string,
     asset: { recordingPath: string; thumbnailPath?: string | null; durationMs?: number }
@@ -5049,7 +5051,7 @@ export class DesktopService {
       if (!recordingPath || recordingPath.trim().length === 0) {
         return;
       }
-      this.liveStreamStateService.promoteRecordingAsset(agentId, sessionId, streamId, {
+      this.liveStreamStateService.promoteRecordingAsset(employeeId, sessionId, streamId, {
         recordingPath,
         thumbnailPath: thumbnailPath ?? undefined,
         durationMs,
@@ -5184,7 +5186,7 @@ export class DesktopService {
    */
   updateStreamCaptureSettings(windowId: string, options: { intervalMs?: number }): boolean {
     // Find streams matching this windowId
-    // Stream keys are in format: agentId:sessionId:streamId
+    // Stream keys are in format: employeeId:sessionId:streamId
     // We need to find keys where the streamId contains the windowId
     let foundMatch = false;
 

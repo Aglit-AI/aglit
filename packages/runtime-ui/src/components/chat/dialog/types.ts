@@ -10,9 +10,8 @@ import type {
 } from '@aglit-ai/types';
 import type { ApiAgent } from '../../../types/api';
 import type { Agent } from '../../../stores/agentStore';
-import type { AglitWebsiteBranding } from '../../aglit/aglitWorkspaceModel';
 
-export const ROOT_AGENT_ID = 'root-agent';
+export const ROOT_EMPLOYEE_ID = 'root-agent';
 
 // Re-export ChatUIMode from @aglit-ai/types for backwards compatibility
 export type { ChatUIMode } from '@aglit-ai/types';
@@ -35,28 +34,19 @@ type ChatDialogApiConfig = {
    * Return a truthy string to override the default `/sessions/init` endpoint.
    */
   buildInitSessionPath?: (
-    agentId: string | null | undefined,
+    employeeId: string | null | undefined,
     provider: Provider
   ) => string | null | undefined;
   /**
    * Build the REST path for stopping a running chat session.
    */
-  buildStopChatPath?: (sessionId: string, agentId: string) => string | null | undefined;
-};
-
-export type ChatDialogWorkspaceBrandingScope = {
-  kind: 'default' | 'reference';
-  websiteBranding?: AglitWebsiteBranding;
-  companyId?: string;
-  companyName?: string;
-  companyLogoUrl?: string;
-  slug?: string;
+  buildStopChatPath?: (sessionId: string, employeeId: string) => string | null | undefined;
 };
 
 export type ChatDialogProps = {
   isOpen: boolean;
   onClose: () => void;
-  agentId: string;
+  employeeId: string;
   deviceId?: string | null;
   mode?: ChatUIMode;
   /**
@@ -81,7 +71,6 @@ export type ChatDialogProps = {
   inlineModeOverride?: boolean;
   streamPreferencesOverride?: Partial<StreamPreferences>;
   agentConfigOverride?: ApiAgent | Agent | null;
-  workspaceBrandingScope?: ChatDialogWorkspaceBrandingScope | null;
   hideToolEvents?: boolean;
   /** Show conversation and task references while keeping internal thoughts in the audit view. */
   conversationOnly?: boolean;

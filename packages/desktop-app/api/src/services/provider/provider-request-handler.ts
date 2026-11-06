@@ -131,7 +131,7 @@ import type {
 } from '@aglit-ai/types';
 import {
   ALWAYS_ENABLED_TOOL_IDS,
-  ROOT_AGENT_ID,
+  ROOT_EMPLOYEE_ID,
   normalizeProviderInput,
   normalizeProviderReasoningEffort,
   providerDisplayLabel,
@@ -156,7 +156,7 @@ import {
   resolveProviderWorkingDirectory,
 } from '../../utils/workspace-root';
 
-import type { AgentManagementService } from '../agent/agent-management-service';
+import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildAutomaticSpokenReplyInstruction } from '../agent/automatic-spoken-replies';
 import {
@@ -1025,11 +1025,11 @@ const resolveWorkspaceDefaultStreamsForPrompt = async (
 
 const resolveOpenWorkspaceStreamsForPrompt = (
   liveStreamStateService: StreamStateRepository,
-  agentId: string,
+  employeeId: string,
   sessionId: string
 ): OpenWorkspaceStreamPromptInfo[] => {
   try {
-    const state = liveStreamStateService.loadState(agentId, sessionId);
+    const state = liveStreamStateService.loadState(employeeId, sessionId);
     const openStreams: OpenWorkspaceStreamPromptInfo[] = [];
     for (const [stateKey, rawEntry] of Object.entries(state)) {
       if (!rawEntry || typeof rawEntry !== 'object') {
@@ -1078,14 +1078,14 @@ const resolveOpenWorkspaceStreamsForPrompt = (
 const buildWorkspaceStreamsPromptInfo = async (
   storageManager: FileStorageManager,
   liveStreamStateService: StreamStateRepository,
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   workspaceId: string | undefined
 ): Promise<WorkspaceStreamsPromptInfo | null> => {
   const [defaultStreamContext, openStreams] = await Promise.all([
     resolveWorkspaceDefaultStreamsForPrompt(storageManager, workspaceId),
     Promise.resolve(
-      resolveOpenWorkspaceStreamsForPrompt(liveStreamStateService, agentId, sessionId)
+      resolveOpenWorkspaceStreamsForPrompt(liveStreamStateService, employeeId, sessionId)
     ),
   ]);
   if (
@@ -1106,7 +1106,7 @@ const buildWorkspaceStreamsPromptInfo = async (
 };
 
 export interface ProviderRequestHandlerDependencies {
-  agentManagementService: AgentManagementService;
+  employeeManagementService: EmployeeManagementService;
   sessionOrchestratorService: ChatOrchestratorService;
   storageManager: FileStorageManager;
   toolApprovalService: PausedToolService;
@@ -1126,7 +1126,7 @@ export interface ProviderRequestHandlerDependencies {
 
 export const createProviderRequestHandler = (deps: ProviderRequestHandlerDependencies) => {
   const {
-    agentManagementService,
+    employeeManagementService,
     sessionOrchestratorService,
     storageManager,
     toolApprovalService,
@@ -1181,7 +1181,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
    */
   // PERF: Accept pre-fetched agent config to avoid duplicate getAgent() call
   const getFilteredOpenApps = async (
-    agentId: string,
+    employeeId: string,
     agentConfig?: AgentConfig | null
   ): Promise<OpenAppInfo[]> => {
     if (!desktopService || !desktopAppProfileService) {
@@ -1192,7 +1192,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Get the agent's security profile to determine allowed apps
       // Use pre-fetched config if available to avoid duplicate getAgent() call
       const agent =
-        agentConfig ?? (await agentManagementService.getAgent(agentId).catch(() => null));
+        agentConfig ?? (await employeeManagementService.getAgent(employeeId).catch(() => null));
       const profileId = agent?.securityConfig?.desktopAppProfileId;
       const allowedAppIds = await desktopAppProfileService.getAllowedAppIds(profileId);
 
@@ -1347,11 +1347,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   };
 
   const getPersistedProviderSettings = async (
-    agentId: string
+    employeeId: string
   ): Promise<ProviderModelSettings | null> => {
     try {
       const agents = (await storageManager.get<AgentConfig[]>('agents', 'list')) || [];
-      const match = agents.find(agent => agent?.id === agentId);
+      const match = agents.find(agent => agent?.id === employeeId);
       return match?.providerSettings ?? null;
     } catch {
       return null;
@@ -1508,10 +1508,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   const getSystemDefaultVisionProvider = async (): Promise<Provider | null> =>
     (await getSystemDefaults()).visionProvider;
 
-  const broadcastQueueState = async (agentId: string, sessionId: string) => {
+  const broadcastQueueState = async (employeeId: string, sessionId: string) => {
     try {
-      const items = await sessionTodoService.list(agentId, sessionId);
-      const summary = await sessionTodoService.getSummary(agentId, sessionId);
+      const items = await sessionTodoService.list(employeeId, sessionId);
+      const summary = await sessionTodoService.getSummary(employeeId, sessionId);
       emitEventToSession(sessionId, {
         type: 'todos_updated',
         data: {
@@ -1526,20 +1526,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   };
 
   const maybeProcessQueuedMessages = async (
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     reason: string = 'unknown'
   ): Promise<void> => {
     verboseLog(
-      `ðŸ”„ [ChatQueue] maybeProcessQueuedMessages called: reason=${reason}, agentId=${agentId}, sessionId=${sessionId}`
+      `ðŸ”„ [ChatQueue] maybeProcessQueuedMessages called: reason=${reason}, employeeId=${employeeId}, sessionId=${sessionId}`
     );
 
-    if (!agentId || !sessionId) {
-      verboseLog(`ðŸ”„ [ChatQueue] Skipping: missing agentId or sessionId`);
+    if (!employeeId || !sessionId) {
+      verboseLog(`ðŸ”„ [ChatQueue] Skipping: missing employeeId or sessionId`);
       return;
     }
 
-    const queueKey = `${agentId}:${sessionId}`;
+    const queueKey = `${employeeId}:${sessionId}`;
     if (queueProcessingSessions.has(queueKey)) {
       verboseLog(`ðŸ”„ [ChatQueue] Skipping: already processing queue for ${queueKey}`);
       return;
@@ -1565,7 +1565,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       return;
     }
 
-    const claimed = await sessionTodoService.claimNextPending(agentId, sessionId);
+    const claimed = await sessionTodoService.claimNextPending(employeeId, sessionId);
     if (!claimed) {
       verboseLog(`ðŸ”„ [ChatQueue] No pending messages to process`);
       return;
@@ -1576,16 +1576,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     );
 
     queueProcessingSessions.add(queueKey);
-    await broadcastQueueState(agentId, sessionId);
+    await broadcastQueueState(employeeId, sessionId);
 
     const fetchImpl: ((input: string, init?: any) => Promise<any>) | undefined = (globalThis as any)
       ?.fetch;
 
     if (!fetchImpl) {
       console.warn('âš ï¸ [ChatQueue] Fetch API unavailable; queued message cannot be processed');
-      await sessionTodoService.markPending(agentId, sessionId, claimed.id);
+      await sessionTodoService.markPending(employeeId, sessionId, claimed.id);
       queueProcessingSessions.delete(queueKey);
-      await broadcastQueueState(agentId, sessionId);
+      await broadcastQueueState(employeeId, sessionId);
       return;
     }
 
@@ -1613,20 +1613,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
     } catch {
       console.warn('âš ï¸ [ChatQueue] Server not ready, deferring queue processing');
-      await sessionTodoService.markPending(agentId, sessionId, claimed.id);
+      await sessionTodoService.markPending(employeeId, sessionId, claimed.id);
       queueProcessingSessions.delete(queueKey);
       // Retry after a delay instead of immediately
       setTimeout(() => {
-        void maybeProcessQueuedMessages(agentId, sessionId, 'server-retry');
+        void maybeProcessQueuedMessages(employeeId, sessionId, 'server-retry');
       }, 3000);
       return;
     }
 
     let queueInvocationAccepted = false;
     try {
-      const agentConfig = await agentManagementService.getAgent(agentId).catch(() => null);
+      const agentConfig = await employeeManagementService.getAgent(employeeId).catch(() => null);
 
-      const sessionPath = resolveSessionPath(storageManager, { agentId, sessionId });
+      const sessionPath = resolveSessionPath(storageManager, { employeeId, sessionId });
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
       let sessionConfigProvider: Provider | undefined;
       let sessionPersistedProvider: Provider | undefined;
@@ -1663,8 +1663,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         systemDefaultProvider;
 
       if (!providerFromConfig) {
-        verboseLog(`âŒ [ChatQueue] No provider configured for agent ${agentId}`);
-        await sessionTodoService.updateStatus(agentId, sessionId, claimed.id, 'cancelled');
+        verboseLog(`âŒ [ChatQueue] No provider configured for agent ${employeeId}`);
+        await sessionTodoService.updateStatus(employeeId, sessionId, claimed.id, 'cancelled');
         queueProcessingSessions.delete(queueKey);
         return;
       }
@@ -1726,7 +1726,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       const queueResponse = await fetchImpl(
-        `http://localhost:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
+        `http://localhost:${internalPort}/chats/${encodeURIComponent(employeeId)}/stream`,
         {
           method: 'POST',
           headers: {
@@ -1734,7 +1734,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             Accept: 'text/event-stream',
           },
           body: JSON.stringify({
-            agentId,
+            employeeId,
             provider: providerFromConfig,
             query: claimed.content,
             sessionId,
@@ -1848,38 +1848,38 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         wasSessionFinalized(sessionId) ||
         wasSessionClarificationRequested(sessionId);
       if (queuedMessageHandled) {
-        await sessionTodoService.markCompleted(agentId, sessionId, claimed.id);
+        await sessionTodoService.markCompleted(employeeId, sessionId, claimed.id);
       } else {
         console.warn(
           `⚠️ [ChatQueue] Provider stream ended before final response; keeping queued message pending session=${sessionId} messageId=${claimed.id}`
         );
-        await sessionTodoService.markPending(agentId, sessionId, claimed.id);
+        await sessionTodoService.markPending(employeeId, sessionId, claimed.id);
       }
       // Successfully processed - check for more messages immediately
       queueProcessingSessions.delete(queueKey);
-      await broadcastQueueState(agentId, sessionId);
+      await broadcastQueueState(employeeId, sessionId);
       if (queuedMessageHandled) {
         setImmediate(() => {
-          void maybeProcessQueuedMessages(agentId, sessionId, 'follow-up');
+          void maybeProcessQueuedMessages(employeeId, sessionId, 'follow-up');
         });
       } else {
         setTimeout(() => {
-          void maybeProcessQueuedMessages(agentId, sessionId, 'incomplete-retry');
+          void maybeProcessQueuedMessages(employeeId, sessionId, 'incomplete-retry');
         }, 5000);
       }
     } catch (error) {
       console.error('âŒ [ChatQueue] Failed to process queued message:', error);
       if (queueInvocationAccepted) {
-        await sessionTodoService.markCompleted(agentId, sessionId, claimed.id);
+        await sessionTodoService.markCompleted(employeeId, sessionId, claimed.id);
       } else {
-        await sessionTodoService.markPending(agentId, sessionId, claimed.id);
+        await sessionTodoService.markPending(employeeId, sessionId, claimed.id);
       }
       queueProcessingSessions.delete(queueKey);
-      await broadcastQueueState(agentId, sessionId);
+      await broadcastQueueState(employeeId, sessionId);
       if (!queueInvocationAccepted) {
         // Retry only when dispatch itself failed. Accepted messages must never be replayed.
         setTimeout(() => {
-          void maybeProcessQueuedMessages(agentId, sessionId, 'error-retry');
+          void maybeProcessQueuedMessages(employeeId, sessionId, 'error-retry');
         }, 5000);
       }
     }
@@ -1912,7 +1912,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     verboseLog('ðŸŽ¯ [ProviderInvocationRouter] Request params:', req.params);
     verboseLog('ðŸŽ¯ [ProviderInvocationRouter] Request body:', req.body);
     perfLog(
-      `[PERF] Provider stream request start agentId=${req.params.agentId} sessionId=${req.body?.sessionId ?? 'new'}`
+      `[PERF] Provider stream request start employeeId=${req.params.employeeId} sessionId=${req.body?.sessionId ?? 'new'}`
     );
 
     // Ensure SSE headers (only if not already sent, e.g., by remote access proxy)
@@ -1928,7 +1928,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     let finalizeQueuedMessage: (status: 'completed' | 'failed') => Promise<void> = async () => {};
 
     try {
-      const { agentId } = req.params;
+      const { employeeId } = req.params;
       const {
         query,
         sessionId,
@@ -1957,7 +1957,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       } = req.body ?? {};
       const forwardedSenderEmail = consumeBackgroundMessageAuthor(
         {
-          agentId,
+          employeeId,
           sessionId: typeof sessionId === 'string' ? sessionId.trim() : '',
           body: req.body ?? {},
         },
@@ -1999,7 +1999,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         (typeof req.originalUrl === 'string' && req.originalUrl.includes('/remote-access/'));
       const requestScopedPublicApiToken = requestScopedUserToken;
       appendModelConnectionDebugLog('provider_request_token', {
-        agentId,
+        employeeId,
         sessionId,
         requestBodyProvider,
         hasUserToken: Boolean(requestScopedUserToken),
@@ -2008,7 +2008,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         isRemoteAccessProviderRequest,
         originalUrl: typeof req.originalUrl === 'string' ? req.originalUrl : null,
       });
-      const internalDispatch = consumeInternalProviderDispatch({ agentId,
+      const internalDispatch = consumeInternalProviderDispatch({ employeeId,
         sessionId: typeof sessionId === 'string' ? sessionId : undefined, body: req.body ?? {},
       }, req.headers[INTERNAL_PROVIDER_DISPATCH_HEADER], req.socket?.remoteAddress);
       if (requestBodyTaskRunIdentity !== undefined) {
@@ -2043,7 +2043,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           : undefined;
       const requiresChatAideAdmission = Boolean(trimmedIncomingQuery) && !internalDispatch &&
         await container.resolve(ChatAideAdmissionService).willControl(
-          agentId, typeof sessionId === 'string' ? sessionId : undefined);
+          employeeId, typeof sessionId === 'string' ? sessionId : undefined);
       const isExplicitUserFollowUp =
         Boolean(sessionId && trimmedIncomingQuery) &&
         (Boolean(queuedMessageId) || recordUserMessage !== false) &&
@@ -2073,7 +2073,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 reason: 'user_paused',
                 message: 'Session was manually stopped and is waiting for the next user message.',
                 sessionId,
-                agentId,
+                employeeId,
                 timestamp: new Date().toISOString(),
               })}\n\n`
             );
@@ -2107,7 +2107,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `4) Deliver the response as the native final message. Use native request_user_input when user input is required.\n\n` +
           `[USER MESSAGE] ${userQuery}`;
         const sessionPath = resolveSessionPath(storageManager, {
-          agentId,
+          employeeId,
           sessionId: targetSessionId,
         });
         const configPath = path.join(sessionPath, 'session-config.json');
@@ -2130,7 +2130,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // Only deliver to a prewarm waiter if the provider invocation is still running.
         const activeInvocation = getActiveProviderInvocations(true).find(
           entry =>
-            entry.sessionId === targetSessionId && isLivePrewarmWaiterForAgent(entry, agentId)
+            entry.sessionId === targetSessionId && isLivePrewarmWaiterForAgent(entry, employeeId)
         );
         if (activeInvocation && shouldBypassCodexPrewarmResume(activeInvocation)) {
           console.log(
@@ -2239,13 +2239,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           return;
         }
         const followUpSessionPath = resolveSessionPath(storageManager, {
-          agentId,
+          employeeId,
           sessionId: targetSessionId,
           ensureDirectory: true,
         });
         await queueProviderFollowUp({
           dispatcher: (await import('../chat/follow-up-dispatch-runtime')).getFollowUpDispatcher(),
-          agentId,
+          employeeId,
           sessionId: targetSessionId,
           sessionPath: followUpSessionPath,
           messageId: userTurnId,
@@ -2258,7 +2258,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           },
           logMessage: async metadata => {
             if (suppressUserMessageLog) return;
-            await container.resolve(ChatHistoryService).logUserMessage(targetSessionId, agentId, {
+            await container.resolve(ChatHistoryService).logUserMessage(targetSessionId, employeeId, {
               content: trimmedQuery,
               timestamp: new Date(),
               metadata,
@@ -2284,7 +2284,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         try {
           const sessionPath = resolveSessionPath(storageManager, {
-            agentId,
+            employeeId,
             sessionId: targetSessionId,
           });
           await updateSessionPrewarmState(sessionPath, {
@@ -2309,7 +2309,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const apiKey = req.headers['x-api-key'] as string | undefined;
       if (apiKey) {
         verboseLog('ðŸ” [ProviderInvocationRouter] API key provided, validating...');
-        const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+        const isValid = await apiKeyService.validateApiKey(employeeId, apiKey);
         if (!isValid) {
           verboseLog('âŒ [ProviderInvocationRouter] Invalid API key');
           res.write(`data: ${JSON.stringify({ type: 'error', error: 'Invalid API key' })}\n\n`);
@@ -2325,7 +2325,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!sessionId || !queuedMessageId || !trimmedIncomingQuery || internalDispatch ||
             hiddenInvocation || isPrewarmInvocation || suppressUserMessageLog === true) return;
         return readFirstSessionTimelineMatches(
-          resolveSessionPath(storageManager, { agentId, sessionId }),
+          resolveSessionPath(storageManager, { employeeId, sessionId }),
           {
             limit: 1,
             roles: ['user'],
@@ -2344,7 +2344,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           res.end();
           return;
         }
-        await handleReconnection({ req, res, sessionId: sessionId!, agentId });
+        await handleReconnection({ req, res, sessionId: sessionId!, employeeId });
       };
       const acceptedUserTurn = findAcceptedUserTurn();
       if (acceptedUserTurn) {
@@ -2358,7 +2358,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           req,
           res,
           sessionId,
-          agentId,
+          employeeId,
         });
         if (handled) {
           return;
@@ -2417,7 +2417,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               tags: ['source:desktop-api', 'telemetry_kind:user_message'],
               attributes: {
                 telemetry_kind: 'user_message',
-                agent_id: agentId,
+                employee_id: employeeId,
                 session_id: typeof sessionId === 'string' ? sessionId : undefined,
                 voice_mode: voiceMode === true,
                 prewarm: isPrewarmInvocation,
@@ -2454,7 +2454,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       if (shouldAttemptTextApprovalResolution) {
         const trimmedQuery = String(query).trim();
-        const maybeAgentService = agentManagementService as {
+        const maybeAgentService = employeeManagementService as {
           resolvePendingApprovalFromUserMessage?: (args: {
             sessionId: string;
             message: string;
@@ -2494,7 +2494,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 if (!suppressUserMessageLog && !queuedMessageId) {
                   try {
                     const chatHistoryService = container.resolve(ChatHistoryService);
-                    await chatHistoryService.logUserMessage(sessionId, agentId, {
+                    await chatHistoryService.logUserMessage(sessionId, employeeId, {
                       content: trimmedQuery,
                       timestamp: repliedAt,
                       metadata: {
@@ -2529,7 +2529,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
                 try {
                   const sessionPath = resolveSessionPath(storageManager, {
-                    agentId,
+                    employeeId,
                     sessionId,
                     ensureDirectory: true,
                   });
@@ -2598,13 +2598,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               if (queuedMessageId) {
                 try {
                   if (resolution.success) {
-                    await sessionTodoService.markCompleted(agentId, sessionId, queuedMessageId);
+                    await sessionTodoService.markCompleted(employeeId, sessionId, queuedMessageId);
                   } else {
-                    await sessionTodoService.markPending(agentId, sessionId, queuedMessageId);
+                    await sessionTodoService.markPending(employeeId, sessionId, queuedMessageId);
                   }
-                  await broadcastQueueState(agentId, sessionId);
+                  await broadcastQueueState(employeeId, sessionId);
                   setImmediate(() => {
-                    void maybeProcessQueuedMessages(agentId, sessionId, 'approval-resolution');
+                    void maybeProcessQueuedMessages(employeeId, sessionId, 'approval-resolution');
                   });
                 } catch (queueFinalizeError) {
                   console.warn(
@@ -2648,13 +2648,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             // Message delivered to active waiter - log and reconnect to stream.
             if (!suppressUserMessageLog) {
               const prewarmSessionPath = resolveSessionPath(storageManager, {
-                agentId,
+                employeeId,
                 sessionId,
                 ensureDirectory: true,
               });
               const legacyPrewarmSessionPath = storageManager.getFullFilePath([
                 'agents',
-                agentId,
+                employeeId,
                 'sessions',
                 sessionId,
               ]);
@@ -2721,7 +2721,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 req,
                 res,
                 sessionId,
-                agentId,
+                employeeId,
                 allowFallback: true,
                 includeHidden: true,
               })
@@ -2743,7 +2743,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const resumeResult = resumeProviderSession(sessionId, trimmedQuery);
           if (resumeResult.resumed) {
             try {
-              const sessionPath = resolveSessionPath(storageManager, { agentId, sessionId });
+              const sessionPath = resolveSessionPath(storageManager, { employeeId, sessionId });
               await updateSessionPrewarmState(sessionPath, {
                 hiddenUntilUserMessage: false,
                 awaitingUserMessage: false,
@@ -2758,7 +2758,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             }
             await queueFollowUpMessage(sessionId, trimmedQuery, 'resume_user_message');
 
-            await handleReconnection({ req, res, sessionId, agentId });
+            await handleReconnection({ req, res, sessionId, employeeId });
             return;
           }
         }
@@ -2829,7 +2829,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             console.warn(
               `âš ï¸ [ProviderInvocationRouter] Session ${sessionId} already active, redirecting to reconnect`
             );
-            if (await handleReconnection({ req, res, sessionId, agentId })) return;
+            if (await handleReconnection({ req, res, sessionId, employeeId })) return;
             res.status(202).json({
               status: 'in_progress',
               sessionId,
@@ -2953,7 +2953,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             attributes: {
               event_type: eventType,
               session_id: actualSessionId,
-              agent_id: agentId,
+              employee_id: employeeId,
               stream_id: registryStreamId,
               ...policyFailure.details,
             },
@@ -2995,7 +2995,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           provider: provider ?? undefined,
           model: model ?? undefined,
           session_id: actualSessionId ?? undefined,
-          agent_id: agentId ?? undefined,
+          employee_id: employeeId ?? undefined,
           stream_id: registryStreamId ?? undefined,
         };
 
@@ -3087,7 +3087,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const policyFailure = sanitizeProviderPolicyFailure(event);
           if (policyFailure) {
             terminalPolicyFailure ??= policyFailure;
-            event = { ...terminalPolicyFailure, sessionId: actualSessionId, agentId };
+            event = { ...terminalPolicyFailure, sessionId: actualSessionId, employeeId };
           }
         }
         captureProviderErrorHintFromEvent(event);
@@ -3239,7 +3239,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           ...(Object.prototype.hasOwnProperty.call(event, 'sessionId')
             ? {}
             : { sessionId: actualSessionId }),
-          ...(Object.prototype.hasOwnProperty.call(event, 'agentId') ? {} : { agentId }),
+          ...(Object.prototype.hasOwnProperty.call(event, 'employeeId') ? {} : { employeeId }),
         };
 
         let payload: Record<string, unknown> = Object.prototype.hasOwnProperty.call(
@@ -3267,7 +3267,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               },
             };
 
-        if (actualSessionId && typeof agentId === 'string') payload = captureSessionEvent(agentId, actualSessionId, payload);
+        if (actualSessionId && typeof employeeId === 'string') payload = captureSessionEvent(employeeId, actualSessionId, payload);
 
         try {
           if (!res.writableEnded) {
@@ -3310,7 +3310,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         safeWrite({
           type: 'start',
           sessionId: actualSessionId,
-          agentId,
+          employeeId,
         });
       }
 
@@ -3318,7 +3318,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         try {
           const focusResult = await openChatSessionDeepLink({
             desktopService,
-            agentId,
+            employeeId,
             sessionId: actualSessionId,
             focusRequested: true,
             mode: focusMode,
@@ -3327,7 +3327,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             console.warn(
               '⚠️ [ProviderInvocationRouter] Requested session focus but deep link open failed:',
               {
-                agentId,
+                employeeId,
                 sessionId: actualSessionId,
                 deepLinkUrl: focusResult.deepLinkUrl,
                 error: focusResult.error ?? 'unknown',
@@ -3337,7 +3337,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           safeWrite({
             type: 'session_focus',
             sessionId: actualSessionId,
-            agentId,
+            employeeId,
             requested: true,
             opened: focusResult.opened,
             deepLinkUrl: focusResult.deepLinkUrl,
@@ -3357,13 +3357,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      verboseLog('ðŸš€ [ProviderInvocationRouter] Executing one-shot for agent:', agentId);
+      verboseLog('ðŸš€ [ProviderInvocationRouter] Executing one-shot for agent:', employeeId);
       verboseLog('ðŸš€ [ProviderInvocationRouter] Session ID:', actualSessionId);
       verboseLog('ðŸš€ [ProviderInvocationRouter] Query:', query);
 
       finalizeQueuedMessage = async (status: 'completed' | 'failed') => {
         verboseLog(
-          `ðŸ”„ [ChatQueue] finalizeQueuedMessage called: status=${status}, queuedMessageId=${queuedMessageId}, agentId=${agentId}, sessionId=${actualSessionId}`
+          `ðŸ”„ [ChatQueue] finalizeQueuedMessage called: status=${status}, queuedMessageId=${queuedMessageId}, employeeId=${employeeId}, sessionId=${actualSessionId}`
         );
 
         // Only mark the queued message if this session was processing one
@@ -3371,9 +3371,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           queuedMessageFinalized = true;
           try {
             if (status === 'completed') {
-              await sessionTodoService.markCompleted(agentId, actualSessionId, queuedMessageId);
+              await sessionTodoService.markCompleted(employeeId, actualSessionId, queuedMessageId);
             } else {
-              await sessionTodoService.markPending(agentId, actualSessionId, queuedMessageId);
+              await sessionTodoService.markPending(employeeId, actualSessionId, queuedMessageId);
             }
           } catch (error) {
             console.warn(
@@ -3434,9 +3434,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         verboseLog(
           `ðŸ”„ [ChatQueue] Broadcasting queue state and triggering queue processing for session ${actualSessionId}`
         );
-        await broadcastQueueState(agentId, actualSessionId);
+        await broadcastQueueState(employeeId, actualSessionId);
         setImmediate(() => {
-          void maybeProcessQueuedMessages(agentId, actualSessionId, 'finalize');
+          void maybeProcessQueuedMessages(employeeId, actualSessionId, 'finalize');
         });
       };
 
@@ -3446,14 +3446,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let persistedProviderSettings: ProviderModelSettings | null = null;
       try {
         const [fetchedAgent, fetchedSettings] = await Promise.all([
-          agentManagementService.getAgent(agentId).catch(agentLookupError => {
+          employeeManagementService.getAgent(employeeId).catch(agentLookupError => {
             console.warn(
               'âš ï¸ [ProviderInvocationRouter] Unable to fetch agent config for system prompt:',
               agentLookupError
             );
             return null;
           }),
-          getPersistedProviderSettings(agentId),
+          getPersistedProviderSettings(employeeId),
         ]);
         agentConfig = fetchedAgent ?? undefined;
         persistedProviderSettings = fetchedSettings;
@@ -3467,11 +3467,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Read session-config.json to check for explicit provider override (set by ChatTool)
       // This must happen before provider determination so session-level overrides take precedence
       const sessionPath = resolveSessionPath(storageManager, {
-        agentId,
+        employeeId,
         sessionId: actualSessionId,
       });
       appendSessionProviderDebugLog(sessionPath, 'provider_request_token', {
-        agentId,
+        employeeId,
         sessionId: actualSessionId,
         requestBodyProvider,
         hasUserToken: Boolean(requestScopedUserToken),
@@ -3627,9 +3627,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       if (sessionAglitReferenceId) {
         agentConfig =
-          (await agentManagementService.getManagedAgentForWorkspace(
+          (await employeeManagementService.getManagedAgentForWorkspace(
             sessionAglitReferenceId,
-            agentId
+            employeeId
           )) ?? agentConfig;
       }
       const workspaceModelReference = sessionAglitReferenceId
@@ -3643,7 +3643,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         | undefined;
       const workspaceModelPolicy = resolveWorkspaceModelPolicy(
         workspaceModelConfig,
-        agentId,
+        employeeId,
         agentConfig?.orgRole,
         {
           ...(agentConfig?.providerSettings?.chatModel
@@ -3665,7 +3665,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       endAgentFetch();
       if (taskBackedInvocation) {
         appendSessionProviderDebugLog(sessionPath, 'provider_task_fast_path', {
-          agentId,
+          employeeId,
           sessionId: actualSessionId,
           taskId: sessionConfigTaskId,
           sessionConfigProvider,
@@ -4018,14 +4018,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             !taskBackedInvocation && agentConfig?.memoryEnabled !== false
               ? resolveOptionalProviderContextForTest(
                   'agent_memories',
-                  readAgentMemories(agentId),
+                  readAgentMemories(employeeId),
                   null
                 )
               : Promise.resolve(null),
             // Session todos
             resolveOptionalProviderContextForTest(
               'session_todos',
-              sessionTodoService.list(agentId, actualSessionId),
+              sessionTodoService.list(employeeId, actualSessionId),
               []
             ),
             // Open applications (pass agentConfig to avoid duplicate fetch)
@@ -4033,7 +4033,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               ? Promise.resolve([])
               : resolveOptionalProviderContextForTest(
                   'open_apps',
-                  getFilteredOpenApps(agentId, agentConfig),
+                  getFilteredOpenApps(employeeId, agentConfig),
                   []
                 ),
             // User identity is prompt context, not visual evidence. Never capture the frontmost
@@ -4047,10 +4047,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   null
                 ),
             // Non-hidden agents for dynamic delegation hints in root-agent prompt
-            !taskBackedInvocation && agentConfig?.id === ROOT_AGENT_ID
+            !taskBackedInvocation && agentConfig?.id === ROOT_EMPLOYEE_ID
               ? resolveOptionalProviderContextForTest(
                   'delegation_agents',
-                  agentManagementService.getAllAgents(false),
+                  employeeManagementService.getAllAgents(false),
                   []
                 )
               : Promise.resolve([]),
@@ -4071,7 +4071,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           .filter(
             candidate =>
               candidate.id.length > 0 &&
-              candidate.id !== agentId &&
+              candidate.id !== employeeId &&
               candidate.shortDescription.length > 0
           )
           .slice(0, 50);
@@ -4082,7 +4082,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               session =>
                 session.sessionId === actualSessionId &&
                 session.isActive &&
-                (!session.agentId || session.agentId === agentId)
+                (!session.employeeId || session.employeeId === employeeId)
             );
           } catch (error) {
             verboseLog('⚠️ [ProviderRequestHandler] Failed to inspect terminal sessions:', error);
@@ -4090,7 +4090,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
         endParallelContext();
         appendSessionProviderDebugLog(sessionPath, 'provider_context_ready', {
-          agentId,
+          employeeId,
           sessionId: actualSessionId,
           elapsedMs: Math.round(performance.now() - parallelContextStartedAt),
           todoCount: currentTodos.length,
@@ -4163,7 +4163,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               buildWorkspaceStreamsPromptInfo(
                 storageManager,
                 liveStreamStateService,
-                agentConfig?.id ?? agentId,
+                agentConfig?.id ?? employeeId,
                 actualSessionId,
                 sessionAglitReferenceId
               ),
@@ -4175,18 +4175,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let workspaceTaskPrefix: string | null = null;
       if (sessionAglitReferenceId) {
         try {
-          const promptAgentId = agentConfig?.id ?? agentId;
+          const promptEmployeeId = agentConfig?.id ?? employeeId;
           workspaceTaskPrefix = await getManagedWorkspaceTeamTicketPrefix(storageManager, {
             workspaceId: sessionAglitReferenceId,
             // The generic root assistant is assigned through its configured device.
             // Explicit employee agents must resolve through their own assignment.
-            ...(promptAgentId === 'root-agent'
+            ...(promptEmployeeId === 'root-agent'
               ? {
                   deviceId:
                     process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
                     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim(),
                 }
-              : { agentId: promptAgentId }),
+              : { employeeId: promptEmployeeId }),
           });
         } catch (error) {
           console.warn('[ProviderInvocationRouter] Workspace task prefix unavailable:', error);
@@ -4352,7 +4352,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         try {
           const persistedAttachments = await persistRequestAttachments({
             attachments: requestAttachments,
-            agentId,
+            employeeId,
             sessionId: actualSessionId,
             sessionPath,
           });
@@ -4396,7 +4396,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         clearFinalizedFlag(actualSessionId);
         clearClarificationFlag(actualSessionId);
         if (isExplicitUserFollowUp) {
-          await clearSessionTerminalState(actualSessionId, agentId, sessionPath);
+          await clearSessionTerminalState(actualSessionId, employeeId, sessionPath);
           await container
             .resolve(TaskService)
             .applyChatSessionTaskLifecycleEvent(actualSessionId, 'session_resumed')
@@ -4495,14 +4495,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // An owner can appear while context/history is prepared. Recheck before
       // launching a provider so a fresh-chat decision cannot race a controller.
       if (requiresChatAideAdmission || Boolean(trimmedIncomingQuery) && !internalDispatch &&
-          await admissionService.willControl(agentId, actualSessionId)) {
-        const admission = await admissionService.accept({ agentId, sessionId: actualSessionId,
+          await admissionService.willControl(employeeId, actualSessionId)) {
+        const admission = await admissionService.accept({ employeeId, sessionId: actualSessionId,
           messageId: userTurnId, message: String(query), sender: authenticatedChatSender,
           attachments: [...persistedRequestAttachments, ...(requestImageAttachment ? [requestImageAttachment] : [])],
           ...(authenticatedSenderEmail ? { requestedByEmail: authenticatedSenderEmail } : {}),
         });
         if (admission) {
-          admissionService.attachStream(admission, agentId, event => {
+          admissionService.attachStream(admission, employeeId, event => {
             safeWrite(event);
             if (event.type === 'session_finalized' && !res.writableEnded) res.end();
           }, registryStreamId);
@@ -4551,7 +4551,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           ? nativeResumePrompt
           : effectivePrompt;
       appendSessionProviderDebugLog(sessionPath, 'provider_dispatch_prepared', {
-        agentId,
+        employeeId,
         sessionId: actualSessionId,
         provider: effectiveProviderForAgent,
         model: effectiveModelForAgent,
@@ -4707,7 +4707,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           registerProviderInvocation(
             registryStreamId,
             {
-              agentId,
+              employeeId,
               startTime,
               lastUserMessageAt: userMessageTimestamp,
               sessionId: actualSessionId,
@@ -4752,13 +4752,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (launchClaimReleased || terminalPolicyFailure) return;
           const additionalEnvForAttempt = getAdditionalEnvForInvocationAttempt(effectiveProviderForAgent);
           appendModelConnectionDebugLog('provider_start_invocation', {
-            agentId,
+            employeeId,
             sessionId: actualSessionId,
             effectiveProviderForAgent,
             effectiveModelForAgent,
           });
           appendSessionProviderDebugLog(sessionPath, 'provider_start_invocation', {
-            agentId,
+            employeeId,
             sessionId: actualSessionId,
             effectiveProviderForAgent,
             effectiveModelForAgent,
@@ -4779,7 +4779,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           sessionOrchestratorService
             .startInvocation({
               provider: effectiveProviderForAgent,
-              agentId,
+              employeeId,
               sessionId: actualSessionId,
               sessionPath,
               prompt: invocationPromptForAttempt,
@@ -4958,7 +4958,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               };
 
               const adapterContext: AdapterInvocationContext = {
-                agentId,
+                employeeId,
                 sessionId: actualSessionId,
                 sessionPath,
                 workingDirectory: invocationWorkingDirectory,
@@ -5062,7 +5062,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 safeWrite({
                   type: 'message_start',
                   sessionId: actualSessionId,
-                  agentId,
+                  employeeId,
                   timestamp: new Date(),
                 });
               };
@@ -5087,7 +5087,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               const providerPid = invocationHandle.pid;
               registerProviderInvocation(registryStreamId, {
                 process: { kill: invocationHandle.kill },
-                agentId,
+                employeeId,
                 taskId: sessionConfigTaskId,
                 startTime,
                 lastUserMessageAt: userMessageTimestamp,
@@ -5629,7 +5629,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     details: emittedProviderEventDetails,
                     prewarm: isPrewarmInvocation,
                     sessionId: actualSessionId,
-                    agentId,
+                    employeeId,
                   };
                   safeWrite(providerEvent);
 
@@ -5697,7 +5697,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                       : {}),
                   },
                   sessionId: actualSessionId,
-                  agentId,
+                  employeeId,
                 });
                 terminateChild('SIGTERM');
                 void finalizeQueuedMessage('failed').finally(() => {
@@ -5757,7 +5757,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     : {}),
                 },
                 sessionId: actualSessionId,
-                agentId,
+                employeeId,
               });
 
               void finalizeQueuedMessage('failed').finally(() => {

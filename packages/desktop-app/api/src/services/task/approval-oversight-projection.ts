@@ -16,7 +16,7 @@ export function projectApprovalOversight(
   }
 ): RuntimeApi.ApprovalOversightItem[] {
   if (
-    ![context.workspaceId, context.deviceId, context.agentId, context.sessionId].every(
+    ![context.workspaceId, context.deviceId, context.employeeId, context.sessionId].every(
       value => typeof value === 'string' && value.trim().length > 0
     ) ||
     !isOriginalChatPath(context.chatPath)
@@ -27,7 +27,7 @@ export function projectApprovalOversight(
   const owner: Context = {
     workspaceId: context.workspaceId,
     deviceId: context.deviceId,
-    agentId: context.agentId,
+    employeeId: context.employeeId,
     sessionId: context.sessionId,
     chatPath: context.chatPath,
     ...(context.taskId ? { taskId: context.taskId } : {}),
@@ -39,7 +39,7 @@ export function projectApprovalOversight(
   for (const action of actions) {
     if (
       action.status !== 'pending' ||
-      action.agentId !== owner.agentId ||
+      action.employeeId !== owner.employeeId ||
       action.sessionId !== owner.sessionId ||
       !action.id ||
       seen.has(action.id)

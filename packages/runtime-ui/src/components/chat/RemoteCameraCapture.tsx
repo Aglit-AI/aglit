@@ -55,7 +55,7 @@ export interface RemoteCameraApprovalControls {
 
 interface RemoteCameraCaptureProps {
   sessionId: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
   onCameraRequest?: (request: RemoteCameraRequest) => void;
   onCameraStarted?: (streamId: string) => void;
   onCameraStopped?: (streamId: string, reason: RemoteCameraStopReason) => void;
@@ -64,7 +64,7 @@ interface RemoteCameraCaptureProps {
 
 export function useRemoteCameraCapture({
   sessionId,
-  agentId,
+  employeeId,
   onCameraRequest,
   onCameraStarted,
   onCameraStopped,
@@ -325,7 +325,7 @@ export function useRemoteCameraCapture({
 
         const frameId =
           uploadResponse && uploadResponse.success !== false ? uploadResponse.frameId : undefined;
-        if (frameId && agentId) {
+        if (frameId && employeeId) {
           const encodedSession = encodeURIComponent(sessionId);
           const encodedStream = encodeURIComponent(streamId);
           const encodedFrame = encodeURIComponent(frameId);
@@ -336,7 +336,7 @@ export function useRemoteCameraCapture({
             {
               streamId,
               sessionId,
-              agentId,
+              employeeId,
               appId: 'remote-camera',
               appName: 'Camera',
               windowId: streamId,
@@ -356,7 +356,7 @@ export function useRemoteCameraCapture({
                 },
               ],
             },
-            agentId
+            employeeId
           );
         }
 
@@ -369,7 +369,7 @@ export function useRemoteCameraCapture({
         // Don't stop on individual frame failures
       }
     },
-    [sessionId, agentId, runtimeAPI]
+    [sessionId, employeeId, runtimeAPI]
   );
 
   // Stop camera capture
@@ -480,7 +480,7 @@ export function useRemoteCameraCapture({
  */
 export function RemoteCameraProvider({
   sessionId,
-  agentId,
+  employeeId,
   onCameraRequest,
   onCameraStarted,
   onCameraStopped,
@@ -489,7 +489,7 @@ export function RemoteCameraProvider({
   children,
 }: {
   sessionId: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
   onCameraRequest?: (request: RemoteCameraRequest) => void;
   onCameraStarted?: (streamId: string) => void;
   onCameraStopped?: (streamId: string, reason: RemoteCameraStopReason) => void;
@@ -499,7 +499,7 @@ export function RemoteCameraProvider({
 }) {
   const { handleCameraRequest, startCapture, stopCapture } = useRemoteCameraCapture({
     sessionId,
-    agentId,
+    employeeId,
     onCameraRequest,
     onCameraStarted,
     onCameraStopped,

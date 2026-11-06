@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { deliverEmployeeCompletions } from '../devices/employee-completion-delivery';
 import { ChatAideAdmissionService } from './chat-aide-admission-service';
 const computerUseSchedulerOwner = require('./computer-use-scheduler-owner.cjs');
@@ -95,7 +96,7 @@ import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';
 import { resolveNotificationRemoteDeviceId } from '../remote/push-notification-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
-import { getTaskDefinitionAgentId } from './task-definition-contract';
+import { getTaskDefinitionEmployeeId } from './task-definition-contract';
 import { isSupportedPersistentReportTrigger } from './persistent-report-cadence';
 import {
   readTaskProviderLimitCooldown,
@@ -207,10 +208,10 @@ type PersistedChatDispatchEvidence = {
 };
 
 function readPersistedChatDispatchEvidence(
-  agentId: string | null | undefined,
+  employeeId: string | null | undefined,
   sessionId: string | null | undefined
 ): PersistedChatDispatchEvidence {
-  if (!agentId || !sessionId) {
+  if (!employeeId || !sessionId) {
     return {
       sessionPresent: false,
       hasConversationHistory: false,
@@ -220,7 +221,7 @@ function readPersistedChatDispatchEvidence(
   }
   const userDataPath = PathManager.getUserDataPath();
   const sessionPaths = [
-    path.join(userDataPath, 'agents', agentId, 'sessions', sessionId),
+    employeeStoragePath(userDataPath, employeeId, 'sessions', sessionId),
     path.join(userDataPath, 'sessions', sessionId),
   ];
   let taskId: string | undefined;
@@ -238,7 +239,7 @@ function readPersistedChatDispatchEvidence(
         const config = JSON.parse(
           fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8')
         );
-        if (config.agentId === agentId && config.sessionId === sessionId) {
+        if (config.employeeId === employeeId && config.sessionId === sessionId) {
           taskId = typeof config.taskId === 'string' ? config.taskId : undefined;
         }
       } catch {
@@ -398,9 +399,9 @@ class InvalidTaskDefinitionError extends Error {
 }
 
 class TaskAgentUnavailableError extends Error {
-  constructor(taskId: string, agentId: string) {
+  constructor(taskId: string, employeeId: string) {
     super(
-      `Task ${taskId} cannot start because its configured agent ${agentId} is not registered. The task remains queued until that durable agent binding is available.`
+      `Task ${taskId} cannot start because its configured agent ${employeeId} is not registered. The task remains queued until that durable agent binding is available.`
     );
     this.name = 'TaskAgentUnavailableError';
   }
@@ -1264,8 +1265,8 @@ function coerceNativeSessionId(value: unknown): string | undefined {
   return sessionId;
 }
 
-export function getConfiguredTaskAgentId(task: Pick<Task, 'sequence'>): string | undefined {
-  return getTaskDefinitionAgentId(task);
+export function getConfiguredTaskEmployeeId(task: Pick<Task, 'sequence'>): string | undefined {
+  return getTaskDefinitionEmployeeId(task);
 }
 
 function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
@@ -1502,13 +1503,13 @@ function getSessionIdFromToolResult(result: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function getAgentIdFromToolResult(result: unknown): string | null {
+function getEmployeeIdFromToolResult(result: unknown): string | null {
   if (!isRecord(result)) {
     return null;
   }
   const rawMeta = result['_meta'];
   const meta = isRecord(rawMeta) ? rawMeta : null;
-  const raw = meta?.['agentId'] ?? meta?.['agent_id'];
+  const raw = meta?.['employeeId'] ?? meta?.['employee_id'];
   if (typeof raw !== 'string') {
     return null;
   }
@@ -2209,13 +2210,13 @@ export class TaskSchedulerService {
     if (interval < 1) return;
 
     let task: Task | null = null;
-    let agentId: string | undefined;
+    let employeeId: string | undefined;
     if (!this.compactedLegacyTodoScaffoldSessions.has(run.sessionId)) {
       task = await this.taskService.getTaskForExecution(run.taskId);
-      agentId = task ? getConfiguredTaskAgentId(task) : undefined;
-      if (task && agentId) {
+      employeeId = task ? getConfiguredTaskEmployeeId(task) : undefined;
+      if (task && employeeId) {
         const discarded = await this.sessionTodoService.discardMessagesMatchingPrefixes(
-          agentId,
+          employeeId,
           run.sessionId,
           [LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX, TASK_PROGRESS_MESSAGE_PREFIX]
         );
@@ -2236,8 +2237,8 @@ export class TaskSchedulerService {
 
     const nudgeEventKey = `task-progress-nudge:${run.taskId}:${run.id}:${interval}`;
     task ??= await this.taskService.getTaskForExecution(run.taskId);
-    agentId ??= task ? getConfiguredTaskAgentId(task) : undefined;
-    if (!task || !agentId) return;
+    employeeId ??= task ? getConfiguredTaskEmployeeId(task) : undefined;
+    if (!task || !employeeId) return;
 
     const nudgeEvent = await this.durableRuntime.getEvent(nudgeEventKey);
     if (nudgeEvent) {
@@ -2331,15 +2332,15 @@ export class TaskSchedulerService {
     if (!run.sessionId || isTaskSchedulingDisabled(task)) {
       return { providerPid: null, dispatched: false };
     }
-    const agentId = getConfiguredTaskAgentId(task);
-    if (!agentId) return { providerPid: null, dispatched: false };
+    const employeeId = getConfiguredTaskEmployeeId(task);
+    if (!employeeId) return { providerPid: null, dispatched: false };
 
     // Preserve the same intentional release boundary as invokeSession. Requeueing a
     // provider-less released session makes every maintenance tick request a doomed restart.
     // Only a real continuation (resumeTaskRun) clears release/terminal ownership.
     if (
       isSessionProviderExplicitlyReleased(run.sessionId) ||
-      isSessionPersistentlyTerminal(run.sessionId, agentId)
+      isSessionPersistentlyTerminal(run.sessionId, employeeId)
     ) {
       await this.durableRuntime.pause(run.id, this.leaseOwnerId);
       appendTaskSchedulerDebugLog('durable_runtime.recovery_preserved_release', {
@@ -2349,7 +2350,7 @@ export class TaskSchedulerService {
       });
       return { providerPid: null, dispatched: false };
     }
-    await this.prepareRecoveredTaskProviderSession(task, run.sessionId, agentId);
+    await this.prepareRecoveredTaskProviderSession(task, run.sessionId, employeeId);
 
     const eventKey = this.getRecoveredTaskProviderRestartEventKey(task, run);
     if (await this.durableRuntime.getEvent(eventKey)) {
@@ -2367,13 +2368,7 @@ export class TaskSchedulerService {
       this.pendingUserMessageService.discardMatching(run.sessionId, {
         messagePrefix: LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
       });
-      const sessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        agentId,
-        'sessions',
-        run.sessionId
-      );
+      const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', run.sessionId);
       const taskLabel = task.ticketId ? `${task.name} (${task.ticketId})` : task.name || task.id;
       // Start the provider through the canonical invocation path. queue_message is user-message
       // orchestration and may intentionally leave work pending when its session-resolution or
@@ -2381,7 +2376,7 @@ export class TaskSchedulerService {
       // that decision; invokeSession owns launch, registration, PID attachment, and native Codex
       // resume directly.
       void invokeSession({
-        agentId,
+        employeeId,
         sessionId: run.sessionId,
         query: `Resume durable task ${JSON.stringify(taskLabel)} from its persisted timeline and todos. First reconcile the current task board and recent manager/employee updates: status, owner, unfinished acceptance criteria, blockers, and any work another agent already completed, merged, deployed, or proved. For coding, fetch and compare upstream Git state with the shared checkout before making changes; coordinate integration without overwriting dirty edits or rebasing shared history. Keep the check bounded and skip it on rapid repeated retries when nothing changed. Complete only the remaining acceptance criteria in this same task and session; do not create a replacement task or session.`,
         suppressUserMessageLog: true,
@@ -2456,21 +2451,15 @@ export class TaskSchedulerService {
   private async prepareRecoveredTaskProviderSession(
     task: Task,
     sessionId: string,
-    agentId: string
+    employeeId: string
   ): Promise<void> {
     const node = task.sequence?.tool as TaskActionNode | undefined;
     const taskExecution =
       node?.type === 'call-tool' ? getTaskExecutionMetadata(node) : DEFAULT_TASK_EXECUTION_METADATA;
-    const sessionPath = path.join(
-      PathManager.getUserDataPath(),
-      'agents',
-      agentId,
-      'sessions',
-      sessionId
-    );
+    const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
 
     clearUserCancelledFlag(sessionId);
-    await clearSessionTerminalState(sessionId, agentId).catch(() => false);
+    await clearSessionTerminalState(sessionId, employeeId).catch(() => false);
     let autoApproveTools = taskExecution.autoApproveTools;
     const sessionConfigPath = path.join(sessionPath, 'session-config.json');
     try {
@@ -2499,7 +2488,7 @@ export class TaskSchedulerService {
             appendTaskSchedulerDebugLog('durable_runtime.recovered_session_workspace_repaired', {
               taskId: task.id,
               sessionId,
-              agentId,
+              employeeId,
               priorWorkingDirectory: configuredWorkingDirectory ?? null,
               workingDirectory: workspaceRoot,
             });
@@ -2519,7 +2508,7 @@ export class TaskSchedulerService {
     appendTaskSchedulerDebugLog('durable_runtime.recovered_session_mode_restored', {
       taskId: task.id,
       sessionId,
-      agentId,
+      employeeId,
       autoApproveTools,
     });
   }
@@ -2539,8 +2528,8 @@ export class TaskSchedulerService {
     if (!run.sessionId || this.repairedRecoveredSessionScopes.has(run.sessionId)) return false;
 
     const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
-    const agentId = task ? getConfiguredTaskAgentId(task) : undefined;
-    if (!task || !agentId) return false;
+    const employeeId = task ? getConfiguredTaskEmployeeId(task) : undefined;
+    if (!task || !employeeId) return false;
     const taskRecord = task as Task & {
       ticketId?: unknown;
       requestedByEmail?: unknown;
@@ -2550,14 +2539,7 @@ export class TaskSchedulerService {
 
     const configPaths = [
       path.join(PathManager.getUserDataPath(), 'sessions', run.sessionId, 'session-config.json'),
-      path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        agentId,
-        'sessions',
-        run.sessionId,
-        'session-config.json'
-      ),
+      employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', run.sessionId, 'session-config.json'),
     ];
     let repairedFiles = 0;
     let inheritedStopBoundary = false;
@@ -2578,7 +2560,7 @@ export class TaskSchedulerService {
       }
 
       const missingSessionId = !coerceOptionalString(config.sessionId);
-      const missingAgentId = !coerceOptionalString(config.agentId);
+      const missingEmployeeId = !coerceOptionalString(config.employeeId);
       const hasRetiredRoutingField = 'workspaceId' in config;
       const missingTaskRunId = !coerceOptionalString(config.taskRunId);
       const missingTaskId = !coerceOptionalString(config.taskId);
@@ -2593,7 +2575,7 @@ export class TaskSchedulerService {
         Boolean(requestedByEmail) && !coerceOptionalString(config.requestedByEmail);
       if (
         !missingSessionId &&
-        !missingAgentId &&
+        !missingEmployeeId &&
         !hasRetiredRoutingField &&
         !missingTaskRunId &&
         !missingTaskId &&
@@ -2605,7 +2587,7 @@ export class TaskSchedulerService {
       await writeSessionConfigFile(configPath, {
         ...config,
         ...(missingSessionId ? { sessionId: run.sessionId } : {}),
-        ...(missingAgentId ? { agentId } : {}),
+        ...(missingEmployeeId ? { employeeId } : {}),
         ...(missingTaskRunId ? { taskRunId: run.id } : {}),
         ...(missingTaskId ? { taskId: task.id } : {}),
         ...(missingTicketId ? { ticketId } : {}),
@@ -2630,7 +2612,7 @@ export class TaskSchedulerService {
         taskId: run.taskId,
         runId: run.id,
         sessionId: run.sessionId,
-        agentId,
+        employeeId,
         repairedFiles,
       });
     }
@@ -2721,7 +2703,7 @@ export class TaskSchedulerService {
   ): Promise<boolean> {
     if (!task || !isTaskTerminalForAutomaticScheduling(task)) return false;
 
-    const taskAgentId = getConfiguredTaskAgentId(task);
+    const taskEmployeeId = getConfiguredTaskEmployeeId(task);
     const completedByOwningSession = isCompletedTaskRunOwnedBySession(
       task,
       run,
@@ -2730,8 +2712,8 @@ export class TaskSchedulerService {
         persistedRun &&
         persistedRun.status === 'pending' &&
         run.sessionId &&
-        taskAgentId &&
-        readSessionTerminalReason(run.sessionId, taskAgentId) === 'completed'
+        taskEmployeeId &&
+        readSessionTerminalReason(run.sessionId, taskEmployeeId) === 'completed'
       )
     );
     if (completedByOwningSession && persistedRun) {
@@ -3461,7 +3443,7 @@ export class TaskSchedulerService {
       return false;
     }
 
-    let agentManagementService: {
+    let employeeManagementService: {
       resolvePendingApprovalFromUserMessage(args: {
         sessionId: string;
         message: string;
@@ -3478,8 +3460,8 @@ export class TaskSchedulerService {
       }>;
     };
     try {
-      const { AgentManagementService } = await import('../agent/agent-management-service');
-      agentManagementService = container.resolve(AgentManagementService);
+      const { EmployeeManagementService } = await import('../agent/employee-management-service');
+      employeeManagementService = container.resolve(EmployeeManagementService);
     } catch {
       return false;
     }
@@ -3493,7 +3475,7 @@ export class TaskSchedulerService {
         rawLength: rawMessage.length,
         approvalMessagePreview: message.slice(0, 160),
       });
-      const resolution = await agentManagementService.resolvePendingApprovalFromUserMessage({
+      const resolution = await employeeManagementService.resolvePendingApprovalFromUserMessage({
         sessionId: trimmedSessionId,
         message,
         unknownIntentBehavior: 'reject',
@@ -4166,7 +4148,7 @@ export class TaskSchedulerService {
     task: Task,
     options: { sessionId?: string | null } = {}
   ): Promise<{ resumedRunId: string | null; clearedSessionIds: string[] }> {
-    const configuredAgentId = getConfiguredTaskAgentId(task);
+    const configuredEmployeeId = getConfiguredTaskEmployeeId(task);
     const latestRun = (await this.taskService.listTaskRuns(task.id))[0] as
       | TaskRunDetail
       | undefined;
@@ -4190,7 +4172,7 @@ export class TaskSchedulerService {
       await clearReleasedProviderInvocationsForSession(sessionId);
       clearUserCancelledFlag(sessionId);
       resumePausedSession(sessionId);
-      await clearSessionTerminalState(sessionId, configuredAgentId);
+      await clearSessionTerminalState(sessionId, configuredEmployeeId);
     }
 
     const durableRuns = await this.durableRuntime.list(500);
@@ -4222,18 +4204,18 @@ export class TaskSchedulerService {
   private async canQueuePausedTaskContinuation(
     task: Task,
     run: DurableTaskRun,
-    agentId: string,
+    employeeId: string,
     sessionId: string
   ): Promise<boolean> {
     const eligible = (currentTask: Task, currentRun: DurableTaskRun) =>
       currentTask.id === task.id && currentTask.status === 'active' &&
-      getConfiguredTaskAgentId(currentTask) === agentId &&
+      getConfiguredTaskEmployeeId(currentTask) === employeeId &&
       !currentTask.waitingReason && !currentTask.waitingCondition && !currentTask.waitingResourceKey &&
       currentRun.id === run.id && currentRun.taskId === task.id &&
       currentRun.sessionId === sessionId && currentRun.state === 'paused' &&
       currentRun.waitReason === null && currentRun.waitCondition === null;
     if (!eligible(task, run)) return false;
-    const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
+    const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
     const activeOwner = () => {
       const owners = getResidentProviderInvocations().filter(owner => owner.sessionId === sessionId);
       if (owners.length !== 1) return null;
@@ -4248,10 +4230,10 @@ export class TaskSchedulerService {
     const owner = activeOwner();
     if (!owner || wasSessionUserCancelled(sessionId) ||
         isSessionProviderExplicitlyReleased(sessionId) ||
-        isSessionPersistentlyTerminal(sessionId, agentId)) return false;
+        isSessionPersistentlyTerminal(sessionId, employeeId)) return false;
     const readBoundConfig = async () => {
       const config = JSON.parse(await fs.promises.readFile(path.join(sessionPath, 'session-config.json'), 'utf8'));
-      return config.agentId === agentId && config.taskId === task.id && config.taskRunId === run.id &&
+      return config.employeeId === employeeId && config.taskId === task.id && config.taskRunId === run.id &&
         config.terminalReason == null && config.pausedAction == null &&
         (config.pausedByUser == null || config.pausedByUser === false) &&
         (config.pauseReason == null || config.pauseReason === '') &&
@@ -4267,7 +4249,7 @@ export class TaskSchedulerService {
       ));
       if (persistedOwner.streamId !== owner.streamId ||
           persistedOwner.pid !== owner.pid || persistedOwner.taskId !== task.id ||
-          persistedOwner.sessionId !== sessionId || persistedOwner.agentId !== agentId ||
+          persistedOwner.sessionId !== sessionId || persistedOwner.employeeId !== employeeId ||
           persistedOwner.sessionPath !== sessionPath || persistedOwner.status !== 'active' ||
           persistedOwner.pausedByUser !== false || persistedOwner.finalized !== false ||
           persistedOwner.hasPendingApproval !== false ||
@@ -4283,7 +4265,7 @@ export class TaskSchedulerService {
         currentOwner?.pid === owner.pid && currentOwner.streamId === owner.streamId &&
         !wasSessionUserCancelled(sessionId) &&
         !isSessionProviderExplicitlyReleased(sessionId) &&
-        !isSessionPersistentlyTerminal(sessionId, agentId));
+        !isSessionPersistentlyTerminal(sessionId, employeeId));
     } catch {
       // Missing/malformed identity or unavailable authority cannot authorize delivery.
       return false;
@@ -4307,10 +4289,10 @@ export class TaskSchedulerService {
       author?: TaskContinuationAuthor;
       userMetadata?: TaskContinuationSender['userMetadata'];
     }
-  ): Promise<{ runId: string; sessionId: string; agentId: string } | null> {
+  ): Promise<{ runId: string; sessionId: string; employeeId: string } | null> {
     const sessionId = input.sessionId.trim();
-    const agentId = getConfiguredTaskAgentId(task);
-    if (!sessionId || !agentId) return null;
+    const employeeId = getConfiguredTaskEmployeeId(task);
+    if (!sessionId || !employeeId) return null;
 
     const persistedRuns = await this.taskService.listTaskRuns(task.id);
     const persistedRun = persistedRuns.find(
@@ -4342,7 +4324,7 @@ export class TaskSchedulerService {
           coerceNativeSessionId(
             (task as unknown as Record<string, unknown>).latestRunChatSessionId
           ) === sessionId &&
-          readPersistedChatDispatchEvidence(agentId, sessionId).sessionPresent));
+          readPersistedChatDispatchEvidence(employeeId, sessionId).sessionPresent));
     // A scheduled persistent report can deliver into its canonical chat after the durable
     // placeholder was created. Rebind only the selected providerless row with corroborating
     // persisted chat evidence; the store performs the final compare-and-swap.
@@ -4462,7 +4444,7 @@ export class TaskSchedulerService {
         }
       }
     } else if (run.state === 'paused' &&
-      await this.canQueuePausedTaskContinuation(task, run, agentId, sessionId)) {
+      await this.canQueuePausedTaskContinuation(task, run, employeeId, sessionId)) {
       // A reply can pause the durable row while its healthy provider continues a turn.
       // Message delivery does not reopen that row or acquire another provider lease.
       providerAlive = true;
@@ -4517,7 +4499,7 @@ export class TaskSchedulerService {
         TOOL_IDS.chat,
         {
           action: 'queue_message',
-          agent_id: agentId,
+          employee_id: employeeId,
           session_id: sessionId,
           message: input.message,
           // Persist the follow-up even when saturated, without claiming or launching a provider.
@@ -4527,7 +4509,7 @@ export class TaskSchedulerService {
         withTaskContinuationAuthor(
           {
             id: `task-continuation:${task.id}:${activeRun.id}:${continuationId}`,
-            agentId,
+            employeeId,
             sessionId,
             metadata: {
               taskId: task.id,
@@ -4555,7 +4537,7 @@ export class TaskSchedulerService {
       await this.emitTaskChatReady(
         task,
         { runId: activeRun.id, sessionId, logs: [] },
-        agentId,
+        employeeId,
         sessionId,
         continuationId
       );
@@ -4570,7 +4552,7 @@ export class TaskSchedulerService {
         sessionId,
       }
     );
-    return { runId: activeRun.id, sessionId, agentId };
+    return { runId: activeRun.id, sessionId, employeeId };
   }
 
   /** Persist dormancy before provider release so recovery cannot mistake it for a crash. */
@@ -4675,9 +4657,9 @@ export class TaskSchedulerService {
     if (run.sessionId) {
       const externalPause = input.callerSessionId !== run.sessionId;
       if (externalPause) {
-        const { AgentManagementService } = await import('../agent/agent-management-service');
+        const { EmployeeManagementService } = await import('../agent/employee-management-service');
         container
-          .resolve(AgentManagementService)
+          .resolve(EmployeeManagementService)
           .cancelActiveToolExecutions(run.sessionId, `Task paused: ${input.reason}`);
       }
       const { releaseProviderInvocationsForSession } =
@@ -4845,7 +4827,7 @@ export class TaskSchedulerService {
       await clearReleasedProviderInvocationsForSession(run.sessionId);
       clearUserCancelledFlag(run.sessionId);
       resumePausedSession(run.sessionId);
-      await clearSessionTerminalState(run.sessionId, getConfiguredTaskAgentId(task));
+      await clearSessionTerminalState(run.sessionId, getConfiguredTaskEmployeeId(task));
     }
     let persistedRun: TaskRunDetail | null;
     try {
@@ -5006,32 +4988,32 @@ export class TaskSchedulerService {
         ...(latestRun ? this.getTaskRunProviderSessionIds(latestRun) : []),
       ].filter((value): value is string => Boolean(value) && value !== 'hidden')
     );
-    const configuredAgentId = getConfiguredTaskAgentId(task);
+    const configuredEmployeeId = getConfiguredTaskEmployeeId(task);
     const terminalReason = task.status === 'completed' ? 'completed' : 'cancelled';
     const durableTerminalResults = await Promise.all(
       [...linkedSessionIds].map(sessionId =>
-        persistSessionTerminalState(sessionId, terminalReason, { agentId: configuredAgentId })
+        persistSessionTerminalState(sessionId, terminalReason, { employeeId: configuredEmployeeId })
       )
     );
     const durablyTerminalSessionCount = durableTerminalResults.filter(Boolean).length;
     const cancelRequested = this.requestCancel(task.id);
     let providerTerminated = false;
     let cancelledToolExecutions = 0;
-    let agentManagementService: {
+    let employeeManagementService: {
       cancelActiveToolExecutions(sessionId: string, reason?: string): number;
     } | null = null;
     try {
-      const { AgentManagementService } = await import('../agent/agent-management-service');
-      agentManagementService = container.isRegistered(AgentManagementService)
-        ? container.resolve(AgentManagementService)
+      const { EmployeeManagementService } = await import('../agent/employee-management-service');
+      employeeManagementService = container.isRegistered(EmployeeManagementService)
+        ? container.resolve(EmployeeManagementService)
         : null;
     } catch {
-      agentManagementService = null;
+      employeeManagementService = null;
     }
     for (const sessionId of linkedSessionIds) {
       markSessionAsFinalized(sessionId);
       cancelledToolExecutions +=
-        agentManagementService?.cancelActiveToolExecutions(
+        employeeManagementService?.cancelActiveToolExecutions(
           sessionId,
           `Tool execution cancelled because task ${task.id} became terminal`
         ) ?? 0;
@@ -5242,7 +5224,7 @@ export class TaskSchedulerService {
       triggerEvent?: Partial<WebhookEvent> & { eventType?: string; payload?: unknown };
       runtime?: TaskExecutionRuntimeOptions;
     }
-  ): Promise<{ runId: string; sessionId: string; agentId?: string }> {
+  ): Promise<{ runId: string; sessionId: string; employeeId?: string }> {
     const task = await this.taskService.getTaskForExecution(taskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
@@ -5256,7 +5238,7 @@ export class TaskSchedulerService {
           (options?.runtime?.sessionId !== undefined && options.runtime.sessionId !== controller.root.sessionId))
         throw new Error('Native continuation must preserve the original controller occurrence');
       if ((options?.triggerSource ?? 'manual') !== 'manual')
-        return { runId: controller.root.runId, sessionId: controller.root.sessionId, agentId: controller.root.agentId };
+        return { runId: controller.root.runId, sessionId: controller.root.sessionId, employeeId: controller.root.employeeId };
       await this.assertTaskAgentAvailable(task);
       if (controllerRun && ['paused', 'failed', 'cancelled'].includes(controllerRun.state))
         await this.resumeTaskRun(task, controller.root.runId, { deferTick: true });
@@ -5283,7 +5265,7 @@ export class TaskSchedulerService {
           await this.resumeTaskRun(childTask, child.runId, { deferTick: true });
       }
       void this.tick();
-      return { runId: controller.root.runId, sessionId: controller.root.sessionId, agentId: controller.root.agentId };
+      return { runId: controller.root.runId, sessionId: controller.root.sessionId, employeeId: controller.root.employeeId };
     }
     const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
     if (incompleteDependencyIds.length > 0) {
@@ -5299,7 +5281,7 @@ export class TaskSchedulerService {
         { action: 'run', employee_id: execution.employeeId, taskId: task.id },
         {
           id: `canonical-run-${randomUUID()}`,
-          agentId: execution.managerAgentId,
+          employeeId: execution.managerEmployeeId,
           sessionId: execution.originSessionId,
         }
       );
@@ -5316,7 +5298,7 @@ export class TaskSchedulerService {
       return {
         runId: outcome.runId,
         sessionId: outcome.sessionId,
-        agentId: execution.employeeAgentId,
+        employeeId: execution.employeeId,
       };
     }
     await this.assertTaskAgentAvailable(task);
@@ -5416,7 +5398,7 @@ export class TaskSchedulerService {
     return {
       runId: execution.runId,
       sessionId: execution.sessionId,
-      ...(execution.agentId ? { agentId: execution.agentId } : {}),
+      ...(execution.employeeId ? { employeeId: execution.employeeId } : {}),
     };
   }
 
@@ -5427,26 +5409,26 @@ export class TaskSchedulerService {
   }
 
   private async assertTaskAgentAvailable(task: Task): Promise<void> {
-    const configuredAgentId = getConfiguredTaskAgentId(task);
-    if (!configuredAgentId || configuredAgentId === 'root-agent') {
-      return;
+    const configuredEmployeeId = getConfiguredTaskEmployeeId(task);
+    if (!configuredEmployeeId || configuredEmployeeId === 'root-agent') {
+      throw new TaskAgentUnavailableError(task.id, configuredEmployeeId || 'unassigned');
     }
-    const { AgentManagementService } = await import('../agent/agent-management-service');
-    const agentManagementService = container.resolve(AgentManagementService);
-    let registeredAgent = await agentManagementService.getAgent(configuredAgentId, {
+    const { EmployeeManagementService } = await import('../agent/employee-management-service');
+    const employeeManagementService = container.resolve(EmployeeManagementService);
+    let registeredAgent = await employeeManagementService.getAgent(configuredEmployeeId, {
       skipProviderHydration: true,
     });
     if (!registeredAgent) {
       const { resolveWorkspaceScope } = await import('../tool/first-party-providers/system/tools/workspace-scope');
       const team = await resolveWorkspaceScope(container.resolve(FileStorageManager), {});
       if (team.workspaceId) {
-        registeredAgent = await agentManagementService.getManagedAgentForWorkspace(
-          team.workspaceId, configuredAgentId, { skipProviderHydration: true }
+        registeredAgent = await employeeManagementService.getManagedAgentForWorkspace(
+          team.workspaceId, configuredEmployeeId, { skipProviderHydration: true }
         );
       }
     }
     if (!registeredAgent) {
-      throw new TaskAgentUnavailableError(task.id, configuredAgentId);
+      throw new TaskAgentUnavailableError(task.id, configuredEmployeeId);
     }
   }
 
@@ -5459,12 +5441,12 @@ export class TaskSchedulerService {
       replyMailboxEmail?: string | null;
     }
   ): Promise<boolean> {
-    const taskAgentId = options?.task ? getConfiguredTaskAgentId(options.task) : undefined;
-    const sessionAgentId = this.emailRelayService.resolveAgentIdForSession(mappedSessionId);
+    const taskEmployeeId = options?.task ? getConfiguredTaskEmployeeId(options.task) : undefined;
+    const sessionEmployeeId = this.emailRelayService.resolveEmployeeIdForSession(mappedSessionId);
 
-    if (taskAgentId && sessionAgentId && taskAgentId !== sessionAgentId) {
+    if (taskEmployeeId && sessionEmployeeId && taskEmployeeId !== sessionEmployeeId) {
       console.log(
-        `📨 [TaskScheduler] Skipping mapped email ${inbound.messageId} for task ${options?.task?.id ?? '(unknown)'}; session ${mappedSessionId} belongs to agent ${sessionAgentId}, not ${taskAgentId}`
+        `📨 [TaskScheduler] Skipping mapped email ${inbound.messageId} for task ${options?.task?.id ?? '(unknown)'}; session ${mappedSessionId} belongs to agent ${sessionEmployeeId}, not ${taskEmployeeId}`
       );
       return false;
     }
@@ -5481,8 +5463,8 @@ export class TaskSchedulerService {
       return true;
     }
 
-    const agentId = sessionAgentId ?? taskAgentId;
-    if (!agentId) {
+    const employeeId = sessionEmployeeId ?? taskEmployeeId;
+    if (!employeeId) {
       this.pendingUserMessageService.queue(mappedSessionId, inbound.text, { source });
       resumeTaskSession(mappedSessionId);
       console.warn(
@@ -5504,19 +5486,19 @@ export class TaskSchedulerService {
         TOOL_IDS.chat,
         {
           action: 'queue_message',
-          agent_id: agentId,
+          employee_id: employeeId,
           session_id: mappedSessionId,
           message: inbound.text,
           resume_inactive_session: true,
         } as Record<string, unknown>,
         {
           id: `email_followup:${source}:${mappedSessionId}:${inbound.messageId}`,
-          agentId,
+          employeeId,
           sessionId: mappedSessionId,
         }
       );
       console.log(
-        `📨 [TaskScheduler] Routed mapped email ${inbound.messageId} to existing session ${mappedSessionId} agent=${agentId}`
+        `📨 [TaskScheduler] Routed mapped email ${inbound.messageId} to existing session ${mappedSessionId} agent=${employeeId}`
       );
     } catch (error) {
       this.pendingUserMessageService.queue(mappedSessionId, inbound.text, { source });
@@ -5532,15 +5514,15 @@ export class TaskSchedulerService {
 
   private resolveEmailReplyMailboxForAgent(
     tasks: readonly Task[],
-    agentId: string | null | undefined
+    employeeId: string | null | undefined
   ): string | null {
-    const trimmedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
-    if (!trimmedAgentId) {
+    const trimmedEmployeeId = typeof employeeId === 'string' ? employeeId.trim() : '';
+    if (!trimmedEmployeeId) {
       return null;
     }
 
     for (const task of tasks) {
-      if (isTaskSchedulingDisabled(task) || getConfiguredTaskAgentId(task) !== trimmedAgentId) {
+      if (isTaskSchedulingDisabled(task) || getConfiguredTaskEmployeeId(task) !== trimmedEmployeeId) {
         continue;
       }
       for (const trigger of getEmailTriggers(task.trigger)) {
@@ -5823,7 +5805,7 @@ export class TaskSchedulerService {
           if (mappedSessionId) {
             const mappedReplyMailboxEmail = this.resolveEmailReplyMailboxForAgent(
               eligibleTasks,
-              this.emailRelayService.resolveAgentIdForSession(mappedSessionId)
+              this.emailRelayService.resolveEmployeeIdForSession(mappedSessionId)
             );
 
             if (processedMappedEmailMessageIds.has(inbound.messageId)) {
@@ -6354,7 +6336,7 @@ export class TaskSchedulerService {
         appendTaskSchedulerDebugLog('task.launch.agent_unavailable', {
           taskId: launchTask.id,
           ticketId: launchTask.ticketId,
-          agentId: getConfiguredTaskAgentId(launchTask) ?? null,
+          employeeId: getConfiguredTaskEmployeeId(launchTask) ?? null,
           error: error instanceof Error ? error.message : String(error),
         });
         continue;
@@ -6445,7 +6427,7 @@ export class TaskSchedulerService {
         name: task.name,
         runId: execution.runId,
         sessionId: execution.sessionId,
-        agentId: execution.agentId ?? null,
+        employeeId: execution.employeeId ?? null,
       });
       execution.completion
         .finally(async () => {
@@ -6606,7 +6588,7 @@ export class TaskSchedulerService {
   ): Promise<{
     runId: string;
     sessionId: string;
-    agentId?: string;
+    employeeId?: string;
     completion: Promise<void>;
     waitingForResource?: string;
     reusedRunState?: DurableTaskRun['state'];
@@ -6639,7 +6621,9 @@ export class TaskSchedulerService {
     }
     const persistedTask =
       (await this.taskService.getTaskForExecution(task.id).catch(() => null)) ?? task;
-    const configuredAgentId = getConfiguredTaskAgentId(task);
+    const configuredEmployeeId = getConfiguredTaskEmployeeId(task);
+    if (!configuredEmployeeId || configuredEmployeeId === 'root-agent')
+      throw new TaskAgentUnavailableError(task.id, configuredEmployeeId || 'unassigned');
     const persistentReport = persistedTask.reportHandoffPolicy === 'hourly_persistent_chat';
     const aideRootCandidate = isAideTaskCandidate(persistedTask) && !(await this.aideController.isLeaf(persistedTask));
     const persistentMaintenance = isDeviceMaintenanceTask(persistedTask);
@@ -6664,7 +6648,7 @@ export class TaskSchedulerService {
         owner.deviceId !== deviceId ||
         persistedTask.systemTaskKey !== `daily-device-maintenance:${owner.deviceId}` ||
         configuredTeamId !== owner.workspaceId ||
-        configuredAgentId !== owner.agentId
+        configuredEmployeeId !== owner.employeeId
       ) {
         throw new InvalidTaskDefinitionError(
           task.id,
@@ -6690,8 +6674,8 @@ export class TaskSchedulerService {
     }
     const existingTaskSessionPresent = Boolean(
       existingTaskSessionId &&
-      configuredAgentId &&
-      readPersistedChatDispatchEvidence(configuredAgentId, existingTaskSessionId).sessionPresent
+      configuredEmployeeId &&
+      readPersistedChatDispatchEvidence(configuredEmployeeId, existingTaskSessionId).sessionPresent
     );
     // Resolve explicit creation before durable admission. workflow.sessionId keeps a
     // valid canonical chat, while workflow.runId (or a different literal) selects
@@ -6745,8 +6729,8 @@ export class TaskSchedulerService {
     );
     const latestRunChatIsPersisted = Boolean(
       latestRunNodeSessionId &&
-      configuredAgentId &&
-      readPersistedChatDispatchEvidence(configuredAgentId, latestRunNodeSessionId).sessionPresent
+      configuredEmployeeId &&
+      readPersistedChatDispatchEvidence(configuredEmployeeId, latestRunNodeSessionId).sessionPresent
     );
     const newTaskSessionId = `task-${task.id}-${runId}`;
     const reusableTaskSessionId =
@@ -6768,8 +6752,8 @@ export class TaskSchedulerService {
           : this.getTaskRunResumeSessionId(latestRun));
     const isChatTask = task.sequence?.tool?.config?.toolId === TOOL_IDS.chat;
     const reusableChatSessionEvidence =
-      reusableTaskSessionId && isChatTask && configuredAgentId
-        ? readPersistedChatDispatchEvidence(configuredAgentId, reusableTaskSessionId)
+      reusableTaskSessionId && isChatTask && configuredEmployeeId
+        ? readPersistedChatDispatchEvidence(configuredEmployeeId, reusableTaskSessionId)
         : null;
     // Creation writes a real task-bound config before the first provider turn.
     const isPreallocatedTaskChat =
@@ -6782,7 +6766,7 @@ export class TaskSchedulerService {
       (persistentChat && reusableChatSessionEvidence?.sessionPresent === true) ||
       !reusableTaskSessionId ||
       !isChatTask ||
-      !configuredAgentId ||
+      !configuredEmployeeId ||
       (reusableChatSessionEvidence?.sessionPresent === true &&
         reusableChatSessionEvidence.hasUserTurn &&
         reusableChatSessionEvidence.hasAgentTurn);
@@ -6932,7 +6916,7 @@ export class TaskSchedulerService {
         return {
           runId: durableRun.id,
           sessionId: durableRun.sessionId ?? taskSessionId,
-          ...(configuredAgentId ? { agentId: configuredAgentId } : {}),
+          ...(configuredEmployeeId ? { employeeId: configuredEmployeeId } : {}),
           completion: Promise.resolve(),
           reusedRunState: durableRun.state,
         };
@@ -7111,7 +7095,7 @@ export class TaskSchedulerService {
             ? [`Original ${field}: ${JSON.stringify(resolvedAideArguments[field])}`] : []),
         ].filter(Boolean).join('\n\n') : undefined;
     if (aideRootCandidate && await this.aideController.begin(task, {
-      taskId: task.id, runId, sessionId: taskSessionId, agentId: configuredAgentId ?? 'root-agent',
+      taskId: task.id, runId, sessionId: taskSessionId, employeeId: configuredEmployeeId,
     }, startedAt.toISOString(), resolvedAideGoal)) {
       if (!(await this.durableRuntime.markRunning(runId, this.leaseOwnerId)))
         throw new Error(`AIDE lost its durable root claim before controller admission ${runId}`);
@@ -7123,7 +7107,7 @@ export class TaskSchedulerService {
         summary: 'AIDE controller admitted; original goal awaits execution and independent review.' });
       // Existing maintenance advances one persisted transition at a time. There
       // is no parent Codex process, timeout loop, or extra admission slot.
-      return { runId, sessionId: taskSessionId, ...(configuredAgentId ? { agentId: configuredAgentId } : {}),
+      return { runId, sessionId: taskSessionId, ...(configuredEmployeeId ? { employeeId: configuredEmployeeId } : {}),
         completion: Promise.resolve() };
     }
 
@@ -7193,7 +7177,7 @@ export class TaskSchedulerService {
     return {
       runId,
       sessionId: taskSessionId,
-      ...(configuredAgentId ? { agentId: configuredAgentId } : {}),
+      ...(configuredEmployeeId ? { employeeId: configuredEmployeeId } : {}),
       completion,
     };
   }
@@ -7674,28 +7658,6 @@ export class TaskSchedulerService {
     return path.join(PathManager.getActiveProviderInvocationsDir(), `${sessionId}.json`);
   }
 
-  private removeStaleTaskProviderInvocation(
-    invocation: { streamId?: string; sessionId?: string },
-    reason: string,
-    details: Record<string, unknown> = {}
-  ): void {
-    const sessionId =
-      typeof invocation.sessionId === 'string' && invocation.sessionId.trim().length > 0
-        ? invocation.sessionId.trim()
-        : typeof invocation.streamId === 'string' && invocation.streamId.trim().length > 0
-          ? invocation.streamId.trim()
-          : null;
-    if (!sessionId) {
-      return;
-    }
-    this.removeStalePersistedProviderInvocation(
-      this.getPersistedProviderInvocationPath(sessionId),
-      sessionId,
-      reason,
-      details
-    );
-  }
-
   private async isNonZombieProcessAlive(pid: number): Promise<boolean> {
     // Missing processes are the overwhelmingly common recovery case after a deploy or restart.
     // Check that without spawning `ps`: under host pressure, repeated synchronous `ps` timeouts
@@ -8166,49 +8128,6 @@ export class TaskSchedulerService {
       });
       return false;
     }
-  }
-
-  private readTaskRunTodosResolved(run: TaskRunDetail): boolean {
-    for (const sessionId of this.getTaskRunSessionIds(run)) {
-      for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
-        const todoPath = path.join(sessionPath, 'todo-list.json');
-        let parsed: { items?: unknown; todos?: unknown } | unknown[];
-        try {
-          parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as
-            | { items?: unknown; todos?: unknown }
-            | unknown[];
-        } catch {
-          continue;
-        }
-        const items = Array.isArray(parsed)
-          ? parsed
-          : Array.isArray(parsed.items)
-            ? parsed.items
-            : Array.isArray(parsed.todos)
-              ? parsed.todos
-              : [];
-        if (items.length === 0) {
-          continue;
-        }
-        const todoItems = items.filter(item => {
-          if (!item || typeof item !== 'object') {
-            return false;
-          }
-          const type = (item as Record<string, unknown>).type;
-          return type === undefined || type === 'todo';
-        });
-        if (todoItems.length === 0) {
-          continue;
-        }
-        const unresolved = todoItems.filter(
-          item => !isTodoResolvedForTaskCompletion(item as Record<string, unknown>)
-        );
-        if (unresolved.length === 0) {
-          return true;
-        }
-      }
-    }
-    return false;
   }
 
   private readTaskRunFinalMessageCompletion(run: TaskRunDetail): boolean {
@@ -9059,7 +8978,9 @@ export class TaskSchedulerService {
     if (isRecord(context.runtime?.toolArguments)) {
       Object.assign(toolArgs, context.runtime.toolArguments);
     }
-    const configuredTaskAgentId = getConfiguredTaskAgentId(task);
+    const configuredTaskEmployeeId = getConfiguredTaskEmployeeId(task);
+    if (!configuredTaskEmployeeId || configuredTaskEmployeeId === 'root-agent')
+      throw new TaskAgentUnavailableError(task.id, configuredTaskEmployeeId || 'unassigned');
     const scheduledToolId =
       node.config.toolId === 'p1_system_chat' ? TOOL_IDS.chat : node.config.toolId;
     const isNativeOpenUrl = scheduledToolId === NATIVE_BROWSER_OPEN_URL_TOOL_ID;
@@ -9084,7 +9005,7 @@ export class TaskSchedulerService {
       if (
         !maintenanceCanonicalTask ||
         maintenanceCanonicalTask.id !== task.id ||
-        node.config.agentId !== maintenanceOwner.agentId
+        node.config.employeeId !== maintenanceOwner.employeeId
       ) {
         throw new Error('Maintenance canonical task or node owner unavailable');
       }
@@ -9102,7 +9023,7 @@ export class TaskSchedulerService {
         throw new Error('Maintenance runtime target conflicts with its canonical chat');
       }
       const evidence = readPersistedChatDispatchEvidence(
-        maintenanceOwner.agentId,
+        maintenanceOwner.employeeId,
         context.sessionId
       );
       if (
@@ -9130,8 +9051,8 @@ export class TaskSchedulerService {
       isChatSendMessage &&
       configuredCreateSessionId &&
       configuredCreateSessionId === context.sessionId &&
-      configuredTaskAgentId &&
-      readPersistedChatDispatchEvidence(configuredTaskAgentId, configuredCreateSessionId)
+      configuredTaskEmployeeId &&
+      readPersistedChatDispatchEvidence(configuredTaskEmployeeId, configuredCreateSessionId)
         .hasConversationHistory
     );
     if (configuredCreateSessionExists && configuredCreateSessionId) {
@@ -9144,17 +9065,17 @@ export class TaskSchedulerService {
       delete toolArgs.sessionId;
       delete toolArgs.session_id;
     }
-    if (configuredTaskAgentId) {
+    if (configuredTaskEmployeeId) {
       if (isChatSendMessage) {
-        (toolArgs as Partial<SendMessageInput>).agent_id = configuredTaskAgentId;
-        delete (toolArgs as Record<string, unknown>).agentId;
+        (toolArgs as Partial<SendMessageInput>).employee_id = configuredTaskEmployeeId;
+        delete (toolArgs as Record<string, unknown>).employeeId;
       } else {
-        toolArgs.agentId = configuredTaskAgentId;
-        delete toolArgs.agent_id;
+        toolArgs.employeeId = configuredTaskEmployeeId;
+        delete toolArgs.employee_id;
       }
     } else {
-      delete toolArgs.agentId;
-      delete toolArgs.agent_id;
+      delete toolArgs.employeeId;
+      delete toolArgs.employee_id;
     }
     const slackInbound = context.event
       ? this.slackRelayService.parseInboundMessage(context.event)
@@ -9306,7 +9227,7 @@ export class TaskSchedulerService {
       context,
       `Task "${task.name || task.id}" is executing ${node.config.toolId}.`
     );
-    const executionAgentId = isChatSendMessage ? undefined : configuredTaskAgentId;
+    const executionEmployeeId = isChatSendMessage ? undefined : configuredTaskEmployeeId;
     const baseExecutionContext = {
       id: `task:${task.id}:${context.runId}:${node.id}`,
       sessionId: createChatSessionId
@@ -9349,7 +9270,7 @@ export class TaskSchedulerService {
     };
     const executionContext = {
       ...baseExecutionContext,
-      ...(executionAgentId ? { agentId: executionAgentId } : {}),
+      ...(executionEmployeeId ? { employeeId: executionEmployeeId } : {}),
     };
 
     let ensuredTaskSessionId =
@@ -9360,19 +9281,13 @@ export class TaskSchedulerService {
       executionContext.sessionId ??
       context.sessionId;
 
-    const chatSessionSeedAgentId =
+    const chatSessionSeedEmployeeId =
       (isChatSendMessage
-        ? configuredTaskAgentId
-        : (executionContext.agentId ?? configuredTaskAgentId)) ?? null;
+        ? configuredTaskEmployeeId
+        : (executionContext.employeeId ?? configuredTaskEmployeeId)) ?? null;
 
-    if (isChatSendMessage && emailInbound && chatSessionSeedAgentId && ensuredTaskSessionId) {
-      const targetSessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        chatSessionSeedAgentId,
-        'sessions',
-        ensuredTaskSessionId
-      );
+    if (isChatSendMessage && emailInbound && chatSessionSeedEmployeeId && ensuredTaskSessionId) {
+      const targetSessionPath = employeeStoragePath(PathManager.getUserDataPath(), chatSessionSeedEmployeeId, 'sessions', ensuredTaskSessionId);
       const inboundAttachments = await this.emailRelayService.downloadInboundAttachments(
         emailInbound,
         targetSessionPath
@@ -9394,31 +9309,25 @@ export class TaskSchedulerService {
     if (
       isChatSendMessage &&
       taskExecution.autoApproveTools &&
-      chatSessionSeedAgentId &&
+      chatSessionSeedEmployeeId &&
       ensuredTaskSessionId &&
       ensuredTaskSessionId !== 'hidden'
     ) {
-      const seededSessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        chatSessionSeedAgentId,
-        'sessions',
-        ensuredTaskSessionId
-      );
+      const seededSessionPath = employeeStoragePath(PathManager.getUserDataPath(), chatSessionSeedEmployeeId, 'sessions', ensuredTaskSessionId);
       setSessionAutoApproveTools(ensuredTaskSessionId, true);
       await updateSessionAgentMode(seededSessionPath, { autoApproveTools: true });
     }
 
     if (!isChatSendMessage && !isNativeOpenUrl) {
-      const seedAgentId = executionContext.agentId ?? 'root-agent';
+      const seedEmployeeId = configuredTaskEmployeeId;
       const seedChatContext = { ...executionContext };
-      delete seedChatContext.agentId;
+      delete seedChatContext.employeeId;
       try {
         const seedResult = await this.toolsProviderService.executeTool(
           TOOL_IDS.chat,
           {
             action: 'send_message',
-            agent_id: seedAgentId,
+            employee_id: seedEmployeeId,
             ...(task.complexity !== undefined ? { reasoning_effort: task.complexity } : {}),
             session_id: ensuredTaskSessionId,
             focus: false,
@@ -9435,7 +9344,7 @@ export class TaskSchedulerService {
           getSessionIdFromToolResult(seedResult) ?? ensuredTaskSessionId ?? context.sessionId;
         ensuredTaskSessionId = seededSessionId;
         await this.ensureTaskSessionRegistered(task, context, {
-          agentId: seedAgentId,
+          employeeId: seedEmployeeId,
           sessionId: seededSessionId,
           autoApproveTools: taskExecution.autoApproveTools,
         });
@@ -9450,18 +9359,18 @@ export class TaskSchedulerService {
             { result: seedResult }
           );
         } else if (seededSessionId) {
-          await this.emitTaskChatReady(task, context, seedAgentId, seededSessionId);
+          await this.emitTaskChatReady(task, context, seedEmployeeId, seededSessionId);
           try {
             const setAgentModeArgs: SetAgentModeInput = {
               action: 'set_agent_mode',
               session_id: seededSessionId,
-              agent_id: seedAgentId,
+              employee_id: seedEmployeeId,
               auto_approve_tools: taskExecution.autoApproveTools,
             };
             await this.toolsProviderService.executeTool(TOOL_IDS.chat, setAgentModeArgs, {
               ...executionContext,
               id: `${executionContext.id}:seed_set_agent_mode`,
-              agentId: seedAgentId,
+              employeeId: seedEmployeeId,
               sessionId: seededSessionId,
             });
           } catch (error) {
@@ -9572,7 +9481,7 @@ export class TaskSchedulerService {
             ? withScheduledTaskDispatch(
                 baseExecutionContext,
                 task,
-                chatSessionSeedAgentId,
+                chatSessionSeedEmployeeId,
                 context.sessionId
               )
             : baseExecutionContext,
@@ -9639,17 +9548,17 @@ export class TaskSchedulerService {
       isChatSendMessage
     ) {
       const sessionId = getSessionIdFromToolResult(result);
-      const chatAgentId = getAgentIdFromToolResult(result) ?? configuredTaskAgentId;
+      const chatEmployeeId = getEmployeeIdFromToolResult(result) ?? configuredTaskEmployeeId;
       if (maintenanceCanonicalTask && maintenanceOwner) {
         assertMaintenanceChatArguments(
           maintenanceCanonicalTask,
           maintenanceOwner,
           context.sessionId,
-          { session_id: sessionId, agent_id: chatAgentId }
+          { session_id: sessionId, employee_id: chatEmployeeId }
         );
       }
-      if (!chatAgentId) {
-        throw new Error(`Task ${task.id} is missing sequence.tool.config.agentId`);
+      if (!chatEmployeeId) {
+        throw new Error(`Task ${task.id} is missing sequence.tool.config.employeeId`);
       }
       if (
         task.reportHandoffPolicy === 'hourly_persistent_chat' &&
@@ -9697,14 +9606,14 @@ export class TaskSchedulerService {
         await this.taskService.updateTask(task.id, { chatSessionId: sessionId });
       }
       await this.ensureTaskSessionRegistered(task, context, {
-        agentId: chatAgentId,
+        employeeId: chatEmployeeId,
         sessionId: sessionId ?? ensuredTaskSessionId,
         autoApproveTools: taskExecution.autoApproveTools,
       });
       if (sessionId) {
         // In-product attention is independent of foreground/browser activation. Dispatch only
         // after the real launcher returns its durable session identity.
-        await this.emitTaskChatReady(task, context, chatAgentId, sessionId);
+        await this.emitTaskChatReady(task, context, chatEmployeeId, sessionId);
       }
       if (sessionId) {
         setSessionAutoApproveTools(sessionId, taskExecution.autoApproveTools);
@@ -9719,7 +9628,7 @@ export class TaskSchedulerService {
           const setAgentModeArgs: SetAgentModeInput = {
             action: 'set_agent_mode',
             session_id: sessionId,
-            agent_id: chatAgentId,
+            employee_id: chatEmployeeId,
             auto_approve_tools: taskExecution.autoApproveTools,
           };
           const autopilotResult = await this.toolsProviderService.executeTool(
@@ -9728,7 +9637,7 @@ export class TaskSchedulerService {
             {
               ...executionContext,
               id: `${executionContext.id}:set_agent_mode`,
-              agentId: chatAgentId,
+              employeeId: chatEmployeeId,
               sessionId,
             }
           );
@@ -9736,7 +9645,7 @@ export class TaskSchedulerService {
           if (autopilotIsError) {
             autopilotEnforcementError = `Failed to set chat autopilot for session ${sessionId}.`;
             this.appendLog(context, 'error', autopilotEnforcementError, {
-              agentId: chatAgentId,
+              employeeId: chatEmployeeId,
               sessionId,
               autoApproveTools: taskExecution.autoApproveTools,
               result: autopilotResult,
@@ -9746,13 +9655,13 @@ export class TaskSchedulerService {
               context,
               'info',
               `Set chat autopilot for session ${sessionId} to ${taskExecution.autoApproveTools}.`,
-              { agentId: chatAgentId, sessionId, autoApproveTools: taskExecution.autoApproveTools }
+              { employeeId: chatEmployeeId, sessionId, autoApproveTools: taskExecution.autoApproveTools }
             );
           }
         } catch (error) {
           autopilotEnforcementError = `Failed to set chat autopilot for session ${sessionId}: ${error instanceof Error ? error.message : String(error)}`;
           this.appendLog(context, 'error', autopilotEnforcementError, {
-            agentId: chatAgentId,
+            employeeId: chatEmployeeId,
             sessionId,
             autoApproveTools: taskExecution.autoApproveTools,
           });
@@ -9770,20 +9679,20 @@ export class TaskSchedulerService {
     ) {
       const dispatchSessionId =
         autopilotSessionId ?? getSessionIdFromToolResult(result) ?? ensuredTaskSessionId;
-      const dispatchAgentId = getAgentIdFromToolResult(result) ?? configuredTaskAgentId;
-      let evidence = readPersistedChatDispatchEvidence(dispatchAgentId, dispatchSessionId);
+      const dispatchEmployeeId = getEmployeeIdFromToolResult(result) ?? configuredTaskEmployeeId;
+      let evidence = readPersistedChatDispatchEvidence(dispatchEmployeeId, dispatchSessionId);
       for (
         let attempt = 0;
         attempt < 5 && evidence.sessionPresent && (!evidence.hasUserTurn || !evidence.hasAgentTurn);
         attempt += 1
       ) {
         await new Promise(resolve => setTimeout(resolve, 200));
-        evidence = readPersistedChatDispatchEvidence(dispatchAgentId, dispatchSessionId);
+        evidence = readPersistedChatDispatchEvidence(dispatchEmployeeId, dispatchSessionId);
       }
       if (evidence.sessionPresent && (!evidence.hasUserTurn || !evidence.hasAgentTurn)) {
         persistedDispatchError = `Task chat dispatch did not persist a real user and assistant/tool timeline for session ${dispatchSessionId ?? '(unknown)'}.`;
         this.appendLog(context, 'error', persistedDispatchError, {
-          agentId: dispatchAgentId,
+          employeeId: dispatchEmployeeId,
           sessionId: dispatchSessionId,
           ...evidence,
         });
@@ -9840,13 +9749,13 @@ export class TaskSchedulerService {
     }
 
     const finishedAt = new Date().toISOString();
-    const postToolAgentId =
-      getAgentIdFromToolResult(result) ??
-      (isChatSendMessage ? undefined : executionContext.agentId) ??
-      configuredTaskAgentId ??
+    const postToolEmployeeId =
+      getEmployeeIdFromToolResult(result) ??
+      (isChatSendMessage ? undefined : executionContext.employeeId) ??
+      configuredTaskEmployeeId ??
       undefined;
     await this.ensureTaskSessionRegistered(task, context, {
-      agentId: postToolAgentId,
+      employeeId: postToolEmployeeId,
       sessionId: autopilotSessionId ?? ensuredTaskSessionId,
       autoApproveTools: taskExecution.autoApproveTools,
     });
@@ -9858,12 +9767,12 @@ export class TaskSchedulerService {
       metadata: {
         ...baseMetadata,
         taskSessionId: ensuredTaskSessionId,
-        ...(postToolAgentId ? { agentId: postToolAgentId } : {}),
+        ...(postToolEmployeeId ? { employeeId: postToolEmployeeId } : {}),
         ...(nonzeroExitMessage ? { toolNonzeroExitMessage: nonzeroExitMessage } : {}),
         ...(isChatSendMessage
           ? {
               chatSessionId: autopilotSessionId,
-              chatAgentId: postToolAgentId,
+              chatEmployeeId: postToolEmployeeId,
               chatAutopilotEnforcementError: autopilotEnforcementError ?? undefined,
               chatPersistedDispatchError: persistedDispatchError ?? undefined,
               chatAwaitFinalMessageTimedOut: awaitFinalMessageFailed,
@@ -9974,7 +9883,7 @@ export class TaskSchedulerService {
   private async emitTaskChatReady(
     task: Task,
     context: Pick<WorkflowContext, 'runId' | 'sessionId' | 'logs'>,
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     continuationId?: string
   ): Promise<void> {
@@ -9987,7 +9896,7 @@ export class TaskSchedulerService {
       // Attention keeps the exact task/session owner and registered runtime device.
       if (!deviceId) return;
       const data: TaskChatReadyData = {
-        agentId,
+        employeeId,
         sessionId,
         taskId: task.id,
         taskRunId: context.runId,
@@ -10006,7 +9915,7 @@ export class TaskSchedulerService {
       // A launch retry must reuse the first durable timestamp, including after handover.
       const persisted = await this.durableRuntime.getEvent(idempotencyKey);
       if (!persisted?.payload) throw new Error('Task chat attention was not persisted');
-      broadcastSessionEventGlobally(sessionId, agentId, {
+      broadcastSessionEventGlobally(sessionId, employeeId, {
         type: 'task_chat_ready',
         sessionId,
         data: persisted.payload,
@@ -10031,10 +9940,10 @@ export class TaskSchedulerService {
                 }
               )
             : undefined;
-        const { AgentManagementService } = await import('../agent/agent-management-service');
+        const { EmployeeManagementService } = await import('../agent/employee-management-service');
         await container
-          .resolve(AgentManagementService)
-          .sendTaskCreatedPushNotification(agentId, agentId, task.id, task.name, {
+          .resolve(EmployeeManagementService)
+          .sendTaskCreatedPushNotification(employeeId, employeeId, task.id, task.name, {
             ticketId: task.ticketId,
             sessionId,
             toolReason: task.name,
@@ -10056,7 +9965,7 @@ export class TaskSchedulerService {
     task: Task,
     context: WorkflowContext,
     options?: {
-      agentId?: string;
+      employeeId?: string;
       sessionId?: string;
       autoApproveTools?: boolean;
     }
@@ -10070,19 +9979,13 @@ export class TaskSchedulerService {
       this.emailRelayService.transferSessionRelayTarget(context.sessionId, sessionId);
     }
 
-    const agentId = coerceOptionalString(options?.agentId) ?? getConfiguredTaskAgentId(task);
-    if (!agentId) {
-      throw new Error(`Task ${task.id} is missing sequence.tool.config.agentId`);
+    const employeeId = coerceOptionalString(options?.employeeId) ?? getConfiguredTaskEmployeeId(task);
+    if (!employeeId) {
+      throw new Error(`Task ${task.id} is missing sequence.tool.config.employeeId`);
     }
 
     if (typeof options?.autoApproveTools === 'boolean') {
-      const sessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        agentId,
-        'sessions',
-        sessionId
-      );
+      const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
       await updateSessionAgentMode(sessionPath, {
         autoApproveTools: options.autoApproveTools,
       });

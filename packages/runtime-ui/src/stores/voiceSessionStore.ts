@@ -399,13 +399,13 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
       }));
     },
 
-    setSessionMetadata: (sessionId, agentId, agentName) => {
+    setSessionMetadata: (sessionId, employeeId, agentName) => {
       set(store => ({
         sessions: {
           ...store.sessions,
           [sessionId]: {
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
-            agentId,
+            employeeId,
             agentName,
           },
         },

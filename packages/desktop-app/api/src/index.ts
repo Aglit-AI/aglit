@@ -41,7 +41,6 @@ export {
 } from './routers/remote-access-mcp-router';
 export { createRemoteAccessRouter } from './routers/remote-access-router';
 export { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
-export { createWorkspaceRouter } from './routers/workspaces-router';
 export { createPublicApiRouter } from './routers/public-api-router';
 export { createPushNotificationRouter } from './routers/push-notification-router';
 export { createRemoteUserAccessRouter } from './routers/remote-user-access-router';
@@ -56,7 +55,7 @@ export { createUserSettingsRouter } from './routers/user-settings-router';
 export { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
 
 // Export core services
-export { AgentManagementService } from './services/agent/agent-management-service';
+export { EmployeeManagementService } from './services/agent/employee-management-service';
 export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { WindowRecordingService } from './services/core/window';
@@ -112,7 +111,7 @@ export {
   createAgentSubdomainUrl,
   createSubdomainResolver,
   generateSubdomainForAgent,
-  getResolvedAgentId,
+  getResolvedEmployeeId,
   hasVerifiedAgent,
 } from './middleware/subdomain-resolver-middleware';
 

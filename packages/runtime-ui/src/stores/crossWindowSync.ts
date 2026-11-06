@@ -235,23 +235,3 @@ export function crossWindowSync<T extends object>(
     };
   };
 }
-
-/**
- * Simple hook to manually trigger a sync for stores that need it
- */
-export function useCrossWindowSync(channelName: string) {
-  return {
-    requestSync: () => {
-      if (typeof BroadcastChannel === 'undefined') return;
-      const channel = new BroadcastChannel(channelName);
-      const message: SyncMessage<unknown> = {
-        type: 'request-state',
-        senderId: windowId,
-        timestamp: Date.now(),
-      };
-      channel.postMessage(message);
-      // Close after sending
-      setTimeout(() => channel.close(), 1000);
-    },
-  };
-}

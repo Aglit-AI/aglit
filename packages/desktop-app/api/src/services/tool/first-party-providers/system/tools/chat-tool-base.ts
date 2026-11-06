@@ -1,10 +1,11 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
 
 import { AgentConfig, WELL_KNOWN_APP_IDS, type LiveStream, type Provider } from '@aglit-ai/types';
 
 import { container } from 'tsyringe';
-import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import {
   ProviderIdentifier,
   ChatOrchestratorService,
@@ -24,7 +25,7 @@ import {
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { formatConversationHistory, loadConversationHistory } from './chat-history-service';
-import { ROOT_AGENT_ID } from '../../../../agent/system/root-agent';
+import { ROOT_EMPLOYEE_ID } from '../../../../agent/system/root-agent';
 
 export interface AttachmentArg {
   path: string;
@@ -82,7 +83,7 @@ export const resolveChatAttachmentInputPath = (inputPath: string): string => {
   const sessionPath =
     scope === 'sessions'
       ? path.join(userDataPath, 'sessions', sessionId)
-      : path.join(userDataPath, 'agents', scope, 'sessions', sessionId);
+      : employeeStoragePath(userDataPath, scope, 'sessions', sessionId);
   const resolvedSessionPath = path.resolve(sessionPath);
   const resolvedPath = path.resolve(resolvedSessionPath, ...relativeSegments);
   if (!resolvedPath.startsWith(`${resolvedSessionPath}${path.sep}`)) {
@@ -93,22 +94,22 @@ export const resolveChatAttachmentInputPath = (inputPath: string): string => {
 
 export abstract class ChatInvocationTool extends BaseTool {
   constructor(
-    protected readonly agentService: AgentManagementService,
+    protected readonly agentService: EmployeeManagementService,
     protected readonly sessionOrchestrator: ChatOrchestratorService
   ) {
     super();
   }
 
-  protected resolveAgentId(argAgentId: unknown, context?: ToolExecutionContext): string | null {
-    const explicit = typeof argAgentId === 'string' ? argAgentId.trim() : '';
+  protected resolveEmployeeId(argEmployeeId: unknown, context?: ToolExecutionContext): string | null {
+    const explicit = typeof argEmployeeId === 'string' ? argEmployeeId.trim() : '';
     if (explicit) {
       return explicit;
     }
-    const contextAgent = context?.agentId?.trim();
+    const contextAgent = context?.employeeId?.trim();
     if (contextAgent && contextAgent.length > 0) {
       return contextAgent;
     }
-    return ROOT_AGENT_ID;
+    return ROOT_EMPLOYEE_ID;
   }
 
   protected resolveSessionId(argSessionId: unknown, context?: ToolExecutionContext): string | null {
@@ -125,33 +126,33 @@ export abstract class ChatInvocationTool extends BaseTool {
     return `chat-${Date.now().toString(36)}-${entropy}`;
   }
 
-  protected getSessionPath(agentId: string, sessionId: string): string {
-    return path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
+  protected getSessionPath(employeeId: string, sessionId: string): string {
+    return employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
   }
 
   protected resolveExistingSession(
-    agentId: string,
+    employeeId: string,
     sessionId: string
-  ): { agentId: string; sessionPath: string } | null {
-    const directSessionPath = this.getSessionPath(agentId, sessionId);
+  ): { employeeId: string; sessionPath: string } | null {
+    const directSessionPath = this.getSessionPath(employeeId, sessionId);
     if (fs.existsSync(directSessionPath)) {
-      return { agentId, sessionPath: directSessionPath };
+      return { employeeId, sessionPath: directSessionPath };
     }
     return null;
   }
 
-  protected ensureSessionDirectory(agentId: string, sessionId: string): string {
-    const sessionPath = this.getSessionPath(agentId, sessionId);
+  protected ensureSessionDirectory(employeeId: string, sessionId: string): string {
+    const sessionPath = this.getSessionPath(employeeId, sessionId);
     if (!fs.existsSync(sessionPath)) {
       fs.mkdirSync(sessionPath, { recursive: true });
     }
     return sessionPath;
   }
 
-  protected assertSessionExists(agentId: string, sessionId: string): string {
-    const resolved = this.resolveExistingSession(agentId, sessionId);
+  protected assertSessionExists(employeeId: string, sessionId: string): string {
+    const resolved = this.resolveExistingSession(employeeId, sessionId);
     if (!resolved) {
-      throw new Error(`Session '${sessionId}' for agent '${agentId}' does not exist.`);
+      throw new Error(`Session '${sessionId}' for agent '${employeeId}' does not exist.`);
     }
     return resolved.sessionPath;
   }
@@ -280,7 +281,7 @@ export abstract class ChatInvocationTool extends BaseTool {
       metadata?: Record<string, unknown>;
     },
     streamContext?: {
-      agentId?: string;
+      employeeId?: string;
       sessionId?: string;
       agentName?: string;
       windowTitle?: string;
@@ -294,10 +295,10 @@ export abstract class ChatInvocationTool extends BaseTool {
     };
     appendSessionTimelineEntry(sessionPath, payload);
 
-    if (streamContext?.agentId && streamContext?.sessionId) {
+    if (streamContext?.employeeId && streamContext?.sessionId) {
       void this.publishChatStreamSnapshot({
         sessionPath,
-        agentId: streamContext.agentId,
+        employeeId: streamContext.employeeId,
         sessionId: streamContext.sessionId,
         agentName: streamContext.agentName,
         windowTitle: streamContext.windowTitle,
@@ -330,7 +331,7 @@ export abstract class ChatInvocationTool extends BaseTool {
 
   protected async publishChatStreamSnapshot(params: {
     sessionPath: string;
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     agentName?: string;
     windowTitle?: string;
@@ -340,9 +341,9 @@ export abstract class ChatInvocationTool extends BaseTool {
       return;
     }
 
-    const { sessionPath, agentId, sessionId, agentName, windowTitle } = params;
+    const { sessionPath, employeeId, sessionId, agentName, windowTitle } = params;
     const streamId = `${CHAT_STREAM_ID_PREFIX}${sessionId}`;
-    const existing = liveStreamController.getStreamState(agentId, sessionId)[streamId] as
+    const existing = liveStreamController.getStreamState(employeeId, sessionId)[streamId] as
       | LiveStream
       | undefined;
     const resolvedAppName =
@@ -352,7 +353,7 @@ export abstract class ChatInvocationTool extends BaseTool {
     const resolvedWindowName = this.normalizeChatTitle(existing?.windowName || windowTitle);
 
     const history = loadConversationHistory({
-      agentId,
+      employeeId,
       sessionId,
       limit: CHAT_STREAM_HISTORY_LIMIT,
     });
@@ -372,10 +373,10 @@ export abstract class ChatInvocationTool extends BaseTool {
       sessionId
     )}/${CHAT_STREAM_ASSET_DIR}/${encodeURIComponent(fileName)}`;
 
-    await liveStreamController.publishEvent(agentId, sessionId, {
+    await liveStreamController.publishEvent(employeeId, sessionId, {
       streamId,
       sessionId,
-      agentId,
+      employeeId,
       appId: WELL_KNOWN_APP_IDS.CHAT,
       appName: resolvedAppName,
       windowId: sessionId,
@@ -400,7 +401,7 @@ export abstract class ChatInvocationTool extends BaseTool {
    * then reads the response from the session timeline.
    */
   protected async invokeProvider(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     sessionPath: string;
     prompt: string;
@@ -414,7 +415,7 @@ export abstract class ChatInvocationTool extends BaseTool {
     const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
 
     const success = await invokeSession({
-      agentId: params.agentId,
+      employeeId: params.employeeId,
       sessionId: params.sessionId,
       query: params.prompt,
       provider: params.provider,
@@ -437,7 +438,7 @@ export abstract class ChatInvocationTool extends BaseTool {
 
     while (Date.now() - pollStart <= responsePollTimeoutMs) {
       const history = loadConversationHistory({
-        agentId: params.agentId,
+        employeeId: params.employeeId,
         sessionId: params.sessionId,
         limit: 50,
       });

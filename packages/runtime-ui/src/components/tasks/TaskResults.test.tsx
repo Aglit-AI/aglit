@@ -1,4 +1,3 @@
-import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
@@ -11,11 +10,11 @@ const artifacts = readTaskResults([
 ]);
 it('renders clickable titles without automatically fetching an external image', () => {
   const view = render(<TaskResults artifacts={artifacts} />);
-  expect(screen.getByRole('link', { name: 'Design' })).toHaveAttribute('href', artifacts[0].url);
+  expect(screen.getByRole('link', { name: 'Design' }).getAttribute('href')).toBe(artifacts[0].url);
   expect(screen.queryByRole('img')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Show image preview' }));
-  expect(screen.getByRole('img')).toHaveAttribute('src', artifacts[2].url);
-  expect(screen.getByRole('img')).toHaveAttribute('crossorigin', 'anonymous');
+  expect(screen.getByRole('img').getAttribute('src')).toBe(artifacts[2].url);
+  expect(screen.getByRole('img').getAttribute('crossorigin')).toBe('anonymous');
   view.unmount();
 });
 it('allows adding optional labeled results and rejects unsafe stored data', () => {

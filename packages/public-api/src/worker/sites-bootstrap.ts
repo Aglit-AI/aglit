@@ -20,12 +20,12 @@ async function connect() {
   const response = await fetch(route.pathTemplate, { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
   if (!response.ok) throw new Error('Sign in with a current team member account to open this site.');
   const context = await response.json() as SiteContext;
-  if (!context.site?.name || !context.site.deviceId || !context.site.agentId || !context.user?.email)
+  if (!context.site?.name || !context.site.deviceId || !context.site.employeeId || !context.user?.email)
     throw new Error('Verified site scope unavailable');
   const runtimeFetch = await createAuthenticatedSiteRuntimeFetch({ deviceId: context.site.deviceId,
     authenticatedEmail: context.user.email, baseUrl: window.location.origin });
   const surface = await mountEncryptedSite(container, { siteName: context.site.name,
-    deviceId: context.site.deviceId, agentId: context.site.agentId, initialPath: parsed.pathname + parsed.search + parsed.hash,
+    deviceId: context.site.deviceId, employeeId: context.site.employeeId, initialPath: parsed.pathname + parsed.search + parsed.hash,
     runtimeFetch, workerUrl: '/_sites/worker.js' });
   status.remove();
   document.body.style.margin = '0';

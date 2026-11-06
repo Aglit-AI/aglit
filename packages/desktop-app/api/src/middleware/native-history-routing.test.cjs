@@ -22,7 +22,7 @@ const routing = load('native-history-routing.ts', {
   '../services/provider/codex-session-history': { NativeHistoryAccessError },
 });
 const storage = { userDataPath: '/original/profile' };
-const scope = { agentId: 'employee', sourceSessionId: 'original-session' };
+const scope = { employeeId: 'employee', sourceSessionId: 'original-session' };
 const request = () => ({ remoteUser: { email: 'owner@example.test' },
   authorizedSessionEventScope: { deviceId: 'device', canAccessAttention: () => false } });
 
@@ -30,11 +30,11 @@ test('the admitted original installation owner can list its own employee history
   let current = true;
   const release = owners.mountComputerUseHistoryOwner(storage.userDataPath, async () => {
     if (!current) throw Error('Owner revoked');
-    return { profileRoot: storage.userDataPath, deviceId: 'device', agentId: 'employee',
+    return { profileRoot: storage.userDataPath, deviceId: 'device', employeeId: 'employee',
       ownerId: 'owner-id', email: 'owner@example.test', sessionId: 'owner-session' };
   });
   try {
-    await routing.assertNativeHistoryRequestAccess(request(), storage, { agentId: 'employee' });
+    await routing.assertNativeHistoryRequestAccess(request(), storage, { employeeId: 'employee' });
     current = false;
     await assert.rejects(routing.assertNativeHistoryRequestAccess(request(), storage, scope), { status: 403 });
   } finally { release(); }
@@ -42,7 +42,7 @@ test('the admitted original installation owner can list its own employee history
 
 test('original installation authority cannot be inherited by a different viewer, device, profile or employee', async () => {
   const release = owners.mountComputerUseHistoryOwner(storage.userDataPath, async () => ({
-    profileRoot: storage.userDataPath, deviceId: 'device', agentId: 'employee',
+    profileRoot: storage.userDataPath, deviceId: 'device', employeeId: 'employee',
     ownerId: 'owner-id', email: 'owner@example.test', sessionId: 'owner-session',
   }));
   try {
@@ -51,28 +51,28 @@ test('original installation authority cannot be inherited by a different viewer,
     const device = request(); device.authorizedSessionEventScope.deviceId = 'other-device';
     await assert.rejects(routing.assertNativeHistoryRequestAccess(device, storage, scope));
     await assert.rejects(routing.assertNativeHistoryRequestAccess(request(), { userDataPath: '/other/profile' }, scope));
-    await assert.rejects(routing.assertNativeHistoryRequestAccess(request(), storage, { agentId: 'other-employee' }));
+    await assert.rejects(routing.assertNativeHistoryRequestAccess(request(), storage, { employeeId: 'other-employee' }));
   } finally { release(); }
 });
 
 test('routing fields and a claimed owner email do not replace consolidated remote admission', async () => {
-  const req = { remoteUser: { email: 'owner@example.test' }, params: { agentId: 'employee' },
+  const req = { remoteUser: { email: 'owner@example.test' }, params: { employeeId: 'employee' },
     body: { authorizedSessionEventScope: { deviceId: 'device' }, role: 'owner' } };
   await assert.rejects(routing.assertNativeHistoryRequestAccess(req, storage, scope));
 });
 
 test('a scoped remote recipient can read only its independently authorized original chat', async () => {
   const req = request(); req.authorizedSessionEventScope.canAccessAttention = input =>
-    input.agentId === 'employee' && input.sessionId === 'original-session';
+    input.employeeId === 'employee' && input.sessionId === 'original-session';
   await routing.assertNativeHistoryRequestAccess(req, storage, scope);
-  await assert.rejects(routing.assertNativeHistoryRequestAccess(req, storage, { agentId: 'employee', sourceSessionId: 'foreign-session' }));
-  await assert.rejects(routing.assertNativeHistoryRequestAccess(req, storage, { agentId: 'employee' }));
+  await assert.rejects(routing.assertNativeHistoryRequestAccess(req, storage, { employeeId: 'employee', sourceSessionId: 'foreign-session' }));
+  await assert.rejects(routing.assertNativeHistoryRequestAccess(req, storage, { employeeId: 'employee' }));
 });
 
 test('an installation capability removed during revalidation cannot authorize a request', async () => {
   const release = owners.mountComputerUseHistoryOwner(storage.userDataPath, async () => {
     release();
-    return { profileRoot: storage.userDataPath, deviceId: 'device', agentId: 'employee',
+    return { profileRoot: storage.userDataPath, deviceId: 'device', employeeId: 'employee',
       ownerId: 'owner-id', email: 'owner@example.test', sessionId: 'owner-session' };
   });
   await assert.rejects(routing.assertNativeHistoryRequestAccess(request(), storage, scope), /Original Computer Use history owner required/);

@@ -332,6 +332,7 @@ function releaseInputs(packageName,platform,readManifest){
  };
  include(packageName,'@aglit-ai/'+packageName);
  if(packageName==='desktop-app')include('runtime-ui','@aglit-ai/runtime-ui');
+ if(packageName==='desktop-app')for(const relative of ['scripts/mobile/build-folder-sync-browser.cjs','scripts/mobile/folder-sync-vite-plugin.cjs','scripts/mobile/folder-sync-browser'])paths.add(relative);
  for(const relative of ['assets/icons','patches'])paths.add(relative);
  if(packageName==='desktop-app'){
   paths.add('packages/cli/src/runtime-download.cjs');
@@ -352,6 +353,9 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/model-proxy-service/src/codex-account-models.ts');
   paths.add('packages/model-proxy-service/src/muse-device-authorization.ts');
   paths.add('packages/runtime-api/provider/response-tools.cjs');
+  // Pure provider catalog and pinned release metadata imported by the Host.
+  paths.add('packages/runtime-api/provider/codex-model-catalog.cjs');
+  paths.add('packages/runtime-api/provider/codex-release.json');
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
   if(platform==='win'){

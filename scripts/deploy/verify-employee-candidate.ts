@@ -12,7 +12,7 @@ async function main() {
   const deviceId = process.argv[process.argv.indexOf('--device-id') + 1];
   const device = registry.find(entry => entry.deviceId === deviceId);
   if (!device) throw new Error('An exact registered --device-id is required');
-  const assignment = { agentId: device.agentEmailBoxes?.[0]?.agentId || 'root-agent' };
+  const assignment = { employeeId: device.agentEmailBoxes?.[0]?.employeeId || 'root-agent' };
   const baseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL || 'http://127.0.0.1:55217';
   const url = new URL(baseUrl);
   if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password) {
@@ -33,9 +33,9 @@ async function main() {
     if (!response.ok) throw new Error(`${request.operationId} returned HTTP ${response.status}`);
     return response.json();
   } });
-  const root = await api.execute('getAgent', { agentId: 'root-agent' });
-  const employee = await api.execute('getAgent', { agentId: assignment.agentId });
-  if (!root.agent || !employee.agent || employee.agent.id !== assignment.agentId) throw new Error('Candidate employee metadata is unavailable');
+  const root = await api.execute('getAgent', { employeeId: 'root-agent' });
+  const employee = await api.execute('getAgent', { employeeId: assignment.employeeId });
+  if (!root.agent || !employee.agent || employee.agent.id !== assignment.employeeId) throw new Error('Candidate employee metadata is unavailable');
   let modelGatewayChecks: Record<string, unknown> | undefined;
   const gatewayIndex = process.argv.indexOf('--model-gateway-url');
   if (gatewayIndex >= 0) {
@@ -77,7 +77,7 @@ async function main() {
   try { databaseTableCount = db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table'").get().count; }
   finally { db.close(); }
   console.log(JSON.stringify({ candidateChecksPassed: true, deviceId, deviceName: device.deviceName,
-    agentId: assignment.agentId, rootAgentName: root.agent.name, employeeAgentName: employee.agent.name,
+    employeeId: assignment.employeeId, rootAgentName: root.agent.name, employeeAgentName: employee.agent.name,
     shortDescription: employee.agent.shortDescription, description: employee.agent.description,
     sourcePromptSha256: createHash('sha256').update(expected.extendedSystemPrompt || '').digest('hex'),
     identityFingerprint: fingerprint, databaseTableCount, checkedAt: new Date().toISOString(),

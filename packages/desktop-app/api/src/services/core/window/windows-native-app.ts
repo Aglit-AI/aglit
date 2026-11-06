@@ -1,5 +1,5 @@
 import {execFile} from 'node:child_process';
-import {withWindowsHideSpawn} from '../../../utils/subprocess';
+import {withWindowsHideExecFile} from '../../../utils/subprocess';
 
 export type NativeWindowsApp={windowId:number;pid:number;appId:string;executablePath:string;processName:string};
 const cache=new Map<string,{icon:string|null;expiresAt:number}>();
@@ -86,7 +86,7 @@ async function lookup(operation:'window'|'foreground'|'icon',appId:string,window
   const stdout=await new Promise<string>((resolve,reject)=>{
     const child=execFile('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
       ['-NoLogo','-NoProfile','-NonInteractive','-STA','-EncodedCommand',Buffer.from(program,'utf16le').toString('base64')],
-      withWindowsHideSpawn({env,timeout:15000,maxBuffer:131072}),
+      withWindowsHideExecFile({env,timeout:15000,maxBuffer:131072}),
       (error,stdout)=>error?reject(error):resolve(String(stdout)));
     child.stdin?.on('error',()=>{});child.stdin?.end(JSON.stringify({operation,appId,windowId}));
   });

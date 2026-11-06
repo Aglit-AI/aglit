@@ -90,7 +90,7 @@ describe('canonical completion artifacts persistence', () => {
           type: 'call-tool',
           config: {
             toolId: 'p1_chat',
-            agentId: 'test-agent',
+            employeeId: 'test-agent',
             arguments: { action: 'send_message', message: 'Verify results' },
           },
         },

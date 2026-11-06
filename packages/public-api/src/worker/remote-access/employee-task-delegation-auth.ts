@@ -95,9 +95,9 @@ export async function authenticateEmployeeRequest(
     try { envelope = parseManagedDeviceEnvelope(JSON.parse(rawBody)); }
     catch { return deny(400, 'Encrypted employee envelope required'); }
     if (envelope.method !== request.method || envelope.path !== url.pathname ||
-      (enrollment ? envelope.agentId !== `team:${enrollment[1]}:${envelope.targetDeviceId}` :
-        !pipeline && envelope.agentId !== decodeURIComponent(route[1]))) return deny(403, 'Employee routing scope mismatch');
-    if (pipeline && envelope.agentId === `pipeline-device:${envelope.targetDeviceId}`)
+      (enrollment ? envelope.employeeId !== `team:${enrollment[1]}:${envelope.targetDeviceId}` :
+        !pipeline && envelope.employeeId !== decodeURIComponent(route[1]))) return deny(403, 'Employee routing scope mismatch');
+    if (pipeline && envelope.employeeId === `pipeline-device:${envelope.targetDeviceId}`)
       return await authenticateOwnerPipelineRequest(request, env, envelope, rawBody);
     const enrolled = await enrolledTeamForDevice(env, envelope.sourceDeviceId);
     if (!enrolled) return deny(403, 'Employee team assignment unavailable');
@@ -109,7 +109,7 @@ export async function authenticateEmployeeRequest(
     });
     if (!signed.ok) return deny(signed.status, signed.code);
     if (signed.deviceId !== envelope.sourceDeviceId) return deny(403, 'Employee signing source mismatch');
-    if ((!enrollment && enrolled.agentId(envelope.targetDeviceId) !== envelope.agentId) || !trustedPublicKeys.has(envelope.targetDeviceId)) return deny(403, 'Employee destination is not enrolled');
+    if ((!enrollment && enrolled.employeeId(envelope.targetDeviceId) !== envelope.employeeId) || !trustedPublicKeys.has(envelope.targetDeviceId)) return deny(403, 'Employee destination is not enrolled');
     if (!env.AGLIT_ARTIFACTS) return deny(503, 'Employee replay protection unavailable');
     const nonceKey = createHash('sha256').update(JSON.stringify([signed.deviceId, request.headers.get('x-aglit-request-nonce')])).digest('hex');
     const claimed = await env.AGLIT_ARTIFACTS.put(`employee-delegation/nonces/${nonceKey}`, '1', { onlyIf: { etagDoesNotMatch: '*' } });

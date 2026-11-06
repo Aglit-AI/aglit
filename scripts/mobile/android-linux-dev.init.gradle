@@ -1,0 +1,10 @@
+// Isolated Linux development install; reuse public Firebase options without changing
+// production's package, signer, cloud resources, or provider authentication contract.
+gradle.projectsEvaluated {
+    def app = rootProject.findProject(':app')
+    if (app != null && (app.findProperty('aglitLinuxEnabled') ?: 'false').toString().toBoolean()) {
+        app.tasks.matching { it.name == 'processDebugGoogleServices' }.configureEach {
+            applicationId.set('ai.aglit.mobile')
+        }
+    }
+}

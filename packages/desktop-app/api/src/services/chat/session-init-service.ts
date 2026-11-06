@@ -5,7 +5,6 @@ import * as path from 'path';
 
 import {
   ALWAYS_ENABLED_TOOL_IDS,
-  ROOT_AGENT_ID,
   normalizeProviderInput,
   resolveProviderModelSelection,
   isProviderDefaultModelSelection,
@@ -13,7 +12,7 @@ import {
   type SessionContext,
 } from '@aglit-ai/types';
 
-import type { AgentManagementService } from '../agent/agent-management-service';
+import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { resolveAgentProviderSettings } from '../agent/agent-provider-settings';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { SystemSettingsService } from '../system-settings-service';
@@ -29,7 +28,7 @@ import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
 import { resolveProjectDirectory } from './project-directory';
 
 export interface InitSessionDeps {
-  agentManagementService: AgentManagementService;
+  employeeManagementService: EmployeeManagementService;
   storageManager: FileStorageManager;
 
   systemSettingsService: SystemSettingsService;
@@ -38,7 +37,7 @@ export interface InitSessionDeps {
 }
 
 export interface InitSessionParams {
-  agentId: string;
+  employeeId: string;
   /** Trusted backend purpose; never accepted from public request bodies. */
   purpose?: 'setup-terminal';
   provider?: string;
@@ -62,17 +61,6 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
     return shared;
   }
   return provider?.trim().toLowerCase() === 'alibaba' ? 'qwen' : undefined;
-};
-
-const getDefaultRootAgent = (): any => {
-  try {
-    const { DefaultAgentService } = require('../agent/default-agent-service') as {
-      DefaultAgentService: { getAgentById: (agentId: string) => any };
-    };
-    return DefaultAgentService.getAgentById(ROOT_AGENT_ID);
-  } catch {
-    return null;
-  }
 };
 
 const splitPathSegments = (value: string): string[] =>
@@ -193,7 +181,7 @@ export async function initializeAgentSession(
 ): Promise<InitSessionResult> {
   const initStart = performance.now();
   const {
-    agentId,
+    employeeId,
     provider,
     model,
     context,
@@ -202,7 +190,7 @@ export async function initializeAgentSession(
     autoApproveTools,
     remoteAuth,
   } = params;
-  const { agentManagementService, systemSettingsService, storageManager } =
+  const { employeeManagementService, systemSettingsService, storageManager } =
     deps;
 
   try {
@@ -219,11 +207,11 @@ export async function initializeAgentSession(
 
     const agentFetchStart = performance.now();
     const [agentConfig, systemSettings] = await Promise.all([
-      agentManagementService
-        .getAgent(agentId, { skipProviderHydration: true })
+      employeeManagementService
+        .getAgent(employeeId, { skipProviderHydration: true })
         .catch((err: any) => {
-          console.warn(`[SessionInit] Failed to resolve agent for ${agentId}:`, err);
-          return agentId === ROOT_AGENT_ID ? getDefaultRootAgent() : null;
+          console.warn(`[SessionInit] Failed to resolve agent for ${employeeId}:`, err);
+          return null;
         }),
       systemSettingsService.getSettings().catch(() => null),
     ]);
@@ -231,8 +219,8 @@ export async function initializeAgentSession(
       `[PERF] Session init agent+settings fetch: ${(performance.now() - agentFetchStart).toFixed(1)}ms`
     );
 
-    const resolvedAgentConfig =
-      agentConfig ?? (agentId === ROOT_AGENT_ID ? getDefaultRootAgent() : null);
+    if (!agentConfig) return { status: 404, body: { error: 'Employee profile unavailable' } };
+    const resolvedAgentConfig = agentConfig;
     const resolvedAgentName =
       typeof resolvedAgentConfig?.name === 'string' && resolvedAgentConfig.name.trim().length > 0
         ? resolvedAgentConfig.name.trim()
@@ -250,9 +238,6 @@ export async function initializeAgentSession(
     if (provider) {
       normalizedProvider = providerFromRequest;
       providerSource = 'session';
-    } else if (agentId === ROOT_AGENT_ID && providerFromSystem) {
-      normalizedProvider = providerFromSystem;
-      providerSource = 'system';
     } else if (resolvedAgentProviderSettings.chatProvider) {
       normalizedProvider = providerFromAgent;
       providerSource = 'agent';
@@ -274,8 +259,6 @@ export async function initializeAgentSession(
     let normalizedModel: string | null = null;
     if (model && model.trim()) {
       normalizedModel = model.trim();
-    } else if (agentId === ROOT_AGENT_ID && systemSettings?.providerSettings?.chatModel) {
-      normalizedModel = systemSettings.providerSettings.chatModel;
     } else if (resolvedAgentProviderSettings.chatModel) {
       normalizedModel = resolvedAgentProviderSettings.chatModel;
     } else {
@@ -303,7 +286,7 @@ export async function initializeAgentSession(
     const sessionId = crypto.randomUUID();
     // A session has one durable owner from creation onward. Provider execution, scoped history,
     // approvals, and native resume all resolve this same agent-owned path.
-    const sessionPath = getAgentSessionPath(storageManager, agentId, sessionId, {
+    const sessionPath = getAgentSessionPath(storageManager, employeeId, sessionId, {
       ensureParent: true,
     });
     await fs.mkdir(sessionPath, { recursive: true });
@@ -318,7 +301,7 @@ export async function initializeAgentSession(
     const sessionConfigPath = path.join(sessionPath, 'session-config.json');
     const now = new Date().toISOString();
     const sessionConfig = {
-      agentId,
+      employeeId,
       providerSettings: {
         chatProvider: normalizedProvider,
         chatModel: normalizedModel,
@@ -359,7 +342,7 @@ export async function initializeAgentSession(
       body: {
         success: true,
         sessionId,
-        agentId,
+        employeeId,
         provider: normalizedProvider,
         model: normalizedModel,
         ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),

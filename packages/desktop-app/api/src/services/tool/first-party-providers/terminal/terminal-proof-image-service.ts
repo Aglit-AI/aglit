@@ -28,20 +28,20 @@ const decodeSegment = (value: string): string => {
 
 const parseSessionAssetPath = (
   rawPath: string
-): { agentId: string; sessionId: string; restSegments: string[] } | null => {
+): { employeeId: string; sessionId: string; restSegments: string[] } | null => {
   if (!rawPath || typeof rawPath !== 'string') {
     return null;
   }
 
   const parseFromPathname = (
     pathname: string
-  ): { agentId: string; sessionId: string; restSegments: string[] } | null => {
+  ): { employeeId: string; sessionId: string; restSegments: string[] } | null => {
     const normalized = pathname.replace(/\\/g, '/');
     const match = normalized.match(/(?:^|\/)session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
     if (!match) {
       return null;
     }
-    const [, rawAgentId, rawSessionId, rawRest] = match;
+    const [, rawEmployeeId, rawSessionId, rawRest] = match;
     const restSegments = rawRest
       .split('/')
       .filter(segment => segment.length > 0)
@@ -50,7 +50,7 @@ const parseSessionAssetPath = (
       return null;
     }
     return {
-      agentId: decodeSegment(rawAgentId),
+      employeeId: decodeSegment(rawEmployeeId),
       sessionId: decodeSegment(rawSessionId),
       restSegments,
     };
@@ -62,7 +62,7 @@ const parseSessionAssetPath = (
     if (!uriMatch) {
       return null;
     }
-    const [, rawAgentId, rawSessionId, rawRest] = uriMatch;
+    const [, rawEmployeeId, rawSessionId, rawRest] = uriMatch;
     const restSegments = rawRest
       .split('/')
       .filter(segment => segment.length > 0)
@@ -71,7 +71,7 @@ const parseSessionAssetPath = (
       return null;
     }
     return {
-      agentId: decodeSegment(rawAgentId),
+      employeeId: decodeSegment(rawEmployeeId),
       sessionId: decodeSegment(rawSessionId),
       restSegments,
     };
@@ -108,7 +108,7 @@ const normalizeNonImagePreviewLine = (value: string): string => {
 const resolveSessionAssetPathToLocalPath = (
   rawPath: string,
   sessionPath: string,
-  agentId: string,
+  employeeId: string,
   sessionId: string
 ): string | null => {
   if (!rawPath || typeof rawPath !== 'string') {
@@ -123,8 +123,8 @@ const resolveSessionAssetPathToLocalPath = (
   if (!parsed) {
     return null;
   }
-  const matchesGlobalSession = parsed.agentId === 'sessions' && parsed.sessionId === sessionId;
-  const matchesAgentSession = parsed.agentId === agentId && parsed.sessionId === sessionId;
+  const matchesGlobalSession = parsed.employeeId === 'sessions' && parsed.sessionId === sessionId;
+  const matchesAgentSession = parsed.employeeId === employeeId && parsed.sessionId === sessionId;
   if (!matchesGlobalSession && !matchesAgentSession) {
     return null;
   }
@@ -137,13 +137,13 @@ const VIDEO_PROOF_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.avi',
 
 const sessionProofAssetPath = (
   sessionPath: string,
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   fileName: string
 ): string => {
   const globalSessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
   const scope =
-    path.resolve(sessionPath) === path.resolve(globalSessionPath) ? 'sessions' : agentId;
+    path.resolve(sessionPath) === path.resolve(globalSessionPath) ? 'sessions' : employeeId;
   return `/session-assets/${encodeURIComponent(scope)}/${encodeURIComponent(sessionId)}/proofs/${encodeURIComponent(fileName)}`;
 };
 
@@ -257,7 +257,7 @@ export const terminalSnapshotLines = (content: string, lastLines: number): strin
 
 export const createTerminalSnapshotProofImage = async (options: {
   sessionPath: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   windowId: string;
   executionId: string;
@@ -299,7 +299,7 @@ export const createTerminalSnapshotProofImage = async (options: {
     localPath,
     sessionAssetUri: sessionProofAssetPath(
       options.sessionPath,
-      options.agentId,
+      options.employeeId,
       options.sessionId,
       fileName
     ),
@@ -309,19 +309,19 @@ export const createTerminalSnapshotProofImage = async (options: {
 
 export const ensureFileProofImage = async ({
   sessionPath,
-  agentId,
+  employeeId,
   sessionId,
   sourcePath,
 }: {
   sessionPath: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sourcePath: string;
 }): Promise<string | undefined> => {
   const localSourcePath = resolveSessionAssetPathToLocalPath(
     sourcePath,
     sessionPath,
-    agentId,
+    employeeId,
     sessionId
   );
   if (!localSourcePath) {
@@ -353,7 +353,7 @@ export const ensureFileProofImage = async ({
   try {
     const existing = await fsPromises.stat(outputPath);
     if (existing.isFile() && existing.size > 0) {
-      return sessionProofAssetPath(sessionPath, agentId, sessionId, resolvedFileName);
+      return sessionProofAssetPath(sessionPath, employeeId, sessionId, resolvedFileName);
     }
   } catch {
     // Not generated yet.
@@ -365,7 +365,7 @@ export const ensureFileProofImage = async ({
       VIDEO_PROOF_EXTENSIONS.has(sourceExt) &&
       (await extractVideoProofFrame(localSourcePath, outputPath))
     ) {
-      return sessionProofAssetPath(sessionPath, agentId, sessionId, resolvedFileName);
+      return sessionProofAssetPath(sessionPath, employeeId, sessionId, resolvedFileName);
     }
     const { captureFileTextProofImage } =
       await import('../../../agent/approval-notification-preview');
@@ -378,7 +378,7 @@ export const ensureFileProofImage = async ({
     )
       return undefined;
     if (fs.existsSync(outputPath)) {
-      return sessionProofAssetPath(sessionPath, agentId, sessionId, resolvedFileName);
+      return sessionProofAssetPath(sessionPath, employeeId, sessionId, resolvedFileName);
     }
   } catch (error) {
     console.warn('[PTYProofImage] Failed to create file preview image:', error);

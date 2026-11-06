@@ -55,11 +55,11 @@ export function shouldInterceptWebBackNavigation(url: string): boolean {
   }
 }
 
-export function normalizeAgentIdForMatch(agentId?: string | null): string | null {
-  if (typeof agentId !== 'string') {
+export function normalizeEmployeeIdForMatch(employeeId?: string | null): string | null {
+  if (typeof employeeId !== 'string') {
     return null;
   }
-  const trimmed = agentId.trim();
+  const trimmed = employeeId.trim();
   if (!trimmed) {
     return null;
   }

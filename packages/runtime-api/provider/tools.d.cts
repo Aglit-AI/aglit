@@ -64,7 +64,7 @@ export type ToolExecutionContext = {
     /** Browser tab ID for tab-scoped browser automation */
     tabId?: number;
     /** Agent ID that initiated this execution */
-    agentId?: string;
+    employeeId?: string;
     /** Canonical task linked to this execution's session; diagnostic only. */
     taskId?: string;
     /** Authenticated request principal ID; never copied from tool arguments. */

@@ -4,14 +4,14 @@ import type { RemoteHeaderDeviceOption } from "../../aglit/RemoteDeviceSelector"
 import { useRemoteBootstrapStore } from "../../../stores/remoteBootstrapStore";
 import { executeTool } from "../../../hooks/useToolsAPI";
 
-export function recoverySourceAgentId(
+export function recoverySourceEmployeeId(
   device: RemoteHeaderDeviceOption,
 ): string | undefined {
-  if (device.vmRecovery?.agentId) return device.vmRecovery.agentId;
+  if (device.vmRecovery?.employeeId) return device.vmRecovery.employeeId;
   const agents = [
     ...new Set(
       (device.managedWorkspaces ?? [])
-        .map((workspace) => workspace.primaryAssistantAgentId)
+        .map((workspace) => workspace.primaryAssistantEmployeeId)
         .filter(Boolean),
     ),
   ];
@@ -33,7 +33,7 @@ export function selectRecoverySource(
     .find(
       (device) =>
         device.employeeTeam?.id === target.employeeTeam!.id &&
-        recoverySourceAgentId(device) &&
+        recoverySourceEmployeeId(device) &&
         device.enabled !== false &&
         device.isHealthy !== false,
     );
@@ -46,7 +46,7 @@ export function EquipmentRestartButton({
 }) {
   const devices = useRemoteBootstrapStore((state) => state.remoteHeaderDevices);
   const source = selectRecoverySource(device, devices);
-  const sourceAgentId = source && recoverySourceAgentId(source);
+  const sourceEmployeeId = source && recoverySourceEmployeeId(source);
   const requestId = useRef<string | null>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -59,13 +59,13 @@ export function EquipmentRestartButton({
   }, [device.deviceId]);
   if (!device.vmRecovery) return null;
   const restart = async () => {
-    if (!source || !sourceAgentId || pending || queued) return;
+    if (!source || !sourceEmployeeId || pending || queued) return;
     requestId.current ??= crypto.randomUUID();
     setPending(true);
     setMessage("");
     try {
       const result = await executeTool({
-        agentId: sourceAgentId,
+        employeeId: sourceEmployeeId,
         deviceId: source.deviceId,
         toolName: "p1_employee",
         args: {

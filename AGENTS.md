@@ -3,12 +3,18 @@
 Keep shared context small. Use the relevant discoverable skill in `skills/`; read only the reference needed for the task. Aglit runtime `p1_*` instructions apply only when operating that runtime, not to ordinary Codex chat bookkeeping.
 For device control interfaces, toolbar actions or simulator input setup, use [device control](skills/aglit-device-control/SKILL.md).
 
-## Built-in browser fallback for local Dev control
+## Browser UI validation
 
-- If Chrome automation is unavailable, use Codex's built-in browser to open the **normal Aglit Desktop Vite app** backed by the existing authorized Computer Use Dev profile. This path was verified with Agle's live desktop and a harmless Chrome Tab-menu click through the app viewer; it does not require a separate tool-console UI or Chrome extension automation on the controller.
-- Follow [Existing app in a local Dev browser](skills/aglit-development-validation/references/local-sdk.md#existing-app-in-a-local-dev-browser). Verify the target device and source profile first. Reuse the existing Vite listener when available; obtain a fresh one-use app URL through its owner-authenticated `GET /__aglit/dev-browser/link` endpoint without restarting the shared native app. If the listener is on another authorized host, use the existing authenticated connection to forward only its loopback port to the controller, then open the app with the built-in browser. Keep the handoff fragment private and out of logs, reports and tracked files.
-- The server retains the SDK credential and binds the browser session to the exact native profile. Do not remove authorization, copy credentials into the browser, use a stale packaged profile, expose the listener publicly or create a replacement control page. The browser bridge reuses Electron's canonical API transport; native process-management and protected authentication operations retain their original boundaries.
-- Confirm the selected computer identity, inventory and advancing live stream, then perform one harmless input action and capture the observed result. A page load or direct SDK response alone is insufficient. Preserve other users' tabs, active work and pending approvals. Release input ownership and stop only task-owned frontend/forwarding processes afterward. A successful Agle check does not establish runtime adoption or control on every other device.
+Open https://aglit.app in the built-in browser and follow the normal Console
+and sign-in flow. Test the actual authorized employee UI. Do not substitute a
+localhost Vite browser bridge, isolated Computer Use profile or component preview
+for product acceptance. Preserve authentication and device authorization.
+If the development origin or sign-in is unavailable, report that blocker rather
+than creating another endpoint or copying credentials.
+
+## Browser development and control
+
+- Use https://aglit.app with normal sign-in and the Console for browser-based development and device control. Preserve the selected device, account and existing approval boundaries.
 
 ## Shared UI operations use tools
 
@@ -20,6 +26,7 @@ For device control interfaces, toolbar actions or simulator input setup, use [de
 ## Authentication SPI and enterprise self-hosting
 
 - Read [auth providers and self-hosting](docs/development/enterprise-self-hosting.md) before changing account login or installation configuration. All first-factor account providers use `AccountAuthProvider` in `packages/public-api/src/auth/provider-spi.ts`; register compiled adapters there instead of adding provider branches to UI or treating a model-provider credential as account authentication. Browser account bootstrap is a protected authentication transport, not an agent tool for credentials.
+- Account-server selection before sign-in is protected account bootstrap. Reuse the shared account-server controller for browser, Desktop `p1_system` actions and app-owned native bootstrap bridges; this is the explicit exception to ordinary settings/tool routing while no agent/account is available. Keep native device-control renderer trust separate from the selected authentication origin. Never transfer an existing account’s credentials to a newly selected server. Native company login uses a browser-bound OIDC transaction plus a one-use, origin-pinned PKCE exchange; provider secrets and private verifiers never enter URLs or tool results.
 - Default to `AGLIT_DEPLOYMENT_MODE=hosted`. Hosted Aglit must retain Google login and Stripe billing; never infer enterprise mode from missing credentials, hostname, or `NODE_ENV`. Only explicit `self-hosted` installations may omit them. Validate configuration with the shared deployment policy and keep provider secrets out of public discovery, examples, logs and tracked env files.
 - Custom OIDC login uses discovery, configured endpoint origins, authorization code plus PKCE, browser-bound encrypted state, nonce, and verified issuer/audience/signature/expiry. Resolve custom identities by issuer and subject; email alone must not link accounts or grant team/device access. Preserve consolidated authorization, device enrollment and local second-factor policy.
 - Use the isolated [sample installation](examples/self-host/README.md) to exercise a custom provider. It must not reuse hosted credentials, production storage, existing accounts or Cloudflare namespaces. Self-hosting creates no cloud resources. Keep Pipeline state device-owned. Report local auth proof separately from native login handoff, device access, production hosting and release acceptance.
@@ -75,6 +82,10 @@ Allen explicitly authorized local credential retention on November 4, 2026. On A
 - Agents must not message each other or other chats without Allen's explicit approval. Routine collaboration, resource contention, or another agent's request is not approval.
 
 ## Shared physical iPhone ownership
+
+- November 06, 2026 01:48 PST: mobile remote-channel chat `01a1b02c-ec6b-7360-af00-57fd149cf1ed` RELEASED QA iPhone `00000000-0000000000000000`. Read-only physical SpringBoard screenshot succeeded. Dev launch did not execute: standalone approval rejected for absent original native question; each disconnected task-owned request became rejected. The temporary in-app browser viewer never enabled phone input; tab and task-owned SSH forward closed. No install, credential/pairing change, phone input or service restart occurred. Existing mobile-pairing-native-20261105 approvals on pm/pdev remain intact; both report busy. Source fixes are on `codex/mobile-remote-channel-fix`; post-adoption phone/chat/audio acceptance remains unverified.
+
+- November 06, 2026 01:36 PST: mobile remote-channel chat `01a1b02c-ec6b-7360-af00-57fd149cf1ed` ACQUIRED QA iPhone `00000000-0000000000000000` for Allen-requested remote Agle rejection and encrypted voice debugging. Prior November 4 owner no longer resolves in current Codex thread inventory; current mobile, release and device-registry chats show no active QA phone input. Live bridge screenshot shows idle SpringBoard; retained Appium bridge recovered without service restart. Preserve production app, accounts, pairing, credentials and pending approvals. No native install, reset or control-service restart. Release input at completion.
 
 - November 04, 2026 21:27 PST: Voice replacement chat `01a1a9b8-f387-7622-9768-10cffaaa6470` REACQUIRED QA iPhone `00000000-0000000000000000` on Allen’s direct instruction to reproduce This Phone voice activation failure on QA. Latest recorded owner is this chat’s release; bridge ready. Preserve production app/chat, accounts, pairing and tabs. No credential reset, simulator or control-service restart. Serial phone input reserved until release.
 

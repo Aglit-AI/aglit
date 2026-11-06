@@ -310,7 +310,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const {
     streamId,
     sessionId,
-    agentId,
+    employeeId,
     appId,
     appName,
     windowId,
@@ -367,13 +367,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       hasVisualStreamInteractionContext({
         captureTransport,
         sessionId,
-        agentId,
+        employeeId,
         streamType,
         appId,
         browserInteractionWindowId,
         browserTabId,
       }),
-    [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType, captureTransport]
+    [employeeId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType, captureTransport]
   );
   const shouldOfferLiveWebRtc = useMemo(
     () =>
@@ -673,10 +673,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     }
     return (
       resolveSessionAssetSrc([selectedFrameAssetPath], {
-        hostFileContext: { agentId, sessionId },
+        hostFileContext: { employeeId, sessionId },
       }) ?? null
     );
-  }, [agentId, selectedFrameAssetPath, sessionId]);
+  }, [employeeId, selectedFrameAssetPath, sessionId]);
 
   // SecureImage owns authenticated asset transport and retry, just as it does
   // for the scrubber thumbnails. A second URL signer here could suppress an
@@ -783,7 +783,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     sessionId: sessionId ?? '',
     streamId: streamId ?? '',
     webrtcSessionId: '',
-    agentId: agentId ?? '',
+    employeeId: employeeId ?? '',
     streamType,
     windowId: browserInteractionWindowId,
     appId: streamType === 'app' ? appId : undefined,
@@ -817,7 +817,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       : undefined;
 
   useEffect(() => {
-    if (!isRemoteUserChat() || !sessionId || !agentId || !streamId || status !== 'running') {
+    if (!isRemoteUserChat() || !sessionId || !employeeId || !streamId || status !== 'running') {
       return;
     }
     if (visualFrames.length > 0) {
@@ -836,7 +836,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         try {
           const payload = await getRuntimeAPI().getLiveStreamSnapshots(
             sessionId,
-            agentId,
+            employeeId,
             {
               includeSnapshots: true,
               tail: 50,
@@ -859,7 +859,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           if (normalized.length === 0) {
             return;
           }
-          useLiveStreamStore.getState().hydrateStreams(sessionId, normalized, agentId);
+          useLiveStreamStore.getState().hydrateStreams(sessionId, normalized, employeeId);
           console.log(
             '[VisualLiveStreamWindow] Rehydrated live stream snapshots after zero-frame recovery',
             {
@@ -886,7 +886,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [agentId, sessionId, status, streamId, visualFrames.length]);
+  }, [employeeId, sessionId, status, streamId, visualFrames.length]);
 
   const getCurrentMediaElement = useCallback((): HTMLImageElement | null => {
     return mediaElementRef.current;
@@ -1501,7 +1501,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         const focus = streamType === 'browser' ? p1_codex_browserTools.browser : p1_codex_computerTools.computer;
         const result = await focus({ action: 'focus', stream_id: streamId },
           'UI: Focus native stream target', {
-            agentId: agentId ?? undefined, sessionId: sessionId ?? undefined,
+            employeeId: employeeId ?? undefined, sessionId: sessionId ?? undefined,
             source: 'user', userInitiated: true, userHidden: true,
           });
         if (!result.success) throw new Error('Native stream focus failed.');
@@ -1511,7 +1511,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         if (browserTabId == null) {
           return;
         }
-        const options = { agentId: agentId ?? undefined, sessionId: sessionId ?? undefined,
+        const options = { employeeId: employeeId ?? undefined, sessionId: sessionId ?? undefined,
           source: 'user' as const, userInitiated: true, userHidden: true };
         const target = `focusTab_${Date.now()}`;
         await p1_codex_browserTools.browser({action:'execute',
@@ -1521,8 +1521,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           title:'Keep existing focus tab available'}, 'UI: Preserve existing focus tab', options);
         const captured = await p1_codex_browserTools.browser({action:'capture',target_variable:target},
           'UI: Verify exact native browser focus target', options);
-        if (!captured.success || !captured.streamId) throw new Error('Native tab focus binding failed.');
-        await p1_codex_browserTools.browser({action:'focus',stream_id:captured.streamId},
+        if (!captured.success || !captured.data?.streamId) throw new Error('Native tab focus binding failed.');
+        await p1_codex_browserTools.browser({action:'focus',stream_id:captured.data.streamId},
           'UI: Focus exact browser tab', options);
         return;
       }
@@ -1530,7 +1530,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       if (numericWindowId == null) {
         return;
       }
-      const options = { agentId: agentId ?? undefined, sessionId: sessionId ?? undefined,
+      const options = { employeeId: employeeId ?? undefined, sessionId: sessionId ?? undefined,
         source: 'user' as const, userInitiated: true, userHidden: true };
       const target = `focusApp_${Date.now()}`;
       await p1_codex_computerTools.computer({action:'execute',
@@ -1538,10 +1538,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         title:'Bind app for exact window focus'}, 'UI: Bind app focus target', options);
       const captured = await p1_codex_computerTools.computer({action:'capture',target_variable:target},
         'UI: Verify exact native app focus target', options);
-      if (!captured.success || !captured.streamId || String(captured.windowId) !== String(numericWindowId)) {
+      if (!captured.success || !captured.data?.streamId || String(captured.data?.windowId) !== String(numericWindowId)) {
         throw new Error('Native app binding does not match the requested window.');
       }
-      await p1_codex_computerTools.computer({action:'focus',stream_id:captured.streamId},
+      await p1_codex_computerTools.computer({action:'focus',stream_id:captured.data.streamId},
         'UI: Focus exact window', options);
 
     } catch (error) {
@@ -1552,7 +1552,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     appName,
     windowName,
     streamId,
-    agentId,
+    employeeId,
     sessionId,
     isExtensionBrowserStream,
     browserTabId,
@@ -1567,7 +1567,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Only show for app streams (not desktop/display-level streams)
   const canFocusWindow = Boolean(
     sessionId &&
-    agentId &&
+    employeeId &&
     appId !== WELL_KNOWN_APP_IDS.DESKTOP &&
     ((isExtensionBrowserStream && browserTabId != null) ||
       extractNumericId(windowId, { prefix: 'window' }) != null)
@@ -1975,7 +1975,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             {filteredFrames.map((frame, idx) => {
               const frameAssetPath = getVisualFrameAssetPath(frame);
               const thumbSrc = resolveSessionAssetSrc([frameAssetPath], {
-                hostFileContext: { agentId, sessionId },
+                hostFileContext: { employeeId, sessionId },
               });
               const isActive = idx === currentFrameIndex;
 

@@ -105,7 +105,7 @@ export interface VoiceEvent {
   /** Session ID (for session_created) */
   sessionId?: string;
   /** Agent ID (for session_created) */
-  agentId?: string;
+  employeeId?: string;
   /** Whether wake word listening is active (for wake_word_listening) */
   active?: boolean;
   /** Wake words being listened for (for wake_word_listening) */
@@ -122,7 +122,7 @@ interface UseAudioRecorderOptions {
   /** Listen before a chat exists; never initialize or dispatch a session. */
   transcriptionOnly?: boolean;
   /** Agent ID to use for LLM responses (required for voice chat) */
-  agentId: string;
+  employeeId: string;
   /** Chat session ID - REQUIRED for voice approval and context */
   sessionId: string;
   /** Agent name for better intent classification context */
@@ -235,7 +235,7 @@ registerProcessor('pcm-processor', PCMProcessor);
  *
  * Flow:
  * 1. Client opens WebSocket to /voice/ws
- * 2. Client sends config message with sessionId, agentId, language
+ * 2. Client sends config message with sessionId, employeeId, language
  * 3. Client captures audio via AudioWorklet, converts to PCM, sends as binary
  * 4. Server runs VAD, detects speech, transcribes with Whisper
  * 5. Server sends events: vad_start, vad_end, transcription, tts_start
@@ -246,7 +246,7 @@ registerProcessor('pcm-processor', PCMProcessor);
  */
 export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioRecorderResult {
   const {
-    agentId,
+    employeeId,
     sessionId,
     agentName,
     sampleRate = 16000,
@@ -326,7 +326,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const configRef = useRef({
     agentName,
     wakeWords,
-    agentId,
+    employeeId,
     sessionId,
     language,
     sampleRate,
@@ -340,7 +340,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   configRef.current = {
     agentName,
     wakeWords,
-    agentId,
+    employeeId,
     sessionId,
     language,
     sampleRate,
@@ -437,7 +437,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       JSON.stringify({
         type: 'config',
         sessionId,
-        agentId,
+        employeeId,
         agentName,
         language,
         sampleRate,
@@ -452,7 +452,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     );
   }, [
     sessionId,
-    agentId,
+    employeeId,
     agentName,
     language,
     sampleRate,
@@ -841,32 +841,30 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     const sessionToken = isRemote ? getRemoteSessionToken() : null;
     const accessToken = isRemote ? getAccessTokenFromCookie() : null;
     if (isRemote) {
-      // Add agentId for routing
-      if (agentId) {
-        baseUrl.searchParams.set('agentId', agentId);
+      // Add employeeId for routing
+      if (employeeId) {
+        baseUrl.searchParams.set('employeeId', employeeId);
       }
       // Signal E2E encryption if enabled
       if (e2eEnabledRef.current) {
         baseUrl.searchParams.set('e2e', '1');
       }
 
-      if (runtimeAPI.isUserRemoteContext()) {
-        const clientInstanceId = getRemoteSessionClientId();
-        if (clientInstanceId) {
-          baseUrl.searchParams.set('clientInstanceId', clientInstanceId);
-        }
+      const clientInstanceId = getRemoteSessionClientId();
+      if (clientInstanceId) {
+        baseUrl.searchParams.set('clientInstanceId', clientInstanceId);
       }
     }
 
     const unsignedUrl = baseUrl.toString();
-    const signedUrl = runtimeAPI.isUserRemoteContext()
+    const signedUrl = isRemote
       ? await runtimeAPI.signSecurityUrl(unsignedUrl)
       : unsignedUrl;
     return {
       url: signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:'),
       protocols: isRemote ? voiceWebSocketProtocols(sessionToken, accessToken) : [],
     };
-  }, [agentId]);
+  }, [employeeId]);
 
   // Connect WebSocket (independent of mic)
   // Call this when avatar mode starts, before starting mic capture
@@ -887,9 +885,9 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       return connectionPromiseRef.current;
     }
 
-    // Validate agentId
-    if (!agentId || agentId.trim().length === 0) {
-      console.error('🎤 [connectWebSocket] No agentId configured');
+    // Validate employeeId
+    if (!employeeId || employeeId.trim().length === 0) {
+      console.error('🎤 [connectWebSocket] No employeeId configured');
       connectionErrorRef.current = 'No agent ID configured. Cannot connect.';
       setError(connectionErrorRef.current);
       return;
@@ -1007,7 +1005,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           JSON.stringify({
             type: 'config',
             sessionId: cfg.sessionId,
-            agentId: cfg.agentId,
+            employeeId: cfg.employeeId,
             agentName: cfg.agentName,
             language: cfg.language,
             sampleRate: cfg.sampleRate,
@@ -1118,7 +1116,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     connectionPromiseRef.current = connection;
     return connection;
   }, [
-    agentId,
+    employeeId,
     sessionId,
     agentName,
     wakeWords,
@@ -1274,11 +1272,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       return;
     }
 
-    // Validate agentId before starting
-    if (!agentId || agentId.trim().length === 0) {
+    // Validate employeeId before starting
+    if (!employeeId || employeeId.trim().length === 0) {
       console.error(
-        '🎤 [startRecording] No agentId configured, value was:',
-        JSON.stringify(agentId)
+        '🎤 [startRecording] No employeeId configured, value was:',
+        JSON.stringify(employeeId)
       );
       setError('No agent ID configured. Cannot start voice chat.');
       setRecordingState('error');
@@ -1535,7 +1533,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       throw err;
     }
   }, [
-    agentId,
+    employeeId,
     sampleRate,
     disabled,
     log,

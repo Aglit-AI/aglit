@@ -1,3 +1,4 @@
+import type { DeviceControlEvent } from '@aglit-ai/types/device-control';
 import { mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
 /* eslint-disable max-lines */
@@ -17,7 +18,7 @@ import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { type LiveStreamInteractionMode } from './live-stream-props';
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
-import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
+import { getVisualStreamType, supportsDeviceControlInput, useVisualStreamInteraction } from './useVisualStreamInteraction';
 import {
   type MediaContentRect,
   getContainedMediaContentRect,
@@ -34,7 +35,7 @@ import {
 } from './webRtcLiveStreamShared';
 
 type UseWebRtcLiveStreamInteractionsOptions = {
-  agentId?: string | null;
+  employeeId?: string | null;
   appId?: string | null;
   browserInteractionWindowId?: string | null;
   browserTabId?: string | number | null;
@@ -42,6 +43,7 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   desktopDisplayId?: number | null;
   deviceId?: string | null;
   registeredDeviceId?: string | null;
+  supportedInputs?: readonly DeviceControlEvent['type'][];
   hasInteractionContext: boolean;
   isInteractive: boolean;
   isPreview: boolean;
@@ -421,7 +423,7 @@ const resolveRemoteDesktopPlatform = (
 };
 
 export const useWebRtcLiveStreamInteractions = ({
-  agentId,
+  employeeId,
   appId,
   browserInteractionWindowId,
   browserTabId,
@@ -429,6 +431,7 @@ export const useWebRtcLiveStreamInteractions = ({
   desktopDisplayId,
   deviceId,
   registeredDeviceId,
+  supportedInputs,
   hasInteractionContext,
   isInteractive,
   isPreview,
@@ -442,6 +445,12 @@ export const useWebRtcLiveStreamInteractions = ({
   webRtcInputReady = true,
   webRtcVideoRef,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
+  const supportedInputsRef = useRef(supportedInputs);
+  supportedInputsRef.current = supportedInputs;
+  const supportsInput = useCallback(
+    (type: unknown) => supportsDeviceControlInput(supportedInputsRef.current, type),
+    []
+  );
   const nativeMobileInput = Boolean(mobileNativeRuntimeBridge());
   const preferFallbackInputTransport = !nativeMobileInput && (detectMobileEmbed() ||
     (Boolean(registeredDeviceId) && isCustomerHostGuestView()));
@@ -679,6 +688,10 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!pending) {
         return;
       }
+      if (!supportsInput(pending.type)) {
+        pendingVolatilePayloadRef.current = null;
+        return;
+      }
       if (
         pending.type === 'move' &&
         shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)
@@ -715,7 +728,7 @@ export const useWebRtcLiveStreamInteractions = ({
       return;
     }
     pendingVolatileFlushTimerRef.current = window.setTimeout(flush, 16);
-  }, [webRtcInputVolatileChannelRef]);
+  }, [supportsInput, webRtcInputVolatileChannelRef]);
 
   useEffect(
     () => () => {
@@ -743,9 +756,10 @@ export const useWebRtcLiveStreamInteractions = ({
     sessionId: sessionId ?? '',
     streamId: streamId ?? '',
     webrtcSessionId: webrtcSessionId ?? '',
-    agentId: agentId ?? '',
+    employeeId: employeeId ?? '',
     deviceId: deviceId ?? undefined,
     registeredDeviceId: registeredDeviceId ?? undefined,
+    supportedInputs,
     streamType,
     windowId: browserInteractionWindowId ?? undefined,
     appId: appId ?? undefined,
@@ -764,8 +778,9 @@ export const useWebRtcLiveStreamInteractions = ({
     // silently no-op while decoded video remains usable during a reconnect.
     requireDirectInputTransport: nativeMobileInput,
     directInputFallback: async payload => {
-      const resolvedAgentId = (agentId ?? '').trim();
-      if (!sessionId || !resolvedAgentId) {
+      if (!supportsInput(payload.type)) throw new Error('This device does not support that input event');
+      const resolvedEmployeeId = (employeeId ?? '').trim();
+      if (!sessionId || !resolvedEmployeeId) {
         throw new Error('Remote desktop input fallback requires a chat session and agent');
       }
       await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
@@ -773,11 +788,11 @@ export const useWebRtcLiveStreamInteractions = ({
           sessionId,
           body: {
             ...payload,
-            agentId: resolvedAgentId,
+            employeeId: resolvedEmployeeId,
           },
         },
         query: {
-          agentId: resolvedAgentId,
+          employeeId: resolvedEmployeeId,
           ...(deviceId ? { deviceId } : {}),
         },
         transport: 'http',
@@ -797,6 +812,7 @@ export const useWebRtcLiveStreamInteractions = ({
         return webRtcInputReliableChannelRef.current?.readyState === 'open';
       },
       sendReliable: payload => {
+        if (!supportsInput(payload.type)) return false;
         const channel = webRtcInputReliableChannelRef.current;
         if (!channel || channel.readyState !== 'open') {
           logInputTransportUnavailable({
@@ -845,6 +861,7 @@ export const useWebRtcLiveStreamInteractions = ({
         webRtcInputReliableChannelRef.current?.subscribeReliableDeliveryFailures?.(handler) ??
         (() => undefined),
       sendVolatile: payload => {
+        if (!supportsInput(payload.type)) return false;
         const volatileChannel = webRtcInputVolatileChannelRef.current;
         const reliableChannel = webRtcInputReliableChannelRef.current;
         if (!volatileChannel || volatileChannel.readyState !== 'open') {
@@ -4784,7 +4801,7 @@ export const useWebRtcLiveStreamInteractions = ({
   );
 
   const readRemoteClipboardText = useCallback(async (): Promise<string> => {
-    if (!sessionId || !agentId) {
+    if (!sessionId || !employeeId) {
       return '';
     }
     const response = await runtimeAPI.requestEndpoint(
@@ -4794,7 +4811,7 @@ export const useWebRtcLiveStreamInteractions = ({
           sessionId,
         },
         query: {
-          agentId,
+          employeeId,
         },
       }
     );
@@ -4803,7 +4820,7 @@ export const useWebRtcLiveStreamInteractions = ({
       typeof (response as { text?: unknown }).text === 'string'
       ? (response as { text: string }).text
       : '';
-  }, [agentId, sessionId,]);
+  }, [employeeId, sessionId,]);
 
   const readRemoteClipboardTextAfterCopy = useCallback(
     async (sentinel: string): Promise<string> => {
@@ -5528,11 +5545,12 @@ export const useWebRtcLiveStreamInteractions = ({
   }, [buildPlatformClipboardModifiers, interaction, syncBrowserClipboardToRemote]);
 
   const handleDeviceButton = useCallback(
-    (key: string) => {
-      if (!interaction.isReady) return;
+    (event: Extract<DeviceControlEvent,{type:'key'}>) => {
+      if (!interaction.isReady || (event.keyEvent && event.keyEvent !== 'press')) return;
       flushPendingKeyboardType();
       setPendingModifier(null);
-      void interaction.key({ key, reason: 'User device navigation button', modifiers: {} });
+      void interaction.key({ key:event.key, repeat:event.repeat, reason: 'User device action',
+        modifiers:event.modifiers ?? {} });
     },
     [flushPendingKeyboardType, interaction]
   );
@@ -5573,7 +5591,7 @@ export const useWebRtcLiveStreamInteractions = ({
   //   chat attachments ("treated as an attachment").
   const handleFileDrop = useCallback(
     async (files: File[], clientX: number, clientY: number) => {
-      if (!isInteractive || !interaction.isReady || files.length === 0) {
+      if (!supportsInput('fileDrop') || !isInteractive || !interaction.isReady || files.length === 0) {
         return;
       }
       const coords = convertToVideoCoordinates(clientX, clientY);
@@ -5612,7 +5630,7 @@ export const useWebRtcLiveStreamInteractions = ({
         }
       }
     },
-    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
+    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints, supportsInput]
   );
 
   const handleSearchShortcut = useCallback(() => {

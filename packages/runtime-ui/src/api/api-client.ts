@@ -73,8 +73,6 @@ const resolvePublicApiBaseUrl = (): string => {
 class ApiClient {
   private ipcCache: IpcCache = new IpcCache();
   private static readonly REMOTE_SESSION_HEADER = 'x-aglit-public-chat-session';
-  private static readonly TUNNEL_RETRY_MAX_ATTEMPTS = 4;
-  private static readonly TUNNEL_RETRY_DELAY_MS = 1200;
   private publicApiClient = createPublicApiClient({
     baseUrl: resolvePublicApiBaseUrl(),
     credentials: 'include',
@@ -239,46 +237,6 @@ class ApiClient {
       throw new Error('Encrypted response payload was malformed');
     }
     return runtimeAPI.decryptSecurityPayload(payload as RuntimeEncryptedPayloadEnvelope);
-  }
-
-  private shouldRetryTunnelBootstrap(
-    request: APIRequest,
-    path: string,
-    errorBody: unknown
-  ): boolean {
-    if (request.method !== 'GET') {
-      return false;
-    }
-    const runtime = getRemoteRuntime();
-    if (!runtime.enabled) {
-      return false;
-    }
-    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-    const isWorkspaceBootstrapPath =
-      normalizedPath.startsWith('/workspaces') ||
-      normalizedPath.startsWith(`${REMOTE_API_PREFIX}/workspaces`);
-    if (!isWorkspaceBootstrapPath) {
-      return false;
-    }
-    const reason =
-      isRecord(errorBody) && typeof errorBody.error === 'string'
-        ? errorBody.error.toLowerCase()
-        : '';
-    const message =
-      isRecord(errorBody) && typeof errorBody.message === 'string'
-        ? errorBody.message.toLowerCase()
-        : typeof errorBody === 'string'
-          ? errorBody.toLowerCase()
-          : '';
-    return reason === 'tunnel_unreachable' || message.includes('tunnel not ready');
-  }
-
-  private async waitForTunnelRetry(attempt: number): Promise<void> {
-    const multiplier = Math.max(1, attempt);
-    const delayMs = ApiClient.TUNNEL_RETRY_DELAY_MS * multiplier;
-    await new Promise(resolve => {
-      window.setTimeout(resolve, delayMs);
-    });
   }
 
   private shouldAttachRemoteApiKey(resolvedPath: string): boolean {
@@ -492,7 +450,7 @@ class ApiClient {
       }
 
       const isWorkspaceRemotePath =
-        typeof window !== 'undefined' && window.location.pathname.startsWith('/employees/');
+        typeof window !== 'undefined' && window.location.pathname.startsWith('/devices/');
       const isRemoteSessionMode = Boolean(
         remoteRuntime?.enabled && isUserRemoteRuntime(remoteRuntime)
       );
@@ -828,18 +786,6 @@ class ApiClient {
               publicAuthRecoveryAttempted: true,
             });
           }
-        }
-
-        const currentTunnelRetryCount = request.tunnelRetryCount ?? 0;
-        const shouldRetryTunnelBootstrap =
-          currentTunnelRetryCount < ApiClient.TUNNEL_RETRY_MAX_ATTEMPTS &&
-          this.shouldRetryTunnelBootstrap(request, normalizedResolvedPath, errorBody);
-        if (shouldRetryTunnelBootstrap) {
-          await this.waitForTunnelRetry(currentTunnelRetryCount + 1);
-          return this.call({
-            ...request,
-            tunnelRetryCount: currentTunnelRetryCount + 1,
-          });
         }
 
         const error = new Error(errorMessage);

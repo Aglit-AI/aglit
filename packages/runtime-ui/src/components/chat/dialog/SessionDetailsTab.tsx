@@ -105,12 +105,12 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
 
   return (
     <div className="space-y-3 text-xs sm:text-sm text-slate-200">
-      {linkedTaskId && currentSession?.agentId ? (
+      {linkedTaskId && currentSession?.employeeId ? (
         <>
           <TaskProjectSettingsCard
             taskId={linkedTaskId}
             sessionId={displaySessionId}
-            agentId={currentSession.agentId}
+            employeeId={currentSession.employeeId}
             deviceId={deviceId}
           />
         </>

@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { CustomerGuestConsolePrincipal } from '../../../../sdk/customer-guest-console-principal';
 import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 /**
@@ -36,7 +37,7 @@ import path from 'node:path';
 import { container } from 'tsyringe';
 
 import { PathManager } from '../../../../../utils/path-manager';
-import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import { ChatHistoryService, readSessionConfig } from '../../../../chat/chat-history-service';
 import {
   getAutomaticProviderCapacity,
@@ -57,7 +58,7 @@ import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-run
 import { AideControllerService } from '../../../../task/aide-controller-service';
 import { readAideRunEvidence } from '../../../../task/aide-run-evidence';
 import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
-import { getTaskDefinitionAgentId } from '../../../../task/task-definition-contract';
+import { getTaskDefinitionEmployeeId } from '../../../../task/task-definition-contract';
 import {
   TaskEmailRelayService,
   matchesInboundEmailTrigger,
@@ -72,7 +73,7 @@ import { createTaskProjectResolver } from '../../../../task/task-project-referen
 import { readTaskRunActivity } from '../../../../task/task-run-activity';
 import {
   TaskSchedulerService,
-  getConfiguredTaskAgentId,
+  getConfiguredTaskEmployeeId,
 } from '../../../../task/task-scheduler-service';
 import { TaskService } from '../../../../task/task-service';
 import { handleTaskApprovalAction } from '../../../../task/task-approval-runtime';
@@ -85,7 +86,7 @@ import { getAppBaseUrl } from '../../../../../config/remote-config';
 import {
   getManagedWorkspaceAgent,
   getManagedWorkspaceDeviceAssignments,
-  resolveManagedWorkspacePrimaryAgentId,
+  resolveManagedWorkspacePrimaryEmployeeId,
 } from '../../../../workspace/workspace-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ToolsProviderService } from '../../../tools-provider-service';
@@ -128,14 +129,13 @@ type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
   TaskToolRuntimeArgs & {
     autoApproveTools?: boolean;
     _nativeConsoleAuthority?: CustomerGuestConsolePrincipal;
-    _contextAgentId?: string;
+    _contextEmployeeId?: string;
     _contextSessionId?: string;
     _publicApiAccessToken?: string;
     _employeeTaskDelegation?: EmployeeTaskDelegation;
   };
 
-const AGLIT_WORKSPACE_ID = '5c380cb04542b8c3a1d56ae108cd7c7d';
-const AGLIT_AGLE_AGENT_ID = 'aglit-agle-agent';
+const AGLIT_AGLE_EMPLOYEE_ID = 'aglit-agle-agent';
 // Exhaustive check helper
 function assertNever(x: never): never {
   throw new Error(`Unexpected action: ${x}`);
@@ -249,7 +249,7 @@ type WorkspaceTaskReviewArtifact = {
 type WorkspaceTaskReviewArtifacts = {
   version: 1;
   workspaceId: string;
-  primaryAgentId: string;
+  primaryEmployeeId: string;
   fingerprint: string;
   quickSummary: {
     markdown: string;
@@ -434,14 +434,11 @@ const clearTaskPreviewImage = (sequence: unknown): unknown => {
 };
 
 const buildDefaultChatTaskSequence = (args: TaskToolArgs): CreateTaskRequest['sequence'] => {
-  const contextAgentId =
-    parseOptionalNonEmptyString(args._contextAgentId) ??
-    parseOptionalNonEmptyString((args as Record<string, unknown>).agentId) ??
-    (parseOptionalNonEmptyString((args as Record<string, unknown>).workspaceId) ===
-    AGLIT_WORKSPACE_ID
-      ? AGLIT_AGLE_AGENT_ID
-      : undefined) ??
-    'root-agent';
+  const contextEmployeeId =
+    parseOptionalNonEmptyString(args._contextEmployeeId) ??
+    parseOptionalNonEmptyString((args as Record<string, unknown>).employeeId);
+  if (!contextEmployeeId || contextEmployeeId === 'root-agent')
+    throw new Error('Task creation requires an authenticated employee.');
   const name = parseOptionalNonEmptyString(args.name) ?? 'Task';
   const description = parseOptionalNonEmptyString(args.description);
   const message =
@@ -456,7 +453,7 @@ const buildDefaultChatTaskSequence = (args: TaskToolArgs): CreateTaskRequest['se
       description: 'Send the task objective to the owning agent.',
       config: {
         toolId: 'p1_chat',
-        agentId: contextAgentId,
+        employeeId: contextEmployeeId,
         arguments: {
           action: 'send_message',
           message,
@@ -481,7 +478,7 @@ const isPlaceholderChatTaskSequence = (sequence: unknown): boolean => {
   return (
     toolNode?.type === 'call-tool' &&
     parseOptionalNonEmptyString(config?.toolId) === 'p1_chat' &&
-    parseOptionalNonEmptyString(config?.agentId) === 'root-agent' &&
+    parseOptionalNonEmptyString(config?.employeeId) === 'root-agent' &&
     parseOptionalNonEmptyString(args?.action)?.toLowerCase() === 'send_message' &&
     parseOptionalNonEmptyString(args?.message) === 'Describe the task that should be performed.'
   );
@@ -505,15 +502,15 @@ const isGeneratedDefaultChatTaskSequence = (task: Task): boolean => {
   );
 };
 
-const getTaskSequenceAgentId = (sequence: unknown): string | undefined => {
+const getTaskSequenceEmployeeId = (sequence: unknown): string | undefined => {
   const root = readRecord(sequence);
   const toolNode = readRecord(root?.tool);
   const config = readRecord(toolNode?.config);
-  return parseOptionalNonEmptyString(config?.agentId);
+  return parseOptionalNonEmptyString(config?.employeeId);
 };
 
-const getTaskNotificationAgentName = (agentId: string): string =>
-  agentId === AGLIT_AGLE_AGENT_ID ? 'Agle' : 'Aglit AI';
+const getTaskNotificationAgentName = (employeeId: string): string =>
+  employeeId === AGLIT_AGLE_EMPLOYEE_ID ? 'Agle' : 'Aglit AI';
 
 const buildUpdatedDefaultChatTaskSequence = (
   task: Task,
@@ -541,7 +538,7 @@ const buildUpdatedDefaultChatTaskSequence = (
         ...generatedConfig,
         ...config,
         ...(isPlaceholderChatTaskSequence(task.sequence)
-          ? { agentId: generatedConfig?.agentId }
+          ? { employeeId: generatedConfig?.employeeId }
           : {}),
         arguments: {
           ...readRecord(generatedConfig?.arguments),
@@ -601,7 +598,7 @@ const materializeTaskForOutput = (task: Task): Task => {
   return withResolvedTaskChatTarget(
     preview ? ({ ...task, preview } as Task) : task,
     getLocalSessionDeviceId(),
-    getConfiguredTaskAgentId(task)
+    getConfiguredTaskEmployeeId(task)
   );
 };
 
@@ -639,7 +636,7 @@ type TaskContinuationCandidate = {
   taskId: string;
   ticketId?: string;
   chatSessionId?: string;
-  agentId?: string;
+  employeeId?: string;
   name: string;
   status: TaskStatus;
   reasons: string[];
@@ -655,9 +652,9 @@ const getTaskTicketIdForOutput = (task: Task): string | undefined =>
 const getTaskChatSessionIdForOutput = (task: Task): string | undefined =>
   getTaskRecordString(task, 'chatSessionId');
 
-const getTaskAgentIdForOutput = (task: Task): string | undefined =>
-  parseOptionalNonEmptyString(getConfiguredTaskAgentId(task)) ??
-  getTaskRecordString(task, 'agentId');
+const getTaskEmployeeIdForOutput = (task: Task): string | undefined =>
+  parseOptionalNonEmptyString(getConfiguredTaskEmployeeId(task)) ??
+  getTaskRecordString(task, 'employeeId');
 
 const getTaskMatchIdentifierSet = (task: Task): Set<string> =>
   new Set(
@@ -672,7 +669,7 @@ const taskToContinuationCandidate = (task: Task, reasons: string[]): TaskContinu
   ...(getTaskChatSessionIdForOutput(task)
     ? { chatSessionId: getTaskChatSessionIdForOutput(task) }
     : {}),
-  ...(getTaskAgentIdForOutput(task) ? { agentId: getTaskAgentIdForOutput(task) } : {}),
+  ...(getTaskEmployeeIdForOutput(task) ? { employeeId: getTaskEmployeeIdForOutput(task) } : {}),
   name: task.name || task.id,
   status: task.status,
   reasons,
@@ -689,13 +686,13 @@ const getRecoverableTaskRunSessionId = (run: unknown): string | undefined => {
   return parseOptionalNonEmptyString(runRecord.chatSessionId);
 };
 
-const extractAgentIdFromToolResult = (value: unknown): string | undefined => {
+const extractEmployeeIdFromToolResult = (value: unknown): string | undefined => {
   const record = readRecord(value);
   const meta = readRecord(record?._meta);
-  return readNonEmptyString(meta?.agentId) ?? readNonEmptyString(meta?.agent_id);
+  return readNonEmptyString(meta?.employeeId) ?? readNonEmptyString(meta?.employee_id);
 };
 
-const extractTaskRunAgentId = (run: unknown): string | undefined => {
+const extractTaskRunEmployeeId = (run: unknown): string | undefined => {
   const runRecord = readRecord(run);
   const actionSnapshot = readRecord(runRecord?.actionSnapshot);
   const workflowContext = readRecord(actionSnapshot?.workflowContext);
@@ -703,12 +700,12 @@ const extractTaskRunAgentId = (run: unknown): string | undefined => {
   if (nodes) {
     for (const nodeValue of Object.values(nodes)) {
       const metadata = readRecord(readRecord(nodeValue)?.metadata);
-      const nodeAgentId =
-        readNonEmptyString(metadata?.chatAgentId) ??
-        readNonEmptyString(metadata?.agentId) ??
-        readNonEmptyString(metadata?.agent_id);
-      if (nodeAgentId) {
-        return nodeAgentId;
+      const nodeEmployeeId =
+        readNonEmptyString(metadata?.chatEmployeeId) ??
+        readNonEmptyString(metadata?.employeeId) ??
+        readNonEmptyString(metadata?.employee_id);
+      if (nodeEmployeeId) {
+        return nodeEmployeeId;
       }
     }
   }
@@ -716,9 +713,9 @@ const extractTaskRunAgentId = (run: unknown): string | undefined => {
   const results = readRecord(workflowContext?.results);
   if (results) {
     for (const resultValue of Object.values(results)) {
-      const resultAgentId = extractAgentIdFromToolResult(resultValue);
-      if (resultAgentId) {
-        return resultAgentId;
+      const resultEmployeeId = extractEmployeeIdFromToolResult(resultValue);
+      if (resultEmployeeId) {
+        return resultEmployeeId;
       }
     }
   }
@@ -730,7 +727,7 @@ export class TaskTool extends BaseTool {
   constructor(
     private readonly taskService: TaskService,
     private readonly taskWebhookService: TaskWebhookService,
-    private readonly agentManagementService?: AgentManagementService
+    private readonly employeeManagementService?: EmployeeManagementService
   ) {
     super();
   }
@@ -779,8 +776,8 @@ export class TaskTool extends BaseTool {
       const native=context?.metadata?.nativeConsoleAuthority as CustomerGuestConsolePrincipal|undefined;
       if(native){
         await native.assertCurrent();
-        if(context?.agentId!==native.agentId)throw Error('Original native task agent required');
-        if(inputArgs.sequence && getTaskDefinitionAgentId({sequence:inputArgs.sequence} as Task)!==native.agentId)throw Error('Original native task execution agent required');
+        if(context?.employeeId!==native.employeeId)throw Error('Original native task agent required');
+        if(inputArgs.sequence && getTaskDefinitionEmployeeId({sequence:inputArgs.sequence} as Task)!==native.employeeId)throw Error('Original native task execution agent required');
       }
       if (action === 'record_project_progress') {
         const fields = [
@@ -801,7 +798,7 @@ export class TaskTool extends BaseTool {
         ];
         if (Object.keys(args).some(key => !fields.includes(key) && !metadata.includes(key)))
           return this.createErrorResult('Unknown project progress input');
-        if (!context?.agentId || !context.sessionId || context.employeeTaskDelegation)
+        if (!context?.employeeId || !context.sessionId || context.employeeTaskDelegation)
           return this.createErrorResult('Authenticated canonical manager session is required');
         const storage = container.resolve(FileStorageManager);
         const workspace = await resolveWorkspaceScope(storage, {}, context);
@@ -813,7 +810,7 @@ export class TaskTool extends BaseTool {
         );
         const manager = assignments.find(
           entry =>
-            entry.agentId === context.agentId &&
+            entry.employeeId === context.employeeId &&
             entry.primaryLaptopDeviceId === getLocalSessionDeviceId()
         );
         if (!manager) return this.createErrorResult('Authenticated team membership is required');
@@ -828,7 +825,7 @@ export class TaskTool extends BaseTool {
         await recordProjectProgress(
           storage,
           project,
-          context.agentId,
+          context.employeeId,
           {
             operation: args.operation as 'declare_scope' | 'review' | 'deployment',
             evidenceId: args.evidence_id,
@@ -858,7 +855,7 @@ export class TaskTool extends BaseTool {
           return this.createErrorResult('Unknown task attention or notification settings input');
       }
       if (['attention', 'get_notification_preferences', 'set_notification_preferences'].includes(action) &&
-        (!context?.agentId || !context.sessionId)) {
+        (!context?.employeeId || !context.sessionId)) {
         return this.createErrorResult('Authenticated agent and session context are required');
       }
       const requestedTaskId = taskActionIdentifier(action, args);
@@ -872,7 +869,7 @@ export class TaskTool extends BaseTool {
       let authenticatedWorkspaceId: string | undefined;
       if (
         !context?.employeeTaskDelegation &&
-        context?.agentId &&
+        context?.employeeId &&
         context.sessionId &&
         requestedTaskId
       ) {
@@ -885,7 +882,7 @@ export class TaskTool extends BaseTool {
           );
           const employee = assignments.find(
             entry =>
-              entry.agentId === context.agentId &&
+              entry.employeeId === context.employeeId &&
               entry.primaryLaptopDeviceId === getLocalSessionDeviceId()
           );
           managedEmployeeHasManager = Boolean(employee);
@@ -912,7 +909,7 @@ export class TaskTool extends BaseTool {
         action,
         task: requestedTask,
         taskId: requestedTaskId,
-        callerAgentId: context?.agentId,
+        callerEmployeeId: context?.employeeId,
         callerSessionId: context?.sessionId,
         employeeIdProvided: args.employee_id !== undefined,
         managedEmployeeHasManager,
@@ -965,7 +962,7 @@ export class TaskTool extends BaseTool {
             // Acceptance and review gaps belong to the manager record, not the employee execution.
             args = { ...args };
             delete args.employee_id;
-          } else if (context?.agentId && context.sessionId) {
+          } else if (context?.employeeId && context.sessionId) {
             const employeeId =
               typeof args.employee_id === 'string' && args.employee_id
                 ? args.employee_id
@@ -1023,7 +1020,7 @@ export class TaskTool extends BaseTool {
           if (!manager) throw new Error('Canonical manager assignment is unavailable');
           task = await this.taskService.linkDelegatedTaskExecution(
             task.id,
-            delegatedTaskExecution(delegation, manager.agentId, 'employee'),
+            delegatedTaskExecution(delegation, manager.employeeId, 'employee'),
             {
               ticketId: delegation.canonicalTicketId,
               ticketNumber: delegation.canonicalTicketNumber,
@@ -1060,7 +1057,7 @@ export class TaskTool extends BaseTool {
               return this.createErrorResult(
                 'The delegated task has no matching existing run session'
               );
-            if (getConfiguredTaskAgentId(task) !== delegation.agentId) {
+            if (getConfiguredTaskEmployeeId(task) !== delegation.employeeId) {
               return this.createErrorResult('The delegated task agent does not match its employee');
             }
             if (action === 'continue') {
@@ -1098,7 +1095,7 @@ export class TaskTool extends BaseTool {
                   candidates: [],
                   selectedTaskId: task.id,
                   selectedChatSessionId: fallbackSessionId,
-                  execution: { agentId: delegation.agentId },
+                  execution: { employeeId: delegation.employeeId },
                   followUpQueued: Boolean(continued),
                   task: await this.taskService.getTaskForExecution(task.id),
                   ...(continued ? { runId: continued.runId } : {}),
@@ -1121,10 +1118,10 @@ export class TaskTool extends BaseTool {
       const workspaceScope = await resolveWorkspaceScope(storageManager, inputArgs, context);
       const inferredAgentWorkspaceId =
         (workspaceScope.workspaceId && workspaceScope.workspaceIdSource !== 'default') ||
-        !context?.agentId
+        !context?.employeeId
           ? undefined
           : await this.resolveContextAgentWorkspaceId(
-              context.agentId,
+              context.employeeId,
               workspaceScope.defaultWorkspaceId
             );
       const effectiveWorkspaceId =
@@ -1142,7 +1139,7 @@ export class TaskTool extends BaseTool {
         ...(workspaceScope.defaultWorkspaceId
           ? { default_workspace_id: workspaceScope.defaultWorkspaceId }
           : {}),
-        ...(context?.agentId ? { _contextAgentId: context.agentId } : {}),
+        ...(context?.employeeId ? { _contextEmployeeId: context.employeeId } : {}),
         ...(context?.sessionId ? { _contextSessionId: context.sessionId } : {}),
         ...(context?.employeeTaskDelegation
           ? { _employeeTaskDelegation: context.employeeTaskDelegation }
@@ -1244,17 +1241,17 @@ export class TaskTool extends BaseTool {
   }
 
   private async resolveContextAgentWorkspaceId(
-    agentId: string,
+    employeeId: string,
     fallbackWorkspaceId?: string
   ): Promise<string | undefined> {
-    const normalizedAgentId = parseOptionalNonEmptyString(agentId);
-    if (!normalizedAgentId) {
+    const normalizedEmployeeId = parseOptionalNonEmptyString(employeeId);
+    if (!normalizedEmployeeId) {
       return fallbackWorkspaceId;
     }
 
     try {
-      const agentManagementService = container.resolve(AgentManagementService);
-      const agent = await agentManagementService.getAgent(normalizedAgentId, {
+      const employeeManagementService = container.resolve(EmployeeManagementService);
+      const agent = await employeeManagementService.getAgent(normalizedEmployeeId, {
         skipProviderHydration: true,
       });
       return getAgentWorkspaceId(agent, fallbackWorkspaceId);
@@ -1425,7 +1422,7 @@ export class TaskTool extends BaseTool {
     const imageAttachments = resolveTaskImageAttachments({
       images: (args as Record<string, unknown>).images,
       storageManager: container.resolve(FileStorageManager),
-      contextAgentId: parseOptionalNonEmptyString(args._contextAgentId),
+      contextEmployeeId: parseOptionalNonEmptyString(args._contextEmployeeId),
       contextSessionId: parseOptionalNonEmptyString(args._contextSessionId),
     });
     const imageUrl =
@@ -1488,21 +1485,15 @@ export class TaskTool extends BaseTool {
 
     // Inherit only from the runtime-injected caller, never from a supplied
     // parent/task routing ID. Explicit requester input retains its existing policy.
-    const callerAgentId = parseOptionalNonEmptyString(args._contextAgentId);
+    const callerEmployeeId = parseOptionalNonEmptyString(args._contextEmployeeId);
     const callerSessionId = parseOptionalNonEmptyString(args._contextSessionId);
     const callerConfig =
-      callerAgentId &&
+      callerEmployeeId &&
       callerSessionId &&
-      /^[a-zA-Z0-9_-]+$/.test(callerAgentId) &&
+      /^[a-zA-Z0-9_-]+$/.test(callerEmployeeId) &&
       /^[a-zA-Z0-9_-]+$/.test(callerSessionId)
         ? readSessionConfig(
-            path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              callerAgentId,
-              'sessions',
-              callerSessionId
-            )
+            employeeStoragePath(PathManager.getUserDataPath(), callerEmployeeId, 'sessions', callerSessionId)
           )
         : null;
     const callerTask =
@@ -1537,7 +1528,7 @@ export class TaskTool extends BaseTool {
       if (
         !project ||
         project.kind !== 'project' ||
-        getTaskDefinitionAgentId(project) !== callerAgentId
+        getTaskDefinitionEmployeeId(project) !== callerEmployeeId
       ) {
         return this.createErrorResult('Project is not owned by this agent in the task workspace');
       }
@@ -1619,7 +1610,7 @@ export class TaskTool extends BaseTool {
               ticketNumber: scope.canonicalTicketNumber,
             }
           : {}),
-        delegatedExecution: delegatedTaskExecution(scope, manager.agentId, 'employee'),
+        delegatedExecution: delegatedTaskExecution(scope, manager.employeeId, 'employee'),
       };
     }
     const task = materializeTaskForOutput(
@@ -1695,18 +1686,19 @@ export class TaskTool extends BaseTool {
   }
 
   private notifyTaskCreated(task: Task, publicApiAccessToken?: string, toolReason?: string): void {
-    if (!this.agentManagementService?.sendTaskCreatedPushNotification) {
+    if (!this.employeeManagementService?.sendTaskCreatedPushNotification) {
       return;
     }
-    const targetAgentId = getTaskSequenceAgentId(task.sequence) ?? 'root-agent';
+    const targetEmployeeId = getTaskSequenceEmployeeId(task.sequence);
+    if (!targetEmployeeId || targetEmployeeId === 'root-agent') return;
     const requestedByEmail = parseOptionalNonEmptyString(task.requestedByEmail)?.toLowerCase();
     const allowedNotificationRecipientEmails = Array.isArray(task.allowedNotificationRecipientEmails)
       ? task.allowedNotificationRecipientEmails.map(value => value.toLowerCase())
       : requestedByEmail ? [requestedByEmail] : [];
-    void this.agentManagementService
+    void this.employeeManagementService
       .sendTaskCreatedPushNotification(
-        targetAgentId,
-        getTaskNotificationAgentName(targetAgentId),
+        targetEmployeeId,
+        getTaskNotificationAgentName(targetEmployeeId),
         task.id,
         task.name,
         {
@@ -1840,7 +1832,7 @@ export class TaskTool extends BaseTool {
             config: {
               toolId:
                 options.openMode === 'native-browser' ? 'native_browser_open_url' : 'p1_codex_browser',
-              agentId: 'root-agent',
+              employeeId: 'root-agent',
               arguments:
                 options.openMode === 'native-browser'
                   ? {
@@ -2025,7 +2017,7 @@ export class TaskTool extends BaseTool {
               : `Play ${options.mediaType} in the built-in media player.`,
             config: {
               toolId,
-              agentId: 'root-agent',
+              employeeId: 'root-agent',
               arguments: toolArguments,
               metadata: {
                 taskExecution: {
@@ -2376,24 +2368,24 @@ export class TaskTool extends BaseTool {
     if (
       result.isError ||
       outcome?.followUpQueued !== true ||
-      !context?.agentId ||
-      !this.agentManagementService ||
+      !context?.employeeId ||
+      !this.employeeManagementService ||
       context.metadata?.userInitiated === true
     ) return result;
     const sessionId = outcome.selectedChatSessionId;
-    const execution = outcome.execution as { agentId?: string } | undefined;
-    const candidate = (outcome.candidates as Array<{ taskId?: string; agentId?: string }> | undefined)
+    const execution = outcome.execution as { employeeId?: string } | undefined;
+    const candidate = (outcome.candidates as Array<{ taskId?: string; employeeId?: string }> | undefined)
       ?.find(entry => entry.taskId === outcome.selectedTaskId);
-    const agentId = execution?.agentId ?? candidate?.agentId;
+    const employeeId = execution?.employeeId ?? candidate?.employeeId;
     if (
       typeof sessionId !== 'string' ||
-      !agentId ||
-      (agentId === context.agentId && sessionId === context.sessionId)
+      !employeeId ||
+      (employeeId === context.employeeId && sessionId === context.sessionId)
     ) return result;
     try {
-      const sender = await this.agentManagementService.getAgent(context.agentId);
-      const destination = await resolveMessageOrigin({ ...context, agentId, sessionId });
-      const recipient = await this.agentManagementService.getAgent(agentId, {
+      const sender = await this.employeeManagementService.getAgent(context.employeeId);
+      const destination = await resolveMessageOrigin({ ...context, employeeId, sessionId });
+      const recipient = await this.employeeManagementService.getAgent(employeeId, {
         skipProviderHydration: true,
       });
       const presentation = buildTaskMessagePresentation(
@@ -2460,7 +2452,7 @@ export class TaskTool extends BaseTool {
     let decision: 'continued' | 'create_new' | 'needs_review' = 'create_new';
     let rationale = 'No sufficiently similar unfinished task was found.';
     let followUpQueued = false;
-    let continuationRun: { runId: string; sessionId: string; agentId?: string } | null = null;
+    let continuationRun: { runId: string; sessionId: string; employeeId?: string } | null = null;
 
     if (top) {
       const candidateIdentifiers = new Set(
@@ -2481,7 +2473,7 @@ export class TaskTool extends BaseTool {
         'No accessible unfinished task matches every explicit task and chat session identifier; refusing to create a replacement task.';
     }
 
-    if (decision === 'continued' && sendFollowUp && top?.chatSessionId && top.agentId) {
+    if (decision === 'continued' && sendFollowUp && top?.chatSessionId && top.employeeId) {
       const continuedTask = await this.resolveAccessibleTask(top.taskId, args);
       if (!continuedTask) {
         return this.createErrorResult(`Task not found or inaccessible: ${top.taskId}`);
@@ -2490,7 +2482,7 @@ export class TaskTool extends BaseTool {
       const sender = await resolveTaskContinuationSender(
         context,
         id =>
-          (this.agentManagementService ?? container.resolve(AgentManagementService)).getAgent(id),
+          (this.employeeManagementService ?? container.resolve(EmployeeManagementService)).getAgent(id),
         resolveMessageOrigin
       );
       continuationRun = await scheduler.continueTaskRun(continuedTask, {
@@ -2506,7 +2498,7 @@ export class TaskTool extends BaseTool {
       }
     } else if (decision === 'continued' && sendFollowUp && top && !top.chatSessionId) {
       rationale = `Matched ${top.ticketId || top.taskId}, but it has no chat session to receive a follow-up.`;
-    } else if (decision === 'continued' && sendFollowUp && top && !top.agentId) {
+    } else if (decision === 'continued' && sendFollowUp && top && !top.employeeId) {
       rationale = `Matched ${top.ticketId || top.taskId}, but its owning agent could not be determined.`;
     }
 
@@ -2532,7 +2524,7 @@ export class TaskTool extends BaseTool {
                 taskId: top?.taskId,
                 runId: continuationRun.runId,
                 sessionId: continuationRun.sessionId,
-                ...(continuationRun.agentId ? { agentId: continuationRun.agentId } : {}),
+                ...(continuationRun.employeeId ? { employeeId: continuationRun.employeeId } : {}),
               },
             }
           : {}),
@@ -2563,8 +2555,8 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('workspaceId is required for summarize_workspace action');
     }
     const storageManager = container.resolve(FileStorageManager);
-    const primaryAgentId = await resolveManagedWorkspacePrimaryAgentId(storageManager, workspaceId);
-    if (!primaryAgentId) {
+    const primaryEmployeeId = await resolveManagedWorkspacePrimaryEmployeeId(storageManager, workspaceId);
+    if (!primaryEmployeeId) {
       return this.createErrorResult(
         `Workspace ${workspaceId} has no canonical primary assistant agent.`
       );
@@ -2726,7 +2718,7 @@ export class TaskTool extends BaseTool {
     const artifacts: WorkspaceTaskReviewArtifacts = {
       version: 1,
       workspaceId,
-      primaryAgentId,
+      primaryEmployeeId,
       fingerprint,
       quickSummary: {
         markdown: quickSummaryMarkdown,
@@ -2786,7 +2778,7 @@ export class TaskTool extends BaseTool {
           'p1_chat',
           {
             action: 'send_message',
-            agent_id: primaryAgentId,
+            employee_id: primaryEmployeeId,
             create_session_id: reviewSessionId,
             message: prompt,
             await_response: true,
@@ -2808,7 +2800,7 @@ export class TaskTool extends BaseTool {
           {
             ...context,
             id: context?.id ?? `task-quality-review-${workspaceId}`,
-            agentId: primaryAgentId,
+            employeeId: primaryEmployeeId,
             sessionId: reviewSessionId,
             metadata: {
               ...context?.metadata,
@@ -2820,7 +2812,7 @@ export class TaskTool extends BaseTool {
           const resultText = reviewResult.isError ? undefined : readToolResultText(reviewResult);
           const reviewConversation = await container
             .resolve(ChatHistoryService)
-            .getConversationById(reviewSessionId, primaryAgentId, {
+            .getConversationById(reviewSessionId, primaryEmployeeId, {
               includeMessages: true,
               includeToolExecutions: false,
               includeFullToolData: false,
@@ -2894,7 +2886,7 @@ export class TaskTool extends BaseTool {
         success: true,
         action: 'summarize_workspace',
         workspaceId,
-        primaryAgentId,
+        primaryEmployeeId,
         artifacts,
       },
       quickSummaryMarkdown
@@ -2924,7 +2916,7 @@ export class TaskTool extends BaseTool {
       if (
         !task ||
         args._nativeConsoleAuthority && !args._nativeConsoleAuthority.canReadTask(task) ||
-        (context?.agentId && getConfiguredTaskAgentId(task) !== context.agentId)
+        (context?.employeeId && getConfiguredTaskEmployeeId(task) !== context.employeeId)
       ) {
         continue;
       }
@@ -3025,7 +3017,7 @@ export class TaskTool extends BaseTool {
     const includeCycleless =
       !!cycleFilter && cycleFilter !== 'backlog' && args.include_cycleless === true;
     const scope = JSON.stringify([
-      args._nativeConsoleAuthority?.agentId,
+      args._nativeConsoleAuthority?.employeeId,
       args._nativeConsoleAuthority?.deviceId,
       scopedWorkspaceId,
       defaultWorkspaceId,
@@ -3118,7 +3110,7 @@ export class TaskTool extends BaseTool {
   // ─────────────────────────────────────────────────────────────
 
   private async notificationPreferences(args: TaskToolArgs, context?: ToolExecutionContext): Promise<CallToolResult> {
-    const service = this.agentManagementService ?? container.resolve(AgentManagementService);
+    const service = this.employeeManagementService ?? container.resolve(EmployeeManagementService);
     const fields = {
       notifications_from_ics: 'notificationsFromICs',
       notifications_from_managers: 'notificationsFromManagers',
@@ -3156,14 +3148,14 @@ export class TaskTool extends BaseTool {
     if (workspace.workspaceIdSource !== 'device' || !workspace.workspaceId)
       return this.createErrorResult('An assigned device team is required for attention');
     const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
-    const actors = assignments.filter(entry => entry.agentId === context?.agentId &&
+    const actors = assignments.filter(entry => entry.employeeId === context?.employeeId &&
       entry.primaryLaptopDeviceId === getLocalSessionDeviceId());
     const actor = actors.length === 1 ? actors[0] : undefined;
     if (!actor)
       return this.createErrorResult('Attention requires the authenticated workspace employee');
-    const allowedOwners = new Set([context!.agentId, ...assignments
-      .filter(entry => actor && entry.managerEmployeeId === actor.employeeId).map(entry => entry.agentId)]);
-    const scope = createHash('sha256').update(JSON.stringify([workspace.workspaceId, context?.agentId, context?.sessionId, context?.employeeTaskDelegation?.employeeTaskId])).digest('hex');
+    const allowedOwners = new Set([context!.employeeId, ...assignments
+      .filter(entry => actor && entry.managerEmployeeId === actor.employeeId).map(entry => entry.employeeId)]);
+    const scope = createHash('sha256').update(JSON.stringify([workspace.workspaceId, context?.employeeId, context?.sessionId, context?.employeeTaskDelegation?.employeeTaskId])).digest('hex');
     const after = readAttentionCursor(args.cursor, scope);
     const limit = args.limit ?? 25;
     if (!Number.isInteger(limit) || limit < 1 || limit > 50)
@@ -3172,7 +3164,7 @@ export class TaskTool extends BaseTool {
       workspaceId: workspace.workspaceId, includeLatestRuns: false,
       includeFastRunState: false, includeSessionMetadata: false,
     })).filter(task => isTaskAccessibleForWorkspaceScope(task, workspace.workspaceId, workspace.defaultWorkspaceId, { strict: true }) &&
-      allowedOwners.has(task.delegatedExecution?.employeeAgentId ?? getTaskDefinitionAgentId(task) ?? '') &&
+      allowedOwners.has(task.delegatedExecution?.employeeId ?? getTaskDefinitionEmployeeId(task) ?? '') &&
       (!context?.employeeTaskDelegation || task.id === context.employeeTaskDelegation.employeeTaskId))
       .sort((a, b) => a.id.localeCompare(b.id));
     const candidates = tasks.filter(task => !after || task.id.localeCompare(after) > 0);
@@ -3191,7 +3183,7 @@ export class TaskTool extends BaseTool {
       if (target?.deviceId === getLocalSessionDeviceId()) {
         try {
         const conversation = await Promise.race([container.resolve(ChatHistoryService).getConversationById(
-          target.sessionId, target.agentId,
+          target.sessionId, target.employeeId,
           { includeMessages: false, includeToolExecutions: true, includeFullToolData: false, toolExecutionLimit: 20 }
         ), new Promise<null>(resolve => { const timer = setTimeout(() => resolve(null), Math.max(1, deadlineAt - Date.now())); timer.unref?.(); })]);
         // The authorized canonical task target selected this read. Hydrated owner
@@ -3211,7 +3203,7 @@ export class TaskTool extends BaseTool {
           }, context!, { deadlineAt });
           const outcome = result._meta?.result as P1TaskGetRunOutput | undefined;
           if (result.isError || outcome?.taskId !== task.id || outcome.run?.taskId !== task.id ||
-            outcome.run.id !== task.delegatedExecution.runId || outcome.agentId !== target.agentId ||
+            outcome.run.id !== task.delegatedExecution.runId || outcome.employeeId !== target.employeeId ||
             outcome.run.chatSessionId !== target.sessionId || outcome.activity?.status !== 'available' ||
             outcome.activity.session_id !== target.sessionId) {
             unavailableTaskIds.push(task.id);
@@ -3237,10 +3229,10 @@ export class TaskTool extends BaseTool {
       });
       if (item) {
         const chatUrl = target ? new URL(buildRemoteBrowserRoutePath('deviceChatSession', {
-          employeeId: target.deviceId, sessionId: target.sessionId,
+          deviceId: target.deviceId, sessionId: target.sessionId,
         }), getAppBaseUrl()) : undefined;
         if (chatUrl) {
-          chatUrl.searchParams.set('agentId', target!.agentId);
+          chatUrl.searchParams.set('employeeId', target!.employeeId);
           chatUrl.searchParams.set('taskId', task.id);
         }
         attention.push({ ...item, ...(chatUrl ? { chatUrl: chatUrl.toString() } : {}) });
@@ -3323,7 +3315,7 @@ export class TaskTool extends BaseTool {
   }
 
   private async sendIntroEmail(args: TaskToolArgs): Promise<CallToolResult> {
-    if (!args.taskId || !args.recipientEmail || !args._contextAgentId) {
+    if (!args.taskId || !args.recipientEmail || !args._contextEmployeeId) {
       return this.createErrorResult(
         'Intro requires a task, recipient chat, email, and authenticated local agent context.'
       );
@@ -3332,7 +3324,7 @@ export class TaskTool extends BaseTool {
     if (
       !task ||
       task.status !== 'active' ||
-      getTaskDefinitionAgentId(task) !== args._contextAgentId
+      getTaskDefinitionEmployeeId(task) !== args._contextEmployeeId
     ) {
       return this.createErrorResult(
         'Intro requires the calling agent’s existing active email-trigger task.'
@@ -3347,9 +3339,9 @@ export class TaskTool extends BaseTool {
         'Intro requires one explicit Gmail mailbox and reply alias on the existing task.'
       );
     }
-    const agentManagementService =
-      this.agentManagementService ?? container.resolve(AgentManagementService);
-    const agent = await agentManagementService.getAgent(args._contextAgentId, {
+    const employeeManagementService =
+      this.employeeManagementService ?? container.resolve(EmployeeManagementService);
+    const agent = await employeeManagementService.getAgent(args._contextEmployeeId, {
       skipProviderHydration: true,
     });
     const agentName = agent?.name?.trim();
@@ -3387,11 +3379,11 @@ export class TaskTool extends BaseTool {
       (await getOrCreateTaskIntroSession(
         {
           taskId: task.id,
-          agentId: args._contextAgentId,
+          employeeId: args._contextEmployeeId,
           recipientEmail,
         },
         {
-          agentManagementService,
+          employeeManagementService,
           storageManager: container.resolve(FileStorageManager),
 
           systemSettingsService: container.resolve(SystemSettingsService),
@@ -3401,7 +3393,7 @@ export class TaskTool extends BaseTool {
         }
       ));
     const result = await relay.sendIntroEmail({
-      agentId: args._contextAgentId,
+      employeeId: args._contextEmployeeId,
       sessionId,
       recipientEmail,
       mailboxEmail: trigger.mailbox!,
@@ -3440,7 +3432,7 @@ export class TaskTool extends BaseTool {
     }
     const participants = await container
       .resolve(ChatHistoryService)
-      .addSessionParticipantEmail(target.agentId, target.sessionId, email);
+      .addSessionParticipantEmail(target.employeeId, target.sessionId, email);
     return this.createSuccessResult(
       {
         success: true,
@@ -3635,7 +3627,7 @@ export class TaskTool extends BaseTool {
       });
     }
 
-    const taskAgentId = runResult.agentId ?? getConfiguredTaskAgentId(task);
+    const taskEmployeeId = runResult.employeeId ?? getConfiguredTaskEmployeeId(task);
 
     return this.createSuccessResult({
       success: true,
@@ -3645,7 +3637,7 @@ export class TaskTool extends BaseTool {
       taskId: task.id,
       runId: runResult.runId,
       ...(runResult.sessionId ? { sessionId: runResult.sessionId } : {}),
-      ...(taskAgentId ? { agentId: taskAgentId } : {}),
+      ...(taskEmployeeId ? { employeeId: taskEmployeeId } : {}),
       recovery: {
         tool: 'p1_task',
         action: 'get_run',
@@ -3735,15 +3727,15 @@ export class TaskTool extends BaseTool {
         (await getManagedWorkspaceAgent(
           container.resolve(FileStorageManager),
           await requireConfiguredTeamId(container.resolve(FileStorageManager)),
-          manager.agentId
+          manager.employeeId
         ));
       if (manager) {
         durablePauseCondition = {
           ...durablePauseCondition,
           pause_actor: {
             kind: 'agent',
-            id: manager.agentId,
-            display_name: managerProfile?.name ?? manager.agentId,
+            id: manager.employeeId,
+            display_name: managerProfile?.name ?? manager.employeeId,
           },
         };
       }
@@ -3856,18 +3848,18 @@ export class TaskTool extends BaseTool {
       limit: args.limit,
       cursor: args.cursor,
     });
-    const taskAgentId = getConfiguredTaskAgentId(task);
+    const taskEmployeeId = getConfiguredTaskEmployeeId(task);
     return this.createSuccessResult({
       success: true,
       action: 'list_runs',
       taskId: task.id,
-      ...(taskAgentId ? { agentId: taskAgentId } : {}),
+      ...(taskEmployeeId ? { employeeId: taskEmployeeId } : {}),
       ...page,
       runs: page.runs.map(run => {
-        const runAgentId = run.agentId ?? taskAgentId;
+        const runEmployeeId = run.employeeId ?? taskEmployeeId;
         return {
           ...run,
-          ...(runAgentId ? { agentId: runAgentId } : {}),
+          ...(runEmployeeId ? { employeeId: runEmployeeId } : {}),
         };
       }),
     });
@@ -3893,11 +3885,11 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult(`Task run not found: ${taskId}/${runId}`);
     }
     const { run } = detail;
-    const runAgentId = extractTaskRunAgentId(run) ?? getConfiguredTaskAgentId(task);
+    const runEmployeeId = extractTaskRunEmployeeId(run) ?? getConfiguredTaskEmployeeId(task);
     const durable = await container.resolve(DurableTaskRuntimeStore).get(runId);
     const activity = await readTaskRunActivity({
       taskId: task.id,
-      agentId: runAgentId,
+      employeeId: runEmployeeId,
       sessionId: typeof run.chatSessionId === 'string' ? run.chatSessionId : undefined,
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,
@@ -3923,7 +3915,7 @@ export class TaskTool extends BaseTool {
         name: task.name || 'Untitled task',
         status: task.status || 'active',
       },
-      ...(runAgentId ? { agentId: runAgentId } : {}),
+      ...(runEmployeeId ? { employeeId: runEmployeeId } : {}),
       run: {
         id: run.id,
         taskId: run.taskId,

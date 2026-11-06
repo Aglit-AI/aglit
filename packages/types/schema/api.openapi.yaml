@@ -73,13 +73,13 @@ paths:
                 $ref: '#/components/schemas/InitSessionResponse'
       x-aglit-streaming: true
 
-  /agents/{agentId}/chat-config:
+  /agents/{employeeId}/chat-config:
     get:
       operationId: getAgentChatConfig
       summary: Get agent chat configuration
       tags: [Agents]
       parameters:
-        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/EmployeeId'
       responses:
         '200':
           description: Chat configuration
@@ -93,7 +93,7 @@ paths:
                   config:
                     type: object
 
-  /agents/{agentId}/tools/execute:
+  /agents/{employeeId}/tools/execute:
     post:
       operationId: executeAgentTool
       summary: Execute a tool for an agent (MCP-compliant)
@@ -102,7 +102,7 @@ paths:
         The request body follows the MCP CallToolRequest structure.
       tags: [Agents]
       parameters:
-        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/EmployeeId'
       requestBody:
         required: true
         content:
@@ -154,7 +154,7 @@ paths:
       tags: [Chats]
       parameters:
         - $ref: '#/components/parameters/SessionId'
-        - name: agentId
+        - name: employeeId
           in: query
           required: true
           description: Agent that owns the session.
@@ -188,7 +188,7 @@ paths:
       tags: [Chats]
       parameters:
         - $ref: '#/components/parameters/SessionId'
-        - name: agentId
+        - name: employeeId
           in: query
           schema:
             type: string
@@ -205,7 +205,7 @@ paths:
                     type: boolean
                   wasRunning:
                     type: boolean
-                  agentId:
+                  employeeId:
                     type: string
 
   /session-live-streams/sessions/{sessionId}:
@@ -219,7 +219,7 @@ paths:
           required: true
           schema:
             type: string
-        - name: agentId
+        - name: employeeId
           in: query
           required: false
           schema:
@@ -649,7 +649,7 @@ paths:
                     type: string
                   timestamp:
                     type: string
-  
+
   /system/cli-auth-status:
     get:
       operationId: getCliAuthStatus
@@ -696,7 +696,7 @@ paths:
                     type: array
                     items:
                       type: string
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Settings
   # --------------------------------------------------------------------------
@@ -799,7 +799,7 @@ paths:
                         type: boolean
                       providerSettings:
                         type: object
-  
+
   /system/settings/llm-provider:
     put:
       operationId: updateLlmProvider
@@ -831,7 +831,7 @@ paths:
                     type: string
                   providerSettings:
                     type: object
-  
+
   /system/settings/anywhere-access:
     put:
       operationId: updateAnywhereAccess
@@ -876,7 +876,7 @@ paths:
                     type: string
                   requireTwoFactor:
                     type: boolean
-  
+
   /user/settings/local-guest:
     get:
       operationId: getLocalGuestSetup
@@ -1008,7 +1008,7 @@ paths:
                         type: string
                       updatedAt:
                         type: string
-  
+
     put:
       operationId: updateUserSettings
       summary: Update user settings
@@ -1076,7 +1076,7 @@ paths:
                         type: string
                       publicUrl:
                         type: string
-  
+
   /system/user-settings/setup-status:
     get:
       operationId: getSetupStatus
@@ -1095,7 +1095,7 @@ paths:
                     type: boolean
                   hasCompletedSetup:
                     type: boolean
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Security / Remote Sessions
   # --------------------------------------------------------------------------
@@ -1125,7 +1125,7 @@ paths:
                     type: boolean
                   summary:
                     $ref: '#/components/schemas/RemoteSessionSummary'
-  
+
     delete:
       operationId: revokeAllRemoteSessions
       summary: Revoke all remote sessions
@@ -1143,7 +1143,7 @@ paths:
                     type: boolean
                   summary:
                     $ref: '#/components/schemas/RemoteSessionSummary'
-  
+
   /system/security/remote-sessions/{sessionId}:
     delete:
       operationId: revokeRemoteSession
@@ -1170,7 +1170,7 @@ paths:
                     type: boolean
                   summary:
                     $ref: '#/components/schemas/RemoteSessionSummary'
-  
+
   /system/security/remote-sessions/stream:
     get:
       operationId: streamRemoteSessions
@@ -1184,7 +1184,7 @@ paths:
               schema:
                 type: string
       x-aglit-streaming: true
-  
+
   /system/security/remote-challenges/{challengeId}:
     delete:
       operationId: cancelRemoteChallenge
@@ -1210,7 +1210,7 @@ paths:
                     type: boolean
                   summary:
                     $ref: '#/components/schemas/RemoteSessionSummary'
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Remote Access Control
   # --------------------------------------------------------------------------
@@ -1235,10 +1235,19 @@ paths:
                     type: object
                     additionalProperties: true
                     properties:
+                      enabled:
+                        type: boolean
+                      tunnelUrl:
+                        type: [string, 'null']
+                      deviceId:
+                        type: string
+                        description: The canonical ID from this computer's device registry.
+                      deviceName:
+                        type: string
                       deviceIdentityFingerprint:
                         type: string
                         description: SHA-256 fingerprint of this computer's persistent RSA identity. Display only in the local device settings as the out-of-band pairing reference.
-  
+
   /system/enable-remote-mcp:
     post:
       operationId: enableRemoteMcp
@@ -1279,7 +1288,7 @@ paths:
                     type: boolean
                   timestamp:
                     type: string
-  
+
   /system/emergency-kill-remote-mcp:
     post:
       operationId: emergencyKillRemoteMcp
@@ -1300,7 +1309,7 @@ paths:
                     type: string
                   emergency:
                     type: boolean
-  
+
   /system/remote-mcp-status:
     get:
       operationId: getRemoteMcpStatus
@@ -1315,7 +1324,7 @@ paths:
                 type: object
                 required: [success, timestamp]
                 additionalProperties: true
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Agent Remote Configuration
   # --------------------------------------------------------------------------
@@ -1330,9 +1339,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [agentId]
+              required: [employeeId]
               properties:
-                agentId:
+                employeeId:
                   type: string
                 enableRemoteMcp:
                   type: boolean
@@ -1363,11 +1372,11 @@ paths:
                     type: number
                   isTemporary:
                     type: boolean
-                  agentId:
+                  employeeId:
                     type: string
                   userMessage:
                     type: string
-  
+
   /system/unpublish-agent:
     post:
       operationId: unpublishAgent
@@ -1379,9 +1388,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [agentId]
+              required: [employeeId]
               properties:
-                agentId:
+                employeeId:
                   type: string
       responses:
         '200':
@@ -1394,11 +1403,11 @@ paths:
                 properties:
                   success:
                     type: boolean
-                  agentId:
+                  employeeId:
                     type: string
                   message:
                     type: string
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - General Operations
   # --------------------------------------------------------------------------
@@ -1422,7 +1431,7 @@ paths:
                     type: string
                   timestamp:
                     type: string
-  
+
   /system/installation-info:
     get:
       operationId: getInstallationInfo
@@ -1473,7 +1482,7 @@ paths:
                         additionalProperties:
                           type: string
                           nullable: true
-  
+
   /system/open-external:
     post:
       operationId: openExternal
@@ -1504,7 +1513,7 @@ paths:
                     type: string
                   url:
                     type: string
-  
+
   /system/open-tool-directory:
     post:
       operationId: openToolDirectory
@@ -1535,7 +1544,7 @@ paths:
                     type: string
                   path:
                     type: string
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Backups
   # --------------------------------------------------------------------------
@@ -1566,7 +1575,7 @@ paths:
                     items:
                       type: object
                       additionalProperties: true
-  
+
   /system/backups/{provider}/restore:
     post:
       operationId: restoreProviderBackup
@@ -1603,7 +1612,7 @@ paths:
                     type: string
                   configPath:
                     type: string
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Setup
   # --------------------------------------------------------------------------
@@ -1629,7 +1638,7 @@ paths:
                     properties:
                       exists:
                         type: boolean
-  
+
   /system/setup/providers/{providerId}/login-terminal:
     post:
       operationId: openProviderLoginTerminal
@@ -1679,7 +1688,7 @@ paths:
                         type: string
                   error:
                     type: string
-  
+
   /system/setup/terminal/{windowId}/input:
     post:
       operationId: sendSetupTerminalInput
@@ -1716,7 +1725,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '500':
           $ref: '#/components/responses/ServerError'
-  
+
   /system/setup/terminal/{windowId}/resize:
     post:
       operationId: resizeSetupTerminal
@@ -1755,7 +1764,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '500':
           $ref: '#/components/responses/ServerError'
-  
+
   /system/mcp/{provider}/aglit:
     delete:
       operationId: removeMcpAglitConfig
@@ -1785,7 +1794,7 @@ paths:
                     type: integer
                   error:
                     type: string
-  
+
   /system/setup-claude-cli:
     post:
       operationId: setupClaudeCli
@@ -1806,7 +1815,7 @@ paths:
                     type: string
                   command:
                     type: string
-  
+
   /system/setup-codex-cli:
     post:
       operationId: setupCodexCli
@@ -1827,7 +1836,7 @@ paths:
                     type: string
                   command:
                     type: string
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Chrome AppleScript Setup (macOS)
   # --------------------------------------------------------------------------
@@ -1851,7 +1860,7 @@ paths:
                   jsAccessEnabled:
                     type: boolean
                     description: Whether JavaScript from Apple Events is enabled
-  
+
   /system/chrome-js-access-setup:
     post:
       operationId: setupChromeJsAccess
@@ -1870,7 +1879,7 @@ paths:
                     type: boolean
                   error:
                     type: string
-  
+
   /system/chrome-extension-status:
     get:
       operationId: getChromeExtensionStatus
@@ -1933,7 +1942,7 @@ paths:
                   userScriptsLastError:
                     type: string
                     description: Last user scripts error message, if any
-  
+
   /system/chrome-extension-install:
     post:
       operationId: installChromeExtension
@@ -1952,7 +1961,7 @@ paths:
                     type: boolean
                   error:
                     type: string
-  
+
   /system/chrome-extension-ensure:
     post:
       operationId: ensureChromeExtensionBundle
@@ -1979,7 +1988,7 @@ paths:
                     type: boolean
                   extensionPath:
                     type: string
-  
+
   /system/chrome-extension-open-page:
     post:
       operationId: openChromeExtensionPage
@@ -1998,7 +2007,7 @@ paths:
                     type: boolean
                   error:
                     type: string
-  
+
   /system/chrome-extension-download:
     post:
       operationId: downloadChromeExtensionBundle
@@ -2021,7 +2030,7 @@ paths:
                     type: string
                   error:
                     type: string
-  
+
   /system/backups/{provider}/restore-from-content:
     post:
       operationId: restoreBackupFromContent
@@ -2052,7 +2061,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-  
+
   /system/connectors/{providerId}/launch-terminal:
     post:
       operationId: launchConnectorTerminal
@@ -2082,7 +2091,7 @@ paths:
                     type: boolean
                   windowId:
                     type: string
-  
+
   /system/read-tool-file:
     post:
       operationId: readToolFile
@@ -2112,7 +2121,7 @@ paths:
                     type: boolean
                   content:
                     type: string
-  
+
   /system/write-tool-file:
     post:
       operationId: writeToolFile
@@ -2142,7 +2151,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-  
+
   /system/setup/dependencies/install-all:
     post:
       operationId: installAllDependencies
@@ -2166,7 +2175,7 @@ paths:
                     type: boolean
                   installId:
                     type: string
-  
+
   /system/traffic-light-hover:
     post:
       operationId: handleTrafficLightHover
@@ -2193,7 +2202,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-  
+
   # --------------------------------------------------------------------------
   # DESKTOP SESSIONS
   # --------------------------------------------------------------------------
@@ -2217,11 +2226,11 @@ paths:
                       properties:
                         sessionId:
                           type: string
-                        agentId:
+                        employeeId:
                           type: string
                         createdAt:
                           type: string
-  
+
     post:
       operationId: createDesktopSession
       summary: Create a desktop session
@@ -2235,7 +2244,7 @@ paths:
               properties:
                 sessionId:
                   type: string
-                agentId:
+                employeeId:
                   type: string
       responses:
         '200':
@@ -2247,7 +2256,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-  
+
   /desktop-sessions/capture-window:
     post:
       operationId: captureDesktopWindow
@@ -2287,7 +2296,7 @@ paths:
                         type: number
                       height:
                         type: number
-  
+
   /desktop-sessions/running-applications:
     get:
       operationId: getRunningApplications
@@ -2307,7 +2316,7 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/ApplicationInfo'
-  
+
   # --------------------------------------------------------------------------
   # TERMINAL SESSIONS
   # --------------------------------------------------------------------------
@@ -2349,7 +2358,7 @@ paths:
             schema:
               type: object
               properties:
-                agentId:
+                employeeId:
                   type: string
                 enabled:
                   type: boolean
@@ -2369,7 +2378,7 @@ paths:
                     type: string
                   tunnelUrl:
                     type: string
-  
+
   /remote-access/unpublish:
     post:
       operationId: unpublishRemoteAccess
@@ -2382,7 +2391,7 @@ paths:
             schema:
               type: object
               properties:
-                agentId:
+                employeeId:
                   type: string
                 type:
                   type: string
@@ -2398,14 +2407,14 @@ paths:
                     type: boolean
                   message:
                     type: string
-  
-  /remote-access/agent/{agentId}/temp-url:
+
+  /remote-access/agent/{employeeId}/temp-url:
     get:
       operationId: getRemoteAccessTempUrl
       summary: Get temporary Cloudflare URL for an agent
       tags: [System]
       parameters:
-        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/EmployeeId'
       responses:
         '200':
           description: Temporary URL information
@@ -2417,7 +2426,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-                  agentId:
+                  employeeId:
                     type: string
                   tunnelUrl:
                     type: string
@@ -2434,14 +2443,14 @@ paths:
                     nullable: true
                   status:
                     type: string
-  
-  /remote-access/agent/{agentId}/chat-config:
+
+  /remote-access/agent/{employeeId}/chat-config:
     get:
       operationId: getRemoteAccessChatConfig
       summary: Get chat configuration for remote access
       tags: [System]
       parameters:
-        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/EmployeeId'
       responses:
         '200':
           description: Chat configuration
@@ -2472,13 +2481,13 @@ paths:
                       customThemeCss:
                         type: string
                         nullable: true
-  
+
     put:
       operationId: updateRemoteAccessChatConfig
       summary: Update chat configuration for remote access
       tags: [System]
       parameters:
-        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/EmployeeId'
       requestBody:
         required: true
         content:
@@ -2719,6 +2728,44 @@ paths:
         '403':
           description: Local access required
 
+  /oauth/account-server:
+    post:
+      operationId: manageAccountServerBootstrap
+      summary: Manage company account bootstrap through the protected native SDK
+      tags: [OAuth]
+      security:
+        - localSdkAuthorization: []
+      x-aglit-reject-unknown-query: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [get_account_server, inspect_account_server, set_account_server, sign_in_account_server]
+                open_browser: {type: boolean, default: true, description: Open the native browser for sign-in; false returns the public authorization URL to the caller.}
+                server_url: {type: string, maxLength: 2048}
+                provider_id: {type: string, pattern: '^[a-z][a-z0-9-]{0,47}$'}
+      responses:
+        '200':
+          description: Public server selection and login progress, without credentials or private verifiers
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                required: [action, success]
+                properties:
+                  action: {type: string}
+                  success: {type: boolean}
+        '400': {description: Invalid or unavailable bootstrap action}
+        '401': {description: Native SDK authorization required}
+
   # --------------------------------------------------------------------------
   # SUBSCRIPTIONS
   # --------------------------------------------------------------------------
@@ -2795,7 +2842,7 @@ paths:
 # The agent is determined by: hash.aglit.ai, *.trycloudflare.com, or custom domain.
 #
 # IMPORTANT: This file uses PublicChat* schemas (PublicChatInitInput, etc.)
-# which are SEPARATE from UserChat* schemas. DO NOT add any agentId parameter
+# which are SEPARATE from UserChat* schemas. DO NOT add any employeeId parameter
 # to routes in this file - subdomain resolution only. DO NOT use shared schemas
 # like InitSessionRequest - use PublicChatInitInput instead.
 
@@ -2883,7 +2930,7 @@ paths:
       session initialization endpoint. Requires valid API key authentication
       if the agent is configured to require it.
       Agent ID is resolved from the subdomain - not from query parameters.
-      SECURITY: No agentId parameter accepted - subdomain resolution only.
+      SECURITY: No employeeId parameter accepted - subdomain resolution only.
     tags: [Remote Access - Public Chat]
     requestBody:
       content:
@@ -2999,7 +3046,7 @@ paths:
 # These routes are exposed for authenticated user chat with two-factor authentication
 #
 # SECURITY: Agent ID Resolution
-# User chat routes are the ONLY routes that accept agentId as a query parameter.
+# User chat routes are the ONLY routes that accept employeeId as a query parameter.
 # This is because user chat is accessed via console.aglit.ai (not agent subdomains)
 # and requires the user to specify which agent they want to interact with.
 #
@@ -3019,7 +3066,7 @@ paths:
       Requires encryption and signing public keys for secure communication.
     tags: [Remote Access - User Chat]
     parameters:
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -3065,7 +3112,7 @@ paths:
       challenge flow. Returns challenge details for unauthenticated users.
     tags: [Remote Access - User Chat]
     parameters:
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -3104,10 +3151,10 @@ paths:
     description: |
       Creates a new chat session. Requires valid two-factor authenticated session.
       Proxies to the main server's session initialization endpoint.
-      SECURITY: agentId query parameter is REQUIRED for user chat routes.
+      SECURITY: employeeId query parameter is REQUIRED for user chat routes.
     tags: [Remote Access - User Chat]
     parameters:
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -3155,7 +3202,7 @@ paths:
       Requires valid two-factor authenticated session.
     tags: [Remote Access - User Chat]
     parameters:
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -3233,7 +3280,7 @@ paths:
       Full-text search across conversation history for the authenticated user's agent.
     tags: [Remote Access - User Chat]
     parameters:
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -3303,7 +3350,7 @@ paths:
       Broadcasts session state changes and history refresh notifications.
     tags: [Remote Access - User Chat]
     parameters:
-      - name: agentId
+      - name: employeeId
         in: query
         schema:
           type: string
@@ -3328,7 +3375,7 @@ paths:
     tags: [Remote Access - User Chat]
     parameters:
       - $ref: '#/components/parameters/SessionId'
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -3377,7 +3424,7 @@ paths:
     tags: [Remote Access - User Chat]
     parameters:
       - $ref: '#/components/parameters/SessionId'
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -3419,7 +3466,7 @@ paths:
     tags: [Remote Access - User Chat]
     parameters:
       - $ref: '#/components/parameters/SessionId'
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -3467,7 +3514,7 @@ paths:
     tags: [Remote Access - User Chat]
     parameters:
       - $ref: '#/components/parameters/SessionId'
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -3597,8 +3644,8 @@ components:
   # PARAMETERS
   # --------------------------------------------------------------------------
   parameters:
-    AgentId:
-      name: agentId
+    EmployeeId:
+      name: employeeId
       in: path
       required: true
       schema:
@@ -3884,7 +3931,7 @@ components:
                   description: A concise, specific description of what this tool call will accomplish. Describe the actual action and purpose, not just "Using a tool". Examples - "Searching for Journal pages in Notion", "Navigating to news.yahoo.com to find today's headlines", "Reading the user's calendar events for today".
                 x_aglit_ai_tool_approval_image:
                   type: string
-                  description: Optional contextual image from an already available, recent, nonblank /session-assets/<agentId>/<sessionId>/... URI in the exact executing agent/session. Omit it when the exact URI is unavailable or uncertain; never invent, reconstruct, search for, or create one just for approval. Invalid optional images are discarded and never block the normal approval. When valid, the image is shown above the approval preview and attached to mobile approval notifications.
+                  description: Optional contextual image from an already available, recent, nonblank /session-assets/<employeeId>/<sessionId>/... URI in the exact executing agent/session. Omit it when the exact URI is unavailable or uncertain; never invent, reconstruct, search for, or create one just for approval. Invalid optional images are discarded and never block the normal approval. When valid, the image is shown above the approval preview and attached to mobile approval notifications.
         _meta:
           type: object
           description: Optional metadata for the request
@@ -3922,7 +3969,7 @@ components:
 
     LiveStream:
       type: object
-      required: [streamId, appId, appName, windowId, windowName, timestamp, sessionId, agentId]
+      required: [streamId, appId, appName, windowId, windowName, timestamp, sessionId, employeeId]
       properties:
         captureTransport:
           type: string
@@ -3975,7 +4022,7 @@ components:
           nullable: true
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         type:
           type: string
@@ -4296,12 +4343,12 @@ components:
       type: object
       description: Tracks the source of an imported resource (agent, profile, tool).
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Public or store-facing agent ID from the source.
-        externalAgentId:
+        externalEmployeeId:
           type: string
-          description: Original agent ID inside the source archive (if different from agentId).
+          description: Original agent ID inside the source archive (if different from employeeId).
         externalVersion:
           type: integer
           description: Agent version from the source archive.
@@ -4933,7 +4980,7 @@ components:
         - PublicChatInitInput (public chat - subdomain resolution)
         - UserChatInitInput (user chat - query param)
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Agent ID to initialize the session for
         provider:
@@ -4967,7 +5014,7 @@ components:
           type: boolean
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         provider:
           type: string
@@ -5002,7 +5049,7 @@ components:
         source:
           type: string
           enum: [agent-finalize, user-submitted]
-        agentId:
+        employeeId:
           type: string
         agentName:
           type: string
@@ -5021,14 +5068,14 @@ components:
 
     ConversationSummary:
       type: object
-      required: [id, agentId]
+      required: [id, employeeId]
       properties:
         id:
           type: string
         sessionId:
           type: string
           description: Alias for id
-        agentId:
+        employeeId:
           type: string
         agentName:
           type: string
@@ -5062,13 +5109,13 @@ components:
 
     SearchResult:
       type: object
-      required: [id, sessionId, agentId, title, snippet, lastActivity, score]
+      required: [id, sessionId, employeeId, title, snippet, lastActivity, score]
       properties:
         id:
           type: string
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         title:
           type: string
@@ -5082,14 +5129,14 @@ components:
 
     Conversation:
       type: object
-      required: [id, agentId, messages]
+      required: [id, employeeId, messages]
       properties:
         id:
           type: string
         sessionId:
           type: string
           description: Alias for id
-        agentId:
+        employeeId:
           type: string
         agentName:
           type: string
@@ -5616,7 +5663,7 @@ components:
           type: string
         browserProfileId:
           type: string
-        agentId:
+        employeeId:
           type: string
         createdAt:
           type: string
@@ -5646,7 +5693,7 @@ components:
               type: string
             browserProfileId:
               type: string
-            agentId:
+            employeeId:
               type: string
             windowId:
               type: string
@@ -5691,7 +5738,7 @@ components:
     TaskImageAttachment:
       type: object
       additionalProperties: false
-      required: [imageAssetUri, name, mimeType, sizeBytes, agentId, sessionId]
+      required: [imageAssetUri, name, mimeType, sizeBytes, employeeId, sessionId]
       properties:
         imageAssetUri:
           type: string
@@ -5705,7 +5752,7 @@ components:
           type: integer
           minimum: 1
           maximum: 5242880
-        agentId:
+        employeeId:
           type: string
         sessionId:
           type: string
@@ -5718,10 +5765,10 @@ components:
           role,
           managerEmployeeId,
           managerDeviceId,
-          managerAgentId,
+
           employeeId,
           employeeDeviceId,
-          employeeAgentId,
+
           taskId,
           originSessionId,
         ]
@@ -5730,17 +5777,13 @@ components:
         role:
           type: string
           enum: [manager, employee]
-        managerEmployeeId:
-          type: string
         managerDeviceId:
           type: string
-        managerAgentId:
-          type: string
-        employeeId:
+        managerEmployeeId:
           type: string
         employeeDeviceId:
           type: string
-        employeeAgentId:
+        employeeId:
           type: string
         taskId:
           type: string
@@ -5761,14 +5804,14 @@ components:
     TaskChatTarget:
       type: object
       additionalProperties: false
-      required: [sessionId, deviceId, agentId]
+      required: [sessionId, deviceId, employeeId]
       description: Resolved task chat navigation. Response-only routing metadata, not authorization.
       properties:
         sessionId:
           type: string
         deviceId:
           type: string
-        agentId:
+        employeeId:
           type: string
     TaskRunExecution:
       type: object
@@ -5809,20 +5852,20 @@ components:
           uniqueItems: true
           items: { type: string, minLength: 1 }
         sessionId: { type: string }
-        agentId: { type: string }
+        employeeId: { type: string }
         scopeEvidenceId: { type: string }
-        capturedByAgentId: { type: string }
+        capturedByEmployeeId: { type: string }
     DelegatedAcceptanceEvidence:
       type: object
       additionalProperties: false
-      required: [teamId, taskId, agentId, deviceId, managerAgentId, sessionId, runId, observedAt, scope, items]
+      required: [teamId, taskId, employeeId, deviceId, managerEmployeeId, sessionId, runId, observedAt, scope, items]
       description: Response-only original acceptance evidence from an authenticated employee detail read. Immutable scope; never caller-authored progress or manager acceptance.
       properties:
         teamId: { type: string, minLength: 1, maxLength: 256 }
         taskId: { type: string, minLength: 1, maxLength: 256 }
-        agentId: { type: string, minLength: 1, maxLength: 256 }
+        employeeId: { type: string, minLength: 1, maxLength: 256 }
         deviceId: { type: string, minLength: 1, maxLength: 256 }
-        managerAgentId: { type: string, minLength: 1, maxLength: 256 }
+        managerEmployeeId: { type: string, minLength: 1, maxLength: 256 }
         sessionId: { type: string, minLength: 1, maxLength: 256 }
         runId: { type: string, minLength: 1, maxLength: 256 }
         observedAt: { type: string, format: date-time }
@@ -5842,10 +5885,10 @@ components:
     CanonicalDeliveryReview:
       type: object
       additionalProperties: false
-      required: [taskId, acceptedByAgentId, acceptedAt, evidenceId, decision]
+      required: [taskId, acceptedByEmployeeId, acceptedAt, evidenceId, decision]
       properties:
         taskId: { type: string, minLength: 1 }
-        acceptedByAgentId: { type: string, minLength: 1 }
+        acceptedByEmployeeId: { type: string, minLength: 1 }
         acceptedAt: { type: string, format: date-time }
         evidenceId: { type: string, minLength: 1 }
         decision:
@@ -6592,11 +6635,11 @@ components:
             config:
               type: object
               additionalProperties: false
-              required: [toolId, agentId]
+              required: [toolId, employeeId]
               properties:
                 toolId:
                   type: string
-                agentId:
+                employeeId:
                   type: string
                   description: Agent ID that owns and runs this task sequence.
                 arguments:
@@ -6717,7 +6760,7 @@ components:
           type: string
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         evaluation:
           type: string
@@ -7057,11 +7100,11 @@ components:
     # Remote conversation summary (sanitized for remote access)
     RemoteConversationSummary:
       type: object
-      required: [id, agentId]
+      required: [id, employeeId]
       properties:
         id:
           type: string
-        agentId:
+        employeeId:
           type: string
         agentName:
           type: string
@@ -7138,11 +7181,11 @@ components:
     # Active session snapshot for streaming
     ActiveSessionSnapshot:
       type: object
-      required: [sessionId, agentId, startTime, status]
+      required: [sessionId, employeeId, startTime, status]
       properties:
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         agentName:
           type: string
@@ -7160,18 +7203,18 @@ components:
           type: string
 
     # =========================================================================
-    # PUBLIC CHAT INPUTS (NO agentId - resolved from subdomain ONLY)
+    # PUBLIC CHAT INPUTS (NO employeeId - resolved from subdomain ONLY)
     # =========================================================================
     # SECURITY: These schemas are for PUBLIC chat routes where agent ID is
-    # resolved exclusively from the subdomain/domain. NO agentId parameter.
-    # DO NOT add agentId to any PublicChat* schema.
+    # resolved exclusively from the subdomain/domain. NO employeeId parameter.
+    # DO NOT add employeeId to any PublicChat* schema.
 
     PublicChatInitInput:
       type: object
       description: |
         Request body for initializing a public chat session.
         SECURITY: Agent ID is resolved from subdomain ONLY.
-        DO NOT add agentId field - public chat uses subdomain resolution.
+        DO NOT add employeeId field - public chat uses subdomain resolution.
       properties:
         provider:
           $ref: '#/components/schemas/Provider'
@@ -7192,7 +7235,7 @@ components:
           type: boolean
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         provider:
           type: string
@@ -7204,17 +7247,17 @@ components:
           nullable: true
 
     # =========================================================================
-    # USER CHAT INPUTS (WITH agentId - query parameter for console.aglit.ai)
+    # USER CHAT INPUTS (WITH employeeId - query parameter for console.aglit.ai)
     # =========================================================================
     # These schemas are for USER chat routes accessed via console.aglit.ai where
     # the user must specify which agent they want to interact with.
-    # ALL UserChat* input schemas MUST include agentId as a required field.
+    # ALL UserChat* input schemas MUST include employeeId as a required field.
 
     UserChatInitInput:
       type: object
       description: |
         Request body for initializing a user chat session.
-        NOTE: agentId is passed as query parameter, not in body.
+        NOTE: employeeId is passed as query parameter, not in body.
         This is a SEPARATE schema from PublicChatInitInput for type safety.
       properties:
         provider:
@@ -7236,7 +7279,7 @@ components:
           type: boolean
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         provider:
           type: string
@@ -7254,11 +7297,11 @@ components:
       type: object
       description: |
         Full input for user chat session initialization.
-        Includes agentId (query param) + body params.
-        SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId]
+        Includes employeeId (query param) + body params.
+        SECURITY: employeeId is REQUIRED for all user chat operations.
+      required: [employeeId]
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Agent identifier (required query parameter for user chat routes)
         provider:
@@ -7272,11 +7315,11 @@ components:
       type: object
       description: |
         Full input for user chat session operations.
-        Includes agentId (query param) + sessionId (path param).
-        SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId, sessionId]
+        Includes employeeId (query param) + sessionId (path param).
+        SECURITY: employeeId is REQUIRED for all user chat operations.
+      required: [employeeId, sessionId]
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Agent identifier (required query parameter for user chat routes)
         sessionId:
@@ -7287,11 +7330,11 @@ components:
       type: object
       description: |
         Full input for user chat authentication operations.
-        Includes agentId (query param) + optional resetChallenge.
-        SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId]
+        Includes employeeId (query param) + optional resetChallenge.
+        SECURITY: employeeId is REQUIRED for all user chat operations.
+      required: [employeeId]
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Agent identifier (required query parameter for user chat routes)
         resetChallenge:
@@ -7303,11 +7346,11 @@ components:
       type: object
       description: |
         Full input for listing user chat sessions.
-        Includes agentId (query param) + optional limit.
-        SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId]
+        Includes employeeId (query param) + optional limit.
+        SECURITY: employeeId is REQUIRED for all user chat operations.
+      required: [employeeId]
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Agent identifier (required query parameter for user chat routes)
         limit:
@@ -7321,11 +7364,11 @@ components:
       type: object
       description: |
         Full input for searching user chat sessions.
-        Includes agentId (query param) + search params.
-        SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId, q]
+        Includes employeeId (query param) + search params.
+        SECURITY: employeeId is REQUIRED for all user chat operations.
+      required: [employeeId, q]
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Agent identifier (required query parameter for user chat routes)
         q:
@@ -7500,13 +7543,32 @@ components:
           type: boolean
 
     SubscriptionStatusResponse:
-      type: object
-      additionalProperties: false
-      description: Response from /subscriptions/status endpoint
-      required: [subscription]
-      properties:
-        subscription:
-          $ref: '#/components/schemas/UserSubscriptionData'
+      description: Subscription status, or explicitly disabled billing for a company server.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [subscription]
+          properties:
+            success:
+              type: boolean
+            billingEnabled:
+              type: boolean
+              enum: [true]
+            subscription:
+              $ref: '#/components/schemas/UserSubscriptionData'
+        - type: object
+          additionalProperties: false
+          required: [subscription, billingEnabled]
+          properties:
+            success:
+              type: boolean
+            billingEnabled:
+              type: boolean
+              enum: [false]
+            subscription:
+              type: object
+              nullable: true
+              enum: [null]
 
     SubscriptionReceipt:
       type: object
@@ -7793,7 +7855,7 @@ components:
         response and streamed-file keys. The existing sender signature covers this
         complete envelope. File bytes use authenticated 64 KiB frames and a required
         authenticated terminal frame. Plaintext legacy requests are rejected.
-      required: [v, kind, sourceDeviceId, targetDeviceId, agentId, requestId, method, path, wrappedKey, iv, ciphertext, tag]
+      required: [v, kind, sourceDeviceId, targetDeviceId, employeeId, requestId, method, path, wrappedKey, iv, ciphertext, tag]
       properties:
         v:
           type: integer
@@ -7805,7 +7867,7 @@ components:
           type: string
         targetDeviceId:
           type: string
-        agentId:
+        employeeId:
           type: string
         requestId:
           type: string

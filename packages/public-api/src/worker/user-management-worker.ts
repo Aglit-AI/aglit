@@ -3,14 +3,14 @@ import { deploymentPolicy, secureAuthUrl, type DeploymentEnv } from '../auth/dep
 import { accountFolderDeviceIds, listAccountFolders, saveAccountFolder } from './account-folder-sync-registry';
 import { gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
 import { accountPasskeyPolicy } from '../services/passkey-service';
-import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode } from './email-login-shared';
 import { enrolledComputerIdentity } from './computer-identity';
 import { getTeamManagementActor } from './team-management-access';
 import { isDeviceHeartbeat } from './device-telemetry';
 import { accountLoginAllowed } from './account-login-access';
 import { createPublicKey, createHash } from 'node:crypto';
-import { accountTeams, type TeamDefinition } from './team-access-catalog';
+import { accountTeamDirectory, accountTeams, teamDefinition, type TeamDefinition } from './team-access-catalog';
+import { personalTeamId } from './account-team-directory';
 import { extractBearerCredential } from './bearer-credential';
 /**
  * Public API - Cloudflare Worker for User Management Service
@@ -390,7 +390,7 @@ const normalizeRegisteredDeviceSpecs = (value: unknown): RegisteredDeviceSpecs |
   return Object.keys(specs).length > 0 ? specs : undefined;
 };
 
-const normalizeAgentId = (value: unknown): string | undefined => {
+const normalizeEmployeeId = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
     return undefined;
   }
@@ -406,14 +406,14 @@ const normalizeAgentEmailBoxes = (value: unknown): AgentEmailBox[] | undefined =
             return null;
           }
           const record = entry as Record<string, unknown>;
-          const agentId = normalizeAgentId(record.agentId);
+          const employeeId = normalizeEmployeeId(record.employeeId);
           const actualEmail = normalizeDeviceMailboxEmail(record.actualEmail);
           const emailAlias = normalizeAliasGroupEmail(record.emailAlias);
-          if (!agentId && !actualEmail && !emailAlias) {
+          if (!employeeId && !actualEmail && !emailAlias) {
             return null;
           }
           return {
-            ...(agentId ? { agentId } : {}),
+            ...(employeeId ? { employeeId } : {}),
             ...(actualEmail ? { actualEmail } : {}),
             ...(emailAlias ? { emailAlias } : {}),
           } satisfies AgentEmailBox;
@@ -470,10 +470,7 @@ const normalizeRemoteDeviceId = (deviceId: string): string => {
 };
 
 const buildLatestDesktopFrameUrl = (deviceId: string, workspaceId?: string | null): string => {
-  const params = new URLSearchParams({
-    agentId: 'root-agent',
-    deviceId,
-  });
+  const params = new URLSearchParams({ deviceId });
   const normalizedWorkspaceId = workspaceId?.trim();
   if (normalizedWorkspaceId) {
     params.set('workspaceId', normalizedWorkspaceId);
@@ -1040,7 +1037,7 @@ interface APNsPayload {
   /** URL to image for rich notifications (processed by Notification Service Extension) */
   imageUrl?: string;
   /** Agent ID for handling actions */
-  agentId?: string;
+  employeeId?: string;
   /** Agent display name */
   agentName?: string;
   /** Session ID for navigation */
@@ -1081,7 +1078,7 @@ function buildAPNsPayload(payload: PushNotificationPayload): APNsPayload {
       // This maps to notification categories registered in the mobile app
       ...(payload.category ? { category: payload.category } : {}),
     },
-    // Spread notification data (agentId, sessionId, id, toolName, etc.)
+    // Spread notification data (employeeId, sessionId, id, toolName, etc.)
     ...payload.data,
     // Include top-level fields
     type: payload.type,
@@ -1946,6 +1943,22 @@ const getAccountTeamDeviceCatalog = async (
   env: Env, user: AuthenticatedContextUser | undefined
 ): Promise<{ devices: Array<ScopedRemoteDeviceListRow & { shared: boolean }>; teams: TeamDefinition[] }> => {
   if (!user?.id || !user.email) return { devices: [], teams: [] };
+  const actor = { userId: user.id, email: user.email };
+  // Persist a versioned migration once; do not keep merging a second catalog.
+  const personal = await teamDefinition(env, personalTeamId(user.id));
+  if (personal?.ownerRegistrationVersion !== 1) {
+    const legacy = await env.USER_TUNNELS.get<UserTunnelRecord>(user.id, 'json');
+    const candidates = legacy ? getEnabledDevices(legacy) : [];
+    const devices: { deviceId: string; deviceName: string }[] = [];
+    for (let offset = 0; offset < candidates.length; offset += 20) {
+      const batch = candidates.slice(offset, offset + 20);
+      const identities = await Promise.all(batch.map(device => enrolledComputerIdentity(env, device.deviceId)));
+      batch.forEach((device, index) => {
+        if (identities[index]?.ownerUserId === user.id) devices.push({ deviceId: device.deviceId, deviceName: device.deviceName });
+      });
+    }
+    await accountTeamDirectory(env, { action: 'migrate_personal', actor, devices });
+  }
   const teams: TeamDefinition[] = [];
   const allowed = new Set<string>();
   for (const team of await accountTeams(env, { userId: user.id, email: user.email })) {
@@ -2212,7 +2225,7 @@ app.use('*', initializeUserManagementServices);
 app.use('*', async (c, next) => {
   await next();
   ensureMutableResponse(c);
-  // The remote shell also serves /devices, /employees and /chats. Its HTML
+  // The remote shell also serves /devices, /devices and /chats. Its HTML
   // handler pairs a fresh script nonce with these headers; replacing that policy
   // blocks the bootstrap and React refresh scripts on those route aliases.
   const nonceProtectedHtml = c.res.headers.get('content-type')?.includes('text/html') &&
@@ -5651,7 +5664,7 @@ app.post('/me/devices', requireAuth, async c => {
         (body.specs !== undefined && !isDeviceHeartbeat({ platform: body.platform ?? 'mac', specs: body.specs })) ||
         (body.agentEmailBoxes !== undefined && (!Array.isArray(body.agentEmailBoxes) || body.agentEmailBoxes.length > 50 || body.agentEmailBoxes.some(value =>
           !value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key =>
-            !['agentId', 'actualEmail', 'emailAlias'].includes(key) || typeof value[key] !== 'string' || value[key].length > 256)))))
+            !['employeeId', 'actualEmail', 'emailAlias'].includes(key) || typeof value[key] !== 'string' || value[key].length > 256)))))
       return c.json({ error: 'Invalid computer registration metadata' }, 400);
     let publicKey: string | undefined, publicKeyFingerprint: string | undefined;
     if (body.publicKey !== undefined) {
@@ -5756,6 +5769,7 @@ app.post('/me/devices', requireAuth, async c => {
         remoteDeviceRegistrationSignature(existingDevice) === remoteDeviceRegistrationSignature(newDevice) &&
         await writeCurrentDeviceTelemetry(c.env, { deviceId, platform: normalizedPlatform,
           specs: normalizedSpecs, lastSeen: now })) {
+      await accountTeamDirectory(c.env, { action: 'register_personal', actor: { userId: authenticatedUser.id, email: authenticatedUser.email }, device: { deviceId, deviceName } });
       return c.json({ success: true, deviceId, deviceName, totalDevices: record.devices.length });
     }
 
@@ -5769,6 +5783,9 @@ app.post('/me/devices', requireAuth, async c => {
 
     try {
       await upsertGlobalRemoteDevice(c.env, authenticatedUser, newDevice);
+      const identity = await enrolledComputerIdentity(c.env, deviceId);
+      if (identity?.ownerUserId !== authenticatedUser.id) throw Error('Enrolled computer owner required');
+      await accountTeamDirectory(c.env, { action: 'register_personal', actor: { userId: authenticatedUser.id, email: authenticatedUser.email }, device: { deviceId, deviceName } });
     } catch (error) {
       console.warn('[UserManagement] Failed to mirror global remote device registration:', {
         userId: authenticatedUser.id,
@@ -5896,7 +5913,7 @@ const accountFolderHandler = (save: boolean) => async (c: WorkerContext) => {
   if(auth?.actor&&auth?.subject&&auth.actor.id!==auth.subject.id)return c.json({error:'account_owner_required'},403);
   const record=await c.env.USER_TUNNELS.get(user.id,'json') as UserTunnelRecord|null;
   const ids=await accountFolderDeviceIds(c.env,user.id,user.email,record?getEnabledDevices(record).map(d=>d.deviceId):[]);
-  return save?saveAccountFolder(c,user.id,ids):listAccountFolders(c,user.id,ids);
+  return save?saveAccountFolder(c,user.id,ids,user.email):listAccountFolders(c,user.id,ids,user.email);
 };
 app.get('/me/folder-sync/groups', requireAuth, accountFolderHandler(false));
 app.put('/me/folder-sync/groups/:groupId', requireAuth, accountFolderHandler(true));
@@ -5917,63 +5934,29 @@ app.get('/me/devices', requireAuth, async c => {
 
     const acting = await resolveCurrentDeviceActingContext(c, authenticatedUser);
 
-    const existingStr = await c.env.USER_TUNNELS.get(acting.subject.id, {
-      type: 'text',
-      cacheTtlBypass: true,
-    } as any).catch(error => {
-      console.warn(
-        '[UserManagement] Personal device KV unavailable; continuing with authorized sources',
-        {
-          subjectUserId: acting.subject.id,
-          error: error instanceof Error ? error.message : String(error),
-        }
-      );
-      return null;
-    });
-
-    let personalRecord: UserTunnelRecord | null = null;
-    if (existingStr) {
-      try {
-        personalRecord = JSON.parse(existingStr) as UserTunnelRecord;
-      } catch (error) {
-        console.warn('[UserManagement] Ignoring malformed personal device KV record', {
-          subjectUserId: acting.subject.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-    const personalDevices: DeviceRegistration[] = [];
-    const ownedCandidates = personalRecord ? getEnabledDevices(personalRecord) : [];
-    for (let offset = 0; offset < ownedCandidates.length; offset += 20) {
-      const batch = ownedCandidates.slice(offset, offset + 20);
-      const identities = await Promise.all(batch.map(device => enrolledComputerIdentity(c.env, device.deviceId)));
-      batch.forEach((device, index) => { if (identities[index]?.ownerUserId === acting.subject.id) personalDevices.push(device); });
-    }
-    const { devices: teamDevices, teams } = await getAccountTeamDeviceCatalog(c.env, acting.subject);
-    const telemetry = await loadCurrentDeviceTelemetries(c.env, [...personalDevices, ...teamDevices].map(device => device.deviceId)).catch(error => {
+    const { devices: registrations, teams } = await getAccountTeamDeviceCatalog(c.env, acting.subject);
+    const telemetry = await loadCurrentDeviceTelemetries(c.env, registrations.map(device => device.deviceId)).catch(error => {
       console.warn('[UserManagement] Device telemetry unavailable', { error: error instanceof Error ? error.message : String(error) });
       return new Map();
     });
     const now = Date.now();
-    const registrations = [
-      ...teamDevices.map(device => ({ ...device, shared: true })),
-      ...personalDevices.map(device => ({ ...device, shared: false })),
-    ];
     const visibleDevices = new Map(registrations.map(registration => {
       const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
-      // Workspace bindings come from account setup, not centrally authored device records.
       const associated = teams.filter(team => team.deviceIds.includes(device.deviceId));
-      const workspaces = associated.map(team => ({
+      if (associated.length !== 1) throw Error('Computer must have exactly one team');
+      const team = associated[0];
+      const personal = team.kind === 'personal' && team.ownerUserId === acting.subject.id;
+      const workspaces = team.kind === 'personal' ? [] : [{
         workspaceId: team.workspaceId, slug: team.workspaceId, displayName: team.workspaceName,
         companyId: team.companyId, teamId: team.teamId,
-        primaryAssistantAgentId: team.deviceAgentIds?.[device.deviceId] ?? (team.managerDeviceId === device.deviceId ? team.managerAgentId : undefined),
+        primaryAssistantEmployeeId: team.deviceEmployeeIds?.[device.deviceId] ?? (team.managerDeviceId === device.deviceId ? team.managerEmployeeId : undefined),
         primaryAssistantName: device.deviceName,
-      }));
+      }];
       const workspaceId = extractFirstManagedWorkspaceId(workspaces);
       return [device.deviceId, {
-        ...device, enabled: device.enabled !== false,
-        registrationType: registration.shared ? 'shared' as const : 'personal' as const,
-        tags: [registration.shared ? 'device:shared' : 'device:personal'],
+        ...device, enabled: device.enabled !== false, shared: !personal,
+        registrationType: personal ? 'personal' as const : 'shared' as const,
+        tags: [personal ? 'device:personal' : 'device:shared'],
         managedWorkspaces: workspaces,
         lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId, workspaceId),
         lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,
@@ -5986,12 +5969,13 @@ app.get('/me/devices', requireAuth, async c => {
     const teamNames = new Map<string, Set<string>>();
     for (const team of teams) {
       if (!team.teamId?.trim()) throw new Error('Team ID is required');
-      const name = team.teamName?.trim() || PERSONAL_TEAM_NAME;
+      const name = team.teamName?.trim();
+      if (!name) throw Error('Persisted team name is required');
       const ids = teamNames.get(name.toLowerCase()) ?? new Set<string>();
       ids.add(team.teamId); teamNames.set(name.toLowerCase(), ids);
     }
     const duplicateTeams = teams.filter(team =>
-      (teamNames.get((team.teamName?.trim() || PERSONAL_TEAM_NAME).toLowerCase())?.size ?? 0) > 1);
+      (teamNames.get(team.teamName.trim().toLowerCase())?.size ?? 0) > 1);
     const ownerEmails = new Map<string, string>();
     const users = c.get('userService') as UserInformationService;
     for (let offset = 0; offset < duplicateTeams.length; offset += 8) {
@@ -6004,9 +5988,9 @@ app.get('/me/devices', requireAuth, async c => {
     }
     const teamFor = (deviceId: string) => {
       const matches = teams.filter(team => team.deviceIds.includes(deviceId));
-      if (!matches.length) return undefined;
+      if (matches.length !== 1) throw Error('Computer must have exactly one team');
       const team = matches[0];
-      return { id: team.teamId, name: team.teamName?.trim() || PERSONAL_TEAM_NAME,
+      return { id: team.teamId, name: team.teamName, kind: team.kind ?? 'managed',
         ...(ownerEmails.has(team.teamId) ? { ownerEmail: ownerEmails.get(team.teamId)! } : {}),
         role: team.managerDeviceId === deviceId ? 'Manager' as const : 'IC' as const };
     };
@@ -6129,7 +6113,7 @@ async function resolveAuthorizedNotificationRecipients(
   env: Env,
   authenticatedUser: AuthenticatedContextUser,
   recipientEmails?: readonly string[] | null,
-  source?: { deviceId: string; agentId?: string }
+  source?: { deviceId: string; employeeId?: string }
 ): Promise<Array<{ userId: string; email: string }>> {
   const authenticatedUserId =
     typeof authenticatedUser.id === 'string' ? authenticatedUser.id.trim() : '';

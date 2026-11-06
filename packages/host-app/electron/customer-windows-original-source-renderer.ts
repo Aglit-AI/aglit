@@ -46,7 +46,7 @@ export async function mountCustomerWindowsOriginalSourceRenderer(deps: {
       for (const row of snapshot.files) {
         if (!row || Object.keys(row).sort().join(',') !== 'bytes,path,sha256' || typeof row.path !== 'string' ||
             row.path.length > 512 || !/^[A-Za-z0-9_@+./-]+$/.test(row.path) || row.path <= previous ||
-            row.path.split('/').some(part => !part || part === '.' || part === '..') ||
+            row.path.split('/').some((part: string) => !part || part === '.' || part === '..') ||
             !Number.isSafeInteger(row.bytes) || row.bytes < 0 || row.bytes > 16 * 1024 ** 2 ||
             (total += row.bytes) > 128 * 1024 ** 2 || !/^[a-f0-9]{64}$/.test(row.sha256))
           throw Error('Closed source file snapshot required');

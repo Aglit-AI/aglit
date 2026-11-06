@@ -57,7 +57,7 @@ function normalize(provider:Provider,input:Buffer):Buffer {
   }
   if(provider==='muse'||provider==='antigravity')throw Error('Provider OAuth login required');
   if(provider==='codex'){
-    if((v.auth_mode!=null&&v.auth_mode!=='chatgpt')||v.OPENAI_API_KEY||v.agent_identity||v.personal_access_token||v.bedrock_api_key||v.bedrock_access_keys||
+    if((v.auth_mode!=null&&v.auth_mode!=='chatgpt')||v.OPENAI_API_KEY||v.employee_identity||v.personal_access_token||v.bedrock_api_key||v.bedrock_access_keys||
       !token(v.tokens?.access_token)||!token(v.tokens?.refresh_token)||!token(v.tokens?.id_token)||
       (v.tokens.account_id!=null&&(!token(v.tokens.account_id)||v.tokens.account_id.length>256)))throw new Error('Provider account unavailable');
     return Buffer.from(JSON.stringify({auth_mode:'chatgpt',tokens:{access_token:v.tokens.access_token,refresh_token:v.tokens.refresh_token,id_token:v.tokens.id_token,
@@ -197,6 +197,7 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
     },
     async importSelected(selected:readonly Provider[],vmId:string,signal?:AbortSignal):Promise<CustomerWindowsAccountReference[]>{
       if(!uuid.test(vmId)||!Array.isArray(selected)||selected.length!==1||selected[0]!=='codex')throw new Error('Explicit Codex selection required');
+      const providers: readonly Provider[] = selected;
       if(importing)throw new Error('Provider import already pending');
       importing=true;
       try{
@@ -205,9 +206,9 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
       if(signal?.aborted)throw new Error('Provider import cancelled');
       await ensureCustomerWindowsPrivateDirectory(directory);
       const index=await readIndex(vmId);
-      if(selected.some(provider=>!index.accounts[provider])){await deps.assertImportConsent(selected,vmId);await live();await deps.assertEnrolledVm(vmId);if(signal?.aborted)throw Error('Provider import cancelled');}
+      if(providers.some(provider=>!index.accounts[provider])){await deps.assertImportConsent(selected,vmId);await live();await deps.assertEnrolledVm(vmId);if(signal?.aborted)throw Error('Provider import cancelled');}
       const result:CustomerWindowsAccountReference[]=[];
-      for(const provider of selected){
+      for(const provider of providers){
         if(signal?.aborted)throw new Error('Provider import cancelled');
         const existing=index.accounts[provider];if(existing){const reference={provider,accountId:existing,vmId};const verified=await api.credential(reference);verified.fill(0);result.push(reference);continue;}
         const login=await readLogin();

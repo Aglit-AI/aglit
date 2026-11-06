@@ -1,8 +1,8 @@
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 
-type Binding = { deviceId?: string | null; agentId?: string | null };
-export type ApprovalOwnerScope = { deviceId: string; agentId: string };
+type Binding = { deviceId?: string | null; employeeId?: string | null };
+export type ApprovalOwnerScope = { deviceId: string; employeeId: string };
 
 /** The persisted open-chat descriptor outlives the evictable transcript cache. */
 export const readSessionRequestBinding = (
@@ -16,7 +16,7 @@ export const readSessionRequestBinding = (
         chat.sessionId === sessionId &&
         (!scope ||
           (chat.deviceId === scope.deviceId &&
-            chat.agentId === scope.agentId))
+            chat.employeeId === scope.employeeId))
     );
   if (matches.length > 1)
     throw new Error('Explicit chat scope required for colliding session IDs.');
@@ -28,7 +28,7 @@ export const readSessionRequestBinding = (
   if (typeof deviceId === 'string' && deviceId.trim()) {
     return {
       deviceId,
-      agentId: conversation?.agentId,
+      employeeId: conversation?.employeeId,
     };
   }
   if (saved) throw new Error('This chat has no saved device. Reopen it from its owning employee.');

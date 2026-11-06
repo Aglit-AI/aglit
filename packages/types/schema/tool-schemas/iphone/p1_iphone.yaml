@@ -1,6 +1,6 @@
 p1_iphone:
   displayName: iPhone
-  description: Control a USB-connected iPhone through the host iOS bridge (usbmux/Appium), not the Mac webcam. Call action=status before asking the user to plug in, unlock, or grant Camera. Camera TCC and p1_camera are unrelated. Use this for real-device screenshots, streams, lock-screen checks, install/launch, and touch/type. Screenshot proof URIs are /session-assets/<agentId>/<sessionId>/iphone/....
+  description: Control a USB-connected iPhone through the host iOS bridge (usbmux/Appium), not the Mac webcam. Call action=status before asking the user to plug in, unlock, or grant Camera. Camera TCC and p1_camera are unrelated. Use this for real-device screenshots, streams, lock-screen checks, install/launch, and touch/type. Screenshot proof URIs are /session-assets/<employeeId>/<sessionId>/iphone/....
   x_aglit_ai_autoexecute:
     - status
     - list

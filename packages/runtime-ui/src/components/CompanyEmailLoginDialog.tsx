@@ -54,7 +54,7 @@ interface WorkspaceAccessPayload {
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
-  primaryAssistantAgentId?: string;
+  primaryAssistantEmployeeId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
@@ -65,7 +65,7 @@ export interface CompanyEmailLoginSuccessPayload {
   authenticated?: boolean;
   authenticatedEmail?: string;
   workspaceId?: string;
-  resolvedAgentId?: string;
+  resolvedEmployeeId?: string;
   resolvedAgentName?: string;
   resolvedAgentShortDescription?: string;
   deviceId?: string;
@@ -259,7 +259,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
             remoteAccessAllowedEmailPatterns:
               remoteResolvedContext.remoteAccessAllowedEmailPatterns,
             websiteBranding: remoteResolvedContext.websiteBranding,
-            primaryAssistantAgentId: remoteResolvedContext.resolvedAgentId,
+            primaryAssistantEmployeeId: remoteResolvedContext.resolvedEmployeeId,
             primaryAssistantName: remoteResolvedContext.resolvedAgentName,
             primaryAssistantShortDescription: remoteResolvedContext.resolvedAgentShortDescription,
             primaryAssistantExamplePhrases: remoteResolvedContext.resolvedAgentExamplePhrases,
@@ -553,7 +553,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
           companyLogoUrl: aglitAccess.companyLogoUrl,
           remoteAccessAllowedEmailPatterns: aglitAccess.remoteAccessAllowedEmailPatterns,
           websiteBranding: aglitAccess.websiteBranding,
-          primaryAssistantAgentId: aglitAccess.primaryAssistantAgentId,
+          primaryAssistantEmployeeId: aglitAccess.primaryAssistantEmployeeId,
           primaryAssistantName: aglitAccess.primaryAssistantName,
           primaryAssistantShortDescription: aglitAccess.primaryAssistantShortDescription,
           primaryAssistantExamplePhrases: aglitAccess.primaryAssistantExamplePhrases,
@@ -567,8 +567,8 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         authenticated: payload?.authenticated === true,
         authenticatedEmail:
           typeof payload?.authenticatedEmail === 'string' ? payload.authenticatedEmail : undefined,
-        resolvedAgentId:
-          typeof payload?.resolvedAgentId === 'string' ? payload.resolvedAgentId : undefined,
+        resolvedEmployeeId:
+          typeof payload?.resolvedEmployeeId === 'string' ? payload.resolvedEmployeeId : undefined,
         resolvedAgentName:
           typeof payload?.resolvedAgentName === 'string' ? payload.resolvedAgentName : undefined,
         resolvedAgentShortDescription:

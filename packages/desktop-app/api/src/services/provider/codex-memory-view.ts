@@ -5,9 +5,9 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { admitNativeSessionHistory } from './codex-session-history';
 
 /** Fixed generated memory documents in admitted native homes; never config/auth/rollouts. */
-export async function readAgentCodexMemories(storage: FileStorageManager, agentId: string): Promise<RuntimeApi.GetAgentCodexMemoriesOutput> {
-  if (!/^[A-Za-z0-9_-]{1,128}$/.test(agentId)) throw Error('Original agent required');
-  const root = storage.getFullFilePath(['agents', agentId, 'sessions'], { ensureParent: false });
+export async function readAgentCodexMemories(storage: FileStorageManager, employeeId: string): Promise<RuntimeApi.GetAgentCodexMemoriesOutput> {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(employeeId)) throw Error('Original agent required');
+  const root = storage.getFullFilePath(['agents', employeeId, 'sessions'], { ensureParent: false });
   let entries: fs.Dirent[];
   try {
     if (fs.realpathSync(root) !== root) throw Error('Original agent memory root required');
@@ -21,7 +21,7 @@ export async function readAgentCodexMemories(storage: FileStorageManager, agentI
     if (!entry.isDirectory() || entry.isSymbolicLink() || !/^[A-Za-z0-9_-]{1,128}$/.test(entry.name)) continue;
     const home = path.join(root, entry.name, '.codex-home', '.codex');
     if (!fs.existsSync(home)) continue;
-    const scope = await admitNativeSessionHistory(storage, agentId, entry.name);
+    const scope = await admitNativeSessionHistory(storage, employeeId, entry.name);
     await scope.assertCurrent();
     if (scope.originalCodexHome !== home || fs.realpathSync(home) !== home) throw Error('Original native memory home required');
     for (const directory of ['memories', 'memories_v2']) for (const name of ['memory_summary.md', 'MEMORY.md']) {
@@ -52,21 +52,21 @@ export async function readAgentCodexMemories(storage: FileStorageManager, agentI
 const memoryWrites = new Map<string, Promise<void>>();
 
 /** Serialize saves to the same document so two stale editors cannot both succeed. */
-export async function updateAgentCodexMemory(storage: FileStorageManager, agentId: string,
+export async function updateAgentCodexMemory(storage: FileStorageManager, employeeId: string,
   input: { name: string; text: string; expectedText: string }) {
-  const key = storage.getFullFilePath(['agents', agentId, 'sessions'], { ensureParent: false }) + '/' + input.name;
+  const key = storage.getFullFilePath(['agents', employeeId, 'sessions'], { ensureParent: false }) + '/' + input.name;
   const previous = memoryWrites.get(key) ?? Promise.resolve();
-  const pending = previous.catch(() => undefined).then(() => writeAgentCodexMemory(storage, agentId, input));
+  const pending = previous.catch(() => undefined).then(() => writeAgentCodexMemory(storage, employeeId, input));
   memoryWrites.set(key, pending);
   try { await pending; } finally { if (memoryWrites.get(key) === pending) memoryWrites.delete(key); }
 }
 
 /** Edit only an existing admitted document, with compare-before-write protection. */
-async function writeAgentCodexMemory(storage: FileStorageManager, agentId: string,
+async function writeAgentCodexMemory(storage: FileStorageManager, employeeId: string,
   input: { name: string; text: string; expectedText: string }) {
   const match = /^([A-Za-z0-9_-]{1,128})\/(memories|memories_v2)\/(memory_summary\.md|MEMORY\.md)$/.exec(input.name);
   if (!match || Buffer.byteLength(input.text, 'utf8') > 131072) throw Error('Invalid native memory document');
-  const scope = await admitNativeSessionHistory(storage, agentId, match[1]);
+  const scope = await admitNativeSessionHistory(storage, employeeId, match[1]);
   await scope.assertCurrent();
   const home = scope.originalCodexHome;
   const file = path.join(home, match[2], match[3]);

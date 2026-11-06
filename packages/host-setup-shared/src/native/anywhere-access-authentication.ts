@@ -41,6 +41,9 @@ async function requestAuthentication(window: BrowserWindow, body: unknown, macAu
             } else resolve();
           });
       });
+      // Compatibility probe only; the signed helper must still verify the owner below.
+      if(!fs.readFileSync(macAuthenticationHelper).includes(Buffer.from('--authenticate-owner')))
+        throw Error('Update Aglit Desktop before changing Anywhere Access.');
       await new Promise<void>((resolve, reject) => {
         execFile(macAuthenticationHelper, ['--authenticate-owner', reason],
           { timeout: 60000, maxBuffer: 4096 }, (error, stdout, stderr) => {

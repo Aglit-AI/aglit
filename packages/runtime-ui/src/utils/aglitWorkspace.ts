@@ -169,10 +169,10 @@ export const resolveManagedAgentSource = (
     undefined;
   const workspaceId =
     readTrimmedString(managedSource, 'workspaceId') || parsedManagedSourceUrl?.workspaceId;
-  const importSourceAgentId = readTrimmedString(importSource, 'agentId');
+  const importSourceEmployeeId = readTrimmedString(importSource, 'employeeId');
   const resourceId =
     readTrimmedString(managedSource, 'resourceId') ||
-    importSourceAgentId ||
+    importSourceEmployeeId ||
     parsedManagedSourceUrl?.resourceId ||
     undefined;
   const resourceTypeRaw =
@@ -254,7 +254,7 @@ export const resolveManagedAgentSource = (
     workspaceId: matchedReference.id,
     slug: matchedReference.slug,
     resourceType: 'agent',
-    resourceId: importSourceAgentId || parsedImportSourceUrl?.resourceId || agent.id,
+    resourceId: importSourceEmployeeId || parsedImportSourceUrl?.resourceId || agent.id,
     companyId: matchedReference.companyId,
     organizationId: matchedReference.organizationId,
     teamId: matchedReference.teamId,
@@ -396,20 +396,20 @@ export const matchesWorkspace = (
   );
 };
 
-const normalizeAgentIdentity = (value: string | undefined): string =>
+const normalizeEmployeeIdentity = (value: string | undefined): string =>
   value?.trim().toLowerCase() ?? '';
 
 const stripImportedAgentPrefix = (value: string): string =>
   value.replace(/^import[a-z0-9]+[_\s-]+/i, '');
 
-const buildAgentIdentityCandidates = (value: string | undefined): string[] => {
-  const normalized = normalizeAgentIdentity(value);
+const buildEmployeeIdentityCandidates = (value: string | undefined): string[] => {
+  const normalized = normalizeEmployeeIdentity(value);
   if (!normalized) {
     return [];
   }
 
   const candidates = new Set<string>([normalized]);
-  const stripped = normalizeAgentIdentity(stripImportedAgentPrefix(normalized));
+  const stripped = normalizeEmployeeIdentity(stripImportedAgentPrefix(normalized));
   if (stripped) {
     candidates.add(stripped);
   }
@@ -424,19 +424,19 @@ export const findManagedAgentByIdentity = (
     referencesBySlug?: Map<string, AglitReferenceSummary>;
   }
 ): Agent | null => {
-  const targetValues = buildAgentIdentityCandidates(identifier ?? undefined);
+  const targetValues = buildEmployeeIdentityCandidates(identifier ?? undefined);
   if (targetValues.length === 0) {
     return null;
   }
 
   for (const agent of agents) {
     const managedSource = resolveManagedAgentSource(agent, options);
-    const agentIdCandidates = buildAgentIdentityCandidates(agent.id);
-    if (targetValues.some(target => agentIdCandidates.includes(target))) {
+    const employeeIdCandidates = buildEmployeeIdentityCandidates(agent.id);
+    if (targetValues.some(target => employeeIdCandidates.includes(target))) {
       return agent;
     }
 
-    const resourceIdCandidates = buildAgentIdentityCandidates(managedSource?.resourceId);
+    const resourceIdCandidates = buildEmployeeIdentityCandidates(managedSource?.resourceId);
     if (targetValues.some(target => resourceIdCandidates.includes(target))) {
       return agent;
     }
@@ -446,16 +446,16 @@ export const findManagedAgentByIdentity = (
 };
 
 const buildExpectedWorkspaceAgentOriginalIds = (
-  workspace: Pick<AglitWorkspace, 'id' | 'slug' | 'primaryAssistantAgentId'>
+  workspace: Pick<AglitWorkspace, 'id' | 'slug' | 'primaryAssistantEmployeeId'>
 ): string[] => {
   if (workspace.id === 'default') {
     return [];
   }
 
   const expected = new Set<string>();
-  const primaryAssistantAgentId = normalizeAgentIdentity(workspace.primaryAssistantAgentId);
-  if (primaryAssistantAgentId) {
-    expected.add(primaryAssistantAgentId);
+  const primaryAssistantEmployeeId = normalizeEmployeeIdentity(workspace.primaryAssistantEmployeeId);
+  if (primaryAssistantEmployeeId) {
+    expected.add(primaryAssistantEmployeeId);
   }
 
   return Array.from(expected).filter(Boolean);
@@ -479,15 +479,15 @@ export const matchesWorkspaceAgent = (
     return false;
   }
 
-  const normalizedAgentId = normalizeAgentIdentity(agent.id);
-  if (expectedOriginalIds.includes(normalizedAgentId)) {
+  const normalizedEmployeeId = normalizeEmployeeIdentity(agent.id);
+  if (expectedOriginalIds.includes(normalizedEmployeeId)) {
     return true;
   }
-  if (expectedOriginalIds.some(expectedId => normalizedAgentId.endsWith(`_${expectedId}`))) {
+  if (expectedOriginalIds.some(expectedId => normalizedEmployeeId.endsWith(`_${expectedId}`))) {
     return true;
   }
 
-  const normalizedResourceId = normalizeAgentIdentity(managedSource?.resourceId);
+  const normalizedResourceId = normalizeEmployeeIdentity(managedSource?.resourceId);
   if (normalizedResourceId && expectedOriginalIds.includes(normalizedResourceId)) {
     return true;
   }

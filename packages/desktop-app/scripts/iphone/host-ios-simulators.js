@@ -1,12 +1,12 @@
 'use strict';
 
-// Runs only behind the existing authenticated original-host bridge. Inventory
+// Runs behind the authenticated original-host bridge or admitted source-native adapter. Inventory
 // never boots, creates, installs or erases a runtime. Input addresses an existing
 // companion explicitly, avoiding idb's implicit companion startup by UDID.
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const fs = require('node:fs/promises');
-const { existsSync } = require('node:fs');
+const { existsSync, lstatSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const runFile = promisify(execFile);
@@ -16,7 +16,16 @@ const run = (file, args, options = {}) => runFile(file, args, {
   timeout: 10000, maxBuffer: 2 * 1024 * 1024, ...options,
 });
 
-function companion(udid) {
+function companion(udid, configuration) {
+  if (configuration) {
+    const entry = configuration.companions[udid];
+    if (!entry) return null;
+    try {
+      const st = lstatSync(entry.endpoint);
+      if (!st.isSocket() || st.uid !== process.getuid()) return null;
+    } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+    return { file: configuration.idbPath, endpoint: entry.endpoint };
+  }
   const file = process.env.AGLIT_IOS_SIMULATOR_IDB_PATH;
   const configured = JSON.parse(process.env.AGLIT_IOS_SIMULATOR_COMPANIONS || '{}');
   if (!configured || typeof configured !== 'object' || Array.isArray(configured))
@@ -28,9 +37,11 @@ function companion(udid) {
   return { file, endpoint };
 }
 
-async function listSimulators() {
+const options = configuration => configuration ? { env: { ...process.env, DEVELOPER_DIR: configuration.developerDir } } : {};
+
+async function listSimulators(configuration) {
   if (process.platform !== 'darwin') return { ok: true, devices: [] };
-  const { stdout } = await run('/usr/bin/xcrun', ['simctl', 'list', 'devices', 'available', '--json']);
+  const { stdout } = await run('/usr/bin/xcrun', ['simctl', 'list', 'devices', 'available', '--json'], options(configuration));
   const inventory = JSON.parse(stdout);
   if (!inventory.devices || typeof inventory.devices !== 'object') throw Error('Invalid simulator inventory');
   const devices = [];
@@ -42,7 +53,7 @@ async function listSimulators() {
       devices.push({ udid: device.udid.toUpperCase(), runtimeId,
         name: device.name.slice(0, 100), state: device.state,
         kind: /iPad/i.test(device.deviceTypeIdentifier || '') ? 'tablet' : 'phone',
-        capabilities: ['screen_view', ...(companion(device.udid.toUpperCase())
+        capabilities: ['screen_view', ...(companion(device.udid.toUpperCase(), configuration)
           ? ['pointer_input', 'text_input', 'hardware_buttons'] : [])] });
     }
   }
@@ -68,24 +79,24 @@ function validate(payload, fields) {
     throw Error('Invalid simulator text');
 }
 
-async function target(payload) {
-  const device = (await listSimulators()).devices.find(device =>
+async function target(payload, configuration) {
+  const device = (await listSimulators(configuration)).devices.find(device =>
     device.udid === payload.udid && device.runtimeId === payload.runtimeId);
   if (!device || device.state !== 'Booted') throw Error('Start the registered simulator on its original host first');
   return device;
 }
 
-async function screenshot(payload) {
+async function screenshot(payload, configuration) {
   validate(payload, ['udid', 'runtimeId']);
-  await target(payload);
+  await target(payload, configuration);
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-simulator-frame-'));
   const file = path.join(directory, 'frame.png');
   try {
-    await run('/usr/bin/xcrun', ['simctl', 'io', payload.udid, 'screenshot', '--type=png', file]);
+    await run('/usr/bin/xcrun', ['simctl', 'io', payload.udid, 'screenshot', '--type=png', file], options(configuration));
     const frame = await fs.readFile(file);
     if (frame.length > 16 * 1024 * 1024 || frame.length < 24 ||
         frame.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw Error('Invalid simulator frame');
-    await target(payload);
+    await target(payload, configuration);
     return { ok: true, pngBase64: frame.toString('base64') };
   } finally {
     await fs.rm(file, { force: true });
@@ -93,17 +104,22 @@ async function screenshot(payload) {
   }
 }
 
-async function action(payload) {
+async function action(payload, configuration) {
   validate(payload, ['udid', 'runtimeId', 'action', 'text', 'x', 'y', 'startX', 'startY', 'endX', 'endY',
     'duration', 'button', 'coordinateSpaceWidth', 'coordinateSpaceHeight']);
-  await target(payload);
-  const configured = companion(payload.udid);
+  await target(payload, configuration);
+  const configured = companion(payload.udid, configuration);
   if (!configured) throw Error('Simulator input requires its existing original-host companion');
-  const invoke = (args, options) => run(configured.file, ['--companion', configured.endpoint, ...args], options);
+  const invoke = async (args, overrides) => {
+    try { return await run(configured.file, ['--companion', configured.endpoint, ...args], { ...options(configuration), ...overrides }); }
+    catch { throw Error('Simulator input failed; inspect its visible outcome before trying again'); }
+  };
   const description = JSON.parse((await invoke(['describe', '--json'])).stdout);
   if (String(description.udid).toUpperCase() !== payload.udid ||
       String(description.type ?? description.target_type).toLowerCase() !== 'simulator' ||
-      String(description.state).toLowerCase() !== 'booted') throw Error('Simulator companion identity changed');
+      String(description.state).toLowerCase() !== 'booted' ||
+      String(description.os_version).replace(/^iOS\s+/, '').replace(/\./g, '-') !==
+        payload.runtimeId.slice('com.apple.CoreSimulator.SimRuntime.iOS-'.length)) throw Error('Simulator companion identity changed');
   const width = Number(description.screen_dimensions?.width_points);
   const height = Number(description.screen_dimensions?.height_points);
   const point = (x, y) => {
@@ -127,7 +143,7 @@ async function action(payload) {
     if (!buttons[payload.button]) throw Error('Unsupported simulator button');
     args = ['ui', 'button', buttons[payload.button]];
   } else throw Error('Unsupported simulator action');
-  await target(payload);
+  await target(payload, configuration);
   // Cold SimulatorKit/dtuhid initialization can exceed five seconds. One
   // bounded attempt; never replay a mutation after an unknown timeout.
   await invoke(args, { timeout: 45000 });

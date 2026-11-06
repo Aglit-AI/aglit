@@ -1,3 +1,5 @@
+import { browseNativeProjectDirectory } from './nativeProjectDirectory';
+import {mobileAccountServerController} from './accountServer';
 import { describeMobileSshAccess } from './mobileSsh';
 import { createSessionEventsSseLifecycle } from '@aglit-ai/runtime-api/provider/session-store';
 import { DEFAULT_AGENT_EXAMPLE_PHRASES, getToolSchema } from '@aglit-ai/types';
@@ -11,7 +13,7 @@ type RuntimeOptions = {
   sessions: NativeSessionStore;
   tasks?: NativeTaskStore;
   employeeTool?: import('./employeeTool').MobileEmployeeTool;
-  computer?: { state(): unknown; desktopState(): unknown };
+  computer?: { state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
   models?(): Promise<Array<{ id: string; name: string }>>;
@@ -70,7 +72,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
   const invalidationListeners = new Set<() => void>();
   const openStreams = new Set<() => void>();
   let voiceCheck: { generation: number; available: boolean; pending: boolean; checkedAt: number } | undefined;
-  const agent = () => ({ id: sessions.agentId, name: options.state().assistant_name,
+  const agent = () => ({ id: sessions.employeeId, name: options.state().assistant_name,
     shortDescription: 'Assistant on this phone',
     systemPrompt: options.state().system_prompt ?? '',
     enableAutopilotByDefault: options.settings?.().enableAutopilotByDefault ?? false,
@@ -87,10 +89,10 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         route.params.some(key => typeof input.pathParams[key] !== 'string' || !input.pathParams[key]) ||
         Object.keys(input.query).some(key => !(route.queryParams as readonly string[]).includes(key)) ||
         Object.values(input.query).some(value => typeof value !== 'string' || value.length > 512)) throw new Error('Invalid native runtime selectors');
-    if ((input.pathParams.agentId && input.pathParams.agentId !== sessions.agentId) ||
-        (input.query.agentId && input.query.agentId !== sessions.agentId) ||
+    if ((input.pathParams.employeeId && input.pathParams.employeeId !== sessions.employeeId) ||
+        (input.query.employeeId && input.query.employeeId !== sessions.employeeId) ||
         (input.query.deviceId && input.query.deviceId !== sessions.deviceId) || input.query.remoteAuthUserEmail !== undefined) throw new Error('Foreign mobile runtime scope denied');
-    if (input.operationId === 'getChat' && input.query.agentId !== sessions.agentId) throw new Error('The mobile chat agent is required');
+    if (input.operationId === 'getChat' && input.query.employeeId !== sessions.employeeId) throw new Error('The mobile chat agent is required');
     if (input.pathParams.sessionId) sessions.conversation(input.pathParams.sessionId);
     if (input.operationId === 'executeAgentTool') { if (!object(input.body)) throw new Error('Native tool request required'); }
     else if ('requestBodySchema' in route) options.validate({ ...(route.requestBodySchema as Schema), additionalProperties: false }, input.body);
@@ -98,7 +100,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     else if (input.body !== undefined) throw new Error('Unexpected native request body');
     if (object(input.body) && input.operationId !== 'executeAgentTool') {
       const body = input.body;
-      if ((body.agentId !== undefined && body.agentId !== sessions.agentId) || (input.operationId !== 'updateAgentModelSelection' && body.model !== undefined && body.model !== options.state().model) ||
+      if ((body.employeeId !== undefined && body.employeeId !== sessions.employeeId) || (input.operationId !== 'updateAgentModelSelection' && body.model !== undefined && body.model !== options.state().model) ||
           (body.provider !== undefined && body.provider !== (options.state().provider ?? 'codex'))) throw new Error('Foreign mobile provider scope denied');
       if (typeof body.sessionId === 'string') sessions.conversation(body.sessionId);
       if (body.forkSessionId !== undefined || body.context !== undefined || body.autoApproveTools === true ||
@@ -159,11 +161,11 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
               settings: { provider: options.state().provider ?? 'codex', model: options.state().model, ...saved },
               catalog: { defaultModel: options.state().model, models: value.models.map(model => ({ ...model, provider: ('provider' in model ? model.provider : undefined) ?? options.state().provider ?? 'codex' })) } });
           }
-          case 'getAgentSkillOverview': return ({ success: true, agentId: sessions.agentId, skills: { text: options.settings?.().skillNotes ?? '', globalSkills: [] } });
+          case 'getAgentSkillOverview': return ({ success: true, employeeId: sessions.employeeId, skills: { text: options.settings?.().skillNotes ?? '', globalSkills: [] } });
           case 'updateAgentSkills': {
             if (!options.updateSkillNotes) throw new Error('Skills settings unavailable');
             await options.updateSkillNotes((input.body as { text: string }).text);
-            return ({ success: true, agentId: sessions.agentId, skills: { text: options.settings?.().skillNotes ?? '' } });
+            return ({ success: true, employeeId: sessions.employeeId, skills: { text: options.settings?.().skillNotes ?? '' } });
           }
           case 'updateAgentApprovalSettings': {
             if (!options.updateApprovalSettings) throw new Error('Approval settings unavailable');
@@ -197,7 +199,9 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     const schema=getToolSchema('p1_system')?.inputSchema;
     if(!schema)throw Error('System tool schema unavailable');
     options.validate(schema as Schema,args);
-    if(args.agent_id!==sessions.agentId)throw Error('Original native agent required');
+    if(['get_account_server','inspect_account_server','set_account_server','sign_in_account_server'].includes(String(args.action)))return mobileAccountServerController.run(args as any);
+    if(args.action==='get_device_metadata')return {action:args.action,success:true,deviceId:sessions.deviceId,employeeId:sessions.employeeId,deviceName:options.state().assistant_name};
+    if(args.employee_id!==sessions.employeeId)throw Error('Original native agent required');
     let operationId:string,body:Record<string,unknown>|undefined,query:Record<string,string>={};
     if(args.action==='model_proxy_read'||args.action==='model_proxy'){
       if(args.action==='model_proxy_read'&&args.model_action==='catalog'){
@@ -210,17 +214,19 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       }else throw Error('This phone supports model catalog and selection; manage endpoint hosting on its original computer.');
     }else{
       const write=args.action==='update_agent_settings',section=args.section;
-      const fields:Record<string,string[]>={name:['name'],prompt:['system_prompt'],approvals:['enable_autopilot_by_default','risk_instructions'],skills:['text'],memories:['name','text','expected_text']};
-      if(typeof section!=='string'||!fields[section]||Object.keys(args).some(key=>!['action','agent_id','section',...(write?fields[section]:[])].includes(key)))throw Error('Invalid native settings fields');
+      const fields:Record<string,string[]>={overview:[],name:['name'],prompt:['system_prompt'],approvals:['enable_autopilot_by_default','risk_instructions'],skills:['text'],memories:['name','text','expected_text']};
+      if(typeof section!=='string'||!fields[section]||Object.keys(args).some(key=>!['action','employee_id','section',...(write?fields[section]:[])].includes(key)))throw Error('Invalid native settings fields');
+      if(write&&section==='overview')throw Error('Agent overview is read-only');
       if(!write){
-        if(section==='name')return {action:args.action,success:true,agentId:sessions.agentId,name:options.state().assistant_name};
-        if(section==='prompt')return {action:args.action,success:true,agentId:sessions.agentId,systemPrompt:options.state().system_prompt??''};
-        if(section==='approvals')return {action:args.action,success:true,agentId:sessions.agentId,settings:{enableAutopilotByDefault:options.settings?.().enableAutopilotByDefault??false,riskInstructions:options.settings?.().riskInstructions??''}};
+        if(section==='overview'){const input:PrivateNativeRuntimeRequest={version:1,operationId:'getAgent',pathParams:{employeeId:sessions.employeeId},query:{}};admit(input);return {action:args.action,success:true,employeeId:sessions.employeeId,...await nativeSettingsOperation(input)};}
+        if(section==='name')return {action:args.action,success:true,employeeId:sessions.employeeId,name:options.state().assistant_name};
+        if(section==='prompt')return {action:args.action,success:true,employeeId:sessions.employeeId,systemPrompt:options.state().system_prompt??''};
+        if(section==='approvals')return {action:args.action,success:true,employeeId:sessions.employeeId,settings:{enableAutopilotByDefault:options.settings?.().enableAutopilotByDefault??false,riskInstructions:options.settings?.().riskInstructions??''}};
       }
       operationId=section==='name'?'updateAgentName':section==='prompt'?'updateAgentSystemPrompt':section==='approvals'?'updateAgentApprovalSettings':section==='skills'?(write?'updateAgentSkills':'getAgentSkillOverview'):(write?'updateAgentCodexMemory':'getAgentCodexMemories');
       if(write)body=section==='name'?{name:args.name}:section==='prompt'?{systemPrompt:args.system_prompt}:section==='approvals'?{enableAutopilotByDefault:args.enable_autopilot_by_default,riskInstructions:args.risk_instructions}:section==='skills'?{text:args.text}:{name:args.name,text:args.text,expectedText:args.expected_text};
     }
-    const input={version:1,operationId,pathParams:{agentId:sessions.agentId},query,...(body?{body}: {})} as PrivateNativeRuntimeRequest;
+    const input={version:1,operationId,pathParams:{employeeId:sessions.employeeId},query,...(body?{body}: {})} as PrivateNativeRuntimeRequest;
     if(body)input.body=Object.fromEntries(Object.entries(body).filter(([,value])=>value!==undefined));
     admit(input);
     const result=await nativeSettingsOperation(input);
@@ -229,9 +235,9 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     if(args.action==='update_agent_settings'&&['skills','memories'].includes(String(args.section))){
       const read={...input,operationId:args.section==='skills'?'getAgentSkillOverview':'getAgentCodexMemories',body:undefined};
       admit(read);
-      return {action:args.action,success:true,agentId:sessions.agentId,...await nativeSettingsOperation(read)};
+      return {action:args.action,success:true,employeeId:sessions.employeeId,...await nativeSettingsOperation(read)};
     }
-    return {action:args.action,success:true,agentId:sessions.agentId,...result};
+    return {action:args.action,success:true,employeeId:sessions.employeeId,...result};
   }
 
   return {
@@ -267,7 +273,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         admit(input);
         if (input.operationId === 'approveToolPublic' || input.operationId === 'rejectToolPublic') {
           const body = input.body as Record<string, unknown>;
-          if (typeof body.targetSessionId !== 'string' || body.agentId !== sessions.agentId || body.manualActionId !== undefined) throw new Error('Invalid mobile approval scope');
+          if (typeof body.targetSessionId !== 'string' || body.employeeId !== sessions.employeeId || body.manualActionId !== undefined) throw new Error('Invalid mobile approval scope');
           const pending = sessions.conversation(body.targetSessionId).pausedAction;
           if (pending?.id === input.pathParams.toolExecutionId && pending.userInputRequest) {
             if (input.operationId === 'approveToolPublic' && !object(body.userInputAnswers)) throw new Error('Answer the pending questions');
@@ -301,13 +307,13 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             if (!closed(body, ['jsonrpc', 'id', 'method', 'params', 'context', '_meta']) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' || typeof body.id !== 'string' || body.id.length > 256)
               throw new Error('Invalid native tool envelope');
             if (!closed(params, ['name', 'arguments'])) throw new Error('Invalid native tool parameter fields');
-            if (!['p1_task', 'p1_todo', 'p1_system', 'p1_employee'].includes(String((params as Record<string, unknown>).name))) {
+            if (!['p1_task', 'p1_todo', 'p1_system', 'p1_employee', 'p1_file'].includes(String((params as Record<string, unknown>).name))) {
               const knownNames = ['p1_terminal', 'p1_file', 'p1_desktop', 'p1_browser', 'p1_codex_browser', 'p1_codex_computer', 'p1_livestream'];
               const name = (params as Record<string, unknown>).name;
               throw new Error('Unsupported native tool name: ' + (typeof name === 'string' && (knownNames.includes(name) || /^(?:aglit[._])?p1_[a-z_]{1,48}$/.test(name)) ? name : typeof name));
             }
-            if (!closed(context, ['sessionId', 'agentId', 'userHidden'])) throw new Error('Invalid native tool context');
-            if ((context as Record<string, unknown>).agentId !== sessions.agentId) throw new Error('Native tool agent selectors disagree');
+            if (!closed(context, ['sessionId', 'employeeId', 'userHidden'])) throw new Error('Invalid native tool context');
+            if ((context as Record<string, unknown>).employeeId !== sessions.employeeId) throw new Error('Native tool agent selectors disagree');
             if (!closed(meta, ['sessionId', 'conversationSessionId', 'stream', 'source', 'persistExecution'])) throw new Error('Invalid native tool metadata');
             for (const selector of [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId]) {
               if (selector !== undefined && selector !== 'hidden') { if (typeof selector !== 'string') throw new Error('Invalid task session'); sessions.conversation(selector); }
@@ -320,12 +326,26 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const name = (params as Record<string, unknown>).name;
             const selectors = [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId, ...(name === 'p1_system' && values.action === 'stop_session' ? [values.sessionId] : [])].filter(value => value !== undefined && value !== 'hidden');
             if (new Set(selectors).size > 1) throw new Error('Tool session selectors disagree');
-            const settingsControl=name==='p1_system'&&['get_agent_settings','update_agent_settings','model_proxy_read','model_proxy'].includes(String(values.action));
-            if (!settingsControl && name !== 'p1_task' && (selectors.length === 0 || typeof selectors[0] !== 'string')) throw new Error('Todo chat session required');
+            const settingsControl=name==='p1_system'&&['get_account_server','inspect_account_server','set_account_server','sign_in_account_server','get_device_metadata','get_agent_settings','update_agent_settings','model_proxy_read','model_proxy'].includes(String(values.action));
+            const projectRead = name === 'p1_file' && values.action === 'browse';
+            const projectSchemaRead = name === 'p1_system' && values.action === 'view_action_input_schema';
+            if (!settingsControl && !projectRead && !projectSchemaRead && name !== 'p1_task' && (selectors.length === 0 || typeof selectors[0] !== 'string')) throw new Error('Todo chat session required');
             if (name === 'p1_task' && !options.tasks) throw new Error('Native task tools unavailable');
             let data;
-            if (name === 'p1_system') {
-              if(settingsControl)data=await nativeSettingsTool(values);
+            if (name === 'p1_file') {
+              if (!projectRead || !options.computer || Object.keys(values).some(key => !['action', 'path'].includes(key))) throw Error('Unsupported native file action');
+              const schema = getToolSchema('p1_file')?.inputSchema;
+              if (!schema) throw Error('File tool schema unavailable');
+              options.validate(schema as Schema, values);
+              data = await browseNativeProjectDirectory(options.computer, values.path as string | undefined);
+            } else if (name === 'p1_system') {
+              if (projectSchemaRead) {
+                if (!options.computer || values.tool_name !== 'p1_file' || values.tool_action !== undefined && values.tool_action !== 'browse' ||
+                    Object.keys(values).some(key => !['action', 'tool_name', 'tool_action'].includes(key))) throw Error('Unsupported native schema request');
+                const schema = getToolSchema('p1_file');
+                if (!schema) throw Error('File tool schema unavailable');
+                data = { action: 'view_action_input_schema', success: true, toolName: 'p1_file', availableActions: ['browse'], inputSchema: schema.inputSchema, outputSchema: schema.outputSchema };
+              } else if(settingsControl)data=await nativeSettingsTool(values);
               else if (values.action === 'get_ssh_access' && Object.keys(values).every(key => key === 'action')) data = describeMobileSshAccess();
               else if (values.action === 'set_chat_title' && Object.keys(values).every(key => ['action', 'title'].includes(key))) data = await sessions.setChatTitle(selectors[0] as string, values.title as string);
               else if (values.action === 'stop_session' && Object.keys(values).every(key => ['action', 'sessionId'].includes(key)) && (values.sessionId === undefined || values.sessionId === selectors[0])) { sessions.stop(selectors[0] as string); data = { action: 'stop_session', success: true }; }
@@ -334,6 +354,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
               if (!options.employeeTool) throw new Error('Employee communication unavailable');
               data = await options.employeeTool.execute(values);
             } else data = name === 'p1_todo' ? await sessions.todo(selectors[0] as string, values) : await options.tasks!.execute(values);
+            if (projectRead || projectSchemaRead) admit(input);
             return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
           }
           case 'getSshAccess': return response(200, describeMobileSshAccess());
@@ -343,7 +364,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           case 'getOnDeviceComputerDesktop':
             if (!options.computer) throw new Error('Native desktop unavailable');
             return response(200, options.computer.desktopState());
-          case 'listAgents': return response(200, { success: true, agents: [agent()] });
+          case 'listAgents': return response(200, { success: true, installedEmployeeId: sessions.employeeId, agents: [agent()] });
           case 'getAgent': return response(200, { success: true, agent: agent() });
           case 'updateAgentCodexMemory':
           case 'getAgentCodexMemories':
@@ -356,10 +377,14 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           case 'updateAgentModelSelection':
             return response(200,await nativeSettingsOperation(input));
 
-          case 'getAgentChatConfig': return response(200, { success: true, agentId: sessions.agentId, chatConfig: { suggestedPrompts: [] } });
+          case 'getAgentChatConfig': return response(200, { success: true, employeeId: sessions.employeeId, chatConfig: { suggestedPrompts: [] } });
           case 'initSession': {
-            const conversation = await sessions.create();
-            return response(200, { success: true, sessionId: conversation.id, agentId: sessions.agentId, provider: 'codex', model: options.state().model, agentVersion: 1 });
+            const requestedDirectory = (input.body as { workingDirectory?: string }).workingDirectory;
+            const workingDirectory = requestedDirectory === undefined ? undefined : options.computer
+              ? (await browseNativeProjectDirectory(options.computer, requestedDirectory)).path
+              : (() => { throw Error('Native project filesystem unavailable'); })();
+            const conversation = await sessions.create(workingDirectory ? { workingDirectory } : undefined);
+            return response(200, { success: true, sessionId: conversation.id, employeeId: sessions.employeeId, provider: 'codex', model: options.state().model, agentVersion: 1 });
           }
           case 'getChat': return response(200, { success: true, conversation: getConversation(input) });
           case 'listChats': {
@@ -400,7 +425,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         if (tasksOnly) return;
         if (input.operationId === 'activeChatsStream') {
           if (event.type === 'active_chats_changed') send({ type: 'sessions', sessions: sessions.activeSummaries() });
-          else send({ type: 'session_event', sessionId: event.sessionId, agentId: sessions.agentId, event });
+          else send({ type: 'session_event', sessionId: event.sessionId, employeeId: sessions.employeeId, event });
         } else if (event.sessionId === sessionId && event.type !== 'active_chats_changed') send(event);
       };
       if (typeof sessionId === 'string' && !turn) {

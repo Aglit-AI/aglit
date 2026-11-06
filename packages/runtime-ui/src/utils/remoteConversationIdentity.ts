@@ -1,20 +1,20 @@
 /** Resolve routing only within the authenticated device context.
  * An existing chat's explicit owner can differ from the device's current assistant.
  * These identifiers never replace backend authorization. */
-export const resolveAuthenticatedConversationAgentId = (
-  context: { deviceId?: string; resolvedAgentId?: string } | null,
+export const resolveAuthenticatedConversationEmployeeId = (
+  context: { deviceId?: string; resolvedEmployeeId?: string } | null,
   deviceId: string | null,
   existingChat?: {
     sessionId: string | null;
     descriptor?: {
       sessionId: string;
-      agentId: string;
+      employeeId: string;
       deviceId?: string | null;
     };
   },
   selection?: {
     deviceId?: string | null;
-    primaryAgentId?: string | null;
+    primaryEmployeeId?: string | null;
   } | null
 ): string | null => {
   const hasResolvedContext = context?.deviceId === deviceId;
@@ -28,12 +28,12 @@ export const resolveAuthenticatedConversationAgentId = (
     existingChat?.sessionId &&
     descriptor?.sessionId === existingChat.sessionId &&
     descriptor.deviceId === deviceId &&
-    descriptor.agentId.trim()
+    descriptor.employeeId.trim()
   ) {
-    return descriptor.agentId.trim();
+    return descriptor.employeeId.trim();
   }
   if (existingChat?.sessionId) {
     return null;
   }
-  return context?.resolvedAgentId?.trim() || selection?.primaryAgentId?.trim() || null;
+  return context?.resolvedEmployeeId?.trim() || selection?.primaryEmployeeId?.trim() || null;
 };

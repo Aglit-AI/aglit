@@ -354,11 +354,11 @@ function callIpc(request, timeoutMs = DEFAULT_IPC_TIMEOUT_MS) {
   });
 }
 
-function executeToolIpc(agentId, requestBody, timeoutMs) {
+function executeToolIpc(employeeId, requestBody, timeoutMs) {
   return callIpc(
     {
       method: 'POST',
-      path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+      path: `/agents/${encodeURIComponent(employeeId)}/tools/execute`,
       body: requestBody,
     },
     timeoutMs
@@ -3372,8 +3372,8 @@ async function maybeTriggerAgenticAppStoreSubmit(params) {
     process.env.AGLIT_API_URL ||
     `http://127.0.0.1:${process.env.SERVER_PORT || process.env.PORT || '49117'}`;
 
-  const executorAgentId = process.env.AGLIT_DEPLOY_AGENT_ID || 'root-agent';
-  const targetAgentId = process.env.AGLIT_DEPLOY_TARGET_AGENT_ID || executorAgentId;
+  const executorEmployeeId = process.env.AGLIT_DEPLOY_EMPLOYEE_ID || 'root-agent';
+  const targetEmployeeId = process.env.AGLIT_DEPLOY_TARGET_EMPLOYEE_ID || executorEmployeeId;
 
   const whatsNew =
     process.env.IOS_WHATS_NEW ||
@@ -3422,19 +3422,19 @@ async function maybeTriggerAgenticAppStoreSubmit(params) {
       name: 'p1_system_create_chat',
       arguments: {
         initial_text: initialText,
-        agent_id: targetAgentId,
+        employee_id: targetEmployeeId,
         enable_agent_mode: true,
         reason: 'CI: App Store Connect submit for review',
       },
     },
-    context: { sessionId, agentId: executorAgentId },
+    context: { sessionId, employeeId: executorEmployeeId },
   };
 
-  log(`Starting agentic App Store submission chat via ${baseUrl} (executor=${executorAgentId})...`);
+  log(`Starting agentic App Store submission chat via ${baseUrl} (executor=${executorEmployeeId})...`);
 
   let parsed;
   try {
-    parsed = await executeToolIpc(executorAgentId, requestBody, 60000);
+    parsed = await executeToolIpc(executorEmployeeId, requestBody, 60000);
   } catch (ipcError) {
     error(`Agentic submit failed: ${ipcError.message || ipcError}`);
     return null;
@@ -3463,8 +3463,8 @@ async function maybeTriggerAgenticAppStoreSubmit(params) {
 
   const confirmed = await waitForAgenticSubmissionConfirmation({
     baseUrl,
-    executorAgentId,
-    targetAgentId,
+    executorEmployeeId,
+    targetEmployeeId,
     createdSessionId,
     timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 30 * 60 * 1000,
     pollIntervalMs: Number.isFinite(pollIntervalMs) ? pollIntervalMs : 15 * 1000,
@@ -3482,8 +3482,8 @@ async function maybeTriggerAgenticAppStoreSubmit(params) {
 async function waitForAgenticSubmissionConfirmation(params) {
   const {
     baseUrl,
-    executorAgentId,
-    targetAgentId,
+    executorEmployeeId,
+    targetEmployeeId,
     createdSessionId,
     timeoutMs = 30 * 60 * 1000,
     pollIntervalMs = 15 * 1000,
@@ -3500,18 +3500,18 @@ async function waitForAgenticSubmissionConfirmation(params) {
       params: {
         name: 'p1_system_view_chat',
         arguments: {
-          agent_id: targetAgentId,
+          employee_id: targetEmployeeId,
           session_id: createdSessionId,
           limit: 50,
           reason: 'Check App Store Connect submission status',
         },
       },
-      context: { sessionId: `deploy-ios-poll-${createdSessionId}`, agentId: executorAgentId },
+      context: { sessionId: `deploy-ios-poll-${createdSessionId}`, employeeId: executorEmployeeId },
     };
 
     let parsed;
     try {
-      parsed = await executeToolIpc(executorAgentId, requestBody, 60000);
+      parsed = await executeToolIpc(executorEmployeeId, requestBody, 60000);
     } catch (ipcError) {
       throw new Error(`Polling view_chat failed: ${ipcError.message || ipcError}`);
     }

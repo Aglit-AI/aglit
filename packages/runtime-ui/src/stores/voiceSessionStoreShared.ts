@@ -77,7 +77,7 @@ export interface VoiceSessionState {
   isApproving: boolean;
   isRejecting: boolean;
   agentName: string | null;
-  agentId: string | null;
+  employeeId: string | null;
   isLoading: boolean;
   streamingOutput: string | null;
   textTimelineStreamingOutput: string | null;
@@ -132,7 +132,7 @@ export interface VoiceSessionActions {
   setLastSummonKey: (sessionId: string, key: string, timestamp: number) => void;
   setPendingApproval: (sessionId: string, approval: SessionPausedAction | null) => void;
   setApprovalLoading: (sessionId: string, isApproving: boolean, isRejecting: boolean) => void;
-  setSessionMetadata: (sessionId: string, agentId: string | null, agentName: string | null) => void;
+  setSessionMetadata: (sessionId: string, employeeId: string | null, agentName: string | null) => void;
   setLoading: (sessionId: string, loading: boolean) => void;
   setStreamingOutput: (sessionId: string, output: string | null) => void;
   setTextTimelineStreaming: (
@@ -197,7 +197,7 @@ export const DEFAULT_SESSION_STATE: VoiceSessionState = {
   isApproving: false,
   isRejecting: false,
   agentName: null,
-  agentId: null,
+  employeeId: null,
   isLoading: false,
   streamingOutput: null,
   textTimelineStreamingOutput: null,

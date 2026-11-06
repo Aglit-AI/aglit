@@ -7,7 +7,7 @@ import { asRecord } from './chatDialogStateText';
 export const snapshotToLiveStreamEvent = (
   snapshot: LiveStream,
   sessionId: string,
-  agentId: string,
+  employeeId: string,
   options?: { assumeFinalized?: boolean }
 ): LiveStream | null => {
   // Validate required fields
@@ -16,7 +16,7 @@ export const snapshotToLiveStreamEvent = (
       'snapshotToLiveStreamEvent: missing app identity',
       {
         sessionId,
-        agentId,
+        employeeId,
         streamId: snapshot.streamId,
         appId: snapshot.appId,
         appName: snapshot.appName,
@@ -49,7 +49,7 @@ export const snapshotToLiveStreamEvent = (
       `[snapshotToLiveStreamEvent] Snapshot missing streamId and windowId - skipping:`,
       {
         sessionId,
-        agentId,
+        employeeId,
         appId: snapshot.appId,
         appName: snapshot.appName,
         windowName: snapshot.windowName,
@@ -61,7 +61,7 @@ export const snapshotToLiveStreamEvent = (
       'snapshotToLiveStreamEvent: missing streamId/windowId',
       {
         sessionId,
-        agentId,
+        employeeId,
         appId: snapshot.appId,
         appName: snapshot.appName,
         windowName: snapshot.windowName,
@@ -118,7 +118,7 @@ export const snapshotToLiveStreamEvent = (
     windowName: snapshot.windowName ?? snapshot.tabName ?? '',
     timestamp,
     sessionId,
-    agentId,
+    employeeId,
     createdAt: snapshot.createdAt ?? timestamp,
     updatedAt: snapshot.updatedAt ?? timestamp,
     status,

@@ -33,7 +33,7 @@ export async function listChatDesktopParticipants(
   scope: RegisteredDeviceScope & { sessionId: string },
   sessionTask?: Task | null
 ): Promise<RuntimeApi.ChatDesktopParticipant[]> {
-  if (!safeId(scope.agentId) || !safeId(scope.sessionId))
+  if (!safeId(scope.employeeId) || !safeId(scope.sessionId))
     throw new Error('Invalid chat participant scope');
   const own = resolveEmployeeDeviceInventory(
     registry,
@@ -45,16 +45,16 @@ export async function listChatDesktopParticipants(
     device: RegisteredDeviceDescriptor,
     sessionId: string
   ): Promise<RuntimeApi.ChatDesktopParticipant> => {
-    const profile = await getManagedWorkspaceAgent(storage, scope.workspaceId, assignment.agentId);
+    const profile = await getManagedWorkspaceAgent(storage, scope.workspaceId, assignment.employeeId);
     if (!profile?.name) throw new Error('The code-owned participant profile is unavailable');
     return {
-      agentId: assignment.agentId,
+      employeeId: assignment.employeeId,
       deviceId: device.deviceId,
       sessionId,
       displayName: profile.name,
       desktopLabel: getEmployeeDesktopLabel(profile.name, device.platform),
       // Read the already cached asset. Listing participants must never capture a screen.
-      thumbnailUri: `/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png?${new URLSearchParams(
+      thumbnailUri: `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?${new URLSearchParams(
         {
           deviceId: device.deviceId,
           workspaceId: scope.workspaceId,
@@ -66,7 +66,10 @@ export async function listChatDesktopParticipants(
       ...(device.icon ? { icon: device.icon } : {}),
     };
   };
-  const primary = own.devices.find(device => device.deviceId === scope.primaryLaptopDeviceId)!;
+  const primary = own.assignment.primaryLaptopDeviceId
+    ? own.devices.find(device => device.deviceId === own.assignment.primaryLaptopDeviceId) : undefined;
+  // Peripheral-only employees have no desktop participant or desktop preview.
+  if (!primary) return [];
   const participants = new Map([
     [primary.deviceId, await participant(own.assignment, primary, scope.sessionId)],
   ]);
@@ -76,15 +79,15 @@ export async function listChatDesktopParticipants(
     sessionTask?.delegatedExecution?.role === 'employee' &&
     sessionTask.workspaceId === scope.workspaceId &&
     sessionTask.chatSessionId === scope.sessionId &&
-    sessionTask.delegatedExecution.employeeAgentId === scope.agentId &&
+    sessionTask.delegatedExecution.employeeId === scope.employeeId &&
     sessionTask.delegatedExecution.employeeDeviceId === scope.primaryLaptopDeviceId
   ) {
     const author = await getDelegatedTaskAuthor(sessionTask, storage);
-    const manager = assignments.find(entry => entry.agentId === author?.id);
-    if (manager) {
+    const manager = assignments.find(entry => entry.employeeId === author?.id);
+    if (manager?.primaryLaptopDeviceId) {
       const managerScope = {
         workspaceId: scope.workspaceId,
-        agentId: manager.agentId,
+        employeeId: manager.employeeId,
         primaryLaptopDeviceId: manager.primaryLaptopDeviceId,
       };
       const inventory = resolveEmployeeDeviceInventory(
@@ -108,7 +111,7 @@ export async function listChatDesktopParticipants(
     storage.userDataPath,
     'employee-task-delegation',
     'outbound',
-    scope.agentId
+    scope.employeeId
   );
   let filenames: string[];
   try {
@@ -120,7 +123,7 @@ export async function listChatDesktopParticipants(
   const references = await Promise.all(
     filenames
       .filter(name => /^et-[a-f0-9]{40}\.json$/.test(name))
-      .map(name => readEmployeeTaskReference(storage, scope.agentId, name.slice(0, -5)))
+      .map(name => readEmployeeTaskReference(storage, scope.employeeId, name.slice(0, -5)))
   );
   // Progress reports must not reorder thumbnails or silently switch the default
   // selected desktop. Order by confirmed delegation, not the latest report.
@@ -144,10 +147,10 @@ export async function listChatDesktopParticipants(
     const assignment = assignments.find(
       entry =>
         entry.employeeId === delegation.employeeId &&
-        entry.agentId === delegation.agentId &&
+        entry.employeeId === delegation.employeeId &&
         entry.primaryLaptopDeviceId === delegation.targetDeviceId
     );
-    if (!assignment || !reference.creationIntent?.confirmedAt) continue;
+    if (!assignment?.primaryLaptopDeviceId || !reference.creationIntent?.confirmedAt) continue;
     const result = reference.latestResult;
     const run = record(result?.run);
     const nestedRun = record(run?.run);
@@ -160,7 +163,7 @@ export async function listChatDesktopParticipants(
     if (!safeId(sessionId)) continue;
     const employeeScope = {
       workspaceId: scope.workspaceId,
-      agentId: assignment.agentId,
+      employeeId: assignment.employeeId,
       primaryLaptopDeviceId: assignment.primaryLaptopDeviceId,
     };
     const employee = resolveEmployeeDeviceInventory(

@@ -27,7 +27,7 @@ type PauseRuntime = {
 };
 type Props = ToolResponseProps & {
   response: boolean;
-  agentId?: string | null;
+  employeeId?: string | null;
   sessionId?: string | null;
   deviceId?: string | null;
 };
@@ -42,14 +42,14 @@ export const PauseUntilTaskPreview = memo(
     _meta,
     isError,
     response,
-    agentId,
+    employeeId,
     sessionId,
     deviceId,
   }: Props) => {
     const output = response ? extractTypedOutput<PauseOutput>(result, _meta) : null;
     const taskId = text(output?.task_id) ?? text(args.task_id);
     const runId = text(output?.run_id) ?? text(args.run_id);
-    const employeeId = text(args.employee_id);
+    const targetEmployeeId = text(args.employee_id);
     const scope = useRemoteScopeStore();
     const explicitDeviceId = deviceId || scope.deviceId || undefined;
     const canRead =
@@ -57,7 +57,7 @@ export const PauseUntilTaskPreview = memo(
       !isError &&
       !!taskId &&
       !!runId &&
-      !!agentId &&
+      !!employeeId &&
       !!sessionId &&
       (!scope.enabled || (scope.authReady && !!explicitDeviceId));
     const [current, setCurrent] = useState<PauseRuntime | null>(null);
@@ -79,11 +79,11 @@ export const PauseUntilTaskPreview = memo(
             action: 'get_run',
             taskId: taskId!,
             runId: runId!,
-            ...(employeeId ? { employee_id: employeeId } : {}),
+            ...(targetEmployeeId ? { employee_id: targetEmployeeId } : {}),
           },
           'UI: Check whether the task is still paused',
           {
-            agentId: agentId!,
+            employeeId: employeeId!,
             sessionId: sessionId!,
             deviceId: explicitDeviceId,
             userInitiated: false,
@@ -109,8 +109,8 @@ export const PauseUntilTaskPreview = memo(
       canRead,
       taskId,
       runId,
+      targetEmployeeId,
       employeeId,
-      agentId,
       sessionId,
       explicitDeviceId,
     ]);
@@ -126,7 +126,7 @@ export const PauseUntilTaskPreview = memo(
       generation.current += 1;
       setCurrent(null);
       setError(null);
-    }, [taskId, runId, agentId, sessionId, explicitDeviceId, employeeId]);
+    }, [taskId, runId, employeeId, sessionId, explicitDeviceId, targetEmployeeId]);
     useEffect(() => {
       if (!card.current || typeof IntersectionObserver === 'undefined') return;
       const observer = new IntersectionObserver(entries =>
@@ -177,11 +177,11 @@ export const PauseUntilTaskPreview = memo(
             action: 'resume',
             task_id: taskId!,
             run_id: runId!,
-            ...(employeeId ? { employee_id: employeeId } : {}),
+            ...(targetEmployeeId ? { employee_id: targetEmployeeId } : {}),
           },
           'UI: Resume the paused task',
           {
-            agentId: agentId!,
+            employeeId: employeeId!,
             sessionId: sessionId!,
             deviceId: explicitDeviceId,
             userInitiated: true,

@@ -12,7 +12,7 @@ type ActivityStreamDialogProps = {
   isOpen: boolean;
   stream: LiveStream | null;
   sessionId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
   deviceId?: string | null;
   interactionBlocked?: boolean;
   onClose: () => void;
@@ -32,7 +32,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
   isOpen,
   stream,
   sessionId,
-  agentId,
+  employeeId,
   deviceId,
   interactionBlocked = false,
   onClose,
@@ -57,7 +57,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
     try {
       await focusLiveStreamPreviewTarget({
         stream,
-        agentId: stream.agentId ?? agentId,
+        employeeId: stream.employeeId ?? employeeId,
         sessionId: stream.sessionId ?? sessionId,
         deviceId,
       });
@@ -66,7 +66,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
     } finally {
       setFocusing(false);
     }
-  }, [agentId, deviceId, focusing, sessionId, stream,]);
+  }, [employeeId, deviceId, focusing, sessionId, stream,]);
 
   if (!stream) {
     return null;

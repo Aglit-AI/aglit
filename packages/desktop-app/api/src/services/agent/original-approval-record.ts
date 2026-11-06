@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 type ApprovalIdentity = {
   id: string;
-  agentId: string;
+  employeeId: string;
   sessionId?: string;
   sessionPath?: string;
   requestedAt: string;
@@ -19,7 +19,7 @@ export function isDeliveredClarificationRecord(entry: ApprovalIdentity, record: 
   return entry.pausedType === 'manual' && entry.toolName === 'p1_system' &&
     entry.arguments?.action === 'request_clarification' && record.request?.toolName === 'p1_system' &&
     isDeepStrictEqual(record.request?.arguments, JSON.parse(JSON.stringify(entry.arguments))) &&
-    record.metadata?.agentId === entry.agentId && record.metadata?.status === 'completed' &&
+    record.metadata?.employeeId === entry.employeeId && record.metadata?.status === 'completed' &&
     record.metadata?.isExecuting === false && typeof record.metadata?.completedAt === 'string' &&
     record.metadata?.approvalStatus == null && record.metadata?.resolvedAt == null &&
     record.metadata?.approvalDecisionActor == null && record.isError === false &&
@@ -35,7 +35,7 @@ export function findOriginalApprovalRecord(
   canonicalSessionPath: string | null,
   allowDeliveredClarification = false
 ): { filePath: string; record: Record<string, any> } | null {
-  if (!/^[a-zA-Z0-9-]+$/.test(entry.id) || !entry.agentId || !entry.sessionId) return null;
+  if (!/^[a-zA-Z0-9-]+$/.test(entry.id) || !entry.employeeId || !entry.sessionId) return null;
   const roots = new Set(
     [entry.sessionPath, canonicalSessionPath].filter(
       (value): value is string => typeof value === 'string' && value.trim().length > 0
@@ -66,7 +66,7 @@ export function findOriginalApprovalRecord(
           matches.set(fs.realpathSync(filePath), { filePath, record });
           continue;
         }
-        if (metadata?.id !== entry.id || metadata?.agentId !== entry.agentId ||
+        if (metadata?.id !== entry.id || metadata?.employeeId !== entry.employeeId ||
             metadata?.sessionId !== entry.sessionId ||
             (metadata?.requestedAt ?? record.timestamp) !== entry.requestedAt ||
             metadata?.status !== 'pending' ||

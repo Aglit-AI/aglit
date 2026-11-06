@@ -1,10 +1,11 @@
-import { agentSettingsAction } from './agent-settings-action';
+import { useAgentSettingsAction } from './agent-settings-action';
 import { useEffect, useRef, useState } from 'react';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
-export function AgentSystemPromptSettingsPanel({ agentId, systemPrompt, onSaved }: {
-  agentId: string; systemPrompt?: string; onSaved(systemPrompt: string): void;
+export function AgentSystemPromptSettingsPanel({ employeeId, systemPrompt, onSaved }: {
+  employeeId: string; systemPrompt?: string; onSaved(systemPrompt: string): void;
 }) {
+  const agentSettingsAction = useAgentSettingsAction();
   const [draft, setDraft] = useState(systemPrompt ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -16,10 +17,10 @@ export function AgentSystemPromptSettingsPanel({ agentId, systemPrompt, onSaved 
     const controller = new AbortController(); pending.current = controller;
     setSaving(true); setError(null); setSaved(false);
     try {
-      await agentSettingsAction('prompt',agentId,{system_prompt:draft});
-      const actual = await agentSettingsAction('prompt',agentId);
+      await agentSettingsAction('prompt',employeeId,{system_prompt:draft});
+      const actual = await agentSettingsAction('prompt',employeeId);
       if (controller.signal.aborted) return;
-      if (actual.agentId !== agentId || actual.systemPrompt !== draft) throw new Error('Saved system prompt could not be verified. Reopen settings to check it.');
+      if (actual.employeeId !== employeeId || actual.systemPrompt !== draft) throw new Error('Saved system prompt could not be verified. Reopen settings to check it.');
       onSaved(draft); setSaved(true);
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Couldn’t save system prompt.');

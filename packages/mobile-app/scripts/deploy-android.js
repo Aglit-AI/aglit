@@ -185,21 +185,6 @@ function isPlayConsoleReviewAutomationEnabled(enabledByOption = true) {
   );
 }
 
-function buildGradleSigningArgs() {
-  const keystorePassword = process.env.ANDROID_KEYSTORE_PASSWORD;
-  if (!keystorePassword) {
-    return '';
-  }
-
-  const keyAlias = process.env.ANDROID_KEY_ALIAS || 'aglit-ai';
-  const keyPassword = process.env.ANDROID_KEY_PASSWORD || keystorePassword;
-  return [
-    `-PANDROID_KEYSTORE_PASSWORD=${quoteShellArg(keystorePassword)}`,
-    `-PANDROID_KEY_ALIAS=${quoteShellArg(keyAlias)}`,
-    `-PANDROID_KEY_PASSWORD=${quoteShellArg(keyPassword)}`,
-  ].join(' ');
-}
-
 function base64UrlEncode(value) {
   return Buffer.from(value)
     .toString('base64')
@@ -707,8 +692,7 @@ function buildAAB() {
   }
 
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
-  const signingArgs = buildGradleSigningArgs();
-  run(`${gradlew} --no-daemon --build-cache bundleRelease${signingArgs ? ` ${signingArgs}` : ''}`, {
+  run(`${gradlew} --no-daemon --build-cache bundleRelease`, {
     cwd: ANDROID_PROJECT_PATH,
     env,
     sanitize: true,
@@ -768,9 +752,8 @@ function buildAPK({ qaDebugSigning = false } = {}) {
   }
 
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
-  const signingArgs = buildGradleSigningArgs();
   const variant = qaDebugSigning ? 'Qa' : 'Release';
-  run(`${gradlew} --no-daemon --build-cache assemble${variant}${!qaDebugSigning && signingArgs ? ` ${signingArgs}` : ''}`, {
+  run(`${gradlew} --no-daemon --build-cache assemble${variant}`, {
     cwd: ANDROID_PROJECT_PATH,
     env,
     sanitize: true,
@@ -1077,11 +1060,16 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
   }
 
   log(sendForReview ? 'Committing edit and sending for review...' : 'Committing edit...');
+  // Preserve existing reviews unless this invocation explicitly owns Console review replacement.
+  const reviewBehavior = shouldAutomateConsoleReview ? '' : 'changesInReviewBehavior=ERROR_IF_IN_REVIEW';
+  const commitUrl = (deferReview = false) => baseUrl + '/edits/' + editId + ':commit' +
+    ([deferReview ? 'changesNotSentForReview=true' : '', reviewBehavior].filter(Boolean).length ?
+      '?' + [deferReview ? 'changesNotSentForReview=true' : '', reviewBehavior].filter(Boolean).join('&') : '');
   let committedPendingConsoleReview = false;
   let submittedViaConsoleReview = false;
   if (sendForReview) {
     try {
-      await googlePlayRequest(`${baseUrl}/edits/${editId}:commit`, accessToken, {
+      await googlePlayRequest(commitUrl(), accessToken, {
         method: 'POST',
       });
     } catch (commitError) {
@@ -1112,7 +1100,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
         'Play requires review submission from the Console UI; committing edit with changesNotSentForReview=true...'
       );
       await googlePlayRequest(
-        `${baseUrl}/edits/${editId}:commit?changesNotSentForReview=true`,
+        commitUrl(true),
         accessToken,
         {
           method: 'POST',
@@ -1124,7 +1112,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     try {
       // Some Play Console states require this flag so commits don't auto-send for review.
       await googlePlayRequest(
-        `${baseUrl}/edits/${editId}:commit?changesNotSentForReview=true`,
+        commitUrl(true),
         accessToken,
         {
           method: 'POST',
@@ -1155,7 +1143,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
         throw commitError;
       }
       log('Play rejected changesNotSentForReview flag; retrying commit without it...');
-      await googlePlayRequest(`${baseUrl}/edits/${editId}:commit`, accessToken, {
+      await googlePlayRequest(commitUrl(), accessToken, {
         method: 'POST',
       });
     }

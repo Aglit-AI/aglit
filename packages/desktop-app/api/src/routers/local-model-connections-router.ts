@@ -40,7 +40,7 @@ export function createLocalModelConnectionsRouter(storage: FileStorageManager) {
         enabled: config.enableAnywhereAccess === true,
         connected: config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),
         require_two_factor: await settings.isAnywhereAccessTwoFactorRequired(),
-        console_url: new URL('/employees/' + encodeURIComponent(config.remoteAccessDeviceId || ''),getAppBaseUrl()).href,
+        console_url: new URL('/devices/' + encodeURIComponent(config.remoteAccessDeviceId || ''),getAppBaseUrl()).href,
       } });
     } catch { res.status(503).json({error:'Sign in on this computer to manage shared models.'}); }
   } });

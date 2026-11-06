@@ -14,7 +14,7 @@ type Registry = PublicApiSchemaResponseBody<'/api/users/me/folder-sync/groups','
 type Group = Registry['groups'][number];
 type Folder = RuntimeApi.FolderSyncFolder;
 const config=(f:Folder):Folder=>({id:f.id,name:f.name,role:f.role,enabled:f.enabled,excludes:f.excludes,
-  ...(f.path?{path:f.path}:{}),...(f.source?{source:f.source}:{}),...(f.account_group_id?{account_group_id:f.account_group_id}:{})});
+  ...(f.team_id?{team_id:f.team_id}:{}),...(f.path?{path:f.path}:{}),...(f.source?{source:f.source}:{}),...(f.account_group_id?{account_group_id:f.account_group_id}:{})});
 const keyFingerprint=(key:string)=>createHash('sha256').update(createPublicKey(key).export({type:'spki',format:'der'})).digest('hex');
 
 /** Account metadata selects membership; file bytes use only sealed device transport. */
@@ -45,7 +45,7 @@ export class AccountFolderSync {
     const owner=await currentModelOwner(this.storage);
     if(!force&&this.cache?.owner===owner.ownerId&&this.cache.session===owner.sessionId&&Date.now()-this.cache.at<15000)return this.cache.registry;
     const {result}=await this.api('GET');const data=result as Registry;
-    if(!Array.isArray(data.groups)||!Array.isArray(data.devices))throw Error('Invalid account folder registry');
+    if(!Array.isArray(data.groups)||!Array.isArray(data.devices)||!Array.isArray(data.teams))throw Error('Invalid account folder registry');
     for(const d of data.devices)if(keyFingerprint(d.public_key)!==d.identity_fingerprint)throw Error('Account device identity changed');
     const identity=await readRemoteDeviceIdentity(this.storage.userDataPath),device=getLocalSessionDeviceId();
     if(!data.devices.some(d=>d.device_id===device&&d.identity_fingerprint===identity.fingerprint))throw Error('Original enrolled account computer required');
@@ -57,15 +57,16 @@ export class AccountFolderSync {
   private serialize<T>(action:()=>Promise<T>):Promise<T>{
     const next=this.queue.catch(()=>undefined).then(action);this.queue=next;return next;
   }
-  async configure(scope:FolderSyncScope,folders:Folder[]){
+  async configure(scope:FolderSyncScope,folders:Folder[],teamId?:string){
     return this.serialize(async()=>{
       const records=await this.engine.records();
-      const {before,batches}=configurationBatches(records,scope,folders,config);
+      const {before,batches}=configurationBatches(records,scope,folders,config,teamId);
       const managed=[...before.map(r=>r.folder),...folders].some(f=>f.account_group_id);
       const registry=managed?await this.snapshot(true):undefined;
-      for(const folder of folders.filter(folder=>folder.account_group_id)){
+      for(const folder of [...before.map(record=>record.folder),...folders].filter(folder=>folder.account_group_id)){
         const group=registry!.groups.find(group=>group.id===folder.account_group_id);
-        if(group&&group.source.workspace_id!==scope.workspaceId)throw Error('Project belongs to another team');
+        if(folder.team_id!==teamId||group&&group.team_id!==teamId)throw Error('Project belongs to another team');
+        if(teamId&&!registry!.teams.some(team=>team.team_id===teamId&&team.device_ids.includes(group?.source.device_id??scope.deviceId)))throw Error('Original source is not enrolled in the selected owned team');
       }
       for(const batch of batches)await this.engine.configure(batch.scope,batch.folders);
       if(!registry)return;
@@ -76,9 +77,8 @@ export class AccountFolderSync {
         else{
           if(folder.role!=='share')throw Error('Start an account group from its original folder');
           const identity=await readRemoteDeviceIdentity(this.storage.userDataPath);
-          group={id,name:folder.name,employee_id:scope.employeeId,enabled:folder.enabled,deleted:false,excludes:folder.excludes,
-            source:{device_id:scope.deviceId,agent_id:scope.agentId,folder_id:folder.id,identity_fingerprint:identity.fingerprint,
-              ...(scope.workspaceId?{workspace_id:scope.workspaceId}:{})}};
+          group={id,name:folder.name,employee_id:scope.employeeId,enabled:folder.enabled,deleted:false,excludes:folder.excludes,...(teamId?{team_id:teamId}:{}),
+            source:{device_id:scope.deviceId,employee_id:scope.employeeId,folder_id:folder.id,identity_fingerprint:identity.fingerprint}};
         }
         const {id:unused,updated_at:unusedDate,...body}=group as Group;
         const saved=(await this.api('PUT',id,body)).result as Group;
@@ -103,17 +103,19 @@ export class AccountFolderSync {
         const existing=records.find(r=>r.scope.ownerId===own.ownerId&&r.folder.account_group_id===group.id);
         if(group.source.device_id===own.deviceId&&!existing)continue; // Never invent a source path.
         if(group.deleted&&!existing)continue;
-        const scope=existing?.scope??{...own,employeeId:group.employee_id};
-        const key=scope.employeeId+'\0'+scope.agentId;
+        const enrolled=!group.team_id||registry.teams.some(team=>team.team_id===group.team_id&&team.device_ids.includes(own.deviceId));
+        if(!existing&&!enrolled)continue;
+        const scope=existing?.scope??own; // The replica retains its own installed employee identity.
+        const key=scope.employeeId+'\0'+scope.employeeId;
         let batch=batches.get(key);
-        if(!batch){batch={scope,folders:records.filter(r=>r.scope.ownerId===scope.ownerId&&r.employeeId===scope.employeeId&&r.scope.agentId===scope.agentId).map(r=>config(r.folder))};batches.set(key,batch);}
-        const folder:Folder=existing?{...config(existing.folder),name:group.name,enabled:group.enabled&&!group.deleted,excludes:group.excludes}:
-          {id:group.id+'.'+own.deviceId,name:group.name,role:'follow',enabled:group.enabled&&!group.deleted,excludes:group.excludes,
-            source:group.source,account_group_id:group.id};
+        if(!batch){batch={scope,folders:records.filter(r=>r.scope.ownerId===scope.ownerId&&r.employeeId===scope.employeeId&&r.scope.employeeId===scope.employeeId).map(r=>config(r.folder))};batches.set(key,batch);}
+        const folder:Folder=existing?{...config(existing.folder),name:group.name,enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,...(group.team_id?{team_id:group.team_id}:{})}:
+          {id:group.id+'.'+own.deviceId,name:group.name,role:'follow',enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,
+            source:group.source,account_group_id:group.id,...(group.team_id?{team_id:group.team_id}:{})};
         const i=batch.folders.findIndex(f=>f.id===folder.id);if(i<0)batch.folders.push(folder);else batch.folders[i]=folder;
       }
       for(const batch of batches.values()){
-        const prior=records.filter(r=>r.scope.ownerId===batch.scope.ownerId&&r.employeeId===batch.scope.employeeId&&r.scope.agentId===batch.scope.agentId).map(r=>config(r.folder));
+        const prior=records.filter(r=>r.scope.ownerId===batch.scope.ownerId&&r.employeeId===batch.scope.employeeId&&r.scope.employeeId===batch.scope.employeeId).map(r=>config(r.folder));
         if(JSON.stringify(prior)!==JSON.stringify(batch.folders))await this.engine.configure(batch.scope,batch.folders);
       }
       this.error=undefined;
@@ -124,6 +126,7 @@ export class AccountFolderSync {
     const group=registry.groups.find(g=>g.id===groupId&&g.enabled&&!g.deleted);
     const record=(await this.engine.records()).find(r=>r.scope.ownerId===scope.ownerId&&r.folder.account_group_id===groupId&&r.folder.enabled);
     if(!group||!record)throw Error('Account folder is not enabled on this computer');
+    if(group.team_id&&!registry.teams.some(team=>team.team_id===group.team_id&&team.device_ids.includes(scope.deviceId)))throw Error('Computer is not enrolled in the project team');
     return {registry,record};
   }
   async request(record:FolderSyncRecord,input:unknown){

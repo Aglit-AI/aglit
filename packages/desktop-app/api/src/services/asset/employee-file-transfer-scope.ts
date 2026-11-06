@@ -9,7 +9,7 @@ import {
 } from '@aglit-ai/types/employee-task-delegation';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from '../task/task-service';
-import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
+import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { getAgentSessionPath } from '../chat/session-path-resolver';
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import { RemoteAccessService } from '../remote/remote-access-service';
@@ -37,7 +37,7 @@ export async function validateEmployeeTransferDestination(
   const receivingDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const sessionRoot = getAgentSessionPath(
     storage,
-    manifest.targetAgentId,
+    manifest.targetEmployeeId,
     manifest.targetSessionId
   );
   const config = JSON.parse(
@@ -55,7 +55,7 @@ export async function validateEmployeeTransferDestination(
     if (
       !task ||
       task.id !== manifest.delegation.employeeTaskId ||
-      getTaskDefinitionAgentId(task) !== manifest.targetAgentId ||
+      getTaskDefinitionEmployeeId(task) !== manifest.targetEmployeeId ||
       !resolveExactEmployeeTransferRun(
         await tasks.listTaskRuns(task.id),
         task.id,
@@ -72,7 +72,7 @@ export async function resolveEmployeeTransferSource(
   context: ToolExecutionContext
 ) {
   if (
-    !context.agentId ||
+    !context.employeeId ||
     !context.sessionId ||
     !context.id ||
     typeof args.employee_id !== 'string' ||
@@ -89,7 +89,7 @@ export async function resolveEmployeeTransferSource(
   const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
   const senders = assignments.filter(
-    a => a.agentId === context.agentId && a.primaryLaptopDeviceId === deviceId
+    a => a.employeeId === context.employeeId && a.primaryLaptopDeviceId === deviceId
   );
   const recipients = assignments.filter(a => a.employeeId === args.employee_id);
   if (senders.length !== 1 || recipients.length !== 1)
@@ -112,7 +112,7 @@ export async function resolveEmployeeTransferSource(
       : await tasks.resolveTaskBySessionId(context.sessionId);
   if (
     sourceTask &&
-    getTaskDefinitionAgentId(sourceTask) !== context.agentId
+    getTaskDefinitionEmployeeId(sourceTask) !== context.employeeId
   )
     throw new Error('Sending task ownership mismatch');
   const sourceRun = sourceTask
@@ -137,18 +137,18 @@ export async function resolveEmployeeTransferSource(
       : fromManager
         ? sender.employeeId
         : sender.managerEmployeeId!,
-    employeeId: toManager ? sender.employeeId : recipient.employeeId,
+
     sourceDeviceId: toManager ? recipient.primaryLaptopDeviceId : sender.primaryLaptopDeviceId,
     targetDeviceId: toManager ? sender.primaryLaptopDeviceId : recipient.primaryLaptopDeviceId,
     workspaceId: scope.workspaceId,
-    agentId: toManager ? sender.agentId : recipient.agentId,
+    employeeId: toManager ? sender.employeeId : recipient.employeeId,
     originSessionId: toManager ? args.target_session_id : context.sessionId,
     employeeTaskId: args.task_id,
   };
   if (!path.isAbsolute(args.source_path)) throw new Error('source_path must be absolute');
   const sourcePath = await fs.realpath(args.source_path);
   const sourceSessionRoot = await fs.realpath(
-    getAgentSessionPath(storage, context.agentId, context.sessionId)
+    getAgentSessionPath(storage, context.employeeId, context.sessionId)
   );
   const relative = path.relative(sourceSessionRoot, sourcePath);
   const inSourceSession = Boolean(
@@ -165,7 +165,7 @@ export async function resolveEmployeeTransferSource(
       version: 1 as const,
       delegation,
       direction: toManager ? ('to_manager' as const) : ('to_employee' as const),
-      targetAgentId: recipient.agentId,
+      targetEmployeeId: recipient.employeeId,
       ...(!toManager ? { targetTaskId: args.task_id } : {}),
       targetSessionId: args.target_session_id,
       sourceSessionId: context.sessionId,

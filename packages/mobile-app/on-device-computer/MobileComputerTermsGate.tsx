@@ -7,7 +7,7 @@ import { mobileComputerTerms } from '../../host-setup-shared/src/contracts/mobil
 import { acceptMobileComputerTerms, hasAcceptedMobileComputerTerms } from './mobileComputerTerms';
 
 /** Mount no computer, provider setup or runtime bridge until native acceptance is saved. */
-export function MobileComputerTermsGate({ children, review = false, onContinue }: { children: ReactNode; review?: boolean; onContinue?(): void }) {
+export function MobileComputerTermsGate({ children, review = false, onContinue, onSignIn, onClose }: { children: ReactNode; review?: boolean; onContinue?(): void; onSignIn?(): void; onClose?(): void }) {
   const openLegalDocument = useMobileLegalDocuments();
   const [ready, setReady] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -57,6 +57,8 @@ export function MobileComputerTermsGate({ children, review = false, onContinue }
         {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.continueText}>Agree and continue</Text>}
       </Pressable>
       <Text style={s.note}>Runs on this phone. No Aglit account required.</Text>
+      {!review && !onSignIn && onClose && <Pressable accessibilityRole="button" accessibilityLabel="Back to your computers" onPress={onClose} style={s.signIn}><Text style={s.signInText}>Back to your computers</Text></Pressable>}
+      {!review && onSignIn && <Pressable accessibilityRole="button" accessibilityLabel="Connect to an existing computer" onPress={onSignIn} style={s.signIn}><Text style={s.signInText}>Connect to an existing computer</Text></Pressable>}
     </ScrollView>}
   </SafeAreaView>;
   return <View style={{ flex: 1 }}>
@@ -84,6 +86,8 @@ const s = StyleSheet.create({
   continue: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#0a0a0a', paddingHorizontal: 20, paddingVertical: 12 },
   continueText: { color: '#fff', fontFamily: 'Manrope', fontSize: 14, fontWeight: '600' },
   disabled: { opacity: 0.4 },
+  signIn: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: '#e5e5e5', paddingHorizontal: 16 },
+  signInText: { color: '#171717', fontFamily: 'Manrope', fontSize: 14, fontWeight: '600' },
   note: { color: '#737373', fontFamily: 'Manrope', fontSize: 12, lineHeight: 20, textAlign: 'center' },
   error: { color: '#b42318', fontSize: 14, lineHeight: 21 },
 });

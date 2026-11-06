@@ -12,7 +12,7 @@ import {
 } from './middleware/remote-api-access-security-middleware';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware';
 import { createRemoteAccessRouter } from './routers/remote-access-router';
-import { AgentManagementService } from './services/agent/agent-management-service';
+import { EmployeeManagementService } from './services/agent/employee-management-service';
 import { FileStorageManager } from './services/core/file-storage-manager';
 import { resolveDesktopDistDir, resolveDesktopHtmlPath } from './utils/dist-path-resolver';
 import { runWithSessionId } from './utils/logging-context';
@@ -134,24 +134,24 @@ const sanitizeAgentForRemote = (agent: any, fallbackId: string) => {
 
 const buildWorkspaceScopedAgentMetadata = (
   aglitAccess: any,
-  requestedAgentId: string
+  requestedEmployeeId: string
 ): Record<string, unknown> | null => {
   if (!aglitAccess || typeof aglitAccess !== 'object') {
     return null;
   }
 
-  const trimmedRequestedAgentId = requestedAgentId.trim();
-  if (!trimmedRequestedAgentId) {
+  const trimmedRequestedEmployeeId = requestedEmployeeId.trim();
+  if (!trimmedRequestedEmployeeId) {
     return null;
   }
 
-  const primaryAssistantAgentId =
-    typeof aglitAccess.primaryAssistantAgentId === 'string'
-      ? aglitAccess.primaryAssistantAgentId.trim()
+  const primaryAssistantEmployeeId =
+    typeof aglitAccess.primaryAssistantEmployeeId === 'string'
+      ? aglitAccess.primaryAssistantEmployeeId.trim()
       : '';
   if (
-    trimmedRequestedAgentId !== 'root-agent' &&
-    (!primaryAssistantAgentId || primaryAssistantAgentId !== trimmedRequestedAgentId)
+    trimmedRequestedEmployeeId !== 'root-agent' &&
+    (!primaryAssistantEmployeeId || primaryAssistantEmployeeId !== trimmedRequestedEmployeeId)
   ) {
     return null;
   }
@@ -191,20 +191,20 @@ const getRemoteAccessServerUrl = (): string => `http://127.0.0.1:${getRemoteAcce
 const REMOTE_ACCESS_SHELL_PREFIX = '/remote-access';
 const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 
-async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
+async function fetchAgentFromMainServer(employeeId: string): Promise<any | null> {
   try {
-    const url = `${getMainServerUrl()}/api/agents/${encodeURIComponent(agentId)}`;
+    const url = `${getMainServerUrl()}/api/agents/${encodeURIComponent(employeeId)}`;
     const response = await fetch(url);
     if (!response.ok) {
       console.warn(
-        `⚠️ [RemoteChat] Fallback agent fetch failed for ${agentId}: ${response.status}`
+        `⚠️ [RemoteChat] Fallback agent fetch failed for ${employeeId}: ${response.status}`
       );
       return null;
     }
     const payload = await response.json();
     return (payload as any)?.agent ?? payload ?? null;
   } catch (error) {
-    console.error(`❌ [RemoteChat] Error fetching agent ${agentId} from main API:`, error);
+    console.error(`❌ [RemoteChat] Error fetching agent ${employeeId} from main API:`, error);
     return null;
   }
 }
@@ -373,7 +373,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
 
   app.use(REMOTE_ACCESS_API_PREFIX, workspaceRuntimeApiRouter);
   app.use(REMOTE_ACCESS_SHELL_PREFIX, workspaceChatStaticRouter);
-  app.use('/employees', workspaceChatStaticRouter);
+  app.use('/devices', workspaceChatStaticRouter);
   app.get('/remote-desktop-host', serveDesktopSpaHtml);
   app.get('/chats', remoteAccessSecurity, serveRemoteChatPage);
   app.get('/chats/:sessionId', remoteAccessSecurity, serveRemoteChatPage);
@@ -489,9 +489,9 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   proxyApprovalRoute(REMOTE_ACCESS_API_PREFIX);
 
   const attachAgentContextFromParams = (req: any, _res: any, next: NextFunction) => {
-    const { agentId, sessionId } = req.params ?? {};
-    if (agentId && typeof req.query.agentId !== 'string') {
-      req.query.agentId = String(agentId);
+    const { employeeId, sessionId } = req.params ?? {};
+    if (employeeId && typeof req.query.employeeId !== 'string') {
+      req.query.employeeId = String(employeeId);
     }
     if (sessionId && typeof req.query.sessionId !== 'string') {
       req.query.sessionId = String(sessionId);
@@ -500,7 +500,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   };
 
   app.get(
-    '/agents/:agentId/chats/:sessionId',
+    '/agents/:employeeId/chats/:sessionId',
     attachAgentContextFromParams,
     (req: RemoteAccessRequest, res: any, next: NextFunction) => {
       if (req.params?.sessionId && typeof req.query.sessionId !== 'string') {
@@ -510,10 +510,10 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     }
   );
 
-  app.get('/agents/:agentId/chats', attachAgentContextFromParams, serveRemoteChatPage);
+  app.get('/agents/:employeeId/chats', attachAgentContextFromParams, serveRemoteChatPage);
 
   const getAgentManagementService = () =>
-    container.resolve<AgentManagementService>('AgentManagementService');
+    container.resolve<EmployeeManagementService>('EmployeeManagementService');
 
   const registerAgentMetadataRoute = (
     path: string,
@@ -521,25 +521,25 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   ) => {
     app.get(path, attachAgentContextFromParams, securityMiddleware, async (req, res) => {
       try {
-        const { agentId } = req.params;
+        const { employeeId } = req.params;
         let agentRecord: any = await getAgentManagementService()
-          .getAgent(agentId)
+          .getAgent(employeeId)
           .catch(() => null);
         if (!agentRecord) {
-          agentRecord = await fetchAgentFromMainServer(agentId);
+          agentRecord = await fetchAgentFromMainServer(employeeId);
         }
         const workspaceScopedMetadata = buildWorkspaceScopedAgentMetadata(
           (req as any).aglitAccess,
-          agentId
+          employeeId
         );
         if (workspaceScopedMetadata) {
           agentRecord = {
-            ...(agentRecord ?? { id: agentId }),
+            ...(agentRecord ?? { id: employeeId }),
             ...workspaceScopedMetadata,
           };
         }
         if (!agentRecord) {
-          console.warn(`⚠️ [RemoteChat] Agent metadata not found for ${agentId}`);
+          console.warn(`⚠️ [RemoteChat] Agent metadata not found for ${employeeId}`);
           return res.status(404).json({
             success: false,
             error: 'Agent not found',
@@ -548,7 +548,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
 
         res.json({
           success: true,
-          agent: sanitizeAgentForRemote(agentRecord, agentId),
+          agent: sanitizeAgentForRemote(agentRecord, employeeId),
         });
       } catch (error) {
         console.error('❌ [RemoteChat] Failed to load agent metadata:', error);
@@ -560,7 +560,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     });
   };
 
-  registerAgentMetadataRoute(`${REMOTE_ACCESS_API_PREFIX}/agents/:agentId`, remoteAccessSecurity);
+  registerAgentMetadataRoute(`${REMOTE_ACCESS_API_PREFIX}/agents/:employeeId`, remoteAccessSecurity);
 
   app.get('/health', (_req, res) => {
     res.json({
@@ -579,7 +579,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
         : Array.isArray(rawReferenceId) && typeof rawReferenceId[0] === 'string'
           ? rawReferenceId[0].trim()
           : '';
-    if (req.resolvedAgent?.agentId || workspaceId) {
+    if (req.resolvedAgent?.employeeId || workspaceId) {
       return serveRemoteChatPage(req, res, next);
     }
 

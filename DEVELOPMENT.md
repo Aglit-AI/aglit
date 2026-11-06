@@ -178,22 +178,20 @@ pnpm run dev
 ### Package-Specific Development
 ```bash
 # Work on specific packages
-pnpm run dev:desktop    # Desktop app only
+pnpm run dev:desktop-only # Desktop app only
 pnpm run dev:web        # Web app only
-pnpm run dev:cli        # CLI only
 ```
 
 ### Build Commands
 ```bash
-# Build all packages
+# Build the desktop app
 pnpm run build
 
 # Build specific packages
-pnpm run build:types
-pnpm run build:api
-pnpm run build:desktop
-pnpm run build:web
-pnpm run build:cli
+pnpm --dir packages/types run build
+pnpm run build
+pnpm --dir packages/web-app run build
+pnpm --dir packages/cli run build
 ```
 
 ## Troubleshooting

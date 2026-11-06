@@ -45,7 +45,7 @@ export type DeepLinkTarget =
   | { type: 'invitation'; teamId: string }
   | {
       type: 'session';
-      agentId: string;
+      employeeId: string;
       sessionId: string;
       mode: ChatModeParam | null;
       deviceId?: string | null;
@@ -56,7 +56,7 @@ export type DeepLinkTarget =
   | {
       type: 'task';
       taskId: string;
-      agentId?: string | null;
+      employeeId?: string | null;
       deviceId?: string | null;
     }
   | {
@@ -66,16 +66,16 @@ export type DeepLinkTarget =
     }
   | {
       type: 'start';
-      agentId?: string | null;
+      employeeId?: string | null;
       deviceId?: string | null;
       mode: ChatModeParam;
     }
   | null;
 
-export const buildQuickLaunchUrl = (agentId: string, mode: ChatModeParam): string => {
+export const buildQuickLaunchUrl = (employeeId: string, mode: ChatModeParam): string => {
   const params = new URLSearchParams();
-  if (agentId) {
-    params.set('agentId', agentId);
+  if (employeeId) {
+    params.set('employeeId', employeeId);
   }
   const host = mode === 'voice' || mode === 'speak' ? 'voice' : 'chat';
   return `${PRIMARY_DEEP_LINK_SCHEME}://${host}?${params.toString()}`;
@@ -106,28 +106,28 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       return {
         type: 'task',
         taskId,
-        agentId: readQueryParam(queryParams.agentId) ?? null,
+        employeeId: readQueryParam(queryParams.employeeId) ?? null,
         deviceId,
       };
     }
 
     if (host === 'voice') {
-      const agentIdFromPath = pathParts[0];
-      const agentIdFromQuery = readQueryParam(queryParams.agentId);
+      const employeeIdFromPath = pathParts[0];
+      const employeeIdFromQuery = readQueryParam(queryParams.employeeId);
       return {
         type: 'start',
-        agentId: agentIdFromPath || agentIdFromQuery || null,
+        employeeId: employeeIdFromPath || employeeIdFromQuery || null,
         deviceId,
         mode: mode ?? DEFAULT_VOICE_CHAT_MODE,
       };
     }
 
     if (host === 'chat' || host === 'text') {
-      const agentIdFromPath = pathParts[0];
-      const agentIdFromQuery = readQueryParam(queryParams.agentId);
+      const employeeIdFromPath = pathParts[0];
+      const employeeIdFromQuery = readQueryParam(queryParams.employeeId);
       return {
         type: 'start',
-        agentId: agentIdFromPath || agentIdFromQuery || null,
+        employeeId: employeeIdFromPath || employeeIdFromQuery || null,
         deviceId,
         mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
       };
@@ -141,14 +141,14 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       };
     }
 
-    if (host === 'employees' && pathParts.length >= 2) {
+    if (host === 'devices' && pathParts.length >= 2) {
       const [deviceIdFromPath, chatsSegment, sessionIdFromPath] = pathParts;
       if (deviceIdFromPath.trim() && chatsSegment === 'chats') {
-        const agentIdFromQuery = readQueryParam(queryParams.agentId);
+        const employeeIdFromQuery = readQueryParam(queryParams.employeeId);
         if (sessionIdFromPath?.trim()) {
           return {
             type: 'session',
-            agentId: agentIdFromQuery || '',
+            employeeId: employeeIdFromQuery || '',
             sessionId: sessionIdFromPath.trim(),
             mode,
             deviceId: deviceIdFromPath.trim(),
@@ -159,7 +159,7 @@ export function parseDeepLink(url: string): DeepLinkTarget {
         }
         return {
           type: 'start',
-          ...(agentIdFromQuery ? { agentId: agentIdFromQuery } : {}),
+          ...(employeeIdFromQuery ? { employeeId: employeeIdFromQuery } : {}),
           deviceId: deviceIdFromPath.trim(),
           mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
         };
@@ -185,11 +185,11 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       return null;
     }
 
-    const agentId = pathParts[0];
+    const employeeId = pathParts[0];
     const sessionId = pathParts[1];
     return {
       type: 'session',
-      agentId,
+      employeeId,
       sessionId,
       mode,
       deviceId,

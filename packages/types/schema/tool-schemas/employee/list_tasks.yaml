@@ -55,13 +55,12 @@ $defs:
         items:
           type: object
           additionalProperties: false
-          required: [ task_id, ticket_id, name, status, agent_id, parent_id, kind, updated_at, chat_session_id, run_id, run_state, employee_id, employee_name, device_id, next_read, next_follow_up ]
+          required: [ task_id, ticket_id, name, status, employee_id, parent_id, kind, updated_at, chat_session_id, run_id, run_state,  employee_name, device_id, next_read, next_follow_up ]
           properties:
             task_id: { type: string }
             ticket_id: { type: [ string, 'null' ] }
             name: { type: string }
             status: { type: string }
-            agent_id: { type: string }
             parent_id: { type: string }
             kind: { type: string }
             updated_at: { type: integer }
@@ -91,12 +90,11 @@ $defs:
         items:
           type: object
           additionalProperties: false
-          required: [ employee_id, employee_name, device_id, agent_id, availability, advisory ]
+          required: [ employee_id, employee_name, device_id,  availability, advisory ]
           properties:
-            employee_id: { type: string }
             employee_name: { type: [ string, 'null' ] }
             device_id: { type: string }
-            agent_id: { type: string }
+            employee_id: { type: string }
             availability: { type: string, const: unavailable }
             advisory: { type: string }
       observed_at: { type: string, format: date-time }

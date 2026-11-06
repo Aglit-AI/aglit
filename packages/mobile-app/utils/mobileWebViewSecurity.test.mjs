@@ -25,7 +25,7 @@ test('native origin policy rejects redirects, credentials, foreign subframes and
   for (const url of ['https://console.example.invalid.attacker.invalid/', 'http://console.example.invalid/', 'https://user@console.example.invalid/', 'file:///secret', 'about:blank', 'blob:https://console.example.invalid/abc', 'javascript:alert(1)']) {
     assert.equal(security.isTrustedMobileWebUrl(url, trusted), false, url);
   }
-  assert.equal(security.mobileWebNavigationDecision({ url: trusted + '/employees/1', navigationType: 'other' }, trusted), 'allow');
+  assert.equal(security.mobileWebNavigationDecision({ url: trusted + '/devices/1', navigationType: 'other' }, trusted), 'allow');
   assert.equal(security.mobileWebNavigationDecision({ url: 'https://outside.invalid', navigationType: 'other' }, trusted), 'block');
   assert.equal(security.mobileWebNavigationDecision({ url: 'https://outside.invalid', navigationType: 'click' }, trusted), 'external');
   assert.equal(security.mobileWebNavigationDecision({ url: 'https://outside.invalid', navigationType: 'click', isTopFrame: false }, trusted), 'block');
@@ -56,7 +56,7 @@ function buildBridge() {
     signingKeysToRestore: { privateKeyBase64: 'DO_NOT_EXPORT_SIGNING_PRIVATE', publicKeyBase64: 'public-signing' },
     encryptionKeysToRestore: { privateKeyBase64: 'DO_NOT_EXPORT_ECDH_PRIVATE', publicKeyBase64: 'client-public', serverPublicKeyBase64: 'server-public' },
     derivedAesKeyBase64: 'DO_NOT_EXPORT_AES', surfaceMode: 'chat',
-    parseCompositeAgentId: value => ({ agentId: value }),
+    parseCompositeEmployeeId: value => ({ employeeId: value }),
   });
 }
 

@@ -16,7 +16,7 @@
     "hostBinding",
     "enrollmentSha256",
     "executionId",
-    "agentId",
+    "employeeId",
     "sessionId",
     "toolName",
     "action",
@@ -80,7 +80,7 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9._:-]{1,180}$"
     },
-    "agentId": {
+    "employeeId": {
       "type": "string",
       "pattern": "^[A-Za-z0-9._:-]{1,180}$"
     },

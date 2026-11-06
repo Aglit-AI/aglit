@@ -18,7 +18,7 @@ export interface ManagedDeviceEnvelope {
   kind: 'aglit-device-e2ee';
   sourceDeviceId: string;
   targetDeviceId: string;
-  agentId: string;
+  employeeId: string;
   requestId: string;
   method: 'POST' | 'PUT';
   path: string;
@@ -29,7 +29,7 @@ export interface ManagedDeviceEnvelope {
 }
 type Route = Pick<
   ManagedDeviceEnvelope,
-  'sourceDeviceId' | 'targetDeviceId' | 'agentId' | 'method' | 'path'
+  'sourceDeviceId' | 'targetDeviceId' | 'employeeId' | 'method' | 'path'
 >;
 type Packet = { iv: string; ciphertext: string; tag: string };
 const FRAME_SIZE = 64 * 1024;
@@ -39,7 +39,7 @@ const fields = [
   'kind',
   'sourceDeviceId',
   'targetDeviceId',
-  'agentId',
+  'employeeId',
   'requestId',
   'method',
   'path',
@@ -73,7 +73,7 @@ export function parseManagedDeviceEnvelope(value: unknown): ManagedDeviceEnvelop
     e.v !== 1 ||
     e.kind !== 'aglit-device-e2ee' ||
     !['POST', 'PUT'].includes(e.method) ||
-    ![e.sourceDeviceId, e.targetDeviceId, e.agentId, e.requestId].every(
+    ![e.sourceDeviceId, e.targetDeviceId, e.employeeId, e.requestId].every(
       (v) => typeof v === 'string' && id.test(v)
     ) ||
     typeof e.path !== 'string' ||
@@ -95,7 +95,7 @@ const metadata = (e: Omit<ManagedDeviceEnvelope, keyof Packet | 'wrappedKey'>) =
     e.kind,
     e.sourceDeviceId,
     e.targetDeviceId,
-    e.agentId,
+    e.employeeId,
     e.requestId,
     e.method,
     e.path,

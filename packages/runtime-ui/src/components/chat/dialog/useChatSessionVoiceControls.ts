@@ -22,7 +22,7 @@ import {
   storeAudioDevice,
   storeAudioOutputDevice,
 } from '../voice/VoiceWaveButton';
-import { ROOT_AGENT_ID } from './types';
+import { ROOT_EMPLOYEE_ID } from './types';
 import type { ChatUIMode } from './types';
 
 type VoiceRecordingState =
@@ -34,7 +34,7 @@ type VoiceRecordingState =
   | 'error';
 
 export type UseChatVoiceControlsParams = {
-  agentId: string | null | undefined;
+  employeeId: string | null | undefined;
   mode: ChatUIMode;
   isOpen: boolean;
   isVoiceMode: boolean;
@@ -67,7 +67,7 @@ export type UseChatVoiceControlsParams = {
 };
 
 export const useChatVoiceControls = ({
-  agentId,
+  employeeId,
   mode,
   isOpen,
   isVoiceMode,
@@ -109,8 +109,8 @@ export const useChatVoiceControls = ({
     if (recordingState === 'error') {
       setIdle();
     }
-    if (!agentId || agentId.trim().length === 0) {
-      console.error('❌ [startVoiceSession] Cannot start voice chat - no agentId');
+    if (!employeeId || employeeId.trim().length === 0) {
+      console.error('❌ [startVoiceSession] Cannot start voice chat - no employeeId');
       showError('Cannot start voice chat: No agent selected');
       return;
     }
@@ -154,7 +154,7 @@ export const useChatVoiceControls = ({
       if (generation === voiceRequestGeneration.current) voiceModeTransitioningRef.current = false;
     }
   }, [
-    agentId,
+    employeeId,
     ensureSessionForVoice,
 
     isVoiceMode,
@@ -274,14 +274,14 @@ export const useChatVoiceControls = ({
       autoSpeakStartRef.current = false;
       return;
     }
-    if (!agentId || agentId.trim().length === 0) {
+    if (!employeeId || employeeId.trim().length === 0) {
       return;
     }
     if (!autoSpeakStartRef.current && recordingState === 'idle') {
       autoSpeakStartRef.current = true;
       void startVoiceSession();
     }
-  }, [agentId, autoSpeakStartRef, isOpen, mode, recordingState, startVoiceSession]);
+  }, [employeeId, autoSpeakStartRef, isOpen, mode, recordingState, startVoiceSession]);
 
   useEffect(() => {
     const shouldSkip = isVoiceMode && mode !== 'voice';
@@ -315,7 +315,7 @@ export const useChatVoiceControls = ({
 };
 
 type UseChatHeaderActionsParams = {
-  agentId: string;
+  employeeId: string;
   agentName?: string | null;
   resolvedAgentName: string;
   currentSessionId: string | null;
@@ -327,7 +327,7 @@ type UseChatHeaderActionsParams = {
 };
 
 export const useChatHeaderActions = ({
-  agentId,
+  employeeId,
   agentName,
   resolvedAgentName,
   currentSessionId,
@@ -339,13 +339,13 @@ export const useChatHeaderActions = ({
 }: UseChatHeaderActionsParams) => {
   const buildLucasIssueReportPrompt = useCallback(() => {
     const sourceSessionId = currentSessionId ?? sessionIdForStreams ?? sessionId ?? 'unknown';
-    const sourceAgentName = resolvedAgentName || agentName || agentId;
+    const sourceAgentName = resolvedAgentName || agentName || employeeId;
     return [
       'Please triage and fix a custom tool/agent issue I just hit.',
       '',
       'Issue context:',
       `- Source agent: ${sourceAgentName}`,
-      `- Source agentId: ${agentId}`,
+      `- Source employeeId: ${employeeId}`,
       `- Source sessionId: ${sourceSessionId}`,
       '',
       'Action requested:',
@@ -353,25 +353,25 @@ export const useChatHeaderActions = ({
       '- Identify likely root cause and impacted tool/agent code.',
       '- Propose and implement a concrete fix plan.',
     ].join('\n');
-  }, [agentId, agentName, currentSessionId, resolvedAgentName, sessionId, sessionIdForStreams]);
+  }, [employeeId, agentName, currentSessionId, resolvedAgentName, sessionId, sessionIdForStreams]);
 
   const handleReportIssue = useCallback(async () => {
-    const lucasAgentId = ROOT_AGENT_ID;
+    const lucasEmployeeId = ROOT_EMPLOYEE_ID;
     const reportPrompt = buildLucasIssueReportPrompt();
 
     try {
       const initResult = await runtimeAPI.initSession({
-        agentId: lucasAgentId,
+        employeeId: lucasEmployeeId,
         userInitiated: true,
         focus: false,
       });
       const lucasSessionId =
-        getChatLaunchSessionId(initResult) ?? (await resolveLatestChatSessionId(lucasAgentId));
+        getChatLaunchSessionId(initResult) ?? (await resolveLatestChatSessionId(lucasEmployeeId));
       if (!lucasSessionId) {
         throw new Error(getChatLaunchError(initResult, 'Failed to initialize Lucas chat'));
       }
 
-      const sendResult = await runtimeAPI.sendMessage(reportPrompt, lucasAgentId, lucasSessionId);
+      const sendResult = await runtimeAPI.sendMessage(reportPrompt, lucasEmployeeId, lucasSessionId);
       if (!sendResult?.success) {
         throw new Error(sendResult?.error || 'Failed to send issue report to Lucas');
       }

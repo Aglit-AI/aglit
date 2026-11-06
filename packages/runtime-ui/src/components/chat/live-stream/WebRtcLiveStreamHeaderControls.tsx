@@ -9,7 +9,7 @@ import { createPortal, flushSync } from 'react-dom';
 import {
   AppWindow,
   Camera,
-  ChevronLeft,
+  ArrowLeft,
   Clipboard,
   ClipboardPaste,
   Copy,
@@ -41,7 +41,6 @@ import {
 } from './webRtcLiveStreamShared';
 
 type WebRtcLiveStreamHeaderControlsProps = {
-  deviceSelector?: React.ReactNode;
   handleFixedKey: (key: string) => void;
   handleNativeKeyboardKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void;
   handlePlatformShortcut: (shortcut: 'secure-attention') => void;
@@ -53,6 +52,8 @@ type WebRtcLiveStreamHeaderControlsProps = {
   handleTypeSubmit: () => void;
   framesVisible?: boolean;
   isInteractive: boolean;
+  textInputSupported?: boolean;
+  pointerInputSupported?: boolean;
   isPreview: boolean;
   modifierPanelRows: Array<{ key: string; label: string }>;
   onOpenAppPicker?: () => void;
@@ -92,7 +93,6 @@ type WebRtcLiveStreamHeaderControlsProps = {
 };
 
 export function WebRtcLiveStreamHeaderControls({
-  deviceSelector,
   handleFixedKey,
   handleNativeKeyboardKeyDown,
   handlePlatformShortcut,
@@ -103,6 +103,8 @@ export function WebRtcLiveStreamHeaderControls({
   handleTypeSubmit,
   framesVisible = false,
   isInteractive,
+  textInputSupported = true,
+  pointerInputSupported = true,
   isPreview,
   modifierPanelRows,
   onOpenAppPicker,
@@ -292,8 +294,6 @@ export function WebRtcLiveStreamHeaderControls({
   // changing the device orientation. Keep the actions legible in that same
   // orientation on both touch and pointer layouts.
   const rotateDockItems = panelPlacement === 'dock-left' && isStreamRotated;
-  const useLargePortraitTouchActions =
-    panelPlacement === 'dock-left' && isTouchLayout && !isPhysicalLandscapeViewport;
   const shouldPortalKeyboardPanelBelowStream =
     isTouchLayout &&
     !isPhysicalLandscapeViewport &&
@@ -349,10 +349,10 @@ export function WebRtcLiveStreamHeaderControls({
     viewportWidth < 640;
 
   useEffect(() => {
-    if (!showDesktopActionControls && showTypePanel) {
+    if ((!showDesktopActionControls || !textInputSupported) && showTypePanel) {
       setShowTypePanel(false);
     }
-  }, [setShowTypePanel, showDesktopActionControls, showTypePanel]);
+  }, [setShowTypePanel, showDesktopActionControls, showTypePanel, textInputSupported]);
 
   useEffect(() => {
     if (!isTouchLayout && pointerMode !== 'touch') {
@@ -397,7 +397,7 @@ export function WebRtcLiveStreamHeaderControls({
 
   const actionButtonClass = (isActive = false) =>
     [
-      `group flex ${useLargePortraitTouchActions ? 'h-11 w-11 [&_svg]:h-5 [&_svg]:w-5' : 'h-9 w-9'} shrink-0 select-none items-center justify-center rounded-full border transition`,
+      `group flex h-11 w-11 [&_svg]:h-5 [&_svg]:w-5 shrink-0 select-none items-center justify-center rounded-full border transition`,
       'focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-black',
       isActive
         ? 'border-white bg-white text-black hover:bg-white hover:text-black'
@@ -451,7 +451,7 @@ export function WebRtcLiveStreamHeaderControls({
   const renderActionContent = (label: string, icon: React.ReactNode): React.ReactNode => (
     <span className="flex items-center justify-center leading-none">
       <span className="sr-only">{label}</span>
-      <span className="flex h-4 w-4 items-center justify-center transition-transform group-hover:scale-105">
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center transition-transform group-hover:scale-105">
         {icon}
       </span>
     </span>
@@ -462,7 +462,7 @@ export function WebRtcLiveStreamHeaderControls({
     actionItems.push(
       <div
         key={key}
-        className={`flex ${useLargePortraitTouchActions ? 'h-11 w-11' : 'h-9 w-9'} shrink-0 items-center justify-center leading-none ${
+        className={`flex h-11 w-11 shrink-0 items-center justify-center leading-none ${
           rotateDockItems ? 'rotate-90' : ''
         }`}
       >
@@ -513,7 +513,7 @@ export function WebRtcLiveStreamHeaderControls({
       </button>
     );
   }
-  if (showDesktopActionControls && isTouchLayout && !hidePointerMode) {
+  if (showDesktopActionControls && pointerInputSupported && isTouchLayout && !hidePointerMode) {
     pushAction(
       'pointer-mode',
       <button
@@ -557,7 +557,7 @@ export function WebRtcLiveStreamHeaderControls({
       </button>
     );
   }
-  if (showDesktopActionControls && !isPreview) {
+  if (showDesktopActionControls && textInputSupported && !isPreview) {
     pushAction(
       'keyboard',
       <button
@@ -603,13 +603,23 @@ export function WebRtcLiveStreamHeaderControls({
       button.icon === 'home' ? (
         <Home className="h-4 w-4" aria-hidden="true" />
       ) : button.icon === 'back' ? (
-        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
       ) : button.icon === 'power' ? (
         <Power className="h-4 w-4" aria-hidden="true" />
       ) : button.icon === 'volume-up' ? (
         <Volume2 className="h-4 w-4" aria-hidden="true" />
-      ) : (
+      ) : button.icon === 'volume-down' ? (
         <Volume className="h-4 w-4" aria-hidden="true" />
+      ) : (
+        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          {button.icon === 'camera' ? <><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6l2-3h4l2 3"/></> :
+            button.icon === 'play' ? <path d="M7 4l14 8-14 8z"/> :
+            button.icon === 'pause' ? <><path d="M8 4v16M16 4v16"/></> :
+            button.icon === 'stop' ? <rect x="5" y="5" width="14" height="14" rx="1"/> :
+            button.icon === 'refresh' ? <><path d="M20 10a8 8 0 10-1 8M20 3v7h-7"/></> :
+            button.icon === 'settings' ? <><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></> :
+            <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>}
+        </svg>
       );
     pushAction(
       button.id,
@@ -625,7 +635,7 @@ export function WebRtcLiveStreamHeaderControls({
       </button>
     );
   }
-  if (showDesktopActionControls && onFillPassword && !isPreview) {
+  if (showDesktopActionControls && textInputSupported && onFillPassword && !isPreview) {
     pushAction('passwords', <button type="button" disabled={!isInteractive}
       {...buildActionButtonHandlers(() => {
         setShowTypePanel(false);
@@ -776,14 +786,15 @@ export function WebRtcLiveStreamHeaderControls({
     >
       <div
         data-testid="webrtc-live-stream-header-control-list"
-        className={`flex min-w-0 items-center gap-2 py-0.5 scrollbar-none ${
+        className={`flex min-w-0 items-center py-0.5 scrollbar-none ${
           useHorizontalDockLayout
-            ? 'h-full w-full max-w-[calc(100vw-1rem)] flex-row overflow-x-auto px-1 [&>*:first-child]:ml-auto [&>*:last-child]:mr-auto'
-            : 'h-full w-full max-h-[calc(100vh-2rem)] flex-col overflow-y-auto [&>*:first-child]:mt-auto [&>*:last-child]:mb-auto'
+            ? 'h-full w-full max-w-[calc(100vw-1rem)] flex-row overflow-x-auto px-1'
+            : 'h-full w-full max-h-[calc(100vh-2rem)] flex-col overflow-y-auto'
         }`}
       >
-        {deviceSelector}
-        {actionItems}
+        <div className="m-auto flex shrink-0 items-center gap-2" style={{ flexDirection: 'inherit' }}>
+          {actionItems}
+        </div>
       </div>
       {showPasswordPanel && onFillPassword && isInteractive && createPortal(
         <form role="dialog" aria-label="Passwords" style={{ bottom: 'calc(1rem + var(--aglit-mobile-keyboard-inset, 0px))' }} className="fixed left-4 right-4 z-[100] mx-auto max-w-md rounded-xl border border-white/30 bg-zinc-950 p-4 text-white shadow-xl"
@@ -820,7 +831,7 @@ export function WebRtcLiveStreamHeaderControls({
             <button type="submit" className="rounded bg-white px-3 py-2 font-medium text-black">Fill remote field</button>
           </div>
         </form>, document.fullscreenElement ?? document.body)}
-      {isTouchLayout ? (
+      {isTouchLayout && textInputSupported ? (
         <textarea
           ref={nativeKeyboardInputRef}
           value={typeInput}
@@ -865,7 +876,7 @@ export function WebRtcLiveStreamHeaderControls({
           className="pointer-events-none fixed left-0 top-0 h-px w-px border-0 bg-transparent p-0 text-base opacity-0 outline-none"
         />
       ) : null}
-      {showDesktopActionControls && showTypePanel
+      {showDesktopActionControls && textInputSupported && showTypePanel
         ? (() => {
             const keyboardPanel = (
               <div

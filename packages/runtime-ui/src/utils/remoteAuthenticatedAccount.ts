@@ -1,3 +1,4 @@
+import {getPublicAppOrigin} from '../config/service-endpoints';
 import {
   getRemotePublicApiAuthHeaders,
   getRemoteUserEmail,
@@ -36,7 +37,7 @@ export async function fetchRemoteAuthenticatedAccountEmail(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
-    const response = await fetch(`${window.location.origin}/api/users/me`, {
+    const response = await fetch(new URL('/api/users/me', getPublicAppOrigin()), {
       method: 'GET',
       headers: {
         ...getRemotePublicApiAuthHeaders(),

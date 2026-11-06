@@ -11,14 +11,14 @@ const trimNonEmpty = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-export const resolveOpenChatStashAgentId = (options: {
-  conversationAgentId?: string | null;
-  createdSessionAgentId?: string | null;
-  explicitRouteAgentId?: string | null;
+export const resolveOpenChatStashEmployeeId = (options: {
+  conversationEmployeeId?: string | null;
+  createdSessionEmployeeId?: string | null;
+  explicitRouteEmployeeId?: string | null;
 }): string | null =>
-  trimNonEmpty(options.conversationAgentId) ??
-  trimNonEmpty(options.createdSessionAgentId) ??
-  trimNonEmpty(options.explicitRouteAgentId);
+  trimNonEmpty(options.conversationEmployeeId) ??
+  trimNonEmpty(options.createdSessionEmployeeId) ??
+  trimNonEmpty(options.explicitRouteEmployeeId);
 
 const getDefaultStorage = (): Storage | null => {
   if (typeof window === 'undefined') {
@@ -78,21 +78,21 @@ export const readRemoteEmployeeSelection = (
 
 export const persistRemoteEmployeeSelection = (
   scopeKey: string | null,
-  agentId: string | null | undefined,
+  employeeId: string | null | undefined,
   storage: StorageWriter | null = getDefaultStorage()
 ): void => {
-  const normalizedAgentId = trimNonEmpty(agentId);
-  if (!scopeKey || !normalizedAgentId || !storage) {
+  const normalizedEmployeeId = trimNonEmpty(employeeId);
+  if (!scopeKey || !normalizedEmployeeId || !storage) {
     return;
   }
   try {
     const selections = parseSelections(storage.getItem(REMOTE_EMPLOYEE_SELECTION_STORAGE_KEY));
-    if (selections[scopeKey] === normalizedAgentId) {
+    if (selections[scopeKey] === normalizedEmployeeId) {
       return;
     }
     storage.setItem(
       REMOTE_EMPLOYEE_SELECTION_STORAGE_KEY,
-      JSON.stringify({ ...selections, [scopeKey]: normalizedAgentId })
+      JSON.stringify({ ...selections, [scopeKey]: normalizedEmployeeId })
     );
   } catch {
     // Persistence must never prevent a selected route from rendering.
@@ -100,12 +100,12 @@ export const persistRemoteEmployeeSelection = (
 };
 
 export const resolveRemoteEmployeeSelection = (options: {
-  explicitAgentId?: string | null;
-  persistedAgentId?: string | null;
+  explicitEmployeeId?: string | null;
+  persistedEmployeeId?: string | null;
   primaryAssistantId?: string | null;
-  rootAgentId: string;
+  rootEmployeeId: string;
 }): string =>
-  trimNonEmpty(options.explicitAgentId) ??
-  trimNonEmpty(options.persistedAgentId) ??
+  trimNonEmpty(options.explicitEmployeeId) ??
+  trimNonEmpty(options.persistedEmployeeId) ??
   trimNonEmpty(options.primaryAssistantId) ??
-  options.rootAgentId;
+  options.rootEmployeeId;

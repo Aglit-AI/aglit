@@ -7,10 +7,25 @@ async function compileHostSource(root,output,{watch=false}={}){
  const host=path.join(root,'packages/host-app'),tooling=path.join(host,'.dev/tooling/node_modules');
  const resolve=name=>require.resolve(name,{paths:[host,tooling]});
  const esbuild=require(resolve('esbuild')),postcss=require(resolve('postcss')),tailwind=require(resolve('tailwindcss'));
+ // Resolve shared imports through this Host's admitted dependency installation,
+ // rather than requiring another workspace's node_modules on a lean runner.
+ const dependencyRoot=name=>{
+  const file=fs.realpathSync(resolve(name+'/package.json')),relative=path.relative(root,file).split(path.sep).join('/');
+  if(!relative||relative.startsWith('..')||path.isAbsolute(relative)||!relative.includes('node_modules/'))throw Error('Own Host dependency installation required');
+  const importer=name==='unique-names-generator'?'packages/host-setup-shared':'packages/host-app';
+  const section=fs.readFileSync(path.join(root,'pnpm-lock.yaml'),'utf8').split('  '+importer+':\n')[1]?.split(/\n  [^ ]/)[0];
+  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':');
+  const version=at>=0?lines.slice(at+1,at+5).find(line=>line.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
+  if(!version||JSON.parse(fs.readFileSync(file,'utf8')).version!==version)throw Error('Exact Host importer dependency required');
+  return path.dirname(file);
+ };
+
  for(const dir of [output,path.join(output,'controller'),path.join(output,'renderer')]){fs.mkdirSync(dir,{recursive:true,mode:0o700});const s=fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077)||fs.realpathSync(dir)!==dir)throw Error('Private Host compilation directory required');}
  const publish=()=>{if(!names.every(name=>fs.existsSync(path.join(output,name))))return;atomic(path.join(output,'ready.json'),JSON.stringify({kind:'aglit-host-source-files-v1',files:names.map(name=>{const bytes=fs.readFileSync(path.join(output,name));return{path:name,bytes:bytes.length,sha256:hash(bytes)}})}));};
  const alias={'@aglit-ai/types':path.join(root,'packages/types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.join(root,'packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs'),bufferutil:path.join(host,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(host,'src/customer-ws-native-disabled.ts')};
  for(const name of ['account-model-default','customer-oauth-account','customer-mac-store-engine'])alias['@aglit-ai/host-setup-shared/contracts/'+name]=path.join(root,'packages/host-setup-shared/src/contracts',name+'.ts');
+ for(const name of ['protobufjs','ws','unique-names-generator'])alias[name]=dependencyRoot(name);
+ for(const name of ['codex-model-catalog','response-tools'])alias['@aglit-ai/runtime-api/provider/'+name]=path.join(root,'packages/runtime-api/provider',name+'.cjs');
  const styles=[path.join(host,'src/setup.css'),path.join(root,'packages/host-setup-shared/src/ui/product-introduction.css')];
  const define={__AGLIT_SOURCE_HOST_UI__:'true',__AGLIT_WINDOWS_PROFILE_ACL_NATIVE__:'undefined',__AGLIT_PHYSICAL_PIPELINE_RESOURCES__:'undefined'};
  const install=(renderer)=>({name:'publish-host-source',setup(build){build.onEnd(async result=>{if(result.errors.length)return;try{

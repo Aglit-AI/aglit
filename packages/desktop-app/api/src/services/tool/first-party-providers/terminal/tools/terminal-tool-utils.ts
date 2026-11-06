@@ -84,14 +84,14 @@ export function applyTerminalReasonMetadata(
 }
 
 export async function annotateTerminalToolResult(options: {
-  agentId?: string;
+  employeeId?: string;
   sessionId?: string;
   windowId?: string;
   toolResult: CallToolResult;
   loggerPrefix?: string;
 }): Promise<void> {
-  const { agentId, sessionId, windowId, toolResult, loggerPrefix = 'TerminalTool' } = options;
-  if (!agentId || !sessionId || !windowId) {
+  const { employeeId, sessionId, windowId, toolResult, loggerPrefix = 'TerminalTool' } = options;
+  if (!employeeId || !sessionId || !windowId) {
     return;
   }
 
@@ -99,7 +99,7 @@ export async function annotateTerminalToolResult(options: {
     const streamController = container.resolve(LiveStreamControllerService);
     const streamId = windowId; // Terminal IDs are already safe
     await streamController.annotateStreamAction({
-      agentId,
+      employeeId,
       sessionId,
       streamId,
       streamType: 'terminal',

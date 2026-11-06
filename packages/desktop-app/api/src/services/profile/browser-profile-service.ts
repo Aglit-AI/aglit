@@ -51,7 +51,7 @@ export interface BrowserProfile {
    */
   importSource?: {
     /** Original resource ID from the source archive */
-    agentId: string;
+    employeeId: string;
     /** ISO timestamp when the profile was imported */
     importedAt: string;
     /** Original URL from which the archive was imported */

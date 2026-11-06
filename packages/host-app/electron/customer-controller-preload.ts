@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
     request: (input: import('../../host-setup-shared/src/contracts/mac-store-billing').MacStoreBillingRequest) => ipcRenderer.invoke('customer-mac-store-billing-v1', input),
   }) : undefined,
   hostComputers: Object.freeze({
+    edit: (computerId: string) => ipcRenderer.invoke('customer-host-computers-v1', { action: 'edit', computerId }),
     create: () => ipcRenderer.invoke('customer-host-computers-v1', { action: 'create' }),
     delete: (computerId: string) => ipcRenderer.invoke('customer-host-computers-v1', { action: 'delete', computerId }),
     list: () => ipcRenderer.invoke('customer-host-computers-v1', { action: 'list' }),

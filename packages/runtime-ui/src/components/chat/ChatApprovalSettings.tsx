@@ -50,20 +50,20 @@ export function ChatApprovalSettings({
   }, [sessionId]);
 
   const save = async () => {
-    const agentId = conversation?.agentId;
-    if (!sessionId || !agentId || busy) return;
+    const employeeId = conversation?.employeeId;
+    if (!sessionId || !employeeId || busy) return;
     setBusy(true);
     setNotice('');
     setError('');
     try {
       const result = await executeTool({
         toolName: 'p1_chat',
-        agentId,
+        employeeId,
         deviceId: deviceId ?? undefined,
         args: {
           action: 'set_agent_mode',
           session_id: sessionId,
-          agent_id: agentId,
+          employee_id: employeeId,
           auto_approve_tools: false,
           tool_approval_mode: mode,
         },
@@ -73,7 +73,7 @@ export function ChatApprovalSettings({
       if (!result.success) throw new Error(result.error || 'Could not save approval method.');
       const store = useSessionConversationStore.getState();
       const current = store.conversations[sessionId];
-      if (current?.agentId === agentId) {
+      if (current?.employeeId === employeeId) {
         store.updateConversation(sessionId, {
           ...current,
           sessionContext: {
@@ -97,7 +97,7 @@ export function ChatApprovalSettings({
         value={mode}
         options={options}
         onChange={setMode}
-        disabled={busy || !conversation?.agentId}
+        disabled={busy || !conversation?.employeeId}
         ariaLabel="Approval method"
         align="start"
         buttonClassName="w-full justify-between px-2.5 py-1.5 text-xs font-medium text-white"
@@ -110,7 +110,7 @@ export function ChatApprovalSettings({
         onClick={() => void save()}
         disabled={
           busy ||
-          !conversation?.agentId ||
+          !conversation?.employeeId ||
           (mode === savedMode && conversation.sessionContext?.autoApproveTools === false)
         }
         className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"

@@ -19,7 +19,7 @@ flowchart TD
 ## Rules
 
 1. Consolidated authentication and authorization are always first. Scoped unauthenticated or unauthorized requests return metadata-free 401/403 surfaces and never mount the application shell.
-2. After authentication, a concrete `/employees/:deviceId/chats/:sessionId` identity outranks workspace discovery, employee selection repair, recent-chat state, and transport hydration.
+2. After authentication, a concrete `/devices/:deviceId/chats/:sessionId` identity outranks workspace discovery, employee selection repair, recent-chat state, and transport hydration.
 3. The concrete session id is never inferred from recents and is never rewritten to new-chat during bootstrap, refresh, auth restoration, reconnect, or retry.
 4. Recoverable transport and hydration transitions keep the existing chat shell, composer draft, attachments, and focus mounted. Loading feedback is rendered inside that shell.
 5. Terminal outcomes stop retry indicators and expose a status-specific recovery: sign in for 401, request/access recovery for 403, return to chats for missing device/workspace/session (404), and reconnect/retry for transient transport failures.

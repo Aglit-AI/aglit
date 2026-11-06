@@ -497,11 +497,11 @@ const buildExecuteToolsPendingArguments = (
 
 export const buildPausedActionFromPendingExecution = ({
   execution,
-  agentId,
+  employeeId,
   sessionId,
 }: {
   execution: ToolExecutionRecord;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
 }): SessionPausedAction | null => {
   if (!execution.id || !isPendingApprovalExecution(execution)) {
@@ -579,7 +579,7 @@ export const buildPausedActionFromPendingExecution = ({
     type: 'tool',
     status: 'pending',
     createdAt: ensureDate(execution.timestamp),
-    agentId,
+    employeeId,
     sessionId,
     tool: {
       name: toolName,

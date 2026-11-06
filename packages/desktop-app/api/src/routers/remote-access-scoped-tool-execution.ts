@@ -1,5 +1,5 @@
 const ROOT_AGENT_SCOPED_TOOL_NAMES = new Set<string>();
-const INVALID_AGENT_ID_PREFIXES = ['vm-device:'];
+const INVALID_EMPLOYEE_ID_PREFIXES = ['vm-device:'];
 
 const toRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
@@ -12,20 +12,20 @@ const toTrimmedString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const isInvalidAgentId = (agentId: string): boolean => {
-  const trimmed = agentId.trim();
-  return INVALID_AGENT_ID_PREFIXES.some(prefix => trimmed.startsWith(prefix));
+const isInvalidEmployeeId = (employeeId: string): boolean => {
+  const trimmed = employeeId.trim();
+  return INVALID_EMPLOYEE_ID_PREFIXES.some(prefix => trimmed.startsWith(prefix));
 };
 
-const toSanitizedAgentId = (value: unknown): string | null => {
+const toSanitizedEmployeeId = (value: unknown): string | null => {
   const trimmed = toTrimmedString(value);
-  if (!trimmed || isInvalidAgentId(trimmed)) {
+  if (!trimmed || isInvalidEmployeeId(trimmed)) {
     return null;
   }
   return trimmed;
 };
 
-export const getRequestedScopedToolExecutionAgentId = (body: unknown): string | null => {
+export const getRequestedScopedToolExecutionEmployeeId = (body: unknown): string | null => {
   const payload = toRecord(body);
   if (!payload) {
     return null;
@@ -37,10 +37,10 @@ export const getRequestedScopedToolExecutionAgentId = (body: unknown): string | 
   const paramsArguments = toRecord(params?.arguments);
   const paramsExecutionContext = toRecord(paramsArguments?.executionContext);
   return (
-    toSanitizedAgentId(context?.agentId) ??
-    toSanitizedAgentId(paramsContext?.agentId) ??
-    toSanitizedAgentId(paramsExecutionContext?.agentId) ??
-    toSanitizedAgentId(payload.agentId)
+    toSanitizedEmployeeId(context?.employeeId) ??
+    toSanitizedEmployeeId(paramsContext?.employeeId) ??
+    toSanitizedEmployeeId(paramsExecutionContext?.employeeId) ??
+    toSanitizedEmployeeId(payload.employeeId)
   );
 };
 
@@ -55,7 +55,7 @@ export const getScopedToolExecutionToolName = (body: unknown): string | null => 
 };
 
 export const shouldHonorRootAgentForScopedToolExecution = (body: unknown): boolean => {
-  const requestedAgentId = getRequestedScopedToolExecutionAgentId(body);
+  const requestedEmployeeId = getRequestedScopedToolExecutionEmployeeId(body);
   const toolName = getScopedToolExecutionToolName(body);
   if (!toolName || !ROOT_AGENT_SCOPED_TOOL_NAMES.has(toolName)) {
     return false;
@@ -63,16 +63,16 @@ export const shouldHonorRootAgentForScopedToolExecution = (body: unknown): boole
 
   // Workspace-scoped public UI flows for system-owned orchestration tools should
   // execute through root-agent, even if the client omitted or nested the agent hint.
-  return requestedAgentId === null || requestedAgentId === 'root-agent';
+  return requestedEmployeeId === null || requestedEmployeeId === 'root-agent';
 };
 
-export const getEffectiveScopedToolExecutionAgentId = (
-  routeAgentId: unknown,
+export const getEffectiveScopedToolExecutionEmployeeId = (
+  routeEmployeeId: unknown,
   body: unknown
 ): string | null => {
-  const resolvedRouteAgentId = toTrimmedString(routeAgentId);
+  const resolvedRouteEmployeeId = toTrimmedString(routeEmployeeId);
   if (shouldHonorRootAgentForScopedToolExecution(body)) {
     return 'root-agent';
   }
-  return resolvedRouteAgentId;
+  return resolvedRouteEmployeeId;
 };

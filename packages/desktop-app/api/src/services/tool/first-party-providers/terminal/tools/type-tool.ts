@@ -257,7 +257,7 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
           blockedResult,
           resolvedSessionId,
           resolvedTerminalId,
-          session.agentId
+          session.employeeId
         );
       }
 
@@ -500,7 +500,7 @@ ${outputHint}`;
         response,
         resolvedSessionId,
         resolvedTerminalId,
-        session.agentId
+        session.employeeId
       );
 
       const targetMeta = augmented._meta ?? {};
@@ -539,12 +539,12 @@ ${outputHint}`;
         inputAppendedNotExecuted: commandAlreadyRunning && submitCommand,
       };
 
-      if (context?.agentId && sessionId && resolvedTerminalId) {
+      if (context?.employeeId && sessionId && resolvedTerminalId) {
         try {
           const streamController = container.resolve(LiveStreamControllerService);
           const streamId = resolvedTerminalId; // Terminal IDs are already safe
           await streamController.annotateStreamAction({
-            agentId: context.agentId,
+            employeeId: context.employeeId,
             sessionId,
             streamId,
             streamType: 'terminal',
@@ -588,12 +588,12 @@ Confirm the session is active with \`p1_terminal\` \`{"action":"list"}\`.`,
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<TerminalSession> {
-    const agentId = context?.agentId;
+    const employeeId = context?.employeeId;
     let resolvedWorkingDirectory: string | undefined;
 
-    if (agentId) {
+    if (employeeId) {
       try {
-        resolvedWorkingDirectory = resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { agentId, sessionId, ensureDirectory: true });
+        resolvedWorkingDirectory = resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { employeeId, sessionId, ensureDirectory: true });
       } catch (error) {
         console.warn(
           '⚠️ [TypeTool] Failed to resolve session path for auto-created terminal:',
@@ -612,6 +612,6 @@ Confirm the session is active with \`p1_terminal\` \`{"action":"list"}\`.`,
       workingDirectory: resolvedWorkingDirectory,
     };
 
-    return terminalService.getOrCreateSession(sessionId, securityOptions, agentId);
+    return terminalService.getOrCreateSession(sessionId, securityOptions, employeeId);
   }
 }

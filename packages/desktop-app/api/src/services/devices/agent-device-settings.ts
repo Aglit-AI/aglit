@@ -7,13 +7,14 @@ import {
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { managedRuntimeCatalog } from '../core/managed-runtime-data';
+import { prepareAppDevice } from './app-device-surfaces';
 import { discoverAgentPhones } from './agent-phone-discovery';
 import { resolveEmployeeDeviceInventory, type RegisteredDeviceScope } from './registered-device-service';
 
 const namespace = 'employee-phone-attachments';
 const catalog = managedRuntimeCatalog as unknown as RegisteredDeviceCatalog;
 export type Attachment = {
-  employeeId: string; agentId: string; primaryLaptopDeviceId: string;
+   employeeId: string; primaryLaptopDeviceId: string;
   device: RegisteredDeviceDescriptor;
   connection: Exclude<RegisteredDeviceConnection, { transport: 'desktop' }>;
 };
@@ -43,12 +44,14 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   const current = normalizeRegisteredDeviceCatalog(registry);
   const merged = assignments.map(entry => ({ ...entry, additionalDeviceIds: [...entry.additionalDeviceIds] }));
   for (const phone of phones) {
-    const employee = merged.find(entry => entry.employeeId === phone.employeeId && entry.agentId === phone.agentId &&
-      entry.primaryLaptopDeviceId === phone.primaryLaptopDeviceId);
-    if (!employee || !['ios_bridge', 'adb'].includes(phone.connection?.transport) ||
-        phone.connection.hostDeviceId !== employee.primaryLaptopDeviceId ||
-        phone.device?.platform !== (phone.connection.transport === 'ios_bridge' ? 'ios' : 'android') ||
-        !['phone', 'tablet'].includes(phone.device.kind)) throw Error('Stored phone assignment no longer matches its employee');
+    const employee = merged.find(entry => entry.employeeId === phone.employeeId &&
+      (entry.primaryLaptopDeviceId === undefined || entry.primaryLaptopDeviceId === phone.primaryLaptopDeviceId));
+    if (!employee || !['ios_bridge', 'adb', 'app'].includes(phone.connection?.transport) ||
+        phone.connection.hostDeviceId !== phone.primaryLaptopDeviceId ||
+        (phone.connection.transport === 'app'
+          ? phone.device?.platform !== 'other' || !['printer', 'peripheral'].includes(phone.device.kind)
+          : phone.device?.platform !== (phone.connection.transport === 'ios_bridge' ? 'ios' : 'android') ||
+            !['phone', 'tablet'].includes(phone.device.kind))) throw Error('Stored peripheral assignment no longer matches its employee');
     const definition = { descriptor: projectRegisteredDevice(phone.device), workspaceIds: [workspaceId] };
     const runtime = { deviceId: definition.descriptor.deviceId, connection: phone.connection, availability: 'unknown' as const };
     const existing = current.devices.find(entry => entry.descriptor.deviceId === runtime.deviceId);
@@ -84,7 +87,7 @@ export async function getAgentDeviceSettings(storage: FileStorageManager, scope:
   const online = new Set(connected.filter(entry => entry.device.availability !== 'offline').map(entry => entry.device.deviceId));
   return {
     connections: discovery.connections,
-    devices: inventory.devices.map(device => ['ios', 'android'].includes(device.platform ?? '')
+    devices: inventory.devices.map(device => ['ios', 'android'].includes(device.platform ?? '') || ['printer', 'peripheral'].includes(device.kind)
       ? { ...device, availability: online.has(device.deviceId) ? 'online' as const : 'offline' as const } : device),
     available: connected.filter(phone => !assignments.some(entry => entry.additionalDeviceIds.includes(phone.device.deviceId)))
       .map(phone => ({ ...projectRegisteredDevice(phone.device), availability: phone.device.availability ?? 'online' as const })),
@@ -140,7 +143,7 @@ export function detachAgentDevice(storage: FileStorageManager, scope: DeviceSett
       throw new DeviceSettingsError('The primary computer cannot be removed here.', 409);
     const phones = await read(storage, scope.workspaceId);
     const phone = phones.find(entry => entry.device.deviceId === deviceId);
-    if (phone && (phone.employeeId !== assignment.employeeId || phone.agentId !== scope.agentId ||
+    if (phone && (phone.employeeId !== assignment.employeeId || phone.employeeId !== scope.employeeId ||
         phone.primaryLaptopDeviceId !== scope.primaryLaptopDeviceId))
       throw new DeviceSettingsError('Original peripheral owner required.', 409);
     if (!phone && assignment.additionalDeviceIds.includes(deviceId))
@@ -162,4 +165,46 @@ export function detachAgentDevice(storage: FileStorageManager, scope: DeviceSett
   });
   mutation = operation;
   return operation;
+}
+
+/** Register any already-authorized visual device surface through the same serialized
+ * attachment store. Stable logical identity survives a control-app window relaunch. */
+export function registerAgentDevice(storage: FileStorageManager, scope: DeviceSettingsScope,
+  loadAssignments: () => Promise<EmployeeDeviceAssignment[]>, input: Record<string,unknown>,
+  registry: RegisteredDeviceCatalog = catalog) {
+  const operation = mutation.catch(() => {}).then(async () => {
+    await scope.assertCurrent();
+    const assignments = await loadAssignments();
+    const {assignment} = resolveEmployeeDeviceInventory(registry, assignments, scope);
+    const device = await prepareAppDevice(scope, input);
+    const phones = await read(storage, scope.workspaceId);
+    const existing = phones.findIndex(entry => entry.device.deviceId === device.device.deviceId);
+    if (existing >= 0 && (phones[existing].employeeId !== assignment.employeeId ||
+        phones[existing].employeeId !== scope.employeeId || phones[existing].primaryLaptopDeviceId !== scope.primaryLaptopDeviceId ||
+        phones[existing].connection.transport !== 'app'))
+      throw new DeviceSettingsError('Original device owner required.', 409);
+    if (existing < 0 && (phones.length >= 160 || registry.devices.some(entry => entry.descriptor.deviceId === device.device.deviceId) ||
+        assignments.some(entry => entry.additionalDeviceIds.includes(device.device.deviceId))))
+      throw new DeviceSettingsError('Device identity is already registered or the attachment limit was reached.', 409);
+    const attachment = {...device,employeeId:assignment.employeeId};
+    const definition = {descriptor:device.device,workspaceIds:[scope.workspaceId]};
+    const runtime = {deviceId:device.device.deviceId,connection:device.connection,availability:'unknown' as const};
+    const candidate = normalizeRegisteredDeviceCatalog({
+      devices:[...registry.devices.filter(entry => entry.descriptor.deviceId !== runtime.deviceId),definition],
+      runtimeRegistrations:[...registry.runtimeRegistrations.filter(entry => entry.deviceId !== runtime.deviceId),runtime]});
+    const updatedAssignments = assignments.map(entry => entry.employeeId === assignment.employeeId
+      ? {...entry,additionalDeviceIds:[...new Set([...entry.additionalDeviceIds,runtime.deviceId])]} : entry);
+    validateEmployeeDeviceRegistrations(candidate.devices.filter(entry => entry.workspaceIds.includes(scope.workspaceId))
+      .map(entry => entry.descriptor),updatedAssignments,updatedAssignments.map(entry => entry.employeeId));
+    // Revalidate the exact native window and employee immediately before committing metadata.
+    await prepareAppDevice(scope,input); await scope.assertCurrent();
+    await storage.put<Stored>(namespace,scope.workspaceId,{version:1,phones:existing < 0 ? [...phones,attachment] :
+      phones.map((entry,index) => index === existing ? attachment : entry)});
+    const definitionIndex = registry.devices.findIndex(entry => entry.descriptor.deviceId === runtime.deviceId);
+    if (definitionIndex < 0) registry.devices.push(definition); else registry.devices[definitionIndex] = definition;
+    const runtimeIndex = registry.runtimeRegistrations.findIndex(entry => entry.deviceId === runtime.deviceId);
+    if (runtimeIndex < 0) registry.runtimeRegistrations.push(runtime); else registry.runtimeRegistrations[runtimeIndex] = runtime;
+    return getAgentDeviceSettings(storage,scope,await loadAssignments(),registry);
+  });
+  mutation = operation; return operation;
 }

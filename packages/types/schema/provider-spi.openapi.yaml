@@ -32,7 +32,7 @@ paths:
               chat:
                 summary: Basic chat request
                 value:
-                  agentId: root-agent
+                  employeeId: root-agent
                   sessionId: sess-001
                   providerId: custom-openai
                   modelId: gpt-4.1-mini
@@ -41,7 +41,7 @@ paths:
               vision:
                 summary: Vision request
                 value:
-                  agentId: root-agent
+                  employeeId: root-agent
                   sessionId: sess-vision-001
                   providerId: custom-openai
                   modelId: gpt-4.1-mini
@@ -69,9 +69,9 @@ components:
     CreateChatRequest:
       type: object
       additionalProperties: false
-      required: [agentId, sessionId, providerId, modelId, prompt]
+      required: [employeeId, sessionId, providerId, modelId, prompt]
       properties:
-        agentId:
+        employeeId:
           type: string
         sessionId:
           type: string

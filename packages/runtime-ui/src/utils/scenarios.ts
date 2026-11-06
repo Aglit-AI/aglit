@@ -6,7 +6,7 @@ import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 
 export interface ScenarioLaunchOptions {
   scenario: AgentScenario;
-  agentId: string;
+  employeeId: string;
   sessionId?: string | null;
   context?: string | null;
   variables?: Record<string, string>;
@@ -63,7 +63,7 @@ export const encodeScenarioContext = (value: unknown): string => {
  */
 export async function runAgentScenario({
   scenario,
-  agentId,
+  employeeId,
   sessionId,
   context,
   variables,
@@ -116,7 +116,7 @@ export async function runAgentScenario({
   if (sessionId) {
     const markSessionActive = useSessionStreamingStore.getState().markSessionActive;
     markSessionActive(sessionId, {
-      agentId,
+      employeeId,
       agentName: scenario.name,
       title: scenario.name,
       startedAt: Date.now(),
@@ -133,10 +133,10 @@ export async function runAgentScenario({
             taskId: scenarioTaskId,
             triggerSource: 'scenario',
             arguments: args,
-            agentId,
+            employeeId,
             ...(sessionId ? { sessionId } : {}),
           },
-          agentId,
+          employeeId,
           sessionId: sessionId ?? undefined,
           userHidden: false,
           x_aglit_ai_tool_reason: `UI: Launch scenario-backed task ${scenario.name}`,
@@ -144,7 +144,7 @@ export async function runAgentScenario({
       : executeTool({
           toolName: scenario.toolId as any,
           args,
-          agentId,
+          employeeId,
           sessionId: sessionId ?? undefined,
           userHidden: false,
           x_aglit_ai_tool_reason: `UI: Launch scenario ${scenario.name}`,

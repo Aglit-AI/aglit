@@ -1,6 +1,9 @@
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($env:AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD)) {
+  throw 'Set AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD for the original guest account.'
+}
 
-$password = ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force
+$password = ConvertTo-SecureString $env:AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD -AsPlainText -Force
 $credentialCandidates = @('User', 'aglit')
 $scriptBlock = {
   function Invoke-Json {
@@ -26,14 +29,14 @@ $scriptBlock = {
     return $response.Content | ConvertFrom-Json
   }
 
-  $agentId = 'openai-lucas-agent'
+  $employeeId = 'openai-lucas-agent'
   $allowedEmailPatterns = @('*@openai.com', 'allen@aglit.ai')
 
   $configure = Invoke-Json -Method 'POST' -Url 'http://127.0.0.1:49117/system/configure-agent-remote' -Body @{
-    agentId = $agentId
+    employeeId = $employeeId
   }
 
-  $chatConfig = Invoke-Json -Method 'PUT' -Url ("http://127.0.0.1:49117/remote-access/agent/{0}/chat-config" -f $agentId) -Body @{
+  $chatConfig = Invoke-Json -Method 'PUT' -Url ("http://127.0.0.1:49117/remote-access/agent/{0}/chat-config" -f $employeeId) -Body @{
     authMode = 'email'
     allowedEmailPatterns = $allowedEmailPatterns
   }

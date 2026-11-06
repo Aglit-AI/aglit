@@ -51,7 +51,7 @@ const taskCases = [
     },
   },
 ].map((taskCase, index) => ({
-  agentId: 'preview-agent',
+  employeeId: 'preview-agent',
   agentName: 'Preview Agent',
   lastActivity: new Date(Date.UTC(2026, 8, 30, 12, index)).toISOString(),
   messageCount: 1,

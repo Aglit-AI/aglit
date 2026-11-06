@@ -61,11 +61,11 @@ export async function syncTeamNotificationMembership(
 /** Only signed device identity reaches this private recipient check. */
 export async function acceptedTeamNotificationRecipient(
   env: TeamNotificationMembershipEnv,
-  source: { deviceId: string; agentId?: string },
+  source: { deviceId: string; employeeId?: string },
   email: string
 ): Promise<boolean> {
-  const actor = source.agentId
-    ? await resolveVerifiedNotificationSource(env, source.deviceId, source.agentId)
+  const actor = source.employeeId
+    ? await resolveVerifiedNotificationSource(env, source.deviceId, source.employeeId)
     : undefined;
   const teams = (await teamsForDevice(env, source.deviceId)).filter(
     team =>

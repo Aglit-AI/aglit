@@ -95,9 +95,9 @@ function receiptMatchesLookup(
 
 export async function listOutboundReceipts(
   storage: FileStorageManager,
-  managerAgentId: string
+  managerEmployeeId: string
 ): Promise<EmployeeTaskReference[]> {
-  const directory = path.dirname(referencePath(storage, managerAgentId, `et-${'0'.repeat(40)}`));
+  const directory = path.dirname(referencePath(storage, managerEmployeeId, `et-${'0'.repeat(40)}`));
   let filenames: string[] = [];
   try {
     filenames = await fs.readdir(directory);
@@ -109,7 +109,7 @@ export async function listOutboundReceipts(
   for (const filename of filenames.filter(name => EMPLOYEE_TASK_ID_RE.test(name.slice(0, -5)))) {
     try {
       references.push(
-        await readEmployeeTaskReference(storage, managerAgentId, filename.slice(0, -5))
+        await readEmployeeTaskReference(storage, managerEmployeeId, filename.slice(0, -5))
       );
     } catch {
       // Skip unreadable receipts; continue must still resolve the valid ones.
@@ -120,7 +120,7 @@ export async function listOutboundReceipts(
 
 export async function resolveEmployeeTaskReceiptId(
   storage: FileStorageManager,
-  managerAgentId: string,
+  managerEmployeeId: string,
   taskId: string,
   employeeId?: string,
   workspaceId?: string
@@ -137,7 +137,7 @@ export async function resolveEmployeeTaskReceiptId(
   if (fromTask) {
     return fromTask;
   }
-  const matches = (await listOutboundReceipts(storage, managerAgentId)).filter(reference =>
+  const matches = (await listOutboundReceipts(storage, managerEmployeeId)).filter(reference =>
     receiptMatchesLookup(
       reference,
       requestedId,
@@ -161,7 +161,7 @@ export async function resolveEmployeeTaskReceiptId(
     authorizeTaskAction({
       action: 'get',
       task: resolved,
-      callerAgentId: managerAgentId,
+      callerEmployeeId: managerEmployeeId,
       employeeIdProvided: false,
       managedEmployeeHasManager: false,
       requireLocalOwnership: true,
@@ -181,27 +181,27 @@ export async function resolveEmployeeTaskReceiptId(
 
 export function referencePath(
   storage: FileStorageManager,
-  agentId: string,
+  employeeId: string,
   taskId: string
 ): string {
-  if (!safeEmployeeReferenceId(agentId) || !isEmployeeTaskReceiptId(taskId))
+  if (!safeEmployeeReferenceId(employeeId) || !isEmployeeTaskReceiptId(taskId))
     throw new Error('Invalid employee task reference');
   return path.join(
     storage.userDataPath,
     'employee-task-delegation',
     'outbound',
-    agentId,
+    employeeId,
     `${taskId}.json`
   );
 }
 
 export async function readEmployeeTaskReference(
   storage: FileStorageManager,
-  managerAgentId: string,
+  managerEmployeeId: string,
   employeeTaskId: string
 ): Promise<EmployeeTaskReference> {
   return JSON.parse(
-    await fs.readFile(referencePath(storage, managerAgentId, employeeTaskId), 'utf8')
+    await fs.readFile(referencePath(storage, managerEmployeeId, employeeTaskId), 'utf8')
   );
 }
 
@@ -245,10 +245,10 @@ async function withReceiptWrite<T>(filename: string, operation: () => Promise<T>
 
 export async function saveEmployeeTaskReference(
   storage: FileStorageManager,
-  agentId: string,
+  employeeId: string,
   reference: EmployeeTaskReference
 ) {
-  const filename = referencePath(storage, agentId, reference.delegation.employeeTaskId);
+  const filename = referencePath(storage, employeeId, reference.delegation.employeeTaskId);
   await withReceiptWrite(filename, () => writeEmployeeTaskReference(filename, reference));
 }
 
@@ -285,13 +285,13 @@ async function writeEmployeeTaskReference(
 
 export async function reserveEmployeeRunRead(
   storage: FileStorageManager,
-  agentId: string,
+  employeeId: string,
   reference: EmployeeTaskReference,
   runId: string
 ): Promise<{ toolExecutionId: string; existing: boolean }> {
-  const filename = referencePath(storage, agentId, reference.delegation.employeeTaskId);
+  const filename = referencePath(storage, employeeId, reference.delegation.employeeTaskId);
   return withReceiptWrite(filename, async () => {
-    const current = await readEmployeeTaskReference(storage, agentId, reference.delegation.employeeTaskId);
+    const current = await readEmployeeTaskReference(storage, employeeId, reference.delegation.employeeTaskId);
     if (current.pendingRead && current.pendingRead.runId !== runId)
       throw new Error('A different employee get_run execution is still awaiting exact recovery');
     const existing = Boolean(current.pendingRead);
@@ -312,11 +312,11 @@ export async function reserveEmployeeRunRead(
 
 /** Atomic claim of the prepared original execution; legacy/uncertain attempts never replay. */
 export async function markEmployeeRunReadAttempted(
-  storage: FileStorageManager, agentId: string, reference: EmployeeTaskReference, toolExecutionId: string, deadlineAt: number
+  storage: FileStorageManager, employeeId: string, reference: EmployeeTaskReference, toolExecutionId: string, deadlineAt: number
 ): Promise<boolean> {
-  const filename = referencePath(storage, agentId, reference.delegation.employeeTaskId);
+  const filename = referencePath(storage, employeeId, reference.delegation.employeeTaskId);
   return withReceiptWrite(filename, async () => {
-    const current = await readEmployeeTaskReference(storage, agentId, reference.delegation.employeeTaskId);
+    const current = await readEmployeeTaskReference(storage, employeeId, reference.delegation.employeeTaskId);
     if (current.pendingRead?.toolExecutionId !== toolExecutionId)
       throw new Error('Original employee read reservation changed');
     if (current.pendingRead.attempted !== false || Date.now() >= deadlineAt) return false;
@@ -329,13 +329,13 @@ export async function markEmployeeRunReadAttempted(
 
 export async function clearEmployeeRunRead(
   storage: FileStorageManager,
-  agentId: string,
+  employeeId: string,
   reference: EmployeeTaskReference,
   toolExecutionId: string
 ): Promise<void> {
-  const filename = referencePath(storage, agentId, reference.delegation.employeeTaskId);
+  const filename = referencePath(storage, employeeId, reference.delegation.employeeTaskId);
   await withReceiptWrite(filename, async () => {
-    const current = await readEmployeeTaskReference(storage, agentId, reference.delegation.employeeTaskId);
+    const current = await readEmployeeTaskReference(storage, employeeId, reference.delegation.employeeTaskId);
     if (!current.pendingRead) {
       delete reference.pendingRead;
       return;

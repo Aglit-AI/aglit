@@ -1,0 +1,156 @@
+/// <reference path="./mobile-folder-sync-engine.d.ts" />
+import { useEffect } from 'react';
+import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
+import { getMobileComputersBridge } from '../../../host-setup-shared/src/contracts/mobile-computers';
+import { getRuntimeAPI } from '../api/runtime-api';
+import { readVerifiedDeviceFingerprint } from '../api/verified-device-identity';
+import { isPrivateNativeRuntimeView } from '../api/private-native-runtime';
+import { getRemoteDeviceId } from '../config/api';
+import { getRemoteUserEmail } from '../config/api-auth-storage';
+import type { MobileFolderSyncEngine, MobileFolderSyncScope } from 'virtual:aglit-mobile-folder-sync';
+
+type Folder = RuntimeApi.FolderSyncFolderView;
+type PhoneFolder = RuntimeApi.FolderSyncFolder;
+let service: Promise<PhoneSync> | undefined;
+let resetting: Promise<void> = Promise.resolve();
+const events = new EventTarget();
+export const subscribePhoneSync = (listener: () => void) => { events.addEventListener('change', listener); return () => events.removeEventListener('change', listener); };
+export const phoneSyncAvailable = () => Boolean(getMobileComputersBridge()?.syncStorage && !isPrivateNativeRuntimeView());
+function remote() {
+  const deviceId = getRemoteDeviceId(), email = getRemoteUserEmail()?.trim().toLowerCase();
+  const fingerprint = deviceId && email ? readVerifiedDeviceFingerprint(deviceId, JSON.stringify([email, deviceId])) : null;
+  if (!deviceId || !email || !fingerprint || isPrivateNativeRuntimeView()) throw Error('Connect to your verified computer to synchronize its folders');
+  return { deviceId, email, fingerprint };
+}
+const foreground = () => document.visibilityState !== 'hidden' && (window as Window & { __AGLIT_MOBILE_APP_STATE__?: string }).__AGLIT_MOBILE_APP_STATE__ === 'active';
+function scoped(folder: PhoneFolder) { return folder.source?.device_id === getRemoteDeviceId(); }
+class PhoneSync {
+  private timer?: ReturnType<typeof setTimeout>;
+  private pending?: Promise<void>;
+  private closed = false;
+  private constructor(readonly engine: MobileFolderSyncEngine, readonly ownerId: string, readonly deviceId: string, readonly bridge: NonNullable<ReturnType<typeof getMobileComputersBridge>>, private readonly revoke: () => void) {}
+  static async open() {
+    const bridge = getMobileComputersBridge();
+    if (!bridge?.syncStorage) throw Error('Update the phone app to enable file synchronization');
+    const account = remote().email;
+    const binding = await bridge.syncStorage({ method: 'binding' }) as { ownerId: string; deviceId: string; profile: string };
+    if (!binding || typeof binding.ownerId !== 'string' || typeof binding.deviceId !== 'string' || typeof binding.profile !== 'string') throw Error('Phone storage unavailable');
+    const { createMobileFolderSyncEngine } = await import('virtual:aglit-mobile-folder-sync');
+    let valid = true;
+    const current = () => { if (!valid || getMobileComputersBridge() !== bridge || getRemoteUserEmail()?.trim().toLowerCase() !== account) throw Error('Mobile account changed'); };
+    const engine = await createMobileFolderSyncEngine({ profile: binding.profile,
+      storage: async input => { current(); const result = await bridge.syncStorage!(input); current(); return result; },
+      authorize: async scope => { current(); if (scope.ownerId !== binding.ownerId || scope.deviceId !== binding.deviceId) throw Error('Foreign phone storage denied'); },
+      request: async (record, _operation, input) => {
+        current(); const target = remote(), peer = record.folder.source;
+        if (!peer || peer.device_id !== target.deviceId || peer.identity_fingerprint !== target.fingerprint) throw Error('Connect to this folder’s original verified computer');
+        // Preserve the existing owner admission and signed/encrypted mobile channel.
+        const response = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.EXCHANGE_FOLDER_SYNC, {
+          input: { employeeId: peer.employee_id, ...input }, query: { deviceId: peer.device_id }, signal: AbortSignal.timeout(60000),
+        });
+        current(); const after = remote();
+        if (after.deviceId !== target.deviceId || after.email !== target.email || after.fingerprint !== target.fingerprint) throw Error('Synchronization connection changed');
+        return response;
+      },
+    });
+    return new PhoneSync(engine, binding.ownerId, binding.deviceId, bridge, () => { valid = false; });
+  }
+  scope(employeeId: string): MobileFolderSyncScope { return { ownerId: this.ownerId, deviceId: this.deviceId, employeeId }; }
+  private check() { if (this.closed || getMobileComputersBridge() !== this.bridge) throw Error('Phone synchronization is unavailable'); }
+  async list(employeeId: string) { this.check(); return (await this.engine.list(this.scope(employeeId))).filter(folder => scoped(folder)); }
+  async add(employeeId: string, folder: Folder) {
+    this.check(); const target = remote();
+    if (!folder.enabled) throw Error('Resume this folder on the computer before syncing it to your phone');
+    const connection = folder.connection;
+    if (!connection || connection.device_id !== target.deviceId || connection.employee_id !== employeeId || connection.folder_id !== folder.id || connection.identity_fingerprint !== target.fingerprint) throw Error('Update the connected computer and refresh its verified folder settings');
+    const scope = this.scope(employeeId), before = await this.engine.list(scope);
+    if (before.some(item => item.source?.device_id === target.deviceId && item.source.folder_id === folder.id && item.source.employee_id === connection.employee_id && item.source.identity_fingerprint === connection.identity_fingerprint && item.team_id === folder.team_id)) return;
+    await this.engine.configure(scope, [...before.map(configuration), { id: crypto.randomUUID(), name: folder.name, enabled: true, role: 'follow', excludes: folder.excludes, ...(folder.account_group_id ? { account_group_id: folder.account_group_id } : {}), ...(folder.team_id ? { team_id: folder.team_id } : {}),
+      source: { device_id: connection.device_id, employee_id: connection.employee_id, folder_id: connection.folder_id, identity_fingerprint: connection.identity_fingerprint },
+    }]);
+    await this.run();
+  }
+  async configure(employeeId: string, folderId: string, enabled: boolean | null) {
+    this.check(); const scope = this.scope(employeeId), before = await this.engine.list(scope);
+    await this.engine.configure(scope, before.filter(item => enabled !== null || item.id !== folderId).map(item => ({ ...configuration(item), enabled: item.id === folderId ? enabled! : item.enabled })));
+    events.dispatchEvent(new Event('change')); this.schedule(500);
+  }
+  async resolve(employeeId: string, folderId: string, paths: string[]) {
+    this.check(); await this.engine.run(this.scope(employeeId), folderId, undefined, paths.slice(0, 128)); events.dispatchEvent(new Event('change'));
+  }
+  schedule(delay = 30000) {
+    clearTimeout(this.timer); if (!this.closed) this.timer = setTimeout(() => { void this.run().catch(() => {}); }, delay);
+  }
+  run() {
+    if (this.pending) return this.pending;
+    clearTimeout(this.timer);
+    let more = false;
+    this.pending = (async () => {
+      this.check();
+      if (!foreground() || !phoneSyncAvailable()) return;
+      const target = remote();
+      const settings = new Map<string, RuntimeApi.FolderSyncSettings>();
+      for (const record of await this.engine.records()) {
+        this.check(); if (!foreground()) break;
+        if (record.scope.ownerId !== this.ownerId || !scoped(record.folder) || record.folder.source?.identity_fingerprint !== target.fingerprint) continue;
+        const employeeId = record.folder.source.employee_id;
+        const teamId = record.folder.team_id;
+        const key = JSON.stringify([employeeId, teamId]);
+        let source = settings.get(key);
+        if (!source) {
+          source = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, query: { deviceId: target.deviceId, ...(teamId ? { teamId } : {}) }, signal: AbortSignal.timeout(15000) });
+          this.check(); const after = remote();
+          if (after.deviceId !== target.deviceId || after.email !== target.email || after.fingerprint !== target.fingerprint) throw Error('Synchronization connection changed');
+          settings.set(key, source);
+        }
+        const shared = source.folders.find(folder => folder.id === record.folder.source?.folder_id && folder.team_id === teamId && folder.connection?.employee_id === employeeId && folder.connection?.device_id === target.deviceId && folder.connection?.identity_fingerprint === target.fingerprint);
+        if (!shared?.enabled || !record.folder.enabled) continue;
+        // Follow source exclusions before sending or materializing any file data.
+        if (shared.name !== record.folder.name || JSON.stringify(shared.excludes) !== JSON.stringify(record.folder.excludes)) {
+          const folders = await this.engine.list(record.scope);
+          await this.engine.configure(record.scope, folders.map(folder => ({ ...configuration(folder), ...(folder.id === record.folder.id ? { name: shared.name, excludes: shared.excludes } : {}) })));
+        }
+        await this.engine.run(record.scope, record.folder.id);
+        more ||= (await this.engine.list(record.scope)).some(folder => folder.id === record.folder.id && folder.enabled && folder.status === 'pending');
+      }
+      events.dispatchEvent(new Event('change'));
+    })().finally(() => {
+      this.pending = undefined;
+      if (!this.closed) this.schedule(more ? 1000 : 30000);
+    });
+    return this.pending;
+  }
+  async close() { this.closed = true; this.revoke(); clearTimeout(this.timer); this.engine.stop(); await this.pending?.catch(() => {}); }
+}
+function configuration(folder: Folder): PhoneFolder {
+  return { id: folder.id, name: folder.name, role: 'follow', enabled: folder.enabled, excludes: folder.excludes, source: folder.source, ...(folder.account_group_id ? { account_group_id: folder.account_group_id } : {}), ...(folder.team_id ? { team_id: folder.team_id } : {}) };
+}
+export async function phoneFolderSync() {
+  await resetting;
+  if (!service) {
+    const opening = PhoneSync.open(); service = opening;
+    void opening.catch(() => { if (service === opening) service = undefined; });
+  }
+  return service;
+}
+/** Resume saved phone copies on ordinary app launches without visiting Settings. */
+export function useMobileFolderSync() {
+  useEffect(() => {
+    let alive = true;
+    const wake = () => { if (alive && phoneSyncAvailable() && foreground()) void phoneFolderSync().then(value => value.run()).catch(() => {}); };
+    const invalidate = () => {
+      const previous = service; service = undefined;
+      resetting = resetting.then(async () => { try { await (await previous)?.close(); } catch { /* A revoked open can already have failed. */ } });
+      void resetting.then(wake);
+    };
+    window.addEventListener('aglit-mobile-computers-changed', invalidate);
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('aglitMobileAppStateChange', wake);
+    const discovery = setInterval(wake, 30000); wake();
+    return () => {
+      alive = false; clearInterval(discovery);
+      window.removeEventListener('aglit-mobile-computers-changed', invalidate); document.removeEventListener('visibilitychange', wake); window.removeEventListener('aglitMobileAppStateChange', wake);
+      invalidate();
+    };
+  }, []);
+}

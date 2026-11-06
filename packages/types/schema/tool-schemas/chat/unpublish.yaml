@@ -4,13 +4,13 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - agent_id
+      - employee_id
     properties:
       action:
         type: string
         const: unpublish
         description: Action to perform.
-      agent_id:
+      employee_id:
         type: string
         description: Agent id.
   P1ChatUnpublishOutput:
@@ -19,7 +19,7 @@ $defs:
     required:
       - action
       - success
-      - agentId
+      - employeeId
     properties:
       action:
         type: string
@@ -28,7 +28,7 @@ $defs:
       success:
         type: boolean
         description: Success.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
       message:

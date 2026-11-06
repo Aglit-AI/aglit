@@ -514,7 +514,7 @@ const LOCAL_DEVICE_API_CORS_ALLOW_HEADERS = [
   'authorization',
   'content-type',
   'cookie',
-  'x-aglit-agent-id',
+  'x-aglit-employee-id',
   'x-aglit-chat-device-id',
   'x-aglit-client-instance-id',
   'x-aglit-device-id',
@@ -570,7 +570,7 @@ function buildLocalDeviceApiCorsHeaders(origin) {
 const LOCAL_PUBLIC_API_PREFIXES = [
   '/api',
   '/auth',
-  '/employees',
+  '/devices',
   '/remote-access',
   '/workspace-branding',
 ];
@@ -642,13 +642,13 @@ const isRemoteSurfaceRootAssetPath = pathname =>
 
 function getRemotePrefixedViteAssetPath(pathname) {
   const normalizedPathname = normalizeProxyPathname(pathname);
-  const remotePrefixes = ['/remote-access', '/employees'];
+  const remotePrefixes = ['/remote-access', '/devices'];
   for (const remotePrefix of remotePrefixes) {
     if (normalizedPathname === remotePrefix || !normalizedPathname.startsWith(`${remotePrefix}/`)) {
       continue;
     }
     const nestedPath = normalizedPathname.slice(remotePrefix.length) || '/';
-    // `/remote-access/assets/*` and `/employees/assets/*` are hashed files from
+    // `/remote-access/assets/*` and `/devices/assets/*` are hashed files from
     // the bundled remote shell. They must stay on the Public API/static-asset
     // path; rewriting them to Vite's `/assets/*` returns the SPA HTML fallback
     // and prevents the real remote UI from mounting.
@@ -679,8 +679,8 @@ function getLocalRemoteAccessStaticFilePath(pathname) {
   let relativePath = null;
   if (normalizedPathname.startsWith('/remote-access/assets/')) {
     relativePath = normalizedPathname.slice('/remote-access/'.length);
-  } else if (normalizedPathname.startsWith('/employees/assets/')) {
-    relativePath = normalizedPathname.slice('/employees/'.length);
+  } else if (normalizedPathname.startsWith('/devices/assets/')) {
+    relativePath = normalizedPathname.slice('/devices/'.length);
   } else if (normalizedPathname.startsWith('/assets/')) {
     relativePath = normalizedPathname.slice(1);
   } else if (isRemoteSurfaceRootAssetPath(normalizedPathname)) {
@@ -834,7 +834,7 @@ function isRemoteSurfaceReferrer(referrer) {
     return (
       pathname === '/chats' ||
       pathname.startsWith('/chats/') ||
-      pathname.startsWith('/employees/') ||
+      pathname.startsWith('/devices/') ||
       pathname.startsWith('/remote-access/') ||
       isKnownLocalDesktopViteImporter(url.href)
     );
@@ -853,8 +853,8 @@ function isRemoteSurfaceLoginHandoff(rawUrl) {
       new URL(redirectTo, 'https://console.aglit.app').pathname
     );
     return (
-      targetPath === '/employees' ||
-      targetPath.startsWith('/employees/') ||
+      targetPath === '/devices' ||
+      targetPath.startsWith('/devices/') ||
       targetPath === '/remote-access' ||
       targetPath.startsWith('/remote-access/')
     );
@@ -950,8 +950,8 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
   if (
     normalizedPathname === '/remote-access' ||
     normalizedPathname.startsWith('/remote-access/') ||
-    normalizedPathname === '/employees' ||
-    normalizedPathname.startsWith('/employees/') ||
+    normalizedPathname === '/devices' ||
+    normalizedPathname.startsWith('/devices/') ||
     normalizedPathname.startsWith('/invitations/')
   ) {
     // Page entry must cross the same authentication/scope boundary as production.
@@ -2048,8 +2048,8 @@ function startLocalSubdomainHostProxy() {
       (requestPathname === '/' ||
         requestPathname === '/remote-access' ||
         requestPathname.startsWith('/remote-access/') ||
-        requestPathname === '/employees' ||
-        requestPathname.startsWith('/employees/')) &&
+        requestPathname === '/devices' ||
+        requestPathname.startsWith('/devices/')) &&
       !requestPathname.startsWith('/remote-access/api/') &&
       !prefersBundledMobileShell
     ) {
@@ -2148,7 +2148,7 @@ function startLocalSubdomainHostProxy() {
           requestPathname === '/remote-access' ||
           (requestPathname.startsWith('/remote-access/') &&
             !requestPathname.startsWith('/remote-access/api/')) ||
-          /^\/employees\/[^/]+(?:\/|$)/.test(requestPathname)));
+          /^\/devices\/[^/]+(?:\/|$)/.test(requestPathname)));
     if (shouldNamespaceDesktopViteResponse) {
       delete upstreamHeaders['accept-encoding'];
       delete upstreamHeaders['Accept-Encoding'];
@@ -2376,8 +2376,8 @@ function startLocalSubdomainHostProxy() {
       (requestPathname === '/' ||
         requestPathname === '/remote-access' ||
         requestPathname.startsWith('/remote-access/') ||
-        requestPathname === '/employees' ||
-        requestPathname.startsWith('/employees/')) &&
+        requestPathname === '/devices' ||
+        requestPathname.startsWith('/devices/')) &&
       !requestPathname.startsWith('/remote-access/api/') &&
       !prefersBundledMobileShell
     ) {

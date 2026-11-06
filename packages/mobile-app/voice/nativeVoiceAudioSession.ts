@@ -1,5 +1,5 @@
 type Scope = {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   deviceId?: string | null;
   title?: string | null;

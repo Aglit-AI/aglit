@@ -24,7 +24,7 @@ config.base_path = "http://127.0.0.1:49217"
 api = OpenapiClient::ChatsApi.new(OpenapiClient::ApiClient.new(config))
 
 body = OpenapiClient::CreateChatRequest.new(
-  agentId: 'root-agent',
+  employeeId: 'root-agent',
   initialText: 'Hello from @aglit-ai/sdk-ruby'
 )
 resp = api.create_chat(body)

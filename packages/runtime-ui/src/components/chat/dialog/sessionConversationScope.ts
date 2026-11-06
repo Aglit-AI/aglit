@@ -5,8 +5,8 @@ import { customerHostChatDeviceMatches } from '../../../api/customer-host-transp
 export const matchesSessionConversationScope = (
   conversation: SessionConversation,
   deviceId?: string | null,
-  agentId?: string | null
+  employeeId?: string | null
 ): boolean =>
   !deviceId ||
-  (customerHostChatDeviceMatches(deviceId, conversation.sessionContext?.deviceId, conversation.agentId) &&
-    (!agentId || !conversation.agentId || conversation.agentId === agentId));
+  (customerHostChatDeviceMatches(deviceId, conversation.sessionContext?.deviceId, conversation.employeeId) &&
+    (!employeeId || !conversation.employeeId || conversation.employeeId === employeeId));

@@ -1,3 +1,5 @@
+import {browserAccountServerOrigin,browserAccountServerHeaders} from './browserAccountServer';
+import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 export const PUBLIC_CHAT_AUTH_CHANGED_EVENT = 'aglit:public-chat-auth-changed';
 let publicChatAuthGeneration = 0;
 const publicAuthValues = new Map<string, string | null>();
@@ -273,9 +275,9 @@ const getPublicChatStorageScope = (): string | null => {
     if (deviceId) {
       return `device:${deviceId}`;
     }
-    const agentId = sanitizeToken(readMetaContent('aglit-remote-agent-id'));
-    if (agentId) {
-      return `agent:${agentId}`;
+    const employeeId = sanitizeToken(readMetaContent('aglit-remote-employee-id'));
+    if (employeeId) {
+      return `agent:${employeeId}`;
     }
   } catch {
     /* ignore */
@@ -878,6 +880,9 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
 };
 
 export const getRemotePublicApiAuthHeaders = (): Record<string, string> => {
+  const companyOrigin = browserAccountServerOrigin();
+  if (companyOrigin) return browserAccountServerHeaders(companyOrigin);
+
   const headers: Record<string, string> = {
     ...getRemoteUserAuthHeaders(),
   };
@@ -906,6 +911,13 @@ export interface RemoteOwnerSessionContext {
 export const getRemoteOwnerSessionContext = (
   requestedSessionId?: string | null
 ): RemoteOwnerSessionContext => {
+  const companyOrigin = browserAccountServerOrigin();
+  if (companyOrigin) {
+    const userHeaders = browserAccountServerHeaders(companyOrigin);
+    const authSessionId = userHeaders[REMOTE_PUBLIC_AUTH_SESSION_HEADER] ?? null;
+    return {authSessionId,sessionOwnerToken:null,userHeaders,hasAuthenticatedOwner:Boolean(authSessionId)};
+  }
+
   const normalizedRequestedSessionId = sanitizeToken(requestedSessionId);
   const authSessionId = getPublicChatAuthSessionId() || getLocationPublicChatSessionId();
   const userHeaders = getRemoteUserAuthHeaders();
@@ -1164,7 +1176,11 @@ export const getRemoteSessionClientId = (): string => {
     console.warn('⚠️ Failed to read remote session client ID from storage:', error);
   }
 
-  const normalized = sanitizeToken(stored) ?? cached ?? generateClientInstanceId();
+  // Native owns the client identity used by its keys, challenge and session.
+  // Shared WebView storage can still contain an earlier browser client ID.
+  const normalized = isNativeRemoteSessionContext()
+    ? cached ?? sanitizeToken(stored) ?? generateClientInstanceId()
+    : sanitizeToken(stored) ?? cached ?? generateClientInstanceId();
 
   (window as any).__AGLIT_REMOTE_CLIENT_ID__ = normalized;
   if (cached && cached !== normalized) {

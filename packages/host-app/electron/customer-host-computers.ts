@@ -21,6 +21,7 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
   assertOwner(): Promise<void>;
   open(profile: string): Promise<T>;
   selected(context: T): void;
+  edit?(context:T):Promise<void>;
   privateDirectory?(directory: string, create: boolean): Promise<void>;
 }) {
   const namespace = 'customer-host-computers-v1', contexts = new Map<string, T>([['original', deps.original]]);
@@ -89,7 +90,7 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
       for (const id of ['original', ...await catalog()]) {
         const context = await resolve(id), description = await context.describe();
         if (id === 'original' && 'vmId' in description && description.vmId === null && description.name === 'New employee') continue;
-        options.push({ id, selected: id === selectedId, ...description, canDelete: id === selectedId && Boolean(context.delete) });
+        options.push({ id, selected: id === selectedId, ...description, canDelete: Boolean(context.delete) });
       }
       return options;
     },
@@ -117,12 +118,11 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
       await context.show();
     }),
     delete: (id: string) => exclusive(async () => {
-      if (id !== selectedId) throw Error('Open this employee in its managing Host window before deleting it');
       const context = await resolve(id);
       await context.assertSelectionIdle?.();
       if (!context.delete) throw Error('Deletion is not available for this computer');
       await context.delete();
-      if (id === 'original') { await context.show(); return; }
+      if (id === 'original') { if(id===selectedId)await context.show(); return; }
       if (selectedId === id) await selectContext('original', true);
       await context.dispose(); contexts.delete(id);
       const pending = await deps.storage.get<unknown>(namespace, 'deletions');
@@ -130,6 +130,13 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
       await deps.storage.put(namespace, 'deletions', { version: 1, ids: [...new Set([...ids, id])] });
       await finishDeletions();
       await contexts.get(selectedId)!.show();
+    }),
+    edit: (id: string) => exclusive(async () => {
+      await contexts.get(selectedId)!.assertSelectionIdle?.();
+      if(!deps.edit)throw Error('Employee settings are unavailable in this Host');
+      const previous=selectedId;
+      const context=await selectContext(id,false);
+      try { await deps.edit(context); } catch(error) { await selectContext(previous,false); throw error; }
     }),
     select: (id: string) => exclusive(async () => {
       await contexts.get(selectedId)!.assertSelectionIdle?.();

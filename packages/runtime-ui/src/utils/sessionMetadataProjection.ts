@@ -8,7 +8,7 @@ export type CanonicalSessionMetadataInput = {
   sessionContext?: SessionConversation['sessionContext'] | null;
   taskId?: string | null;
   fallbackTitle?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
   agentName?: string | null;
 };
 
@@ -16,7 +16,7 @@ export type CanonicalSessionMetadata = {
   sessionId: string;
   title: string;
   hasExplicitTitle: boolean;
-  agentId: string;
+  employeeId: string;
   agentName: string;
 };
 
@@ -33,7 +33,7 @@ export const projectCanonicalSessionMetadata = (
     sessionId: input.sessionId.trim(),
     title: resolvedTitle.title.trim(),
     hasExplicitTitle: resolvedTitle.hasExplicitTitle,
-    agentId: input.agentId?.trim() || '',
+    employeeId: input.employeeId?.trim() || '',
     agentName: input.agentName?.trim() || '',
   };
 };

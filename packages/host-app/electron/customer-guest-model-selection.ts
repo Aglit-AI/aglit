@@ -55,10 +55,10 @@ if(JSON.stringify(readJson(path.join(root,'native-local-owner.json')))!==JSON.st
 export async function startCustomerGuestModelSelection(deps: {
   enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
   assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'claude' | 'muse' | 'antigravity';
-  selectedAccountId: string; browserAccountId?: string; existingAgentId?: string; employeeName: string; systemPrompt: string; model: string;
+  selectedAccountId: string; browserAccountId?: string; existingEmployeeId?: string; employeeName: string; systemPrompt: string; model: string;
 }) {
   await deps.assertLive(); await deps.assertOwner();
-  if (deps.existingAgentId !== undefined && (typeof deps.existingAgentId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(deps.existingAgentId)))
+  if (deps.existingEmployeeId !== undefined && (typeof deps.existingEmployeeId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(deps.existingEmployeeId)))
     throw new Error('Original configured employee is unavailable; reconnect this mini computer.');
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(deps.destination)) throw new Error('Original private guest transport required');
   const lifetime = new AbortController(); let closed = false;
@@ -95,7 +95,7 @@ export async function startCustomerGuestModelSelection(deps: {
   lifetime.signal.addEventListener('abort', () => { void close().catch(() => undefined); }, { once: true });
   const owner = deps.enrollment.owner;
   const configuration = (async () => {
-    const response = await modelRpc(guestPrelude + "let modelPhase='admission';const resumeExistingSelection="+JSON.stringify(deps.existingAgentId!==undefined)+";try{" + selectionProgram + "}catch{process.stderr.write(JSON.stringify({kind:'aglit-guest-model-failure-v1',phase:modelPhase})+'\\n');throw Error()}" + guestEnd, {
+    const response = await modelRpc(guestPrelude + "let modelPhase='admission';const resumeExistingSelection="+JSON.stringify(deps.existingEmployeeId!==undefined)+";try{" + selectionProgram + "}catch{process.stderr.write(JSON.stringify({kind:'aglit-guest-model-failure-v1',phase:modelPhase})+'\\n');throw Error()}" + guestEnd, {
       installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: deps.enrollment.options.vmId,
       enrollmentRevision: deps.enrollment.revision, provider: deps.provider, accountId: deps.selectedAccountId,
       model: deps.model, ...(deps.browserAccountId ? { browserAccountId: deps.browserAccountId } : {}),

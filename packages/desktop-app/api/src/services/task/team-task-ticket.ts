@@ -34,7 +34,7 @@ export async function reserveAuthorityTicket(storage:FileStorageManager, taskId:
         const states = await Promise.all(peers.map(async peer=>{
           if (!peer.primaryLaptopPublicKey) throw new Error('Team ticket bootstrap peer not enrolled');
           const response = await signedManagedDeviceRequest({baseUrl:getPublicApiBaseUrl(),
-            path:`/remote-access/api/agents/${encodeURIComponent(peer.agentId)}/tools/execute`,method:'POST',
+            path:`/remote-access/api/agents/${encodeURIComponent(peer.employeeId)}/tools/execute`,method:'POST',
             deviceId:identity.deviceId,privateKey:identity.privateKey,targetDeviceId:peer.primaryLaptopDeviceId,
             targetPublicKey:peer.primaryLaptopPublicKey,body:{method:'employee/ticket-state'},timeoutMs:3500});
           const observed = response.result as Partial<typeof state>|undefined;
@@ -67,7 +67,7 @@ export async function tryTeamTaskTicket(storage:FileStorageManager, taskId:strin
     if (authority.manager.primaryLaptopDeviceId === deviceId) return await reserveAuthorityTicket(storage,taskId,deviceId,deviceId);
     const identity = readManagedDeviceIdentity(storage.userDataPath,deviceId);
     const response = await signedManagedDeviceRequest({baseUrl:getPublicApiBaseUrl(),
-      path:`/remote-access/api/agents/${encodeURIComponent(authority.manager.agentId)}/tools/execute`,method:'POST',
+      path:`/remote-access/api/agents/${encodeURIComponent(authority.manager.employeeId)}/tools/execute`,method:'POST',
       deviceId:identity.deviceId,privateKey:identity.privateKey,targetDeviceId:authority.manager.primaryLaptopDeviceId,
       targetPublicKey:authority.manager.primaryLaptopPublicKey!,body:{method:'employee/ticket',taskId},timeoutMs:4000});
     const result = response.result as {ticketId?:unknown;ticketNumber?:unknown}|undefined;

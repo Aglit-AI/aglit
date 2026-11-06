@@ -6,7 +6,7 @@ import { guestProgram, guestPrelude, guestEnd } from './customer-guest-configura
 export const customerGuestCompletedConfigurationProgram = guestPrelude + String.raw`
 const cp=require('child_process'),{DatabaseSync}=require('node:sqlite');
 const uid=process.getuid(),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-const emit=agentId=>process.stdout.write(JSON.stringify({agentId}));
+const emit=employeeId=>process.stdout.write(JSON.stringify({employeeId}));
 const keys='enrollmentRevision,hostBinding,installationId,vmId';
 if(Object.keys(data).sort().join(',')!==keys||!uid||!/^VirtualMac[0-9,]+$/.test(cp.execFileSync('/usr/sbin/sysctl',['-n','hw.model'],{encoding:'utf8',timeout:5000,maxBuffer:256}).trim()))throw Error();
 const stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.uid,s.mode,s.nlink].join(':');
@@ -28,17 +28,17 @@ const get=()=>db.prepare('SELECT CASE WHEN length(value)<=4096 THEN value ELSE N
 const row=get();if(!row){if(!same(owner,json(ownerFile)))throw Error();emit(null);return}
 if(typeof row.value!=='string'||Buffer.byteLength(row.value)>4096)throw Error();
 const receipt=JSON.parse(row.value),uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-if(!receipt||Object.keys(receipt).sort().join(',')!=='agentId,guestUid,hostBinding,installationId,kind,version,vmId'||receipt.version!==1||receipt.kind!=='local-os'||receipt.guestUid!==uid||!uuid.test(receipt.agentId)||['installationId','hostBinding','vmId'].some(k=>receipt[k]!==owner[k]))throw Error();
+if(!receipt||Object.keys(receipt).sort().join(',')!=='employeeId,guestUid,hostBinding,installationId,kind,version,vmId'||receipt.version!==1||receipt.kind!=='local-os'||receipt.guestUid!==uid||!uuid.test(receipt.employeeId)||['installationId','hostBinding','vmId'].some(k=>receipt[k]!==owner[k]))throw Error();
 const sdkFile=path.join(root,'ipc/sdk-ipc.json'),sdk=json(sdkFile),origin=new URL(sdk.httpBaseUrl);
 if(origin.protocol!=='http:'||origin.hostname!=='127.0.0.1'||origin.port!=='49117'||origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash||typeof sdk.token!=='string'||!sdk.token)throw Error();
-const response=await fetch(new URL('/agents/'+encodeURIComponent(receipt.agentId),origin),{headers:{'x-aglit-sdk-authorization':sdk.token},signal:AbortSignal.timeout(6000),redirect:'error'});
+const response=await fetch(new URL('/agents/'+encodeURIComponent(receipt.employeeId),origin),{headers:{'x-aglit-sdk-authorization':sdk.token},signal:AbortSignal.timeout(6000),redirect:'error'});
 if(response.status===404){emit('missing');return}if(response.status!==200)throw Error();
 const reader=response.body?.getReader();if(!reader)throw Error();let bytes=Buffer.alloc(0);let agent;
 try{while(true){const part=await reader.read();if(part.done)break;if(bytes.length+part.value.length>2097152){await reader.cancel();throw Error()}const next=Buffer.concat([bytes,part.value]);bytes.fill(0);bytes=next}agent=JSON.parse(bytes.toString('utf8'))}finally{bytes.fill(0);reader.releaseLock()}
-if(agent?.agent?.id!==receipt.agentId||!same(owner,json(ownerFile))||!same(sdk,json(sdkFile)))throw Error();
+if(agent?.agent?.id!==receipt.employeeId||!same(owner,json(ownerFile))||!same(sdk,json(sdkFile)))throw Error();
 db.exec('COMMIT; BEGIN');if(get()?.value!==row.value)throw Error();
 db.exec('COMMIT');if(identity(prove(file,false))!==identity(before))throw Error();for(const side of sidecars)if(identity(fs.fstatSync(side.fd))!==identity(side.st)||identity(prove(side.file,false))!==identity(side.st))throw Error();
-emit(receipt.agentId);
+emit(receipt.employeeId);
 }finally{try{db?.close()}finally{fs.closeSync(fd);for(const side of sidecars)fs.closeSync(side.fd)}}
 ` + guestEnd;
 
@@ -66,9 +66,9 @@ export async function readCustomerGuestCompletedConfiguration(deps: {
   });
   await deps.assertLive();
   const value = JSON.parse(output);
-  if (!value || Object.keys(value).join(',') !== 'agentId' || value.agentId !== null && value.agentId !== 'missing' &&
-      (typeof value.agentId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.agentId)))
+  if (!value || Object.keys(value).join(',') !== 'employeeId' || value.employeeId !== null && value.employeeId !== 'missing' &&
+      (typeof value.employeeId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.employeeId)))
     throw new Error('Guest model setup unavailable');
-  if (value.agentId === 'missing') throw new Error('Original configured employee is unavailable; reconnect this mini computer.');
-  return value.agentId;
+  if (value.employeeId === 'missing') throw new Error('Original configured employee is unavailable; reconnect this mini computer.');
+  return value.employeeId;
 }

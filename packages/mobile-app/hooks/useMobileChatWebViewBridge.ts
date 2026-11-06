@@ -121,7 +121,7 @@ export function useMobileChatWebViewBridge(props: any) {
     setChatReady,
     setActiveChat,
     setNotificationChatTarget,
-    normalizeAgentIdForMatch,
+    normalizeEmployeeIdForMatch,
     setNotificationsEnabled,
     buildAuthHeaders,
     transferPublicAuthSession,
@@ -146,7 +146,7 @@ export function useMobileChatWebViewBridge(props: any) {
     typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
   const closeForFatalAuthFailure = isRemoteSurface ? () => {} : closeActiveView;
   const reconcileNotificationSessionTarget = useCallback(
-    (sessionId: string, agentId: string | null) => {
+    (sessionId: string, employeeId: string | null) => {
       if (typeof setNotificationChatTarget !== 'function') {
         return;
       }
@@ -158,7 +158,7 @@ export function useMobileChatWebViewBridge(props: any) {
         reconcileNotificationChatTargetForSession(previous, {
           deviceId,
           sessionId,
-          agentId,
+          employeeId,
         })
       );
     },
@@ -225,7 +225,7 @@ export function useMobileChatWebViewBridge(props: any) {
 
   const markNativeChatSessionActive = (
     sessionId: string | null,
-    agentId: string | null,
+    employeeId: string | null,
     title?: string | null
   ) => {
     const normalizedSessionId =
@@ -233,15 +233,15 @@ export function useMobileChatWebViewBridge(props: any) {
     if (!normalizedSessionId) {
       return;
     }
-    const normalizedAgentId =
-      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+    const normalizedEmployeeId =
+      typeof employeeId === 'string' && employeeId.trim().length > 0 ? employeeId.trim() : null;
     const now = Date.now();
     upsertMobileCachedConversation({
       id: normalizedSessionId,
-      agentId: normalizedAgentId ?? undefined,
+      employeeId: normalizedEmployeeId ?? undefined,
       agentName:
         (typeof title === 'string' && title.trim().length > 0 ? title.trim() : null) ??
-        normalizedAgentId ??
+        normalizedEmployeeId ??
         'Assistant',
       title:
         (typeof title === 'string' && title.trim().length > 0 ? title.trim() : null) ??
@@ -256,11 +256,11 @@ export function useMobileChatWebViewBridge(props: any) {
         ...existing,
         streamId: existing?.streamId ?? normalizedSessionId,
         sessionId: normalizedSessionId,
-        agentId: normalizedAgentId ?? existing?.agentId ?? '',
+        employeeId: normalizedEmployeeId ?? existing?.employeeId ?? '',
         startTime: existing?.startTime ?? now,
         status: 'active',
         lastActivity: now,
-        agentName: existing?.agentName ?? normalizedAgentId ?? 'Assistant',
+        agentName: existing?.agentName ?? normalizedEmployeeId ?? 'Assistant',
         title:
           (typeof title === 'string' && title.trim().length > 0 ? title.trim() : null) ??
           existing?.title ??
@@ -959,7 +959,7 @@ export function useMobileChatWebViewBridge(props: any) {
             hasCsrfHeader: Object.keys(nativeVoiceHeaders).some(
               key => key.toLowerCase() === 'x-aglit-csrf'
             ),
-            agentId: typeof payload.agentId === 'string' ? payload.agentId : null,
+            employeeId: typeof payload.employeeId === 'string' ? payload.employeeId : null,
             sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : null,
           });
           const voiceUrl = new URL(payload.wsUrl);
@@ -988,13 +988,13 @@ export function useMobileChatWebViewBridge(props: any) {
             configJson: typeof payload.configJson === 'string' ? payload.configJson : '{}',
             headers: nativeVoiceHeaders,
             aesKeyBase64: nativeVoiceKey,
-            agentId: typeof payload.agentId === 'string' ? payload.agentId : null,
+            employeeId: typeof payload.employeeId === 'string' ? payload.employeeId : null,
             sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : null,
             title: typeof payload.title === 'string' ? payload.title : null,
           });
           logAppEvent('mobile_voice_native_transport_started', {
             session_id: typeof payload.sessionId === 'string' ? payload.sessionId : undefined,
-            agent_id: typeof payload.agentId === 'string' ? payload.agentId : undefined,
+            employee_id: typeof payload.employeeId === 'string' ? payload.employeeId : undefined,
             has_e2e_key:
               typeof payload.aesKeyBase64 === 'string' && payload.aesKeyBase64.length > 0,
           });
@@ -1060,23 +1060,23 @@ export function useMobileChatWebViewBridge(props: any) {
           targetKey: renderedChatTargetKey,
           isRemoteSurface: messageIsRemoteSurface,
           sessionId: parsed.sessionId ?? null,
-          agentId: parsed.agentId ?? null,
+          employeeId: parsed.employeeId ?? null,
         });
         if (renderedChatTargetKey) {
           setLoadedChatTargetKey(renderedChatTargetKey);
         }
         if (!messageIsRemoteSurface) {
           const nextSessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
-          const nextAgentId = normalizeAgentIdForMatch(
-            typeof parsed.agentId === 'string' ? parsed.agentId : null
+          const nextEmployeeId = normalizeEmployeeIdForMatch(
+            typeof parsed.employeeId === 'string' ? parsed.employeeId : null
           );
           if (nextSessionId) {
             setActiveChat((previous: any) => {
               if (!previous) {
                 return previous;
               }
-              const previousAgentId = normalizeAgentIdForMatch(previous.agentId);
-              if (nextAgentId && previousAgentId && nextAgentId !== previousAgentId) {
+              const previousEmployeeId = normalizeEmployeeIdForMatch(previous.employeeId);
+              if (nextEmployeeId && previousEmployeeId && nextEmployeeId !== previousEmployeeId) {
                 return previous;
               }
               if (previous.sessionId === nextSessionId) {
@@ -1087,13 +1087,13 @@ export function useMobileChatWebViewBridge(props: any) {
                 sessionId: nextSessionId,
               };
             });
-            markNativeChatSessionActive(nextSessionId, nextAgentId);
-            reconcileNotificationSessionTarget(nextSessionId, nextAgentId);
+            markNativeChatSessionActive(nextSessionId, nextEmployeeId);
+            reconcileNotificationSessionTarget(nextSessionId, nextEmployeeId);
           }
         }
         setChatReady(true, {
           sessionId: typeof parsed.sessionId === 'string' ? parsed.sessionId : null,
-          agentId: typeof parsed.agentId === 'string' ? parsed.agentId : null,
+          employeeId: typeof parsed.employeeId === 'string' ? parsed.employeeId : null,
         });
         logAppEvent('chat_webview_ready');
         return;
@@ -1168,13 +1168,13 @@ export function useMobileChatWebViewBridge(props: any) {
 
       if (parsed.type === 'remoteChatSessionChanged') {
         const nextSessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
-        const nextAgentId = normalizeAgentIdForMatch(
-          typeof parsed.agentId === 'string' ? parsed.agentId : null
+        const nextEmployeeId = normalizeEmployeeIdForMatch(
+          typeof parsed.employeeId === 'string' ? parsed.employeeId : null
         );
 
         if (messageIsRemoteSurface) {
           if (nextSessionId) {
-            markNativeChatSessionActive(nextSessionId, nextAgentId);
+            markNativeChatSessionActive(nextSessionId, nextEmployeeId);
           }
           return;
         }
@@ -1183,12 +1183,12 @@ export function useMobileChatWebViewBridge(props: any) {
           if (!previous) {
             return previous;
           }
-          const previousAgentId = normalizeAgentIdForMatch(previous.agentId);
+          const previousEmployeeId = normalizeEmployeeIdForMatch(previous.employeeId);
           if (
             !messageIsRemoteSurface &&
-            nextAgentId &&
-            previousAgentId &&
-            nextAgentId !== previousAgentId
+            nextEmployeeId &&
+            previousEmployeeId &&
+            nextEmployeeId !== previousEmployeeId
           ) {
             return previous;
           }
@@ -1196,26 +1196,26 @@ export function useMobileChatWebViewBridge(props: any) {
             if (previous.sessionId) {
               console.log('[mobile-chat-debug] Ignoring empty remoteChatSessionChanged', {
                 previousSessionId: previous.sessionId,
-                agentId: previous.agentId,
+                employeeId: previous.employeeId,
               });
             }
             return previous;
           }
           if (
             previous.sessionId === nextSessionId &&
-            (!nextAgentId || previousAgentId === nextAgentId)
+            (!nextEmployeeId || previousEmployeeId === nextEmployeeId)
           ) {
             return previous;
           }
           return {
             ...previous,
             sessionId: nextSessionId,
-            ...(nextAgentId ? { agentId: nextAgentId } : {}),
+            ...(nextEmployeeId ? { employeeId: nextEmployeeId } : {}),
           };
         });
         if (nextSessionId) {
-          markNativeChatSessionActive(nextSessionId, nextAgentId);
-          reconcileNotificationSessionTarget(nextSessionId, nextAgentId);
+          markNativeChatSessionActive(nextSessionId, nextEmployeeId);
+          reconcileNotificationSessionTarget(nextSessionId, nextEmployeeId);
         }
         return;
       }
@@ -1568,7 +1568,7 @@ export function useMobileChatWebViewBridge(props: any) {
       }
       upsertMobileCachedConversation({
         id: sessionId,
-        agentId: typeof payload.agentId === 'string' ? payload.agentId : undefined,
+        employeeId: typeof payload.employeeId === 'string' ? payload.employeeId : undefined,
         agentName: typeof payload.agentName === 'string' ? payload.agentName : undefined,
         title: typeof payload.title === 'string' ? payload.title : undefined,
         lastActivity:
@@ -1638,7 +1638,7 @@ export function useMobileChatWebViewBridge(props: any) {
             body,
             data: {
               sessionId,
-              agentId: payload.agentId ?? null,
+              employeeId: payload.employeeId ?? null,
               status: payload.status,
               thumbnailUrl: absoluteThumbnailUrl ?? null,
               deviceId: notificationDeviceId,
@@ -1670,7 +1670,7 @@ export function useMobileChatWebViewBridge(props: any) {
       handledSessionNotificationsRef,
       inferSigningAlgorithm,
       logAppEvent,
-      normalizeAgentIdForMatch,
+      normalizeEmployeeIdForMatch,
       notificationsEnabled,
       openedAnywhereAccessDialogRef,
       onMobileDesktopStreamStateChange,

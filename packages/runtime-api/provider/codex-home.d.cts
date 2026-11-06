@@ -2,7 +2,7 @@ import type { CodexHistoryBinding } from './codex-history.cjs';
 export function resolveCodexEmployeeHome(scope: {
   employeeRoot: string;
   originalDeviceId: string;
-  agentId: string;
+  employeeId: string;
   accountNamespace: string;
   /** Issued by the original runtime's explicit owner plan, never public input. */
   admittedOriginalHomes?: readonly string[];

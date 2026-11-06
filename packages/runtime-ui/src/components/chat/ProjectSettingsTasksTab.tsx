@@ -5,16 +5,16 @@ import { projectSettingsTasks } from '../tasks/projectSettingsTasks';
 
 export function ProjectSettingsTasksTab({
   projectId,
-  agentId,
+  employeeId,
   deviceId,
   onClose,
 }: {
   projectId: string;
-  agentId: string;
+  employeeId: string;
   deviceId?: string | null;
   onClose: () => void;
 }) {
-  const tasks = useTasks({ agentId, deviceId, live: true });
+  const tasks = useTasks({ employeeId, deviceId, live: true });
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const requestTaskNavigation = usePageStore(state => state.requestTaskNavigation);
   if (tasks.error)
@@ -26,7 +26,7 @@ export function ProjectSettingsTasksTab({
         </button>
       </div>
     );
-  const summaries = projectSettingsTasks(tasks.data || [], projectId, agentId);
+  const summaries = projectSettingsTasks(tasks.data || [], projectId, employeeId);
   return (
     <div className="min-w-0" aria-label="Project tasks">
       {!tasks.isLoading && summaries.length === 0 ? (

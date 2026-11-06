@@ -44,7 +44,7 @@ export class SubscriptionProxyService {
         }),
       });
 
-      const result = await response.json();
+      const result = (await response.json()) as CheckoutURLResponse;
 
       if (!response.ok) {
         console.error(`❌ [SubscriptionProxyService] Public API error:`, result);
@@ -74,7 +74,7 @@ export class SubscriptionProxyService {
         body: JSON.stringify({ googleAccessToken }),
       });
 
-      const result = await response.json();
+      const result = (await response.json()) as UpdateUserResponse;
 
       if (!response.ok) {
         console.error(`❌ [SubscriptionProxyService] Upgrade API error:`, result);
@@ -104,7 +104,7 @@ export class SubscriptionProxyService {
         body: JSON.stringify({ googleAccessToken }),
       });
 
-      const result = await response.json();
+      const result = (await response.json()) as UpdateUserResponse;
 
       if (!response.ok) {
         console.error(`❌ [SubscriptionProxyService] Cancel API error:`, result);
@@ -131,7 +131,7 @@ export class SubscriptionProxyService {
         },
       });
 
-      const result = await response.json();
+      const result = (await response.json()) as { receipts?: UserIDToReceipts[] };
 
       if (!response.ok) {
         console.error(`❌ [SubscriptionProxyService] Receipts API error:`, result);
@@ -166,7 +166,7 @@ export class SubscriptionProxyService {
         return false;
       }
 
-      const result = await response.json();
+      const result = (await response.json()) as { subscription?: { status?: string; plan?: string } };
       const subscription = result.subscription;
 
       if (!subscription) {
@@ -176,7 +176,7 @@ export class SubscriptionProxyService {
 
       // Check if subscription is active and not free
       const isActive = subscription.status === 'active';
-      const isPaid = subscription.plan && subscription.plan !== 'Free';
+      const isPaid = typeof subscription.plan === 'string' && !!subscription.plan && subscription.plan !== 'Free';
       const hasPaidPlan = isActive && isPaid;
 
       console.log(

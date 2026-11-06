@@ -5,7 +5,7 @@ import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 
 export async function openStreamAuditTarget({
   stream,
-  agentId,
+  employeeId,
   sessionId,
   deviceId,
   onOpening,
@@ -15,7 +15,7 @@ export async function openStreamAuditTarget({
   onError,
 }: {
   stream: LiveStream;
-  agentId?: string | null;
+  employeeId?: string | null;
   sessionId?: string | null;
   deviceId?: string | null;
   onOpening?: () => void;
@@ -39,7 +39,7 @@ export async function openStreamAuditTarget({
   try {
     const focused = await focusLiveStreamPreviewTarget({
       stream,
-      agentId,
+      employeeId,
       sessionId,
       deviceId,
     });

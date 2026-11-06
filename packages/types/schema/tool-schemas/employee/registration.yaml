@@ -1,0 +1,21 @@
+$defs:
+  P1EmployeeRemoveRegistrationInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id, device_id, confirm]
+    properties:
+      action: {type: string, const: remove_registration}
+      employee_id: {type: string, minLength: 1, maxLength: 200}
+      device_id: {type: string, pattern: '^[A-Za-z0-9-]{1,80}$'}
+      confirm: {type: boolean, const: true}
+  P1EmployeeRemoveRegistrationOutput:
+    type: object
+    additionalProperties: false
+    required: [action, success, employee_id, device_id, removed, data_deleted]
+    properties:
+      action: {type: string, const: remove_registration}
+      success: {type: boolean, const: true}
+      employee_id: {type: string}
+      device_id: {type: string}
+      removed: {type: boolean, const: true}
+      data_deleted: {type: boolean, const: false}

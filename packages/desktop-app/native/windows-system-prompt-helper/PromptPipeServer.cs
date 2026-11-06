@@ -17,7 +17,7 @@ internal sealed class PromptRequest
 {
     public int Version { get; set; }
     public string? Action { get; set; }
-    public string? AgentId { get; set; }
+    public string? EmployeeId { get; set; }
     public string? SessionId { get; set; }
     public Guid? ChallengeId { get; set; }
     public string? Response { get; set; }
@@ -73,13 +73,13 @@ internal sealed class PromptPipeServer
                     bytes.Add(next[0]);
                 }
                 var request = JsonSerializer.Deserialize<PromptRequest>(bytes.ToArray(), Json) ?? throw new IOException();
-                if (request.Version != 1 || !ValidContext(request.AgentId) || !ValidContext(request.SessionId)) throw new IOException();
+                if (request.Version != 1 || !ValidContext(request.EmployeeId) || !ValidContext(request.SessionId)) throw new IOException();
                 object reply;
                 if (request.Action == "inspect_system_prompt" && request.ChallengeId is null && request.Response is null)
-                    reply = prompts.Inspect(request.AgentId!, request.SessionId!);
+                    reply = prompts.Inspect(request.EmployeeId!, request.SessionId!);
                 else if (request.Action == "respond_system_prompt" && request.ChallengeId is Guid challenge &&
                     request.Response is "allow_once" or "deny")
-                    reply = prompts.Respond(request.AgentId!, request.SessionId!, challenge, request.Response);
+                    reply = prompts.Respond(request.EmployeeId!, request.SessionId!, challenge, request.Response);
                 else throw new IOException();
                 var output = JsonSerializer.SerializeToUtf8Bytes(reply, Json);
                 await pipe.WriteAsync(output.AsMemory(), requestLifetime.Token);

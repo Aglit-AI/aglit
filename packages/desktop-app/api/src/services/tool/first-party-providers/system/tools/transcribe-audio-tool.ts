@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -123,7 +124,7 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
   }
 
   private async publishTranscriptStream(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string,
     transcriptLines: TranscriptLine[],
@@ -153,7 +154,7 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
     const event: LiveStream = {
       streamId,
       sessionId,
-      agentId,
+      employeeId,
       appId: WELL_KNOWN_APP_IDS.FILE,
       appName: 'Transcription',
       windowId,
@@ -164,9 +165,9 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       frames: [frame],
     };
 
-    await controller.publishEvent(agentId, sessionId, event);
+    await controller.publishEvent(employeeId, sessionId, event);
     await controller.persistStreamSnapshot({
-      agentId,
+      employeeId,
       sessionId,
       streamId,
       streamType: 'file',
@@ -218,7 +219,7 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
     // Default to no physical app launch; only open the transcript when explicitly requested.
     const shouldOpenFile = shouldWriteFile && open_file === true;
 
-    const agentId = context?.agentId;
+    const employeeId = context?.employeeId;
     const sessionId = context?.sessionId;
 
     if (!audio_path || typeof audio_path !== 'string') {
@@ -236,7 +237,7 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
     }
 
     const transcriptPath = shouldWriteFile
-      ? this.resolveTranscriptPath(resolvedPath, transcript_path, agentId, sessionId)
+      ? this.resolveTranscriptPath(resolvedPath, transcript_path, employeeId, sessionId)
       : undefined;
 
     const streamId = live_stream ? `transcript-file-${randomUUID().slice(0, 8)}` : undefined;
@@ -249,9 +250,9 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       includeTimestamps: include_timestamps,
     };
 
-    if (streamId && agentId && sessionId) {
+    if (streamId && employeeId && sessionId) {
       await this.publishTranscriptStream(
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         [],
@@ -276,9 +277,9 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Transcription failed';
-      if (streamId && agentId && sessionId) {
+      if (streamId && employeeId && sessionId) {
         await this.publishTranscriptStream(
-          agentId,
+          employeeId,
           sessionId,
           streamId,
           [{ speaker: 'Error', text: errorMessage, timestamp: Date.now() }],
@@ -294,7 +295,7 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       transcription.segments = transcription.segments.map(({ words, ...segment }) => segment);
     }
 
-    if (streamId && agentId && sessionId && transcription.segments) {
+    if (streamId && employeeId && sessionId && transcription.segments) {
       const transcriptLines: TranscriptLine[] = transcription.segments.map(segment => ({
         speaker: segment.speaker || 'Speaker',
         text: segment.text?.trim() || '',
@@ -302,7 +303,7 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       }));
 
       await this.publishTranscriptStream(
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         transcriptLines,
@@ -619,7 +620,7 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
   private resolveTranscriptPath(
     audioPath: string,
     transcriptPath: string | undefined,
-    agentId?: string,
+    employeeId?: string,
     sessionId?: string
   ): string {
     if (transcriptPath && typeof transcriptPath === 'string') {
@@ -633,15 +634,8 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
     const baseName = path.basename(audioPath, path.extname(audioPath)) || 'transcript';
     const fileName = `${baseName}-transcript-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`;
 
-    if (agentId && sessionId) {
-      const baseDir = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        agentId,
-        'sessions',
-        sessionId,
-        'transcripts'
-      );
+    if (employeeId && sessionId) {
+      const baseDir = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId, 'transcripts');
       fs.mkdirSync(baseDir, { recursive: true });
       return path.join(baseDir, fileName);
     }

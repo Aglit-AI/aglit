@@ -20,7 +20,7 @@ import { useVoiceSessionStore } from '@/stores/voiceSessionStore';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { isHiddenAgentId } from '@aglit-ai/types';
+import { isHiddenEmployeeId } from '@aglit-ai/types';
 
 import { getAgentWakeWords } from './wakeWordUtils';
 import { resolveWakeWordWindowContext } from './wakeWordWindowContext';
@@ -112,7 +112,7 @@ export function WakeWordSummonListener() {
   // Voice service store - get state values
   const connectionState = useVoiceServiceStore(state => state.connectionState);
   const isCapturing = useVoiceServiceStore(state => state.isCapturing);
-  const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
+  const activeEmployeeId = useVoiceServiceStore(state => state.activeEmployeeId);
   const voiceChatReasonActive = useVoiceServiceStore(state =>
     state.connectionReasons.has('voiceChat')
   );
@@ -137,8 +137,8 @@ export function WakeWordSummonListener() {
   // Check if a real voice session is active (not this listener)
   const hasActiveVoiceSession =
     voiceChatReasonActive &&
-    activeAgentId !== null &&
-    activeAgentId !== 'wake-word-summon-listener';
+    activeEmployeeId !== null &&
+    activeEmployeeId !== 'wake-word-summon-listener';
 
   // Build wake word data from agents
   const wakeWordData = useMemo(() => {
@@ -150,7 +150,7 @@ export function WakeWordSummonListener() {
         agent.deletedAt ||
         agent.disabled ||
         agent.hidden ||
-        isHiddenAgentId(agent.id) ||
+        isHiddenEmployeeId(agent.id) ||
         isInternalVoiceIntentAgent(agent)
       ) {
         continue;
@@ -216,23 +216,23 @@ export function WakeWordSummonListener() {
     async (
       wakeWord: string | undefined,
       fullText?: string,
-      source?: { sessionId?: string | null; agentId?: string | null }
+      source?: { sessionId?: string | null; employeeId?: string | null }
     ) => {
       if (!wakeWordSummonEnabled || !isDesktop || isOverlayWindow) {
         return;
       }
 
       const sourceSessionId = (source?.sessionId || '').trim().toLowerCase();
-      const sourceAgentId = (source?.agentId || '').trim().toLowerCase();
+      const sourceEmployeeId = (source?.employeeId || '').trim().toLowerCase();
       const fromSummonListenerSource =
         sourceSessionId === 'wake-word-summon-listener' ||
-        sourceAgentId === 'wake-word-summon-listener';
+        sourceEmployeeId === 'wake-word-summon-listener';
       if (!fromSummonListenerSource) {
         if (debugEnabled) {
           console.log('[WakeWordSummon] Ignoring wake word from active voice session source', {
             wakeWord,
             sourceSessionId: source?.sessionId ?? null,
-            sourceAgentId: source?.agentId ?? null,
+            sourceEmployeeId: source?.employeeId ?? null,
           });
         }
         return;
@@ -252,7 +252,7 @@ export function WakeWordSummonListener() {
       if (now - lastSummonAt < SUMMON_COOLDOWN_MS) {
         if (debugEnabled) {
           console.log('[WakeWordSummon] Skipping - in cooldown:', {
-            agentId: target.id,
+            employeeId: target.id,
             elapsed: now - lastSummonAt,
             cooldown: SUMMON_COOLDOWN_MS,
           });
@@ -276,7 +276,7 @@ export function WakeWordSummonListener() {
         if (debugEnabled) {
           console.log('[WakeWordSummon] Summoning agent:', {
             wakeWord,
-            agentId: target.id,
+            employeeId: target.id,
             agentName: target.name,
             hasMessage: Boolean(summonMessage),
           });
@@ -285,7 +285,7 @@ export function WakeWordSummonListener() {
         // Update cooldown timestamp now that we're proceeding with summon
         lastSummonRef.current[target.id] = now;
 
-        const init = await typedApi.post('/sessions/init', { agentId: target.id });
+        const init = await typedApi.post('/sessions/init', { employeeId: target.id });
         if (!init?.success || !init.sessionId) {
           console.warn('[WakeWordSummon] Failed to init session:', init);
           showErrorToast('Wake word summon failed to start a session.');
@@ -298,7 +298,7 @@ export function WakeWordSummonListener() {
           voiceSessionStore.setWakeWordMessageDispatched(init.sessionId, true);
         }
 
-        useRemoteRouteStore.getState().pushRoute({ deviceId: null, view: 'chat', sessionId: init.sessionId, agentId: target.id, sessionInitAgentId: target.id, mode: wakeWordSummonMode || 'voice' });
+        useRemoteRouteStore.getState().pushRoute({ deviceId: null, view: 'chat', sessionId: init.sessionId, employeeId: target.id, sessionInitEmployeeId: target.id, mode: wakeWordSummonMode || 'voice' });
         usePageStore.getState().setCurrentView('new-chat');
         if (summonMessage) {
           const result = await runtimeAPI.sendMessage(summonMessage, target.id, init.sessionId);
@@ -398,7 +398,7 @@ export function WakeWordSummonListener() {
       });
     }
     const unsubscribe = subscribeRef.current({
-      agentId: 'wake-word-summon-listener',
+      employeeId: 'wake-word-summon-listener',
       sessionId: 'wake-word-summon-listener',
       wakeWords,
       serverLoop: false, // Don't process - just detect and summon
@@ -409,12 +409,12 @@ export function WakeWordSummonListener() {
               wakeWord: event.wakeWord,
               text: event.text?.slice(0, 50),
               sourceSessionId: event.sessionId,
-              sourceAgentId: event.agentId,
+              sourceEmployeeId: event.employeeId,
             });
           }
           void handleWakeWordDetectedRef.current(event.wakeWord, event.text, {
             sessionId: event.sessionId,
-            agentId: event.agentId,
+            employeeId: event.employeeId,
           });
         } else if (event.type === 'wake_word_listening' && debugEnabled) {
           console.log('[WakeWordSummon] Listening for wake words:', event.wakeWords);
@@ -479,7 +479,7 @@ export function WakeWordSummonListener() {
     connectionState,
     isCapturing,
     hasActiveVoiceSession,
-    activeAgentId,
+    activeEmployeeId,
     voiceChatReasonActive,
     overlayVoiceActive,
     isSystemSuspended,

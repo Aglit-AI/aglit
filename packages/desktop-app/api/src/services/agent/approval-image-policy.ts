@@ -44,7 +44,7 @@ export const hasCanonicalApprovalPreview = (input: {
 
 export const resolveSessionScopedApprovalImage = async (input: {
   imageAssetUri: unknown;
-  agentId: string;
+  employeeId: string;
   sessionId?: string | null;
   sessionPath?: string | null;
   now?: number;
@@ -69,7 +69,7 @@ export const resolveSessionScopedApprovalImage = async (input: {
     return null;
   }
   if (
-    scope !== input.agentId ||
+    scope !== input.employeeId ||
     sessionId !== input.sessionId ||
     segments.length === 0 ||
     segments.some(segment => !segment || segment === '.' || segment === '..')

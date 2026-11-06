@@ -8,20 +8,20 @@ import { getAgentSessionPath } from '../chat/session-path-resolver';
 
 /** Called only after the existing task ownership, workspace and email policy checks. */
 export async function getOrCreateTaskIntroSession(
-  input: { taskId: string; agentId: string; recipientEmail: string },
+  input: { taskId: string; employeeId: string; recipientEmail: string },
   deps: InitSessionDeps
 ): Promise<string> {
   const recipientEmail = input.recipientEmail.trim().toLowerCase();
   const key = crypto
     .createHash('sha256')
-    .update(JSON.stringify([input.agentId, input.taskId, recipientEmail]))
+    .update(JSON.stringify([input.employeeId, input.taskId, recipientEmail]))
     .digest('hex');
   const indexDir = path.join(deps.storageManager.userDataPath, 'task-email-intros');
   fs.mkdirSync(indexDir, { recursive: true });
   const indexPath = path.join(indexDir, `${key}.json`);
-  const identity = { taskId: input.taskId, agentId: input.agentId, recipientEmail };
+  const identity = { taskId: input.taskId, employeeId: input.employeeId, recipientEmail };
   const matchesIdentity = (saved: Record<string, unknown>) =>
-    saved.agentId === identity.agentId && saved.taskId === identity.taskId &&
+    saved.employeeId === identity.employeeId && saved.taskId === identity.taskId &&
     saved.recipientEmail === identity.recipientEmail;
   const verifyReadySession = (saved: Record<string, unknown>): string => {
     const sessionId = saved.sessionId;
@@ -30,9 +30,9 @@ export async function getOrCreateTaskIntroSession(
       throw new Error('Intro chat initialization is pending or unconfirmed. Inspect the saved intro index before recovery.');
     }
     const config = JSON.parse(fs.readFileSync(path.join(
-      getAgentSessionPath(deps.storageManager, input.agentId, sessionId), 'session-config.json'
+      getAgentSessionPath(deps.storageManager, input.employeeId, sessionId), 'session-config.json'
     ), 'utf8'));
-    if (config.agentId !== identity.agentId || config.remoteAuth?.userEmail ||
+    if (config.employeeId !== identity.employeeId || config.remoteAuth?.userEmail ||
       config.emailIntro?.recipientEmail !== recipientEmail ||
       config.emailIntro?.emailTaskId !== identity.taskId) {
       throw new Error('Saved intro chat does not have the expected empty sender-owned scope.');
@@ -74,7 +74,7 @@ export async function getOrCreateTaskIntroSession(
     if (
       saved.status === 'ready' &&
       typeof saved.sessionId === 'string' &&
-      saved.agentId === input.agentId &&
+      saved.employeeId === input.employeeId &&
       saved.taskId === input.taskId &&
       saved.recipientEmail === recipientEmail
     )
@@ -87,7 +87,7 @@ export async function getOrCreateTaskIntroSession(
   // No OAuth grant, team membership, role or authenticated user metadata is created.
   const initialized = await initializeAgentSession(
     {
-      agentId: input.agentId,
+      employeeId: input.employeeId,
       context: 'email-intro',
       userInitiated: false,
       remotelyInitiated: false,
@@ -100,12 +100,12 @@ export async function getOrCreateTaskIntroSession(
     throw new Error('The recipient intro chat could not be initialized. No email was sent.');
   }
   const configPath = path.join(
-    getAgentSessionPath(deps.storageManager, input.agentId, sessionId),
+    getAgentSessionPath(deps.storageManager, input.employeeId, sessionId),
     'session-config.json'
   );
   const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
   if (
-    config.agentId !== input.agentId ||
+    config.employeeId !== input.employeeId ||
     config.remoteAuth?.userEmail
   ) {
     throw new Error(

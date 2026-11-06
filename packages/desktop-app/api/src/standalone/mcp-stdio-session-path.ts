@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -11,17 +12,11 @@ const isDirectory = async (candidate: string): Promise<boolean> => {
 
 export const resolveMcpStdioSessionPath = async (options: {
   userDataPath: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   explicitSessionPath?: string | null;
 }): Promise<string> => {
-  const canonicalPath = path.join(
-    options.userDataPath,
-    'agents',
-    options.agentId,
-    'sessions',
-    options.sessionId
-  );
+  const canonicalPath = employeeStoragePath(options.userDataPath, options.employeeId, 'sessions', options.sessionId);
   const legacyPath = path.join(options.userDataPath, 'sessions', options.sessionId);
   const explicitSessionPath = options.explicitSessionPath?.trim();
   if (explicitSessionPath) {

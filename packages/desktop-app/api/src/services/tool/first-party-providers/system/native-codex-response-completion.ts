@@ -2,7 +2,7 @@ import { container } from 'tsyringe';
 import { SystemToolsProvider } from './system-tools';
 
 export interface NativeCodexResponseCompletion {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   threadId: string;
   turnId: string;

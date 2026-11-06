@@ -9,7 +9,8 @@ import {
   resolveNotificationSessionScope,
 } from '../../../../remote/notification-session-scope';
 import { SystemSettingsService } from '../../../../system-settings-service';
-import { getConfiguredTaskAgentId } from '../../../../task/task-scheduler-service';
+import { getConfiguredTaskEmployeeId } from '../../../../task/task-scheduler-service';
+import { resolveTaskChatTarget } from '../../../../task/task-chat-target';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import type { TaskTool } from './task-tool';
 
@@ -19,10 +20,8 @@ export async function openWindowedChats(
   context: ToolExecutionContext | undefined,
   taskTool: TaskTool
 ): Promise<CallToolResult> {
-  const workspaceId = typeof args.workspace_id === 'string' ? args.workspace_id.trim() : '';
   const ids = args.task_ids;
   if (
-    !workspaceId ||
     !Array.isArray(ids) ||
     ids.length < 1 ||
     ids.length > 20 ||
@@ -30,14 +29,14 @@ export async function openWindowedChats(
   ) {
     return {
       isError: true,
-      content: [{ type: 'text', text: 'workspace_id and 1–20 nonempty task_ids are required.' }],
+      content: [{ type: 'text', text: '1–20 nonempty task_ids are required.' }],
     };
   }
   const storage = container.resolve(FileStorageManager);
   const deviceId =
     resolveNotificationRemoteDeviceId() ||
     (await container.resolve(SystemSettingsService).getSetting<string>('remoteAccessDeviceId'));
-  if (!deviceId || !context?.agentId || !context.sessionId) {
+  if (!deviceId || !context?.employeeId || !context.sessionId) {
     return {
       isError: true,
       content: [
@@ -45,7 +44,7 @@ export async function openWindowedChats(
       ],
     };
   }
-  const callerScope = resolveNotificationSessionScope(storage, context.agentId, context.sessionId);
+  const callerScope = resolveNotificationSessionScope(storage, context.employeeId, context.sessionId);
   const owner = await resolveLocalAttentionOwner(storage, deviceId);
   const recipientEmails = callerScope.allowedNotificationRecipientEmails ?? (owner ? [owner] : []);
   if (!recipientEmails.length) {
@@ -64,23 +63,28 @@ export async function openWindowedChats(
   const { broadcastSessionEventGlobally } =
     await import('../../../../chat/chat-orchestrator-service');
   for (const taskId of new Set(ids.map(id => id.trim()))) {
-    const resolved = await taskTool.execute({ action: 'get', taskId, workspaceId }, context);
+    const resolved = await taskTool.execute({ action: 'get', taskId }, context);
     const task = (resolved._meta?.result as { task?: Task } | undefined)?.task;
-    if (resolved.isError || !task || task.workspaceId !== workspaceId) {
+    if (resolved.isError || !task) {
       results.push({ task_id: taskId, status: 'unavailable' });
       continue;
     }
-    const sessionId = task.chatSessionId;
-    const agentId = getConfiguredTaskAgentId(task);
+    const target = resolveTaskChatTarget(task, deviceId, getConfiguredTaskEmployeeId(task));
+    const sessionId = target?.sessionId;
+    const employeeId = target?.employeeId;
+    const targetAudience = sessionId && employeeId
+      ? resolveNotificationSessionScope(storage, employeeId, sessionId).allowedNotificationRecipientEmails ?? (owner ? [owner] : [])
+      : [];
     if (
       !sessionId ||
-      !agentId ||
-      resolveNotificationSessionScope(storage, agentId, sessionId).workspaceId !== workspaceId
+      !employeeId ||
+      target?.deviceId !== deviceId ||
+      !recipientEmails.every(email => targetAudience.includes(email))
     ) {
       results.push({ task_id: taskId, status: 'no_chat' });
       continue;
     }
-    const key = `${agentId}:${sessionId}`;
+    const key = `${employeeId}:${sessionId}`;
     if (sessions.has(key)) {
       results.push({ task_id: taskId, status: 'duplicate', session_id: sessionId });
       continue;
@@ -91,10 +95,9 @@ export async function openWindowedChats(
       createdAt: new Date().toISOString(),
       notificationType: 'task_updated',
       attentionKind: 'open_window',
-      agentId,
+      employeeId,
       sessionId,
       deviceId,
-      workspaceId,
       taskId: task.id,
       taskName: task.name,
       title: task.name,
@@ -103,7 +106,7 @@ export async function openWindowedChats(
     };
     // Transient navigation request, deliberately not a push, reply, or launch event.
     // The live stream strips the audience after enforcing current session authorization.
-    broadcastSessionEventGlobally(sessionId, agentId, {
+    broadcastSessionEventGlobally(sessionId, employeeId, {
       type: 'chat_attention',
       sessionId,
       data,

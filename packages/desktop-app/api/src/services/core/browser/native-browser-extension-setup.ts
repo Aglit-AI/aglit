@@ -18,30 +18,30 @@ export class NativeBrowserExtensionFileAccessRequiredError extends Error {
 
 /** Startup uses the same admitted owner as tool execution. Installation belongs
  * to the existing bundled-extension installer, never to a tool request. */
-export async function ensureConfiguredNativeBrowserExtension(expectedAgentId?: string): Promise<boolean> {
+export async function ensureConfiguredNativeBrowserExtension(expectedEmployeeId?: string): Promise<boolean> {
   const storage = container.resolve(FileStorageManager);
   const managed = await resolveKeyBoundEmployeeScope(storage, getLocalSessionDeviceId());
   const owner = readCustomerGuestLocalOwner();
-  const configuration = owner ? await storage.get<{ agentId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
-  const agentId = managed?.agentId ?? (owner && matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) ? configuration?.agentId : undefined);
-  if (!agentId || expectedAgentId !== undefined && agentId !== expectedAgentId) return false;
-  return ensureNativeBrowserExtension('', agentId, true);
+  const configuration = owner ? await storage.get<{ employeeId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
+  const employeeId = managed?.employeeId ?? (owner && matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) ? configuration?.employeeId : undefined);
+  if (!employeeId || expectedEmployeeId !== undefined && employeeId !== expectedEmployeeId) return false;
+  return ensureNativeBrowserExtension('', employeeId, true);
 }
 
-async function requireNativeBrowserInstallationOwner(agentId: string) {
+async function requireNativeBrowserInstallationOwner(employeeId: string) {
   const storage = container.resolve(FileStorageManager);
   const managed = await resolveKeyBoundEmployeeScope(storage, getLocalSessionDeviceId());
   const owner = readCustomerGuestLocalOwner();
-  const configuration = owner ? await storage.get<{ agentId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
-  if (managed?.agentId !== agentId && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) || configuration?.agentId !== agentId))
+  const configuration = owner ? await storage.get<{ employeeId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
+  if (managed?.employeeId !== employeeId && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) || configuration?.employeeId !== employeeId))
     throw new Error('Original native browser setup owner is unavailable.');
 }
 
 /** Inspect the actual combined extension and its registered native transport.
  * No official-extension fallback, preference edits, or machine policy changes. */
-export async function ensureNativeBrowserExtension(_source: string, agentId: string, requireFileAccess = false): Promise<boolean> {
+export async function ensureNativeBrowserExtension(_source: string, employeeId: string, requireFileAccess = false): Promise<boolean> {
   const enrolled = process.env.AGLIT_LOCAL_GUEST === '1' || process.env.AGLIT_MANAGED_DEVICE === '1';
-  if (enrolled) await requireNativeBrowserInstallationOwner(agentId);
+  if (enrolled) await requireNativeBrowserInstallationOwner(employeeId);
   const userData = PathManager.getUserDataPath();
   const extension = inspectCombinedExtension(userData);
   if (extension.disabled) throw new NativeBrowserExtensionDisabledError();
@@ -55,6 +55,7 @@ export async function ensureNativeBrowserExtension(_source: string, agentId: str
       !Array.isArray(registration.allowed_origins) || !registration.allowed_origins.includes(`chrome-extension://${extension.id}/`))
     throw new Error('Register the bundled Aglit AI extension through browser setup.');
   if (requireFileAccess) {
+    if (!extension.profile) throw new Error('Original installed browser profile is unavailable.');
     const profile = process.platform === 'darwin' ? path.join(process.env.HOME!, 'Library/Application Support/Google/Chrome', extension.profile)
       : process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA!, 'Google/Chrome/User Data', extension.profile)
       : path.join(process.env.HOME!, '.config/google-chrome', extension.profile);
@@ -64,12 +65,12 @@ export async function ensureNativeBrowserExtension(_source: string, agentId: str
     });
     if (!allowed) throw new NativeBrowserExtensionFileAccessRequiredError();
   }
-  if (enrolled) await requireNativeBrowserInstallationOwner(agentId);
+  if (enrolled) await requireNativeBrowserInstallationOwner(employeeId);
   return true;
 }
 
-export async function awaitNativeBrowserExtension(source: string, agentId: string, assertLive: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+export async function awaitNativeBrowserExtension(source: string, employeeId: string, assertLive: () => Promise<void>, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted(); await assertLive();
-  if (!await ensureNativeBrowserExtension(source, agentId)) throw new Error('Install and enable the bundled Aglit AI extension before using browser tools.');
+  if (!await ensureNativeBrowserExtension(source, employeeId)) throw new Error('Install and enable the bundled Aglit AI extension before using browser tools.');
   signal?.throwIfAborted(); await assertLive();
 }

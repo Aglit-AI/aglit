@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isOwnedToolResult } from './canonical-tool-result-read-scope';
@@ -7,7 +8,7 @@ import { readCustomerGuestAideEvidence, type CustomerGuestAideEvidence } from '.
 export { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { PausedToolService } from '../runtime/desktop-approvals';
 import { TaskService } from '../services/task/task-service';
-import { getTaskDefinitionAgentId } from '../services/task/task-definition-contract';
+import { getTaskDefinitionEmployeeId } from '../services/task/task-definition-contract';
 import type { Request, Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -137,10 +138,10 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   // Registry SDK reads/writes use the same native personal-owner capability as
   // the authenticated tunnel. Do not make unrelated guest-console tools public.
   if (!local && !managed && ['getAgentDevices', 'attachAgentDevice'].includes(operationId)) {
-    const personal = await customerPhoneScope(storage, params.agentId);
+    const personal = await customerPhoneScope(storage, params.employeeId);
     if (personal) {
       await personal.scope.assertCurrent();
-      bindCustomerGuestConsoleReceipt(req, { agentId: personal.scope.agentId,
+      bindCustomerGuestConsoleReceipt(req, { employeeId: personal.scope.employeeId,
         deviceId: personal.scope.primaryLaptopDeviceId, workspaceId: personal.scope.workspaceId,
         assertCurrent: personal.scope.assertCurrent, canReadSession: () => false, canReadTask: () => false });
       return;
@@ -148,12 +149,12 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   }
   if(local && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)))throw Error('Configured guest owner required');
   if(!local && !managed)throw Error('Key-bound managed guest required');
-  const receipt=local?configuration as {agentId:string}:managed!;
-  const phones = local ? await customerPhoneScope(storage, receipt.agentId) : null;
+  const receipt=local?configuration as {employeeId:string}:managed!;
+  const phones = local ? await customerPhoneScope(storage, receipt.employeeId) : null;
   const registeredDeviceAllowed = (id: unknown) => id === deviceId || typeof id === 'string' &&
     !!phones?.assignments[0].additionalDeviceIds.includes(id);
   const inventoryPartition = managed?.workspaceId ?? phones?.scope.workspaceId;
-  if (local && req.body?.deviceId === `agent:${receipt.agentId}`) req.body.deviceId = deviceId;
+  if (local && req.body?.deviceId === `agent:${receipt.employeeId}`) req.body.deviceId = deviceId;
   if(operationId==='updateAnywhereAccess') {
     if(Object.keys(params).length || Object.keys(req.query).length ||
        !req.body || Array.isArray(req.body) ||
@@ -174,12 +175,12 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     }
   }
 
-  const desktopSessionId=nativeDesktopSessionId(deviceId,receipt.agentId);
+  const desktopSessionId=nativeDesktopSessionId(deviceId,receipt.employeeId);
   const nativeConnect=operationId==='connectRemoteDesktopWebRtcHost';
   // Desktop-only presentations have no persisted chat. Derive their exact
   // selectors from the native enrollment; arbitrary stream-only IDs grant none.
   const desktopPresentationIds=new Set([desktopSessionId,...[
-    ['stream-only',deviceId],['stream-only',deviceId,receipt.agentId],['stream-only','device',receipt.agentId],
+    ['stream-only',deviceId],['stream-only',deviceId,receipt.employeeId],['stream-only','device',receipt.employeeId],
   ].map(parts=>parts.join('-').replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/-+/g,'-').slice(0,180))]);
   const nativeDesktopPresentation=['listEmployeeStreamDevices','startDesktopLiveStream','stopDesktopLiveStream','getSessionLiveStreams','getLiveStreamState'].includes(operationId)&&
     desktopPresentationIds.has(params.sessionId);
@@ -189,7 +190,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const aideEvidence=new Map<string,CustomerGuestAideEvidence>();
   let managedTaskIds=new Set<string>();
   const canReadTask=(task:Task):boolean=>{
-    if(getTaskDefinitionAgentId(task)!==receipt.agentId)return false;
+    if(getTaskDefinitionEmployeeId(task)!==receipt.employeeId)return false;
     // Selected code-owned resources are authoritative; a task's claimed source
     // or managedSource metadata cannot enroll it in this set.
     if(managed&&managedTaskIds.has(task.id))return true;
@@ -203,10 +204,10 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       const target=task.chatTarget;
       const sessionId=(task as unknown as Record<string,unknown>).chatSessionId;
       if(typeof sessionId!=='string'||target&&(target.deviceId!==deviceId||
-         target.agentId!==receipt.agentId||target.sessionId!==sessionId))return false;
+         target.employeeId!==receipt.employeeId||target.sessionId!==sessionId))return false;
       try{
         assertCanonicalChatScope({userDataPath:storage.userDataPath,
-          sessionId,authorizedAgentId:receipt.agentId,
+          sessionId,authorizedEmployeeId:receipt.employeeId,
           requirePersistedScope:true,authorizedDeviceId:deviceId,requiredTaskId:task.id});
         return true;
       }catch{return false;}
@@ -217,11 +218,11 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(task.source!=='system'||task.isSystemTask!==true||
        task.systemTaskKey!==`pipeline-device-maintenance:${deviceId}`||
        !chatTarget||chatTarget.deviceId!==deviceId||
-       chatTarget.agentId!==receipt.agentId||
+       chatTarget.employeeId!==receipt.employeeId||
        typeof chatTarget.sessionId!=='string')return false;
     try{
       assertCanonicalChatScope({userDataPath:storage.userDataPath,
-        sessionId:chatTarget.sessionId,authorizedAgentId:receipt.agentId,
+        sessionId:chatTarget.sessionId,authorizedEmployeeId:receipt.employeeId,
         requirePersistedScope:true,authorizedDeviceId:deviceId});
       return true;
     }catch{return false;}
@@ -238,15 +239,15 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     const asset=parseSessionAssetReference(req.body?.reference);
     // This fixed cached image belongs to the authenticated original device, not a
     // chat or root-agent identity. Keep arbitrary files and live capture out of it.
-    nativeDevicePreview=asset.agentId==='root-agent'&&asset.sessionId==='device-latest-frame'&&
+    nativeDevicePreview=asset.employeeId===undefined&&asset.sessionId==='device-latest-frame'&&
       asset.assetPath.join('/')==='desktop/latest.png'&&asset.query.captureMode==='cached'&&
       Object.keys(asset.query).every(key=>['captureMode','devicePreviewVersion','t'].includes(key))&&
       Object.keys(req.body).every(key=>['reference','sessionId'].includes(key));
-    if(!nativeDevicePreview&&asset.agentId!==undefined&&asset.agentId!==receipt.agentId ||
-       req.body.agentId!==undefined&&req.body.agentId!==receipt.agentId ||
+    if(!nativeDevicePreview&&asset.employeeId!==undefined&&asset.employeeId!==receipt.employeeId ||
+       req.body.employeeId!==undefined&&req.body.employeeId!==receipt.employeeId ||
        req.body.sessionId!==undefined&&req.body.sessionId!==asset.sessionId)
       throw Error('Original guest asset scope required');
-    sources.push({agentId:receipt.agentId,sessionId:asset.sessionId});
+    sources.push({employeeId:receipt.employeeId,sessionId:asset.sessionId});
   }
   if(req.body!==undefined){
     if(!req.body||typeof req.body!=='object'||Array.isArray(req.body))throw Error('Closed guest operation body required');
@@ -260,7 +261,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     }
   }
   for(const source of sources){
-    if(source.agentId!==undefined && source.agentId!==receipt.agentId)throw Error('Guest agent scope denied');
+    if(source.employeeId!==undefined && source.employeeId!==receipt.employeeId)throw Error('Guest agent scope denied');
     if(source.deviceId!==undefined && source.deviceId!==getLocalSessionDeviceId())throw Error('Guest device scope denied');
     if(source.workspaceId!==undefined && source.workspaceId!==inventoryPartition)throw Error('Guest workspace scope denied');
     if(['ownerId','local_installation_id'].some(key=>source[key]!==undefined))throw Error('Guest owner scope cannot be selected');
@@ -284,7 +285,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(typeof req.body.sessionId!=='string'||!req.body.sessionId.startsWith('stream-only-')||req.body.streamType!=='desktop')throw Error('Native desktop stream required');
     sessions.delete(req.body.sessionId);
     req.body.sessionId=desktopSessionId;
-    req.body.agentId=receipt.agentId;
+    req.body.employeeId=receipt.employeeId;
     sessions.add(desktopSessionId);
   }
   const tasks=new Set<string>(),approvals=new Set<string>();
@@ -318,16 +319,16 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     const nativeSettingsControl=!managed&&payload.params.name==='p1_system'&&
       ['model_proxy_read','model_proxy','get_agent_settings','update_agent_settings'].includes(toolAction);
     if(nativeSettingsControl){
-      if(params.agentId!==receipt.agentId||payload.context?.agentId!==receipt.agentId||
-         payload.params.arguments.agent_id!==undefined&&payload.params.arguments.agent_id!==receipt.agentId||
+      if(params.employeeId!==receipt.employeeId||payload.context?.employeeId!==receipt.employeeId||
+         payload.params.arguments.employee_id!==undefined&&payload.params.arguments.employee_id!==receipt.employeeId||
          payload.profiles!==undefined||!validateGeneratedToolInput('p1_system',payload.params.arguments).ok)
         throw Error('Original native settings scope required');
-      await receipt.assertCurrent();
+      // The final check() below revalidates the original owner before binding settings authority.
     }
     const localDeviceMetrics=local&&!managed&&payload.params.name==='p1_system'&&toolAction==='computer_metrics';
     if(localDeviceMetrics){
       const sessionId=payload.context?.sessionId;
-      if(params.agentId!==receipt.agentId||payload.context?.agentId!==receipt.agentId||
+      if(params.employeeId!==receipt.employeeId||payload.context?.employeeId!==receipt.employeeId||
          typeof sessionId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId)||
          payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
          payload._meta?.persistExecution!==false||payload.profiles!==undefined||
@@ -356,7 +357,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         'x_aglit_ai_tool_reason','x_aglit_ai_risk_score','__userInitiated'].includes(key));
     if(ownerTodoCancellation){
       const sessionId=payload.context?.sessionId;
-      if(params.agentId!==receipt.agentId||payload.context?.agentId!==receipt.agentId||
+      if(params.employeeId!==receipt.employeeId||payload.context?.employeeId!==receipt.employeeId||
          typeof sessionId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId)||
          payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
          payload.profiles!==undefined||!validateGeneratedToolInput('p1_todo',args).ok)
@@ -364,9 +365,9 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       const todoId=args.todoId;
       const {SessionTodoService}=await import('../services/chat/session-todo-service');
       assertOwnedTodoCancellation=async()=>{
-        assertCanonicalChatScope({userDataPath:storageRoot,sessionId,authorizedAgentId:receipt.agentId,
+        assertCanonicalChatScope({userDataPath:storageRoot,sessionId,authorizedEmployeeId:receipt.employeeId,
           requirePersistedScope:true,authorizedDeviceId:deviceId});
-        const todo=await container.resolve(SessionTodoService).getItem(receipt.agentId,sessionId,todoId);
+        const todo=await container.resolve(SessionTodoService).getItem(receipt.employeeId,sessionId,todoId);
         if(!todo||todo.id!==todoId||todo.type==='message')throw Error('Original owned todo required');
       };
       await assertOwnedTodoCancellation();
@@ -377,7 +378,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       ['p1_codex_browser','p1_codex_computer'].includes(payload.params.name)&&toolAction==='focus';
     if(ownerNativeFocus){
       const sessionId=payload.context?.sessionId;
-      if(params.agentId!==receipt.agentId||payload.context?.agentId!==receipt.agentId||
+      if(params.employeeId!==receipt.employeeId||payload.context?.employeeId!==receipt.employeeId||
          typeof sessionId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId)||
          payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
          payload.profiles!==undefined||Object.keys(args).some(key=>!['action','stream_id',
@@ -385,10 +386,10 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
          !validateGeneratedToolInput(payload.params.name,args).ok)
         throw Error('Original saved native focus required');
       const {getCodexNativeControlService,nativeControlContext}=await import('../services/provider/adapters/codex-native-control-mirror');
-      const context=nativeControlContext({agentId:receipt.agentId,sessionId,
-        sessionPath:path.join(storageRoot,'agents',receipt.agentId,'sessions',sessionId)});
+      const context=nativeControlContext({employeeId:receipt.employeeId,sessionId,
+        sessionPath:employeeStoragePath(storageRoot, receipt.employeeId, 'sessions', sessionId)});
       assertOwnedNativeFocus=async()=>{
-        assertCanonicalChatScope({userDataPath:storageRoot,sessionId,authorizedAgentId:receipt.agentId,
+        assertCanonicalChatScope({userDataPath:storageRoot,sessionId,authorizedEmployeeId:receipt.employeeId,
           requirePersistedScope:true,authorizedDeviceId:deviceId});
         await getCodexNativeControlService().assertFocusStream(context,args.stream_id,payload.params.name==='p1_codex_browser');
       };
@@ -398,18 +399,18 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       ['p1_codex_browser','p1_codex_computer','p1_terminal','p1_file','p1_todo'].includes(payload.params.name) ||
       payload.params.name==='p1_system'&&['speak','wait','view_tool_result','view_action_input_schema','respond_to_user'].includes(toolAction));
     if(nativeCustomerControl){
-      if(params.agentId!==receipt.agentId)
+      if(params.employeeId!==receipt.employeeId)
         throw Error('Original configured native tool required');
       if(payload.params.name==='p1_todo'&&!['add','view','mark_done'].includes(toolAction))throw Error('Canonical native session todo action required');
       if(payload.params.name==='p1_system'&&toolAction==='view_action_input_schema'&&
          !['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_vm','p1_terminal','p1_file','p1_codex_browser','p1_codex_computer'].includes(payload.params.arguments.tool_name??payload.params.arguments.toolName))throw Error('Native schema target denied');
       const sessionId=payload.context?.sessionId;
-      if(typeof sessionId!=='string'||payload.context?.agentId!==receipt.agentId||
+      if(typeof sessionId!=='string'||payload.context?.employeeId!==receipt.employeeId||
          payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
          payload._meta?.source!=='mcp_stdio')throw Error('Original native tool transport required');
       const {getActiveProviderInvocations,getProviderInvocationEntry}=await import('../services/chat/chat-orchestrator-service');
       const active=()=>getActiveProviderInvocations(true,'runtime').filter(entry=>
-        entry.agentId===receipt.agentId&&entry.sessionId===sessionId&&entry.provider==='codex'&&
+        entry.employeeId===receipt.employeeId&&entry.sessionId===sessionId&&entry.provider==='codex'&&
         entry.status==='active'&&entry.providerProcessAlive===true);
       const live=active();
       const original=live.length===1?getProviderInvocationEntry(live[0].streamId):undefined;
@@ -417,7 +418,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       if(!original||!process||typeof kill!=='function'||!pid||original.syntheticPendingApproval)
         throw Error('Actual native Codex invocation required');
       assertNativeCustomerControl=async()=>{
-        assertCanonicalChatScope({userDataPath:storageRoot,sessionId,authorizedAgentId:receipt.agentId,
+        assertCanonicalChatScope({userDataPath:storageRoot,sessionId,authorizedEmployeeId:receipt.employeeId,
           requirePersistedScope:true,authorizedDeviceId:deviceId});
         const entries=active(),current=entries.length===1?getProviderInvocationEntry(entries[0].streamId):undefined;
         if(current!==original||current.process!==process||current.process?.kill!==kill||current.pid!==pid||current.syntheticPendingApproval)
@@ -436,12 +437,12 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         // Completion may reference this chat's assets or an owned source execution,
         // never turn a caller-selected raw filesystem path into public evidence.
         if(proof?.filePath!==undefined)throw Error('Scoped native completion evidence required');
-        const prefix='/session-assets/'+encodeURIComponent(receipt.agentId)+'/'+encodeURIComponent(sessionId)+'/';
+        const prefix='/session-assets/'+encodeURIComponent(receipt.employeeId)+'/'+encodeURIComponent(sessionId)+'/';
         const assertScopedCompletionAsset=(reference:unknown)=>{
           if(typeof reference!=='string'||!reference.startsWith(prefix)||/[?#]/.test(reference))throw Error('Scoped native completion evidence required');
           try{
             const asset=parseSessionAssetReference(reference);
-            if(asset.agentId!==receipt.agentId||asset.sessionId!==sessionId||asset.query.path!==undefined)
+            if(asset.employeeId!==receipt.employeeId||asset.sessionId!==sessionId||asset.query.path!==undefined)
               throw Error('Scoped native completion evidence required');
           }catch{throw Error('Scoped native completion evidence required');}
         };
@@ -475,15 +476,15 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     deviceMetrics=!!(managed||localDeviceMetrics)&&payload.params.name==='p1_system'&&toolAction==='computer_metrics';
     if(managed&&payload.params.name==='p1_task'&&payload.params.arguments.employee_id!==undefined){
       const team=await getManagedWorkspaceDeviceAssignments(storage,managed.workspaceId,deviceId);
-      const sender=team.find(entry=>entry.primaryLaptopDeviceId===deviceId&&entry.agentId===managed.agentId);
+      const sender=team.find(entry=>entry.primaryLaptopDeviceId===deviceId&&entry.employeeId===managed.employeeId);
       const recipient=team.find(entry=>entry.employeeId===payload.params.arguments.employee_id);
       if(!sender||!recipient)throw Error('Authenticated teammate task target required');
       if(recipient.primaryLaptopDeviceId!==deviceId)delegatedTeamSnapshot=JSON.stringify(team);
     }
     if(!managed&&payload.params.name==='p1_task' && !['create','update','delete','clone','list','get','run','pause_until','resume','cancel','continue','list_runs','get_run','get_active_count','list_pending_approvals','approve_pending_tool','reject_pending_tool','create_ephemeral_browser_link_task','create_ephemeral_native_link_task','create_ephemeral_play_music_task','create_ephemeral_play_video_task'].includes(toolAction))throw Error('This task action needs additional native scope implementation');
-    if(!managed&&payload.params.name==='p1_chat' && (!['send_message','queue_message','view','set_agent_mode','set_voice_mode','set_provider_settings','get','rename','delete'].includes(toolAction) || payload.params.arguments.agent_id!==receipt.agentId))throw Error('Original scoped chat action required');
+    if(!managed&&payload.params.name==='p1_chat' && (!['send_message','queue_message','view','set_agent_mode','set_voice_mode','set_provider_settings','get','rename','delete'].includes(toolAction) || payload.params.arguments.employee_id!==receipt.employeeId))throw Error('Original scoped chat action required');
     if(!managed&&payload.params.name==='p1_approvals' && typeof payload.params.arguments.sessionId!=='string')throw Error('Original approval chat required');
-    for(const [name,allowed]of Object.entries({context:['sessionId','agentId','userHidden'],_meta:['sessionId','conversationSessionId','stream','source','persistExecution','terminalSessionId',...(managed||nativeCustomerControl||nativeSettingsControl||originalHostVmControl?['userId','sessionPath','conversationSessionPath','useDesktopApprovals','requestedToolExecutionId']:[])]})){
+    for(const [name,allowed]of Object.entries({context:['sessionId','employeeId','userHidden'],_meta:['sessionId','conversationSessionId','stream','source','persistExecution','terminalSessionId',...(managed||nativeCustomerControl||nativeSettingsControl||originalHostVmControl?['userId','sessionPath','conversationSessionPath','useDesktopApprovals','requestedToolExecutionId']:[])]})){
       const value=payload[name];if(value!==undefined&&(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!allowed.includes(key))))throw Error('Closed native tool context required');
     }
     if(managed||nativeCustomerControl||nativeSettingsControl||originalHostVmControl){
@@ -496,7 +497,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         if(meta[key]===undefined)continue;
         const sessionId=meta[idKey]??payload.context?.sessionId;
         if(typeof meta[key]!=='string'||meta[key].length>4096||!path.isAbsolute(meta[key])||typeof sessionId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId))throw Error('Bound harness session path required');
-        harnessPaths.push({value:meta[key],allowed:[path.join(storageRoot,'agents',receipt.agentId,'sessions',sessionId),...(deviceMetrics?[]:[path.join(storageRoot,'sessions',sessionId)])]});
+        harnessPaths.push({value:meta[key],allowed:[employeeStoragePath(storageRoot, receipt.employeeId, 'sessions', sessionId),...(deviceMetrics?[]:[path.join(storageRoot,'sessions',sessionId)])]});
       }
     }
     let nodes=0;
@@ -504,7 +505,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       if(++nodes>2000||depth>12)throw Error('Bounded native tool input required');
       if(!value||typeof value!=='object')return;
       for(const [key,item]of Object.entries(value)){
-        if(['agentId','agent_id','target_agent_id'].includes(key)&&item!==receipt.agentId)throw Error('Original tool agent required');
+        if(['employeeId','employee_id','target_employee_id'].includes(key)&&item!==receipt.employeeId)throw Error('Original tool agent required');
         if(['workspaceId','workspace_id'].includes(key)&&item!==managed?.workspaceId)throw Error('Original tool workspace required');
         if(['deviceId','device_id','registeredDeviceId'].includes(key)&&!registeredDeviceAllowed(item))throw Error('Original tool device required');
         if(['sessionId','session_id','conversationSessionId'].includes(key)&&item!==undefined){
@@ -534,10 +535,10 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     };
     visit(payload.params.arguments,0);visit(payload.context,0,true);visit(payload._meta,0,true);
   }
-  if(operationId==='providerStreamPublic' && req.body && Object.keys(req.body).some(key=>!['agentId','query','message','sessionId','voiceMode','attachments','queuedMessageId'].includes(key)))throw Error('Unknown native chat input');
+  if(operationId==='providerStreamPublic' && req.body && Object.keys(req.body).some(key=>!['employeeId','query','message','sessionId','voiceMode','attachments','queuedMessageId'].includes(key)))throw Error('Unknown native chat input');
   if(operationId==='activeChatsStream' && req.query.tasksOnly!==undefined)throw Error('Task stream requires separate canonical task scope');
-  if(operationId==='providerStreamPublic' && !sources.some(source=>source.agentId===receipt.agentId))throw Error('Configured guest agent required');
-  if(operationId==='initSession' && !sources.some(source=>source.agentId===receipt.agentId))throw Error('Configured guest agent required');
+  if(operationId==='providerStreamPublic' && !sources.some(source=>source.employeeId===receipt.employeeId))throw Error('Configured guest agent required');
+  if(operationId==='initSession' && !sources.some(source=>source.employeeId===receipt.employeeId))throw Error('Configured guest agent required');
   // Request-local binding established only from an admitted original pending
   // record. Consuming that business record does not revoke this request's scope.
   // A new request has no binding and must still find the original pending record.
@@ -560,16 +561,16 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     const absentNativeRtcDelete=!selectedRtc && operationId==='deleteRemoteDesktopWebRtcSession' &&
       params.sessionId===desktopSessionId && typeof params.webrtcSessionId==='string' &&
       Object.keys(params).every(key=>['sessionId','webrtcSessionId'].includes(key)) &&
-      Object.keys(req.query).every(key=>['agentId','deviceId'].includes(key)) &&
+      Object.keys(req.query).every(key=>['employeeId','deviceId'].includes(key)) &&
       (req.body===undefined || Object.keys(req.body).length===0);
     const nativeRtc=absentNativeRtcDelete || nativeDesktopRtcOperations.has(operationId) &&
       params.sessionId===desktopSessionId && selectedRtc?.chatSessionId===desktopSessionId &&
-      selectedRtc.agentId===receipt.agentId;
+      selectedRtc.employeeId===receipt.employeeId;
     for(const sessionId of sessions){
       if(nativeDevicePreview&&sessionId==='device-latest-frame')continue;
       if(sessionId===desktopSessionId&&(nativeConnect||nativeRtc)||nativeDesktopPresentation&&sessionId===params.sessionId)continue;
       assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,
-        authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:getLocalSessionDeviceId()});
+        authorizedEmployeeId:receipt.employeeId,requirePersistedScope:true,authorizedDeviceId:getLocalSessionDeviceId()});
     }
     if(managed&&(tasks.size>0||req.body?.params?.name==='p1_task'||
        operationId==='approveToolPublic'||operationId==='rejectToolPublic')){
@@ -578,12 +579,12 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       const snapshot=await getManagedResourcesSnapshot(storage,{readOnly:true});
       managedTaskIds=new Set(snapshot.tasks.filter(entry=>
         entry.source.workspaceId===managed.workspaceId&&
-        getTaskDefinitionAgentId(entry.task)===receipt.agentId).map(entry=>entry.id));
+        getTaskDefinitionEmployeeId(entry.task)===receipt.employeeId).map(entry=>entry.id));
     }
     if(managedCustomTool){
       const sessionId=[...transportSessions][0];
       if(!managed||transportSessions.size!==1||sessions.size!==1||!sessions.has(sessionId))throw Error('Original custom tool chat required');
-      await assertManagedCustomToolScope({storage,agentId:receipt.agentId,deviceId,
+      await assertManagedCustomToolScope({storage,employeeId:receipt.employeeId,deviceId,
         workspaceId:managed.workspaceId,sessionId,toolId:managedCustomTool.id,args:managedCustomTool.args});
     }
     for(const id of toolResultReads){
@@ -601,12 +602,12 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         const service=container.resolve(TaskService);
         const reviewer=await service.resolveTaskBySessionId(callerSessionId);
         const evidence=reviewer&&await readCustomerGuestAideEvidence({storage,task:reviewer,
-          agentId:receipt.agentId,deviceId,
+          employeeId:receipt.employeeId,deviceId,
           readRoot:taskId=>service.getTaskForLifecycle(taskId),canReadRoot:canReadTask});
         if(!evidence||evidence.sessionId!==callerSessionId||evidence.producerSessionId!==sessionId)
           throw Error('Original tool result chat required');
       }
-      if(!isOwnedToolResult({userDataPath:storageRoot,agentId:receipt.agentId,
+      if(!isOwnedToolResult({userDataPath:storageRoot,employeeId:receipt.employeeId,
         sessionId,deviceId,workspaceId:managed?.workspaceId,toolExecutionId:id,
         requireUniqueMatch:req.body.params.arguments.action==='wait'})){
         if(completionProofReads.has(id))throw Error('Original completion proof required');
@@ -616,13 +617,13 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(['startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera'].includes(operationId)){
       if(typeof req.body?.streamId!=='string'||!params.sessionId)throw Error('Original camera stream required');
       const camera=container.resolve(RemoteCameraService).getStream(req.body.streamId);
-      if(!camera||camera.agentId!==receipt.agentId||camera.sessionId!==params.sessionId)throw Error('Stored camera scope denied');
+      if(!camera||camera.employeeId!==receipt.employeeId||camera.sessionId!==params.sessionId)throw Error('Stored camera scope denied');
     }
     for(const taskId of tasks){
       const task=await container.resolve(TaskService).getTask(taskId);
       if(task&&aideEvidenceRead&&task.source==='aide-experiment'){
         const evidence=await readCustomerGuestAideEvidence({storage,task,
-          agentId:receipt.agentId,deviceId,
+          employeeId:receipt.employeeId,deviceId,
           ...(req.body.params.arguments.action==='get_run'?{requestedRunId:req.body.params.arguments.runId}:{}),
           readRoot:id=>container.resolve(TaskService).getTaskForLifecycle(id),canReadRoot:canReadTask});
         if(evidence)aideEvidence.set(taskId,evidence);else aideEvidence.delete(taskId);
@@ -634,25 +635,25 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       // Recovery after a guest restart must read the original session's durable
       // tool-use receipt before testing this exact approval ID.
       for(const sessionId of sessions){
-        assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:deviceId});
-        await service.rehydratePendingApprovalsForSession(sessionId,receipt.agentId);
+        assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,authorizedEmployeeId:receipt.employeeId,requirePersistedScope:true,authorizedDeviceId:deviceId});
+        await service.rehydratePendingApprovalsForSession(sessionId,receipt.employeeId);
       }
       const pending=service.getPendingApproval(id);
       const bound=isDecisionRequest?decisionScopes.get(id):undefined;
       if(pending){
-        if(pending.agentId!==receipt.agentId||typeof pending.sessionId!=='string'||typeof pending.requestedAt!=='string')throw Error('Original pending approval required');
+        if(pending.employeeId!==receipt.employeeId||typeof pending.sessionId!=='string'||typeof pending.requestedAt!=='string')throw Error('Original pending approval required');
         if(!bound&&pending.status!=='pending')throw Error('Original pending approval required');
         if(bound&&(bound.sessionId!==pending.sessionId||bound.requestedAt!==pending.requestedAt))throw Error('Original approval changed');
       }else if(!bound)throw Error('Original pending approval required');
       const sessionId=pending?.sessionId??bound!.sessionId;
-      assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:deviceId});
+      assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,authorizedEmployeeId:receipt.employeeId,requirePersistedScope:true,authorizedDeviceId:deviceId});
       if(sessions.size && !sessions.has(sessionId))throw Error('Original approval chat required');
       if(isDecisionRequest&&pending&&!bound)decisionScopes.set(id,{sessionId,requestedAt:pending.requestedAt});
     }
     if(selectedRtcId!==undefined){
       if(typeof selectedRtcId!=='string'||!params.sessionId)throw Error('Original signaling session required');
       const rtc=selectedRtc;
-      if(!rtc && !absentNativeRtcDelete || rtc && (rtc.chatSessionId!==params.sessionId || rtc.agentId!==receipt.agentId ||
+      if(!rtc && !absentNativeRtcDelete || rtc && (rtc.chatSessionId!==params.sessionId || rtc.employeeId!==receipt.employeeId ||
           rtc.target?.registeredDeviceId && !registeredDeviceAllowed(rtc.target.registeredDeviceId) ||
           rtc.target?.primaryLaptopDeviceId && rtc.target.primaryLaptopDeviceId!==deviceId ||
           rtc.target?.workspaceId && rtc.target.workspaceId!==inventoryPartition))throw Error('Stored signaling scope denied');
@@ -663,12 +664,12 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(JSON.stringify(readCustomerGuestLocalOwner())!==JSON.stringify(owner))throw Error('Guest owner changed');
   };
   await check();
-  bindCustomerGuestConsoleReceipt(req,{agentId:receipt.agentId,deviceId,...(managed?{workspaceId:managed.workspaceId}:{}),assertCurrent:check,
+  bindCustomerGuestConsoleReceipt(req,{employeeId:receipt.employeeId,deviceId,...(managed?{workspaceId:managed.workspaceId}:{}),assertCurrent:check,
     canReadTask,
-    canReadSession:(sessionId:string,agentId:string)=>{
-      if(agentId!==receipt.agentId)return false;
+    canReadSession:(sessionId:string,employeeId:string)=>{
+      if(employeeId!==receipt.employeeId)return false;
       if(nativeDesktopPresentation&&sessionId===params.sessionId)return true;
-      try{assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:deviceId});return true;}catch{return false;}
+      try{assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,authorizedEmployeeId:receipt.employeeId,requirePersistedScope:true,authorizedDeviceId:deviceId});return true;}catch{return false;}
     }});
   // Revoke long-lived SSE/data streams when enrollment, SDK custody or stored chat changes.
   let checking=false;

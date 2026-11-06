@@ -2,7 +2,7 @@ const STORAGE_KEY = 'aglit:queued-message-outbox:v1';
 
 export type DurableQueuedMessage = {
   sessionId: string;
-  agentId: string | null;
+  employeeId: string | null;
   clientMessageId: string;
   message: string;
   createdAt: number;

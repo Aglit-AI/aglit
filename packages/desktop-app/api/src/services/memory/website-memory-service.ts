@@ -1,10 +1,11 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 /**
  * Website Memory Service
  *
  * CRUD operations for website-specific memories. These memories are stored per-agent
  * and are associated with URL keys (domain + path, e.g., "github.com/user/repo").
  *
- * Storage path: ~/.aglit-ai/agents/{agentId}/memories/website-memories.json
+ * Storage path: ~/.aglit-ai/agents/{employeeId}/memories/website-memories.json
  */
 
 import * as fs from 'fs';
@@ -104,8 +105,8 @@ export function extractUrlKey(url: string): string {
 /**
  * Get the directory where memory files are stored for an agent.
  */
-function getMemoryDir(agentId: string): string {
-  const memoryDir = path.join(PathManager.getUserDataPath(), 'agents', agentId, MEMORY_DIR_NAME);
+function getMemoryDir(employeeId: string): string {
+  const memoryDir = employeeStoragePath(PathManager.getUserDataPath(), employeeId, MEMORY_DIR_NAME);
   try {
     if (!fs.existsSync(memoryDir)) {
       fs.mkdirSync(memoryDir, { recursive: true });
@@ -119,16 +120,16 @@ function getMemoryDir(agentId: string): string {
 /**
  * Get the full path to the website memories file for an agent.
  */
-function getMemoryFilePath(agentId: string): string {
-  return path.join(getMemoryDir(agentId), MEMORY_FILE_NAME);
+function getMemoryFilePath(employeeId: string): string {
+  return path.join(getMemoryDir(employeeId), MEMORY_FILE_NAME);
 }
 
 /**
  * Load all website memories from storage for an agent.
  */
-async function loadStorage(agentId: string): Promise<WebsiteMemoriesStorage> {
+async function loadStorage(employeeId: string): Promise<WebsiteMemoriesStorage> {
   try {
-    const filePath = getMemoryFilePath(agentId);
+    const filePath = getMemoryFilePath(employeeId);
     if (!fs.existsSync(filePath)) {
       return {};
     }
@@ -147,37 +148,37 @@ async function loadStorage(agentId: string): Promise<WebsiteMemoriesStorage> {
 /**
  * Save all website memories to storage for an agent.
  */
-async function saveStorage(agentId: string, storage: WebsiteMemoriesStorage): Promise<void> {
-  const filePath = getMemoryFilePath(agentId);
+async function saveStorage(employeeId: string, storage: WebsiteMemoriesStorage): Promise<void> {
+  const filePath = getMemoryFilePath(employeeId);
   await fsPromises.writeFile(filePath, JSON.stringify(storage, null, 2), 'utf-8');
 }
 
 /**
  * Get all memories for a specific domain within an agent.
  */
-export async function getWebsiteMemories(agentId: string, domain: string): Promise<EntityMemory[]> {
+export async function getWebsiteMemories(employeeId: string, domain: string): Promise<EntityMemory[]> {
   const normalizedDomain = domain.toLowerCase();
-  const storage = await loadStorage(agentId);
+  const storage = await loadStorage(employeeId);
   return storage[normalizedDomain] || [];
 }
 
 /**
  * Get all website memories organized by domain for an agent.
  */
-export async function getAllWebsiteMemories(agentId: string): Promise<WebsiteMemoriesStorage> {
-  return loadStorage(agentId);
+export async function getAllWebsiteMemories(employeeId: string): Promise<WebsiteMemoriesStorage> {
+  return loadStorage(employeeId);
 }
 
 /**
  * Create a new memory for a website domain within an agent.
  */
 export async function createWebsiteMemory(
-  agentId: string,
+  employeeId: string,
   domain: string,
   content: string
 ): Promise<EntityMemory> {
   const normalizedDomain = domain.toLowerCase();
-  const storage = await loadStorage(agentId);
+  const storage = await loadStorage(employeeId);
   const now = new Date().toISOString();
 
   const memory: EntityMemory = {
@@ -192,7 +193,7 @@ export async function createWebsiteMemory(
   }
   storage[normalizedDomain].push(memory);
 
-  await saveStorage(agentId, storage);
+  await saveStorage(employeeId, storage);
   return memory;
 }
 
@@ -201,13 +202,13 @@ export async function createWebsiteMemory(
  * Returns null if the memory was not found.
  */
 export async function updateWebsiteMemory(
-  agentId: string,
+  employeeId: string,
   domain: string,
   memoryId: string,
   content: string
 ): Promise<EntityMemory | null> {
   const normalizedDomain = domain.toLowerCase();
-  const storage = await loadStorage(agentId);
+  const storage = await loadStorage(employeeId);
 
   if (!storage[normalizedDomain]) {
     return null;
@@ -222,7 +223,7 @@ export async function updateWebsiteMemory(
   memory.content = content;
   memory.updatedAt = new Date().toISOString();
 
-  await saveStorage(agentId, storage);
+  await saveStorage(employeeId, storage);
   return memory;
 }
 
@@ -231,12 +232,12 @@ export async function updateWebsiteMemory(
  * Returns true if deleted, false if not found.
  */
 export async function deleteWebsiteMemory(
-  agentId: string,
+  employeeId: string,
   domain: string,
   memoryId: string
 ): Promise<boolean> {
   const normalizedDomain = domain.toLowerCase();
-  const storage = await loadStorage(agentId);
+  const storage = await loadStorage(employeeId);
 
   if (!storage[normalizedDomain]) {
     return false;
@@ -254,7 +255,7 @@ export async function deleteWebsiteMemory(
     delete storage[normalizedDomain];
   }
 
-  await saveStorage(agentId, storage);
+  await saveStorage(employeeId, storage);
   return true;
 }
 
@@ -263,14 +264,14 @@ export async function deleteWebsiteMemory(
  * Used by the respond_to_user tool to create/update/delete memories in one operation.
  */
 export async function applyWebsiteMemoryUpdates(
-  agentId: string,
+  employeeId: string,
   updates: WebsiteMemoryUpdate[]
 ): Promise<void> {
   if (!updates || updates.length === 0) {
     return;
   }
 
-  const storage = await loadStorage(agentId);
+  const storage = await loadStorage(employeeId);
   const now = new Date().toISOString();
 
   for (const update of updates) {
@@ -319,22 +320,22 @@ export async function applyWebsiteMemoryUpdates(
     }
   }
 
-  await saveStorage(agentId, storage);
+  await saveStorage(employeeId, storage);
 }
 
 /**
  * Clear all memories for a specific domain within an agent.
  */
-export async function clearWebsiteMemories(agentId: string, domain: string): Promise<void> {
+export async function clearWebsiteMemories(employeeId: string, domain: string): Promise<void> {
   const normalizedDomain = domain.toLowerCase();
-  const storage = await loadStorage(agentId);
+  const storage = await loadStorage(employeeId);
   delete storage[normalizedDomain];
-  await saveStorage(agentId, storage);
+  await saveStorage(employeeId, storage);
 }
 
 /**
  * Clear all website memories for an agent (use with caution).
  */
-export async function clearAllWebsiteMemories(agentId: string): Promise<void> {
-  await saveStorage(agentId, {});
+export async function clearAllWebsiteMemories(employeeId: string): Promise<void> {
+  await saveStorage(employeeId, {});
 }

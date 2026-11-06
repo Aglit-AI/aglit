@@ -33,7 +33,7 @@ request -> expand public HTTP settings -> KV/CORS/auth middleware -> existing ro
 ## Public build asset aliases
 
 Workers Assets serves `/assets/*`, `/remote-access/assets/*` and
-`/employees/assets/*` directly. `static-asset-redirects` maps the two legacy
+`/devices/assets/*` directly. `static-asset-redirects` maps the two legacy
 prefixes to `/assets/*` with internal 200 rewrites; `copy-chat-dist.cjs` publishes
 it as `_redirects` alongside `static-asset-headers` as `_headers`.
 

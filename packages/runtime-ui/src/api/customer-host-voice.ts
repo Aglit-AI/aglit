@@ -14,14 +14,14 @@ class NativeGuestVoiceSocket extends EventTarget implements WebSocket {
  onerror:((this:WebSocket,event:Event)=>unknown)|null=null;
  onclose:((this:WebSocket,event:CloseEvent)=>unknown)|null=null;
  onmessage:((this:WebSocket,event:MessageEvent)=>unknown)|null=null;
- private agentId:string|undefined;private lease:Lease|undefined;private opening:Promise<Lease>;private delivery:Promise<void>=Promise.resolve();
- constructor(query?:Omit<CustomerHostVoiceQuery,'agentId'>){
+ private employeeId:string|undefined;private lease:Lease|undefined;private opening:Promise<Lease>;private delivery:Promise<void>=Promise.resolve();
+ constructor(query?:Omit<CustomerHostVoiceQuery,'employeeId'>){
   super();
   this.opening=(async()=>{
    const bridge=customerHostBridge();if(!isCustomerHostGuestView()||!bridge?.openVoice)throw Error('Native mini computer voice is unavailable');
-   const agentId=await customerHostConfiguredAgent();this.agentId=agentId;
+   const employeeId=await customerHostConfiguredAgent();this.employeeId=employeeId;
    if(this.readyState===this.CLOSED)throw Error('Voice connection cancelled');
-   const lease=await bridge.openVoice({agentId,...query},event=>this.receive(event));
+   const lease=await bridge.openVoice({employeeId,...query},event=>this.receive(event));
    this.lease=lease;if(this.readyState===this.CLOSED)lease.close();return lease;
   })();
   void this.opening.catch(()=>this.fail());
@@ -69,8 +69,8 @@ class NativeGuestVoiceSocket extends EventTarget implements WebSocket {
    if(text!==undefined){
     const message=JSON.parse(text) as Record<string,unknown>;
     if(message?.type==='config'){
-      if(!message.agentId||message.agentId==='root-agent')message.agentId=this.agentId;
-      if(message.transcriptionOnly===true){delete message.sessionId;delete message.activeSessionId;delete message.activeAgentId;}
+      if(!message.employeeId||message.employeeId==='root-agent')message.employeeId=this.employeeId;
+      if(message.transcriptionOnly===true){delete message.sessionId;delete message.activeSessionId;delete message.activeEmployeeId;}
       text=JSON.stringify(message);
     }
    }
@@ -79,4 +79,4 @@ class NativeGuestVoiceSocket extends EventTarget implements WebSocket {
   }).catch(()=>this.fail()).finally(()=>{this.bufferedAmount=Math.max(0,this.bufferedAmount-size);if(captured instanceof Uint8Array)captured.fill(0);});
  }
 }
-export const createCustomerHostVoiceSocket=(query?:Omit<CustomerHostVoiceQuery,'agentId'>):WebSocket=>new NativeGuestVoiceSocket(query);
+export const createCustomerHostVoiceSocket=(query?:Omit<CustomerHostVoiceQuery,'employeeId'>):WebSocket=>new NativeGuestVoiceSocket(query);

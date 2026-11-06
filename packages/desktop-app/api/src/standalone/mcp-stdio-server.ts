@@ -72,7 +72,7 @@ if (process.argv.includes('--sdk-capabilities')) {
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
-const DEFAULT_AGENT_ID = 'executive-assistant';
+const DEFAULT_EMPLOYEE_ID = 'executive-assistant';
 const SDK_TOOL_TIMEOUT_MS = 2147483647;
 const SDK_TRANSPORT_WATCHDOG_MS =
   Number.parseInt(process.env.AGLIT_MCP_SDK_TRANSPORT_WATCHDOG_MS || '', 10) || 60_000;
@@ -598,7 +598,7 @@ const getConfiguredMaxToolResponseSize = (): number | null | undefined => {
 
 // Parse command line arguments
 const args = process.argv.slice(2);
-let agentId = DEFAULT_AGENT_ID;
+let employeeId = DEFAULT_EMPLOYEE_ID;
 let agentVersion: string | undefined;
 let sessionPath: string | undefined;
 let sessionIdArg: string | undefined;
@@ -606,8 +606,8 @@ let useDesktopApprovals = false;
 let deployCanary = false;
 
 for (let i = 0; i < args.length; i++) {
-  if (args[i] === '--agent-id' && i + 1 < args.length) {
-    agentId = args[i + 1];
+  if (args[i] === '--employee-id' && i + 1 < args.length) {
+    employeeId = args[i + 1];
   } else if (args[i] === '--version' && i + 1 < args.length) {
     agentVersion = args[i + 1];
   } else if (args[i] === '--session-path' && i + 1 < args.length) {
@@ -624,11 +624,11 @@ for (let i = 0; i < args.length; i++) {
   }
 }
 
-if (deployCanary && agentId === 'root-agent')
+if (deployCanary && employeeId === 'root-agent')
   throw new Error('Deployment verification requires a configured non-root employee');
 
 process.stderr.write(
-  `🔵 [MCP Stdio] Parsed args - Agent: ${agentId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}, UseDesktopApprovals: ${useDesktopApprovals}\n`
+  `🔵 [MCP Stdio] Parsed args - Agent: ${employeeId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}, UseDesktopApprovals: ${useDesktopApprovals}\n`
 );
 
 const resolveApiBase = (): URL => {
@@ -889,7 +889,7 @@ const resolveSessionMcpToolIds = (configured: string[]): string[] =>
 const fetchToolsForMcp = async (toolIds: string[]): Promise<any[]> => {
   const toolsUrlBase = resolveTargetUrl('/user/tools');
   toolsUrlBase.searchParams.set('minimalSchema', 'true');
-  toolsUrlBase.searchParams.set('agentId', agentId);
+  toolsUrlBase.searchParams.set('employeeId', employeeId);
   if (toolIds.length > 0) {
     toolsUrlBase.searchParams.set('toolIds', toolIds.join(','));
   }
@@ -939,9 +939,9 @@ async function getAgentConfig() {
   if (deployCanary)
     throw new Error('Deploy canary cannot fetch configuration through a root SDK tool');
   try {
-    const response = await makeHttpRequest(`/agents/${encodeURIComponent(agentId)}`);
+    const response = await makeHttpRequest(`/agents/${encodeURIComponent(employeeId)}`);
     const agentResponse = response?.agent;
-    if (response?.success !== true || !agentResponse || agentResponse.id !== agentId ||
+    if (response?.success !== true || !agentResponse || agentResponse.id !== employeeId ||
         !agentResponse.toolIdToAgentSpecificToolContext ||
         typeof agentResponse.toolIdToAgentSpecificToolContext !== 'object' ||
         Array.isArray(agentResponse.toolIdToAgentSpecificToolContext) ||
@@ -999,7 +999,7 @@ async function ensureSessionPath(): Promise<string | undefined> {
       try {
         const derivedPath = await resolveMcpStdioSessionPath({
           userDataPath: PathManager.getUserDataPath(),
-          agentId,
+          employeeId,
           sessionId: candidateSessionId,
           explicitSessionPath: sessionPath ?? process.env.AGLIT_SESSION_PATH,
         });
@@ -1026,7 +1026,7 @@ function setupMCPHandlers(server: Server) {
     try {
       await refreshActiveServerPort();
       process.stderr.write(
-        `🔍 [MCP Stdio] Fetching tools for agent: ${agentId}${agentVersion ? ` version: ${agentVersion}` : ''}\n`
+        `🔍 [MCP Stdio] Fetching tools for agent: ${employeeId}${agentVersion ? ` version: ${agentVersion}` : ''}\n`
       );
       process.stderr.write(`🔍 [MCP Stdio] Backend URL: ${API_BASE_DISPLAY}\n`);
       // Settings and catalog resolution are independent authenticated reads. Overlap them
@@ -1273,7 +1273,7 @@ function setupMCPHandlers(server: Server) {
       });
 
       process.stderr.write(
-        `✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${agentId} names=${tools.map((tool: { name?: string }) => tool.name).join(',')}\n`
+        `✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${employeeId} names=${tools.map((tool: { name?: string }) => tool.name).join(',')}\n`
       );
       logVerbatimToolSchemas(
         tools.map(tool => ({
@@ -1298,7 +1298,7 @@ function setupMCPHandlers(server: Server) {
   });
 
   server.setRequestHandler(asMcpRequestSchema(CallToolRequestSchema), async (request: any) => {
-    return runWithLoggingContext({ sessionId: mcpSessionId, agentId }, async () => {
+    return runWithLoggingContext({ sessionId: mcpSessionId, employeeId }, async () => {
       try {
         const aliasName = request.params.name;
         const resolvedName = resolveOriginalToolName(aliasName);
@@ -1386,15 +1386,14 @@ function setupMCPHandlers(server: Server) {
         const effectiveSessionPath = deployCanary ? undefined : await ensureSessionPath();
 
         process.stderr.write(
-          `📡 [MCP Stdio] POST local-http:/agents/${agentId}${agentVersion ? `/${agentVersion}` : ''}/tools/execute\n`
+          `📡 [MCP Stdio] POST local-http:/agents/${employeeId}/tools/execute\n`
         );
         process.stderr.write(`🔑 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
         process.stderr.write(`📂 [MCP Stdio] Session path: ${effectiveSessionPath || 'NONE'}\n`);
 
         const requestedToolExecutionId = randomUUID();
         const executeToolRequest: Parameters<typeof executeTool>[0] = {
-          agentId,
-          agentVersion,
+          employeeId,
           timeoutMs: SDK_TOOL_TIMEOUT_MS,
           request: {
             jsonrpc: '2.0',
@@ -1410,7 +1409,7 @@ function setupMCPHandlers(server: Server) {
             },
             context: {
               sessionId: mcpSessionId,
-              agentId: agentId,
+              employeeId: employeeId,
             },
             _meta: {
               source: 'mcp_stdio',
@@ -1463,7 +1462,7 @@ function setupMCPHandlers(server: Server) {
         const normalizedResult = normalizeToolResult(response as ToolExecutionResponse);
         const configuredMaxToolResponseSize = getConfiguredMaxToolResponseSize();
         const limitedResult = await responseSizeLimiter.apply(normalizedResult, {
-          agentId,
+          employeeId,
           sessionId: mcpSessionId,
           sessionPath: effectiveSessionPath,
           toolId,
@@ -1517,7 +1516,7 @@ async function main() {
     process.stderr.write(`\n⏰ [MCP Stdio] Startup timestamp: ${new Date().toISOString()}\n`);
     process.stderr.write(`📍 [MCP Stdio] Script started: ${__filename}\n`);
     process.stderr.write(
-      `🚀 [MCP Stdio] Starting MCP server for agent: ${agentId}${agentVersion ? ` (version: ${agentVersion})` : ' (latest)'}\n`
+      `🚀 [MCP Stdio] Starting MCP server for agent: ${employeeId}${agentVersion ? ` (version: ${agentVersion})` : ' (latest)'}\n`
     );
     process.stderr.write(`🆔 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
     process.stderr.write(`📂 [MCP Stdio] Session path: ${sessionPath || 'NONE'}\n`);
@@ -1532,7 +1531,7 @@ async function main() {
     // Load agent configuration - check env var first (fastest), then fetch in background
     // Use agent ID as default name, update later if fetch succeeds
     process.stderr.write(`🔍 [MCP Stdio] Loading agent configuration...\n`);
-    agentName = agentId.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase()); // Convert agent-id to Agent Id
+    agentName = employeeId.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase()); // Convert employee-id to Agent Id
 
     // Check for agent config - prefer file (avoids Windows ENAMETOOLONG), fall back to env var
     const configFilePath = process.env.AGLIT_AGENT_CONFIG_FILE;
@@ -1586,14 +1585,14 @@ async function main() {
     // Validate version if specified
     if (agentVersion && agentVersion !== 'latest') {
       try {
-        const versionsUrl = resolveTargetUrl(`/agents/${agentId}/versions`).toString();
+        const versionsUrl = resolveTargetUrl(`/agents/${employeeId}/versions`).toString();
         const versionsResponse = await makeHttpRequest(versionsUrl);
 
         const availableVersions =
           versionsResponse.availableVersions?.map((v: any) => v.version) || [];
         if (!availableVersions.includes(agentVersion)) {
           process.stderr.write(
-            `⚠️  [MCP Stdio] Warning: Version ${agentVersion} not found for agent ${agentId}\n`
+            `⚠️  [MCP Stdio] Warning: Version ${agentVersion} not found for agent ${employeeId}\n`
           );
           process.stderr.write(
             `📋 [MCP Stdio] Available versions: ${availableVersions.join(', ')}\n`
@@ -1601,7 +1600,7 @@ async function main() {
           process.stderr.write(`🔄 [MCP Stdio] Falling back to latest version\n`);
         } else {
           process.stderr.write(
-            `✅ [MCP Stdio] Version ${agentVersion} validated for agent ${agentId}\n`
+            `✅ [MCP Stdio] Version ${agentVersion} validated for agent ${employeeId}\n`
           );
         }
       } catch (error) {
@@ -1641,7 +1640,7 @@ async function main() {
       `\n✅ [MCP Stdio] MCP server connected via stdio (total startup: ${totalDuration}ms, process age: ${Math.round(process.uptime() * 1000)}ms)\n`
     );
     process.stderr.write(
-      `📋 [MCP Stdio] Agent: ${agentName} (${agentId}${agentVersion ? ` v${agentVersion}` : ' latest'})\n`
+      `📋 [MCP Stdio] Agent: ${agentName} (${employeeId}${agentVersion ? ` v${agentVersion}` : ' latest'})\n`
     );
     process.stderr.write(
       `🔧 [MCP Stdio] Use this server with Claude Desktop by adding it to your config\n`

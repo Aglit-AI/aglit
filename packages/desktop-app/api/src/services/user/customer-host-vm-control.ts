@@ -57,7 +57,7 @@ async function scope(storage: FileStorageManager) {
 async function assertIntentSession(deps: Parameters<typeof authorizeCustomerGuestSession>[0],
   original: Awaited<ReturnType<typeof scope>>, intent: Intent) {
   try {
-    if (intent.actor !== original.receipt.agentId) throw denied();
+    if (intent.actor !== original.receipt.employeeId) throw denied();
     await authorizeCustomerGuestSession(deps, intent.session);
     const current = await scope(deps.storage);
     if (current.mailbox !== original.mailbox || current.snapshot !== original.snapshot) throw denied();
@@ -101,7 +101,7 @@ export async function exchangeCustomerHostVmControl(deps: Parameters<typeof auth
   }
   const intent = mailbox.records.get(input.request_id);
   if (!mailbox.lease || mailbox.lease.id !== input.lease_id || !intent || intent.lease !== input.lease_id ||
-      !intent.delivered || intent.actor !== current.receipt.agentId) throw conflict();
+      !intent.delivered || intent.actor !== current.receipt.employeeId) throw conflict();
   if (input.outcome === 'accepted') {
     if (mailbox.lease.seen + heartbeatMs <= now || intent.expires_at <= now ||
         intent.status !== 'queued' && intent.status !== 'accepted') throw conflict();
@@ -119,7 +119,7 @@ export async function exchangeCustomerHostVmControl(deps: Parameters<typeof auth
 function requestId(owner: CustomerHostVmControlOwner, context: ToolExecutionContext): string {
   // Stable across a guest process restart; the host's native journal can reject an
   // old execution even after this deliberately non-replaying memory queue clears.
-  const bytes = createHash('sha256').update(JSON.stringify([key(owner), context.agentId, context.sessionId, context.id])).digest().subarray(0, 16);
+  const bytes = createHash('sha256').update(JSON.stringify([key(owner), context.employeeId, context.sessionId, context.id])).digest().subarray(0, 16);
   bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
   const value = bytes.toString('hex');
   return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
@@ -135,9 +135,9 @@ async function requestVmControl(deps: Parameters<typeof authorizeCustomerGuestSe
       ['x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image'].some(name => args[name] !== undefined && typeof args[name] !== 'string'))
     throw new LocalHostTargetError(400, 'invalid_host_vm_control_input');
   if(args.operation==='resize' ? !Number.isInteger(args.disk_gb)||Number(args.disk_gb)<64||Number(args.disk_gb)>1024 : args.disk_gb!==undefined)throw new LocalHostTargetError(400,'invalid_vm_resize_input');
-  if (!context?.id || context.id.length > 256 || !context.agentId || !context.sessionId || context.employeeTaskDelegation || context.persistExecution === false || context.abortSignal?.aborted) throw denied();
+  if (!context?.id || context.id.length > 256 || !context.employeeId || !context.sessionId || context.employeeTaskDelegation || context.persistExecution === false || context.abortSignal?.aborted) throw denied();
   const before = await scope(deps.storage);
-  if (context.agentId !== before.receipt.agentId) throw denied();
+  if (context.employeeId !== before.receipt.employeeId) throw denied();
   await authorizeCustomerGuestSession(deps, context.sessionId);
   const current = await scope(deps.storage);
   if (before.snapshot !== current.snapshot || context.abortSignal?.aborted) throw denied();
@@ -146,18 +146,18 @@ async function requestVmControl(deps: Parameters<typeof authorizeCustomerGuestSe
   const state = available ? mailbox.lease!.state : unavailable;
   let intent: Intent | undefined;
   if (args.operation === 'status') {
-    const own = [...mailbox.records.values()].filter(value => value.actor === context.agentId && value.session === context.sessionId);
+    const own = [...mailbox.records.values()].filter(value => value.actor === context.employeeId && value.session === context.sessionId);
     intent = own[own.length - 1];
   } else {
     const id = requestId(current.owner, context);
     intent = mailbox.records.get(id);
-    if (intent && (intent.actor !== context.agentId || intent.session !== context.sessionId || intent.execution !== context.id || intent.operation !== args.operation || intent.disk_gb !== args.disk_gb)) throw conflict();
+    if (intent && (intent.actor !== context.employeeId || intent.session !== context.sessionId || intent.execution !== context.id || intent.operation !== args.operation || intent.disk_gb !== args.disk_gb)) throw conflict();
     if (!intent) {
       if (!available || !mailbox.lease || (args.operation === 'resize' ? !state.disk?.canResize || Number(args.disk_gb)<state.disk.diskGB+1 : args.operation === 'stop' ? !state.canStop : !state.canRestart))
         throw new LocalHostTargetError(503, 'original_host_vm_action_unavailable');
       if (mailbox.records.size >= maximumRecords || [...mailbox.records.values()].some(value => value.status === 'queued')) throw conflict();
       intent = { request_id: id, operation: args.operation as 'stop' | 'restart' | 'resize', ...(args.operation==='resize'?{disk_gb:args.disk_gb as number}:{}), status: 'queued', expires_at: now + intentMs,
-        actor: context.agentId, session: context.sessionId, execution: context.id, lease: mailbox.lease.id, delivered: false, created: now };
+        actor: context.employeeId, session: context.sessionId, execution: context.id, lease: mailbox.lease.id, delivered: false, created: now };
       mailbox.records.set(id, intent);
     }
   }

@@ -13,15 +13,15 @@ import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 type Choice = components['schemas']['PublicApiChatStarChoice'];
 type Ref = Omit<Choice, 'starred'>;
 export const chatStarIdentity = (ref: Ref): string =>
-  JSON.stringify([ref.deviceId, ref.agentId, ref.sessionId]);
+  JSON.stringify([ref.deviceId, ref.employeeId, ref.sessionId]);
 export const resolveChatStarRef = (
   summary: P1ChatConversationSummary,
   fallback: { deviceId?: string | null }
 ): Ref | null => {
   const context = summary.sessionContext as Record<string, unknown> | undefined;
   const deviceId = typeof context?.deviceId === 'string' ? context.deviceId : fallback.deviceId;
-  return deviceId && summary.agentId && summary.id
-    ? { deviceId, agentId: summary.agentId, sessionId: summary.id }
+  return deviceId && summary.employeeId && summary.id
+    ? { deviceId, employeeId: summary.employeeId, sessionId: summary.id }
     : null;
 };
 export const isChatStarred = (
@@ -45,9 +45,9 @@ function readNativeStarChoices(deviceId: string): Choice[] {
   const value: unknown = JSON.parse(localStorage.getItem(nativeStarsKey(deviceId)) ?? '[]');
   if (!Array.isArray(value) || value.length > 1000 || value.some(choice =>
     !choice || typeof choice !== 'object' || Array.isArray(choice) ||
-    Object.keys(choice).some(key => !['deviceId', 'agentId', 'sessionId', 'starred'].includes(key)) ||
-    choice.deviceId !== deviceId || typeof choice.agentId !== 'string' || !choice.agentId ||
-    choice.agentId.length > 256 || typeof choice.sessionId !== 'string' || !choice.sessionId ||
+    Object.keys(choice).some(key => !['deviceId', 'employeeId', 'sessionId', 'starred'].includes(key)) ||
+    choice.deviceId !== deviceId || typeof choice.employeeId !== 'string' || !choice.employeeId ||
+    choice.employeeId.length > 256 || typeof choice.sessionId !== 'string' || !choice.sessionId ||
     choice.sessionId.length > 256 || typeof choice.starred !== 'boolean'
   )) throw new Error('Invalid local star preferences');
   return value as Choice[];
@@ -189,7 +189,7 @@ export function useChatStars(
         try {
           const response = await getRuntimeAPI().getChat(
             choice.sessionId,
-            choice.agentId,
+            choice.employeeId,
             { includeMessages: false, includeToolExecutions: false },
             choice.deviceId
           );
@@ -200,7 +200,7 @@ export function useChatStars(
           loaded.push({
             ...chat,
             id: choice.sessionId,
-            agentId: choice.agentId,
+            employeeId: choice.employeeId,
             messageCount: chat.messageCount ?? chat.messages?.length ?? 0,
             toolExecutionCount: chat.toolExecutionCount ?? chat.toolExecutions?.length ?? 0,
             hasErrors: chat.hasErrors ?? false,

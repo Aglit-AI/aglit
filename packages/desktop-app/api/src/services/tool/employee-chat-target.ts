@@ -4,12 +4,12 @@ import type { ToolExecutionContext } from './tool-provider-types';
 export function assertLocalEmployeeChatTarget(input: {
   task: Task;
   workspaceId: string;
-  sourceAgentId: string;
+  sourceEmployeeId: string;
   runtimeDeviceId: string;
-  targetAgentId: string;
+  targetEmployeeId: string;
   targetSessionId?: string;
 }): void {
-  const { task, workspaceId, sourceAgentId, runtimeDeviceId, targetAgentId, targetSessionId } =
+  const { task, workspaceId, sourceEmployeeId, runtimeDeviceId, targetEmployeeId, targetSessionId } =
     input;
   const delegation = task.delegatedExecution;
   const metadata = (
@@ -29,11 +29,11 @@ export function assertLocalEmployeeChatTarget(input: {
     !workspaceId ||
     task.workspaceId !== workspaceId ||
     delegation.taskId !== task.id ||
-    delegation.employeeAgentId !== sourceAgentId ||
+    delegation.employeeId !== sourceEmployeeId ||
     !runtimeDeviceId ||
     delegation.employeeDeviceId !== runtimeDeviceId ||
     !delegation.managerDeviceId ||
-    !delegation.managerAgentId ||
+    !delegation.managerEmployeeId ||
     !delegation.originSessionId
   ) {
     throw new Error(
@@ -42,7 +42,7 @@ export function assertLocalEmployeeChatTarget(input: {
   }
   if (
     delegation.managerDeviceId !== runtimeDeviceId &&
-    (targetAgentId === delegation.managerAgentId || targetSessionId === delegation.originSessionId)
+    (targetEmployeeId === delegation.managerEmployeeId || targetSessionId === delegation.originSessionId)
   ) {
     throw new Error(
       "p1_chat cannot deliver to this task's remote manager device. Local session IDs do not authorize remote delivery. " +
@@ -55,7 +55,7 @@ export async function assertEmployeeChatDispatch(
   args: Record<string, unknown>,
   context: ToolExecutionContext
 ): Promise<void> {
-  if (!context.agentId || !context.sessionId) {
+  if (!context.employeeId || !context.sessionId) {
     throw new Error('Explicit caller agent and session scope are required for chat dispatch.');
   }
   const { container } = await import('tsyringe');
@@ -63,7 +63,7 @@ export async function assertEmployeeChatDispatch(
   const { readSessionConfig } = await import('../chat/chat-history-service');
   const storage = container.resolve(FileStorageManager);
   const config = readSessionConfig(
-    storage.getFullFilePath(['agents', context.agentId, 'sessions', context.sessionId])
+    storage.getFullFilePath(['agents', context.employeeId, 'sessions', context.sessionId])
   );
   if (!config)
     throw new Error('The caller session scope is unavailable. No chat action was performed.');
@@ -76,9 +76,9 @@ export async function assertEmployeeChatDispatch(
   assertLocalEmployeeChatTarget({
     task,
     workspaceId: typeof config.workspaceId === 'string' ? config.workspaceId : '',
-    sourceAgentId: context.agentId,
+    sourceEmployeeId: context.employeeId,
     runtimeDeviceId,
-    targetAgentId: typeof args.agent_id === 'string' ? args.agent_id.trim() : context.agentId,
+    targetEmployeeId: typeof args.employee_id === 'string' ? args.employee_id.trim() : context.employeeId,
     targetSessionId:
       typeof args.session_id === 'string'
         ? args.session_id.trim()

@@ -4,7 +4,7 @@ import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
 export type PendingRemoteNewChatLaunch = {
   sessionId: string;
-  agentId: string | null;
+  employeeId: string | null;
   deviceId?: string | null;
   accountScopeKey?: string | null;
   message: string;
@@ -32,7 +32,7 @@ export const matchesRemoteNewChatLaunchScope = (
     sessionId: string;
     deviceId?: string | null;
     accountScopeKey?: string | null;
-    agentId?: string | null;
+    employeeId?: string | null;
   }
 ): boolean => Boolean(
   launch &&
@@ -40,7 +40,7 @@ export const matchesRemoteNewChatLaunchScope = (
   normalizeLaunchScopeId(launch.sessionId) === normalizeLaunchScopeId(scope.sessionId) &&
   normalizeLaunchScopeId(launch.deviceId) === normalizeLaunchScopeId(scope.deviceId) &&
   normalizeLaunchScopeId(launch.accountScopeKey) === normalizeLaunchScopeId(scope.accountScopeKey) &&
-  normalizeLaunchScopeId(launch.agentId) === normalizeLaunchScopeId(scope.agentId)
+  normalizeLaunchScopeId(launch.employeeId) === normalizeLaunchScopeId(scope.employeeId)
 );
 
 type RemoteNewChatLaunchState = {

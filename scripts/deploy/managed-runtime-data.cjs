@@ -29,7 +29,7 @@ function runtimeDataBase64(repoRoot, deviceId) {
       forwardingMailbox: entry.emailTaskTriggers.forwardingMailbox,
     },
     agentEmailBoxes: entry.agentEmailBoxes?.map(box => ({
-      agentId: box.agentId,
+      employeeId: box.employeeId,
       actualEmail: box.actualEmail,
       emailAlias: box.emailAlias,
     })),

@@ -86,7 +86,6 @@ import {
   REMOTE_SESSION_ID_STORAGE_KEY,
   REMOTE_SESSION_MAP_STORAGE_KEY,
   REMOTE_SESSION_TOKEN_STORAGE_KEY,
-  ROOT_AGENT_ID,
   SIGNING_KEYS_STORAGE_KEY,
   SharedKeychainModule,
   inferSigningAlgorithm,
@@ -118,12 +117,12 @@ import { logPushDiagnostic } from './notifications/mobilePushRegistration';
 import { NotificationRecipientUpdateError, updateMobileNotificationRecipient } from './notifications/mobileNotificationRecipientEnrollment';
 import { clearMobileNotificationTrust, readMobileNotificationEnvelope, reconcileMobileNotificationAccount, setVerifiedMobileNotificationTrust, verifyMobileNotificationSource } from './notifications/mobileNotificationTrust';
 import { sha256 } from '@noble/hashes/sha256';
-import { parseCompositeAgentId } from './lib/mobileAppHelpers';
+import { parseCompositeEmployeeId } from './lib/mobileAppHelpers';
 import { toAbsoluteUrl } from './lib/mobilePreviewHelpers';
 import { buildMobileRemoteChatUrl } from './lib/mobileRemoteRoutes';
 import { createMobilePublicApiClient } from './lib/publicApiClient';
 import { parseDeepLink } from './links/mobileDeepLinks';
-import { normalizeAgentIdForMatch } from './links/mobileWebNavigation';
+import { normalizeEmployeeIdForMatch } from './links/mobileWebNavigation';
 import {
   buildMobileNotificationResponseDeepLink,
   buildMobileNotificationResponseKey,
@@ -163,7 +162,7 @@ import {
 import {
   type MobileEmployeeRouteTarget,
   isMobileEmployeeRouteTargetChange,
-  resolveMobileEmployeeRouteAgentId,
+  resolveMobileEmployeeRouteEmployeeId,
 } from './utils/mobileRemoteRouteChange';
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
@@ -247,7 +246,7 @@ function parseScopedMobileChatUrl(url: string): ScopedMobileChatTarget | null {
     return null;
   }
   return {
-    agentId: target.agentId?.trim() || '',
+    employeeId: target.employeeId?.trim() || '',
     title: 'Chat',
     deviceId,
     surface: 'chat',
@@ -624,7 +623,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         signingKeysRef.current?.privateKeyBase64 &&
         encryptionKeysRef.current?.privateKeyBase64
       );
-      const routeKey = [target.deviceId, target.agentId, target.sessionId ?? ''].join('|');
+      const routeKey = [target.deviceId, target.employeeId, target.sessionId ?? ''].join('|');
       const isAlreadySelected = activeRemoteDeviceIdRef.current === target.deviceId;
       if (
         isAlreadySelected &&
@@ -962,7 +961,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     remoteSessionByDevice
   );
   // The authenticated shared shell resolves the selected device's primary agent.
-  const mobileWebRouteAgentId = '';
+  const mobileWebRouteEmployeeId = '';
   // A partial restore can retain remote keys and session ids while public auth
   // still needs a native sign-in. Keep that recovered remote state, but never
   // mount the authenticated WebView until public auth is ready. Otherwise the
@@ -996,12 +995,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return null;
     }
     return {
-      agentId: mobileWebRouteAgentId,
+      employeeId: mobileWebRouteEmployeeId,
       title: 'Chat',
       deviceId: mobileWebChatDeviceId,
       surface: 'chat',
     };
-  }, [hasSession, initialLinkHydrationReady, mobileWebChatDeviceId, mobileWebRouteAgentId]);
+  }, [hasSession, initialLinkHydrationReady, mobileWebChatDeviceId, mobileWebRouteEmployeeId]);
 
   const {
     clearAuthState,
@@ -1312,13 +1311,37 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     }
   }, [remoteEmployeeAccount]);
   const [remoteSettingsRevision, setRemoteSettingsRevision] = useState(0);
-  const pendingRemoteSettings = useRef<{ account: string; deviceId: string; agentId: string } | null>(null);
+  const pendingRemoteSettings = useRef<{ account: string; deviceId: string; employeeId: string } | null>(null);
+  const nativeEmployeeToolRef = useRef<ReturnType<typeof createMobileEmployeeTool> | undefined>(undefined);
   const mobileEmployeeComputers = useMemo(() => {
     if (!localComputers.computers || !remoteEmployeeAccount) return localComputers.computers;
     const roster = () => {
       const value = mobileRosterRef.current;
       if (value.account !== remoteEmployeeAccount || value.owner !== remoteEmployeeAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
       return value.devices;
+    };
+    const openRemoteEmployee = (id: string, employeeId: string) => {
+      const target: ScopedMobileChatTarget = { deviceId: id, employeeId, title: 'Chat', surface: 'chat' };
+      activeRemoteDeviceIdRef.current = id;
+      setActiveRemoteDeviceId(id);
+      void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, id).catch(() => {});
+      const session = remoteSessionByDeviceRef.current[id];
+      applyRemoteSessionForDevice(id, session?.serverPublicKey ? { sessionId: session.sessionId, sessionToken: session.sessionToken, serverPublicKey: session.serverPublicKey } : null, { reloadWebView: false, updateWebView: false });
+      scopedChatTargetRef.current = target;
+      setScopedChatTarget(target);
+      setNotificationChatTarget(null);
+      setLaunchScopedChatTarget(target);
+      setExternalLaunchRevision(value => value + 1);
+      persistScopedMobileChatTarget(target, remoteEmployeeAccount);
+      localComputers.close();
+    };
+    const inspectEmployee = async (id: string) => {
+      if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');
+      const tool = nativeEmployeeToolRef.current;
+      if (!tool) throw new Error('Employee settings unavailable');
+      const target = await tool.inspectEmployee(id);
+      if (nativeEmployeeToolRef.current !== tool || target.deviceId !== id || !roster().some(device => device.deviceId === id)) throw new Error('Employee account changed');
+      return target;
     };
     return { ...localComputers.computers,
       async listRemote() {
@@ -1330,29 +1353,26 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         return { employees: devices.map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}) })) };
       },
       async editRemote({ id }: { id: string }) {
-        const device = roster().find(device => device.deviceId === id);
-        if (!device) throw new Error('Employee unavailable');
-        await this.selectRemote({ id });
-        pendingRemoteSettings.current = { account: remoteEmployeeAccount, deviceId: id, agentId: device.agentEmailBoxes?.[0]?.agentId || ROOT_AGENT_ID };
+        const { employeeId } = await inspectEmployee(id);
+        openRemoteEmployee(id, employeeId);
+        pendingRemoteSettings.current = { account: remoteEmployeeAccount, deviceId: id, employeeId };
         setRemoteSettingsRevision(value => value + 1);
       },
       async selectRemote({ id }: { id: string }) {
+        if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');
         pendingRemoteSettings.current = null;
-        const device = roster().find(device => device.deviceId === id);
-        if (!device) throw new Error('Employee unavailable');
-        const target: ScopedMobileChatTarget = { deviceId: id, agentId: device.agentEmailBoxes?.[0]?.agentId || ROOT_AGENT_ID, title: 'Chat', surface: 'chat' };
-        activeRemoteDeviceIdRef.current = id;
-        setActiveRemoteDeviceId(id);
-        void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, id).catch(() => {});
-        const session = remoteSessionByDeviceRef.current[id];
-        applyRemoteSessionForDevice(id, session?.serverPublicKey ? { sessionId: session.sessionId, sessionToken: session.sessionToken, serverPublicKey: session.serverPublicKey } : null, { reloadWebView: false, updateWebView: false });
-        scopedChatTargetRef.current = target;
-        setScopedChatTarget(target);
-        setNotificationChatTarget(null);
-        setLaunchScopedChatTarget(target);
-        setExternalLaunchRevision(value => value + 1);
-        persistScopedMobileChatTarget(target, remoteEmployeeAccount);
-        localComputers.close();
+        // The authenticated device route resolves its installed employee. Navigation
+        // must also remain available when ensureSession needs that route to verify.
+        openRemoteEmployee(id, '');
+      },
+      async removeRemote({ id }: { id: string }) {
+        if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');
+        const tool = nativeEmployeeToolRef.current;
+        if (!tool) throw new Error('Employee removal unavailable');
+        await tool.removeRegistration(id);
+        if (nativeEmployeeToolRef.current !== tool || mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
+        const devices = await loadRemoteDevices();
+        if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount || devices.some(device => device.deviceId === id)) throw new Error('Employee removal could not be verified');
       },
     };
   }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice, loadRemoteDevices, setActiveRemoteDeviceId]);
@@ -1360,7 +1380,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const target = pendingRemoteSettings.current;
     if (target && target.account !== remoteEmployeeAccount) { pendingRemoteSettings.current = null; return; }
     if (!target || !isMobileWebViewRenderReady || mobileWebChatDeviceId !== target.deviceId) return;
-    chatWebViewRef.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent('aglit-remote-agent-settings-request',{detail:${JSON.stringify({ agentId: target.agentId })}}));true;`);
+    chatWebViewRef.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent('aglit-remote-agent-settings-request',{detail:${JSON.stringify({ employeeId: target.employeeId })}}));true;`);
     pendingRemoteSettings.current = null;
   }, [isMobileWebViewRenderReady, mobileWebChatDeviceId, remoteEmployeeAccount, remoteSettingsRevision]);
   const computerToken = useMemo(() => ExpoCrypto.randomUUID(), [mobileComputerAccount]);
@@ -1371,7 +1391,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     send: script => chatWebViewRef.current?.injectJavaScript(script),
   }) : null, [localComputers.computers, mobileEmployeeComputers, computerToken, mobileComputerAccount]);
 
-  const effectiveMobileWebRouteAgentId = mobileWebRouteAgentId;
+  const effectiveMobileWebRouteEmployeeId = mobileWebRouteEmployeeId;
   const effectiveMobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
     if (!hasSession || !initialLinkHydrationReady || !mobileWebChatDeviceId) {
       return null;
@@ -1383,13 +1403,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return scopedChatTarget;
     }
     return {
-      agentId: effectiveMobileWebRouteAgentId,
+      employeeId: effectiveMobileWebRouteEmployeeId,
       title: 'Chat',
       deviceId: mobileWebChatDeviceId,
       surface: 'chat',
     };
   }, [
-    effectiveMobileWebRouteAgentId,
+    effectiveMobileWebRouteEmployeeId,
     hasSession,
     initialLinkHydrationReady,
     mobileWebChatDeviceId,
@@ -1401,7 +1421,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const notificationLaunchRouteKey = notificationChatTarget
     ? [
         notificationChatTarget.deviceId,
-        notificationChatTarget.agentId,
+        notificationChatTarget.employeeId,
         notificationChatTarget.sessionId,
         notificationChatTarget.mode,
         notificationChatTarget.audit,
@@ -1411,7 +1431,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const scopedLaunchRouteKey = launchScopedChatTarget
     ? [
         launchScopedChatTarget.deviceId,
-        launchScopedChatTarget.agentId,
+        launchScopedChatTarget.employeeId,
         launchScopedChatTarget.sessionId,
         launchScopedChatTarget.mode,
         launchScopedChatTarget.audit,
@@ -1423,9 +1443,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return null;
     }
     const cachedSource = webViewSourceCacheRef.current;
-    if (
-      cachedSource
-    ) {
+    // Keep the document stable during native state updates, but let an explicit
+    // recovery reload build a fresh source and cache-busting URL.
+    if (cachedSource && cachedSource.reloadKey === webViewReloadKey) {
       return cachedSource.source;
     }
     if (!initialLinkHydrationReady || !mobileWebChatDeviceId) {
@@ -1456,7 +1476,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       launchTarget,
       deviceId: mobileWebChatDeviceId,
     });
-    const scopedUri = buildMobileRemoteChatUrl(routeTarget?.agentId ?? effectiveMobileWebRouteAgentId, {
+    const scopedUri = buildMobileRemoteChatUrl(routeTarget?.employeeId ?? effectiveMobileWebRouteEmployeeId, {
       deviceId: mobileWebChatDeviceId,
       sessionId: routeTarget?.sessionId,
       mode: routeTarget?.mode,
@@ -1497,7 +1517,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }, [
     buildAuthHeaders,
     externalLaunchRevision,
-    effectiveMobileWebRouteAgentId,
+    effectiveMobileWebRouteEmployeeId,
     hasNoAccessibleEmployees,
     hasSession,
     initialLinkHydrationReady,
@@ -1521,7 +1541,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return null;
     }
     return buildMobileRemoteChatUrl(
-      effectiveMobileWebChatTarget?.agentId ?? effectiveMobileWebRouteAgentId,
+      effectiveMobileWebChatTarget?.employeeId ?? effectiveMobileWebRouteEmployeeId,
       {
         deviceId: mobileWebChatDeviceId,
         sessionId: effectiveMobileWebChatTarget?.sessionId,
@@ -1531,7 +1551,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       }
     );
   }, [
-    effectiveMobileWebRouteAgentId,
+    effectiveMobileWebRouteEmployeeId,
     effectiveMobileWebChatTarget,
     hasSession,
     mobileWebChatDeviceId,
@@ -1582,7 +1602,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         renderedChatTarget: effectiveMobileWebChatTarget,
         surfaceMode: 'chat',
         remoteDeviceId: mobileWebChatDeviceId,
-        parseCompositeAgentId,
+        parseCompositeEmployeeId,
         remoteSessionIdToRestore: mobileWebRemoteSession?.sessionId ?? null,
         remoteSessionTokenToRestore: mobileWebRemoteSession?.sessionToken ?? null,
         verifiedIdentityToRestore: mobileWebRemoteSession?.verifiedAccountId === userEmail?.trim().toLowerCase() &&
@@ -1619,7 +1639,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (!isMobileWebViewRenderReady || !cached || cached.launchRevision === externalLaunchRevision || !mobileWebChatDeviceId) return;
     const target = notificationChatTarget ?? launchScopedChatTarget;
     if (!target || target.deviceId?.trim() !== mobileWebChatDeviceId) return;
-    const url = buildMobileRemoteChatUrl(target.agentId ?? effectiveMobileWebRouteAgentId, {
+    const url = buildMobileRemoteChatUrl(target.employeeId ?? effectiveMobileWebRouteEmployeeId, {
       deviceId: mobileWebChatDeviceId, sessionId: target.sessionId, mode: target.mode,
       audit: target.audit, loginToken: target.loginToken,
     });
@@ -1635,7 +1655,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
       })(); true;
     `)) cached.launchRevision = externalLaunchRevision;
-  }, [externalLaunchRevision, isMobileWebViewRenderReady, mobileWebChatDeviceId, notificationChatTarget, launchScopedChatTarget, effectiveMobileWebRouteAgentId, mobileWebBridgeScript]);
+  }, [externalLaunchRevision, isMobileWebViewRenderReady, mobileWebChatDeviceId, notificationChatTarget, launchScopedChatTarget, effectiveMobileWebRouteEmployeeId, mobileWebBridgeScript]);
 
   const acceptWebSessionSnapshot = useCallback(
     async (value: unknown): Promise<boolean> => {
@@ -2248,8 +2268,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         ));
         return false;
       }
-      const notificationAgentId =
-        typeof notificationData.agentId === 'string' ? notificationData.agentId.trim() : '';
+      const notificationEmployeeId =
+        typeof notificationData.employeeId === 'string' ? notificationData.employeeId.trim() : '';
       const notificationSessionId =
         typeof notificationData.sessionId === 'string' ? notificationData.sessionId.trim() : '';
       const notificationDeviceId =
@@ -2321,14 +2341,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         if (
           notificationType !== 'tool_approval_required' ||
           !toolExecutionId ||
-          !notificationAgentId ||
+          !notificationEmployeeId ||
           !notificationDeviceId
         ) {
           console.warn('[Notifications] Ignoring incomplete approval action payload', {
             actionIdentifier,
             notificationType,
             hasToolExecutionId: Boolean(toolExecutionId),
-            hasAgentId: Boolean(notificationAgentId),
+            hasEmployeeId: Boolean(notificationEmployeeId),
             hasDeviceId: Boolean(notificationDeviceId),
           });
           return false;
@@ -2387,10 +2407,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
             actionIdentifier,
             typeof userText === 'string' ? userText : null
           ) ?? '';
-        if (!replyText || !notificationAgentId || !notificationSessionId || !notificationDeviceId) {
+        if (!replyText || !notificationEmployeeId || !notificationSessionId || !notificationDeviceId) {
           console.warn('[Notifications] Ignoring incomplete native reply payload', {
             hasReply: Boolean(replyText),
-            hasAgentId: Boolean(notificationAgentId),
+            hasEmployeeId: Boolean(notificationEmployeeId),
             hasSessionId: Boolean(notificationSessionId),
             hasDeviceId: Boolean(notificationDeviceId),
           });
@@ -2398,7 +2418,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         }
         try {
           const replyPayload = {
-            agentId: notificationAgentId,
+            employeeId: notificationEmployeeId,
             query: replyText,
             message: replyText,
             sessionId: notificationSessionId,
@@ -2466,9 +2486,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       if (!parsedTarget || parsedTarget.type !== 'session') {
         return false;
       }
-      const payloadAgentId =
-        typeof notificationData.agentId === 'string' ? notificationData.agentId.trim() : '';
-      const target = payloadAgentId ? { ...parsedTarget, agentId: payloadAgentId } : parsedTarget;
+      const payloadEmployeeId =
+        typeof notificationData.employeeId === 'string' ? notificationData.employeeId.trim() : '';
+      const target = payloadEmployeeId ? { ...parsedTarget, employeeId: payloadEmployeeId } : parsedTarget;
 
       const targetDeviceId =
         target.deviceId?.trim() ||
@@ -2503,7 +2523,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
 
       setExternalLaunchRevision(value => value + 1);
       setNotificationChatTarget({
-        agentId: target.agentId,
+        employeeId: target.employeeId,
         title: 'Session',
         deviceId: targetDeviceId,
         sessionId: target.sessionId,
@@ -2653,7 +2673,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         deviceId: currentSelection.selectedDeviceId,
       });
       const previousScopedTarget = scopedChatTargetRef.current;
-      const agentId = resolveMobileEmployeeRouteAgentId(route, previousScopedTarget);
+      const employeeId = resolveMobileEmployeeRouteEmployeeId(route, previousScopedTarget);
       const durableRouteSessionId = normalizeDurableMobileChatSessionId(route.sessionId);
       const sameEmployeeScope = previousScopedTarget?.deviceId === route.deviceId;
       // Keep a previous session only for computer/terminal proof surfaces. New-chat
@@ -2664,7 +2684,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           ? previousScopedTarget.sessionId
           : undefined);
       const nextScopedChatTarget: ScopedMobileChatTarget = {
-        agentId,
+        employeeId,
         title: 'Chat',
         deviceId: route.deviceId,
         ...(preservedSessionId ? { sessionId: preservedSessionId } : {}),
@@ -2811,7 +2831,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       const value = mobileRosterRef.current;
       if (value.account !== remoteEmployeeAccount || value.owner !== remoteEmployeeAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
       return value.devices.map(device => ({ id: device.deviceId, name: device.deviceName,
-        team: device.employeeTeam?.name || 'Personal Team', teamId: device.employeeTeam?.id,
+        team: device.employeeTeam?.name, teamId: device.employeeTeam?.id, teamKind: device.employeeTeam?.kind,
         registrationType: device.registrationType, shared: device.shared }));
     },
     async (deviceId, signal, interactive = true) => {
@@ -2887,6 +2907,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
     }
   ) : undefined, [remoteEmployeeAccount, getNativeEmployeeContext, persistRemoteSessionMap]);
+  nativeEmployeeToolRef.current = nativeEmployeeTool;
   const nativeBrowserSessionBridge = useMemo(() => {
     const origin = browserAccountOrigin(REMOTE_SURFACE_HOST_URL);
     if (!remoteEmployeeAccount || !nativeEmployeeTool || !origin) return undefined;
@@ -2997,7 +3018,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     setChatReady: handleMobileWebViewRenderReady,
     markChatHtmlTargetFailed: noop,
     setActiveChat: noop,
-    normalizeAgentIdForMatch,
+    normalizeEmployeeIdForMatch,
     setNotificationsEnabled,
     activeRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
@@ -3069,7 +3090,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           id: pendingReply.id,
           responseKey: pendingReply.responseKey ?? null,
           sessionId: targetSessionId,
-          agentId: target.agentId,
+          employeeId: target.employeeId,
           message: pendingReply.message.trim(),
           createdAt: Date.now(),
         })};
@@ -3116,7 +3137,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       await open({
         title: 'Chat', surface: 'chat', mode: 'chat',
         deviceId: invitation.conversation.deviceId,
-        agentId: invitation.conversation.agentId,
+        employeeId: invitation.conversation.employeeId,
         sessionId: invitation.conversation.sessionId,
       });
     }

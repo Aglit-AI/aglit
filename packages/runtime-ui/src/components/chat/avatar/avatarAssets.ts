@@ -1,0 +1,27 @@
+import { getAssetPath } from '../../../utils/assets';
+import { resolveSessionAssetSrc, fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
+const bundledLucasGif = new URL('../../../assets/avatars/lucas-transparent-idle-v2.gif', import.meta.url).href;
+const bundledOfficeBackground = new URL('../../../assets/avatars/lucas-office-v1.png', import.meta.url).href;
+
+export function avatarAssetSource(url: string): string {
+  // The shared UI bundles its default character on web, Desktop, Host and mobile.
+  if (url === '/models/lucas-transparent-idle-v2.gif') return bundledLucasGif;
+  if (url === '/models/lucas-office-v1.png') return bundledOfficeBackground;
+  if (url.startsWith('/models/')) {
+    const resolved = getAssetPath(url);
+    if (typeof location !== 'undefined' && /^https?:$/.test(location.protocol) && !resolved.includes('/remote-access/')) return new URL(url, location.origin).href;
+    return resolved;
+  }
+  return resolveSessionAssetSrc([url]) ?? url;
+}
+export async function downloadAvatarAsset(url: string, name: string): Promise<void> {
+  const bytes = await fetchArrayBufferWithSignedHeaders(avatarAssetSource(url));
+  const blob = new Blob([bytes]);
+  const localUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = localUrl;
+  const extension = url.split(/[?#]/)[0].match(/\.(gif|png|jpe?g|webp|vrm)$/i)?.[0] ?? '.bin';
+  link.download = (name.replace(/[^a-z0-9_-]/gi, '-').slice(0, 80) || 'avatar') + extension;
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(localUrl), 1000);
+}

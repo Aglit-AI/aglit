@@ -473,7 +473,7 @@ if os.path.lexists(jobs):
    except ProcessLookupError: continue
    except OSError: raise RuntimeError('Original invocation process closure unavailable')
    raise RuntimeError('Guest provider work must finish before initial source activation')
- fields={'streamId','agentId','sessionId','taskId','sessionPath','startTime','pid','ownerProcessPid','status','provider','model','codexSessionId','grokSessionId','lastActivity','prewarm','hiddenUntilUserMessage','awaitingUserMessage','pausedByUser','finalized','hasPendingApproval','releasedAt','releaseReason'}
+ fields={'streamId','employeeId','sessionId','taskId','sessionPath','startTime','pid','ownerProcessPid','status','provider','model','codexSessionId','grokSessionId','lastActivity','prewarm','hiddenUntilUserMessage','awaitingUserMessage','pausedByUser','finalized','hasPendingApproval','releasedAt','releaseReason'}
  with os.scandir(jobs) as entries:
   for index,entry in enumerate(entries):
    if index>=128: raise RuntimeError('Bounded original invocation registry required')
@@ -499,9 +499,9 @@ if os.path.lexists(jobs):
    # retaining unknown or held work. History is observed, never removed here.
    if not isinstance(record,dict) or set(record)-fields or record.get('status') not in ('released','stopped','ended'): raise RuntimeError('Guest provider work must finish before initial source activation')
    if record.get('pausedByUser') is not False or record.get('hasPendingApproval') is not False or type(record.get('finalized')) is not bool or any(record.get(key) is not None and record.get(key) is not False for key in ('prewarm','hiddenUntilUserMessage','awaitingUserMessage')): raise RuntimeError('Guest provider work must finish before initial source activation')
-   for key in ('streamId','agentId','sessionId'):
+   for key in ('streamId','employeeId','sessionId'):
     if not isinstance(record.get(key),str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',record[key]): raise RuntimeError('Original invocation session required')
-   if entry.name!=record['streamId']+'.json' or record.get('sessionPath')!=os.path.join(root,'agents',record['agentId'],'sessions',record['sessionId']): raise RuntimeError('Original invocation session required')
+   if entry.name!=record['streamId']+'.json' or record.get('sessionPath')!=os.path.join(root,'agents',record['employeeId'],'sessions',record['sessionId']): raise RuntimeError('Original invocation session required')
    directory(record['sessionPath'])
    for key in ('pid','ownerProcessPid'):
     if type(record.get(key)) is not int or not 1<record[key]<2147483648: raise RuntimeError('Original invocation process required')

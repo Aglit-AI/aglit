@@ -1795,6 +1795,36 @@ $Result | ConvertTo-Json -Compress
   }
 
   async getDisplays(): Promise<DisplayInfo[]> {
+    // Pointer dispatch calls this for every display-relative event. In the
+    // native app, use the live topology instead of spawning PowerShell and
+    // loading Windows.Forms on every hover, click and drag sample.
+    try {
+      const { screen } = require('electron') as typeof import('electron');
+      if (screen) {
+        const primaryId = screen.getPrimaryDisplay().id;
+        const displays = screen.getAllDisplays().sort((left, right) => {
+          if ((left.id === primaryId) !== (right.id === primaryId)) {
+            return left.id === primaryId ? -1 : 1;
+          }
+          return String(left.id).localeCompare(String(right.id), undefined, { numeric: true });
+        });
+        if (displays.length > 0) {
+          return displays.map((display, index) => {
+            // Native Windows input uses physical pixels; Electron bounds are
+            // DIP coordinates, including on mixed-DPI and negative-origin screens.
+            const bounds = screen.dipToScreenRect(null, display.bounds);
+            return {
+              id: String(index + 1),
+              resolution: `${bounds.width}x${bounds.height}`,
+              primary: display.id === primaryId,
+              bounds,
+            };
+          });
+        }
+      }
+    } catch {
+      // Non-Electron API processes retain the native PowerShell fallback.
+    }
     try {
       const screenDisplays = await this.runPowerShellJsonWithoutUser32<
         Array<{

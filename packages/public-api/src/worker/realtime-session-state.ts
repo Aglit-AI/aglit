@@ -17,7 +17,7 @@ export type CloudflareRealtimeSessionRecord = {
   participantEmail?: string;
   deviceId: string;
   chatSessionId: string;
-  agentId: string;
+  employeeId: string;
   streamId?: string;
   sessionPurpose?: 'control';
   inputChannelMode?: 'per-viewer';

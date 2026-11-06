@@ -7,7 +7,7 @@ const { transformSync } = require('esbuild');
 
 function fixture(nativeId, native = true) {
   const window = new EventTarget();
-  window.location = new URL('https://console.aglit.ai/employees/current-device/chats/current-chat');
+  window.location = new URL('https://console.aglit.ai/devices/current-device/chats/current-chat');
   window.__AGLIT_REMOTE_DEVICE_ID__ = nativeId;
   const values = new Map();
   window.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
@@ -15,15 +15,15 @@ function fixture(nativeId, native = true) {
     pushState(state, _, url) { this.replaceState(state, _, url); } };
   window.setTimeout = () => 0;
   const eventName = 'aglit:remote-route-change';
-  const devicePath = id => '/employees/' + id + '/chats';
+  const devicePath = id => '/devices/' + id + '/chats';
   const imports = {
     '@aglit-ai/types': { REMOTE_ROUTE_CHANGED_EVENT: eventName,
       buildRemoteBrowserRoutePath: (_, input) => devicePath(input.employeeId) + (input.sessionId ? '/' + input.sessionId : '') },
     '@aglit-ai/public-api-client/browser-native-bootstrap': { getNativeRemoteDeviceId: () => native ? window.__AGLIT_REMOTE_DEVICE_ID__ : null },
     '../config/api': { buildCanonicalRemoteDevicePath: devicePath,
-      buildCanonicalRemoteDeviceViewPath: (id, view) => '/employees/' + id + '/' + view },
+      buildCanonicalRemoteDeviceViewPath: (id, view) => '/devices/' + id + '/' + view },
     '../config/remote-route-paths': { matchRemoteRoute: pathname => {
-      const match = /^\/employees\/([^/]+)\/chats(?:\/([^/]+))?$/.exec(pathname);
+      const match = /^\/devices\/([^/]+)\/chats(?:\/([^/]+))?$/.exec(pathname);
       return { matched: Boolean(match), deviceId: match?.[1] ?? null, sessionId: match?.[2] ?? null, page: match?.[2] ? 'chat' : 'new-chat' };
     } },
     '../utils/mobileEmbed': { detectMobileEmbed: () => native },

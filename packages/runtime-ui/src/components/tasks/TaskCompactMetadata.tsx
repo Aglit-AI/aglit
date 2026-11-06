@@ -88,7 +88,7 @@ export function getTaskAssigneeName(
 ) {
   const context = summary.sessionContext as Record<string, unknown> | undefined;
   const deviceId = typeof context?.deviceId === 'string' ? context.deviceId : '';
-  return deviceId ? names?.get(`${deviceId}:${summary.agentId}`) : undefined;
+  return deviceId ? names?.get(`${deviceId}:${summary.employeeId}`) : undefined;
 }
 
 export function TaskAssigneeAvatar({ name }: { name?: string }) {

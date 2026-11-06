@@ -14,14 +14,14 @@ import { executeTool } from './useToolsAPI';
 type TaskTitleLookupScope = {
   taskId?: string | null;
   sessionId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
   deviceId?: string | null;
 };
 
 const usePersistedTaskPresentationQuery = ({
   taskId,
   sessionId,
-  agentId,
+  employeeId,
   deviceId,
 }: TaskTitleLookupScope) => {
   const normalizedTaskId = taskId?.trim() || '';
@@ -30,13 +30,13 @@ const usePersistedTaskPresentationQuery = ({
     taskId: normalizedTaskId,
     sessionId: normalizedSessionId,
   });
-  const normalizedAgentId = agentId?.trim() || '';
+  const normalizedEmployeeId = employeeId?.trim() || '';
   const normalizedDeviceId = deviceId?.trim() || '';
   const identity = useTaskQueryIdentity();
   const isVisible = useDocumentVisibility();
   const queryClient = useQueryClient();
   const queryKey = [
-    'tasks', 'display-title', lookupId, normalizedDeviceId, normalizedAgentId, identity.key,
+    'tasks', 'display-title', lookupId, normalizedDeviceId, normalizedEmployeeId, identity.key,
   ];
   useLiveTaskChanges(
     Boolean(lookupId) && identity.ready,
@@ -62,7 +62,7 @@ const usePersistedTaskPresentationQuery = ({
         },
         x_aglit_ai_tool_reason: 'UI: Resolve task chat title',
         x_aglit_ai_risk_score: 10,
-        ...(normalizedAgentId ? { agentId: normalizedAgentId } : {}),
+        ...(normalizedEmployeeId ? { employeeId: normalizedEmployeeId } : {}),
         ...(normalizedDeviceId ? { deviceId: normalizedDeviceId } : {}),
       });
       if (!result.success && isMissingTaskPresentation(result.error)) {

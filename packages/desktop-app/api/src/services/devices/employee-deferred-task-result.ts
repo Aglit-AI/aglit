@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { createHash } from 'node:crypto';
 import { promises as fs, constants } from 'node:fs';
 import path from 'node:path';
@@ -8,13 +9,13 @@ const MAX_RESULT_BYTES = 4 * 1024 * 1024;
 
 export async function readEmployeeDeferredTaskResult(
   userDataPath: string,
-  agentId: string,
+  employeeId: string,
   request: EmployeeDeferredResultRequest
 ): Promise<Record<string, unknown>> {
   const sessionId = `${request.taskId}-peer-${createHash('sha256').update(JSON.stringify([
     request.delegation.sourceDeviceId, request.delegation.originSessionId,
   ])).digest('hex').slice(0, 16)}`;
-  const toolUseDir = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId, 'tool-use');
+  const toolUseDir = employeeStoragePath(userDataPath, employeeId, 'sessions', sessionId, 'tool-use');
   const suffix = `_${request.toolExecutionId}.json`;
   const entries = (await fs.readdir(toolUseDir)).filter(name => name.endsWith(suffix));
   if (entries.length !== 1) throw new Error('Exact employee execution unavailable');
@@ -46,7 +47,7 @@ export async function readEmployeeDeferredTaskResult(
     argumentsValue?.action !== 'get_run' ||
     argumentsValue.taskId !== request.taskId ||
     argumentsValue.runId !== request.runId ||
-    metadata?.agentId !== agentId ||
+    metadata?.employeeId !== employeeId ||
     (metadata.id !== undefined && metadata.id !== request.toolExecutionId) ||
     (metadata.sessionId !== undefined && metadata.sessionId !== sessionId)
   ) throw new Error('Employee execution scope mismatch');

@@ -9,6 +9,7 @@ function fixture({unresolved=false,deny=false,unknownCreate=false}={}){
  const writes=[],intents=new Set();
  const request=async(route,init)=>{
   const url=new URL(route,'https://api.appstoreconnect.apple.com/v1/'),p=url.pathname,body=init?JSON.parse(init.body):null;
+  assert(p.startsWith('/v1/'),'Review transport requires versioned Apple routes');
   if(init){
    writes.push({p,body});
    if(p==='/v1/appStoreVersions/version-1'){Object.assign(version.attributes,body.data.attributes);return {data:version};}
@@ -83,4 +84,17 @@ test('nonempty or paginated unassigned drafts retain the review guard',async()=>
   const request=async(route,init)=>!init&&route.includes('/reviewSubmissions?')?{data:[draft]}:!init&&route.includes('/unassigned/items?')?items:f.request(route,init);
   await assert.rejects(review({...f,request}),/incomplete Host review|Complete unassigned review/);assert.equal(f.writes.length,0);
  }
+});
+
+test('native review transport accepts Apple 204 but rejects empty 200 and foreign origins',async()=>{
+ const {appleRequest}=require('./mac-store-review.cjs'),{privateKey}=require('node:crypto').generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+ const request=appleRequest({issuerId:'11111111-1111-1111-1111-111111111111',keyId:'ABCDEFGHIJ'},privateKey);
+ const saved=global.fetch;let calls=0,status=204,body='';
+ global.fetch=async()=>{calls++;return {ok:true,status,text:async()=>body};};
+ try{
+  assert.equal(await request('/v1/appStoreVersions/version-1/relationships/build',{method:'PATCH',body:'{}'}),null);
+  status=200;await assert.rejects(request('/v1/appStoreVersions/version-1',{method:'PATCH',body:'{}'}),SyntaxError);
+  const before=calls;await assert.rejects(request('https://unrelated.example/v1/appStoreVersions/version-1',{method:'PATCH',body:'{}'}),/Fixed Apple review endpoint/);assert.equal(calls,before);
+  status=204;body='unexpected';await assert.rejects(request('/v1/appStoreVersions/version-1',{method:'PATCH',body:'{}'}),/Unexpected Apple no-content/);
+ }finally{global.fetch=saved;}
 });

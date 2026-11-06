@@ -67,7 +67,7 @@ export interface components {
             /** Format: email */
             recipientEmail: string;
             deviceId: string;
-            agentId: string;
+            employeeId: string;
             /** Format: uuid */
             sessionId: string;
             /** Format: uuid */

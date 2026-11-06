@@ -157,14 +157,14 @@ export class ConversationSearchService {
       request = pending;
     }
     const results = structuredClone(await request);
-    const profiles = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<{ name: string } | null> }>('AgentManagementService');
+    const profiles = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<{ name: string } | null> }>('EmployeeManagementService');
     const names = new Map<string, string>();
-    for (const agentId of new Set(results.map(result => result.agentId))) {
-      const profile = await profiles.getAgent(agentId, { skipProviderHydration: true });
+    for (const employeeId of new Set(results.map(result => result.employeeId))) {
+      const profile = await profiles.getAgent(employeeId, { skipProviderHydration: true });
       if (!profile?.name?.trim()) throw new Error('Employee profile name unavailable');
-      names.set(agentId, profile.name.trim());
+      names.set(employeeId, profile.name.trim());
     }
-    return results.map(result => ({ ...result, agentName: names.get(result.agentId)! }));
+    return results.map(result => ({ ...result, agentName: names.get(result.employeeId)! }));
   }
 
   async indexAllConversations(): Promise<IndexStats> {
@@ -177,20 +177,20 @@ export class ConversationSearchService {
   }
 
   /** Native title search runs before pagination and needs no copied transcript. */
-  async searchForAgent(query: string, limit: number, agentId: string): Promise<SearchResult[]> {
+  async searchForAgent(query: string, limit: number, employeeId: string): Promise<SearchResult[]> {
     const { listNativeEmployeeConversations } = await import('../provider/codex-session-history');
-    const native = await listNativeEmployeeConversations(this.storageManager, agentId, {
+    const native = await listNativeEmployeeConversations(this.storageManager, employeeId, {
       limit, offset: 0, searchTerm: query,
     });
-    const profiles = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<{ name: string } | null> }>('AgentManagementService');
-    const profile = await profiles.getAgent(agentId, { skipProviderHydration: true });
+    const profiles = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<{ name: string } | null> }>('EmployeeManagementService');
+    const profile = await profiles.getAgent(employeeId, { skipProviderHydration: true });
     if (!profile?.name?.trim()) throw new Error('Employee profile name unavailable');
     const nativeResults: SearchResult[] = native.conversations.map(conversation => ({
-      sessionId: conversation.id, agentId, agentName: profile.name.trim(),
+      sessionId: conversation.id, employeeId, agentName: profile.name.trim(),
       title: conversation.title, snippet: conversation.preview,
       lastActivity: new Date(conversation.lastActivity), score: 0,
     }));
-    const indexed = (await this.search(query, limit)).filter(result => result.agentId === agentId);
+    const indexed = (await this.search(query, limit)).filter(result => result.employeeId === employeeId);
     return [...new Map([...indexed, ...nativeResults].map(result => [result.sessionId, result])).values()]
       .sort((a, b) => b.lastActivity.getTime() - a.lastActivity.getTime()).slice(0, limit);
   }

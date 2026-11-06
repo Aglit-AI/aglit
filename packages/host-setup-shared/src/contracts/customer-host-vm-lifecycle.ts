@@ -28,22 +28,22 @@ export interface CustomerHostVmLifecycleAdapter {
  * readiness and a disconnected transport must never select setup again. */
 export type CustomerHostStartupCheckpoint =
   | {readonly state:'new'}
-  | {readonly state:'configured';readonly agentId:string}
+  | {readonly state:'configured';readonly employeeId:string}
   | {readonly state:'uncertain'};
 export class CustomerHostStartupRecoveryError extends Error {
   constructor(){super('The original mini computer setup checkpoint needs recovery; its apps, accounts and history were preserved');}
 }
 /** A failed, unfinished attempt can continue on its original enrolled computer.
  * Completed or ambiguous records still require their original agent receipt. */
-export function customerHostUnfinishedSetupCheckpoint(configuration?:{readonly state:string;readonly agentId?:string},setupComplete=false):CustomerHostStartupCheckpoint {
-  return !setupComplete && (!configuration || configuration.state==='error'&&configuration.agentId===undefined)
+export function customerHostUnfinishedSetupCheckpoint(configuration?:{readonly state:string;readonly employeeId?:string},setupComplete=false):CustomerHostStartupCheckpoint {
+  return !setupComplete && (!configuration || configuration.state==='error'&&configuration.employeeId===undefined)
     ?{state:'new'}:{state:'uncertain'};
 }
 export function customerHostStartupAction(checkpoint:CustomerHostStartupCheckpoint):'setup'|'resume' {
   if(!checkpoint||typeof checkpoint!=='object'||Array.isArray(checkpoint))throw new CustomerHostStartupRecoveryError();
   if(checkpoint.state==='new'&&Object.keys(checkpoint).join(',')==='state')return 'setup';
-  if(checkpoint.state==='configured'&&Object.keys(checkpoint).sort().join(',')==='agentId,state'&&
-      typeof checkpoint.agentId==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(checkpoint.agentId))return 'resume';
+  if(checkpoint.state==='configured'&&Object.keys(checkpoint).sort().join(',')==='employeeId,state'&&
+      typeof checkpoint.employeeId==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(checkpoint.employeeId))return 'resume';
   throw new CustomerHostStartupRecoveryError();
 }
 
