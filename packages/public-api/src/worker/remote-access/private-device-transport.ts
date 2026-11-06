@@ -6,12 +6,12 @@ export type PrivateDeviceTransportEnv = {
   AGLIT_DEVICE_TRANSPORT?: string;
   /** Deployment-owned ports, never caller-provided destinations. */
   AGLIT_PRIVATE_DEVICE_PORTS?: Record<string, number>;
-  /** Development operator configuration only. Verified HTTPS Tailscale Serve origins. */
+  /** Non-production operator configuration only. Verified HTTPS Tailscale Serve origins. */
   AGLIT_DEV_TAILSCALE_ORIGINS?: Record<string, string>;
 };
 
 export function developmentTailscaleOrigin(env: PrivateDeviceTransportEnv, deviceId: string): string | null {
-  if (env.ENVIRONMENT !== 'development') return null;
+  if (env.ENVIRONMENT !== 'development' && env.ENVIRONMENT !== 'staging') return null;
   const routes = env.AGLIT_DEV_TAILSCALE_ORIGINS;
   if (!routes || !Object.prototype.hasOwnProperty.call(routes, deviceId)) return null;
   const url = new URL(routes[deviceId]);
@@ -26,7 +26,7 @@ export function developmentTailscaleOrigin(env: PrivateDeviceTransportEnv, devic
 }
 
 export function permitsPrivateSshTransport(env: PrivateDeviceTransportEnv, deviceId: string): boolean {
-  if (env.ENVIRONMENT === 'development') return developmentTailscaleOrigin(env, deviceId) !== null;
+  if (env.ENVIRONMENT === 'development' || env.ENVIRONMENT === 'staging') return developmentTailscaleOrigin(env, deviceId) !== null;
   return env.ENVIRONMENT === 'production' && usesPrivateDeviceTransport(env);
 }
 
@@ -43,10 +43,10 @@ export const usesPrivateDeviceTransport = (env: PrivateDeviceTransportEnv): bool
   if (mode && mode !== 'private' && mode !== 'public') {
     throw new Error('Invalid device transport configuration');
   }
-  if (env.ENVIRONMENT === 'production' && mode === 'public' && env.AGLIT_DEPLOYMENT_MODE !== 'self-hosted') {
-    throw new Error('Public device transport is disabled in production');
+  if ((env.ENVIRONMENT === 'production' || env.ENVIRONMENT === 'staging') && mode === 'public' && env.AGLIT_DEPLOYMENT_MODE !== 'self-hosted') {
+    throw new Error('Public device transport is disabled in production and staging');
   }
-  return mode === 'private' || (!mode && env.ENVIRONMENT === 'production');
+  return mode === 'private' || (!mode && (env.ENVIRONMENT === 'production' || env.ENVIRONMENT === 'staging'));
 };
 
 export const privateDevicePort = (env: PrivateDeviceTransportEnv, deviceId: string): number => {

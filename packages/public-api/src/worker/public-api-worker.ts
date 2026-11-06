@@ -1,5 +1,6 @@
+import { privateDevOriginEnv } from '../auth/private-dev-origin';
 import { createAccountAuthRoutes, createNativeAccountAuthRoutes } from '../auth/provider-routes';
-import { deploymentPolicy, validateDeploymentEnvironment, isConfiguredInstallationHostname, type DeploymentEnv } from '../auth/deployment';
+import { deploymentPolicy, validateDeploymentEnvironment, isConfiguredInstallationHostname, isSameHostedEnvironmentOrigin, type DeploymentEnv } from '../auth/deployment';
 import { getAppBaseUrl } from './remote-access/http-security';
 import { isLoopbackHostname, loadStaticChatTemplate } from './remote-access/static-shell';
 import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
@@ -164,6 +165,7 @@ const app = new Hono<{ Bindings: Env; Variables: RemoteAccessApiVariables }>({ s
 app.use('*', async (c, next) => {
   c.env = unpackPublicApiHttpConfig(c.env);
   try {
+    c.env = privateDevOriginEnv(c.req.raw, c.env);
     const policy = deploymentPolicy(c.env);
     if (policy.selfHosted || c.env.ENVIRONMENT === 'production') {
       const missing = validateDeploymentEnvironment(c.env);
@@ -558,10 +560,10 @@ const ALLOWED_ORIGINS = [
 ];
 
 const isAllowedCorsOrigin = (origin: string | undefined, env: Env): origin is string => {
-  if (!origin) {
+  if (!origin || !isSameHostedEnvironmentOrigin(origin, env)) {
     return false;
   }
-  if ([`https://console.${env.DOMAIN_NAME || 'aglit.ai'}`, `https://${env.DOMAIN_NAME || 'aglit.ai'}`, `https://teams.${env.DOMAIN_NAME || 'aglit.ai'}`, ...ALLOWED_ORIGINS].includes(origin)) {
+  if ([env.AGLIT_APP_ORIGIN, `https://console.${env.DOMAIN_NAME || 'aglit.ai'}`, `https://${env.DOMAIN_NAME || 'aglit.ai'}`, `https://teams.${env.DOMAIN_NAME || 'aglit.ai'}`, ...ALLOWED_ORIGINS].includes(origin)) {
     return true;
   }
   try {
@@ -1248,7 +1250,8 @@ app.post('/auth/apple/callback', async c => {
       originHostname = '';
     }
     const isLocalDev = isLocalDevHostname(callbackHostname) || isLocalDevHostname(originHostname);
-    const redirectBase = isLocalDev ? getLocalAppPublicOrigin() : getAppBaseUrl(c.env);
+    const redirectBase = isConfiguredInstallationHostname(callbackHostname, c.env)
+      ? getAppBaseUrl(c.env) : isLocalDev ? getLocalAppPublicOrigin() : getAppBaseUrl(c.env);
 
     return c.redirect(`${redirectBase}/?${redirectParams.toString()}`);
   } catch (error) {

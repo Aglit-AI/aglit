@@ -13,6 +13,7 @@ const DEFAULT_LOCAL_APP_HOSTNAME = `console.${DEFAULT_LOCAL_DEV_DOMAIN_ROOT}`;
 export const LEGACY_LOCAL_APP_HOSTNAME = 'app.localhost';
 const LEGACY_LOCAL_DEV_DOMAIN_ROOT = 'aglit.test';
 const DEFAULT_PRODUCTION_APP_HOST = 'console.aglit.ai';
+const HOSTED_ENVIRONMENT_APP_HOSTNAMES = ['dev.aglit.ai', 'staging.aglit.ai'];
 export const ACCOUNT_SESSION_SYNC_PATH = '/auth/session/sync';
 
 const trimEnvValue = (value: string | undefined | null): string | null => {
@@ -134,6 +135,10 @@ export const isLocalDevDomainHostname = (hostname: string): boolean => {
   const normalized = normalizeHostname(hostname);
   const domainRoot = LOCAL_DEV_DOMAIN_ROOT.trim().toLowerCase();
   return (
+    normalized === 'dev.aglit.ai' ||
+    normalized.endsWith('.dev.aglit.ai') ||
+    normalized === DEFAULT_LOCAL_DEV_DOMAIN_ROOT ||
+    normalized.endsWith(`.${DEFAULT_LOCAL_DEV_DOMAIN_ROOT}`) ||
     normalized === domainRoot ||
     normalized.endsWith(`.${domainRoot}`) ||
     normalized === LEGACY_LOCAL_DEV_DOMAIN_ROOT ||
@@ -151,7 +156,8 @@ export const isLocalAppHostname = (hostname: string): boolean => {
   return (
     normalized === LOCAL_APP_HOSTNAME ||
     normalized === LEGACY_LOCAL_APP_HOSTNAME ||
-    normalized === DEFAULT_LOCAL_APP_HOSTNAME
+    normalized === DEFAULT_LOCAL_APP_HOSTNAME ||
+    normalized === 'dev.aglit.ai'
   );
 };
 
@@ -177,7 +183,8 @@ export const isProductionAppHostname = (hostname: string): boolean => {
 };
 
 export const isBrowserHostedAppHostname = (hostname: string): boolean =>
-  isLocalAppHostname(hostname) || isProductionAppHostname(hostname);
+  isLocalAppHostname(hostname) || isProductionAppHostname(hostname) ||
+  HOSTED_ENVIRONMENT_APP_HOSTNAMES.includes(normalizeHostname(hostname));
 
 export const isVanityWorkspaceHostname = (hostname: string): boolean => {
   const normalized = normalizeHostname(hostname);
@@ -204,7 +211,8 @@ export const isVanityWorkspaceHostname = (hostname: string): boolean => {
 export const isLocalDeviceApiHostname = (hostname: string): boolean => {
   const normalized = normalizeHostname(hostname);
   return (
-    normalized.endsWith('-api.localhost') || normalized.endsWith(`-api.${LOCAL_DEV_DOMAIN_ROOT}`)
+    normalized.endsWith('-api.localhost') || normalized.endsWith('-api.dev.aglit.ai') ||
+    normalized.endsWith('-api.aglit.app') || normalized.endsWith(`-api.${LOCAL_DEV_DOMAIN_ROOT}`)
   );
 };
 
@@ -289,6 +297,7 @@ export const getAllowedLocalAppOrigins = (): string[] => [
       getLocalAppPublicOrigin(),
       `https://${LOCAL_APP_HOSTNAME}:${LOCAL_SUBDOMAIN_PROXY_PORT}`,
       'https://console.aglit.app',
+      'https://dev.aglit.ai',
       'https://console.aglit.test',
       getLocalAppPublicOrigin(LEGACY_LOCAL_APP_HOSTNAME),
       getLocalAppViteOrigin('127.0.0.1'),

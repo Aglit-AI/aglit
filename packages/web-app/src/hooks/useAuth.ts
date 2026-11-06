@@ -1,3 +1,4 @@
+import { privateDevAccountValue } from '../../../types/src/private-dev-account';
 import { useCallback, useEffect, useState } from 'react';
 import type { PublicApiUserResponse } from '@aglit-ai/public-api-client';
 import { getLocalOAuthCallbackOrigin, isLoopbackHostname } from '@aglit-ai/types';
@@ -34,11 +35,11 @@ const OAUTH_STATE_TTL_SECONDS = 5 * 60;
 const X_REQUEST_TOKEN_SECRET_STORAGE_KEY = 'oauth_x_request_token_secrets';
 
 // Google OAuth configuration - loaded from env (root .env.shared), falls back to production
-export const GOOGLE_CLIENT_ID =
+export const GOOGLE_CLIENT_ID = privateDevAccountValue('googleLoginClientId',
   import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ||
-  '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
+  '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com');
 // Apple OAuth configuration - Services ID configured in Apple Developer Portal
-const APPLE_CLIENT_ID = import.meta.env.VITE_APPLE_CLIENT_ID || 'ai.aglit.signin';
+const APPLE_CLIENT_ID = privateDevAccountValue('appleClientId', import.meta.env.VITE_APPLE_CLIENT_ID || 'ai.aglit.signin');
 const FACEBOOK_APP_ID =
   import.meta.env.VITE_FACEBOOK_APP_ID || import.meta.env.VITE_META_APP_ID || '1457037565868722';
 // Default redirect base for OAuth callbacks

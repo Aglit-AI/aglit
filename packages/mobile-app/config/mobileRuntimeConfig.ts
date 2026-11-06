@@ -1,3 +1,4 @@
+import {MOBILE_OAUTH_DEEP_LINK_PREFIX} from './mobileAppIdentity';
 import {readMobileAccountServer} from './accountServerSelection';
 import * as Device from 'expo-device';
 import { NativeModules, Platform } from 'react-native';
@@ -327,12 +328,12 @@ export const IOS_GA_MEASUREMENT_ID =
 export const ANDROID_GA_MEASUREMENT_ID =
   process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_ANDROID || WEB_GA_MEASUREMENT_ID;
 export const GOOGLE_NATIVE_STATE_MARKER = '::native::';
-export const GOOGLE_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/google/callback';
+export const GOOGLE_NATIVE_CALLBACK_URL = `${MOBILE_OAUTH_DEEP_LINK_PREFIX}oauth/google/callback`;
 export const GOOGLE_NATIVE_OAUTH_STATE_TTL_MS = 5 * 60 * 1000;
 export const FACEBOOK_NATIVE_STATE_MARKER = '::facebook-native::';
-export const FACEBOOK_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/facebook/callback';
+export const FACEBOOK_NATIVE_CALLBACK_URL = `${MOBILE_OAUTH_DEEP_LINK_PREFIX}oauth/facebook/callback`;
 export const FACEBOOK_NATIVE_OAUTH_STATE_TTL_MS = 5 * 60 * 1000;
-export const X_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/x/callback';
+export const X_NATIVE_CALLBACK_URL = `${MOBILE_OAUTH_DEEP_LINK_PREFIX}oauth/x/callback`;
 export const X_OAUTH_REQUEST_TTL_MS = 5 * 60 * 1000;
 export const DEFAULT_FACEBOOK_APP_ID = '1457037565868722';
 export const FACEBOOK_APP_ID =

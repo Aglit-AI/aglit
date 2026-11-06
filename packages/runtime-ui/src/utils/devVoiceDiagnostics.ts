@@ -2,7 +2,7 @@
 const launch = Math.random().toString(36).slice(2, 10);
 let remaining = 80;
 export function reportDevVoice(stage: string, fields: Record<string, string | number | boolean | null> = {}) {
-  if (typeof window === 'undefined' || window.location.hostname !== 'console.aglit.app' || remaining-- <= 0) return;
+  if (typeof window === 'undefined' || !['console.aglit.app', 'dev.aglit.ai'].includes(window.location.hostname) || remaining-- <= 0) return;
   const safe = Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, typeof value === 'string' ? value.replace(/https?:\/\/[^\s"'<>]+/gi, '[URL]')
     .replace(/Bearer\s+[^\s"'<>]+/gi, 'Bearer [redacted]')
     .replace(/[^\s"'@]+@[^\s"'@]+\.[^\s"'@]+/g, '[email]')

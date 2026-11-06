@@ -1,3 +1,4 @@
+import { privateDevAccountValue } from '../../types/src/private-dev-account';
 import {
   isLegacyLocalDevHostname,
   isLocalAppHostname,
@@ -21,8 +22,8 @@ export const LOCAL_DEV_APP_HOSTNAME =
   typeof import.meta !== 'undefined' ? (import.meta.env?.VITE_LOCAL_APP_HOSTNAME ?? '').trim() : '';
 
 // One deployment domain drives console navigation, callbacks and cookie scope.
-export const DOMAIN_NAME = (import.meta.env?.VITE_DOMAIN_NAME || 'aglit.ai').trim().toLowerCase();
-export const APP_ORIGIN = (import.meta.env?.VITE_APP_HOST ||
+export const DOMAIN_NAME = privateDevAccountValue('domainRoot', import.meta.env?.VITE_DOMAIN_NAME || 'aglit.ai').trim().toLowerCase();
+export const APP_ORIGIN = privateDevAccountValue('appOrigin', import.meta.env?.VITE_APP_HOST ||
   (typeof window !== 'undefined' && isLocalWebDevHost(window.location.hostname)
     ? window.location.origin : `https://console.${DOMAIN_NAME}`)).replace(/\/+$/, '');
 export const HOME_ORIGIN = `https://${DOMAIN_NAME}`;
@@ -83,6 +84,6 @@ const getDefaultChatBaseUrl = (): string => {
   return APP_ORIGIN;
 };
 
-export const API_BASE_URL = apiBaseEnv.length > 0 ? apiBaseEnv : getDefaultApiBaseUrl();
+export const API_BASE_URL = privateDevAccountValue('apiBaseUrl', apiBaseEnv.length > 0 ? apiBaseEnv : getDefaultApiBaseUrl());
 
-export const APP_CHAT_BASE_URL = chatBaseEnv.length > 0 ? chatBaseEnv : getDefaultChatBaseUrl();
+export const APP_CHAT_BASE_URL = privateDevAccountValue('appOrigin', chatBaseEnv.length > 0 ? chatBaseEnv : getDefaultChatBaseUrl());

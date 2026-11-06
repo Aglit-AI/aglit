@@ -6,47 +6,76 @@ const os = require('node:os');
 const http2 = require('node:http2');
 const http = require('node:http');
 const net = require('node:net');
+const tls = require('node:tls');
 const {createGzip} = require('node:zlib');
 const {X509Certificate} = require('node:crypto');
 const {stripInlineDevSourcemap} = require('./strip-inline-dev-sourcemap.cjs');
 
 function start(filename) {
   const config = JSON.parse(fs.readFileSync(filename, 'utf8'));
-  if (Object.keys(config).sort().join(',') !== 'apiPort,appPort,certFile,desktopPort,keyFile,metroPort,rendererPort,tlsPort,version,webPort' || config.version !== 2) throw Error('Closed development gateway configuration required');
-  const ports = ['apiPort', 'appPort', 'desktopPort', 'webPort', 'metroPort', 'rendererPort', 'tlsPort'];
+  const fields = 'apiPort,appPort,certFile,desktopPort,keyFile,metroPort,rendererPort,tlsPort,version,webPort'.split(',');
+  if (config.version === 3) fields.push('devCertFile', 'devKeyFile');
+  const staging = config.version === 3 && ['stagingCertFile', 'stagingKeyFile', 'stagingPort'].some(key => Object.hasOwn(config, key));
+  if (staging) fields.push('stagingCertFile', 'stagingKeyFile', 'stagingPort');
+  if (![2, 3].includes(config.version) || Object.keys(config).sort().join(',') !== fields.sort().join(',')) throw Error('Closed development gateway configuration required');
+  const ports = ['apiPort', 'appPort', 'desktopPort', 'webPort', 'metroPort', 'rendererPort', 'tlsPort', ...(staging ? ['stagingPort'] : [])];
   for (const key of ports) if (!Number.isInteger(config[key]) || config[key] < 1024 || config[key] > 65535) throw Error('Private development ports required');
   if (new Set(ports.map(key => config[key])).size !== ports.length) throw Error('Distinct development listeners required');
   const root = path.join(os.homedir(), '.aglit-ai/development/private-dev-access');
-  for (const key of ['certFile', 'keyFile']) {
+  for (const key of ['certFile', 'keyFile', ...(config.version === 3 ? ['devCertFile', 'devKeyFile'] : []), ...(staging ? ['stagingCertFile', 'stagingKeyFile'] : [])]) {
     const value = config[key], stat = fs.lstatSync(value);
     if (!path.isAbsolute(value) || !value.startsWith(root + path.sep) || fs.realpathSync(value) !== value || !stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077) throw Error('Private development TLS material required');
   }
   const cert = fs.readFileSync(config.certFile), key = fs.readFileSync(config.keyFile);
   const leaf = new X509Certificate(cert);
   if (!leaf.checkHost('aglit.app') || !leaf.checkHost('metro.aglit.app') || Date.parse(leaf.validFrom) > Date.now() || Date.parse(leaf.validTo) <= Date.now()) throw Error('Valid aglit.app certificate required');
+  let devContext, devLeaf;
+  if (config.version === 3) {
+    const devCert = fs.readFileSync(config.devCertFile), devKey = fs.readFileSync(config.devKeyFile);
+    devLeaf = new X509Certificate(devCert);
+    if (!devLeaf.checkHost('dev.aglit.ai') ||
+        Date.parse(devLeaf.validFrom) > Date.now() || Date.parse(devLeaf.validTo) <= Date.now()) throw Error('Valid dev.aglit.ai certificate required');
+    devContext = tls.createSecureContext({cert: devCert, key: devKey, minVersion: 'TLSv1.2'});
+  }
+  let stagingContext, stagingLeaf;
+  if (staging) {
+    const stagingCert = fs.readFileSync(config.stagingCertFile), stagingKey = fs.readFileSync(config.stagingKeyFile);
+    stagingLeaf = new X509Certificate(stagingCert);
+    if (!stagingLeaf.checkHost('staging.aglit.ai') ||
+        Date.parse(stagingLeaf.validFrom) > Date.now() || Date.parse(stagingLeaf.validTo) <= Date.now()) throw Error('Valid staging.aglit.ai certificate required');
+    stagingContext = tls.createSecureContext({cert: stagingCert, key: stagingKey, minVersion: 'TLSv1.2'});
+  }
+  const isStagingHost = host => /^(?:[a-z0-9-]+\.)?staging\.aglit\.ai$/.test(host);
+  const isDevHost = host => /^(?:[a-z0-9-]+\.)?dev\.aglit\.ai$/.test(host);
+  const isConsoleHost = host => ['console.aglit.app', 'dev.aglit.ai'].includes(host);
+  const isMetroHost = host => ['metro.aglit.app', 'metro.dev.aglit.ai'].includes(host);
   function target(request) {
     const host = request.headers.host || request.headers[':authority'];
-    if (typeof host !== 'string' || !/^(?:[a-z0-9-]+\.)?aglit\.app(?::443)?$/.test(host)) return null;
+    if (typeof host !== 'string' || !/^(?:(?:[a-z0-9-]+\.)?aglit\.app|(?:[a-z0-9-]+\.)?(?:dev|staging)\.aglit\.ai)(?::443)?$/.test(host) || isDevHost(host.replace(/:443$/, '')) && (!devContext || !devLeaf.checkHost(host.replace(/:443$/, '')))) return null;
     let url;
     try {url = new URL(request.url, 'https://aglit.app');} catch {return null;}
     const pathname = url.pathname;
     if (pathname === '/__aglit-prod' || pathname.startsWith('/__aglit-prod/')) return null;
     const hostname = host.split(':')[0];
-    if (hostname === 'console.aglit.app' && (pathname.startsWith('/remote-access/assets/') ||
+    if (isStagingHost(hostname)) {
+      if (!stagingContext || !stagingLeaf.checkHost(hostname) || /^\/(?:__vite|@|src\/|node_modules\/|hot(?:\/|$)|status$)/.test(pathname) || pathname.includes('__vite_hmr')) return null;
+      return {host: '127.0.0.1', port: config.stagingPort};
+    }
+    if (isConsoleHost(hostname) && (pathname.startsWith('/remote-access/assets/') ||
         pathname === '/remote-access/__aglit_renderer_changes')) return {host: '127.0.0.1', port: config.rendererPort};
-    if (hostname === 'console.aglit.app' && pathname.startsWith('/remote-access/') &&
+    if (isConsoleHost(hostname) && pathname.startsWith('/remote-access/') &&
         !/^\/remote-access\/(?:api|user\/api|public\/api)(?:\/|$)/.test(pathname)) {
       return {host: '127.0.0.1', port: config.desktopPort};
     }
-    if (hostname === 'console.aglit.app' && ['/__vite_hmr_desktop', '/remote-access/__vite_hmr_desktop'].includes(pathname)) return {host: '127.0.0.1', port: config.desktopPort};
+    if (isConsoleHost(hostname) && ['/__vite_hmr_desktop', '/remote-access/__vite_hmr_desktop'].includes(pathname)) return {host: '127.0.0.1', port: config.desktopPort};
     // Match production: the Worker owns the console root, while the web
     // development server owns the explicit sign-in document and its HMR.
-    if (hostname === 'console.aglit.app') {
+    if (isConsoleHost(hostname)) {
       const signInDocument = pathname === '/' && url.searchParams.get('login') === '1';
       const signInAsset = /^\/(?:assets\/|bundledDevClient\.mjs$|@|src\/|node_modules\/|__vite_hmr_app$|__aglit_dev_startup_error$)/.test(pathname);
       if (!signInDocument && !signInAsset) return {host: '127.0.0.1', port: config.apiPort};
     }
-    return {host: '127.0.0.1', port: hostname === 'metro.aglit.app' ? config.metroPort : hostname === 'aglit.app' || hostname === 'www.aglit.app' ? config.webPort : config.appPort};
+    return {host: '127.0.0.1', port: isMetroHost(hostname) ? config.metroPort : ['aglit.app', 'www.aglit.app', 'www.dev.aglit.ai'].includes(hostname) ? config.webPort : config.appPort};
   }
   // Multiplex module requests over HTTPS; WebSocket clients retain HTTP/1.1 upgrades.
   let diagnosticUntil = Date.now() + 10 * 60_000;
@@ -60,12 +89,12 @@ function start(filename) {
     requestBudget.phone = 500; requestBudget.metro = 100; requestBudget.other = 150;
   };
   process.on('SIGUSR2', renewDiagnostics);
-  const server = http2.createSecureServer({cert, key, minVersion: 'TLSv1.2', allowHTTP1: true, settings: {maxConcurrentStreams: 128}}, (request, response) => {
+  const server = http2.createSecureServer({cert, key, ...(devContext ? {SNICallback: (name, callback) => callback(null, isDevHost(name) && devLeaf?.checkHost(name) ? devContext : isStagingHost(name) && stagingLeaf?.checkHost(name) ? stagingContext : undefined)} : {}), minVersion: 'TLSv1.2', allowHTTP1: true, settings: {maxConcurrentStreams: 128}}, (request, response) => {
     const forwardedHost = request.headers.host || request.headers[':authority'];
     const forwardedHeaders = Object.fromEntries(Object.entries(request.headers).filter(([name]) => !name.startsWith(':')));
     const destination = target(request);
     if (!destination) {response.writeHead(421).end(); return;}
-    if (new URL(request.url, 'https://aglit.app').pathname === '/__aglit_dev_startup_error') {
+    if (!isStagingHost(String(forwardedHost).replace(/:443$/, '')) && new URL(request.url, 'https://aglit.app').pathname === '/__aglit_dev_startup_error') {
       if (request.method !== 'POST' || request.headers.origin !== `https://${forwardedHost}`) {response.writeHead(403).end(); return;}
       let body = '';
       request.on('data', chunk => {body += chunk; if (body.length > 4096) request.destroy();});
@@ -82,7 +111,7 @@ function start(filename) {
       } catch {response.writeHead(400).end();}});
       return;
     }
-    const metro = String(forwardedHost).replace(/:443$/, '') === 'metro.aglit.app';
+    const metro = isMetroHost(String(forwardedHost).replace(/:443$/, ''));
     const metroPath = metro ? new URL(request.url, 'https://metro.aglit.app').pathname : null;
     const metroBundle = metro && metroPath.endsWith('.bundle');
     const metroManifest = metro && metroPath === '/' && request.headers['expo-platform'] === 'ios';
@@ -175,7 +204,7 @@ function start(filename) {
           result.headers.location = redirect.toString();
         }
       }
-      if (location && /^https?:\/\/(?:[a-z0-9-]+\.)?aglit\.ai(?:[/:]|$)/i.test(location)) {
+      if (location && /^https?:\/\/(?:[a-z0-9-]+\.)?aglit\.ai(?:[/:]|$)/i.test(location) && !isDevHost(new URL(location).hostname) && !isStagingHost(new URL(location).hostname)) {
         result.resume(); response.writeHead(502).end('Development routing cannot redirect to production'); return;
       }
       let responseBody = result;
@@ -260,8 +289,8 @@ function start(filename) {
     if (!destination) {socket.destroy();return;}
     const host = request.headers.host;
     const pathname = request.url.split('?')[0];
-    const hmr = host === 'metro.aglit.app' && pathname === '/hot' ||
-      host === 'console.aglit.app' && pathname.includes('__vite_hmr');
+    const hmr = isMetroHost(host?.replace(/:443$/, '')) && pathname === '/hot' ||
+      isConsoleHost(host?.replace(/:443$/, '')) && pathname.includes('__vite_hmr');
     const started = performance.now();
     const logSocket = stage => {
       if (hmr && Date.now() < diagnosticUntil && diagnosticRemaining-- > 0)

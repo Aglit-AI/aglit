@@ -1,3 +1,4 @@
+import { privateDevAccountValue } from '../../../types/src/private-dev-account';
 import {browserAccountServerOrigin,browserAccountServerHeaders,clearBrowserAccountServerSession,accountServerFetch} from '../config/browserAccountServer';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
@@ -72,10 +73,10 @@ const useAuthStore = create<AuthState>(set => ({
 let authCheckScheduled = false;
 let oauthListenersAttached = false;
 
-const GOOGLE_CLIENT_ID =
+const GOOGLE_CLIENT_ID = privateDevAccountValue('googleLoginClientId',
   import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ||
-  '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
-const APPLE_CLIENT_ID = import.meta.env.VITE_APPLE_CLIENT_ID || 'ai.aglit.signin';
+  '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com');
+const APPLE_CLIENT_ID = privateDevAccountValue('appleClientId', import.meta.env.VITE_APPLE_CLIENT_ID || 'ai.aglit.signin');
 const FACEBOOK_APP_ID =
   import.meta.env.VITE_FACEBOOK_APP_ID || import.meta.env.VITE_META_APP_ID || '1457037565868722';
 const OAUTH_CALLBACK_PATH = '/oauth/callback';
@@ -144,6 +145,8 @@ const storeXRequestTokenSecret = (oauthToken: string, oauthTokenSecret: string) 
 };
 
 const resolveRedirectBase = (): string => {
+  const privateDevOrigin = privateDevAccountValue('appOrigin', '');
+  if (privateDevOrigin) return privateDevOrigin;
   if (typeof window === 'undefined') {
     return getProductionAppOrigin();
   }
