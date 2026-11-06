@@ -22,8 +22,9 @@ export async function registeredAppWindow(connection: Extract<RegisteredDeviceCo
     throw Error('Registered control window changed; reconnect before input');
   const windowId = connection.windowId ?? pinnedWindowId;
   const desktop = container.resolve(DesktopService);
-  const selected = windowId ? await desktop.getWindowById(Number(windowId)) : null;
-  const windows = (windowId ? selected ? [selected] : [] : await desktop.getWindows(connection.appId)).filter(window =>
+  // The unfiltered native inventory provides app/PID ownership. Direct window
+  // lookup can omit those fields or fill them from a caller hint; neither is admission.
+  const windows = (await desktop.getWindows()).filter(window =>
     window.appId === connection.appId && (!windowId || String(window.id) === windowId) && usableWindow(window));
   if (!windows.length) throw Error('Open the registered control window on its original host and register it again if it changed');
   return windows[0];

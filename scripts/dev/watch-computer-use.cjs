@@ -55,8 +55,15 @@ async function retire(){
  for(const pid of originalPids()){
   const prefix='sdk-'+pid.toString(36)+'-',dir=path.dirname(config);
   const matches=fs.readdirSync(dir).filter(name=>name.startsWith(prefix)&&name.endsWith('.sock'));
-  if(matches.length!==1)throw Error('Original process has no unique native control socket; preserving it');
-  const endpoint=path.join(dir,matches[0]);
+  let endpoint;
+  if(matches.length===1)endpoint=path.join(dir,matches[0]);
+  else if(matches.length===0){
+   // Older source runtimes expose one fixed socket. Authenticate it normally,
+   // then require update-status to identify this exact original PID below.
+   const descriptor=JSON.parse(fs.readFileSync(config,'utf8')),legacy=path.join(dir,'sdk.sock');
+   if(descriptor.endpoint!==legacy)throw Error('Original process has no verified native control socket; preserving it');
+   endpoint=legacy;
+  }else throw Error('Original process has no unique native control socket; preserving it');
   for(;;){if(closing)throw Error('Watcher closing');const state=await nativeControl(endpoint,'update-status');
    if(state.supported!==true||state.pid!==pid||typeof state.busy!=='boolean')throw Error('Original source process changed');
    if(state.busy){log('Waiting for executing work before reload');await wait(2000);continue;}
@@ -83,7 +90,7 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   if(!relaunched)launcher=spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:'inherit'});
   if(!relaunched)launcher.on('error',e=>log('Launch failed: '+e.message));
   const deadline=Date.now()+90000;let ready=false;
-  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=execFileSync('/usr/sbin/lsof',['-nP','-a','-iTCP:'+receipt.ports[0],'-sTCP:LISTEN','-t'],{encoding:'utf8'}).trim().split(/\s+/).map(Number);if(owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));const response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{Authorization:'Bearer '+descriptor.token},signal:AbortSignal.timeout(5000)});if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
+  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=execFileSync('/usr/sbin/lsof',['-nP','-a','-iTCP:'+receipt.ports[0],'-sTCP:LISTEN','-t'],{encoding:'utf8'}).trim().split(/\s+/).map(Number);if(owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));const response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
   if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
   servingInputs=buildingInputs;
  }catch(e){log(e.message);}finally{for(const file of changedDuringBuild)if(affectsGeneration(file))pending=true;changedDuringBuild.clear();buildingInputs=null;running=false;if(pending&&!closing)timer=setTimeout(rebuild,1000);}
