@@ -43,9 +43,15 @@ async function requestAuthentication(window: BrowserWindow, body: unknown, macAu
       });
       await new Promise<void>((resolve, reject) => {
         execFile(macAuthenticationHelper, ['--authenticate-owner', reason],
-          { timeout: 60000, maxBuffer: 4096 }, (error, stdout) => {
-            if (error || stdout.trim() !== 'verified') reject(Error('Local OS authentication was cancelled or unavailable; a compatible native Desktop helper is required'));
-            else resolve();
+          { timeout: 60000, maxBuffer: 4096 }, (error, stdout, stderr) => {
+            if (error || stdout.trim() !== 'verified') {
+              const diagnostic = stderr.split('\n').map(line => { try { return JSON.parse(line); } catch { return null; } })
+                .find(value => value?.kind === 'owner-authentication-error');
+              if (diagnostic && typeof diagnostic.code === 'number')
+                console.warn('[AnywhereAccess] OS authentication failed', { stage: diagnostic.stage, code: diagnostic.code });
+              reject(Error(diagnostic?.code === -2 ? 'OS authentication was cancelled.' :
+                'OS authentication did not complete. Retry from this computer.'));
+            } else resolve();
           });
       });
       return;
