@@ -219,9 +219,15 @@ def plan_storage(connection, employee_id):
             updated = [dict(profile, id=employee_id) if profile.get("id") == OLD else profile
                        for profile in value]
         elif namespace == "remote-access/mappings" and key == OLD:
-            if not isinstance(value, dict) or value.get("employeeId") != OLD:
+            if not isinstance(value, dict):
+                raise ValueError("Conflicting original remote access mapping")
+            legacy = "employeeId" not in value and value.get("agentId") == OLD
+            canonical = "agentId" not in value and value.get("employeeId") == OLD
+            if not (legacy or canonical):
                 raise ValueError("Conflicting original remote access mapping")
             updated = dict(value, employeeId=employee_id)
+            if legacy:
+                del updated["agentId"]
             new_key = employee_id
         elif namespace == "employee-phone-attachments":
             if not isinstance(value, dict) or not isinstance(value.get("phones"), list):
