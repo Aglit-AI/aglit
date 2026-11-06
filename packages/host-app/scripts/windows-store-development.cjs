@@ -18,17 +18,19 @@ function nativeProcessBirth(pid){
  return powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;try{$p=[Diagnostics.Process]::GetProcessById($r.pid)}catch [ArgumentException]{return};try{$p.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()}catch [InvalidOperationException]{return}finally{$p.Dispose()}",{pid},15000);
 }
 function directory(file,privacy=true){if(!fs.existsSync(file))custody.createPrivateWindowsDirectory(file);custody.admitWindowsDirectory(file,privacy);}
-async function prepareWindowsStoreDevelopment(electron,host){
+async function prepareWindowsStoreDevelopment(electron,host,{adoptFrom}={}){
  if(process.platform!=='win32'||process.arch!=='x64'||path.resolve(host)!==host||!path.isAbsolute(electron))throw Error('Native source development required');
  console.log('Host source Store: checking development layout');
  const root=path.resolve(host,'../..'),work=path.join(host,'.dev/windows-store-development');directory(work,false);
  const identity=JSON.parse(fs.readFileSync(path.join(host,'windows-store-identity.json'),'utf8'));
- const selected=options(identity,'store');selected.identityName+='.Dev.'+sha(Buffer.from(fs.realpathSync(host))).slice(0,8);selected.publisher='CN=Aglit Source Development';
+ const selected=options(identity,'store'),adoptionHelper=require('./windows-source-adoption.cjs');
+ const selection=adoptionHelper.selectIdentity({host,base:selected.identityName,adoptFrom,custody,powershell});
+ selected.identityName=selection.identity?selection.identity.name:selected.identityName+'.Dev.'+sha(Buffer.from(fs.realpathSync(host))).slice(0,8);selected.publisher='CN=Aglit Source Development';
  const electronRoot=fs.realpathSync(path.dirname(electron));
  const {ICON_SCRIPT}=require('./package-windows-store.cjs');
  const iconBytes=execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show','HEAD:assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
  const envelopeInputs=['resources/windows-store-manifest.xml','resources/windows-store-development-priconfig.xml','native/windows-store-billing.cpp','native/windows-store-billing.manifest','scripts/windows-host-execution.cjs'];
- const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v5|'+JSON.stringify(selected)),Buffer.from(ICON_SCRIPT),iconBytes,...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file)))])).slice(0,20);
+ const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v6|'+JSON.stringify(selected)+'|'+fs.realpathSync(host)),Buffer.from(ICON_SCRIPT),iconBytes,...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file)))])).slice(0,20);
  // A new layout needs a distinct AppX full name; re-registering the same version
  // can leave Windows pointing at the previous layout and its cached icon assets.
  const developmentVersion=[1,...[0,4,8].map(offset=>parseInt(runtimeKey.slice(offset,offset+4),16))].join('.');
@@ -87,12 +89,17 @@ async function prepareWindowsStoreDevelopment(electron,host){
  if(fs.realpathSync(registeredLayout)!==registeredLayout||path.dirname(registeredLayout)!==work)throw Error('Original registered source layout required');
  execFileSync(path.join(process.env.SystemRoot,'System32/icacls.exe'),[registeredLayout,'/grant','*S-1-15-2-1:(OI)(CI)RX','*S-1-15-2-2:(OI)(CI)RX','/T','/L','/Q'],{windowsHide:true,timeout:30000,stdio:['ignore','pipe','pipe']});
  custody.admitWindowsDirectory(registeredLayout,false);
+ adoptionHelper.stageAdoption(selection,registeredLayout,custody);
  console.log('Host source Store: checking native registration');
  const registration=JSON.parse(powershell(String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $p=@(Get-AppxPackage -Name $r.name)
 if($p.Count -gt 1){throw 'One original development registration required'}
-if($p.Count -eq 1 -and (!$p[0].IsDevelopmentMode -or $p[0].Publisher -cne $r.publisher -or (Split-Path -Parent $p[0].InstallLocation) -ine $r.work)){throw 'Unrelated development registration preserved'}
+if($p.Count -eq 1){
+ if(!$p[0].IsDevelopmentMode -or $p[0].Publisher -cne $r.publisher){throw 'Unrelated development registration preserved'}
+ if($r.adoption){if($p[0].PackageFamilyName -cne $r.familyName -or $p[0].PackageFullName -cne $r.adoption.fullName -or $p[0].InstallLocation -ine $r.adoption.layout){throw 'Original adoption registration changed'}}
+ elseif((Split-Path -Parent $p[0].InstallLocation) -ine $r.work){throw 'Explicit source adoption required'}
+ }elseif($r.adoption -or $r.familyName){throw 'Original development registration missing; preserve profiles'}
 if(!$p.Count -or $p[0].InstallLocation -ine $r.layout){
  $key='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
  if((Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).AllowDevelopmentWithoutDevLicense -ne 1){
@@ -102,15 +109,19 @@ if(!$p.Count -or $p[0].InstallLocation -ine $r.layout){
  Add-AppxPackage -Path $r.manifest -Register -ForceUpdateFromAnyVersion -ErrorAction Stop
  $p=@(Get-AppxPackage -Name $r.name)
 }
-if($p.Count -ne 1 -or $p[0].InstallLocation -ine $r.layout -or !$p[0].IsDevelopmentMode){throw 'Native development registration unavailable'}
+if($p.Count -ne 1 -or $p[0].InstallLocation -ine $r.layout -or !$p[0].IsDevelopmentMode -or $p[0].Publisher -cne $r.publisher -or ($r.familyName -and $p[0].PackageFamilyName -cne $r.familyName)){throw 'Native development registration unavailable'}
 @{name=$p[0].Name;fullName=$p[0].PackageFullName;familyName=$p[0].PackageFamilyName;layout=$p[0].InstallLocation;development=$p[0].IsDevelopmentMode}|ConvertTo-Json -Compress
-`,{name:selected.identityName,publisher:selected.publisher,work,layout:registeredLayout,manifest:path.join(registeredLayout,'AppxManifest.xml')}));
+`,{name:selected.identityName,publisher:selected.publisher,work,layout:registeredLayout,manifest:path.join(registeredLayout,'AppxManifest.xml'),familyName:selection.identity?.familyName,adoption:selection.adoption}));
  const receipt={kind:'aglit-windows-store-source-registration-v1',...registration,electronSha256:sha(fs.readFileSync(path.join(registeredLayout,'app',path.basename(electron)))),originalElectronSha256:sha(fs.readFileSync(electron)),executionLevel:require('./windows-host-execution.cjs').requestedExecutionLevel,manifestSha256:sha(Buffer.from(manifest))};
  fs.writeFileSync(path.join(work,'registration.json'),JSON.stringify(receipt)+'\n');
+ selection.identity??={kind:adoptionHelper.kind,name:receipt.name,publisher:selected.publisher,familyName:receipt.familyName,...selection.owner};
+ adoptionHelper.storeIdentity(selection,custody);
+ adoptionHelper.assertOwner(selection.identity,JSON.parse(powershell(adoptionHelper.nativeOwner,{})));
+ adoptionHelper.moveProfiles(selection,custody);
  console.log(JSON.stringify({kind:receipt.kind,name:receipt.name,development:receipt.development,sourceLoop:'compiled-entry-no-package-rebuild'}));
  return {executable:path.join(registeredLayout,'app',path.basename(electron)),registration:receipt};
 }
-async function launchWindowsStoreDevelopment(electron,host,args,{shouldStop=()=>false}={}){
+async function launchWindowsStoreDevelopment(electron,host,args,{shouldStop=()=>false,adoptFrom}={}){
  const env={...process.env,NODE_ENV:'development'};
  for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['ELECTRON_RUN_AS_NODE','NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key)||key.toLowerCase()==='psmodulepath')delete env[key];
  const selected=args.find(value=>value.startsWith('--aglit-mini-computer='));
@@ -122,7 +133,7 @@ async function launchWindowsStoreDevelopment(electron,host,args,{shouldStop=()=>
   const output=execFileSync(electron,[path.join(host,'.dev/windows-storage-migration.cjs'),...(mini?[mini]:[]),'--background'],{env,windowsHide:true,encoding:'utf8',timeout:120000,maxBuffer:65536});
   console.log(output.trim());
  }
- if(shouldStop())return;const {executable,registration}=await prepareWindowsStoreDevelopment(electron,host);if(shouldStop())return;
+ if(shouldStop())return;const {executable,registration}=await prepareWindowsStoreDevelopment(electron,host,{adoptFrom});if(shouldStop())return;
  const work=path.join(host,'.dev/windows-store-development');
  const launches=path.join(work,'launches');directory(launches);
  const launchDirectory=path.join(launches,crypto.randomUUID());directory(launchDirectory);
