@@ -185,21 +185,6 @@ function isPlayConsoleReviewAutomationEnabled(enabledByOption = true) {
   );
 }
 
-function buildGradleSigningArgs() {
-  const keystorePassword = process.env.ANDROID_KEYSTORE_PASSWORD;
-  if (!keystorePassword) {
-    return '';
-  }
-
-  const keyAlias = process.env.ANDROID_KEY_ALIAS || 'aglit-ai';
-  const keyPassword = process.env.ANDROID_KEY_PASSWORD || keystorePassword;
-  return [
-    `-PANDROID_KEYSTORE_PASSWORD=${quoteShellArg(keystorePassword)}`,
-    `-PANDROID_KEY_ALIAS=${quoteShellArg(keyAlias)}`,
-    `-PANDROID_KEY_PASSWORD=${quoteShellArg(keyPassword)}`,
-  ].join(' ');
-}
-
 function base64UrlEncode(value) {
   return Buffer.from(value)
     .toString('base64')
@@ -707,8 +692,7 @@ function buildAAB() {
   }
 
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
-  const signingArgs = buildGradleSigningArgs();
-  run(`${gradlew} --no-daemon --build-cache bundleRelease${signingArgs ? ` ${signingArgs}` : ''}`, {
+  run(`${gradlew} --no-daemon --build-cache bundleRelease`, {
     cwd: ANDROID_PROJECT_PATH,
     env,
     sanitize: true,
@@ -768,9 +752,8 @@ function buildAPK({ qaDebugSigning = false } = {}) {
   }
 
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
-  const signingArgs = buildGradleSigningArgs();
   const variant = qaDebugSigning ? 'Qa' : 'Release';
-  run(`${gradlew} --no-daemon --build-cache assemble${variant}${!qaDebugSigning && signingArgs ? ` ${signingArgs}` : ''}`, {
+  run(`${gradlew} --no-daemon --build-cache assemble${variant}`, {
     cwd: ANDROID_PROJECT_PATH,
     env,
     sanitize: true,
