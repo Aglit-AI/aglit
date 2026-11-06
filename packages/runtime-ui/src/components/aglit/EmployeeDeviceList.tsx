@@ -13,14 +13,14 @@ type DeviceSummary = Pick<RegisteredDeviceDescriptor, 'deviceId' | 'displayName'
 function DeviceIcon({ device }: { device: DeviceSummary }) {
   const [failedIcon, setFailedIcon] = useState<string>();
   if (device.icon && device.icon !== failedIcon)
-    return <img src={device.icon} alt="" className="h-3.5 w-3.5 object-contain" onError={() => setFailedIcon(device.icon)} />;
+    return <img src={device.icon} alt="" className="h-3.5 w-3.5 shrink-0 object-contain" onError={() => setFailedIcon(device.icon)} />;
   const Icon = device.kind === 'laptop' ? Laptop : device.kind === 'tablet' ? Tablet :
     device.kind === 'printer' ? Printer : device.kind === 'phone' || ['ios', 'android'].includes(device.platform ?? '')
       ? Smartphone : MonitorSmartphone;
-  return <Icon size={14} aria-hidden="true" />;
+  return <Icon size={14} className="shrink-0" aria-hidden="true" />;
 }
 
-/** Companion icons occupy the existing computer model line, not another menu section. */
+/** Device names and icons share the existing computer model row. */
 export function EmployeeDeviceList({ deviceId, employeeName, selected, knownDevices = [] }: {
   deviceId: string;
   employeeName: string;
@@ -52,12 +52,13 @@ export function EmployeeDeviceList({ deviceId, employeeName, selected, knownDevi
   const devices = (inventory?.key === scopeKey ? inventory.devices : knownDevices)
     .filter(device => device.deviceId !== deviceId);
   if (!devices.length) return null;
-  return <span aria-label={`Other devices for ${employeeName}`} className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
+  return <span aria-label={`Other devices for ${employeeName}`} className="contents">
     {devices.map(device => {
       const label = device.displayName + (device.availability === 'offline' ? ' (Offline)' : '');
       return <span key={device.deviceId} title={label} aria-label={label}
-        className={`inline-flex h-4 w-4 shrink-0 items-center justify-center ${device.availability === 'offline' ? 'opacity-40' : ''}`}>
+        className={`inline-flex min-w-0 max-w-full items-center gap-1.5 ${device.availability === 'offline' ? 'opacity-40' : ''}`}>
         <DeviceIcon device={device} />
+        <span className="min-w-0 break-words">{label}</span>
       </span>;
     })}
   </span>;

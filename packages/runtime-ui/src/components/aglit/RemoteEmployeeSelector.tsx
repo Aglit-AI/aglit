@@ -675,12 +675,14 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               </span>
                             ) : null}
                             {deviceTypeLine ? (
-                              <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
-                                <DevicePlatformBrandIcon
-                                  platform={device.platform}
-                                  className="h-3 w-3 shrink-0 text-neutral-500"
-                                />
-                                <span className="min-w-0 flex-1 truncate">{deviceTypeLine}</span>
+                              <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-neutral-500">
+                                <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                                  <DevicePlatformBrandIcon
+                                    platform={device.platform}
+                                    className="h-3 w-3 shrink-0 text-neutral-500"
+                                  />
+                                  <span className="min-w-0 break-words">{deviceTypeLine}</span>
+                                </span>
                                 <EmployeeDeviceList deviceId={device.deviceId} employeeName={option.label}
                                   selected={isSelected} knownDevices={device.attachedDevices} />
                               </span>
