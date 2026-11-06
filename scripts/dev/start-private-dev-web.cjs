@@ -74,6 +74,8 @@ async function start() {
         const loaded = await loadConfigFromFile({command: 'serve', mode: 'development'}, path.join(root, 'packages/web-app', filename), undefined, 'warn', undefined, 'bundle');
         if (!loaded) throw Error('Existing web development configuration required');
         delete loaded.config.server?.proxy?.['/__aglit-prod'];
+        // Both private hostnames share this listener; HMR follows the requesting document.
+        if (loaded.config.server?.hmr && typeof loaded.config.server.hmr === 'object') delete loaded.config.server.hmr.host;
         if (surface === 'desktop') delete loaded.config.server?.proxy?.['/remote-access/assets'];
         if (surface === 'desktop') loaded.config.plugins.push(desktopContractPrebundle(root));
         for (const proxy of Object.values(loaded.config.server?.proxy || {})) {
