@@ -5,8 +5,12 @@ from pathlib import Path, PurePosixPath
 import os
 import tarfile
 import subprocess
+import re
 
-CHECKSUM = "3658968938a4d1eaa1987e69dcd84b01fb067c5b3416dccc8d71373b6ded6821"
+CHECKSUMS = {
+    "0.4.1": "3658968938a4d1eaa1987e69dcd84b01fb067c5b3416dccc8d71373b6ded6821",
+    "0.4.2": "f2b6c3024f51bd32fc2fbadedb27783151515348f24cdf2e0ad83270b844f449",
+}
 ANCHOR = '#[cfg(target_pointer_width = "32")]\nstatic_assertions::assert_eq_size!(PagableArcInner<[usize; 4]>, [usize; 12]);'
 REPLACEMENT = '''// Android ARM's mutex layout makes this structure ten words, not twelve.
 #[cfg(all(target_pointer_width = "32", target_os = "android", target_arch = "arm"))]
@@ -15,24 +19,46 @@ static_assertions::assert_eq_size!(PagableArcInner<[usize; 4]>, [usize; 10]);
 static_assertions::assert_eq_size!(PagableArcInner<[usize; 4]>, [usize; 12]);'''
 
 
+def selected_version(crate: Path):
+    packages = re.findall(r"^\[\[package\]\]\s*\n(.*?)(?=^\[\[|\Z)",
+                          (crate / "Cargo.lock").read_text(), re.M | re.S)
+    matching = [entry for entry in packages if re.search(r'^name = "pagable"$', entry, re.M)]
+    if len(matching) != 1:
+        raise SystemExit("Exactly one resolved pagable package required")
+    version = re.search(r'^version = "([^"]+)"$', matching[0], re.M)
+    if not version or version.group(1) not in CHECKSUMS:
+        raise SystemExit("Unsupported resolved pagable version")
+    version = version.group(1)
+    checksum = re.search(r'^checksum = "([^"]+)"$', matching[0], re.M)
+    source = re.search(r'^source = "([^"]+)"$', matching[0], re.M)
+    if checksum and checksum.group(1) != CHECKSUMS[version]:
+        raise SystemExit("Pinned pagable checksum changed")
+    if source and (source.group(1) != "registry+https://github.com/rust-lang/crates.io-index" or
+                   not checksum or checksum.group(1) != CHECKSUMS[version]):
+        raise SystemExit("Pinned pagable resolution changed")
+    return version
+
+
 def prepare(crate: Path, build: Path, target: str):
+    version = selected_version(crate)
+    package = "pagable-" + version
     cache = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "registry/cache"
     def archives():
-        return [p for p in cache.glob("*/pagable-0.4.1.crate")
-                if hashlib.sha256(p.read_bytes()).hexdigest() == CHECKSUM]
+        return [p for p in cache.glob("*/" + package + ".crate")
+                if hashlib.sha256(p.read_bytes()).hexdigest() == CHECKSUMS[version]]
     available = archives()
     if not available:
         subprocess.run(["cargo", "fetch", "--target", target], cwd=crate, check=True)
         available = archives()
     if not available:
         raise SystemExit("Pinned pagable archive unavailable")
-    destination = build / "pagable-android" / "pagable-0.4.1"
+    destination = build / "pagable-android" / package
     with tarfile.open(available[0]) as archive:
         members = archive.getmembers()
         for member in members:
             name = PurePosixPath(member.name)
             if (name.is_absolute() or ".." in name.parts or not name.parts or
-                    name.parts[0] != "pagable-0.4.1" or
+                    name.parts[0] != package or
                     not (member.isfile() or member.isdir())):
                 raise SystemExit("Unexpected pinned pagable archive member")
             target_path = destination.parent.joinpath(*name.parts)
