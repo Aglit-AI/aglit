@@ -182,3 +182,17 @@ Verify the actual app identity, inventory, live remote stream and one harmless
 remote input action through the app's existing viewer. Page load or a standalone
 SDK command does not establish this path. Preserve other sessions and approvals;
 never accept or bypass a security prompt to make a demonstration appear to pass.
+
+## Windows Chrome launch failure before extension connection
+
+For `p1_codex_browser` returning `launch_failed`, distinguish the Windows app
+launcher from the native extension handshake. Windows `Get-Process chrome` can
+select a child process with no MainWindowHandle even while Chrome windows and
+the extension are healthy. Waiting for that arbitrary process HWND adds ten
+seconds and can exhaust the PowerShell launch timeout before extension discovery.
+Browser startup deliberately uses `activate: false, waitForLaunch: false`; the
+existing native extension readiness check remains authoritative. Do not remove
+that handshake or restart Chrome, reset its profile or reinstall its extension
+solely because the launch preflight failed. Verify the actual Aglit browser tool
+after runtime adoption; a successful desktop-app browser session proves only
+that separate connection.

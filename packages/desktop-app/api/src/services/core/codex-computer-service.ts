@@ -497,7 +497,9 @@ export class CodexComputerService {
       const { container } = await import('tsyringe');
       const { DesktopService } = await import('./desktop-automation-service');
       const launched = await container.resolve(DesktopService).openApplicationWithAutomation({
-        appName: 'chrome.exe', activate: false, waitForLaunch: true,
+        // Chrome child processes may never own a window. The extension handshake below
+        // establishes browser readiness without waiting on an arbitrary process HWND.
+        appName: 'chrome.exe', activate: false, waitForLaunch: false,
       });
       if (!launched?.success) throw new Error(launched?.error || 'Google Chrome could not be opened.');
     }
