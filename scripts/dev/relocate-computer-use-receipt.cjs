@@ -1,15 +1,16 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 function need(ok){if(!ok)throw Error('Original source receipt relocation required; preserve original receipt and profile');}
-function readOwned(file){
+// These closed source receipts and move markers contain paths/hashes, never credentials.
+function readOwned(file,privacy=false){
  const st=fs.lstatSync(file);need(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size>0&&st.size<=16384&&fs.realpathSync.native(file)===file);
- if(process.platform==='win32')return require('../deploy/customer-controller-windows-custody.cjs').heldPrivateWindowsBytes(file,16384);
- need(st.uid===process.getuid()&&!(st.mode&0o077));return fs.readFileSync(file);
+ if(process.platform==='win32'){const custody=require('../deploy/customer-controller-windows-custody.cjs');return privacy?custody.heldPrivateWindowsBytes(file,16384):custody.heldBytes(file,16384);}
+ need(st.uid===process.getuid()&&!(st.mode&(privacy?0o077:0o022)));return fs.readFileSync(file);
 }
 function migrationTarget(oldSource,newSource){
  for(let candidate=oldSource;;candidate=path.dirname(candidate)){
   try{const st=fs.lstatSync(candidate);if(st.isFile()){
-   const marker=JSON.parse(readOwned(candidate));need(Object.keys(marker).sort().join(',')==='kind,target'&&marker.kind==='aglit-folder-sync-moved-v1'&&path.isAbsolute(marker.target));
+   const marker=JSON.parse(readOwned(candidate,false));need(Object.keys(marker).sort().join(',')==='kind,target'&&marker.kind==='aglit-folder-sync-moved-v1'&&path.isAbsolute(marker.target));
    const suffix=path.relative(marker.target,newSource);need(suffix&&!suffix.startsWith('..')&&!path.isAbsolute(suffix));
    need(fs.realpathSync.native(marker.target)===marker.target);return candidate;
   }}catch(error){if(!['ENOENT','ENOTDIR'].includes(error.code))throw error;}

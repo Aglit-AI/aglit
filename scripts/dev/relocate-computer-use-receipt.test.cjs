@@ -22,3 +22,7 @@ test('requires original legacy storage marker and exact old source',t=>{
 test('rejects a visible destination outside original moved storage',t=>{
  const f=fixture(t),before=fs.readFileSync(f.file);f.receipt.sourceRoot=path.dirname(f.receipt.root);assert.throws(()=>relocateReceipt(f));assert.deepEqual(fs.readFileSync(f.file),before);
 });
+
+test('nonsecret legacy marker may be readable while receipt remains private',t=>{
+ const f=fixture(t);fs.chmodSync(f.legacy,0o644);const result=relocateReceipt(f);assert.equal(result.profilePreserved,true);
+});
