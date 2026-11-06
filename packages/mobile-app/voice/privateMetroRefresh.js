@@ -18,6 +18,25 @@ export function holdPrivateMetroRefresh() {
   return () => { state.tokens.delete(token); state.check?.(); };
 }
 
+
+// Metro's live ESM bindings can be non-configurable getters. Use normal RN
+// setup when the evaluated-graph adapter cannot temporarily replace the export.
+export function setupWithEvaluatedDevServer(module, bundleUrl, setup, onFallback = () => {}) {
+  const descriptor = Object.getOwnPropertyDescriptor(module, 'default');
+  const read = module.default;
+  if (typeof read !== 'function' || !descriptor || !descriptor.configurable && !descriptor.writable) {
+    onFallback();
+    return setup();
+  }
+  const replacement = () => ({ ...read(), fullBundleUrl: bundleUrl });
+  if (descriptor.configurable) Object.defineProperty(module, 'default', {
+    value: replacement, writable: true, configurable: true, enumerable: descriptor.enumerable,
+  });
+  else module.default = replacement;
+  try { return setup(); }
+  finally { Object.defineProperty(module, 'default', descriptor); }
+}
+
 export function connectPrivateMetroRefresh() {
   if (!__DEV__) return;
   const raw = NativeModules.SourceCode?.scriptURL ?? NativeModules.SourceCode?.getConstants?.()?.scriptURL;
@@ -29,6 +48,30 @@ export function connectPrivateMetroRefresh() {
   const loopbackMetro = ['http:', 'https:'].includes(source.protocol) &&
     ['localhost', '127.0.0.1', '[::1]', '::1'].includes(source.hostname);
   if (!privateMetro && !loopbackMetro) return;
+  // The native loader's cached URL can differ from the graph Metro evaluated.
+  // Metro's sourceURL preserves the actual entry and every transform/graph flag.
+  // Capture the outer entry frame once; later HMR frames name individual modules.
+  const sourceKey = '__aglitEvaluatedMetroEntry';
+  if (!globalThis[sourceKey]) {
+    const parseErrorStack = require('react-native/Libraries/Core/Devtools/parseErrorStack').default;
+    for (const frame of parseErrorStack(new Error().stack)) {
+      if (typeof frame.file !== 'string') continue;
+      try {
+        // React Native uses JSC-safe URLs to preserve queries in iOS stacks.
+        const evaluated = new URL(frame.file.replace('//&', '?'));
+        if (evaluated.origin !== source.origin || !evaluated.pathname.endsWith('.bundle') ||
+            evaluated.searchParams.get('dev') !== 'true' ||
+            evaluated.searchParams.get('platform') !== Platform.OS ||
+            evaluated.searchParams.get('modulesOnly') === 'true' ||
+            evaluated.searchParams.get('runModule') === 'false') continue;
+        globalThis[sourceKey] = evaluated.href;
+      } catch { /* Native or non-bundle stack frame. */ }
+    }
+  }
+  if (globalThis[sourceKey]) {
+    const evaluated = new URL(globalThis[sourceKey]);
+    if (evaluated.origin === source.origin) source = evaluated;
+  }
   const HMRClient = require('react-native/Libraries/Utilities/HMRClient').default;
   const DevSettings = require('react-native/Libraries/Utilities/DevSettings').default;
   const key = '__aglitPrivateMetroRefresh';
@@ -36,6 +79,9 @@ export function connectPrivateMetroRefresh() {
   const originalReload = DevSettings.reload;
   const originalRefresh = DevSettings.onFastRefresh;
   const originalSetup = HMRClient.setup;
+  const setupEvaluatedGraph = args => originalSetup.apply(HMRClient, [
+    ...args.slice(0, 6), source.href,
+  ]);
   const holds = refreshHolds();
   const isPaused = () => holds.tokens.size > 0 || Keyboard.isVisible?.() === true;
   const setRefreshState = () => isPaused() ? HMRClient.disable() : HMRClient.enable();
@@ -58,7 +104,7 @@ export function connectPrivateMetroRefresh() {
     catch (error) {
       if (!String(error?.message).includes('Expected HMRClient.setup() call at startup.')) throw error;
       args[4] = !isPaused();
-      originalSetup.apply(HMRClient, args);
+      setupEvaluatedGraph(args);
     }
   };
   let lastFailure, ready = false;
