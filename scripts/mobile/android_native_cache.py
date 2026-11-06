@@ -87,7 +87,12 @@ def cache_file(build, abi, create=False):
         entry = directory.lstat()
         if not stat.S_ISDIR(entry.st_mode) or entry.st_uid != os.getuid() or entry.st_mode & 0o077:
             raise ValueError("Private native cache directory required")
-    return directory / (abi + ".json")
+    file = directory / (abi + ".json")
+    if file.exists() or file.is_symlink():
+        entry = file.lstat()
+        if not stat.S_ISREG(entry.st_mode) or entry.st_uid != os.getuid() or entry.st_mode & 0o077:
+            raise ValueError("Private native cache record required")
+    return file
 
 
 def load_cache(build, abi, signature):
