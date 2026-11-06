@@ -23,6 +23,8 @@
 		A61C00012E5500010044C1D9 /* MobileComputerExecutionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61C00022E5500010044C1D9 /* MobileComputerExecutionController.swift */; };
 		A61C00032E5500010044C1D9 /* MobileComputerExecutionModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61C00042E5500010044C1D9 /* MobileComputerExecutionModule.swift */; };
 		A61C00052E5500010044C1D9 /* MobileComputerExecutionModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A61C00062E5500010044C1D9 /* MobileComputerExecutionModule.m */; };
+		A61D00012E5500010044C1D9 /* MobileUserFilesModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61D00022E5500010044C1D9 /* MobileUserFilesModule.swift */; };
+		A61D00032E5500010044C1D9 /* MobileUserFilesModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A61D00042E5500010044C1D9 /* MobileUserFilesModule.m */; };
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
 		C68674A5A3EFB0C3692462B1 /* libPods-AglitAI.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 8465DF555181CA90305F36DF /* libPods-AglitAI.a */; };
 		D00202610250000000000001 /* MobileUsableRegionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00202610250000000000002 /* MobileUsableRegionView.swift */; };
@@ -47,12 +49,6 @@
 		LIVE001000000000000004 /* VoiceLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = LIVE003000000000000001 /* VoiceLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		NOTIF001000000000000001 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = NOTIF002000000000000001 /* NotificationService.swift */; };
 		NOTIF001000000000000002 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = NOTIF003000000000000001 /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		F1D020010000000000000001 /* MobileWebAuthnModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F1D020010000000000000002 /* MobileWebAuthnModule.m */; };
-		D00202610250000000000001 /* MobileUsableRegionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00202610250000000000002 /* MobileUsableRegionView.swift */; };
-		D00202610250000000000003 /* MobileAdaptiveViewportManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00202610250000000000004 /* MobileAdaptiveViewportManager.swift */; };
-		D00202610250000000000005 /* MobileAdaptiveViewportManager.m in Sources */ = {isa = PBXBuildFile; fileRef = D00202610250000000000006 /* MobileAdaptiveViewportManager.m */; };
-		A61D00012E5500010044C1D9 /* MobileUserFilesModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61D00022E5500010044C1D9 /* MobileUserFilesModule.swift */; };
-		A61D00032E5500010044C1D9 /* MobileUserFilesModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A61D00042E5500010044C1D9 /* MobileUserFilesModule.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -107,6 +103,8 @@
 		A61C00022E5500010044C1D9 /* MobileComputerExecutionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AglitAI/MobileComputerExecutionController.swift; sourceTree = "<group>"; };
 		A61C00042E5500010044C1D9 /* MobileComputerExecutionModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AglitAI/MobileComputerExecutionModule.swift; sourceTree = "<group>"; };
 		A61C00062E5500010044C1D9 /* MobileComputerExecutionModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AglitAI/MobileComputerExecutionModule.m; sourceTree = "<group>"; };
+		A61D00022E5500010044C1D9 /* MobileUserFilesModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AglitAI/MobileUserFilesModule.swift; sourceTree = "<group>"; };
+		A61D00042E5500010044C1D9 /* MobileUserFilesModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AglitAI/MobileUserFilesModule.m; sourceTree = "<group>"; };
 		A9D25797B73F546271F4412B /* Pods-AglitAI.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AglitAI.release.xcconfig"; path = "Target Support Files/Pods-AglitAI/Pods-AglitAI.release.xcconfig"; sourceTree = "<group>"; };
 		AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = SplashScreen.storyboard; path = AglitAI/SplashScreen.storyboard; sourceTree = "<group>"; };
 		BB2F792C24A3F905000567C9 /* Expo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = Expo.plist; sourceTree = "<group>"; };
@@ -136,12 +134,6 @@
 		NOTIF002000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		NOTIF002000000000000003 /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
 		NOTIF003000000000000001 /* NotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		F1D020010000000000000002 /* MobileWebAuthnModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileWebAuthnModule.m; path = AglitAI/MobileWebAuthnModule.m; sourceTree = "<group>"; };
-		D00202610250000000000002 /* MobileUsableRegionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AglitAI/MobileUsableRegionView.swift; sourceTree = "<group>"; };
-		D00202610250000000000004 /* MobileAdaptiveViewportManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AglitAI/MobileAdaptiveViewportManager.swift; sourceTree = "<group>"; };
-		D00202610250000000000006 /* MobileAdaptiveViewportManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AglitAI/MobileAdaptiveViewportManager.m; sourceTree = "<group>"; };
-		A61D00022E5500010044C1D9 /* MobileUserFilesModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AglitAI/MobileUserFilesModule.swift; sourceTree = "<group>"; };
-		A61D00042E5500010044C1D9 /* MobileUserFilesModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AglitAI/MobileUserFilesModule.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -531,6 +523,7 @@
 				"${PODS_CONFIGURATION_BUILD_DIR}/GoogleSignIn/GoogleSignIn.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/GoogleUtilities/GoogleUtilities_Privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/PromisesObjC/FBLPromises_Privacy.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/PromisesSwift/Promises_Privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/RCT-Folly/RCT-Folly_privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/RNSVG/RNSVGFilters.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/React-Core/React-Core_privacy.bundle",
@@ -561,6 +554,7 @@
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleSignIn.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleUtilities_Privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/FBLPromises_Privacy.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/Promises_Privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/RCT-Folly_privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/RNSVGFilters.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-Core_privacy.bundle",
@@ -834,7 +828,7 @@
 				LIBRARY_SEARCH_PATHS = "$(SDKROOT)/usr/lib/swift\"$(inherited)\"";
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
-				REACT_NATIVE_PATH = "${PODS_ROOT}/../../../../node_modules/react-native";
+				REACT_NATIVE_PATH = "${PODS_ROOT}/../../../../node_modules/.pnpm/react-native@0.81.5_patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff154_3a0e8516c701970382c61d256897da76/node_modules/react-native";
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
 				SWIFT_ENABLE_EXPLICIT_MODULES = NO;
@@ -889,7 +883,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(SDKROOT)/usr/lib/swift\"$(inherited)\"";
 				MTL_ENABLE_DEBUG_INFO = NO;
-				REACT_NATIVE_PATH = "${PODS_ROOT}/../../../../node_modules/react-native";
+				REACT_NATIVE_PATH = "${PODS_ROOT}/../../../../node_modules/.pnpm/react-native@0.81.5_patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff154_3a0e8516c701970382c61d256897da76/node_modules/react-native";
 				SDKROOT = iphoneos;
 				SWIFT_ENABLE_EXPLICIT_MODULES = NO;
 				USE_HERMES = true;
