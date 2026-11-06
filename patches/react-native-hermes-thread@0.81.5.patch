@@ -24,3 +24,34 @@ index 08c9f4a..65d941b 100644
 +    // interpolating the authority so the optional inspector URL stays valid.
 +    host = [NSString stringWithFormat:@"[%@]", host];
    }
+
+diff --git a/Libraries/Utilities/HMRClient.js b/Libraries/Utilities/HMRClient.js
+--- a/Libraries/Utilities/HMRClient.js
++++ b/Libraries/Utilities/HMRClient.js
+@@ -51,6 +51,7 @@
+     port: number | string,
+     isEnabled: boolean,
+     scheme?: string,
++    evaluatedBundleUrl?: string,
+   ): void,
+ };
+
+@@ -157,6 +158,7 @@
+     port: number | string,
+     isEnabled: boolean,
+     scheme?: string = 'http',
++    evaluatedBundleUrl?: string,
+   ) {
+     invariant(platform, 'Missing required parameter `platform`');
+     invariant(bundleEntry, 'Missing required parameter `bundleEntry`');
+@@ -176,7 +178,9 @@
+     hmrOrigin = origin;
+     hmrClient = client;
+
+-    const {fullBundleUrl} = getDevServer();
++    // Signed development loaders can retain a URL for a different Metro graph.
++    // Prefer the evaluated entry URL when the caller supplies that exact source.
++    const fullBundleUrl = evaluatedBundleUrl ?? getDevServer().fullBundleUrl;
+     pendingEntryPoints.push(
+       // HMRServer understands regular bundle URLs, so prefer that in case
+       // there are any important URL parameters we can't reconstruct from

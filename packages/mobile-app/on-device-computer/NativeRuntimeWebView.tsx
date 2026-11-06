@@ -387,6 +387,8 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
           try { const url = new URL(source); return url.origin + url.pathname; } catch { return '[URL]'; }
         }).slice(0, 4800) : null,
         rendererOrigin: origin,
+        rendererPath: new URL(documentSource.current.uri).pathname,
+        rendererActive: activeRef.current,
         componentStack: typeof value.componentStack === 'string' ? value.componentStack.slice(0, 2400) : null,
       });
       return;

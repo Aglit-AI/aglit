@@ -19,24 +19,6 @@ export function holdPrivateMetroRefresh() {
 }
 
 
-// Metro's live ESM bindings can be non-configurable getters. Use normal RN
-// setup when the evaluated-graph adapter cannot temporarily replace the export.
-export function setupWithEvaluatedDevServer(module, bundleUrl, setup, onFallback = () => {}) {
-  const descriptor = Object.getOwnPropertyDescriptor(module, 'default');
-  const read = module.default;
-  if (typeof read !== 'function' || !descriptor || !descriptor.configurable && !descriptor.writable) {
-    onFallback();
-    return setup();
-  }
-  const replacement = () => ({ ...read(), fullBundleUrl: bundleUrl });
-  if (descriptor.configurable) Object.defineProperty(module, 'default', {
-    value: replacement, writable: true, configurable: true, enumerable: descriptor.enumerable,
-  });
-  else module.default = replacement;
-  try { return setup(); }
-  finally { Object.defineProperty(module, 'default', descriptor); }
-}
-
 export function connectPrivateMetroRefresh() {
   if (!__DEV__) return;
   const raw = NativeModules.SourceCode?.scriptURL ?? NativeModules.SourceCode?.getConstants?.()?.scriptURL;
