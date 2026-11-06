@@ -48,3 +48,16 @@ test('session-only output requires the original step time and exact invocation',
  ]){const row={...rows[0]};change(row);assert.throws(()=>inactiveOutput(held([row]),args,start));}
  assert.equal(inactiveOutput(held([...rows,{type:'deploy',version:1}]),args,start),null);
 });
+
+test('classifies the fixed source preflight failure for a later Worker without accepting an upload',()=>{
+ const laterArgs=['deploy','dist/bundle/subdomain-proxy/subdomain-proxy-worker.js','--no-bundle','--config','wrangler-subdomain-proxy.toml'];
+ const rows=records();rows[0].command_line_args=laterArgs;delete rows[1].code;
+ rows[1].message='Running custom build `node ../../scripts/deploy/verify-public-api-release-source.cjs` failed. There are likely more logs from your build command above.';
+ assert.equal(inactiveOutput(held(rows),laterArgs,Date.parse(rows[0].timestamp)),'unchanged');
+ for(const change of [
+  copy=>{copy[1].message=copy[1].message.replace('verify-public-api-release-source.cjs','other.cjs');},
+  copy=>{copy[1].code=1;},copy=>{copy[1].extra=true;},
+  copy=>{copy[0].command_line_args=[...laterArgs,'--env','other'];},
+  copy=>{copy[0].wrangler_version='4.155.0';},copy=>{copy.push({type:'deploy',version:1});},
+ ]){const copy=structuredClone(rows);change(copy);try{assert.equal(inactiveOutput(held(copy),laterArgs),null);}catch(e){if(e instanceof assert.AssertionError)throw e;}}
+});
