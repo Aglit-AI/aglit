@@ -17,18 +17,32 @@ function fixture() {
     retained_future_field: { history: ['original-event'], nested: { untouched: true } } };
   const key = accountFolderKey('owner:with/slash', GROUP), value = JSON.stringify(record, null, 2);
   const scope = { account_id: 'fixture-account', namespace_id: 'fixture-existing-namespace', environment: 'fixture' };
-  return {
+  const fixture = {
     record, exported: { kind: 'aglit-account-folder-registry-export-v1', binding: 'USER_TUNNELS', scope, records: [{ key, value }] },
     mapping: { kind: 'aglit-account-folder-registry-employee-mapping-v1', naming_revision: 'b'.repeat(40), scope,
       migrations: [{ key, owner_user_id: 'owner:with/slash', group_id: GROUP, expected_sha256: sha256(value),
         from_employee_id: 'root-agent', expected_source: structuredClone(source), to_employee_id: EMPLOYEE, to_source_employee_id: SOURCE_EMPLOYEE }] }
   };
+  fixture.mapping.migrations[0].to_team_id = 'actual-owned-team';
+  fixture.mapping.migrations[0].expected_group_team_id = null;
+  const registry = JSON.stringify({ teams: [{ team_id: 'actual-owned-team', device_ids: ['original-device'] }],
+    devices: [{ device_id: 'original-device', identity_fingerprint: 'a'.repeat(64) }] });
+  fixture.mapping.team_review = {
+    kind: 'aglit-account-folder-owned-team-review-v1', scope,
+    catalogs: [{ owner_user_id: 'owner:with/slash', registry_value: registry, registry_sha256: sha256(registry) }],
+    workspace_team_mappings: [{ owner_user_id: 'owner:with/slash', workspace_id: 'original-workspace', team_id: 'actual-owned-team' }]
+  };
+  return fixture;
 }
 test('external distinct UUIDs preserve original source/folder/group/history and old bytes', () => {
   const f = fixture(), before = JSON.stringify(f), plan = createWriteSet(f.exported, f.mapping), write = plan.writes[0];
   const next = JSON.parse(write.value);
   assert.equal(next.employee_id, EMPLOYEE);
   assert.equal(next.source.employee_id, SOURCE_EMPLOYEE);
+  assert.equal(next.team_id, 'actual-owned-team');
+  assert.equal(Object.hasOwn(next.source, 'workspace_id'), false);
+  delete next.team_id;
+  next.source.workspace_id = 'original-workspace';
   delete next.source.employee_id;
   next.source.agent_id = 'root-agent';
   next.employee_id = 'root-agent';
@@ -118,4 +132,51 @@ test('CLI rejects relative paths, hardlinked inputs and unverified Windows custo
   new Function('require', 'module', 'process', '__dirname', fs.readFileSync(cli, 'utf8').replace(/^#!.*\n/, ''))(require, holder, { platform: 'win32' }, __dirname);
   assert.throws(() => holder.exports.main(['--export', input, '--mapping', mapping, '--output-dir', output]), /Windows private output custody/);
   assert.equal(fs.existsSync(output), false);
+});
+
+test('legacy workspace removal requires unique reviewed actual owned-team/source membership and original group preimage', () => {
+  for (const change of [
+    f => delete f.mapping.team_review,
+    f => f.mapping.migrations[0].to_team_id = 'original-workspace',
+    f => f.mapping.team_review.workspace_team_mappings.push({ ...f.mapping.team_review.workspace_team_mappings[0] }),
+    f => f.mapping.team_review.workspace_team_mappings[0].team_id = 'other-team',
+    f => f.mapping.team_review.catalogs[0].owner_user_id = 'different-owner',
+    f => f.mapping.team_review.catalogs.push({ ...f.mapping.team_review.catalogs[0] }),
+    f => f.mapping.team_review.catalogs[0].registry_sha256 = '0'.repeat(64),
+    f => f.mapping.migrations[0].expected_group_team_id = 'different-original-team',
+    f => {
+      const c = f.mapping.team_review.catalogs[0], r = JSON.parse(c.registry_value);
+      r.teams[0].device_ids = ['another-device'];
+      c.registry_value = JSON.stringify(r); c.registry_sha256 = sha256(c.registry_value);
+    },
+    f => {
+      const c = f.mapping.team_review.catalogs[0], r = JSON.parse(c.registry_value);
+      r.devices[0].identity_fingerprint = 'd'.repeat(64);
+      c.registry_value = JSON.stringify(r); c.registry_sha256 = sha256(c.registry_value);
+    }
+  ]) {
+    const f = fixture(); change(f);
+    assert.throws(() => createWriteSet(f.exported, f.mapping));
+  }
+});
+test('personal records without legacy workspace remain personal; team-null and mismatched migrated team are rejected', () => {
+  const f = fixture();
+  delete f.record.source.workspace_id;
+  f.mapping.migrations[0].expected_source = structuredClone(f.record.source);
+  delete f.mapping.migrations[0].to_team_id;
+  delete f.mapping.migrations[0].expected_group_team_id;
+  delete f.mapping.team_review;
+  const raw = JSON.stringify(f.record);
+  f.exported.records[0].value = raw; f.mapping.migrations[0].expected_sha256 = sha256(raw);
+  const next = JSON.parse(createWriteSet(f.exported, f.mapping).writes[0].value);
+  assert.equal(Object.hasOwn(next, 'team_id'), false);
+  const team = fixture();
+  team.mapping.migrations[0].to_team_id = null;
+  assert.throws(() => createWriteSet(team.exported, team.mapping));
+  const migrated = fixture(), write = createWriteSet(migrated.exported, migrated.mapping).writes[0];
+  const bad = JSON.parse(write.value); bad.team_id = 'wrong-team';
+  const badRaw = JSON.stringify(bad);
+  migrated.exported.records[0].value = badRaw;
+  migrated.mapping.migrations[0].expected_after_sha256 = sha256(badRaw);
+  assert.throws(() => createWriteSet(migrated.exported, migrated.mapping), /team identity/);
 });

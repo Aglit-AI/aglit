@@ -15,15 +15,54 @@ function object(value) { return value && typeof value === 'object' && !Array.isA
 function accountFolderKey(owner, group) {
   return 'folder-sync:v1:' + encodeURIComponent(owner) + ':' + group;
 }
-function migratedRecord(record, mapping) {
+// This catalog is a reviewed export of the existing authenticated account registry,
+// not a workspace-derived team guess. Its original bytes remain in the mapping backup.
+function reviewedTeam(mapping, reviewed) {
+  const legacy = Object.hasOwn(mapping.expected_source, 'workspace_id');
+  if (!legacy && !Object.hasOwn(mapping, 'to_team_id')) return undefined;
+  check(typeof mapping.to_team_id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(mapping.to_team_id), 'Reviewed actual team assignment required');
+  check(Object.hasOwn(mapping, 'expected_group_team_id') &&
+    (mapping.expected_group_team_id === null || typeof mapping.expected_group_team_id === 'string'), 'Original group team preimage required');
+  const proof = reviewed.team_review;
+  check(proof?.kind === 'aglit-account-folder-owned-team-review-v1' &&
+    isDeepStrictEqual(proof.scope, reviewed.scope) && Array.isArray(proof.catalogs) &&
+    Array.isArray(proof.workspace_team_mappings), 'Reviewed owned-team catalog required');
+  const catalogs = proof.catalogs.filter(c => c.owner_user_id === mapping.owner_user_id);
+  check(catalogs.length === 1, 'Missing or ambiguous account team catalog');
+  const catalog = catalogs[0];
+  check(typeof catalog.registry_value === 'string' && hash(catalog.registry_sha256) &&
+    sha256(catalog.registry_value) === catalog.registry_sha256, 'Team catalog preimage differs');
+  const registry = JSON.parse(catalog.registry_value);
+  check(Array.isArray(registry.teams) && Array.isArray(registry.devices), 'Accepted registry teams and roster required');
+  const teams = registry.teams.filter(t => t.team_id === mapping.to_team_id);
+  check(teams.length === 1 && Array.isArray(teams[0].device_ids) &&
+    teams[0].device_ids.includes(mapping.expected_source.device_id), 'Original source is not accepted by reviewed team');
+  const devices = registry.devices.filter(d => d.device_id === mapping.expected_source.device_id);
+  check(devices.length === 1 && devices[0].identity_fingerprint === mapping.expected_source.identity_fingerprint,
+    'Original source roster identity differs');
+  if (legacy) {
+    const workspace = mapping.expected_source.workspace_id;
+    check(typeof workspace === 'string' && workspace.length > 0, 'Legacy workspace preimage required');
+    const assignments = proof.workspace_team_mappings.filter(row =>
+      row.owner_user_id === mapping.owner_user_id && row.workspace_id === workspace);
+    check(assignments.length === 1 && assignments[0].team_id === mapping.to_team_id,
+      'Missing or ambiguous reviewed workspace-to-team assignment');
+  }
+  return mapping.to_team_id;
+}
+function migratedRecord(record, mapping, teamId) {
   check(object(record) && record.id === mapping.group_id, 'Group identity differs');
   check(record.employee_id === mapping.from_employee_id, 'Original employee identity differs');
   check(object(record.source) && isDeepStrictEqual(record.source, mapping.expected_source), 'Original source identity differs');
   check(Object.hasOwn(record.source, 'agent_id') !== Object.hasOwn(record.source, 'employee_id'), 'Ambiguous source employee field');
+  if (teamId !== undefined) {
+    check(mapping.expected_group_team_id === null ? !Object.hasOwn(record, 'team_id') : record.team_id === mapping.expected_group_team_id, 'Original group team identity differs');
+  }
   const next = structuredClone(record);
   delete next.source.agent_id;
   next.source.employee_id = mapping.to_source_employee_id;
   next.employee_id = mapping.to_employee_id;
+  if (teamId !== undefined) { delete next.source.workspace_id; next.team_id = teamId; }
   return next;
 }
 function createWriteSet(exported, reviewed) {
@@ -46,6 +85,7 @@ function createWriteSet(exported, reviewed) {
     seen.add(key);
     check(hash(mapping.expected_sha256) && typeof mapping.from_employee_id === 'string' && object(mapping.expected_source), 'Expected original hash and identities required');
     check(uuid(mapping.to_employee_id) && uuid(mapping.to_source_employee_id), 'Externally assigned employee UUIDs required');
+    const teamId = reviewedTeam(mapping, reviewed);
     const raw = records.get(key);
     check(raw !== undefined, 'Exact exported key missing');
     const oldHash = sha256(raw), record = JSON.parse(raw);
@@ -55,12 +95,16 @@ function createWriteSet(exported, reviewed) {
       const expectedSource = { ...mapping.expected_source };
       delete expectedSource.agent_id;
       expectedSource.employee_id = mapping.to_source_employee_id;
+      if (teamId !== undefined) {
+        delete expectedSource.workspace_id;
+        check(record.team_id === teamId, 'Already-migrated team identity differs');
+      }
       check(isDeepStrictEqual(record.source, expectedSource), 'Already-migrated source identity differs');
       writes.push({ key, state: 'already-migrated', expected_sha256: oldHash });
       continue;
     }
     check(oldHash === mapping.expected_sha256, 'Export drift: old hash differs');
-    const next = migratedRecord(record, mapping), value = JSON.stringify(next);
+    const next = migratedRecord(record, mapping, teamId), value = JSON.stringify(next);
     writes.push({ key, state: 'planned', expected_sha256: oldHash, value_sha256: sha256(value), value,
       preserved_group_id: record.id, original_value: raw });
   }
