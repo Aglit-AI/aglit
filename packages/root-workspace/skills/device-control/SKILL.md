@@ -19,3 +19,5 @@ For simulator setup or creation:
 - Release the reservation and stop only the companion/runtime started for this task. Preserve shared accounts, data, physical-phone ownership and other active sessions.
 
 When an installed action or skill is missing, report the serving runtime generation and observed schema. A repository edit or registered-device badge does not prove that generation adopted it.
+
+On a source-development Mac with existing simulators and no installed Host bridge, `node packages/desktop-app/scripts/iphone/install-host-ios-device-bridge.js --simulators-only` installs the existing authenticated bridge on loopback without USB capture, Appium, physical-phone prewarming or a watchdog. Set `DEVELOPER_DIR` to the installed Xcode. It refuses to overwrite an existing bridge; refresh discovery and attach the exact available devices afterward. Keyboard input still requires the exact idb companion configuration above.

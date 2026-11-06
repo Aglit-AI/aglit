@@ -271,6 +271,8 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'browser-status': {
         return getComputerUseBrowserStatus();
       }
+      case 'register-local-device':
+        return require('./computer-use-local-device-registration.cjs').registerLocalDevice({ account, settings, storage, status });
       case 'enable': {
         const actor = await account();
         const config = await settings.getSettings();

@@ -3149,6 +3149,7 @@ async function readDeviceKey(udid, key) {
 }
 
 async function listDevices() {
+  if (process.env.AGLIT_HOST_IOS_SIMULATORS_ONLY === '1') return { ok: true, devices: [] };
   const ideviceId = fs.existsSync('/opt/homebrew/bin/idevice_id')
     ? '/opt/homebrew/bin/idevice_id'
     : 'idevice_id';
@@ -4568,6 +4569,12 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, { ok: true });
       return;
     }
+    if (process.env.AGLIT_HOST_IOS_SIMULATORS_ONLY === '1') {
+      sendJson(res, req.method === 'GET' && url.pathname === '/devices' ? 200 : 503,
+        req.method === 'GET' && url.pathname === '/devices'
+          ? { ok: true, devices: [] } : { ok: false, error: 'Physical iPhone support is not installed on this simulator-only bridge' });
+      return;
+    }
     if (req.method === 'GET' && url.pathname === '/mcp/manifest') {
       sendJson(res, 200, mcpManifest());
       return;
@@ -4686,6 +4693,7 @@ server.on('listening', () => {
     console.log('[host-ios-device-bridge] Token authentication enabled.');
   }
   void restoreMetroProxyConfigurations();
+  if (process.env.AGLIT_HOST_IOS_SIMULATORS_ONLY === '1') return;
   setTimeout(() => {
     void listDevices()
       .then(result =>

@@ -1,4 +1,3 @@
-import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import type { RequestHandler } from 'express';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
@@ -56,7 +55,7 @@ async function deviceSettingsScope(req: Parameters<RequestHandler>[0]) {
     } };
   }
   const manager = container.resolve<StorageManager>('StorageManager');
-  if (isAuthenticatedLocalSdkRequest(req) && isSourceDevelopmentSdkOperator(req, manager.userDataPath)) {
+  if (isAuthenticatedLocalSdkRequest(req)) {
     // Source SDK authority alone is insufficient: require the same mounted,
     // signed-in native owner capability as the private tunnel.
     try {

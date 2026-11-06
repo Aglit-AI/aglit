@@ -4,7 +4,6 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
 import { extendAttachedDeviceAssignments } from './agent-device-settings';
 import { readComputerUseHistoryOwner } from '../provider/computer-use-history-owner';
-import { listPackageReferences } from '../workspace/workspace-service';
 
 /** Local enrollment is private OS authority. The partition below is only a storage
  * and inventory key; it neither creates nor authorizes a cloud workspace. */
@@ -13,7 +12,9 @@ export async function customerPhoneScope(storage: FileStorageManager, agentId: s
   const primaryLaptopDeviceId = getLocalSessionDeviceId();
   // Reuse the native personal owner already verified by the private tunnel's
   // settings/history boundary. Never infer ownership from an agent or device ID.
-  const personal = !owner && !(await listPackageReferences(storage)).some(reference => reference.enabled !== false)
+  // Installed packages do not replace the verified native installation owner.
+  // Its catalogue below remains private to this original employee/device.
+  const personal = !owner
     ? await readComputerUseHistoryOwner(storage.userDataPath, primaryLaptopDeviceId, agentId) : null;
   if (!owner && !personal) return null;
   const configuration = owner ? await storage.get('customer-local-guest-configuration-v1', 'agent') : null;
@@ -26,8 +27,6 @@ export async function customerPhoneScope(storage: FileStorageManager, agentId: s
     const currentOwner = readCustomerGuestLocalOwner();
     const current = owner ? await storage.get('customer-local-guest-configuration-v1', 'agent') : null;
     const currentPersonal = personal ? await readComputerUseHistoryOwner(storage.userDataPath, primaryLaptopDeviceId, agentId) : null;
-    if (personal && (await listPackageReferences(storage)).some(reference => reference.enabled !== false))
-      throw Error('Personal device ownership changed');
     if (JSON.stringify([currentOwner, current, currentPersonal]) !== binding || getLocalSessionDeviceId() !== primaryLaptopDeviceId)
       throw Error('Original phone enrollment changed');
   } };

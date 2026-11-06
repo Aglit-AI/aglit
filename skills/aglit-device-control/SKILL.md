@@ -14,3 +14,5 @@ Before simulator QA, inventory existing runtimes and verify the selected host, o
 The viewer's current pinch gesture zooms its image locally. It is not native-device multitouch; do not advertise it as native pinch support. Add a native gesture only through the shared event contract and an implemented, verified backend mapping.
 
 For the agent-facing discovery and simulator setup procedure, read the packaged [device control skill](../../packages/root-workspace/skills/device-control/SKILL.md). That catalog entry is what installed root agents discover; the repository AGENTS link alone does not publish a runtime skill.
+
+On a source-development Mac with existing simulators and no installed Host bridge, `node packages/desktop-app/scripts/iphone/install-host-ios-device-bridge.js --simulators-only` installs the existing authenticated bridge on loopback without USB capture, Appium, physical-phone prewarming or a watchdog. Set `DEVELOPER_DIR` to the installed Xcode. It refuses to overwrite an existing bridge; refresh discovery and attach the exact available devices afterward. Keyboard input still requires the exact idb companion configuration above.

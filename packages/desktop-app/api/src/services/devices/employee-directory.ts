@@ -57,7 +57,7 @@ export async function listManagedEmployees(
   if (!context?.agentId) throw new Error('Employee discovery requires an agent session');
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
-  if (!workspace.workspaceId) {
+  const localRoster = async (): Promise<Record<string, unknown>> => {
     if (context.employeeTaskDelegation) throw new Error('Delegated employee discovery requires a company pack');
     const agent = await container.resolve(AgentManagementService).getAgent(context.agentId, { skipProviderHydration: true });
     const deviceId = getLocalSessionDeviceId();
@@ -73,15 +73,21 @@ export async function listManagedEmployees(
         name: agent.name, description: agent.description ?? agent.shortDescription ?? '', registered_devices: inventory },
       employees: [], teammates: [],
     };
-  }
+  };
+  if (!workspace.workspaceId) return localRoster();
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(
     storage,
     workspace.workspaceId,
     sourceDeviceId
   );
-  if (assignments.length === 0)
+  if (assignments.length === 0) {
+    // An installed package with no employee assignments must not hide this
+    // original native owner's private registry. Delegated/team scopes stay exact.
+    if (!context.employeeTaskDelegation && (await customerPhoneScope(storage, context.agentId))?.personalOwner)
+      return localRoster();
     return { success: true, action: 'list', self: null, employees: [], teammates: [] };
+  }
   const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
   const teammates = assignments.filter(
