@@ -1,4 +1,3 @@
-import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
 /* eslint-disable max-lines */
 import React from 'react';
@@ -28,11 +27,7 @@ import { RecentConversationsPanel } from '../components/RecentConversationsPanel
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '../components/aglit/RemoteEmployeeSelector';
 import { RemoteWorkspaceHeader } from '../components/aglit/RemoteWorkspaceHeader';
-import {
-  type AglitWorkspace,
-  deriveWorkspaceTaskIdPrefix,
-  normalizePrimaryAssistantAgentId,
-} from '../components/aglit/aglitWorkspaceModel';
+import { type AglitWorkspace, deriveWorkspaceTaskIdPrefix } from '../components/aglit/aglitWorkspaceModel';
 import { PendingApprovalsButton } from '../components/chat/PendingApprovalsButton';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { matchesRecentChatParticipants } from '../components/recentChatFilters';
@@ -89,7 +84,6 @@ import {
 } from '../hooks/useTasks';
 import { useToast } from '../hooks/useToast';
 import { useAgentConfigStore } from '../stores/agentConfigStore';
-import { useAgentStore } from '../stores/agentStore';
 import {
   type PendingAttachmentState,
   normalizePendingAttachments,
@@ -401,7 +395,7 @@ const mergeTaskDefinitionWithSessionSummary = (
 
   return {
     ...taskSummary,
-    agentId: sessionSummary.agentId || taskSummary.agentId,
+    employeeId: sessionSummary.employeeId || taskSummary.employeeId,
     agentName: sessionSummary.agentName || taskSummary.agentName,
     title: getBetterTaskTitle(
       taskSummary,
@@ -464,10 +458,10 @@ const mergeTaskDefinitionWithSessionSummary = (
   };
 };
 
-const getTaskAgentId = (task: UITask, fallbackAgentId: string): string => {
-  const directAgentId = (task as Record<string, unknown>).agentId;
-  if (typeof directAgentId === 'string' && directAgentId.trim().length > 0) {
-    return directAgentId.trim();
+const getTaskEmployeeId = (task: UITask, fallbackEmployeeId: string): string => {
+  const directEmployeeId = (task as Record<string, unknown>).employeeId;
+  if (typeof directEmployeeId === 'string' && directEmployeeId.trim().length > 0) {
+    return directEmployeeId.trim();
   }
   const sequence = (task as Record<string, unknown>).sequence;
   const nodes =
@@ -479,13 +473,13 @@ const getTaskAgentId = (task: UITask, fallbackAgentId: string): string => {
   for (const node of nodes) {
     const config = node.config;
     if (config && typeof config === 'object') {
-      const agentId = (config as Record<string, unknown>).agentId;
-      if (typeof agentId === 'string' && agentId.trim().length > 0) {
-        return agentId.trim();
+      const employeeId = (config as Record<string, unknown>).employeeId;
+      if (typeof employeeId === 'string' && employeeId.trim().length > 0) {
+        return employeeId.trim();
       }
     }
   }
-  return fallbackAgentId;
+  return fallbackEmployeeId;
 };
 
 const taskStatusToSummaryStatus = (task: UITask): P1ChatConversationSummary['status'] => {
@@ -499,7 +493,7 @@ const taskStatusToSummaryStatus = (task: UITask): P1ChatConversationSummary['sta
 const taskToSummary = (
   task: UITask,
   options: {
-    fallbackAgentId: string;
+    fallbackEmployeeId: string;
     fallbackAgentName: string;
   }
 ): P1ChatConversationSummary => {
@@ -525,9 +519,9 @@ const taskToSummary = (
     typeof taskRecord.__remoteDeviceId === 'string' && taskRecord.__remoteDeviceId.trim()
       ? taskRecord.__remoteDeviceId.trim()
       : undefined;
-  const remoteAgentId =
-    typeof taskRecord.__remoteAgentId === 'string' && taskRecord.__remoteAgentId.trim()
-      ? taskRecord.__remoteAgentId.trim()
+  const remoteEmployeeId =
+    typeof taskRecord.__remoteEmployeeId === 'string' && taskRecord.__remoteEmployeeId.trim()
+      ? taskRecord.__remoteEmployeeId.trim()
       : undefined;
   const remoteAgentName =
     typeof taskRecord.__remoteAgentName === 'string' && taskRecord.__remoteAgentName.trim()
@@ -570,7 +564,7 @@ const taskToSummary = (
     : [];
   return {
     id: task.id,
-    agentId: getTaskAgentId(task, remoteAgentId || options.fallbackAgentId),
+    employeeId: getTaskEmployeeId(task, remoteEmployeeId || options.fallbackEmployeeId),
     agentName: remoteAgentName || options.fallbackAgentName,
     title:
       sanitizeTaskPresentationText(task.name) ||
@@ -638,7 +632,7 @@ const summaryMatchesSearch = (summary: P1ChatConversationSummary, query: string)
   const searchable = [
     summary.id,
     summary.title,
-    summary.agentId,
+    summary.employeeId,
     summary.agentName,
     summary.preview,
     typeof context?.recentPreviewFirstMessage === 'string' ? context.recentPreviewFirstMessage : '',
@@ -993,14 +987,14 @@ const buildNewTaskAttachmentManifestItem = async (
 
 const buildNewTaskSequence = (
   draft: NewTaskDraft,
-  agentId: string | undefined
+  employeeId: string | undefined
 ): TaskSequenceGraph => {
   const allowedToolIds = parseNewTaskListText(draft.allowedToolsText);
   const allowedWebsites = parseNewTaskListText(draft.allowedWebsitesText);
   const securityProfileId = draft.securityProfileId.trim();
   if (isMobileNativeRuntimeView()) {
     if (securityProfileId || allowedToolIds.length || allowedWebsites.length || draft.attachments?.length) throw new Error('Attachments and workflow policy overrides are unavailable on this phone');
-    return { tool: { id: `create-chat-${Date.now()}`, type: 'call-tool', config: { toolId: 'p1_chat', agentId: agentId?.trim() || '', arguments: { action: 'send_message', message: buildNewTaskMessage(draft) } } } } as TaskSequenceGraph;
+    return { tool: { id: `create-chat-${Date.now()}`, type: 'call-tool', config: { toolId: 'p1_chat', employeeId: employeeId?.trim() || '', arguments: { action: 'send_message', message: buildNewTaskMessage(draft) } } } } as TaskSequenceGraph;
   }
   const metadata: Record<string, unknown> = {
     suppressDesktopFocus: true,
@@ -1026,7 +1020,7 @@ const buildNewTaskSequence = (
       description: 'Send the task request to an agent',
       config: {
         toolId: 'p1_chat',
-        agentId: agentId?.trim() || 'root-agent',
+        employeeId: employeeId?.trim() || 'root-agent',
         arguments: {
           action: 'send_message',
           message: buildNewTaskMessage(draft),
@@ -2217,7 +2211,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     refreshing,
     headerWorkspaces,
     deviceId: routeTaskDeviceId,
-    primaryAgentId: routeTaskAgentId,
+    primaryEmployeeId: routeTaskEmployeeId,
     primaryAgentName,
     isRemoteScopedPage,
   } = useRemoteWorkspaceSelection();
@@ -2225,13 +2219,13 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const employeeDirectory = useTaskEmployeeDirectory(
     {
       deviceId: routeTaskDeviceId || '',
-      agentId: routeTaskAgentId || '',
+      employeeId: routeTaskEmployeeId || '',
     },
     isRemoteScopedPage
   );
   const taskDeviceId = employeeDirectory.collectionScope.deviceId || routeTaskDeviceId;
-  const taskAgentId = employeeDirectory.collectionScope.agentId || routeTaskAgentId;
-  const employeeSelectionKey = JSON.stringify([taskDeviceId, teamConfigurationId, taskAgentId]);
+  const taskEmployeeId = employeeDirectory.collectionScope.employeeId || routeTaskEmployeeId;
+  const employeeSelectionKey = JSON.stringify([taskDeviceId, teamConfigurationId, taskEmployeeId]);
   const employeeSelection = useTasksSurfaceStore(state => state.employeeSelection);
   const setEmployeeSelection = useTasksSurfaceStore(state => state.setEmployeeSelection);
   const userPickedEmployeeRef = React.useRef(false);
@@ -2388,7 +2382,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const taskMutationScope = isRemoteScopedPage
     ? {
         deviceId: taskDeviceId || '',
-        agentId: taskAgentId,
+        employeeId: taskEmployeeId,
       }
     : undefined;
   const createTaskMutation = useCreateTask(taskMutationScope, employeeDirectory.ready);
@@ -2532,7 +2526,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               ...managedWorkspace,
               workspaceId: teamConfigurationId || undefined,
               displayName: selectedWorkspace.label,
-              primaryAssistantAgentId: employee.agentId,
+              primaryAssistantEmployeeId: employee.employeeId,
               primaryAssistantName: employee.name,
             },
           ],
@@ -2609,7 +2603,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     () => deriveWorkspaceTaskIdPrefix(selectedWorkspace),
     [selectedWorkspace]
   );
-  const remoteScopedAgentReady = !isRemoteScopedPage || Boolean(taskDeviceId && taskAgentId);
+  const remoteScopedAgentReady = !isRemoteScopedPage || Boolean(taskDeviceId && taskEmployeeId);
   const shouldLoadTasks = active && remoteScopedAgentReady && employeeDirectory.tasksReady;
   const taskEmployeeScopes = React.useMemo(
     () =>
@@ -2617,12 +2611,12 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         ? [
             {
               deviceId: employeeDirectory.sourceScope.deviceId,
-              agentId: employeeDirectory.sourceScope.agentId,
+              employeeId: employeeDirectory.sourceScope.employeeId,
               agentName: employeeDirectory.sourceEmployee?.name || primaryAgentName,
             },
             ...employeeDirectory.employees.map(employee => ({
               deviceId: employee.deviceId,
-              agentId: employee.agentId,
+              employeeId: employee.employeeId,
               agentName: employee.name,
             })),
           ]
@@ -2630,7 +2624,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     [
       employeeDirectory.employees,
       employeeDirectory.sourceScope.deviceId,
-      employeeDirectory.sourceScope.agentId,
+      employeeDirectory.sourceScope.employeeId,
       employeeDirectory.sourceEmployee?.name,
       primaryAgentName,
       isRemoteScopedPage,
@@ -2640,27 +2634,27 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
     live: true,
-    agentId: isRemoteScopedPage ? taskAgentId : null,
+    employeeId: isRemoteScopedPage ? taskEmployeeId : null,
     deviceId: taskDeviceId,
     scopes: taskEmployeeScopes,
     dateField: 'activity',
   });
   const projectScopes = React.useMemo(() => {
-    if (!isRemoteScopedPage || !taskDeviceId || !taskAgentId) {
+    if (!isRemoteScopedPage || !taskDeviceId || !taskEmployeeId) {
       return taskEmployeeScopes;
     }
     return [
       {
         deviceId: taskDeviceId,
-        agentId: taskAgentId,
+        employeeId: taskEmployeeId,
       },
       ...(taskEmployeeScopes ?? []),
     ];
-  }, [isRemoteScopedPage, teamConfigurationId, taskAgentId, taskDeviceId, taskEmployeeScopes]);
+  }, [isRemoteScopedPage, teamConfigurationId, taskEmployeeId, taskDeviceId, taskEmployeeScopes]);
   const projectsQuery = useTasks({
     enabled: shouldLoadTasks,
     live: true,
-    agentId: isRemoteScopedPage ? taskAgentId : null,
+    employeeId: isRemoteScopedPage ? taskEmployeeId : null,
     deviceId: taskDeviceId,
     scopes: projectScopes,
     kind: 'project',
@@ -2709,17 +2703,16 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     () =>
       new Map(
         employeeDirectory.employees.map(employee => [
-          `${employee.deviceId}:${employee.agentId}`,
+          `${employee.deviceId}:${employee.employeeId}`,
           employee.name,
         ])
       ),
     [employeeDirectory.employees]
   );
   const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
-  const agents = useAgentStore(state => state.agents);
   const taskStreamingRefreshKey = useSessionStreamingStore(state => {
     const activeEntries = Object.entries(state.activeSessions)
-      .filter(([, entry]) => !taskAgentId || entry.agentId === taskAgentId)
+      .filter(([, entry]) => !taskEmployeeId || entry.employeeId === taskEmployeeId)
       .map(([sessionId, entry]) =>
         [
           sessionId,
@@ -2737,14 +2730,14 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const taskSessionHistoryLoadKeyRef = React.useRef<string | null>(null);
   const taskLoadingScopeKey = React.useMemo(() => {
     const deviceKey = taskDeviceId?.trim() || 'local-device';
-    const agentKey = taskAgentId?.trim() || 'root-agent';
+    const agentKey = taskEmployeeId?.trim() || 'root-agent';
     return `${deviceKey}:${agentKey}`;
-  }, [teamConfigurationId, taskAgentId, taskDeviceId]);
+  }, [teamConfigurationId, taskEmployeeId, taskDeviceId]);
   useActiveSessionsStream(
-    shouldLoadTasks && sessionHistoryMatchesCollection && Boolean(taskAgentId)
+    shouldLoadTasks && sessionHistoryMatchesCollection && Boolean(taskEmployeeId)
   );
   React.useEffect(() => {
-    if (!shouldLoadTasks || !taskAgentId || !sessionHistoryMatchesCollection) {
+    if (!shouldLoadTasks || !taskEmployeeId || !sessionHistoryMatchesCollection) {
       return;
     }
     const requestKey = taskLoadingScopeKey;
@@ -2753,7 +2746,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     }
     const timeout = window.setTimeout(() => {
       taskSessionHistoryLoadKeyRef.current = requestKey;
-      void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
+      void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskEmployeeId, 0, {
         force: taskSummaries.length === 0,
       }).catch(error => {
         taskSessionHistoryLoadKeyRef.current = null;
@@ -2765,7 +2758,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     loadRecentConversations,
     teamConfigurationId,
     shouldLoadTasks,
-    taskAgentId,
+    taskEmployeeId,
     taskLoadingScopeKey,
     sessionHistoryMatchesCollection,
     taskSummaries.length,
@@ -2780,11 +2773,11 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       .filter(task => task.kind !== 'project')
       .map(task =>
         taskToSummary(task, {
-          fallbackAgentId: taskAgentId,
+          fallbackEmployeeId: taskEmployeeId,
           fallbackAgentName: tasksAgentName,
         })
       );
-  }, [employeeDirectory.ready, tasksAgentName, shouldLoadTasks, taskAgentId, tasksQuery.data]);
+  }, [employeeDirectory.ready, tasksAgentName, shouldLoadTasks, taskEmployeeId, tasksQuery.data]);
   const workspaceSessionSummaries = React.useMemo(
     () => (sessionHistoryMatchesCollection ? taskSummaries : []),
     [sessionHistoryMatchesCollection, taskSummaries]
@@ -2853,7 +2846,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             summary: {
               ...summary,
               id: sessionId,
-              ...(chatTarget ? { agentId: chatTarget.agentId } : {}),
+              ...(chatTarget ? { employeeId: chatTarget.employeeId } : {}),
               title: formatTaskConversationTitle(taskLabel, summary.title),
               sessionContext: {
                 ...context,
@@ -2873,7 +2866,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   React.useEffect(() => {
     if (
       !shouldLoadTasks ||
-      !taskAgentId ||
+      !taskEmployeeId ||
       !taskStreamingRefreshKey ||
       !sessionHistoryMatchesCollection
     ) {
@@ -2888,7 +2881,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     }
     const timeout = window.setTimeout(() => {
       taskStreamingRefreshLastKeyRef.current = taskStreamingRefreshKey;
-      void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
+      void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskEmployeeId, 0, {
         force: true,
       }).catch(error => {
         console.warn(
@@ -2902,7 +2895,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     sessionHistoryMatchesCollection,
     loadRecentConversations,
     shouldLoadTasks,
-    taskAgentId,
+    taskEmployeeId,
     taskStreamingRefreshKey,
   ]);
   const hasTaskRows = visibleTaskSummaries.length > 0;
@@ -2927,7 +2920,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       if (!sessionId) {
         return;
       }
-      const resolvedAgentId = chatTarget?.agentId || summary.agentId?.trim() || taskAgentId;
+      const resolvedEmployeeId = chatTarget?.employeeId || summary.employeeId?.trim() || taskEmployeeId;
       const resolvedAgentName =
         employeeDirectory.employees.find(
           employee => employee.employeeId === delegatedExecution?.employeeId
@@ -2942,7 +2935,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
         navigateToRemoteScopedChatSession(sessionId, {
           mode: 'text',
-          agentId: resolvedAgentId,
+          employeeId: resolvedEmployeeId,
           deviceId: resolvedDeviceId,
         });
         setCurrentView('new-chat');
@@ -2953,12 +2946,12 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
         openWindowedChat({
           sessionId,
-          agentId: resolvedAgentId,
+          employeeId: resolvedEmployeeId,
           title: nextTitle.title,
           hasExplicitTitle: nextTitle.hasExplicitTitle,
           participants: [
             {
-              id: resolvedAgentId,
+              id: resolvedEmployeeId,
               name: resolvedAgentName,
             },
           ],
@@ -2977,7 +2970,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       teamConfigurationId,
       sessionSummaryByTaskId,
       setCurrentView,
-      taskAgentId,
+      taskEmployeeId,
       taskDeviceId,
       tasksAgentName,
     ]
@@ -2988,12 +2981,12 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       if (!parent) return;
       handleTaskClick(
         taskToSummary(parent, {
-          fallbackAgentId: taskAgentId,
+          fallbackEmployeeId: taskEmployeeId,
           fallbackAgentName: tasksAgentName,
         })
       );
     },
-    [canonicalTasksById, handleTaskClick, teamConfigurationId, taskAgentId, tasksAgentName]
+    [canonicalTasksById, handleTaskClick, teamConfigurationId, taskEmployeeId, tasksAgentName]
   );
   const handleRecentChatClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
@@ -3012,7 +3005,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     }
     if (deviceId) {
       return buildRemoteBrowserRoutePath('deviceChat', {
-        employeeId: deviceId,
+        deviceId: deviceId,
       });
     }
     return '/';
@@ -3021,7 +3014,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     (openEmptyChat = true) => {
       pushRemoteRoute({
         ...buildRemoteChatReturnRoute({
-          agentId: taskAgentId,
+          employeeId: taskEmployeeId,
           deviceId: taskDeviceId,
         }),
         mode: 'text',
@@ -3031,14 +3024,14 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         openEmptyChat &&
         typeof window !== 'undefined' &&
         isFloatingChatViewport(window) &&
-        taskAgentId
+        taskEmployeeId
       ) {
         if (newMiniChatPromiseRef.current) {
           return;
         }
         const promise = getRuntimeAPI()
           .initSession({
-            agentId: taskAgentId,
+            employeeId: taskEmployeeId,
             ...(taskDeviceId ? { deviceId: taskDeviceId } : {}),
             ...(teamConfigurationId ? {} : {}),
             userInitiated: true,
@@ -3049,13 +3042,13 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             if (!result.success || !sessionId) {
               throw new Error(result.error || 'Failed to initialize chat session');
             }
-            const sessionAgentId = result.agentId?.trim() || taskAgentId;
+            const sessionEmployeeId = result.employeeId?.trim() || taskEmployeeId;
             openMiniChat({
               sessionId,
-              agentId: sessionAgentId,
+              employeeId: sessionEmployeeId,
               title: '',
               hasExplicitTitle: false,
-              participants: [{ id: sessionAgentId, name: tasksAgentName }],
+              participants: [{ id: sessionEmployeeId, name: tasksAgentName }],
               deviceId: taskDeviceId,
               returnView: 'new-chat',
             });
@@ -3077,7 +3070,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       teamConfigurationId,
       setCurrentView,
       showError,
-      taskAgentId,
+      taskEmployeeId,
       taskDeviceId,
       tasksAgentName,
     ]
@@ -3086,13 +3079,13 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const handleTasksChanged = React.useCallback(async () => {
     await Promise.all([
       tasksQuery.refetch(),
-      taskAgentId && sessionHistoryMatchesCollection
-        ? loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
+      taskEmployeeId && sessionHistoryMatchesCollection
+        ? loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskEmployeeId, 0, {
             force: true,
           })
         : Promise.resolve({ success: true }),
     ]);
-  }, [sessionHistoryMatchesCollection, loadRecentConversations, taskAgentId, tasksQuery]);
+  }, [sessionHistoryMatchesCollection, loadRecentConversations, taskEmployeeId, tasksQuery]);
   const handleOpenTaskSettings = React.useCallback((summary: P1ChatConversationSummary) => {
     setTaskSettingsSummary(summary);
     setTaskSettingsBusyAction(null);
@@ -3106,7 +3099,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       const context = getSummaryContext(taskSettingsSummary);
       const taskRecord = getTaskSettingsRecord(taskSettingsSummary);
       const deviceId = readTrimmedString(context?.deviceId);
-      const agentId = readTrimmedString(taskRecord.__remoteAgentId) ?? taskSettingsSummary.agentId;
+      const employeeId = readTrimmedString(taskRecord.__remoteEmployeeId) ?? taskSettingsSummary.employeeId;
       const categories = draft.categoriesText
         .split(',')
         .map(value => value.trim())
@@ -3137,7 +3130,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   ...(draft.priority ? { priority: draft.priority } : {}),
                 },
           ...(deviceId ? { deviceId } : {}),
-          ...(agentId ? { agentId } : {}),
+          ...(employeeId ? { employeeId } : {}),
         });
         await handleTasksChanged();
         setTaskSettingsSummary(null);
@@ -3168,14 +3161,14 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       const context = getSummaryContext(taskSettingsSummary);
       const taskRecord = getTaskSettingsRecord(taskSettingsSummary);
       const deviceId = readTrimmedString(context?.deviceId);
-      const agentId = readTrimmedString(taskRecord.__remoteAgentId) ?? taskSettingsSummary.agentId;
+      const employeeId = readTrimmedString(taskRecord.__remoteEmployeeId) ?? taskSettingsSummary.employeeId;
       setTaskSettingsBusyAction(resolution === 'cancelled' ? 'cancel' : 'duplicate');
       try {
         if (resolution === 'cancelled') {
           await cancelTaskMutation.mutateAsync({
             taskId,
             ...(deviceId ? { deviceId } : {}),
-            ...(agentId ? { agentId } : {}),
+            ...(employeeId ? { employeeId } : {}),
           });
         }
         await updateTaskMutation.mutateAsync({
@@ -3190,7 +3183,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           },
           skipTouchId: resolution === 'cancelled',
           ...(deviceId ? { deviceId } : {}),
-          ...(agentId ? { agentId } : {}),
+          ...(employeeId ? { employeeId } : {}),
         });
         await handleTasksChanged();
         setTaskSettingsSummary(null);
@@ -3236,7 +3229,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         if (sessionId) {
           navigateToRemoteScopedChatSession(sessionId, {
             mode: 'text',
-            agentId: runResult.agentId || summary.agentId?.trim() || undefined,
+            employeeId: runResult.employeeId || summary.employeeId?.trim() || undefined,
           });
           setCurrentView('new-chat');
         }
@@ -3273,7 +3266,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           ...(categories.length > 0 ? { categories } : {}),
           status: 'draft',
           trigger: buildNewTaskTrigger(draft),
-          sequence: buildNewTaskSequence(draft, taskAgentId),
+          sequence: buildNewTaskSequence(draft, taskEmployeeId),
           ...(draft.attachments?.some(attachment => attachment.kind === 'image')
             ? {
                 images: draft.attachments
@@ -3312,7 +3305,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       setFocusedTaskId,
       showError,
       showSuccess,
-      taskAgentId,
+      taskEmployeeId,
     ]
   );
   const tasksBoardHref = React.useMemo(() => {
@@ -3325,7 +3318,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     }
     if (deviceId) {
       return buildRemoteBrowserRoutePath('deviceTasks', {
-        employeeId: deviceId,
+        deviceId: deviceId,
       });
     }
     return '/tasks';
@@ -3450,8 +3443,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         view: 'tasks',
         sessionId: null,
         mode: 'text',
-        agentId: null,
-        sessionInitAgentId: null,
+        employeeId: null,
+        sessionInitEmployeeId: null,
       });
       setCurrentView('tasks');
     },
@@ -3468,7 +3461,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         navigateHeaderSelectorDevice(deviceId);
       }}
       onDeleteDevice={deviceId => {
-        void onDeleteRemoteHeaderDevice?.(deviceId);
+        if (!onDeleteRemoteHeaderDevice) throw Error('Employee removal is unavailable');
+        return onDeleteRemoteHeaderDevice(deviceId);
       }}
       workspaces={headerWorkspaces}
       onRefresh={refreshWorkspaces}
@@ -3484,7 +3478,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           }
         }
         openAgentConfigForTarget({
-          agentId: normalizePrimaryAssistantAgentId(target.agentId) ?? ROOT_AGENT_ID,
+          employeeId: target.employeeId,
           agentName: target.agentName,
           device: target.device,
         });
@@ -3643,7 +3637,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   )
                   .map(({ summary }) => ({
                     sessionId: summary.id,
-                    agentId: summary.agentId,
+                    employeeId: summary.employeeId,
                     deviceId: summary.sessionContext?.deviceId as string | undefined,
                     title: summary.title,
                     taskId: getSummaryTaskId(summary),
@@ -3813,7 +3807,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                         .then(readyProject => {
                           handleTaskClick(
                             taskToSummary(readyProject, {
-                              fallbackAgentId: taskAgentId,
+                              fallbackEmployeeId: taskEmployeeId,
                               fallbackAgentName: tasksAgentName,
                             })
                           );

@@ -11,7 +11,7 @@ export function taskMessageSignature(value: unknown, navigation?: unknown): stri
   return JSON.stringify(
     [
       ...['senderName', 'destinationLabel', 'message'].map(key => receipt[key]),
-      ...['path', 'sessionId', 'agentId', 'deviceId', 'workspaceId'].map(key => target[key]),
+      ...['path', 'sessionId', 'employeeId', 'deviceId', 'workspaceId'].map(key => target[key]),
     ].map(value => (typeof value === 'string' ? value.slice(0, 8000) : ''))
   );
 }
@@ -27,7 +27,7 @@ export function taskAssignmentSignature(value: unknown): string {
       ...['task_id', 'task_name', 'manager_name', 'employee_name'].map(key => handoff[key]),
       assignment.employeeDisplayName,
       manager.ticketId,
-      ...['chatPath', 'agentId', 'deviceId', 'sessionId'].map(key => employee[key]),
+      ...['chatPath', 'employeeId', 'deviceId', 'sessionId'].map(key => employee[key]),
     ].map(value => (typeof value === 'string' ? value.slice(0, 8000) : ''))
   );
 }

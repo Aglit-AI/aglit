@@ -15,7 +15,7 @@ type QueuedTodoSnapshot = {
 };
 
 type UseChatTodoParams = {
-  agentId?: string | null | undefined;
+  employeeId?: string | null | undefined;
   sessionId: string | null;
   sessionIdRef: MutableRefObject<string | null>;
   currentSession: SessionConversation | null;
@@ -72,7 +72,7 @@ const normalizeTodos = (items: unknown[]): SessionTodoItem[] => {
 };
 
 export const useChatTodo = ({
-  agentId,
+  employeeId,
   sessionId,
   sessionIdRef,
   currentSession,
@@ -85,13 +85,13 @@ export const useChatTodo = ({
     async (targetSessionId?: string, options?: { force?: boolean }) => {
       const activeSessionId =
         targetSessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
-      const effectiveAgentId = currentSession?.agentId ?? agentId ?? null;
+      const effectiveEmployeeId = currentSession?.employeeId ?? employeeId ?? null;
       if (!activeSessionId) {
         setQueuedMessages([]);
         setQueuedPendingCount(0);
         return;
       }
-      if (!effectiveAgentId) {
+      if (!effectiveEmployeeId) {
         return;
       }
 
@@ -107,7 +107,7 @@ export const useChatTodo = ({
         setQueuedPendingCount(pendingCount);
       };
 
-      const refreshKey = `${effectiveAgentId}:${activeSessionId}`;
+      const refreshKey = `${effectiveEmployeeId}:${activeSessionId}`;
       const forceRefresh = options?.force === true;
       for (const [key, snapshot] of queuedTodoRefreshCache.entries()) {
         if (Date.now() - snapshot.fetchedAt > QUEUED_TODO_CACHE_MAX_AGE_MS) {
@@ -133,7 +133,7 @@ export const useChatTodo = ({
         if (!inflight) {
           inflight = (async (): Promise<QueuedTodoSnapshot | null> => {
             const result = await p1_todoTools.todo({ action: 'view' }, 'UI: Load session todos', {
-              agentId: effectiveAgentId,
+              employeeId: effectiveEmployeeId,
               sessionId: activeSessionId,
               source: 'user',
               userInitiated: true,
@@ -179,8 +179,8 @@ export const useChatTodo = ({
     },
     [
       currentSession?.id,
-      currentSession?.agentId,
-      agentId,
+      currentSession?.employeeId,
+      employeeId,
       queuedTodoRefreshCache,
       queuedTodoRefreshInflight,
       sessionId,

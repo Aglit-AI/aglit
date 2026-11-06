@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),Module=require('node:module');
 const repair=require('./device-pipeline-resource-repair.cjs'),storage=require('../scripts/package-cd-storage.cjs');
-const scope={deviceId:'aaaaaaaaaaaaaaaa',agentId:'root-agent',ownerEmail:'owner@example.test'};
+const scope={deviceId:'aaaaaaaaaaaaaaaa',employeeId:'root-agent',ownerEmail:'owner@example.test'};
 const write=(file,value)=>{fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});fs.writeFileSync(file,JSON.stringify(value),{mode:0o600});};
 function fixture({uncertain=false,unknown=false}={}){
  const root=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'resource-repair-'));fs.chmodSync(root,0o700);

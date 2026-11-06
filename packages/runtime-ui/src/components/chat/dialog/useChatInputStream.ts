@@ -1,4 +1,3 @@
-import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { useCallback } from 'react';
 
 import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
@@ -20,7 +19,7 @@ import {
   resolveCompletedSessionSendGates,
   resolveChatSendText,
 } from './chatInputSessionActivity';
-import { resolveInvocationAgentId, resolveSessionActionAgentId } from './resolveInvocationAgentId';
+import { resolveInvocationEmployeeId, resolveSessionActionEmployeeId } from './resolveInvocationEmployeeId';
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
 import { streamSessionProviderInvocation } from './streamSessionProviderInvocation';
 
@@ -36,7 +35,7 @@ export const useChatInputStream = (
 ) => {
   const {
     resolvedAgent,
-    agentId,
+    employeeId,
     currentSession,
     hydrateSession,
     processStreamEvent,
@@ -173,14 +172,14 @@ export const useChatInputStream = (
         ),
       });
       if ((isKnownEndedSession || isKnownStoppedSession) && activeSessionId) {
-        const turnAgentId = resolveSessionActionAgentId(
+        const turnEmployeeId = resolveSessionActionEmployeeId(
           activeSessionId,
           useSessionConversationStore.getState().getConversation(activeSessionId, conversationScope),
           currentSession,
           null
         );
-        if (turnAgentId)
-          rollbackLocalTurn = sseSubscriptionManager.beginLocalTurn(activeSessionId, turnAgentId);
+        if (turnEmployeeId)
+          rollbackLocalTurn = sseSubscriptionManager.beginLocalTurn(activeSessionId, turnEmployeeId);
         // Completion can reach the UI before the previous request's finally block and persisted
         // provider lease finish releasing. A follow-up is a new turn, so an ended session must not
         // inherit those transient busy gates and fall into the active-session queue.
@@ -220,7 +219,7 @@ export const useChatInputStream = (
         } else {
           const delivered = await queueMessageToSession(trimmed, {
             sessionId: activeSessionId,
-            agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+            employeeId: currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? null,
             clientMessageId: requestedClientMessageId,
             onDeliveryFailure: reportDeliveryFailure,
           });
@@ -242,7 +241,7 @@ export const useChatInputStream = (
         } else {
           const delivered = await queueMessageToSession(trimmed, {
             sessionId: activeSessionId,
-            agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+            employeeId: currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? null,
             clientMessageId: requestedClientMessageId,
             noSessionMessage: 'Start a session before sending another message.',
             onDeliveryFailure: reportDeliveryFailure,
@@ -288,7 +287,7 @@ export const useChatInputStream = (
         } else {
           const delivered = await queueMessageToSession(trimmed, {
             sessionId: activeSessionId,
-            agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+            employeeId: currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? null,
             clientMessageId: requestedClientMessageId,
             noSessionMessage: 'Start a session before sending another message.',
             onDeliveryFailure: reportDeliveryFailure,
@@ -312,7 +311,7 @@ export const useChatInputStream = (
         const queuedSessionId = sessionId || currentSession?.id;
         const delivered = await queueMessageToSession(trimmed, {
           sessionId: queuedSessionId,
-          agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+          employeeId: currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? null,
           clientMessageId: requestedClientMessageId,
           noSessionMessage: 'Start a session before sending another message.',
           onDeliveryFailure: reportDeliveryFailure,
@@ -371,7 +370,7 @@ export const useChatInputStream = (
           const initStart = performance.now();
           if (isPrivateNativeRuntimeView()) {
             init = await runtimeAPI.initSession({
-              agentId,
+              employeeId,
               provider: invocationProvider,
               ...(effectiveModel ? { model: effectiveModel } : {}),
               ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
@@ -379,7 +378,7 @@ export const useChatInputStream = (
               focus: false,
             });
           } else if (isRemoteChat) {
-            const initPath = sessionApiConfig?.buildInitSessionPath?.(agentId, invocationProvider);
+            const initPath = sessionApiConfig?.buildInitSessionPath?.(employeeId, invocationProvider);
             if (!initPath) {
               throw new Error('Unable to create session');
             }
@@ -389,7 +388,7 @@ export const useChatInputStream = (
                 ? `${initPath}${initPath.includes('?') ? '&' : '?'}deviceId=${encodeURIComponent(deviceId)}`
                 : initPath,
               body: {
-                agentId,
+                employeeId,
                 provider: invocationProvider,
                 ...(effectiveModel ? { model: effectiveModel } : {}),
                 ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
@@ -409,8 +408,8 @@ export const useChatInputStream = (
             init = await typedApi.post(
               '/sessions/init',
               normalizedSessionContext
-                ? { agentId, context: normalizedSessionContext, userInitiated: true }
-                : { agentId, userInitiated: true }
+                ? { employeeId, context: normalizedSessionContext, userInitiated: true }
+                : { employeeId, userInitiated: true }
             );
           }
           console.log(
@@ -430,11 +429,11 @@ export const useChatInputStream = (
           analyticsService.trackSession('session_start', {
             provider: sessionProvider ?? undefined,
             model: sessionModel ?? undefined,
-            agentId: agentId ?? undefined,
+            employeeId: employeeId ?? undefined,
             sessionId: initializedSessionId,
           });
           analyticsService.trackEvent('chat_created', {
-            agent_id: agentId,
+            employee_id: employeeId,
             session_id: resolvedSessionId,
             provider_name: sessionProvider ?? undefined,
             model_name: sessionModel ?? undefined,
@@ -443,8 +442,8 @@ export const useChatInputStream = (
 
           sourceSession = {
             id: resolvedSessionId,
-            agentId,
-            agentName: resolvedAgent?.name ?? agentId,
+            employeeId,
+            agentName: resolvedAgent?.name ?? employeeId,
             sessionPath: '',
             startTime: new Date(),
             lastActivity: new Date(),
@@ -466,23 +465,23 @@ export const useChatInputStream = (
           setSessionId(resolvedSessionId);
 
           if (
-            typeof agentId === 'string' &&
-            agentId.trim().length > 0 &&
+            typeof employeeId === 'string' &&
+            employeeId.trim().length > 0 &&
             !sessionEventsManager.isSubscribed(initializedSessionId)
           ) {
-            sessionEventsManager.subscribeToSession(initializedSessionId, agentId).catch(error => {
+            sessionEventsManager.subscribeToSession(initializedSessionId, employeeId).catch(error => {
               console.warn('[handleStream] Failed to subscribe to new session events', {
                 sessionId: initializedSessionId,
-                agentId,
+                employeeId,
                 error,
               });
             });
           }
 
           markSessionActive(resolvedSessionId, {
-            agentId,
-            agentName: resolvedAgent?.name ?? agentId,
-            title: messageWithSystemPrompt || resolvedAgent?.name || agentId,
+            employeeId,
+            agentName: resolvedAgent?.name ?? employeeId,
+            title: messageWithSystemPrompt || resolvedAgent?.name || employeeId,
             provider: sessionProvider,
             lastActivity: Date.now(),
             isStreaming: true,
@@ -520,20 +519,20 @@ export const useChatInputStream = (
       if (!sourceSession && storedConversation) {
         sourceSession = storedConversation;
       }
-      const sessionContextAgentId = sessionContextRef.current[resolvedSessionId]?.agentId ?? null;
+      const sessionContextEmployeeId = sessionContextRef.current[resolvedSessionId]?.employeeId ?? null;
       const streamingSession =
         useSessionStreamingStore.getState().activeSessions[resolvedSessionId];
-      const normalizedInvocationAgentId = resolveInvocationAgentId(
-        sourceSession?.agentId,
-        storedConversation?.agentId,
-        sessionContextAgentId,
-        currentSession?.id === resolvedSessionId ? currentSession.agentId : null,
-        initialSession?.id === resolvedSessionId ? initialSession.agentId : null,
-        streamingSession?.agentId,
+      const normalizedInvocationEmployeeId = resolveInvocationEmployeeId(
+        sourceSession?.employeeId,
+        storedConversation?.employeeId,
+        sessionContextEmployeeId,
+        currentSession?.id === resolvedSessionId ? currentSession.employeeId : null,
+        initialSession?.id === resolvedSessionId ? initialSession.employeeId : null,
+        streamingSession?.employeeId,
         resolvedAgent?.id,
-        agentId
+        employeeId
       );
-      if (!normalizedInvocationAgentId) {
+      if (!normalizedInvocationEmployeeId) {
         setLoading(false);
         isSendingRef.current = false;
         showError('Unable to send message because the session agent could not be resolved.');
@@ -541,7 +540,7 @@ export const useChatInputStream = (
         return;
       }
       const normalizedInvocationAgentName =
-        resolveInvocationAgentId(
+        resolveInvocationEmployeeId(
           sourceSession?.agentName,
           storedConversation?.agentName,
           sessionContextRef.current[resolvedSessionId]?.agentName,
@@ -549,20 +548,20 @@ export const useChatInputStream = (
           initialSession?.agentName,
           resolvedAgent?.name,
           streamingSession?.agentName
-        ) ?? normalizedInvocationAgentId;
-      const subscriptionAgentId = normalizedInvocationAgentId;
+        ) ?? normalizedInvocationEmployeeId;
+      const subscriptionEmployeeId = normalizedInvocationEmployeeId;
       if (
-        subscriptionAgentId &&
-        typeof subscriptionAgentId === 'string' &&
-        subscriptionAgentId.trim().length > 0 &&
+        subscriptionEmployeeId &&
+        typeof subscriptionEmployeeId === 'string' &&
+        subscriptionEmployeeId.trim().length > 0 &&
         !sessionEventsManager.isSubscribed(resolvedSessionId)
       ) {
         sessionEventsManager
-          .subscribeToSession(resolvedSessionId, subscriptionAgentId)
+          .subscribeToSession(resolvedSessionId, subscriptionEmployeeId)
           .catch(error => {
             console.warn('[handleStream] Failed to subscribe before provider send', {
               sessionId: resolvedSessionId,
-              agentId: subscriptionAgentId,
+              employeeId: subscriptionEmployeeId,
               error,
             });
           });
@@ -571,14 +570,14 @@ export const useChatInputStream = (
       promoteSketchAttachmentStreams({
         attachments,
         targetSessionId: resolvedSessionId,
-        targetAgentId: normalizedInvocationAgentId,
+        targetEmployeeId: normalizedInvocationEmployeeId,
         sourceSessionId: existingSessionId,
       });
 
       clearLocalStoppedSession(resolvedSessionId);
       const localDispatchAt = Date.now();
       markSessionActive(resolvedSessionId, {
-        agentId: normalizedInvocationAgentId,
+        employeeId: normalizedInvocationEmployeeId,
         agentName: normalizedInvocationAgentName,
         lastActivity: localDispatchAt,
         isStreaming: true,
@@ -632,7 +631,7 @@ export const useChatInputStream = (
           }
         : {
             id: resolvedSessionId,
-            agentId: normalizedInvocationAgentId,
+            employeeId: normalizedInvocationEmployeeId,
             agentName: normalizedInvocationAgentName,
             sessionPath: '',
             startTime: new Date(),
@@ -766,16 +765,16 @@ export const useChatInputStream = (
             return;
           }
           void hydrateSession(resolvedSessionId, { force: true });
-          const reconnectAgentId = subscriptionAgentId;
-          if (reconnectAgentId) {
+          const reconnectEmployeeId = subscriptionEmployeeId;
+          if (reconnectEmployeeId) {
             void sessionEventsManager
-              .forceReconnect(resolvedSessionId, reconnectAgentId)
+              .forceReconnect(resolvedSessionId, reconnectEmployeeId)
               .catch(error => {
                 console.warn(
                   '[ChatDialogController] Failed early reconnect during session reconcile',
                   {
                     sessionId: resolvedSessionId,
-                    reconnectAgentId,
+                    reconnectEmployeeId,
                     error,
                   }
                 );
@@ -793,13 +792,13 @@ export const useChatInputStream = (
           // A quiet provider may still be preparing or reasoning. Reconnect the
           // observer without cancelling the admitted native invocation. Desktop
           // maps controller.abort() to killing the provider process.
-          if (resolvedSessionId && subscriptionAgentId) {
+          if (resolvedSessionId && subscriptionEmployeeId) {
             void sessionEventsManager
-              .forceReconnect(resolvedSessionId, subscriptionAgentId)
+              .forceReconnect(resolvedSessionId, subscriptionEmployeeId)
               .catch(error => {
                 console.warn('[ChatDialogController] Failed first-event session reconnect', {
                   sessionId: resolvedSessionId,
-                  reconnectAgentId: subscriptionAgentId,
+                  reconnectEmployeeId: subscriptionEmployeeId,
                   error,
                 });
               });
@@ -810,7 +809,7 @@ export const useChatInputStream = (
           await streamSessionProviderInvocation(
             {
               deviceId: invocationDeviceId,
-              agentId: normalizedInvocationAgentId,
+              employeeId: normalizedInvocationEmployeeId,
               body: {
                 query: messageWithSystemPrompt,
                 ...(attachments && attachments.length > 0
@@ -1003,13 +1002,13 @@ export const useChatInputStream = (
           setLoading(false);
           if (!didReceiveEvents && capturedSessionId && isScopedRemoteContext) {
             void hydrateSession(capturedSessionId, { force: true });
-            if (subscriptionAgentId) {
+            if (subscriptionEmployeeId) {
               void sessionEventsManager
-                .forceReconnect(capturedSessionId, subscriptionAgentId)
+                .forceReconnect(capturedSessionId, subscriptionEmployeeId)
                 .catch(error => {
                   console.warn('[ChatDialogController] Failed final remote session reconnect', {
                     sessionId: capturedSessionId,
-                    reconnectAgentId: subscriptionAgentId,
+                    reconnectEmployeeId: subscriptionEmployeeId,
                     error,
                   });
                 });
@@ -1027,14 +1026,14 @@ export const useChatInputStream = (
     },
     [
       resolvedAgent?.name,
-      agentId,
+      employeeId,
       currentSession,
       hydrateSession,
       processStreamEvent,
       sessionId,
       forkedFromSessionId,
       initialSession?.id,
-      initialSession?.agentId,
+      initialSession?.employeeId,
       initialSession?.agentName,
       normalizeSessionId,
       showError,

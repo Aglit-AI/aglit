@@ -92,14 +92,14 @@ export type UseChatDialogLiveStreamsViewParams = {
   handoffStreamSessionId?: string | null;
   participantSessionIds?: readonly string[];
   currentSession: SessionConversation | null;
-  agentId: string | null | undefined;
+  employeeId: string | null | undefined;
   isPublicLayout: boolean;
   storeActiveSession: { status?: string; isStreaming?: boolean } | undefined;
   storeSessionEnded: boolean;
   storeSessionStopped: boolean;
   applySnapshotsToLiveStreamStore: (
     sessionId: string,
-    agentId: string,
+    employeeId: string,
     snapshots?: Record<string, LiveStream> | null,
     options?: { force?: boolean; assumeFinalized?: boolean }
   ) => void;
@@ -113,7 +113,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     handoffStreamSessionId = null,
     participantSessionIds = EMPTY_PARTICIPANT_SESSIONS,
     currentSession,
-    agentId,
+    employeeId,
     isPublicLayout,
     storeActiveSession,
     storeSessionEnded,
@@ -473,8 +473,8 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       return;
     }
     const targetSessionId = sessionId ?? currentSession?.id ?? null;
-    const targetAgentId = currentSession?.agentId ?? agentId ?? null;
-    if (!isResolvedChatSessionId(targetSessionId) || !targetAgentId) {
+    const targetEmployeeId = currentSession?.employeeId ?? employeeId ?? null;
+    if (!isResolvedChatSessionId(targetSessionId) || !targetEmployeeId) {
       return;
     }
 
@@ -493,7 +493,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
 
     let cancelled = false;
     void runtimeAPI
-      .getLiveStreamState(targetSessionId, targetAgentId)
+      .getLiveStreamState(targetSessionId, targetEmployeeId)
       .then(state => {
         if (cancelled || !state || typeof state !== 'object') {
           return;
@@ -504,7 +504,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
         }
         applySnapshotsToLiveStreamStore(
           targetSessionId,
-          targetAgentId,
+          targetEmployeeId,
           state as Record<string, LiveStream>,
           { force: true }
         );
@@ -520,9 +520,9 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       cancelled = true;
     };
   }, [
-    agentId,
+    employeeId,
     applySnapshotsToLiveStreamStore,
-    currentSession?.agentId,
+    currentSession?.employeeId,
     currentSession?.id,
     isPublicLayout,
     orderedStreams,
@@ -531,14 +531,14 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
 
   useEffect(() => {
     const targetSessionId = sessionId ?? currentSession?.id ?? null;
-    const targetAgentId = currentSession?.agentId ?? agentId ?? null;
+    const targetEmployeeId = currentSession?.employeeId ?? employeeId ?? null;
     const snapshots = targetSessionId
       ? sessionContextRef.current[targetSessionId]?.liveStreamSnapshots
       : undefined;
-    if (!isResolvedChatSessionId(targetSessionId) || !targetAgentId || !snapshots) {
+    if (!isResolvedChatSessionId(targetSessionId) || !targetEmployeeId || !snapshots) {
       return;
     }
-    applySnapshotsToLiveStreamStore(targetSessionId, targetAgentId, snapshots, {
+    applySnapshotsToLiveStreamStore(targetSessionId, targetEmployeeId, snapshots, {
       assumeFinalized: true,
     });
     if (sessionContextRef.current[targetSessionId]) {
@@ -548,9 +548,9 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       };
     }
   }, [
-    agentId,
+    employeeId,
     applySnapshotsToLiveStreamStore,
-    currentSession?.agentId,
+    currentSession?.employeeId,
     currentSession?.id,
     sessionContextRef,
     sessionId,

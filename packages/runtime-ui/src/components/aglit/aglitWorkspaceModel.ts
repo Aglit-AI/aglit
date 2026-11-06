@@ -1,4 +1,4 @@
-import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
+import { ROOT_EMPLOYEE_ID } from '@/components/chat/dialog/types';
 import type { ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
 import type { Agent } from '@/stores/agentStore';
 import { DEFAULT_WORKSPACE_ID } from '@/stores/selectedWorkspaceStore';
@@ -127,7 +127,7 @@ export type AglitReferenceSummary = {
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
-  primaryAssistantAgentId?: string;
+  primaryAssistantEmployeeId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
@@ -150,7 +150,7 @@ export type AglitWorkspace = {
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
-  primaryAssistantAgentId: string;
+  primaryAssistantEmployeeId: string;
   primaryAssistantName: string;
   primaryAssistantShortDescription: string;
   primaryAssistantExamplePhrases: string[];
@@ -233,15 +233,15 @@ export const deriveWorkspaceTaskIdPrefix = (
   );
 };
 
-export const normalizePrimaryAssistantAgentId = (
+export const normalizePrimaryAssistantEmployeeId = (
   value: string | null | undefined
 ): string | undefined => {
   const trimmed = value?.trim();
   if (!trimmed) {
     return undefined;
   }
-  if (trimmed === ROOT_AGENT_ID) {
-    return ROOT_AGENT_ID;
+  if (trimmed === ROOT_EMPLOYEE_ID) {
+    return ROOT_EMPLOYEE_ID;
   }
   const scopedMatch = /^ws_[a-z0-9_]+-(.+)$/i.exec(trimmed);
   if (scopedMatch?.[1]) {
@@ -348,7 +348,7 @@ export const createDefaultWorkspace = (rootAgent: Agent | null): AglitWorkspace 
   return {
     id: DEFAULT_WORKSPACE_ID,
     label: 'User',
-    primaryAssistantAgentId: rootAgent?.id || ROOT_AGENT_ID,
+    primaryAssistantEmployeeId: rootAgent?.id || ROOT_EMPLOYEE_ID,
     primaryAssistantName,
     primaryAssistantShortDescription,
     primaryAssistantExamplePhrases,
@@ -371,26 +371,26 @@ const getWorkspaceScopeRank = (scope: {
   return 2;
 };
 
-const matchesPrimaryAssistantAgentId = (
-  expectedAgentId: string,
+const matchesPrimaryAssistantEmployeeId = (
+  expectedEmployeeId: string,
   agent: Agent,
   options?: {
     activeAccess?: ActiveWorkspaceAccess | null;
     referencesBySlug?: Map<string, AglitReferenceSummary>;
   }
 ): boolean => {
-  const normalizedExpected = normalizePrimaryAssistantAgentId(expectedAgentId)?.toLowerCase();
+  const normalizedExpected = normalizePrimaryAssistantEmployeeId(expectedEmployeeId)?.toLowerCase();
   if (!normalizedExpected) {
     return false;
   }
 
-  const normalizedAgentId = normalizePrimaryAssistantAgentId(agent.id)?.toLowerCase();
-  if (normalizedAgentId === normalizedExpected) {
+  const normalizedEmployeeId = normalizePrimaryAssistantEmployeeId(agent.id)?.toLowerCase();
+  if (normalizedEmployeeId === normalizedExpected) {
     return true;
   }
 
   const managedSource = resolveManagedAgentSource(agent, options);
-  const normalizedResourceId = normalizePrimaryAssistantAgentId(
+  const normalizedResourceId = normalizePrimaryAssistantEmployeeId(
     managedSource?.resourceId
   )?.toLowerCase();
   if (normalizedResourceId === normalizedExpected) {
@@ -409,18 +409,18 @@ const resolvePrimaryAssistant = (
   }
 ): Pick<
   AglitWorkspace,
-  | 'primaryAssistantAgentId'
+  | 'primaryAssistantEmployeeId'
   | 'primaryAssistantName'
   | 'primaryAssistantShortDescription'
   | 'primaryAssistantExamplePhrases'
 > => {
-  const explicitAgentId = normalizePrimaryAssistantAgentId(reference.primaryAssistantAgentId);
+  const explicitEmployeeId = normalizePrimaryAssistantEmployeeId(reference.primaryAssistantEmployeeId);
   const scopedAgents = agents.filter(agent =>
     matchesWorkspace(resolveManagedAgentSource(agent, options), {
       id: resolveReferenceWorkspaceId(reference),
       label: reference.displayName?.trim() || reference.companyName?.trim() || reference.slug,
       slug: reference.slug,
-      primaryAssistantAgentId: ROOT_AGENT_ID,
+      primaryAssistantEmployeeId: ROOT_EMPLOYEE_ID,
       primaryAssistantName: 'Lucas',
       primaryAssistantShortDescription: DEFAULT_ASSISTANT_DESCRIPTION,
       primaryAssistantExamplePhrases: [],
@@ -428,17 +428,17 @@ const resolvePrimaryAssistant = (
   );
 
   const assistantAgent =
-    (explicitAgentId
+    (explicitEmployeeId
       ? scopedAgents.find(agent =>
-          matchesPrimaryAssistantAgentId(explicitAgentId, agent, options)
-        ) || agents.find(agent => matchesPrimaryAssistantAgentId(explicitAgentId, agent, options))
+          matchesPrimaryAssistantEmployeeId(explicitEmployeeId, agent, options)
+        ) || agents.find(agent => matchesPrimaryAssistantEmployeeId(explicitEmployeeId, agent, options))
       : null) ||
     scopedAgents.find(agent => !agent.hidden && !agent.disabled) ||
     scopedAgents[0] ||
     rootAgent;
   const matchedExplicitAssistant =
-    explicitAgentId && assistantAgent
-      ? matchesPrimaryAssistantAgentId(explicitAgentId, assistantAgent, options)
+    explicitEmployeeId && assistantAgent
+      ? matchesPrimaryAssistantEmployeeId(explicitEmployeeId, assistantAgent, options)
       : false;
   const resolvedAssistantName =
     firstNonEmptyString(
@@ -450,12 +450,12 @@ const resolvePrimaryAssistant = (
     ) || 'Lucas';
 
   return {
-    primaryAssistantAgentId:
+    primaryAssistantEmployeeId:
       (matchedExplicitAssistant ? assistantAgent?.id : undefined) ||
-      explicitAgentId ||
+      explicitEmployeeId ||
       assistantAgent?.id ||
       rootAgent?.id ||
-      ROOT_AGENT_ID,
+      ROOT_EMPLOYEE_ID,
     primaryAssistantName: resolvedAssistantName,
     primaryAssistantShortDescription:
       firstNonEmptyString(

@@ -693,7 +693,7 @@
                 "enrollmentIdentitySha256",
                 "bootSessionUuid",
                 "guestStateSha256",
-                "rootAgentId",
+                "rootEmployeeId",
                 "generation",
                 "vm"
               ],
@@ -715,7 +715,7 @@
                 "guestStateSha256": {
                   "$ref": "#/$defs/digest"
                 },
-                "rootAgentId": {
+                "rootEmployeeId": {
                   "$ref": "#/$defs/uuid"
                 },
                 "generation": {
@@ -846,7 +846,7 @@
                 "enrollmentIdentitySha256",
                 "bootSessionUuid",
                 "guestStateSha256",
-                "rootAgentId",
+                "rootEmployeeId",
                 "generation",
                 "vm"
               ],
@@ -868,7 +868,7 @@
                 "guestStateSha256": {
                   "$ref": "#/$defs/digest"
                 },
-                "rootAgentId": {
+                "rootEmployeeId": {
                   "$ref": "#/$defs/uuid"
                 },
                 "generation": {
@@ -1000,7 +1000,7 @@
                 "enrollmentIdentitySha256",
                 "bootSessionUuid",
                 "guestStateSha256",
-                "rootAgentId",
+                "rootEmployeeId",
                 "generation",
                 "vm"
               ],
@@ -1022,7 +1022,7 @@
                 "guestStateSha256": {
                   "$ref": "#/$defs/digest"
                 },
-                "rootAgentId": {
+                "rootEmployeeId": {
                   "$ref": "#/$defs/uuid"
                 },
                 "generation": {

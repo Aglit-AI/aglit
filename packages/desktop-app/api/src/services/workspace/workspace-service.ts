@@ -68,7 +68,7 @@ interface PackageResourceManifest {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
-  primaryAssistantAgentId?: string;
+  primaryAssistantEmployeeId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
@@ -174,15 +174,15 @@ function buildEffectiveReference(
     source: context.source,
     counts: buildReferenceCounts(context),
     remoteAccessAllowedEmailPatterns,
-    primaryAssistantAgentId: firstNonEmptyString(
-      scopeReferencePrimaryAssistantAgentId(
+    primaryAssistantEmployeeId: firstNonEmptyString(
+      scopeReferencePrimaryAssistantEmployeeId(
         effectiveWorkspaceId,
         firstNonEmptyString(
-          context.manifest.primaryAssistantAgentId,
-          reference.primaryAssistantAgentId
+          context.manifest.primaryAssistantEmployeeId,
+          reference.primaryAssistantEmployeeId
         )
       ),
-      reference.primaryAssistantAgentId
+      reference.primaryAssistantEmployeeId
     ),
     primaryAssistantName: firstNonEmptyString(
       context.manifest.primaryAssistantName,
@@ -325,7 +325,7 @@ export interface PackageReferenceRecord {
   teamName?: string;
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
-  primaryAssistantAgentId?: string;
+  primaryAssistantEmployeeId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
@@ -534,34 +534,34 @@ function canonicalizeManagedResourceId(raw: string | undefined, fallback: string
   return normalizeResourceId(legacyScopedMatch?.[1] || trimmed, fallback);
 }
 
-function scopeReferencePrimaryAssistantAgentId(
+function scopeReferencePrimaryAssistantEmployeeId(
   workspaceId: string,
-  agentId: string | undefined
+  employeeId: string | undefined
 ): string | undefined {
-  const trimmedAgentId = firstNonEmptyString(agentId);
-  if (!trimmedAgentId) {
+  const trimmedEmployeeId = firstNonEmptyString(employeeId);
+  if (!trimmedEmployeeId) {
     return undefined;
   }
   return buildWorkspaceScopedResourceId(
     workspaceId,
-    canonicalizeManagedResourceId(trimmedAgentId, 'agent'),
+    canonicalizeManagedResourceId(trimmedEmployeeId, 'agent'),
     'agent'
   );
 }
 
 function scopeManagedAgentReference(
   workspaceId: string,
-  agentId: string | undefined,
-  localAgentIds: Set<string>
+  employeeId: string | undefined,
+  localEmployeeIds: Set<string>
 ): string | undefined {
-  const canonicalAgentId = canonicalizeManagedResourceId(agentId, 'agent');
-  if (!canonicalAgentId) {
+  const canonicalEmployeeId = canonicalizeManagedResourceId(employeeId, 'agent');
+  if (!canonicalEmployeeId) {
     return undefined;
   }
-  if (!localAgentIds.has(canonicalAgentId)) {
-    return canonicalAgentId;
+  if (!localEmployeeIds.has(canonicalEmployeeId)) {
+    return canonicalEmployeeId;
   }
-  return buildWorkspaceScopedResourceId(workspaceId, canonicalAgentId, 'agent');
+  return buildWorkspaceScopedResourceId(workspaceId, canonicalEmployeeId, 'agent');
 }
 
 function normalizeReferenceResourceSelection(
@@ -720,9 +720,9 @@ function mergeStoredWorkspaceMetadataIntoCodeReference(
       storedReference.resourceSelection,
       codeReference.resourceSelection
     ),
-    primaryAssistantAgentId: firstNonEmptyString(
-      codeReference.primaryAssistantAgentId,
-      storedReference.primaryAssistantAgentId
+    primaryAssistantEmployeeId: firstNonEmptyString(
+      codeReference.primaryAssistantEmployeeId,
+      storedReference.primaryAssistantEmployeeId
     ),
     primaryAssistantName: firstNonEmptyString(
       codeReference.primaryAssistantName,
@@ -1203,10 +1203,10 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
     typeof metadata.companyLogoUrl === 'string' && metadata.companyLogoUrl.trim().length > 0
       ? metadata.companyLogoUrl.trim()
       : undefined;
-  const primaryAssistantAgentId =
-    typeof metadata.primaryAssistantAgentId === 'string' &&
-    metadata.primaryAssistantAgentId.trim().length > 0
-      ? metadata.primaryAssistantAgentId.trim()
+  const primaryAssistantEmployeeId =
+    typeof metadata.primaryAssistantEmployeeId === 'string' &&
+    metadata.primaryAssistantEmployeeId.trim().length > 0
+      ? metadata.primaryAssistantEmployeeId.trim()
       : undefined;
   const primaryAssistantName =
     typeof metadata.primaryAssistantName === 'string' &&
@@ -1254,7 +1254,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
     ...(companyName ? { companyName } : {}),
     ...(companyLogoUrl ? { companyLogoUrl } : {}),
     ...(remoteAccessAllowedEmailPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns } : {}),
-    ...(primaryAssistantAgentId ? { primaryAssistantAgentId } : {}),
+    ...(primaryAssistantEmployeeId ? { primaryAssistantEmployeeId } : {}),
     ...(primaryAssistantName ? { primaryAssistantName } : {}),
     ...(primaryAssistantShortDescription ? { primaryAssistantShortDescription } : {}),
     ...(primaryAssistantExamplePhrases.length > 0 ? { primaryAssistantExamplePhrases } : {}),
@@ -1404,8 +1404,8 @@ async function listBundledPackageReferencesUncached(): Promise<PackageReferenceR
           manifest.remoteAccessAllowedEmailPatterns.length > 0
             ? { remoteAccessAllowedEmailPatterns: manifest.remoteAccessAllowedEmailPatterns }
             : {}),
-          ...(manifest.primaryAssistantAgentId
-            ? { primaryAssistantAgentId: manifest.primaryAssistantAgentId }
+          ...(manifest.primaryAssistantEmployeeId
+            ? { primaryAssistantEmployeeId: manifest.primaryAssistantEmployeeId }
             : {}),
           ...(manifest.primaryAssistantName
             ? { primaryAssistantName: manifest.primaryAssistantName }
@@ -1613,11 +1613,11 @@ async function loadPackageManifestUncached(
             rawManifest.companyLogoUrl.trim().length > 0
               ? rawManifest.companyLogoUrl.trim()
               : defaultsManifest.companyLogoUrl,
-          primaryAssistantAgentId:
-            typeof rawManifest?.primaryAssistantAgentId === 'string' &&
-            rawManifest.primaryAssistantAgentId.trim().length > 0
-              ? rawManifest.primaryAssistantAgentId.trim()
-              : defaultsManifest.primaryAssistantAgentId,
+          primaryAssistantEmployeeId:
+            typeof rawManifest?.primaryAssistantEmployeeId === 'string' &&
+            rawManifest.primaryAssistantEmployeeId.trim().length > 0
+              ? rawManifest.primaryAssistantEmployeeId.trim()
+              : defaultsManifest.primaryAssistantEmployeeId,
           primaryAssistantName:
             typeof rawManifest?.primaryAssistantName === 'string' &&
             rawManifest.primaryAssistantName.trim().length > 0
@@ -1964,7 +1964,7 @@ function toManagedTaskResource(
   rawTask: Record<string, unknown>,
   source: ManagedSourceDescriptor,
   managedCustomToolIds: Set<string>,
-  managedLocalAgentIds: Set<string>,
+  managedLocalEmployeeIds: Set<string>,
   fallbackIndex: number
 ): ManagedTaskResource {
   const rawTaskEnvelope = toRecord(rawTask.task) ?? rawTask;
@@ -2000,7 +2000,7 @@ function toManagedTaskResource(
   }
   taskRecord.categories = uniqueStrings([...toStringArray(taskRecord.categories), 'Managed']);
   taskRecord.sequence = prefixManagedToolReferences(taskRecord.sequence, managedCustomToolIds);
-  canonicalizeTaskAgentReferences(taskRecord, source.workspaceId, managedLocalAgentIds);
+  canonicalizeTaskAgentReferences(taskRecord, source.workspaceId, managedLocalEmployeeIds);
 
   const sourceUrl = buildManagedSourceUrl(source, 'task', scopedId);
   (taskRecord as Record<string, unknown>).managedSource = buildManagedSourceMetadata(
@@ -2044,11 +2044,11 @@ function toManagedTaskResource(
 function canonicalizeTaskAgentReferences(
   value: unknown,
   workspaceId: string,
-  localAgentIds: Set<string>
+  localEmployeeIds: Set<string>
 ): unknown {
   if (Array.isArray(value)) {
     for (const entry of value) {
-      canonicalizeTaskAgentReferences(entry, workspaceId, localAgentIds);
+      canonicalizeTaskAgentReferences(entry, workspaceId, localEmployeeIds);
     }
     return value;
   }
@@ -2059,11 +2059,11 @@ function canonicalizeTaskAgentReferences(
 
   const record = value as Record<string, unknown>;
   for (const [key, entry] of Object.entries(record)) {
-    if ((key === 'agent_id' || key === 'agentId') && typeof entry === 'string') {
-      record[key] = scopeManagedAgentReference(workspaceId, entry, localAgentIds);
+    if ((key === 'employee_id' || key === 'employeeId') && typeof entry === 'string') {
+      record[key] = scopeManagedAgentReference(workspaceId, entry, localEmployeeIds);
       continue;
     }
-    canonicalizeTaskAgentReferences(entry, workspaceId, localAgentIds);
+    canonicalizeTaskAgentReferences(entry, workspaceId, localEmployeeIds);
   }
 
   return value;
@@ -2073,7 +2073,7 @@ function toManagedSkillResource(
   rawSkill: Record<string, unknown>,
   source: ManagedSourceDescriptor,
   fallbackIndex: number,
-  workspaceAgentIds: ReadonlySet<string>
+  workspaceEmployeeIds: ReadonlySet<string>
 ): ManagedSkillResource {
   const originalId = normalizeResourceId(
     typeof rawSkill.id === 'string' ? rawSkill.id : undefined,
@@ -2090,13 +2090,13 @@ function toManagedSkillResource(
 
   const tags = uniqueStrings([...toStringArray(skillRecord.tags), 'managed', 'aglit', 'skill']);
   // Skills without an explicit assignment belong to every agent in this workspace.
-  const agentIds = uniqueStrings(
-    Array.isArray(skillRecord.agentIds)
-      ? toStringArray(skillRecord.agentIds)
-      : [...workspaceAgentIds]
+  const employeeIds = uniqueStrings(
+    Array.isArray(skillRecord.employeeIds)
+      ? toStringArray(skillRecord.employeeIds)
+      : [...workspaceEmployeeIds]
   );
-  if (!agentIds.includes('root-agent')) {
-    agentIds.unshift('root-agent');
+  if (!employeeIds.includes('root-agent')) {
+    employeeIds.unshift('root-agent');
   }
 
   const normalizedKind =
@@ -2109,7 +2109,7 @@ function toManagedSkillResource(
   skillRecord.id = scopedId;
   skillRecord.kind = normalizedKind;
   skillRecord.tags = tags;
-  skillRecord.agentIds = agentIds;
+  skillRecord.employeeIds = employeeIds;
   skillRecord.createdAt =
     typeof skillRecord.createdAt === 'string' && skillRecord.createdAt.trim().length > 0
       ? skillRecord.createdAt
@@ -2206,8 +2206,8 @@ function toManagedAgentResource(
   );
   const sourceUrl = buildManagedSourceUrl(source, 'agent', scopedId);
   const importSource = {
-    agentId: originalId,
-    externalAgentId: originalId,
+    employeeId: originalId,
+    externalEmployeeId: originalId,
     importedAt: new Date().toISOString(),
     sourceUrl,
   };
@@ -2282,7 +2282,8 @@ export async function listPackageReferences(
       continue;
     }
 
-    mergedById.set(stored.id, stored);
+    // Historical catalogue imports are no longer executable resource sources.
+    // Stored metadata may still refine an existing code-owned package above.
   }
 
   for (const bundled of bundledReferences) {
@@ -2307,11 +2308,11 @@ export async function listPackageReferences(
 export async function getManagedWorkspaceAgent(
   storageManager: FileStorageManager,
   workspaceId: string,
-  agentId: string
+  employeeId: string
 ): Promise<AgentConfig | null> {
   const requestedWorkspaceAliases = new Set(getWorkspaceReferenceIdAliases(workspaceId));
-  const requestedAgentId = agentId.trim();
-  if (requestedWorkspaceAliases.size === 0 || !requestedAgentId) {
+  const requestedEmployeeId = employeeId.trim();
+  if (requestedWorkspaceAliases.size === 0 || !requestedEmployeeId) {
     return null;
   }
 
@@ -2348,7 +2349,7 @@ export async function getManagedWorkspaceAgent(
     if (selectedAgents && !selectedAgents.has(managedAgent.id)) {
       continue;
     }
-    if (managedAgent.id === requestedAgentId) {
+    if (managedAgent.id === requestedEmployeeId) {
       return managedAgent.agent;
     }
   }
@@ -2407,7 +2408,7 @@ async function resolveEffectiveWorkspaceReference(
   return null;
 }
 
-export async function resolveManagedWorkspacePrimaryAgentId(
+export async function resolveManagedWorkspacePrimaryEmployeeId(
   storageManager: FileStorageManager,
   workspaceId: string
 ): Promise<string | null> {
@@ -2419,7 +2420,7 @@ export async function resolveManagedWorkspacePrimaryAgentId(
 
   type PackageTrackingWorkspaceRecord = {
     enabled?: unknown;
-    primaryAssistantAgentId?: unknown;
+    primaryAssistantEmployeeId?: unknown;
     defaultsRoot?: unknown;
     sourcePath?: unknown;
   };
@@ -2437,20 +2438,20 @@ export async function resolveManagedWorkspacePrimaryAgentId(
     return null;
   }
 
-  const storedPrimaryAssistantAgentId =
-    typeof record?.primaryAssistantAgentId === 'string' &&
-    record.primaryAssistantAgentId.trim().length > 0
-      ? record.primaryAssistantAgentId.trim()
+  const storedPrimaryAssistantEmployeeId =
+    typeof record?.primaryAssistantEmployeeId === 'string' &&
+    record.primaryAssistantEmployeeId.trim().length > 0
+      ? record.primaryAssistantEmployeeId.trim()
       : null;
   const resolvedReference = await resolveEffectiveWorkspaceReference(
     storageManager,
     trimmedWorkspaceId
   );
   const effectiveWorkspaceId = resolvedReference?.effectiveReference.id ?? trimmedWorkspaceId;
-  const effectivePrimaryAssistantAgentId =
-    typeof resolvedReference?.effectiveReference.primaryAssistantAgentId === 'string' &&
-    resolvedReference.effectiveReference.primaryAssistantAgentId.trim().length > 0
-      ? resolvedReference.effectiveReference.primaryAssistantAgentId.trim()
+  const effectivePrimaryAssistantEmployeeId =
+    typeof resolvedReference?.effectiveReference.primaryAssistantEmployeeId === 'string' &&
+    resolvedReference.effectiveReference.primaryAssistantEmployeeId.trim().length > 0
+      ? resolvedReference.effectiveReference.primaryAssistantEmployeeId.trim()
       : null;
 
   try {
@@ -2462,13 +2463,13 @@ export async function resolveManagedWorkspacePrimaryAgentId(
     const snapshotReference = snapshot.references.find(entry =>
       referenceIdMatches(workspaceAliases, entry.id)
     );
-    const snapshotPrimaryAssistantAgentId =
-      typeof snapshotReference?.primaryAssistantAgentId === 'string' &&
-      snapshotReference.primaryAssistantAgentId.trim().length > 0
-        ? snapshotReference.primaryAssistantAgentId.trim()
+    const snapshotPrimaryAssistantEmployeeId =
+      typeof snapshotReference?.primaryAssistantEmployeeId === 'string' &&
+      snapshotReference.primaryAssistantEmployeeId.trim().length > 0
+        ? snapshotReference.primaryAssistantEmployeeId.trim()
         : null;
 
-    const matchManagedAgentId = (candidate: string | null): string | null => {
+    const matchManagedEmployeeId = (candidate: string | null): string | null => {
       if (!candidate) {
         return null;
       }
@@ -2481,25 +2482,25 @@ export async function resolveManagedWorkspacePrimaryAgentId(
 
     if (workspaceAgents.length === 0) {
       return (
-        effectivePrimaryAssistantAgentId ||
-        storedPrimaryAssistantAgentId ||
-        snapshotPrimaryAssistantAgentId ||
+        effectivePrimaryAssistantEmployeeId ||
+        storedPrimaryAssistantEmployeeId ||
+        snapshotPrimaryAssistantEmployeeId ||
         null
       );
     }
 
     return (
-      matchManagedAgentId(effectivePrimaryAssistantAgentId) ||
-      matchManagedAgentId(storedPrimaryAssistantAgentId) ||
-      matchManagedAgentId(snapshotPrimaryAssistantAgentId) ||
+      matchManagedEmployeeId(effectivePrimaryAssistantEmployeeId) ||
+      matchManagedEmployeeId(storedPrimaryAssistantEmployeeId) ||
+      matchManagedEmployeeId(snapshotPrimaryAssistantEmployeeId) ||
       workspaceAgents[0]?.id ||
-      effectivePrimaryAssistantAgentId ||
-      storedPrimaryAssistantAgentId ||
-      snapshotPrimaryAssistantAgentId ||
+      effectivePrimaryAssistantEmployeeId ||
+      storedPrimaryAssistantEmployeeId ||
+      snapshotPrimaryAssistantEmployeeId ||
       null
     );
   } catch {
-    return effectivePrimaryAssistantAgentId || storedPrimaryAssistantAgentId || null;
+    return effectivePrimaryAssistantEmployeeId || storedPrimaryAssistantEmployeeId || null;
   }
 }
 
@@ -2562,7 +2563,7 @@ async function computeManagedResourcesSnapshot(
   const effectiveReferences: PackageReferenceRecord[] = [];
   const seenReferenceOrigins = new Map<string, string>();
 
-  const seenAgentIds = new Map<string, ManagedResourceSelection>();
+  const seenEmployeeIds = new Map<string, ManagedResourceSelection>();
   const seenTaskIds = new Map<string, ManagedResourceSelection>();
   const seenCustomToolIds = new Map<string, ManagedResourceSelection>();
   const seenSkillIds = new Map<string, ManagedResourceSelection>();
@@ -2609,14 +2610,14 @@ async function computeManagedResourcesSnapshot(
       referenceCustomTools.push(managedTool);
     });
 
-    const managedLocalAgentIds = new Set<string>();
+    const managedLocalEmployeeIds = new Set<string>();
     context.manifest.resources.agents.forEach(rawAgent => {
-      const originalAgentId = normalizeResourceId(
+      const originalEmployeeId = normalizeResourceId(
         typeof rawAgent.id === 'string' ? rawAgent.id : undefined,
         'agent'
       );
-      if (originalAgentId) {
-        managedLocalAgentIds.add(originalAgentId);
+      if (originalEmployeeId) {
+        managedLocalEmployeeIds.add(originalEmployeeId);
       }
     });
 
@@ -2632,12 +2633,12 @@ async function computeManagedResourcesSnapshot(
       if (selectedAgents && !selectedAgents.has(managedAgent.id)) {
         return;
       }
-      const existing = seenAgentIds.get(managedAgent.id);
+      const existing = seenEmployeeIds.get(managedAgent.id);
       if (existing) {
         const comparison = compareReferencePrecedence(referencePrecedence, existing.precedence);
         if (comparison > 0) {
           agents[existing.index] = managedAgent;
-          seenAgentIds.set(managedAgent.id, {
+          seenEmployeeIds.set(managedAgent.id, {
             referenceId: source.workspaceId,
             precedence: referencePrecedence,
             index: existing.index,
@@ -2658,7 +2659,7 @@ async function computeManagedResourcesSnapshot(
         });
         return;
       }
-      seenAgentIds.set(managedAgent.id, {
+      seenEmployeeIds.set(managedAgent.id, {
         referenceId: source.workspaceId,
         precedence: referencePrecedence,
         index: agents.length,
@@ -2687,7 +2688,7 @@ async function computeManagedResourcesSnapshot(
         rawTask,
         source,
         managedCustomToolOriginalIds,
-        managedLocalAgentIds,
+        managedLocalEmployeeIds,
         index
       );
       if (selectedTasks && !selectedTasks.has(managedTask.id)) {
@@ -2763,7 +2764,7 @@ async function computeManagedResourcesSnapshot(
     });
 
     context.manifest.resources.skills.forEach((rawSkill, index) => {
-      const managedSkill = toManagedSkillResource(rawSkill, source, index, managedLocalAgentIds);
+      const managedSkill = toManagedSkillResource(rawSkill, source, index, managedLocalEmployeeIds);
       if (selectedSkills && !selectedSkills.has(managedSkill.id)) {
         return;
       }
@@ -2868,18 +2869,18 @@ export function invalidateManagedResourcesSnapshotCache(storageManager: FileStor
   bundledPackageReferencesCache = null;
 }
 
-export async function isManagedAgentId(
+export async function isManagedEmployeeId(
   storageManager: FileStorageManager,
-  agentId: string
+  employeeId: string
 ): Promise<boolean> {
   if (process.env.AGLIT_ALLOW_MANAGED_AGENT_MUTATION === '1') {
     return false;
   }
-  if (!agentId) {
+  if (!employeeId) {
     return false;
   }
   const snapshot = await getManagedResourcesSnapshot(storageManager);
-  return snapshot.agents.some(agent => agent.id === agentId);
+  return snapshot.agents.some(agent => agent.id === employeeId);
 }
 
 export async function isManagedTaskId(
@@ -3008,7 +3009,7 @@ export async function getManagedWorkspaceTicketAuthority(storage: FileStorageMan
 /** Select guidance only from the resolved code resource and its explicit employee assignment. */
 export async function getManagedWorkspaceTeamTicketPrefix(
   storageManager: FileStorageManager,
-  scope: { workspaceId: string; agentId?: string; deviceId?: string }
+  scope: { workspaceId: string; employeeId?: string; deviceId?: string }
 ): Promise<string | null> {
   const aliases = new Set(getWorkspaceReferenceIdAliases(scope.workspaceId));
   const reference = (await listPackageReferences(storageManager)).find(candidate =>
@@ -3020,7 +3021,7 @@ export async function getManagedWorkspaceTeamTicketPrefix(
   const resources = context.manifest.resources;
   const assignment = resources.deviceAssignments?.find(
     entry =>
-      (scope.agentId && entry.agentId === scope.agentId) ||
+      (scope.employeeId && entry.employeeId === scope.employeeId) ||
       (scope.deviceId && entry.primaryLaptopDeviceId === scope.deviceId)
   );
   if (!assignment || !resources.employeeIds?.includes(assignment.employeeId)) return null;
@@ -3036,7 +3037,7 @@ export async function getManagedWorkspaceTeamTicketPrefix(
 /** Select guidance only from the resolved code resource and its explicit employee assignment. */
 export async function getManagedWorkspaceToolHints(
   storageManager: FileStorageManager,
-  scope: { workspaceId: string; agentId: string; deviceId: string; toolId: string; action: string }
+  scope: { workspaceId: string; employeeId: string; deviceId: string; toolId: string; action: string }
 ): Promise<WorkspaceToolHint[]> {
   const aliases = new Set(getWorkspaceReferenceIdAliases(scope.workspaceId));
   const reference = (await listPackageReferences(storageManager)).find(candidate =>
@@ -3047,14 +3048,14 @@ export async function getManagedWorkspaceToolHints(
   if (!context) return [];
   const resources = context.manifest.resources;
   const assignment = resources.deviceAssignments?.find(
-    entry => entry.agentId === scope.agentId && entry.primaryLaptopDeviceId === scope.deviceId
+    entry => entry.employeeId === scope.employeeId && entry.primaryLaptopDeviceId === scope.deviceId
   );
   if (!assignment || !resources.employeeIds?.includes(assignment.employeeId)) return [];
   const selectedAgents = getSelectionSet(
     normalizeReferenceResourceSelection(reference.resourceSelection),
     'agents'
   );
-  if (selectedAgents && !selectedAgents.has(scope.agentId)) return [];
+  if (selectedAgents && !selectedAgents.has(scope.employeeId)) return [];
   const teams = (resources.employeeTeams ?? []).filter(
     team =>
       team &&

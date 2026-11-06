@@ -20,7 +20,7 @@ sequenceDiagram
   N-->>W: Render source for the selected employee
 ```
 
-The payload carries `deviceId`, `workspaceId`, `agentId`, `sessionInitAgentId`, `sessionId`, `view`,
+The payload carries `deviceId`, `workspaceId`, `employeeId`, `sessionInitEmployeeId`, `sessionId`, `view`,
 and `mode`. Native rejects incomplete payloads and does not infer identity from a URL, employee name,
 chat title, timestamp, or delivery timing. The device and workspace are published in one Zustand
 update so a render cannot combine the new device with the previous workspace. Remote-session tokens

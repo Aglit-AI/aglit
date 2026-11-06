@@ -28,7 +28,7 @@ cfg = Configuration(host="http://127.0.0.1:49217")
 client = ApiClient(configuration=cfg)
 api = ChatsApi(api_client=client)
 
-body = CreateChatRequest(agent_id="root-agent", initial_text="Hello from @aglit-ai/sdk-python")
+body = CreateChatRequest(employee_id="root-agent", initial_text="Hello from @aglit-ai/sdk-python")
 resp = api.create_chat(body)
 print("chat id", getattr(getattr(resp, "chat", None), "id", None))
 ```

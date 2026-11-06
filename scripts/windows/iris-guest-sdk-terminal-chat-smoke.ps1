@@ -1,6 +1,9 @@
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($env:AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD)) {
+  throw 'Set AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD for the original guest account.'
+}
 
-$password = ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force
+$password = ConvertTo-SecureString $env:AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD -AsPlainText -Force
 $credential = New-Object System.Management.Automation.PSCredential('User', $password)
 
 Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $credential -ScriptBlock {
@@ -18,7 +21,7 @@ const fs = require('fs');
 const http = require('http');
 
 const config = JSON.parse(fs.readFileSync(process.env.AGLIT_SDK_IPC_CONFIG_PATH, 'utf8'));
-const agentId = 'root-agent';
+const employeeId = 'root-agent';
 const workspaceId = '5c380cb04542b8c3a1d56ae108cd7c7d';
 const sessionId = `eglit-terminal-chat-smoke-${Date.now().toString(36)}`;
 
@@ -35,7 +38,7 @@ function callTool(name, args, timeoutMs) {
       hostname: '127.0.0.1',
       port: 49117,
       method: 'POST',
-      path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+      path: `/agents/${encodeURIComponent(employeeId)}/tools/execute`,
       headers: {
         Authorization: `Bearer ${config.token}`,
         'Content-Type': 'application/json',
@@ -115,7 +118,7 @@ async function main() {
 
   const newMessage = await resolvePending('new message completion', await timed('new_message', () => callTool('p1_chat', {
     action: 'send_message',
-    agent_id: agentId,
+    employee_id: employeeId,
     workspace_id: workspaceId,
     create_session_id: sessionId,
     message: 'Reply with exactly EGLIT_NEW_MESSAGE_OK.',
@@ -128,7 +131,7 @@ async function main() {
 
   const followUp = await timed('follow_up', () => callTool('p1_chat', {
     action: 'queue_message',
-    agent_id: agentId,
+    employee_id: employeeId,
     session_id: sessionId,
     message: 'Reply with exactly EGLIT_FOLLOW_UP_OK.',
     client_message_id: crypto.randomUUID(),
@@ -144,7 +147,7 @@ async function main() {
   for (let attempt = 0; attempt < 24; attempt += 1) {
     conversation = await timed('conversation_read', () => callTool('p1_chat', {
       action: 'get',
-      agent_id: agentId,
+      employee_id: employeeId,
       session_id: sessionId,
       x_aglit_ai_tool_reason: 'Verifying delivered chat responses',
       x_aglit_ai_risk_score: 0,

@@ -642,10 +642,10 @@ $defs:
   AgentImportSource:
     type: object
     properties:
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
-      externalAgentId:
+      externalEmployeeId:
         type: string
         description: External agent ID.
       externalVersion:

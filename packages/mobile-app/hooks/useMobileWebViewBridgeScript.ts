@@ -18,7 +18,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     publicSessionIdToRestore,
     csrfTokenToRestore,
     renderedChatTarget,
-    parseCompositeAgentId,
+    parseCompositeEmployeeId,
     remoteSessionIdToRestore,
     remoteSessionTokenToRestore,
     verifiedIdentityToRestore,
@@ -48,8 +48,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   };
   const analyticsMeasurementId =
     analyticsPlatform === 'android' ? analyticsMeasurementIds.android : analyticsMeasurementIds.ios;
-  const embeddedSnapshotAgentId = renderedChatTarget
-    ? parseCompositeAgentId(renderedChatTarget.agentId).agentId
+  const embeddedSnapshotEmployeeId = renderedChatTarget
+    ? parseCompositeEmployeeId(renderedChatTarget.employeeId).employeeId
     : null;
   const embeddedDeviceId =
     (renderedChatTarget && typeof renderedChatTarget.deviceId === 'string'
@@ -198,9 +198,9 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           view: route.view,
           sessionId: typeof route.sessionId === 'string' ? route.sessionId : null,
           mode: route.mode,
-          agentId: typeof route.agentId === 'string' ? route.agentId : null,
-          sessionInitAgentId:
-            typeof route.sessionInitAgentId === 'string' ? route.sessionInitAgentId : null
+          employeeId: typeof route.employeeId === 'string' ? route.employeeId : null,
+          sessionInitEmployeeId:
+            typeof route.sessionInitEmployeeId === 'string' ? route.sessionInitEmployeeId : null
         }
       });
     });
@@ -243,7 +243,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 
   var apply = function () {
     try {
-      var embeddedSnapshotAgentId = ${JSON.stringify(embeddedSnapshotAgentId)};
+      var embeddedSnapshotEmployeeId = ${JSON.stringify(embeddedSnapshotEmployeeId)};
       var embeddedSnapshotSessionId = ${JSON.stringify(embeddedSnapshotSessionId)};
       var embeddedDeviceId = ${JSON.stringify(embeddedDeviceId)};
       var embeddedSnapshotChatMode = ${JSON.stringify(embeddedSnapshotChatMode)};
@@ -259,17 +259,17 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       if (embeddedDeviceId) {
         window.__AGLIT_REMOTE_DEVICE_ID__ = embeddedDeviceId;
       }
-      if (embeddedSnapshotAgentId) {
-        window.__AGLIT_EMBEDDED_AGENT_ID__ = embeddedSnapshotAgentId;
+      if (embeddedSnapshotEmployeeId) {
+        window.__AGLIT_EMBEDDED_EMPLOYEE_ID__ = embeddedSnapshotEmployeeId;
         window.__AGLIT_EMBEDDED_CHAT_TARGET__ = {
-          agentId: embeddedSnapshotAgentId,
+          employeeId: embeddedSnapshotEmployeeId,
           sessionId: embeddedSnapshotSessionId || null,
           deviceId: embeddedDeviceId || null,
           mode: embeddedSnapshotChatMode,
         };
       }
       if (
-        embeddedSnapshotAgentId &&
+        embeddedSnapshotEmployeeId &&
         embeddedSnapshotSessionId &&
         embeddedInitialSessionSnapshot
       ) {
@@ -277,14 +277,14 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         if (!embeddedInitialSessionIsPlaceholder && window.localStorage) {
           var remoteChatCacheKey =
             'aglit:remote-chat-cache:v1:user:' +
-            embeddedSnapshotAgentId +
+            embeddedSnapshotEmployeeId +
             ':' +
             embeddedSnapshotSessionId;
           var remoteChatCachedState = {
             version: 1,
             scope: 'user',
             savedAt: Date.now(),
-            agentId: embeddedSnapshotAgentId,
+            employeeId: embeddedSnapshotEmployeeId,
             sessionId: embeddedSnapshotSessionId,
             chatMode: embeddedSnapshotChatMode,
             agent: null,
@@ -299,7 +299,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           var mobileChatLaunchIntent = {
             type: embeddedLaunchIntent,
             sessionId: embeddedSnapshotSessionId,
-            agentId: embeddedSnapshotAgentId || null,
+            employeeId: embeddedSnapshotEmployeeId || null,
             deviceId: embeddedDeviceId || null,
             mode: embeddedSnapshotChatMode,
             preserveExamplePhrases: true,
@@ -320,7 +320,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           setTimeout(dispatchMobileChatLaunchIntent, 1000);
         }
         if (
-          embeddedSnapshotAgentId &&
+          embeddedSnapshotEmployeeId &&
           embeddedSnapshotSessionId &&
           typeof embeddedPendingLaunchMessage === 'string' &&
           embeddedPendingLaunchMessage.trim().length > 0
@@ -329,7 +329,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             embeddedPendingLaunchMessage.trim();
           window.__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__ = {
             sessionId: embeddedSnapshotSessionId,
-            agentId: embeddedSnapshotAgentId,
+            employeeId: embeddedSnapshotEmployeeId,
             deviceId: embeddedDeviceId || null,
             message: firstUserMessage,
             createdAt: Date.now()

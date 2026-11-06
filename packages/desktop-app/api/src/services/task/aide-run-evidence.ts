@@ -28,21 +28,21 @@ export async function readAideRunEvidence(input: {
   const { task, run, controller, durable, tasks } = input;
   const journal = await controller.read(run.id, task.id);
   if (!journal) return undefined;
-  const agentId = task.sequence?.tool?.config?.agentId;
+  const employeeId = task.sequence?.tool?.config?.employeeId;
   const rootSessionId = run.chatSessionId;
-  if (!id(task.id) || !id(run.id) || !id(rootSessionId) || !id(agentId) || !id(input.deviceId) ||
+  if (!id(task.id) || !id(run.id) || !id(rootSessionId) || !id(employeeId) || !id(input.deviceId) ||
       !sha(journal.goalSha256) || !sha(journal.definitionSha256)) return undefined;
   const result: Evidence = {
     kind: 'aglit-aide-run-evidence-v1', state: 'pending', reason: 'independent-review-pending',
     observedAt: new Date().toISOString(),
-    root: { taskId: task.id, runId: run.id, sessionId: rootSessionId, agentId, deviceId: input.deviceId },
+    root: { taskId: task.id, runId: run.id, sessionId: rootSessionId, employeeId, deviceId: input.deviceId },
     goalSha256: journal.goalSha256, definitionSha256: journal.definitionSha256,
     requests: [], acceptance: null, review: null,
   };
   const blocked = (reason: Evidence['reason']): Evidence => ({ ...result, state: 'blocked', reason, observedAt: new Date().toISOString() });
   try {
     if (run.taskId !== task.id || journal.rootTaskId !== task.id || journal.root.taskId !== task.id ||
-        journal.root.runId !== run.id || journal.root.sessionId !== run.chatSessionId || journal.root.agentId !== agentId)
+        journal.root.runId !== run.id || journal.root.sessionId !== run.chatSessionId || journal.root.employeeId !== employeeId)
       return blocked('original-occurrence-mismatch');
     if (aideTaskDefinitionSha256(task) !== journal.definitionSha256)
       return blocked('original-definition-changed');
@@ -79,7 +79,7 @@ export async function readAideRunEvidence(input: {
     const reviewerDurable = await durable.get(stored.reviewerRunId);
     if (!producerTask || !reviewerTask || !producerRun || !reviewerRun ||
         producerTask.parentTaskId !== task.id || reviewerTask.parentTaskId !== producerTask.id ||
-        producerTask.sequence.tool.config.agentId !== agentId || reviewerTask.sequence.tool.config.agentId !== agentId ||
+        producerTask.sequence.tool.config.employeeId !== employeeId || reviewerTask.sequence.tool.config.employeeId !== employeeId ||
         producerRun.status !== 'succeeded' || reviewerRun.status !== 'succeeded' ||
         producerRun.chatSessionId !== record.sessionId || reviewerRun.chatSessionId !== stored.reviewerSessionId ||
         producerDurable?.taskId !== producerTask.id || producerDurable.sessionId !== producerRun.chatSessionId || producerDurable.state !== 'succeeded' ||
@@ -114,10 +114,10 @@ export async function readAideRunEvidence(input: {
     const pointer = await input.storage.taskRuntime<{ key: string } | null>('chat-aide.get', { key: `task:${task.id}` });
     if (pointer) {
       const admission = await input.storage.taskRuntime<{
-        taskId: string; agentId: string; sessionId: string;
+        taskId: string; employeeId: string; sessionId: string;
         requests: Array<{ runId: string; state: string; messageId: string; message: string; acceptedAt: string }>;
       } | null>('chat-aide.get', { key: pointer.key });
-      if (!admission || admission.taskId !== task.id || admission.agentId !== agentId ||
+      if (!admission || admission.taskId !== task.id || admission.employeeId !== employeeId ||
           admission.sessionId !== run.chatSessionId || !Array.isArray(admission.requests) || admission.requests.length > 100)
         return blocked('original-occurrence-mismatch');
       for (const request of admission.requests.filter(item => item.runId === run.id)) {

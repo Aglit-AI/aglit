@@ -7,7 +7,7 @@ import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { FileStorageManager } from './file-storage-manager';
 import { DefaultAgentService } from '../agent/default-agent-service';
 import { APP_SCHEME } from '../../config/app-scheme';
-import { ROOT_AGENT_ID } from '@aglit-ai/types/root-agent-contexts';
+import { ROOT_EMPLOYEE_ID } from '@aglit-ai/types/root-agent-contexts';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import { managedRuntimeCatalog } from './managed-runtime-data';
@@ -21,7 +21,7 @@ import { SystemSettingsService } from '../system-settings-service';
 import { normalizeProviderInput, normalizeProviderReasoningEffort, PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { verifyPipelineQaEvidence } from './device-pipeline-qa-evidence';
 
-type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; agentId?: string; workspaceId?: string; deviceId?: string; ownerEmail?: string };
+type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; employeeId?: string; workspaceId?: string; deviceId?: string; ownerEmail?: string };
 type PipelineAgentAdmission = {
   instruction: string; admissionKey: string; pipelineId: string; runId: string;
   commandId: string; sourceCommit: string; configRevision: string; cwd: string; repair?: boolean;
@@ -49,12 +49,12 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     if (managedRuntimeCatalog.devices.some(entry => entry.descriptor.deviceId === deviceId) ||
         (await resolveWorkspaceScope(storage, {})).workspaceId)
       throw Error('Original pipeline workspace assignment unavailable');
-    return { deviceId, agentId: ROOT_AGENT_ID, workspaceId: undefined, ownerEmail };
+    return { deviceId, employeeId: ROOT_EMPLOYEE_ID, workspaceId: undefined, ownerEmail };
   }
   return {
     async getRepairScope() {
       const owner = await localOwner();
-      return {deviceId:owner.deviceId,agentId:owner.agentId,ownerEmail:owner.ownerEmail,...(owner.workspaceId?{workspaceId:owner.workspaceId}:{})};
+      return {deviceId:owner.deviceId,employeeId:owner.employeeId,ownerEmail:owner.ownerEmail,...(owner.workspaceId?{workspaceId:owner.workspaceId}:{})};
     },
     async start(input: PipelineAgentAdmission): Promise<PipelineAgentTask> {
       let admissionStarted=false;
@@ -64,11 +64,11 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         if (!owner.workspaceId) throw Error('Explicit employee runner requires its original workspace');
         const assignments=await getManagedWorkspaceDeviceAssignments(storage,owner.workspaceId,deviceId);
         const selected=assignments.filter(entry=>entry.employeeId===input.node!.employeeId);
-        if(selected.length!==1||selected[0].primaryLaptopDeviceId!==deviceId||selected[0].agentId!==owner.agentId)throw Error('Selected registered employee must execute on its original laptop');
+        if(selected.length!==1||selected[0].primaryLaptopDeviceId!==deviceId||selected[0].employeeId!==owner.employeeId)throw Error('Selected registered employee must execute on its original laptop');
       }
       const agent=owner.workspaceId
-        ? await getManagedWorkspaceAgent(storage,owner.workspaceId,owner.agentId)
-        : DefaultAgentService.getAgentById(owner.agentId);
+        ? await getManagedWorkspaceAgent(storage,owner.workspaceId,owner.employeeId)
+        : DefaultAgentService.getAgentById(owner.employeeId);
       if(!agent)throw new Error('Registered pipeline employee agent unavailable');
       // Pipeline work belongs to this device, including its current model
       // selection. A managed employee's authored defaults must not replace it.
@@ -103,7 +103,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           tool: {
             id: randomUUID(), type: 'call-tool', label: 'Run pipeline workflow',
             config: {
-              toolId: 'p1_chat', agentId: owner.agentId,
+              toolId: 'p1_chat', employeeId: owner.employeeId,
               arguments: { action: 'send_message', message, create_session_id: '{{workflow.sessionId}}',
                 provider, chat_model: chatModel, model_connection_source: 'device', ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) },
               metadata: { taskExecution: { autoApproveTools: false } },
@@ -122,25 +122,25 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       });
       return { taskId: task.id, runId: result.run.id,
         ...(result.run.sessionId ? { sessionId: result.run.sessionId } : {}), status: result.run.state,nativeStatus:result.run.state,
-        agentId:owner.agentId,workspaceId:owner.workspaceId,deviceId,ownerEmail:owner.ownerEmail };
+        employeeId:owner.employeeId,workspaceId:owner.workspaceId,deviceId,ownerEmail:owner.ownerEmail };
       } catch(error) {if(!admissionStarted&&error instanceof Error)Object.assign(error,{pipelineAgentAdmissionNotStarted:true});throw error;}
     },
     async notifyRepair(input: {task?: PipelineAgentTask;event: string;pipelineId: string;runId: string;commandId: string;summary?: string}) {
       const owner=await localOwner(),reference=input.task;
-      if(reference&&(reference.deviceId!==owner.deviceId||reference.agentId!==owner.agentId||reference.workspaceId!==owner.workspaceId||reference.ownerEmail!==owner.ownerEmail))throw Error('Original repair notification owner differs');
+      if(reference&&(reference.deviceId!==owner.deviceId||reference.employeeId!==owner.employeeId||reference.workspaceId!==owner.workspaceId||reference.ownerEmail!==owner.ownerEmail))throw Error('Original repair notification owner differs');
       const {PushNotificationService}=await import('../remote/push-notification-service');
       const push=dependencies.resolve(PushNotificationService);
       const labels:Record<string,string>={started:'task created',repaired:'verified',blocked:'needs attention','source-change':'needs a new source run','retry-failed':'retry failed'};
       const messages:Record<string,string>={started:'Automatic repair was admitted on its original computer. Open the task for progress.',repaired:'The local fix is verified; a fresh command may retry once after closure.',blocked:'Open the original repair task or Pipelines page for the blocker.','source-change':'Open the repair task for the reviewed source change; the frozen run was preserved.','retry-failed':'The repaired command failed again. No further automatic retry was started.'};
       const query=new URLSearchParams({deviceId:owner.deviceId,...(reference?.taskId?{taskId:reference.taskId}:{})});
-      const data={agentId:owner.agentId,deviceId:owner.deviceId,...(reference?.taskId?{taskId:reference.taskId}:{}),...(reference?.sessionId?{sessionId:reference.sessionId}:{}),preferenceCategory:'taskUpdates' as const,deepLink:`${APP_SCHEME}://dashboard?${query}`};
+      const data={employeeId:owner.employeeId,deviceId:owner.deviceId,...(reference?.taskId?{taskId:reference.taskId}:{}),...(reference?.sessionId?{sessionId:reference.sessionId}:{}),preferenceCategory:'taskUpdates' as const,deepLink:`${APP_SCHEME}://dashboard?${query}`};
       const title='Pipeline repair '+(labels[input.event]||labels.blocked),body=messages[input.event]||messages.blocked;
       const result=await push.sendToUser(null,{type:'task_updated',title,body,actionable:false,data},{type:'task_updated',title,body,...data},{recipientEmails:[owner.ownerEmail]});
       return {delivered:result.some(item=>item.success)};
     },
     async poll(reference: PipelineAgentTask) {
       const deviceId=getLocalSessionDeviceId(),owner=await localOwner().catch(()=>null);
-      if(!owner||reference.deviceId!==deviceId||reference.workspaceId!==owner.workspaceId||reference.agentId!==owner.agentId||
+      if(!owner||reference.deviceId!==deviceId||reference.workspaceId!==owner.workspaceId||reference.employeeId!==owner.employeeId||
           (reference.ownerEmail!==undefined ? reference.ownerEmail!==owner.ownerEmail : !owner.workspaceId)){
         return {status:'interrupted',completedAt:new Date().toISOString(),error:'Original registered agent workflow ownership is unavailable; task was preserved and not replayed'};
       }
@@ -150,15 +150,15 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       }
       const task:PipelineAgentTask = { taskId: run.taskId, runId: run.id,
         ...(run.sessionId ? { sessionId: run.sessionId } : {}), status: run.state,nativeStatus:run.state,
-        agentId:reference.agentId,workspaceId:reference.workspaceId,deviceId:reference.deviceId,ownerEmail:reference.ownerEmail };
+        employeeId:reference.employeeId,workspaceId:reference.workspaceId,deviceId:reference.deviceId,ownerEmail:reference.ownerEmail };
       let status:string=run.state;
       let result: { message: string; truncated: boolean } | undefined;
       let qaError: string | undefined;
       if(['succeeded','failed','cancelled'].includes(run.state)){
         const detail=await tasks.getTaskRunDetail(reference.taskId,reference.runId);
-        if(!run.finishedAt||!detail||detail.run.id!==reference.runId||detail.run.taskId!==reference.taskId||!reference.agentId||!detail.run.finishedAt){status='running';}
+        if(!run.finishedAt||!detail||detail.run.id!==reference.runId||detail.run.taskId!==reference.taskId||!reference.employeeId||!detail.run.finishedAt){status='running';}
         else{
-          const activity=await readTaskRunActivity({taskId:reference.taskId,agentId:reference.agentId,
+          const activity=await readTaskRunActivity({taskId:reference.taskId,employeeId:reference.employeeId,
             sessionId:typeof detail.run.chatSessionId==='string'?detail.run.chatSessionId:undefined,startedAt:detail.run.startedAt,finishedAt:detail.run.finishedAt,
             history,hasProviderOwner:hasProviderInvocationOwnerForSession});
           if(activity.status!=='available'||activity.provider_owner_present!==false){status='running';}
@@ -168,12 +168,12 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
             // The activity projection is deliberately short; retain the actual reply
             // separately so expanding a pipeline result does not fabricate a summary.
             try {
-              const conversation = await history.getConversationById(detail.run.chatSessionId, reference.agentId, {
+              const conversation = await history.getConversationById(detail.run.chatSessionId, reference.employeeId, {
                 includeMessages: true, includeToolExecutions: run.payload?.pipelineQa === true, includeFullToolData: false,
                 messageLimit: 30, messageOffset: 0,
                 toolExecutionLimit: 256, toolExecutionOffset: 0,
               });
-              if (conversation?.id === detail.run.chatSessionId && conversation.agentId === reference.agentId &&
+              if (conversation?.id === detail.run.chatSessionId && conversation.employeeId === reference.employeeId &&
                   conversation.sessionContext.taskId === reference.taskId) {
                 const start = Date.parse(detail.run.startedAt), end = Date.parse(detail.run.finishedAt);
                 const reply = conversation.messages.filter(message => {
@@ -187,7 +187,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
                   result = { message: message.slice(0, 32768), truncated: message.length > 32768 };
                   if (status === 'succeeded' && run.payload?.pipelineQa === true) {
                     qaError = verifyPipelineQaEvidence({ message, sessionId: conversation.id,
-                      agentId: reference.agentId, startedAt: detail.run.startedAt, finishedAt: detail.run.finishedAt,
+                      employeeId: reference.employeeId, startedAt: detail.run.startedAt, finishedAt: detail.run.finishedAt,
                       tools: conversation.toolExecutions }) ?? undefined;
                     if (qaError) status = 'failed';
                   }

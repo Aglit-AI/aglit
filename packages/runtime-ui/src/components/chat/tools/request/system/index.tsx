@@ -3,19 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import {
-  Download,
-  Eye,
-  GitCompare,
-  Key,
-  Link,
-  List,
-  Plus,
-  RefreshCw,
-  Search,
-  Trash2,
-  Upload,
-} from 'lucide-react';
+import { Download, Eye, Key, List, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
 
 import {
   ExecuteToolsBatchIcons,
@@ -37,8 +25,7 @@ export { MarkTodoDoneRequest } from './MarkTodoDoneRequest';
 export { ViewTodosRequest } from './ViewTodosRequest';
 export { WaitRequest } from './WaitRequest';
 
-const truncateText = (value: string, maxLength: number) =>
-  value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
+
 
 const formatInlineValue = (value: unknown, maxLength = 180) => {
   if (value === null || value === undefined || value === '') return null;
@@ -95,33 +82,7 @@ const KeyValueGrid = ({
   );
 };
 
-const extractToolScript = (args: Record<string, unknown>): string | null => {
-  if (typeof args.script === 'string' && args.script.trim()) {
-    return args.script;
-  }
 
-  const proposedTool =
-    args.proposedTool && typeof args.proposedTool === 'object'
-      ? (args.proposedTool as Record<string, unknown>)
-      : null;
-
-  const files =
-    proposedTool?.files && typeof proposedTool.files === 'object'
-      ? (proposedTool.files as Record<string, unknown>)
-      : null;
-
-  if (!files) return null;
-
-  const mainScript = files['main.sh'];
-  if (typeof mainScript === 'string' && mainScript.trim()) {
-    return mainScript;
-  }
-
-  const firstScript = Object.values(files).find(
-    value => typeof value === 'string' && value.trim().length > 0
-  );
-  return typeof firstScript === 'string' ? firstScript : null;
-};
 
 // p1_system respond_to_user
 export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
@@ -358,7 +319,7 @@ UpdateSystemRequest.displayName = 'UpdateSystemRequest';
 export const CreateApiKeyRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const name = args.name as string | undefined;
-  const agentId = args.agentId as string | undefined;
+  const employeeId = args.employeeId as string | undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-amber-900/60 bg-amber-950/20 p-3">
@@ -371,7 +332,7 @@ export const CreateApiKeyRequest = memo(({ args }: ToolRequestProps) => {
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.name'), value: name },
-          { label: t('toolRequest.labels.agent'), value: agentId, mono: true },
+          { label: t('toolRequest.labels.agent'), value: employeeId, mono: true },
         ]}
       />
     </div>
@@ -381,7 +342,7 @@ CreateApiKeyRequest.displayName = 'CreateApiKeyRequest';
 
 export const PublishPublicChatRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
-  const agentId = args.agentId as string | undefined;
+  const employeeId = args.employeeId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
@@ -391,9 +352,9 @@ export const PublishPublicChatRequest = memo(({ args }: ToolRequestProps) => {
         <span className="font-medium text-sm">{t('toolRequest.publishPublicChat')}</span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      {agentId && (
+      {employeeId && (
         <div className="rounded-md border border-emerald-900/50 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-100/80 font-mono break-all">
-          {agentId}
+          {employeeId}
         </div>
       )}
       <KeyValueGrid rows={[{ label: t('toolRequest.labels.action'), value: action }]} />
@@ -404,7 +365,7 @@ PublishPublicChatRequest.displayName = 'PublishPublicChatRequest';
 
 export const UnpublishPublicChatRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
-  const agentId = args.agentId as string | undefined;
+  const employeeId = args.employeeId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
@@ -414,9 +375,9 @@ export const UnpublishPublicChatRequest = memo(({ args }: ToolRequestProps) => {
         <span className="font-medium text-sm">{t('toolRequest.unpublishPublicChat')}</span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      {agentId && (
+      {employeeId && (
         <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
-          {agentId}
+          {employeeId}
         </div>
       )}
       <KeyValueGrid rows={[{ label: t('toolRequest.labels.action'), value: action }]} />
@@ -446,7 +407,7 @@ ViewSessionRequest.displayName = 'ViewSessionRequest';
 
 export const PreviewAgentRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
-  const agentId = args.agentId as string | undefined;
+  const employeeId = args.employeeId as string | undefined;
   const url = args.url as string | undefined;
   const ownerId = args.ownerId as string | undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
@@ -460,7 +421,7 @@ export const PreviewAgentRequest = memo(({ args }: ToolRequestProps) => {
         rows={[
           { label: t('toolRequest.labels.shareUrl'), value: url, mono: true },
           { label: t('toolRequest.labels.ownerId'), value: ownerId, mono: true },
-          { label: t('toolRequest.labels.publicId'), value: agentId, mono: true },
+          { label: t('toolRequest.labels.publicId'), value: employeeId, mono: true },
         ]}
       />
     </BaseRequestPreview>

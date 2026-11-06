@@ -36,11 +36,11 @@ const readTrimmedId = (value?: string | null): string =>
   typeof value === 'string' ? value.trim() : '';
 
 export const buildRemoteDesktopStreamSessionId = ({
-  agentId,
+  employeeId,
   deviceId,
   remoteScoped,
 }: {
-  agentId?: string | null;
+  employeeId?: string | null;
   deviceId?: string | null;
   remoteScoped: boolean;
 }): string =>
@@ -49,7 +49,7 @@ export const buildRemoteDesktopStreamSessionId = ({
     readTrimmedId(deviceId) || 'device',
     // Remote desktop is a workspace/device source shared by chat presentations.
     // Keep the local Electron suffix for its legacy self-viewer detection only.
-    ...(remoteScoped ? [] : [readTrimmedId(agentId) || 'agent']),
+    ...(remoteScoped ? [] : [readTrimmedId(employeeId) || 'agent']),
   ]
     .join('-')
     .replace(/[^a-zA-Z0-9_-]+/g, '-')

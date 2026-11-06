@@ -16,12 +16,12 @@ export function shouldBypassCodexPrewarmResume(invocation: PrewarmResumeInvocati
 export function isLivePrewarmWaiterForAgent(
   invocation:
     | {
-        agentId?: string | null;
+        employeeId?: string | null;
         status?: string | null;
       }
     | null
     | undefined,
-  requestedAgentId: string
+  requestedEmployeeId: string
 ): boolean {
-  return invocation?.status === 'active' && invocation.agentId === requestedAgentId;
+  return invocation?.status === 'active' && invocation.employeeId === requestedEmployeeId;
 }

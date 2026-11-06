@@ -25,20 +25,20 @@ interface AgentMemoryFilePayload {
   entries: GlobalMemoryRecord[];
 }
 
-function getAgentMemoryDir(agentId: string): string {
-  const agentDir = path.join(PathManager.getUserDataPath(), MEMORY_DIR_NAME, agentId);
+function getAgentMemoryDir(employeeId: string): string {
+  const agentDir = path.join(PathManager.getUserDataPath(), MEMORY_DIR_NAME, employeeId);
   try {
     if (!fs.existsSync(agentDir)) {
       fs.mkdirSync(agentDir, { recursive: true });
     }
   } catch (error) {
-    console.warn(`⚠️ [AgentMemoryStorage] Failed to ensure directory for ${agentId}:`, error);
+    console.warn(`⚠️ [AgentMemoryStorage] Failed to ensure directory for ${employeeId}:`, error);
   }
   return agentDir;
 }
 
-function getMemoryFilePath(agentId: string): string {
-  return path.join(getAgentMemoryDir(agentId), MEMORY_FILE_NAME);
+function getMemoryFilePath(employeeId: string): string {
+  return path.join(getAgentMemoryDir(employeeId), MEMORY_FILE_NAME);
 }
 
 function toTrimmedString(value: unknown): string | null {
@@ -110,8 +110,8 @@ function toMemoryData(payload: AgentMemoryFilePayload): AgentMemoriesData {
   };
 }
 
-async function loadMemoryPayload(agentId: string): Promise<AgentMemoryFilePayload | null> {
-  const filePath = getMemoryFilePath(agentId);
+async function loadMemoryPayload(employeeId: string): Promise<AgentMemoryFilePayload | null> {
+  const filePath = getMemoryFilePath(employeeId);
   if (!fs.existsSync(filePath)) {
     return null;
   }
@@ -154,10 +154,10 @@ async function loadMemoryPayload(agentId: string): Promise<AgentMemoryFilePayloa
 }
 
 async function persistMemoryPayload(
-  agentId: string,
+  employeeId: string,
   payload: AgentMemoryFilePayload
 ): Promise<void> {
-  const filePath = getMemoryFilePath(agentId);
+  const filePath = getMemoryFilePath(employeeId);
   if (!payload.entries.length) {
     if (fs.existsSync(filePath)) {
       await fsPromises.rm(filePath, { force: true });
@@ -186,44 +186,44 @@ async function persistMemoryPayload(
   );
 }
 
-export async function readAgentMemories(agentId: string): Promise<string | null> {
+export async function readAgentMemories(employeeId: string): Promise<string | null> {
   try {
-    const data = await readAgentMemoriesWithMetadata(agentId);
+    const data = await readAgentMemoriesWithMetadata(employeeId);
     return data?.text ?? null;
   } catch (error) {
-    console.warn(`⚠️ [AgentMemoryStorage] Failed to read memories for ${agentId}:`, error);
+    console.warn(`⚠️ [AgentMemoryStorage] Failed to read memories for ${employeeId}:`, error);
     return null;
   }
 }
 
 export async function readAgentMemoriesWithMetadata(
-  agentId: string
+  employeeId: string
 ): Promise<AgentMemoriesData | null> {
   try {
-    const payload = await loadMemoryPayload(agentId);
+    const payload = await loadMemoryPayload(employeeId);
     if (!payload) {
       return null;
     }
     return toMemoryData(payload);
   } catch (error) {
-    console.warn(`⚠️ [AgentMemoryStorage] Failed to read memories metadata for ${agentId}:`, error);
+    console.warn(`⚠️ [AgentMemoryStorage] Failed to read memories metadata for ${employeeId}:`, error);
     return null;
   }
 }
 
-export async function readAgentMemoryEntries(agentId: string): Promise<GlobalMemoryRecord[]> {
-  const data = await readAgentMemoriesWithMetadata(agentId);
+export async function readAgentMemoryEntries(employeeId: string): Promise<GlobalMemoryRecord[]> {
+  const data = await readAgentMemoriesWithMetadata(employeeId);
   return data?.entries ?? [];
 }
 
-export async function writeAgentMemories(agentId: string, text: string): Promise<void> {
+export async function writeAgentMemories(employeeId: string, text: string): Promise<void> {
   const bytes = Buffer.byteLength(text, 'utf8');
   if (bytes > MEMORY_BYTE_LIMIT) {
     throw new Error(`Memories must be no more than ${MEMORY_BYTE_LIMIT} bytes`);
   }
 
   const now = new Date().toISOString();
-  await persistMemoryPayload(agentId, {
+  await persistMemoryPayload(employeeId, {
     text,
     updatedAt: now,
     entries: text.trim()
@@ -240,10 +240,10 @@ export async function writeAgentMemories(agentId: string, text: string): Promise
 }
 
 export async function applyAgentGlobalMemoryUpdates(
-  agentId: string,
+  employeeId: string,
   operations: GlobalMemoryOperation[]
 ): Promise<AgentMemoriesData> {
-  const existingPayload = await loadMemoryPayload(agentId);
+  const existingPayload = await loadMemoryPayload(employeeId);
   const now = new Date().toISOString();
   const entries = [...(existingPayload?.entries ?? [])];
   let changed = false;
@@ -321,17 +321,17 @@ export async function applyAgentGlobalMemoryUpdates(
     updatedAt: now,
     entries,
   };
-  await persistMemoryPayload(agentId, nextPayload);
+  await persistMemoryPayload(employeeId, nextPayload);
   return toMemoryData(nextPayload);
 }
 
-export async function clearAgentMemories(agentId: string): Promise<void> {
+export async function clearAgentMemories(employeeId: string): Promise<void> {
   try {
-    const filePath = getMemoryFilePath(agentId);
+    const filePath = getMemoryFilePath(employeeId);
     if (fs.existsSync(filePath)) {
       await fsPromises.rm(filePath, { force: true });
     }
   } catch (error) {
-    console.warn(`⚠️ [AgentMemoryStorage] Failed to clear memories for ${agentId}:`, error);
+    console.warn(`⚠️ [AgentMemoryStorage] Failed to clear memories for ${employeeId}:`, error);
   }
 }

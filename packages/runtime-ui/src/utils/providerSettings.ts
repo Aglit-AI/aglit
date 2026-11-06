@@ -1,4 +1,4 @@
-import { isMobileNativeRuntimeView, mobileNativeRuntimeAgentId, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
+import { isMobileNativeRuntimeView, mobileNativeRuntimeEmployeeId, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import {
   PROVIDER_DEFAULT_MODEL_SELECTION,
   ProviderModelSettings,
@@ -126,9 +126,9 @@ const buildDefaultProviderSettings = (): ProviderSettings => ({
 
 export async function fetchProviderSettings(): Promise<ProviderSettings> {
   if (isMobileNativeRuntimeView()) {
-    const nativeAgentId = mobileNativeRuntimeAgentId();
-    if (!nativeAgentId) throw new Error('Configured native agent unavailable');
-    const agent = await runtimeAPI.getAgent(nativeAgentId);
+    const nativeEmployeeId = mobileNativeRuntimeEmployeeId();
+    if (!nativeEmployeeId) throw new Error('Configured native agent unavailable');
+    const agent = await runtimeAPI.getAgent(nativeEmployeeId);
     const provider = normalizeProviderInput(agent?.providerSettings?.chatProvider) ?? DEFAULT_PROVIDER;
     const mode = localStorage.getItem(`aglit.native.preferred-ui-mode:${mobileNativeRuntimeDeviceId()}`);
     return { ...buildDefaultProviderSettings(), chatProvider: provider, visionProvider: provider,

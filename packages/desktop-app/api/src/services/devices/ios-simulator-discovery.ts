@@ -43,7 +43,7 @@ export async function discoverIosSimulators(scope: DeviceSettingsScope, registry
     const device = projectRegisteredDevice({ deviceId, displayName: `${value.name} (iOS simulator)`, kind: value.kind,
       platform: 'ios', capabilities: value.capabilities, runtime: { kind: 'ios_simulator', nativeId: value.udid,
         hostDeviceId: scope.primaryLaptopDeviceId, runtimeId: value.runtimeId } });
-    return { employeeId: '', agentId: scope.agentId, primaryLaptopDeviceId: scope.primaryLaptopDeviceId,
+    return {  employeeId: scope.employeeId, primaryLaptopDeviceId: scope.primaryLaptopDeviceId,
       device: { ...device, availability: value.state === 'Booted' ? 'online' as const : 'offline' as const }, connection };
   }).filter((value: Attachment | null): value is Attachment => value !== null);
 }

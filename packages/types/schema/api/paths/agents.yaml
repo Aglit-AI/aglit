@@ -21,13 +21,13 @@
                 $ref: '#/components/schemas/InitSessionResponse'
       x-aglit-streaming: true
 
-  /agents/{agentId}/chat-config:
+  /agents/{employeeId}/chat-config:
     get:
       operationId: getAgentChatConfig
       summary: Get agent chat configuration
       tags: [Agents]
       parameters:
-        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/EmployeeId'
       responses:
         '200':
           description: Chat configuration
@@ -41,7 +41,7 @@
                   config:
                     type: object
 
-  /agents/{agentId}/tools/execute:
+  /agents/{employeeId}/tools/execute:
     post:
       operationId: executeAgentTool
       summary: Execute a tool for an agent (MCP-compliant)
@@ -50,7 +50,7 @@
         The request body follows the MCP CallToolRequest structure.
       tags: [Agents]
       parameters:
-        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/EmployeeId'
       requestBody:
         required: true
         content:

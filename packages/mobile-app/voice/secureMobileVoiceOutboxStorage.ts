@@ -72,7 +72,7 @@ export function createSecureMobileVoiceOutboxStorage(
           // Discard obsolete routing fields while retaining accepted speech and its receipt identity.
           result.push({
             ...turn,
-            scope: { deviceId: turn.scope.deviceId, agentId: turn.scope.agentId, sessionId: turn.scope.sessionId },
+            scope: { deviceId: turn.scope.deviceId, employeeId: turn.scope.employeeId, sessionId: turn.scope.sessionId },
           });
         }
         return result;

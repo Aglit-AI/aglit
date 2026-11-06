@@ -122,14 +122,14 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
     await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
     await fs.promises.writeFile(target, terminal.output, { mode: 0o600 });
     const now = Date.now();
-    const snapshot: LiveStream = { streamId, appId: 'terminal', appName: 'Terminal', appIcon: COMPUTER_TOOL_ICONS.terminal,
+    const snapshot: LiveStream = { streamId, employeeId: scope.employeeId, sessionId: scope.sessionId, appId: 'terminal', appName: 'Terminal', appIcon: COMPUTER_TOOL_ICONS.terminal,
       windowId: streamId, windowName: terminal.command?.slice(0, 120) || 'Terminal',
       type: 'terminal', status: 'ended', timestamp: now, updatedAt: now,
       frames: [{ type: 'terminal', format: 'ansi', timestamp: now,
-        path: `/session-assets/${encodeURIComponent(scope.agentId)}/${encodeURIComponent(scope.sessionId)}/${relative.join('/')}` }],
+        path: `/session-assets/${encodeURIComponent(scope.employeeId)}/${encodeURIComponent(scope.sessionId)}/${relative.join('/')}` }],
     };
     const controller = container.resolve(LiveStreamControllerService);
     await controller.persistStreamSnapshot({ ...scope, streamId, streamType: 'terminal', snapshot });
-    await controller.publishEvent(scope.agentId, scope.sessionId, snapshot, { forceFrameBroadcast: true });
+    await controller.publishEvent(scope.employeeId, scope.sessionId, snapshot, { forceFrameBroadcast: true });
   }
 }

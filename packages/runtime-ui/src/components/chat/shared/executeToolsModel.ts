@@ -293,9 +293,9 @@ export const buildExecuteToolsChildren = (
     tool.metadata && typeof tool.metadata === 'object'
       ? (tool.metadata as Record<string, unknown>)
       : null;
-  const parentAgentId =
-    typeof parentMetadata?.agentId === 'string' && parentMetadata.agentId.trim().length > 0
-      ? parentMetadata.agentId.trim()
+  const parentEmployeeId =
+    typeof parentMetadata?.employeeId === 'string' && parentMetadata.employeeId.trim().length > 0
+      ? parentMetadata.employeeId.trim()
       : null;
   const parentSessionId =
     typeof parentMetadata?.sessionId === 'string' && parentMetadata.sessionId.trim().length > 0
@@ -513,7 +513,7 @@ export const buildExecuteToolsChildren = (
         parentExecutionId: effectiveParentExecutionId,
         executeToolsParentExecutionId: effectiveParentExecutionId,
         nestedExecutionId,
-        ...(parentAgentId ? { agentId: parentAgentId } : {}),
+        ...(parentEmployeeId ? { employeeId: parentEmployeeId } : {}),
         ...(parentSessionId ? { sessionId: parentSessionId } : {}),
         displayName: nestedDisplayName,
         resolvedToolId: nestedResolvedToolId,

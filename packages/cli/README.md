@@ -70,7 +70,7 @@ denied access, enable the application in the opened System Settings pane. An
 unapproved permission stops setup with remote access disabled; rerun `aglit init`
 to resume. macOS may require an application restart after a screen-capture grant.
 Setup with Anywhere Access enabled prints the direct employee link at
-`https://console.aglit.ai/employees/<device-id>` and includes it as `employeeUrl`
+`https://console.aglit.ai/devices/<device-id>` and includes it as `employeeUrl`
 in JSON output.
 
 `aglit invite EMAIL --team TEAM_ID` uses the existing backend invitation scope. It does not grant team
@@ -204,3 +204,7 @@ security-code preferences still apply.
 This source version qualifies macOS only; Windows SSH is not enabled. A compatible
 native/CLI release and a real two-device private-path acceptance run are still
 required. See [architecture and validation](../../docs/development/private-ssh-tunnel.md).
+
+### Company account server
+
+Use `aglit account-server --server https://aglit.company.com`, then `aglit account-server --auth-provider work` to open company sign-in. The provider ID comes from your server configuration and is separate from an AI model provider. `aglit account-server --json` reports the selected origin and login status without credentials. Sign out before switching servers. An updated native runtime is required; Anywhere Access retains its local OS-authentication requirement.

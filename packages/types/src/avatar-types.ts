@@ -125,7 +125,7 @@ export interface MotionRecording {
   duration: number;
   frameCount: number;
   createdAt: string;
-  agentId: string;
+  employeeId: string;
   tracks: {
     face: boolean;
     pose: boolean;

@@ -227,11 +227,11 @@ export class ViewFileTool {
 
       let sessionReadPath: string | undefined;
       let sessionReadLinkType: string | undefined;
-      if (context?.agentId && sessionId) {
+      if (context?.employeeId && sessionId) {
         try {
           const sessionRead = await ensureSessionReadLink({
             sourcePath: absolutePath,
-            agentId: context.agentId,
+            employeeId: context.employeeId,
             sessionId,
           });
           sessionReadPath = sessionRead.sessionReadPath;
@@ -457,11 +457,11 @@ export class ViewFileTool {
           });
 
         // If we have session context and this is previewable, attach a renderable session asset.
-        if ((isImage || is3DModel) && context?.agentId && sessionId) {
+        if ((isImage || is3DModel) && context?.employeeId && sessionId) {
           try {
             const { sessionAssetUri, sharedPath } = await persistFilePreviewAsset({
               sourcePath: absolutePath,
-              agentId: context.agentId,
+              employeeId: context.employeeId,
               sessionId,
               subdirectory: 'file-previews',
             });

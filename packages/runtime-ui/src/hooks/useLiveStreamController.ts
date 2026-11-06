@@ -24,9 +24,9 @@ import {
 export interface LiveStreamController {
   // ---- Event Ingestion ----
   /** Ingest a live stream event from SSE */
-  ingestEvent: (sessionId: string, event: LiveStream, agentId?: string) => void;
+  ingestEvent: (sessionId: string, event: LiveStream, employeeId?: string) => void;
   /** Hydrate streams from persisted/fetched data */
-  hydrateStreams: (sessionId: string, events: LiveStream[], agentId?: string) => void;
+  hydrateStreams: (sessionId: string, events: LiveStream[], employeeId?: string) => void;
 
   // ---- Stream Access ----
   /** Get all streams for a session (sorted by activity) */
@@ -62,15 +62,15 @@ export function useLiveStreamController(): LiveStreamController {
   const store = useLiveStreamStore();
 
   const ingestEvent = useCallback(
-    (sessionId: string, event: LiveStream, agentId?: string) => {
-      store.ingestEvent(sessionId, event, agentId);
+    (sessionId: string, event: LiveStream, employeeId?: string) => {
+      store.ingestEvent(sessionId, event, employeeId);
     },
     [store]
   );
 
   const hydrateStreams = useCallback(
-    (sessionId: string, events: LiveStream[], agentId?: string) => {
-      store.hydrateStreams(sessionId, events, agentId);
+    (sessionId: string, events: LiveStream[], employeeId?: string) => {
+      store.hydrateStreams(sessionId, events, employeeId);
     },
     [store]
   );

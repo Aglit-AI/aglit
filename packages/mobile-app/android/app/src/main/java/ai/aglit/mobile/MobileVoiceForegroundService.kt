@@ -144,7 +144,7 @@ class MobileVoiceForegroundService : Service() {
   companion object {
     const val ACTION_STOP = "ai.aglit.mobile.voice.STOP"
     const val ACTION_REMOVE = "ai.aglit.mobile.voice.REMOVE"
-    const val EXTRA_AGENT_ID = "agentId"
+    const val EXTRA_EMPLOYEE_ID = "employeeId"
     const val EXTRA_SESSION_ID = "sessionId"
     const val EXTRA_TITLE = "title"
     const val EXTRA_MICROPHONE_ACTIVE = "microphoneActive"

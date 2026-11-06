@@ -84,11 +84,11 @@ All major frontend modules have been migrated to use the unified API:
 
 ```typescript
 // Chat operations
-await api.createChat(title, initialMessage, agentId);
+await api.createChat(title, initialMessage, employeeId);
 await api.getChat(chatId);
 
 // Tool execution
-await api.executeAgentTool(agentId, toolData);
+await api.executeAgentTool(employeeId, toolData);
 await api.getUserTools();
 
 // System operations

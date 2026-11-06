@@ -139,18 +139,18 @@ export class ApprovalsTool extends BaseTool {
     approval: PendingApprovalEntry,
     sessionId: string
   ): boolean {
-    const executionAgentId = this.normalizeNonEmptyString(context?.agentId);
+    const executionEmployeeId = this.normalizeNonEmptyString(context?.employeeId);
     const executionSessionId = this.normalizeNonEmptyString(context?.sessionId);
-    const targetAgentId = this.normalizeNonEmptyString(approval.agentId);
+    const targetEmployeeId = this.normalizeNonEmptyString(approval.employeeId);
     const targetSessionId =
       this.normalizeNonEmptyString(approval.sessionId) ?? this.normalizeNonEmptyString(sessionId);
 
     return Boolean(
-      executionAgentId &&
+      executionEmployeeId &&
       executionSessionId &&
-      targetAgentId &&
+      targetEmployeeId &&
       targetSessionId &&
-      executionAgentId === targetAgentId &&
+      executionEmployeeId === targetEmployeeId &&
       executionSessionId === targetSessionId
     );
   }
@@ -270,7 +270,7 @@ export class ApprovalsTool extends BaseTool {
         toolName: entry.toolName,
         displayName: entry.presentation.displayName || entry.toolName,
         requestedAt: entry.requestedAt,
-        agentId: entry.agentId,
+        employeeId: entry.employeeId,
         sessionId: this.normalizeTargetSessionId(entry.sessionId) ?? effectiveSessionId,
       }));
 
@@ -394,7 +394,7 @@ export class ApprovalsTool extends BaseTool {
 
       // Call the existing approval method
       const result = await this.agentManagementService.approvePendingTool(
-        targetApproval.agentId,
+        targetApproval.employeeId,
         targetApproval.id,
         manualActionId
       );
@@ -506,7 +506,7 @@ export class ApprovalsTool extends BaseTool {
 
       // Call the existing rejection method
       await this.agentManagementService.rejectPendingTool(
-        targetApproval.agentId,
+        targetApproval.employeeId,
         targetApproval.id,
         reason,
         {
@@ -639,7 +639,7 @@ export class ApprovalsTool extends BaseTool {
       const pendingBatch = pendingApprovals;
       for (const approval of pendingBatch) {
         try {
-          await this.agentManagementService.approvePendingTool(approval.agentId, approval.id);
+          await this.agentManagementService.approvePendingTool(approval.employeeId, approval.id);
           approvedTools.push(approval.presentation.displayName || approval.toolName);
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : String(err);

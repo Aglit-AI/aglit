@@ -124,9 +124,9 @@ export class AppleProvider {
       tool.validateArgs?.(args);
 
       const securityBundleId = this.resolveSecurityBundleId(tool, args);
-      if (securityBundleId && context?.agentId) {
+      if (securityBundleId && context?.employeeId) {
         await this.desktopAppSecurityService.ensureBundleAccess(
-          context.agentId,
+          context.employeeId,
           securityBundleId,
           tool.displayName || tool.name
         );
@@ -436,8 +436,8 @@ Some tools may require user permissions on first use:
   ): Promise<void> {
     try {
       const sessionId = context?.sessionId;
-      const agentId = context?.agentId;
-      if (!sessionId || !agentId) {
+      const employeeId = context?.employeeId;
+      if (!sessionId || !employeeId) {
         return;
       }
 
@@ -487,7 +487,7 @@ Some tools may require user permissions on first use:
 
       // Ensure the desktop stream is started for this app
       await this.desktopService.ensureDesktopStreamStarted({
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         label: streamLabel,
@@ -516,7 +516,7 @@ Some tools may require user permissions on first use:
       // Annotate the stream action
       const streamControllerService = container.resolve(LiveStreamControllerService);
       await streamControllerService.annotateStreamAction({
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         streamType: 'app',

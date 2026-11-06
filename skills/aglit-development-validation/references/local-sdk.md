@@ -1,7 +1,7 @@
 # Local desktop SDK execution
 
 - For local desktop tool execution, seeding, and smoke checks, use the typed SDK over localhost HTTP. The stable supervisor endpoint is preferred; use the token from `<userData>/ipc/sdk-ipc.json` only as the localhost HTTP authorization credential, not as a reason to select IPC transport.
-- In desktop dev, `/agents/:agentId/tools/execute` is localhost-HTTP-first. IPC is a compatibility fallback only when explicitly requested with `AGLIT_SDK_TRANSPORT=ipc`; do not silently fall back to IPC after an HTTP failure.
+- In desktop dev, `/agents/:employeeId/tools/execute` is localhost-HTTP-first. IPC is a compatibility fallback only when explicitly requested with `AGLIT_SDK_TRANSPORT=ipc`; do not silently fall back to IPC after an HTTP failure.
 - An ended provider stream does not prove the native job is terminal. A bounded inspection can cancel its stream, and an error response can precede background recovery. Preserve that result and freshly observe the exact original session's job state before stopping its VM or replacing its app. Unknown/active work retains custody; do not infer completion from a timer or a released registry file alone.
 
 ## Missing Dev tray and unanswered WebRTC offers
@@ -168,6 +168,15 @@ includes the source SHA-256. Check the actually served module URL and run the re
 changed action after reload; a fresh renderer file alone does not establish that
 its imported provider is current. Do not keep rebuilding native code to repair a
 renderer dependency cache.
+
+## Browser UI validation
+
+Open https://aglit.app in the built-in browser and follow the normal Console
+and sign-in flow. Test the actual authorized employee UI. Do not substitute a
+localhost Vite browser bridge, isolated Computer Use profile or component preview
+for product acceptance. Preserve authentication and device authorization.
+If the development origin or sign-in is unavailable, report that blocker rather
+than creating another endpoint or copying credentials.
 
 ## Browser development and control
 

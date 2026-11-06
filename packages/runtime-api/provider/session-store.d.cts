@@ -45,6 +45,7 @@ export type NativeSessionRunner = {
 };
 export type NativeSessionRunnerFactory = (session: {
     sessionId: string;
+    workingDirectory?: string;
     clientMessageId?: string;
     threadId?: string;
     timing?: SessionTurnTiming;
@@ -52,7 +53,7 @@ export type NativeSessionRunnerFactory = (session: {
 }, publish: (event: NativeProviderEvent) => Promise<void>) => NativeSessionRunner;
 /** Native app capability. A caller-supplied agent or session ID never expands this store's scope. */
 export declare class NativeSessionStore {
-    readonly agentId: string;
+    readonly employeeId: string;
     readonly deviceId: string;
     private readonly state;
     private readonly persistence;
@@ -75,7 +76,7 @@ export declare class NativeSessionStore {
       presentation?: (toolName: string, metadata: Record<string, any>, meta?: Record<string, any>) => ToolExecutionRecord['presentation'];
     }): ToolExecutionRecord;
     static open(options: {
-        agentId: string;
+        employeeId: string;
         deviceId: string;
         state: NativeSessionStore['state'];
         persistence: NativeSessionPersistence;
@@ -89,7 +90,7 @@ export declare class NativeSessionStore {
     private emit;
     private entry;
     private mutate;
-    create(): Promise<SessionConversation>;
+    create(options?: { workingDirectory?: string }): Promise<SessionConversation>;
     requestToolApproval(sessionId: string, id: string, input: Readonly<{
         action: string;
     }>, signal: AbortSignal): Promise<boolean>;
@@ -122,7 +123,7 @@ export declare class NativeSessionStore {
     summaries(): {
         id: string;
         sessionId: string;
-        agentId: string;
+        employeeId: string;
         agentName: string;
         title: string;
         lastActivity: Date;
@@ -176,6 +177,6 @@ export interface SessionEventsSseLifecycle<TEvent> {
 
 export function createSessionEventsSseLifecycle<TEvent>(options: SessionEventsSseLifecycleOptions<TEvent>): SessionEventsSseLifecycle<TEvent>;
 
-export type DelegationBinding = {deviceId:string; agentId:string; sessionId:string; taskId:string; runId:string; employeeName:string; originName:string; ticketId?:string};
-export function delegationMessage(input:{senderName:string;recipientName:string;deviceId:string;agentId:string;sessionId:string;taskId:string;ticketId?:string;message:string}):Record<string,unknown>;
+export type DelegationBinding = {deviceId:string; employeeId:string; sessionId:string; taskId:string; runId:string; employeeName:string; originName:string; ticketId?:string};
+export function delegationMessage(input:{senderName:string;recipientName:string;deviceId:string;employeeId:string;sessionId:string;taskId:string;ticketId?:string;message:string}):Record<string,unknown>;
 export function delegationCompletion(binding:DelegationBinding,outcome:unknown):SessionMessage|null;

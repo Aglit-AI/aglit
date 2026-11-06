@@ -23,7 +23,7 @@ interface PackageReferenceRecord {
   teamName?: string;
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
-  primaryAssistantAgentId?: string;
+  primaryAssistantEmployeeId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
@@ -63,7 +63,7 @@ export interface AglitReferenceAccess {
   teamName?: string;
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
-  primaryAssistantAgentId?: string;
+  primaryAssistantEmployeeId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
@@ -84,7 +84,7 @@ export interface ApiKeyValidationResult {
 }
 
 export interface ValidateAgentOrAglitApiKeyOptions {
-  agentId: string;
+  employeeId: string;
   apiKey: string;
   apiKeyService: ApiKeyService;
   storageManager: FileStorageManager;
@@ -254,7 +254,7 @@ const toAglitReferenceAccess = (
   remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
     record.remoteAccessAllowedEmailPatterns
   ),
-  primaryAssistantAgentId: trimOptionalString(record.primaryAssistantAgentId),
+  primaryAssistantEmployeeId: trimOptionalString(record.primaryAssistantEmployeeId),
   primaryAssistantName: trimOptionalString(record.primaryAssistantName),
   primaryAssistantShortDescription: trimOptionalString(record.primaryAssistantShortDescription),
   primaryAssistantExamplePhrases: Array.isArray(record.primaryAssistantExamplePhrases)
@@ -430,7 +430,7 @@ export async function resolveAglitReferenceAccessByReferenceId(
 export async function validateAgentOrAglitApiKey(
   options: ValidateAgentOrAglitApiKeyOptions
 ): Promise<ApiKeyValidationResult> {
-  const trimmedAgentId = trimOptionalString(options.agentId);
+  const trimmedEmployeeId = trimOptionalString(options.employeeId);
   const trimmedApiKey = trimOptionalString(options.apiKey);
   if (!trimmedApiKey) {
     return { valid: false, source: null };
@@ -455,9 +455,9 @@ export async function validateAgentOrAglitApiKey(
     }
   }
 
-  if (trimmedAgentId) {
+  if (trimmedEmployeeId) {
     const isAgentKeyValid = await withTimeout(
-      options.apiKeyService.validateApiKey(trimmedAgentId, trimmedApiKey),
+      options.apiKeyService.validateApiKey(trimmedEmployeeId, trimmedApiKey),
       false
     );
     if (isAgentKeyValid) {

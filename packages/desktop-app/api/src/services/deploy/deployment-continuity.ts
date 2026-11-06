@@ -20,7 +20,7 @@ export type LinkedTaskRunContinuitySnapshot = {
 };
 
 export type ProviderTaskLinkage = {
-  agentId: string | null;
+  employeeId: string | null;
   sessionId: string | null;
   status: 'linked' | 'unlinked' | 'unknown';
   reason?:
@@ -46,18 +46,18 @@ export type RuntimeDrainStatus = {
 };
 
 export const readProviderTaskLinkage = async (input: {
-  agentId?: string;
+  employeeId?: string;
   sessionId?: string;
 }): Promise<ProviderTaskLinkage> => {
-  const agentId = input.agentId?.trim() || null;
+  const employeeId = input.employeeId?.trim() || null;
   const sessionId = input.sessionId?.trim() || null;
-  if (!agentId || !sessionId) {
-    return { agentId, sessionId, status: 'unknown', reason: 'provider_scope_missing' };
+  if (!employeeId || !sessionId) {
+    return { employeeId, sessionId, status: 'unknown', reason: 'provider_scope_missing' };
   }
   const configPath = path.join(
     PathManager.getUserDataPath(),
     'agents',
-    agentId,
+    employeeId,
     'sessions',
     sessionId,
     'session-config.json'
@@ -66,7 +66,7 @@ export const readProviderTaskLinkage = async (input: {
   try {
     config = JSON.parse(await fs.promises.readFile(configPath, 'utf8')) as Record<string, unknown>;
   } catch {
-    return { agentId, sessionId, status: 'unknown', reason: 'session_config_unavailable' };
+    return { employeeId, sessionId, status: 'unknown', reason: 'session_config_unavailable' };
   }
   const taskId =
     typeof config.taskId === 'string' && config.taskId.trim()
@@ -74,7 +74,7 @@ export const readProviderTaskLinkage = async (input: {
       : typeof config.ticketId === 'string' && config.ticketId.trim()
         ? config.ticketId.trim()
         : '';
-  if (!taskId) return { agentId, sessionId, status: 'unlinked' };
+  if (!taskId) return { employeeId, sessionId, status: 'unlinked' };
   const configuredRunId =
     typeof config.taskRunId === 'string' && config.taskRunId.trim()
       ? config.taskRunId.trim()
@@ -85,14 +85,14 @@ export const readProviderTaskLinkage = async (input: {
       taskService.getTask(taskId),
       taskService.listTaskRuns(taskId),
     ]);
-    if (!task) return { agentId, sessionId, status: 'unknown', reason: 'task_missing' };
+    if (!task) return { employeeId, sessionId, status: 'unknown', reason: 'task_missing' };
     const run = runs.find(candidate =>
       configuredRunId ? candidate.id === configuredRunId : candidate.chatSessionId === sessionId
     );
-    if (!run) return { agentId, sessionId, status: 'unknown', reason: 'task_run_missing' };
+    if (!run) return { employeeId, sessionId, status: 'unknown', reason: 'task_run_missing' };
     const runRecord = run as Record<string, unknown>;
     return {
-      agentId,
+      employeeId,
       sessionId,
       status: 'linked',
       taskRun: {
@@ -109,7 +109,7 @@ export const readProviderTaskLinkage = async (input: {
       },
     };
   } catch {
-    return { agentId, sessionId, status: 'unknown', reason: 'task_lookup_unavailable' };
+    return { employeeId, sessionId, status: 'unknown', reason: 'task_lookup_unavailable' };
   }
 };
 
@@ -119,7 +119,7 @@ export const getRuntimeDrainStatus = async (): Promise<RuntimeDrainStatus> => {
   // a released/finalized provider still blocks retirement until its PID exits.
   const providersByStreamId = new Map<
     string,
-    { agentId?: string; sessionId?: string }
+    { employeeId?: string; sessionId?: string }
   >();
   for (const invocation of getActiveProviderInvocations(true, 'runtime')) {
     if (
@@ -131,7 +131,7 @@ export const getRuntimeDrainStatus = async (): Promise<RuntimeDrainStatus> => {
   for (const invocation of getResidentProviderInvocations('runtime')) {
     const current = providersByStreamId.get(invocation.streamId);
     providersByStreamId.set(invocation.streamId, {
-      agentId: current?.agentId ?? invocation.agentId,
+      employeeId: current?.employeeId ?? invocation.employeeId,
       sessionId: current?.sessionId ?? invocation.sessionId,
     });
   }

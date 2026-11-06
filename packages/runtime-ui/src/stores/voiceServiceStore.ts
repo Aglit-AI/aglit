@@ -38,7 +38,7 @@ interface MobileNativeVoiceTransport {
     wsUrl: string;
     configJson: string;
     aesKeyBase64?: string | null;
-    agentId?: string | null;
+    employeeId?: string | null;
     sessionId?: string | null;
     title?: string | null;
   }) => Promise<unknown>;
@@ -82,7 +82,7 @@ type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 export type ConnectionReason = 'interactiveLearning' | 'wakeWordSummon' | 'voiceChat';
 
 interface AgentSubscription {
-  agentId: string;
+  employeeId: string;
   agentName?: string;
   sessionId: string;
   wakeWords: string[];
@@ -101,7 +101,7 @@ interface AgentSubscription {
 interface PendingTextMessage {
   id: string;
   text: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   enqueuedAt: number;
 }
@@ -129,7 +129,7 @@ const buildConfigPayload = (
   primarySub: AgentSubscription,
   wakeWords: string[]
 ): Record<string, unknown> => {
-  const isWakeWordSummonListener = primarySub.agentId === 'wake-word-summon-listener';
+  const isWakeWordSummonListener = primarySub.employeeId === 'wake-word-summon-listener';
   const shouldDisableWakeWord =
     !isWakeWordSummonListener &&
     primarySub.serverLoop &&
@@ -145,7 +145,7 @@ const buildConfigPayload = (
       state.connectionReasons.has('voiceChat') || state.connectionReasons.has('wakeWordSummon'),
     type: 'config',
     sessionId: primarySub.sessionId,
-    agentId: primarySub.agentId,
+    employeeId: primarySub.employeeId,
     agentName: primarySub.agentName,
     wakeWords: canonicalizeWakeWords(wakeWords),
     serverLoop: primarySub.serverLoop,
@@ -158,7 +158,7 @@ const buildConfigPayload = (
     sampleRate: state.sampleRate,
     // Send null explicitly to clear (don't use ?? undefined which omits the key)
     activeSessionId: state.activeSessionId,
-    activeAgentId: state.activeAgentId,
+    activeEmployeeId: state.activeEmployeeId,
     ttsVoice: isWakeWordSummonListener ? undefined : (primarySub.ttsVoice ?? DEFAULT_TTS_VOICE),
     ttsSpeed: isWakeWordSummonListener ? undefined : (primarySub.ttsSpeed ?? DEFAULT_TTS_SPEED),
     speakReasoningEnabled: useProviderSettingsStore.getState().speakReasoningEnabled,
@@ -184,7 +184,7 @@ const prepareConfigSubscription = (
 } => {
   const rawSessionId =
     typeof subscription.sessionId === 'string' ? subscription.sessionId.trim() : '';
-  const isWakeWordSummonListener = subscription.agentId === 'wake-word-summon-listener';
+  const isWakeWordSummonListener = subscription.employeeId === 'wake-word-summon-listener';
   // Preserve the wake-word listener sentinel session id for backend config/dedup.
   const sessionId = isWakeWordSummonListener
     ? rawSessionId || 'wake-word-summon-listener'
@@ -198,15 +198,15 @@ const prepareConfigSubscription = (
 };
 
 const selectPrimaryConfigSubscription = (
-  state: Pick<VoiceServiceState, 'activeAgentId' | 'connectionReasons'>,
+  state: Pick<VoiceServiceState, 'activeEmployeeId' | 'connectionReasons'>,
   subscriptions: Map<string, AgentSubscription>,
-  preferredAgentId?: string | null
+  preferredEmployeeId?: string | null
 ): AgentSubscription | undefined => {
-  const preferredSub = preferredAgentId ? subscriptions.get(preferredAgentId) : undefined;
+  const preferredSub = preferredEmployeeId ? subscriptions.get(preferredEmployeeId) : undefined;
 
   if (
     preferredSub &&
-    preferredSub.agentId !== 'wake-word-summon-listener' &&
+    preferredSub.employeeId !== 'wake-word-summon-listener' &&
     preferredSub.serverLoop
   ) {
     return preferredSub;
@@ -214,10 +214,10 @@ const selectPrimaryConfigSubscription = (
 
   const voiceChatReasonActive = state.connectionReasons.has('voiceChat');
   if (voiceChatReasonActive) {
-    const activeSub = state.activeAgentId ? subscriptions.get(state.activeAgentId) : undefined;
+    const activeSub = state.activeEmployeeId ? subscriptions.get(state.activeEmployeeId) : undefined;
     if (
       activeSub &&
-      activeSub.agentId !== 'wake-word-summon-listener' &&
+      activeSub.employeeId !== 'wake-word-summon-listener' &&
       activeSub.serverLoop &&
       normalizeVoiceSessionId(activeSub.sessionId)
     ) {
@@ -226,7 +226,7 @@ const selectPrimaryConfigSubscription = (
 
     const anyActiveVoiceChatSub = Array.from(subscriptions.values()).find(
       sub =>
-        sub.agentId !== 'wake-word-summon-listener' &&
+        sub.employeeId !== 'wake-word-summon-listener' &&
         sub.serverLoop &&
         normalizeVoiceSessionId(sub.sessionId)
     );
@@ -240,7 +240,7 @@ const selectPrimaryConfigSubscription = (
   }
 
   const serverLoopSub = Array.from(subscriptions.values()).find(
-    sub => sub.serverLoop && sub.agentId !== 'wake-word-summon-listener'
+    sub => sub.serverLoop && sub.employeeId !== 'wake-word-summon-listener'
   );
   if (serverLoopSub) {
     return serverLoopSub;
@@ -270,7 +270,7 @@ interface VoiceServiceState {
   lastSpeakingDurationMs: number; // Duration of last speech segment (vad_start to vad_end)
 
   // Current active session (which agent is handling commands)
-  activeAgentId: string | null;
+  activeEmployeeId: string | null;
   activeSessionId: string | null;
 
   // Subscribed agents (multiple can subscribe, routing determines which handles)
@@ -287,10 +287,10 @@ interface VoiceServiceState {
   startCapture: (deviceId?: string) => Promise<void>;
   stopCapture: () => void;
   subscribe: (subscription: AgentSubscription) => () => void;
-  unsubscribe: (agentId: string) => void;
-  setActiveAgent: (agentId: string, sessionId: string) => void;
+  unsubscribe: (employeeId: string) => void;
+  setActiveAgent: (employeeId: string, sessionId: string) => void;
   clearActiveAgent: () => void;
-  sendTextMessage: (text: string, agentId: string, sessionId: string) => void;
+  sendTextMessage: (text: string, employeeId: string, sessionId: string) => void;
   setTTSPlaying: (playing: boolean) => void;
   setInteractiveLearningEnabled: (enabled: boolean) => void;
   setInteractiveLearningDiarizationEnabled: (enabled: boolean) => void;
@@ -338,7 +338,7 @@ interface VoiceServiceState {
 
 type VoiceRoutingState = Pick<
   VoiceServiceState,
-  'subscriptions' | 'activeAgentId' | 'activeSessionId' | 'connectionReasons'
+  'subscriptions' | 'activeEmployeeId' | 'activeSessionId' | 'connectionReasons'
 >;
 
 function findSubscriptionBySession(
@@ -357,13 +357,13 @@ function findSubscriptionBySession(
 function resolveVoiceEventSubscription(
   state: VoiceRoutingState,
   eventSessionId?: string | null,
-  eventAgentId?: string | null
+  eventEmployeeId?: string | null
 ): AgentSubscription | undefined {
   const normalizedEventSessionId = normalizeVoiceSessionId(eventSessionId);
-  const normalizedEventAgentId = (eventAgentId ?? '').trim();
+  const normalizedEventEmployeeId = (eventEmployeeId ?? '').trim();
 
-  if (normalizedEventAgentId) {
-    const byAgent = state.subscriptions.get(normalizedEventAgentId);
+  if (normalizedEventEmployeeId) {
+    const byAgent = state.subscriptions.get(normalizedEventEmployeeId);
     if (byAgent) {
       const byAgentSessionId = normalizeVoiceSessionId(byAgent.sessionId);
       if (
@@ -381,8 +381,8 @@ function resolveVoiceEventSubscription(
     return byEventSession;
   }
 
-  const activeByAgent = state.activeAgentId
-    ? state.subscriptions.get(state.activeAgentId)
+  const activeByAgent = state.activeEmployeeId
+    ? state.subscriptions.get(state.activeEmployeeId)
     : undefined;
   if (activeByAgent) {
     return activeByAgent;
@@ -395,7 +395,7 @@ function resolveVoiceEventSubscription(
 
   const voiceChatSub = Array.from(state.subscriptions.values()).find(
     sub =>
-      sub.agentId !== 'wake-word-summon-listener' &&
+      sub.employeeId !== 'wake-word-summon-listener' &&
       sub.serverLoop &&
       state.connectionReasons.has('voiceChat') &&
       normalizeVoiceSessionId(sub.sessionId)
@@ -405,14 +405,14 @@ function resolveVoiceEventSubscription(
   }
 
   const nonSummonServerLoopSub = Array.from(state.subscriptions.values()).find(
-    sub => sub.agentId !== 'wake-word-summon-listener' && sub.serverLoop
+    sub => sub.employeeId !== 'wake-word-summon-listener' && sub.serverLoop
   );
   if (nonSummonServerLoopSub) {
     return nonSummonServerLoopSub;
   }
 
   const nonSummonSub = Array.from(state.subscriptions.values()).find(
-    sub => sub.agentId !== 'wake-word-summon-listener'
+    sub => sub.employeeId !== 'wake-word-summon-listener'
   );
   if (nonSummonSub) {
     return nonSummonSub;
@@ -441,7 +441,7 @@ function resolveVoiceForwardSessionId(
   const preferred = selectPrimaryConfigSubscription(
     state,
     state.subscriptions,
-    state.activeAgentId
+    state.activeEmployeeId
   );
   const preferredSessionId = normalizeVoiceSessionId(preferred?.sessionId);
   if (preferredSessionId) {
@@ -498,7 +498,7 @@ function flushPendingTextMessages(
       console.warn('🎤 [VoiceService] Dropping stale queued message', {
         id: message.id,
         sessionId: message.sessionId,
-        agentId: message.agentId,
+        employeeId: message.employeeId,
         ageMs: now - message.enqueuedAt,
       });
       continue;
@@ -509,20 +509,20 @@ function flushPendingTextMessages(
         JSON.stringify({
           type: 'text_message',
           text: message.text,
-          agentId: message.agentId,
+          employeeId: message.employeeId,
           sessionId: message.sessionId,
         })
       );
       console.log('🎤 [VoiceService] Flushed queued message', {
         id: message.id,
         sessionId: message.sessionId,
-        agentId: message.agentId,
+        employeeId: message.employeeId,
       });
     } catch (error) {
       console.warn('🎤 [VoiceService] Failed to flush queued message', {
         id: message.id,
         sessionId: message.sessionId,
-        agentId: message.agentId,
+        employeeId: message.employeeId,
         error,
       });
       remaining.push(message);
@@ -643,11 +643,9 @@ async function getWebSocketConnection(options?: { e2eEnabled?: boolean }): Promi
     if (options?.e2eEnabled) {
       baseUrl.searchParams.set('e2e', '1');
     }
-    if (runtimeAPI.isUserRemoteContext()) {
-      const clientInstanceId = getRemoteSessionClientId();
-      if (clientInstanceId) {
-        baseUrl.searchParams.set('clientInstanceId', clientInstanceId);
-      }
+    const clientInstanceId = getRemoteSessionClientId();
+    if (clientInstanceId) {
+      baseUrl.searchParams.set('clientInstanceId', clientInstanceId);
     }
   }
 
@@ -701,7 +699,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     isSpeaking: false,
     isTTSPlaying: false,
     lastSpeakingDurationMs: 0,
-    activeAgentId: null,
+    activeEmployeeId: null,
     activeSessionId: null,
     subscriptions: new Map(),
     interactiveLearningEnabled: false,
@@ -881,13 +879,13 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             const prepared = prepareConfigSubscription(primarySub);
             if (!prepared.sessionId && !prepared.shouldRequestInit) {
               console.warn('🎤 [VoiceService] Skipping config after connect (missing sessionId)', {
-                agentId: primarySub.agentId,
+                employeeId: primarySub.employeeId,
                 serverLoop: primarySub.serverLoop,
               });
             } else {
               console.log('🎤 [VoiceService] Sending config after connect', {
                 sessionId: prepared.sessionId || '(init)',
-                agentId: primarySub.agentId,
+                employeeId: primarySub.employeeId,
                 serverLoop: primarySub.serverLoop,
               });
               sendConfigPayloadIfChanged({
@@ -924,7 +922,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
                 const sub = resolveVoiceEventSubscription(
                   routingState,
                   forwardSessionId,
-                  routingState.activeAgentId
+                  routingState.activeEmployeeId
                 );
                 sub?.onTTSAudio?.(audioData);
               };
@@ -957,10 +955,10 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           console.log('🎤 [VoiceService] WebSocket closed:', {
             code: event.code,
             reason: event.reason || null,
-            activeAgentId: latest.activeAgentId,
+            activeEmployeeId: latest.activeEmployeeId,
             activeSessionId: latest.activeSessionId,
             subscriptions: Array.from(latest.subscriptions.values()).map(sub => ({
-              agentId: sub.agentId,
+              employeeId: sub.employeeId,
               sessionId: sub.sessionId,
               serverLoop: sub.serverLoop === true,
             })),
@@ -1233,7 +1231,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           const primarySub = selectPrimaryConfigSubscription(
             latestState,
             latestState.subscriptions,
-            latestState.activeAgentId
+            latestState.activeEmployeeId
           );
           if (!primarySub) {
             set({
@@ -1330,7 +1328,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             wsUrl,
             configJson,
             aesKeyBase64,
-            agentId: prepared.subscription.agentId,
+            employeeId: prepared.subscription.employeeId,
             sessionId: prepared.sessionId,
             title: prepared.subscription.agentName ?? null,
           });
@@ -1553,8 +1551,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
                 } else if (now - state._bargeInSpeechStart >= BARGE_IN_MIN_SUSTAIN_MS) {
                   set({ _bargeInSent: true, _bargeInSpeechStart: null });
                   // Notify active agent of barge-in
-                  if (state.activeAgentId) {
-                    const sub = state.subscriptions.get(state.activeAgentId);
+                  if (state.activeEmployeeId) {
+                    const sub = state.subscriptions.get(state.activeEmployeeId);
                     sub?.onEvent?.({ type: 'interrupt', timestamp: now });
                   }
                 }
@@ -1718,7 +1716,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       const oldState = get();
       console.log(
         '🎤 [VoiceService] Agent subscribed:',
-        subscription.agentId,
+        subscription.employeeId,
         'sessionId:',
         subscription.sessionId,
         'serverLoop:',
@@ -1728,14 +1726,14 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       );
 
       const newSubs = new Map(oldState.subscriptions);
-      newSubs.set(subscription.agentId, subscription);
+      newSubs.set(subscription.employeeId, subscription);
       set({ subscriptions: newSubs });
 
       // If a server-loop subscription comes in before setActiveAgent, make it active
       const currentState = get();
-      const activeSub = currentState.activeAgentId ? newSubs.get(currentState.activeAgentId) : null;
+      const activeSub = currentState.activeEmployeeId ? newSubs.get(currentState.activeEmployeeId) : null;
       if (subscription.serverLoop && (!activeSub || !activeSub.serverLoop)) {
-        set({ activeAgentId: subscription.agentId, activeSessionId: subscription.sessionId });
+        set({ activeEmployeeId: subscription.employeeId, activeSessionId: subscription.sessionId });
       }
 
       // Send config with aggregated wake words from all subscriptions
@@ -1750,25 +1748,25 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const primarySub = selectPrimaryConfigSubscription(
           state,
           newSubs,
-          subscription.serverLoop ? subscription.agentId : null
+          subscription.serverLoop ? subscription.employeeId : null
         );
         if (!primarySub) {
           console.warn(
             '🎤 [VoiceService] Skipping config after subscribe (no primary subscription)'
           );
-          return () => get().unsubscribe(subscription.agentId);
+          return () => get().unsubscribe(subscription.employeeId);
         }
         const prepared = prepareConfigSubscription(primarySub);
         if (!prepared.sessionId && !prepared.shouldRequestInit) {
           console.warn('🎤 [VoiceService] Skipping config after subscribe (missing sessionId)', {
-            primarySubId: primarySub.agentId,
+            primarySubId: primarySub.employeeId,
             primarySubServerLoop: primarySub.serverLoop,
             activeSessionId: state.activeSessionId,
             allSubscriptions: Array.from(newSubs.keys()),
           });
         } else {
           console.log('🎤 [VoiceService] Sending config after subscribe:', {
-            primarySubId: primarySub.agentId,
+            primarySubId: primarySub.employeeId,
             primarySubSessionId: prepared.sessionId || '(init)',
             primarySubServerLoop: primarySub.serverLoop,
             activeSessionId: state.activeSessionId,
@@ -1788,24 +1786,24 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       }
 
       // Return unsubscribe function
-      return () => get().unsubscribe(subscription.agentId);
+      return () => get().unsubscribe(subscription.employeeId);
     },
 
-    unsubscribe: (agentId: string) => {
+    unsubscribe: (employeeId: string) => {
       const state = get();
-      console.log('🎤 [VoiceService] Agent unsubscribed:', agentId, {
-        wasActive: state.activeAgentId === agentId,
-        remainingSubscriptions: Array.from(state.subscriptions.keys()).filter(k => k !== agentId),
+      console.log('🎤 [VoiceService] Agent unsubscribed:', employeeId, {
+        wasActive: state.activeEmployeeId === employeeId,
+        remainingSubscriptions: Array.from(state.subscriptions.keys()).filter(k => k !== employeeId),
       });
 
       const newSubs = new Map(state.subscriptions);
-      newSubs.delete(agentId);
+      newSubs.delete(employeeId);
       set({ subscriptions: newSubs });
 
       // Clear active agent if it was this one, but preserve activeSessionId
       // if another subscription still references the same session (e.g., overlay
       // lifecycle re-subscribing while the session is still active/paused).
-      if (state.activeAgentId === agentId) {
+      if (state.activeEmployeeId === employeeId) {
         const sessionStillTracked = Array.from(newSubs.values()).some(
           s => s.sessionId === state.activeSessionId
         );
@@ -1813,12 +1811,12 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           console.log(
             '🎤 [VoiceService] Clearing active agent but keeping activeSessionId (still tracked by another subscription)'
           );
-          set({ activeAgentId: null });
+          set({ activeEmployeeId: null });
         } else {
           console.log(
             '🎤 [VoiceService] Clearing active agent and session (no remaining subscriptions track it)'
           );
-          set({ activeAgentId: null, activeSessionId: null });
+          set({ activeEmployeeId: null, activeSessionId: null });
         }
       }
 
@@ -1833,7 +1831,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             console.warn(
               '🎤 [VoiceService] Skipping config after unsubscribe (missing sessionId)',
               {
-                primarySubId: primarySub.agentId,
+                primarySubId: primarySub.employeeId,
                 primarySubServerLoop: primarySub.serverLoop,
               }
             );
@@ -1852,9 +1850,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       }
     },
 
-    setActiveAgent: (agentId: string, sessionId: string) => {
-      console.log('🎤 [VoiceService] Setting active agent:', agentId, sessionId);
-      set({ activeAgentId: agentId, activeSessionId: sessionId });
+    setActiveAgent: (employeeId: string, sessionId: string) => {
+      console.log('🎤 [VoiceService] Setting active agent:', employeeId, sessionId);
+      set({ activeEmployeeId: employeeId, activeSessionId: sessionId });
 
       // Update WebSocket config for this agent
       const state = get();
@@ -1862,9 +1860,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
       console.log('🎤 [VoiceService] setActiveAgent state:', {
         activeSessionId: state.activeSessionId,
-        activeAgentId: state.activeAgentId,
+        activeEmployeeId: state.activeEmployeeId,
         subscriptions: Array.from(state.subscriptions.entries()).map(([k, v]) => ({
-          agentId: k,
+          employeeId: k,
           sessionId: v.sessionId,
           serverLoop: v.serverLoop,
         })),
@@ -1876,7 +1874,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const uniqueWakeWords = [...new Set(allWakeWords)];
 
         // Prefer the subscription matching the active agent, then any serverLoop=true, then any
-        const primarySub = selectPrimaryConfigSubscription(state, state.subscriptions, agentId);
+        const primarySub = selectPrimaryConfigSubscription(state, state.subscriptions, employeeId);
 
         if (primarySub) {
           const prepared = prepareConfigSubscription(primarySub);
@@ -1884,13 +1882,13 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             console.warn(
               '🎤 [VoiceService] Skipping config after setActiveAgent (missing sessionId)',
               {
-                primarySubId: primarySub.agentId,
+                primarySubId: primarySub.employeeId,
                 primarySubServerLoop: primarySub.serverLoop,
               }
             );
           } else {
             console.log('🎤 [VoiceService] setActiveAgent sending config:', {
-              primarySubId: primarySub.agentId,
+              primarySubId: primarySub.employeeId,
               primarySubSessionId: prepared.sessionId || '(init)',
               activeSessionId: state.activeSessionId,
             });
@@ -1908,7 +1906,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       }
     },
 
-    sendTextMessage: (text: string, agentId: string, sessionId: string) => {
+    sendTextMessage: (text: string, employeeId: string, sessionId: string) => {
 
       const state = get();
       const ws = state._ws;
@@ -1917,14 +1915,14 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           JSON.stringify({
             type: 'text_message',
             text,
-            agentId,
+            employeeId,
             sessionId,
           })
         );
         if (sent) {
           console.log('🎤 [VoiceService] Sent text message via native transport', {
             sessionId,
-            agentId,
+            employeeId,
           });
           return;
         }
@@ -1933,7 +1931,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const queuedMessage: PendingTextMessage = {
           id: crypto.randomUUID(),
           text,
-          agentId,
+          employeeId,
           sessionId,
           enqueuedAt: Date.now(),
         };
@@ -1951,7 +1949,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         console.warn('🎤 [VoiceService] Queued text message (awaiting WS/config)', {
           id: queuedMessage.id,
           sessionId,
-          agentId,
+          employeeId,
           queueSize: trimmedQueue.length,
           wsReady: ws?.readyState === WebSocket.OPEN,
           hasConfigAck: state._hasConfigAck,
@@ -1963,11 +1961,11 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         JSON.stringify({
           type: 'text_message',
           text,
-          agentId,
+          employeeId,
           sessionId,
         })
       );
-      console.log('🎤 [VoiceService] Sent text message', { sessionId, agentId });
+      console.log('🎤 [VoiceService] Sent text message', { sessionId, employeeId });
     },
 
     setTTSPlaying: (playing: boolean) => {
@@ -2036,7 +2034,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         console.warn(
           '🎤 [VoiceService] Skipping config after setInteractiveLearningDiarizationEnabled (missing sessionId)',
           {
-            primarySubId: primarySub.agentId,
+            primarySubId: primarySub.employeeId,
             primarySubServerLoop: primarySub.serverLoop,
           }
         );
@@ -2054,7 +2052,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
     clearActiveAgent: () => {
       console.log('🎤 [VoiceService] Clearing active agent');
-      set({ activeAgentId: null, activeSessionId: null });
+      set({ activeEmployeeId: null, activeSessionId: null });
 
       // Send config update to backend so it knows activeSessionId is cleared
       const state = get();
@@ -2065,7 +2063,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const primarySub = selectPrimaryConfigSubscription(state, state.subscriptions);
         if (primarySub) {
           console.log('🎤 [VoiceService] Sending config after clearActiveAgent:', {
-            primarySubId: primarySub.agentId,
+            primarySubId: primarySub.employeeId,
             activeSessionId: state.activeSessionId,
           });
           sendConfigPayloadIfChanged({
@@ -2147,13 +2145,13 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           : typeof (msg as { data?: { sessionId?: string } }).data?.sessionId === 'string'
             ? (msg as { data?: { sessionId?: string } }).data?.sessionId
             : '';
-      const eventAgentId =
-        typeof (msg as { agentId?: string }).agentId === 'string'
-          ? (msg as { agentId?: string }).agentId
-          : typeof (msg as { data?: { agentId?: string } }).data?.agentId === 'string'
-            ? (msg as { data?: { agentId?: string } }).data?.agentId
+      const eventEmployeeId =
+        typeof (msg as { employeeId?: string }).employeeId === 'string'
+          ? (msg as { employeeId?: string }).employeeId
+          : typeof (msg as { data?: { employeeId?: string } }).data?.employeeId === 'string'
+            ? (msg as { data?: { employeeId?: string } }).data?.employeeId
             : '';
-      const normalizedEventAgentId = (eventAgentId ?? '').trim();
+      const normalizedEventEmployeeId = (eventEmployeeId ?? '').trim();
       const normalizedEventSessionId = normalizeVoiceSessionId(eventSessionId);
 
       if (msg.type === 'session_created' && normalizedEventSessionId) {
@@ -2163,20 +2161,20 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           updates.activeSessionId = normalizedEventSessionId;
         }
         if (
-          !initialState.activeAgentId &&
-          normalizedEventAgentId &&
-          normalizedEventAgentId !== 'wake-word-summon-listener'
+          !initialState.activeEmployeeId &&
+          normalizedEventEmployeeId &&
+          normalizedEventEmployeeId !== 'wake-word-summon-listener'
         ) {
-          updates.activeAgentId = normalizedEventAgentId;
+          updates.activeEmployeeId = normalizedEventEmployeeId;
         }
         if (Object.keys(updates).length > 0) {
           set(updates);
         }
-        if (normalizedEventAgentId) {
-          const existingSub = initialState.subscriptions.get(normalizedEventAgentId);
+        if (normalizedEventEmployeeId) {
+          const existingSub = initialState.subscriptions.get(normalizedEventEmployeeId);
           if (existingSub && !normalizeVoiceSessionId(existingSub.sessionId)) {
             const updatedSubs = new Map(initialState.subscriptions);
-            updatedSubs.set(normalizedEventAgentId, {
+            updatedSubs.set(normalizedEventEmployeeId, {
               ...existingSub,
               sessionId: normalizedEventSessionId,
             });
@@ -2189,10 +2187,10 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       const routedSub = resolveVoiceEventSubscription(
         state,
         normalizedEventSessionId,
-        normalizedEventAgentId
+        normalizedEventEmployeeId
       );
       const routedSubSessionId = normalizeVoiceSessionId(routedSub?.sessionId);
-      const routedSubAgentId = routedSub?.agentId ?? null;
+      const routedSubEmployeeId = routedSub?.employeeId ?? null;
       if (
         msg.type === 'transcription' ||
         msg.type === 'transcription_partial' ||
@@ -2201,8 +2199,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         console.log('🎤 [VoiceService:STT] Incoming voice event', {
           type: msg.type,
           eventSessionId: normalizedEventSessionId || null,
-          eventAgentId: normalizedEventAgentId || null,
-          routedAgentId: routedSubAgentId,
+          eventEmployeeId: normalizedEventEmployeeId || null,
+          routedEmployeeId: routedSubEmployeeId,
           routedSessionId: routedSubSessionId || null,
           hasRoutedSub: Boolean(routedSub),
           textPreview:
@@ -2234,7 +2232,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             typeof (msg as { sessionId?: string | null }).sessionId === 'string'
               ? (msg as { sessionId?: string }).sessionId!.trim()
               : '';
-          const sourceAgentId = (msg as { agentId?: string | null }).agentId ?? null;
+          const sourceEmployeeId = (msg as { employeeId?: string | null }).employeeId ?? null;
 
           console.log('🎤 [VoiceService] Wake word detected:', wakeWord, 'text:', text);
 
@@ -2253,13 +2251,13 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             matchWakeWord(wakeWord, sub.wakeWords) || matchWakeWord(text, sub.wakeWords);
 
           const activeSessionId = normalizeVoiceSessionId(state.activeSessionId);
-          const activeSub = state.activeAgentId
-            ? state.subscriptions.get(state.activeAgentId)
+          const activeSub = state.activeEmployeeId
+            ? state.subscriptions.get(state.activeEmployeeId)
             : null;
           const activeSubSessionId = normalizeVoiceSessionId(activeSub?.sessionId);
           const hasActiveVoiceChatSession = Boolean(
             activeSub &&
-            activeSub.agentId !== 'wake-word-summon-listener' &&
+            activeSub.employeeId !== 'wake-word-summon-listener' &&
             activeSub.serverLoop &&
             state.connectionReasons.has('voiceChat') &&
             activeSessionId &&
@@ -2273,7 +2271,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           const summonMatches = Boolean(summonSub && matchesWakeWord(summonSub));
           const fromSummonListener =
             sourceSessionIdRaw.toLowerCase() === 'wake-word-summon-listener' ||
-            sourceAgentId?.trim().toLowerCase() === 'wake-word-summon-listener';
+            sourceEmployeeId?.trim().toLowerCase() === 'wake-word-summon-listener';
 
           if (fromSummonListener && summonSub) {
             console.log('🎤 [VoiceService] Routing wake word from summon listener source');
@@ -2283,7 +2281,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
           // Only route to an active chat when a real voice-chat session is active.
           if (activeSub && activeMatches) {
-            console.log('🎤 [VoiceService] Routing wake word to active agent:', activeSub.agentId);
+            console.log('🎤 [VoiceService] Routing wake word to active agent:', activeSub.employeeId);
             activeSub.onEvent?.(msg);
             return;
           }
@@ -2302,22 +2300,22 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           const fallbackSub =
             matchingSubs.find(
               sub =>
-                sub.agentId !== 'wake-word-summon-listener' &&
+                sub.employeeId !== 'wake-word-summon-listener' &&
                 sub.serverLoop &&
                 state.connectionReasons.has('voiceChat') &&
                 normalizeVoiceSessionId(sub.sessionId)
             ) ??
             matchingSubs.find(
               sub =>
-                sub.agentId !== 'wake-word-summon-listener' &&
+                sub.employeeId !== 'wake-word-summon-listener' &&
                 normalizeVoiceSessionId(sub.sessionId)
             ) ??
-            matchingSubs.find(sub => sub.agentId === 'wake-word-summon-listener') ??
+            matchingSubs.find(sub => sub.employeeId === 'wake-word-summon-listener') ??
             matchingSubs[0];
 
           if (fallbackSub) {
             console.log('🎤 [VoiceService] Routing wake word to fallback subscription:', {
-              agentId: fallbackSub.agentId,
+              employeeId: fallbackSub.employeeId,
               sessionId: fallbackSub.sessionId,
             });
             fallbackSub.onEvent?.(msg);
@@ -2345,7 +2343,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               '🎤 [VoiceService:STT] Display-only final transcription (awaiting wake word)',
               {
                 eventSessionId: normalizedEventSessionId || null,
-                eventAgentId: normalizedEventAgentId || null,
+                eventEmployeeId: normalizedEventEmployeeId || null,
                 textPreview: (msg.text ?? '').trim().slice(0, 120),
               }
             );
@@ -2364,7 +2362,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               '🎤 [VoiceService:STT] Dropped final transcription (no routed subscription)',
               {
                 eventSessionId: normalizedEventSessionId || null,
-                eventAgentId: normalizedEventAgentId || null,
+                eventEmployeeId: normalizedEventEmployeeId || null,
                 textPreview: (msg.text ?? '').trim().slice(0, 120),
               }
             );
@@ -2383,7 +2381,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               '🎤 [VoiceService:STT] Display-only partial transcription (awaiting wake word)',
               {
                 eventSessionId: normalizedEventSessionId || null,
-                eventAgentId: normalizedEventAgentId || null,
+                eventEmployeeId: normalizedEventEmployeeId || null,
                 textPreview: (msg.text ?? '').trim().slice(0, 120),
               }
             );
@@ -2398,7 +2396,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               '🎤 [VoiceService:STT] Dropped partial transcription (no routed subscription)',
               {
                 eventSessionId: normalizedEventSessionId || null,
-                eventAgentId: normalizedEventAgentId || null,
+                eventEmployeeId: normalizedEventEmployeeId || null,
                 textPreview: (msg.text ?? '').trim().slice(0, 120),
               }
             );
@@ -2460,7 +2458,7 @@ export const selectIsCapturing = (state: VoiceServiceState) => state.isCapturing
 
 export const selectAudioLevel = (state: VoiceServiceState) => state.audioLevel;
 
-export const selectActiveAgentId = (state: VoiceServiceState) => state.activeAgentId;
+export const selectActiveEmployeeId = (state: VoiceServiceState) => state.activeEmployeeId;
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
@@ -2469,7 +2467,7 @@ if (import.meta.hot) {
     useVoiceServiceStore.setState({
       connectionReasons: new Set(),
       subscriptions: new Map(),
-      activeAgentId: null,
+      activeEmployeeId: null,
       activeSessionId: null,
       _pendingTextMessages: [],
       _hasConfigAck: false,

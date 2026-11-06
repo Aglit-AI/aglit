@@ -61,7 +61,7 @@ const summarizeLiveStreamWindowEvent = (
   return {
     streamId: event.streamId,
     sessionId: event.sessionId ?? null,
-    agentId: event.agentId ?? null,
+    employeeId: event.employeeId ?? null,
     appId: event.appId ?? null,
     appName: event.appName ?? null,
     windowId: event.windowId ?? null,

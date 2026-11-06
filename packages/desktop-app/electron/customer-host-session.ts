@@ -16,7 +16,7 @@ import { createLocalHostWindowControl } from '../api/src/standalone/local-host-s
 import {
   onSessionTerminalState,
   readSessionTerminalReason,
-} from '@aglit-ai/runtime-api/node/conversations/session-lifecycle-state-service';
+} from '../api/src/runtime/desktop-conversation-lifecycle';
 import { wasSessionUserCancelled } from '../api/src/services/chat/chat-orchestrator-service';
 import { createCustomerHostSessionRouter } from '../api/src/routers/customer-host-session-router';
 import type { LocalModelAccountView } from '../api/src/routers/local-model-accounts-router';
@@ -160,13 +160,13 @@ export function mountCustomerHostSession(deps: {
       assertCustomerRuntime();
       await readCustomerHostOwner(deps.storage, principal);
     },
-    session: async (agentId, sessionId) => {
-      const conversation = await deps.chats.getConversationById(sessionId, agentId, {
+    session: async (employeeId, sessionId) => {
+      const conversation = await deps.chats.getConversationById(sessionId, employeeId, {
         includeMessages: false,
         includeToolExecutions: false,
         includeFullToolData: false,
       });
-      if (!conversation || conversation.agentId !== agentId)
+      if (!conversation || conversation.employeeId !== employeeId)
         throw new LocalHostTargetError(403, 'canonical_customer_session_required');
       const taskId =
         conversation.taskId || (conversation.sessionContext as { taskId?: string })?.taskId;
@@ -179,10 +179,10 @@ export function mountCustomerHostSession(deps: {
         held:
           task.status !== 'active' ||
           wasSessionUserCancelled(sessionId) ||
-          readSessionTerminalReason(sessionId, agentId) !== null,
+          readSessionTerminalReason(sessionId, employeeId) !== null,
       };
     },
-    confirm: async (scope, agentId) => {
+    confirm: async (scope, employeeId) => {
       assertCustomerRuntime();
       const result = await dialog.showMessageBox({
         type: 'question',
@@ -200,7 +200,7 @@ export function mountCustomerHostSession(deps: {
           '\nSession: ' +
           scope.session_id +
           '\nAgent: ' +
-          agentId +
+          employeeId +
           '\nInstalled build SHA-256: ' +
           scope.approved_build_sha256 +
           '\nSetup scope SHA-256: ' +
@@ -208,7 +208,7 @@ export function mountCustomerHostSession(deps: {
           '\nOnly this setup window can receive clicks or captures. Guest activation, inference and publishing require their separate controls.',
       });
       if (result.response !== 1) return false;
-      await deps.chats.logUserMessage(scope.session_id, agentId, {
+      await deps.chats.logUserMessage(scope.session_id, employeeId, {
         content: 'Allowed local setup window control for five minutes.',
         timestamp: new Date(),
         metadata: { source: 'customer_native_host_confirmation', hostScope: { ...scope } },
@@ -278,8 +278,8 @@ export function mountCustomerHostSession(deps: {
       }
     },
   });
-  const removeTerminalListener = onSessionTerminalState((sessionId, agentId) =>
-    service.revokeSession(sessionId, agentId)
+  const removeTerminalListener = onSessionTerminalState((sessionId, employeeId) =>
+    service.revokeSession(sessionId, employeeId)
   );
   return {
     service,

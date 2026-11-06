@@ -52,7 +52,7 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
       ...(avdName ? { runtime: { kind: 'android_emulator', nativeId: identity,
         hostDeviceId: scope.primaryLaptopDeviceId, avdName } } : {}),
     });
-    return [{ employeeId: '', agentId: scope.agentId, primaryLaptopDeviceId: scope.primaryLaptopDeviceId, device, connection }];
+    return [{  employeeId: scope.employeeId, primaryLaptopDeviceId: scope.primaryLaptopDeviceId, device, connection }];
   };
   const probes = await Promise.allSettled([
     (async (): Promise<Attachment[]> => {

@@ -22,7 +22,7 @@ export type InvitationConversationScope = {
   teamId: string;
   recipientEmail: string;
   deviceId: string;
-  agentId: string;
+  employeeId: string;
 };
 export type InvitationConversation = InvitationConversationScope & {
   invitationId: string;
@@ -431,7 +431,7 @@ function canonicalConversation(value: InvitationConversation): InvitationConvers
     teamId: value.teamId,
     recipientEmail: value.recipientEmail,
     deviceId: value.deviceId,
-    agentId: value.agentId,
+    employeeId: value.employeeId,
     invitationId: value.invitationId,
     attempt: value.attempt,
     sessionId: value.sessionId,
@@ -451,7 +451,7 @@ function readyConversation(member: TeamMember, team: TeamDefinition) {
     conversation.companyId !== team.companyId ||
     !team.deviceIds.includes(conversation.deviceId) ||
     !validIdentity(conversation.sessionId) ||
-    !validIdentity(conversation.agentId) ||
+    !validIdentity(conversation.employeeId) ||
     !validIdentity(conversation.taskId) ||
     !validIdentity(conversation.ticketId)
   )
@@ -487,7 +487,7 @@ export function applyInvitationConversationOperation(
     scope.teamId !== team.teamId ||
     Object.keys(scope).some(
       key =>
-        !['companyId', 'teamId', 'recipientEmail', 'deviceId', 'agentId'].includes(
+        !['companyId', 'teamId', 'recipientEmail', 'deviceId', 'employeeId'].includes(
           key
         )
     ) ||
@@ -495,7 +495,7 @@ export function applyInvitationConversationOperation(
     !validIdentity(scope.recipientEmail) ||
     !singleEmail(scope.recipientEmail) ||
     scope.recipientEmail !== normalizedEmail(scope.recipientEmail) ||
-    !validIdentity(scope.agentId) ||
+    !validIdentity(scope.employeeId) ||
     !validIdentity(op.invitationId) ||
     !validIdentity(op.attempt)
   )

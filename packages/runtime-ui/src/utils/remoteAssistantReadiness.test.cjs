@@ -10,13 +10,13 @@ const compile = text => ts.transpileModule(text, { compilerOptions: {
 const exported = {};
 vm.runInNewContext(compile(fs.readFileSync(`${__dirname}/remoteAssistantReadiness.ts`, 'utf8')),
   { exports: exported });
-const context = { deviceId: 'original-device', authenticatedEmail: 'owner@example.com', resolvedAgentId: 'root-agent' };
+const context = { deviceId: 'original-device', authenticatedEmail: 'owner@example.com', resolvedEmployeeId: 'root-agent' };
 
 test('only the current authenticated endpoint resolves an assistant', () => {
   const input = { authReady: true, deviceId: 'original-device', context };
   assert.equal(exported.resolvedRemoteAssistantId(input), 'root-agent');
   for (const change of [{ authReady: false }, { deviceId: 'other-device' }, { context: null },
-    { context: { ...context, authenticatedEmail: '' } }, { context: { ...context, resolvedAgentId: '' } }]) {
+    { context: { ...context, authenticatedEmail: '' } }, { context: { ...context, resolvedEmployeeId: '' } }]) {
     assert.equal(exported.resolvedRemoteAssistantId({ ...input, ...change }), null);
   }
 });
@@ -30,13 +30,13 @@ test('actual new-chat initialization accepts loaded endpoint root and retains un
     const scope = {
       React: { useCallback: fn => fn }, endpointRootAssistantReady: ready,
       ensureRemoteScopedSession: async () => {}, isRemoteScopedLocation: () => true,
-      isDefaultSelectedWorkspace: false, ROOT_AGENT_ID: 'root-agent',
-      sessionLaunchAgentId: 'root-agent', workspaceLaunchAgentId: ready ? 'root-agent' : null,
+      isDefaultSelectedWorkspace: false, ROOT_EMPLOYEE_ID: 'root-agent',
+      sessionLaunchEmployeeId: 'root-agent', workspaceLaunchEmployeeId: ready ? 'root-agent' : null,
       writeDevNewChatDebug() {}, effectiveRemoteWorkspaceTaskScopeId: null, selectedWorkspace: {},
-      console: { log() {} }, createdSessionAgentIdsRef: { current: {} },
-      normalizeSessionAgentId: value => value || null,
+      console: { log() {} }, createdSessionEmployeeIdsRef: { current: {} },
+      normalizeSessionEmployeeId: value => value || null,
       runtimeAPI: { getContext: () => 'remote', initSession: async input => {
-        requests.push(input); return { success: true, sessionId: 'local-fixture-chat', agentId: 'root-agent' };
+        requests.push(input); return { success: true, sessionId: 'local-fixture-chat', employeeId: 'root-agent' };
       } },
     };
     const createSession = vm.runInNewContext(compile(page.slice(start, end)) + '\ncreateSession;', scope);
@@ -46,7 +46,7 @@ test('actual new-chat initialization accepts loaded endpoint root and retains un
     } else {
       assert.equal(await createSession(), 'local-fixture-chat');
       assert.equal(requests.length, 1);
-      assert.equal(requests[0].agentId, 'root-agent');
+      assert.equal(requests[0].employeeId, 'root-agent');
       assert.equal(requests[0].userInitiated, true);
       assert.equal(requests[0].autoApproveTools, false);
     }

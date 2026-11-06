@@ -29,7 +29,7 @@ const common = load('../../crypto/src/remote-session-crypto.ts', {
 });
 const body = { _aglitEncrypted: true, algorithm: 'AES-256-GCM', nonce: 'synthetic', ciphertext: 'ciphertext' };
 const nonce = 'synthetic_nonce_1234567890';
-const path = 'https://relay.invalid/remote-access/api/tools?deviceId=device-a&agentId=agent-a';
+const path = 'https://relay.invalid/remote-access/api/tools?deviceId=device-a&employeeId=agent-a';
 
 function signedRequest(overrides = {}) {
   let signed;

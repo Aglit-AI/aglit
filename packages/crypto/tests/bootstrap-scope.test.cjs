@@ -37,7 +37,7 @@ function setup(overrides={}) {
 }
 test('all bootstrap paths require account-bound proof and acknowledge native before publication',async()=>{
  const {manager}=setup();
- await manager.applyBootstrapPayload({...payload,authSessionId:'relay-token',sessionOwnerToken:'relay-owner',aglitAccess:{admin:true},resolvedAgentId:'relay-agent'},{logPrefix:'test'});
+ await manager.applyBootstrapPayload({...payload,authSessionId:'relay-token',sessionOwnerToken:'relay-owner',aglitAccess:{admin:true},resolvedEmployeeId:'relay-agent'},{logPrefix:'test'});
  assert.deepEqual(calls,['verify','native-ack','store-server','token','session']);
  calls=[];
  await manager.commitAuthenticatedBootstrap(payload,options);

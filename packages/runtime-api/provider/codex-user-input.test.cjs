@@ -55,7 +55,7 @@ test('shared turn resolves the original native question RPC before the native fi
 test('shared session projection waits for an exact answer and removes the question without persisting secrets', async () => {
   const { NativeSessionStore } = require('./session-store.cjs');
   let sequence = 0, snapshot;
-  const store = await NativeSessionStore.open({ agentId: 'agent', deviceId: 'phone', uuid: () => `chat-${++sequence}`,
+  const store = await NativeSessionStore.open({ employeeId: 'agent', deviceId: 'phone', uuid: () => `chat-${++sequence}`,
     state: () => ({ assistant_name: 'Lucas', model: 'model', provider_connected: true }),
     persistence: { load: async () => null, save: async value => { snapshot = structuredClone(value); } },
     runner: () => ({ run: async () => {} }), approvalTimeoutMs: 1000 });
@@ -82,7 +82,7 @@ test('native final effects run after the durable projection and finish before fi
   const events = [], durable = [];
   let release, effects = 0;
   const state = {};
-  const runtime = new CodexInvocationRuntime({ agentId: 'agent', sessionId: 'chat', runtimeState: state,
+  const runtime = new CodexInvocationRuntime({ employeeId: 'agent', sessionId: 'chat', runtimeState: state,
     verboseLog() {}, safeWrite: event => events.push(event), logAssistantMessage: (text, options) => durable.push({ text, metadata: options.metadata }),
   }, {
     recordProviderEvent: () => null, replaceGeneratedImageAttachmentLinks: text => text,

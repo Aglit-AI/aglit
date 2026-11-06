@@ -3,7 +3,7 @@
 Agents can reference an existing live stream with ordinary Markdown:
 
 ```md
-[Open browser](/session-resources/<agentId>/<sessionId>/<streamId>)
+[Open browser](/session-resources/<employeeId>/<sessionId>/<streamId>)
 ```
 
 Agents should copy the returned `sessionResourceMarkdown` directly. They may change its label to a short description such as “Open Google verification”, retaining the exact returned `sessionResourceUri`. Agents do not need to construct or encode IDs. The common response layer adds both fields after provider formatting and confirms the exact stream exists in the current runtime's session registry. Missing, ended, failed, and explicitly foreign targets receive no generated link.

@@ -99,7 +99,7 @@ declare global {
 
     agentSessions: {
       executeOneShot: (args: {
-        agentId: string;
+        employeeId: string;
         provider: string;
         query: string;
         attachments?: Array<{

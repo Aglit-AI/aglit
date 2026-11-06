@@ -41,10 +41,10 @@ export type UseChatDialogOpenHydrationParams = {
   hydrationRequestSignatureRef: MutableRefObject<Record<string, string>>;
   streamHydrationOpenRef: MutableRefObject<boolean>;
   resolvedAgent: ChatAgentSummary | null;
-  agentId: string;
+  employeeId: string;
   deviceId?: string | null;
   hydrateSessionLiveStreams: (
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     options?: { force?: boolean }
   ) => Promise<void>;
@@ -87,7 +87,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
     hydrationRequestSignatureRef,
     streamHydrationOpenRef,
     resolvedAgent,
-    agentId,
+    employeeId,
     deviceId,
     hydrateSessionLiveStreams,
     normalizeSessionId,
@@ -145,7 +145,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
 
         const hasInitialSessionActivity =
           initialSession != null &&
-          matchesSessionConversationScope(initialSession, deviceId, agentId) &&
+          matchesSessionConversationScope(initialSession, deviceId, employeeId) &&
           hasSessionActivity(initialSession);
         const shouldSkipHydration =
           !sessionApiConfig &&
@@ -189,7 +189,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
       delete hydrationRequestSignatureRef.current[targetSessionId];
     }
   }, [
-    agentId,
+    employeeId,
     deviceId,
     hydrateSession,
     initialSession?.id,
@@ -207,9 +207,9 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
 
     const targetSessionId =
       sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
-    const targetAgentId = resolvedAgent?.id ?? agentId ?? null;
+    const targetEmployeeId = resolvedAgent?.id ?? employeeId ?? null;
 
-    if (!targetSessionId || !targetAgentId) {
+    if (!targetSessionId || !targetEmployeeId) {
       return;
     }
 
@@ -219,9 +219,9 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
 
     streamHydrationOpenRef.current = true;
 
-    void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: true });
+    void hydrateSessionLiveStreams(targetEmployeeId, targetSessionId, { force: true });
   }, [
-    agentId,
+    employeeId,
     hydrateSessionLiveStreams,
     initialSession?.id,
     initialSession?.liveStreamSnapshots,
@@ -235,7 +235,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
     if (
       !isOpen ||
       !initialSession ||
-      !matchesSessionConversationScope(initialSession, deviceId, agentId)
+      !matchesSessionConversationScope(initialSession, deviceId, employeeId)
     ) {
       return;
     }
@@ -267,7 +267,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
         : normalizedInitialSessionId
     );
   }, [
-    agentId,
+    employeeId,
     deviceId,
     defaultHistoryPaginationState,
     deriveHistoryPaginationState,
@@ -284,13 +284,13 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
       return;
     }
     const targetSessionId = initialSession?.id || sessionId;
-    if (!targetSessionId || !agentId) {
+    if (!targetSessionId || !employeeId) {
       return;
     }
 
     const hasCurrentSessionActivity =
       currentSession?.id === targetSessionId &&
-      matchesSessionConversationScope(currentSession, deviceId, agentId) &&
+      matchesSessionConversationScope(currentSession, deviceId, employeeId) &&
       hasSessionActivity(currentSession);
     if (hasCurrentSessionActivity && isConversationHistoryFullyHydrated(currentSession)) {
       logRecentChatDebug('using current session without hydrate', {
@@ -306,7 +306,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
 
     const sharedConversation = useSessionConversationStore
       .getState()
-      .getConversation(targetSessionId, deviceId ? { deviceId, agentId } : undefined);
+      .getConversation(targetSessionId, deviceId ? { deviceId, employeeId } : undefined);
     if (sharedConversation && hasSessionActivity(sharedConversation)) {
       const activeSharedConversation: SessionConversation = sharedConversation;
       const sharedConversationSignature =
@@ -379,7 +379,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
     });
     void hydrateSession(targetSessionId);
   }, [
-    agentId,
+    employeeId,
     deviceId,
     currentSession?.messages?.length,
     currentSession?.toolExecutions?.length,

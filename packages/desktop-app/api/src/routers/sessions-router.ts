@@ -32,12 +32,12 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
   const initializeSessionHandler = createTypedHandler<'/sessions/init', 'post'>(
     async (req, res) => {
       const requestBody = (req.body ?? {}) as Record<string, unknown>;
-      const agentId =
-        typeof requestBody.agentId === 'string' && requestBody.agentId.trim().length > 0
-          ? requestBody.agentId.trim()
+      const employeeId =
+        typeof requestBody.employeeId === 'string' && requestBody.employeeId.trim().length > 0
+          ? requestBody.employeeId.trim()
           : '';
-      if (!agentId) {
-        res.status(400).json({ success: false, error: 'agentId is required' } as any);
+      if (!employeeId) {
+        res.status(400).json({ success: false, error: 'employeeId is required' } as any);
         return;
       }
 
@@ -62,7 +62,7 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
       const authenticatedRemoteAuth = readAuthenticatedInitRemoteAuth(req);
       const result = await initializeAgentSession(
         {
-          agentId,
+          employeeId,
           provider,
           model,
           context,
@@ -95,13 +95,13 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
             ? { requested: false, deepLinkUrl: null, opened: false }
             : await openChatSessionDeepLink({
                 desktopService,
-                agentId,
+                employeeId,
                 sessionId: result.body.sessionId.trim(),
                 focusRequested,
               });
         if (focusRequested && !focusResult.opened) {
           console.warn('⚠️ [SessionsRouter] Requested session focus but deep link open failed:', {
-            agentId,
+            employeeId,
             sessionId: result.body.sessionId.trim(),
             deepLinkUrl: focusResult.deepLinkUrl,
             error: focusResult.error ?? 'unknown',

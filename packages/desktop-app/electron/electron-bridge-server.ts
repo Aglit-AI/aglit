@@ -38,7 +38,7 @@ export interface ElectronBridgeOptions {
   autoUpdaterService?: any; // AutoUpdaterService instance
   openChatSession?: (args: {
     sessionId: string;
-    agentId?: string;
+    employeeId?: string;
     mode?: 'text' | 'voice';
     skipIntroPhrase?: boolean;
     hideLiveStreams?: boolean;
@@ -310,7 +310,7 @@ export async function startElectronBridgeServer(
         });
       }
 
-      const agentId = String(req.body?.agentId ?? '').trim();
+      const employeeId = String(req.body?.employeeId ?? '').trim();
       const mode =
         String(req.body?.mode ?? '')
           .trim()
@@ -324,7 +324,7 @@ export async function startElectronBridgeServer(
       if (openChatSession) {
         await openChatSession({
           sessionId,
-          agentId: agentId || undefined,
+          employeeId: employeeId || undefined,
           mode,
           skipIntroPhrase,
           hideLiveStreams,
@@ -358,7 +358,7 @@ export async function startElectronBridgeServer(
 
       targetWindow.webContents.send('deep-link-open-chat', {
         sessionId,
-        agentId: agentId || '',
+        employeeId: employeeId || '',
         mode,
         skipIntroPhrase,
         hideLiveStreams,

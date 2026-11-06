@@ -1,3 +1,5 @@
+import {mobileAccountServerController} from './accountServer';
+import {readMobileAccountServer} from '../config/accountServerSelection';
 import { MobileStartupStatus } from '../components/MobileStartupStatus';
 import { mobileAppBoundDomains } from '../config/mobileBrowserPolicy';
 import { signInToMobileAccount } from './mobileAccountAuth';
@@ -63,6 +65,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;
     if(location.hostname==='console.aglit.app')window.__AGLIT_NATIVE_VOICE_HOST_REVISION__=7;
+    if(!Object.prototype.hasOwnProperty.call(window,'__AGLIT_NATIVE_ACCOUNT_ORIGIN__'))Object.defineProperty(window,'__AGLIT_NATIVE_ACCOUNT_ORIGIN__',{value:${JSON.stringify(readMobileAccountServer().origin)},writable:false,configurable:false});
     if(window.aglitNativeRuntime){dispatchEvent(new CustomEvent('aglitNativeRuntimeBootstrap',{detail:${JSON.stringify(secret)}}));return;}
     function mobileViewport(){if(!document.documentElement)return;document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
     function mobilePresentation(){
@@ -125,9 +128,10 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     Object.defineProperty(bridge,'signInWithProvider',{enumerable:true,get:function(){return signInAvailable?function(provider){return call('signInWithProvider',{provider:provider});}:undefined;}});
     addEventListener('aglitNativeAccountAvailability',function(event){if(event.detail?.token===token)signInAvailable=event.detail.available===true;});
     ${voice ? `window.__AGLIT_NATIVE_REALTIME_VOICE__=Object.freeze({
-      start:function(ownerId,scope){return call('nativeVoiceStart',{ownerId:ownerId,agentId:scope.agentId,sessionId:scope.sessionId,voice:scope.voice});},
+      start:function(ownerId,scope){return call('nativeVoiceStart',{ownerId:ownerId,employeeId:scope.employeeId,sessionId:scope.sessionId,voice:scope.voice});},
       stop:function(ownerId){void call('nativeVoiceStop',{ownerId:ownerId}).catch(function(){});}
     });` : ''}
+    Object.defineProperty(bridge,'accountServer',{value:function(input){return call('accountServer',input);}});
     Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
     post('bootstrap','hello');
     dispatchEvent(new Event('aglitMobileBridgeReady'));
@@ -443,7 +447,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       if (frame.payload !== undefined) return;
       state.requests.delete(frame.id); terminateStream(frame.id); return;
     }
-    if (!['state', 'request', 'openStream', 'openComputer', 'signIn', 'signInWithProvider', 'connect', 'setupState', 'setupConnect', 'setupSelectAccount', 'setupSave', 'setupReset', 'setupCancel', 'voiceOffer', 'voiceStop', 'nativeVoiceStart', 'nativeVoiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
+    if (!['accountServer', 'state', 'request', 'openStream', 'openComputer', 'signIn', 'signInWithProvider', 'connect', 'setupState', 'setupConnect', 'setupSelectAccount', 'setupSave', 'setupReset', 'setupCancel', 'voiceOffer', 'voiceStop', 'nativeVoiceStart', 'nativeVoiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
     if (['state', 'openComputer', 'signIn', 'connect', 'setupReset', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
     if (frame.method === 'request' || frame.method === 'openStream') {
       const input = frame.payload;
@@ -463,12 +467,12 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
         const input = frame.payload;
         if (!nativeRuntime.voice || !record(input) || typeof input.ownerId !== 'string' || !ID.test(input.ownerId)) throw new Error('Invalid native voice owner');
         if (frame.method === 'nativeVoiceStart') {
-          if (!activeRef.current || Object.keys(input).some(key => !['ownerId', 'agentId', 'sessionId', 'voice'].includes(key)) ||
-              typeof input.agentId !== 'string' || typeof input.sessionId !== 'string' || typeof input.voice !== 'string') throw new Error('Invalid native voice scope');
+          if (!activeRef.current || Object.keys(input).some(key => !['ownerId', 'employeeId', 'sessionId', 'voice'].includes(key)) ||
+              typeof input.employeeId !== 'string' || typeof input.sessionId !== 'string' || typeof input.voice !== 'string') throw new Error('Invalid native voice scope');
           await audioLifetime.current.stopping;
           if (!current()) throw new Error('Native voice document changed');
           state.voiceCalls.add(input.ownerId);
-          try { await localVoice.start(input.ownerId, { agentId: input.agentId, sessionId: input.sessionId, voice: input.voice }); }
+          try { await localVoice.start(input.ownerId, { employeeId: input.employeeId, sessionId: input.sessionId, voice: input.voice }); }
           catch (error) { state.voiceCalls.delete(input.ownerId); throw error; }
         } else {
           if (Object.keys(input).join(',') !== 'ownerId') throw new Error('Invalid native voice stop');
@@ -502,6 +506,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
         else result = await nativeRuntime.setup.saveConfiguration(frame.payload as never);
       }
       else if (frame.method === 'connect') { if (!nativeRuntime.connect) throw new Error('Native connection is unavailable'); await nativeRuntime.connect(); }
+      else if(frame.method==='accountServer'){if(!activeRef.current)throw Error('Account setup is inactive');result=await mobileAccountServerController.run(frame.payload as never);}
       else if (frame.method === 'signInWithProvider') {
         if (!activeRef.current || !onSignIn) throw new Error('Sign-in is unavailable');
         await signInToMobileAccount(frame.payload);
@@ -526,7 +531,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   const settingsDocumentLoaded = useRef(false);
   const sentSettingsRequest = useRef(0);
   const requestAgentSettings = () => {
-    if (!activeRef.current || !settingsDocumentLoaded.current || !ref.current ||
+    if (!authorized || !activeRef.current || !settingsDocumentLoaded.current || !ref.current ||
       !Number.isSafeInteger(agentSettingsRequest) || agentSettingsRequest <= sentSettingsRequest.current) return;
     ref.current.injectJavaScript(`window.__aglitAgentSettingsRequest=${agentSettingsRequest};window.dispatchEvent(new Event('aglit-agent-settings-request'));true;`);
     sentSettingsRequest.current = agentSettingsRequest;
@@ -534,7 +539,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   useEffect(() => {
     if (agentSettingsRequest === 0) sentSettingsRequest.current = 0;
     else requestAgentSettings();
-  }, [agentSettingsRequest, active]);
+  }, [agentSettingsRequest, active, authorized, nativeRuntime]);
 
   const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn)) +
     computerBootstrap;

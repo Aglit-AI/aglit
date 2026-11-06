@@ -26,7 +26,7 @@ interface SpawnInvocationOptions {
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
   codexNative: {
     sessionId: string;
-    agentId: string;
+    employeeId: string;
     input: CodexNativeInput;
     mailbox: NativeUserMailbox;
     onTurnCompleted?: () => Promise<void>;
@@ -38,7 +38,7 @@ interface SpawnInvocationOptions {
 }
 
 interface ResidentCodexOwner {
-  agentId: string; fingerprint: string; handle: CodexNativeInvocationHandle;
+  employeeId: string; fingerprint: string; handle: CodexNativeInvocationHandle;
   adopting?: boolean; retiring?: Promise<void>; threadId?: string;
 }
 
@@ -80,7 +80,7 @@ export class ProviderProcessManagerService {
         command, args, cwd, displayCommand, cleanupFn, terminateFn,
         env: { HOME: process.env.HOME ?? process.env.USERPROFILE, PATH: buildPathEnv(), ...env },
         ...options.codexNative,
-        tools: await createCodexRuntimeTools(options.codexNative.agentId, options.codexNative.sessionId),
+        tools: await createCodexRuntimeTools(options.codexNative.employeeId, options.codexNative.sessionId),
         guard: createCodexNativeGuard(env, fs.realpathSync(PathManager.getNodeExecutablePath())),
       };
       if (!options.codexNative.resident) {
@@ -96,7 +96,7 @@ export class ProviderProcessManagerService {
       const home = env.CODEX_HOME;
       if (!home) throw new Error('Resident Codex requires its original scoped home');
       const digest = createHash('sha256');
-      digest.update(JSON.stringify({command, args, cwd, agentId: options.codexNative.agentId,
+      digest.update(JSON.stringify({command, args, cwd, employeeId: options.codexNative.employeeId,
         sessionId: options.codexNative.sessionId, guard: nativeOptions.guard,
         tools: nativeOptions.tools.definitions,
         developerInstructions: options.codexNative.input.developerInstructions,
@@ -135,7 +135,7 @@ export class ProviderProcessManagerService {
           if (owner?.handle.canRetainNative() && !owner.adopting) await this.evictOtherIdle(key);
         };
         if (previous) {
-          if (previous.agentId === options.codexNative.agentId && previous.fingerprint === fingerprint && previous.threadId === options.codexNative.input.resumeSessionId && previous.handle.canRetainNative()) {
+          if (previous.employeeId === options.codexNative.employeeId && previous.fingerprint === fingerprint && previous.threadId === options.codexNative.input.resumeSessionId && previous.handle.canRetainNative()) {
             try {
               const handle = await previous.handle.reattachNative(nativeOptions);
               previous.handle = handle;
@@ -162,7 +162,7 @@ export class ProviderProcessManagerService {
       const onHistoryBinding = nativeOptions.onHistoryBinding;
       nativeOptions.onHistoryBinding = async (threadId, rolloutPath) => {
         const owner = this.residentCodex.get(key);
-        if (owner?.handle.pid === nativePid) owner.threadId = threadId;
+        if (owner && owner.handle.pid === nativePid) owner.threadId = threadId;
         await onHistoryBinding?.(threadId, rolloutPath);
       };
       nativeOptions.onNativeClosed = () => {
@@ -173,7 +173,7 @@ export class ProviderProcessManagerService {
       try { handle = spawnCodexNativeInvocation(nativeOptions); }
       catch (error) { release(); throw error; }
       nativePid = handle.pid;
-      this.residentCodex.set(key, {agentId: options.codexNative.agentId, fingerprint, handle});
+      this.residentCodex.set(key, {employeeId: options.codexNative.employeeId, fingerprint, handle});
 
       return handle;
     }

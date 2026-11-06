@@ -29,7 +29,7 @@ import {
 
 type SessionContextEntry = {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   agentName?: string;
   sessionPath?: string;
   startTime: Date;
@@ -42,7 +42,7 @@ export type UseSessionEventProcessorParams = {
   deviceId?: string | null;
   currentSession: SessionConversation | null;
   storeSessionKey: string | null;
-  agentId: string | null | undefined;
+  employeeId: string | null | undefined;
   resolvedAgent: { id: string } | null;
   storeSessionEnded: boolean;
   storeSessionStopped: boolean;
@@ -85,7 +85,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     deviceId,
     currentSession,
     storeSessionKey,
-    agentId,
+    employeeId,
     resolvedAgent,
     pendingToolApproval,
     sessionIdRef,
@@ -121,15 +121,15 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
 
   useEffect(() => {
     const targetSessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
-    const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
-    if (!targetSessionId || !targetAgentId) {
+    const targetEmployeeId = currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? null;
+    if (!targetSessionId || !targetEmployeeId) {
       return;
     }
 
     let unsubscribed = false;
     const release =
       deviceId
-        ? sessionEventsManager.retainSession(targetSessionId, targetAgentId, {
+        ? sessionEventsManager.retainSession(targetSessionId, targetEmployeeId, {
             deviceId,
           })
         : undefined;
@@ -143,13 +143,13 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
         sessionEventsManager
           .subscribeToSession(
             targetSessionId,
-            targetAgentId,
+            targetEmployeeId,
             deviceId ? { deviceId, } : undefined
           )
           .catch(error => {
             console.warn('[ChatDialogController] Failed to subscribe to session events', {
               targetSessionId,
-              targetAgentId,
+              targetEmployeeId,
               error,
             });
           });
@@ -171,8 +171,8 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     sessionId,
     deviceId,
     currentSession?.id,
-    currentSession?.agentId,
-    agentId,
+    currentSession?.employeeId,
+    employeeId,
     resolvedAgent?.id,
     storeSessionKey,
   ]);
@@ -349,7 +349,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
         pendingExecutions[pendingExecutions.length - 1];
       const fallbackApproval = buildPausedActionFromPendingExecution({
         execution: latestPendingExecution,
-        agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? 'root-agent',
+        employeeId: currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? 'root-agent',
         sessionId: currentSession?.id ?? sessionId ?? targetSessionId,
       });
       if (
@@ -385,8 +385,8 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     currentSession?.toolExecutions,
     currentSession?.sessionContext?.hasPendingApproval,
     currentSession?.id,
-    currentSession?.agentId,
-    agentId,
+    currentSession?.employeeId,
+    employeeId,
     sessionId,
     initialSession?.id,
     initialSession?.toolExecutions,
@@ -488,7 +488,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
 
     sessionContextRef.current[targetSessionId] = {
       sessionId: targetSessionId,
-      agentId: sharedConversation.agentId,
+      employeeId: sharedConversation.employeeId,
       agentName: sharedConversation.agentName,
       sessionPath: sharedConversation.sessionPath ?? '',
       startTime: sharedConversation.startTime,

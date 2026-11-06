@@ -65,7 +65,7 @@ export type SubdomainRegistrationRequest = {
   fingerprint: string;
   signature: string;
   timestamp: number;
-  agentId?: string;
+  employeeId?: string;
   allowedAgents?: string[];
   deviceTunnel?: {
     private_transport_version?: 1;
@@ -95,7 +95,7 @@ export type SubdomainUnregistrationRequest = {
   fingerprint: string;
   signature: string;
   timestamp: number;
-  agentId: string;
+  employeeId: string;
 };
 
 /**

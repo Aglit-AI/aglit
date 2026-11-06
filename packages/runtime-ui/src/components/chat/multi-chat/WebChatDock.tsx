@@ -238,11 +238,11 @@ const MiniChat = memo(function MiniChat({
     selectScopedConversation(state.conversations, chat.sessionId, chat)
   );
   const storedAgentName = useAgentStore(state => {
-    const resolved = state.agents.find(candidate => candidate.id === chat.agentId);
+    const resolved = state.agents.find(candidate => candidate.id === chat.employeeId);
     return resolved?.name?.trim() || null;
   });
   const storedAgent = useAgentStore(
-    state => state.agents.find(candidate => candidate.id === chat.agentId) ?? null
+    state => state.agents.find(candidate => candidate.id === chat.employeeId) ?? null
   );
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
   const isSessionActive = deriveSessionActivityState(activeSession).isRunActive;
@@ -256,13 +256,13 @@ const MiniChat = memo(function MiniChat({
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
     taskId: linkedTaskId,
     sessionId: chat.sessionId,
-    agentId: chat.agentId,
+    employeeId: chat.employeeId,
     deviceId: chat.deviceId,
   });
   const persistedTaskTitle = persistedTaskMetadata?.title ?? '';
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   useSyncExternalStore(subscribeWarmChatReads, warmChatReadRevision, warmChatReadRevision);
-  const warmHistory = warmChatHistorySnapshot(accountScopeKey, chat.deviceId, chat.agentId, chat.sessionId, conversation);
+  const warmHistory = warmChatHistorySnapshot(accountScopeKey, chat.deviceId, chat.employeeId, chat.sessionId, conversation);
   const viewerEmail = accountScopeKey?.startsWith('email:') ? accountScopeKey.slice(6) : '';
   const automaticTask = Boolean(linkedTaskId && chat.openReason !== 'explicit');
   const participantEmails = persistedTaskMetadata?.participantEmails ??
@@ -289,13 +289,13 @@ const MiniChat = memo(function MiniChat({
   const participantInventory = useAssignedStreamDevices({
     enabled: isDocumentVisible && isRuntimeInRange && !minimized,
     sessionId: chat.sessionId,
-    agentId: chat.agentId,
+    employeeId: chat.employeeId,
     deviceId: chat.deviceId,
   });
   useEffect(() => {
     if (!participantInventory.participants.length) return;
     const participants = participantInventory.participants.map(participant => ({
-      id: participant.agentId,
+      id: participant.employeeId,
       name: participant.displayName,
       imageUrl: null,
       ...(typeof participant.isActive === 'boolean' ? { isActive: participant.isActive } : {}),
@@ -318,7 +318,7 @@ const MiniChat = memo(function MiniChat({
     return matchesRemoteNewChatLaunchScope(launch, {
       sessionId: chat.sessionId,
       deviceId: chat.deviceId,
-      agentId: chat.agentId,
+      employeeId: chat.employeeId,
       accountScopeKey,
     }) ? launch : null;
   });
@@ -326,7 +326,7 @@ const MiniChat = memo(function MiniChat({
     accountScopeKey,
     chat.deviceId ?? null,
     chat.sessionId,
-    chat.agentId,
+    chat.employeeId,
     warmChatReadInvalidation(accountScopeKey, chat.deviceId, chat.sessionId),
   ]);
   const hasAuthoritativeConversation = authoritativeHydrationScopeKey === hydrationScopeKey;
@@ -454,7 +454,7 @@ const MiniChat = memo(function MiniChat({
         if (!chat.deviceId || hasPendingApproval) {
           const result = await getRuntimeAPI().getChat(
             chat.sessionId,
-            chat.agentId,
+            chat.employeeId,
             {
               includeMessages: true,
               includeToolExecutions: true,
@@ -473,7 +473,7 @@ const MiniChat = memo(function MiniChat({
         const readable = await readChatRouteSession(
           getRuntimeAPI(),
           chat.sessionId,
-          { deviceId: chat.deviceId, agentId: chat.agentId },
+          { deviceId: chat.deviceId, employeeId: chat.employeeId },
           {
             account: accountScopeKey,
             retryTransient: false,
@@ -508,8 +508,8 @@ const MiniChat = memo(function MiniChat({
         const store = useSessionConversationStore.getState();
         if (
           hydrated.id !== chat.sessionId ||
-          hydrated.agentId !== chat.agentId ||
-          !customerHostChatDeviceMatches(chat.deviceId, hydrated.sessionContext?.deviceId, hydrated.agentId)
+          hydrated.employeeId !== chat.employeeId ||
+          !customerHostChatDeviceMatches(chat.deviceId, hydrated.sessionContext?.deviceId, hydrated.employeeId)
         ) {
           throw new Error('Chat history owner does not match the requested scope');
         }
@@ -546,7 +546,7 @@ const MiniChat = memo(function MiniChat({
             currentLaunch?.dispatchState === 'dispatching' &&
             matchesRemoteNewChatLaunchScope(currentLaunch, {
               sessionId: chat.sessionId, deviceId: chat.deviceId,
-              agentId: chat.agentId, accountScopeKey,
+              employeeId: chat.employeeId, accountScopeKey,
             })) {
           // Initialization can precede its durable history. Keep only this new
           // launch shell alive; a protected read must still authorize history.
@@ -601,7 +601,7 @@ const MiniChat = memo(function MiniChat({
     hasAuthoritativeConversation,
     hasWarmHistory,
     chat.sessionId,
-    chat.agentId,
+    chat.employeeId,
     chat.deviceId,
     hydrationQueue,
   ]);
@@ -615,7 +615,7 @@ const MiniChat = memo(function MiniChat({
     const refreshLatest = async (): Promise<void> => {
       try {
         const result = await hydrationQueue.run(`${hydrationScopeKey}:latest`, () =>
-          getRuntimeAPI().getChat(chat.sessionId, chat.agentId, {
+          getRuntimeAPI().getChat(chat.sessionId, chat.employeeId, {
             includeMessages: true,
             includeToolExecutions: true,
             includeFullToolData: false,
@@ -632,8 +632,8 @@ const MiniChat = memo(function MiniChat({
           });
         }
         const hydrated = (result.conversation ?? result.chat) as SessionConversation | undefined;
-        if (!hydrated || hydrated.id !== chat.sessionId || hydrated.agentId !== chat.agentId ||
-          !customerHostChatDeviceMatches(chat.deviceId, hydrated.sessionContext?.deviceId, hydrated.agentId)) {
+        if (!hydrated || hydrated.id !== chat.sessionId || hydrated.employeeId !== chat.employeeId ||
+          !customerHostChatDeviceMatches(chat.deviceId, hydrated.sessionContext?.deviceId, hydrated.employeeId)) {
           throw new Error('Chat history owner does not match the requested scope');
         }
         const store = useSessionConversationStore.getState();
@@ -674,7 +674,7 @@ const MiniChat = memo(function MiniChat({
     };
   }, [latestTailScopeKey, hydrationScopeKey, hasAuthoritativeConversation, isDocumentVisible,
     minimized, isHydrationInRange, hydrationAttempt, hydrationQueue,
-    chat.sessionId, chat.agentId, chat.deviceId]);
+    chat.sessionId, chat.employeeId, chat.deviceId]);
 
   useEffect(() => {
     if (!conversation) return;
@@ -691,9 +691,9 @@ const MiniChat = memo(function MiniChat({
     // Hydration can arrive while the shell is switching to another employee whose runtime uses
     // a different agent identity. Never let that unrelated shell metadata retarget or relabel an
     // existing windowed chat.
-    const resolvedAgentId = chat.agentId.trim() || conversation.agentId?.trim() || chat.agentId;
+    const resolvedEmployeeId = chat.employeeId.trim() || conversation.employeeId?.trim() || chat.employeeId;
     const existingAgentName =
-      chat.participants.find(participant => participant.id === resolvedAgentId)?.name?.trim() || '';
+      chat.participants.find(participant => participant.id === resolvedEmployeeId)?.name?.trim() || '';
     const resolvedAgentName = resolveMiniChatAgentName({
       conversationAgentName: conversation.agentName,
       storedAgentName,
@@ -704,7 +704,7 @@ const MiniChat = memo(function MiniChat({
       fallback: persistedTaskTitle || chat.title,
     });
     updateChat(chat, {
-      agentId: resolvedAgentId,
+      employeeId: resolvedEmployeeId,
       title: nextTitle.title,
       hasExplicitTitle: nextTitle.hasExplicitTitle,
       taskId,
@@ -712,14 +712,14 @@ const MiniChat = memo(function MiniChat({
       requestedByEmail:
         requesterEmailFromSession(conversation.sessionContext) ?? chat.requestedByEmail ?? null,
       participants: participantsFromSession({
-        agentId: resolvedAgentId,
+        employeeId: resolvedEmployeeId,
         agentName: resolvedAgentName,
         sessionContext: conversation.sessionContext,
         existing: chat.participants,
       }),
     });
   }, [
-    chat.agentId,
+    chat.employeeId,
     chat.title,
     chat.requestedByEmail,
     chat.sessionId,
@@ -742,12 +742,12 @@ const MiniChat = memo(function MiniChat({
       sessionContext: conversation.sessionContext,
       taskId: linkedTaskId,
       fallbackTitle: persistedTaskTitle || chat.title,
-      agentId: chat.agentId,
+      employeeId: chat.employeeId,
       agentName: conversation.agentName,
     });
     return {
       ...chat,
-      agentId: chat.agentId,
+      employeeId: chat.employeeId,
       title: metadata.title,
       hasExplicitTitle: metadata.hasExplicitTitle,
     };
@@ -759,7 +759,7 @@ const MiniChat = memo(function MiniChat({
     }
     const name = resolveMiniChatAgentName({
       existingAgentName: chat.participants.find(
-        participant => participant.id === renderedChat.agentId
+        participant => participant.id === renderedChat.employeeId
       )?.name,
       storedAgentName,
     });
@@ -771,11 +771,11 @@ const MiniChat = memo(function MiniChat({
       };
     }
     return {
-      id: renderedChat.agentId,
+      id: renderedChat.employeeId,
       name,
       examplePhrases: chat.examplePhrases,
     };
-  }, [chat.examplePhrases, chat.participants, renderedChat.agentId, storedAgent, storedAgentName]);
+  }, [chat.examplePhrases, chat.participants, renderedChat.employeeId, storedAgent, storedAgentName]);
 
   const shouldMountRuntimeSurface =
     !minimized && (hasActiveVoice || hasPendingLaunch ||
@@ -786,7 +786,7 @@ const MiniChat = memo(function MiniChat({
       : chat.deviceId
         ? [
             {
-              agentId: chat.agentId,
+              employeeId: chat.employeeId,
               deviceId: chat.deviceId,
               sessionId: chat.sessionId,
               displayName: storedAgentName || 'Desktop',
@@ -884,7 +884,7 @@ const MiniChat = memo(function MiniChat({
             onClose={() => {
               onClose(renderedChat);
             }}
-            agentId={renderedChat.agentId}
+            employeeId={renderedChat.employeeId}
             deviceId={chat.deviceId}
             sessionId={chat.sessionId}
             initialSession={conversation ?? undefined}

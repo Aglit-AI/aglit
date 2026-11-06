@@ -32,12 +32,12 @@ export function taskAssignmentAttention(
   const receipt = record(resolveToolPreviewMetadata(tool)?.employeeTask);
   const employee = record(receipt.employee),
     handoff = record(receipt.handoff);
-  const agentId = text(employee.agentId),
+  const employeeId = text(employee.employeeId),
     deviceId = text(employee.deviceId);
   const sessionId = text(employee.sessionId);
   const taskId = text(handoff.task_id);
   if (
-    !agentId ||
+    !employeeId ||
     !deviceId ||
     !sessionId ||
     !taskId
@@ -48,7 +48,7 @@ export function taskAssignmentAttention(
     data: {
       eventId: `task_assignment:${taskId}:${sessionId}`,
       createdAt: new Date(occurredAt).toISOString(),
-      agentId,
+      employeeId,
       deviceId,
       sessionId,
       taskId,

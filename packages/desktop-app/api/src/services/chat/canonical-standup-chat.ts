@@ -7,7 +7,7 @@ import { ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/
 export type CanonicalStandupChatInput = {
   taskId: string;
   deviceId: string;
-  agentId: string;
+  employeeId: string;
   title: string;
   /** Delivered durable chat selected by the task owner; never a provisional run ID. */
   canonicalSessionId?: string;
@@ -38,17 +38,17 @@ export async function ensureCanonicalStandupChat(input: CanonicalStandupChatInpu
   sessionPath: string;
   created: boolean;
 }> {
-  for (const field of ['taskId', 'deviceId', 'agentId'] as const) {
+  for (const field of ['taskId', 'deviceId', 'employeeId'] as const) {
     assertIdentity(input[field], field);
   }
   if (input.canonicalSessionId !== undefined) assertIdentity(input.canonicalSessionId, 'sessionId');
   const bindingKey = createHash('sha256')
-    .update(JSON.stringify([input.deviceId, input.agentId, input.taskId]))
+    .update(JSON.stringify([input.deviceId, input.employeeId, input.taskId]))
     .digest('hex');
   let sessionId =
     input.canonicalSessionId ??
     `standup-${createHash('sha256')
-      .update(JSON.stringify([input.deviceId, input.agentId, input.taskId]))
+      .update(JSON.stringify([input.deviceId, input.employeeId, input.taskId]))
       .digest('hex')
       .slice(0, 40)}`;
   let sessionPath = input.resolveSessionPath(sessionId);
@@ -64,12 +64,12 @@ export async function ensureCanonicalStandupChat(input: CanonicalStandupChatInpu
       );
       const bound = index.bindings?.[bindingKey] ?? Object.values(index.bindings ?? {})
         .slice(0, 1000)
-        .find((entry: any) => entry && ['taskId', 'deviceId', 'agentId'].every(
+        .find((entry: any) => entry && ['taskId', 'deviceId', 'employeeId'].every(
           field => entry[field] === input[field as keyof CanonicalStandupChatInput]
         )) as Record<string, any> | undefined;
       if (
         bound &&
-        ['taskId', 'deviceId', 'agentId'].every(
+        ['taskId', 'deviceId', 'employeeId'].every(
           field => bound[field] === input[field as keyof CanonicalStandupChatInput]
         )
       ) {
@@ -88,7 +88,7 @@ export async function ensureCanonicalStandupChat(input: CanonicalStandupChatInpu
   const identity = {
     taskId: input.taskId,
     deviceId: input.deviceId,
-    agentId: input.agentId,
+    employeeId: input.employeeId,
     sessionId,
   };
   const created = await ensureSessionConfigFile(
@@ -149,7 +149,7 @@ export async function readCanonicalStandupSessionNames(parent: string): Promise<
     if (!reference || typeof reference !== 'object') continue;
     const ref = reference as Record<string, unknown>;
     try {
-      for (const field of ['taskId', 'deviceId', 'agentId', 'sessionId']) {
+      for (const field of ['taskId', 'deviceId', 'employeeId', 'sessionId']) {
         if (typeof ref[field] !== 'string') throw new Error('Invalid reference');
         assertIdentity(ref[field] as string, field);
       }
@@ -161,7 +161,7 @@ export async function readCanonicalStandupSessionNames(parent: string): Promise<
       );
       if (
         config.defaultStarred === true &&
-        ['taskId', 'deviceId', 'agentId', 'sessionId'].every(key => config[key] === ref[key])
+        ['taskId', 'deviceId', 'employeeId', 'sessionId'].every(key => config[key] === ref[key])
       )
         names.push(ref.sessionId as string);
     } catch {

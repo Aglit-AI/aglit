@@ -107,7 +107,7 @@ export class TerminalProvider {
     // Execution completion and complete live evidence are separate outcomes.
     const windowId = typeof result?._meta?.windowId === 'string' ? result._meta.windowId : toolArgs.windowId;
     const stats = typeof windowId === 'string' ? this.terminalService.getSessionStats(windowId) : null;
-    if (!stats || stats.agentId !== context?.agentId || stats.sessionId !== context?.sessionId) return;
+    if (!stats || stats.employeeId !== context?.employeeId || stats.sessionId !== context?.sessionId) return;
     const outputTruncated = stats.outputTruncated === true;
     const outputDeliveryFailed = stats.outputDeliveryFailed === true;
     result._meta = { ...(result._meta || {}), terminalEvidence: {
@@ -177,7 +177,7 @@ export class TerminalProvider {
           {
             ...executionOptions,
             sessionId: context?.sessionId,
-            agentId: context?.agentId,
+            employeeId: context?.employeeId,
             timeout_ms: executionOptions.timeout_ms,
           }
         );

@@ -1,11 +1,11 @@
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import type { CloudflareRealtimeSessionRecord } from './realtime-session-state';
 type CloudflareRealtimeSourceScope = Pick<CloudflareRealtimeSessionRecord, 'deviceId' | 'streamId'>;
-type CloudflareRealtimeScope = CloudflareRealtimeSourceScope & Partial<Pick<CloudflareRealtimeSessionRecord, 'agentId' | 'chatSessionId'>>;
+type CloudflareRealtimeScope = CloudflareRealtimeSourceScope & Partial<Pick<CloudflareRealtimeSessionRecord, 'employeeId' | 'chatSessionId'>>;
 const DAY = 86_400_000;
 const stream = (scope: CloudflareRealtimeSourceScope) => scope.streamId || 'display-1';
 const migrationKey = (scope: CloudflareRealtimeScope, source: boolean) =>
-  JSON.stringify(source ? ['source', stream(scope)] : ['scope', stream(scope), scope.chatSessionId || '', scope.agentId || '']);
+  JSON.stringify(source ? ['source', stream(scope)] : ['scope', stream(scope), scope.chatSessionId || '', scope.employeeId || '']);
 /** Private per-device directory; membership/authorization remain in consolidated middleware. */
 export async function handleRealtimeDirectory(ctx: DurableObjectState, request: Request): Promise<Response> {
   if(request.method!=='POST')return new Response('Method not allowed',{status:405});
@@ -17,16 +17,16 @@ export async function handleRealtimeDirectory(ctx: DurableObjectState, request: 
   if (!body || typeof body !== 'object' || Object.keys(body).some(key => !allowed.includes(key)) ||
       !['read','upsert','import','close'].includes(body.action) || !body.scope || typeof body.scope!=='object' || Array.isArray(body.scope) ||
       typeof body.scope.deviceId!=='string' || !body.scope.deviceId || Object.values(body.scope).some(value=>typeof value!=='string'||value.length>256) ||
-      Object.keys(body.scope).some(key => !['deviceId','streamId','chatSessionId','agentId'].includes(key)) ||
+      Object.keys(body.scope).some(key => !['deviceId','streamId','chatSessionId','employeeId'].includes(key)) ||
       body.source !== undefined && typeof body.source !== 'boolean') return new Response('Invalid directory operation', { status:400 });
   if((body.action==='upsert'||body.action==='import') && (!Array.isArray(body.records)||body.records.length>32||body.records.some(record=>
       !record?.realtimeSessionId||record.deviceId!==body.scope.deviceId||stream(record)!==stream(body.scope)||
-      !['publisher','viewer'].includes(record.participantRole)||!record.chatSessionId||!record.agentId||!Number.isFinite(Date.parse(record.createdAt))||
+      !['publisher','viewer'].includes(record.participantRole)||!record.chatSessionId||!record.employeeId||!Number.isFinite(Date.parse(record.createdAt))||
       record.stateRevision!==undefined&&(!Number.isSafeInteger(record.stateRevision)||record.stateRevision<0))))return new Response('Invalid directory records',{status:400});
   if(body.action==='close'&&(typeof body.sessionId!=='string'||!body.sessionId))return new Response('Invalid session',{status:400});
   const now=Date.now();
-  ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS realtime_directory (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, stream_id TEXT NOT NULL, chat_id TEXT NOT NULL, agent_id TEXT NOT NULL, role TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, revision INTEGER NOT NULL, closed INTEGER NOT NULL, data TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS realtime_directory_scope ON realtime_directory(stream_id, chat_id, agent_id, created_at DESC);
+  ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS realtime_directory (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, stream_id TEXT NOT NULL, chat_id TEXT NOT NULL, employee_id TEXT NOT NULL, role TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, revision INTEGER NOT NULL, closed INTEGER NOT NULL, data TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS realtime_directory_scope ON realtime_directory(stream_id, chat_id, employee_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS realtime_directory_source ON realtime_directory(stream_id, role, created_at DESC);
     CREATE INDEX IF NOT EXISTS realtime_directory_expiry ON realtime_directory(expires_at);
     CREATE TABLE IF NOT EXISTS realtime_directory_imports (scope_key TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
@@ -43,7 +43,7 @@ export async function handleRealtimeDirectory(ctx: DurableObjectState, request: 
     ctx.storage.transactionSync(()=>{
       for(const record of body.records!)ctx.storage.sql.exec(`INSERT INTO realtime_directory VALUES (?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET data=excluded.data, revision=excluded.revision, expires_at=excluded.expires_at
-        WHERE realtime_directory.closed=0 AND excluded.revision>=realtime_directory.revision`,record.realtimeSessionId,record.deviceId,stream(record),record.chatSessionId,record.agentId,record.participantRole,record.createdAt,now+DAY,record.stateRevision??0,0,JSON.stringify(record));
+        WHERE realtime_directory.closed=0 AND excluded.revision>=realtime_directory.revision`,record.realtimeSessionId,record.deviceId,stream(record),record.chatSessionId,record.employeeId,record.participantRole,record.createdAt,now+DAY,record.stateRevision??0,0,JSON.stringify(record));
       if(body.action==='import')ctx.storage.sql.exec('INSERT INTO realtime_directory_imports VALUES (?,?) ON CONFLICT(scope_key) DO UPDATE SET expires_at=excluded.expires_at',migrationKey(body.scope,Boolean(body.source)),now+2*DAY);
     });
   }
@@ -55,7 +55,7 @@ export async function handleRealtimeDirectory(ctx: DurableObjectState, request: 
   const filters=['device_id=?','stream_id=?','closed=0','expires_at>?'];const args:Array<string|number>=[body.scope.deviceId,stream(body.scope),now];
   if(body.source){filters.push("role='publisher'");}else{
     if(body.scope.chatSessionId){filters.push('chat_id=?');args.push(body.scope.chatSessionId);}
-    if(body.scope.agentId){filters.push('agent_id=?');args.push(body.scope.agentId);}
+    if(body.scope.employeeId){filters.push('employee_id=?');args.push(body.scope.employeeId);}
   }
   const records=[...ctx.storage.sql.exec<{data:string}>(`SELECT data FROM realtime_directory WHERE ${filters.join(' AND ')} ORDER BY created_at DESC LIMIT 32`,...args)].map(row=>JSON.parse(row.data));
   return Response.json({initialized,records});

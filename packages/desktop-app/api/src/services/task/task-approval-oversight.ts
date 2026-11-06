@@ -13,9 +13,9 @@ export type TaskApprovalAction =
   | 'reject_pending_tool';
 export type ApprovalScope = {
   task: Task;
-  agentId: string;
+  employeeId: string;
   deviceId: string;
-  employeeId?: string;
+
   delegation?: EmployeeTaskDelegation;
   /** Resolved by the backend feature flag, never a tool input. */
   peerApprovalsEnabled?: boolean;
@@ -67,7 +67,7 @@ export function managerApprovalDenial(
     return 'The task or session is held or stopped; preserve the user decision.';
   if (entry.status !== 'pending') return 'This approval is already resolved.';
   if (entry.pausedType === 'manual') return 'User input requires the original user.';
-  if (entry.agentId !== scope.agentId || entry.sessionId !== session.id)
+  if (entry.employeeId !== scope.employeeId || entry.sessionId !== session.id)
     return 'Pending approval ownership does not match the authorized task session.';
   if (!Number.isFinite(entry.riskScore) || entry.riskScore! < 0 || entry.riskScore! > 100)
     return 'Unknown risk requires user approval.';
@@ -103,7 +103,7 @@ export async function executeTaskApprovalAction(
       if (
         entry.status === 'pending' &&
         entry.pausedType !== 'manual' &&
-        entry.agentId === scope.agentId &&
+        entry.employeeId === scope.employeeId &&
         entry.sessionId === session.id
       )
         approvals.push({ entry, session });
@@ -119,7 +119,7 @@ export async function executeTaskApprovalAction(
         return {
           tool_execution_id: entry.id,
           session_id: session.id,
-          agent_id: scope.agentId,
+          employee_id: scope.employeeId,
           device_id: scope.deviceId,
           ...(scope.employeeId ? { employee_id: scope.employeeId } : {}),
           tool_name: entry.presentation.resolvedToolId || entry.toolName,
@@ -157,7 +157,7 @@ export async function executeTaskApprovalAction(
     if (
       current.id !== entry.id ||
       current.requestedAt !== entry.requestedAt ||
-      current.agentId !== scope.agentId ||
+      current.employeeId !== scope.employeeId ||
       current.sessionId !== session.id ||
       current.status !== 'pending'
     )
@@ -176,7 +176,7 @@ export async function executeTaskApprovalAction(
     task_id: scope.task.id,
     employee_id: delegation.employeeId,
     target_device_id: scope.deviceId,
-    target_agent_id: scope.agentId,
+    target_employee_id: scope.employeeId,
     target_session_id: session.id,
     reason: sanitize(args.reason),
   };
@@ -186,7 +186,7 @@ export async function executeTaskApprovalAction(
     task_id: _task,
     employee_id: _employee,
     target_device_id: _device,
-    target_agent_id: _agent,
+    target_employee_id: _agent,
     target_session_id: _session,
     reason: _reason,
     ...decision_actor

@@ -5,22 +5,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import {
-  CheckCircle2,
-  Download,
-  Eye,
-  GitCompare,
-  Key,
-  Layers,
-  List,
-  Plus,
-  RefreshCw,
-  Trash2,
-  Upload,
-  Volume2,
-  Wrench,
-  XCircle,
-} from 'lucide-react';
+import { CheckCircle2, Download, Eye, Key, Layers, List, Plus, RefreshCw, Trash2, Upload, Volume2, Wrench, XCircle } from 'lucide-react';
 
 import {
   ExecuteToolsBatchIcons,
@@ -47,19 +32,7 @@ export { WaitResponse } from './WaitResponse';
 const truncateText = (value: string, maxLength: number) =>
   value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
 
-const formatChangeValue = (value: unknown, maxLength = 80) => {
-  if (value === null) return 'null';
-  if (value === undefined) return 'undefined';
-  if (typeof value === 'string') {
-    return value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
-  }
-  try {
-    const json = JSON.stringify(value);
-    return json.length > maxLength ? `${json.slice(0, maxLength)}...` : json;
-  } catch {
-    return String(value);
-  }
-};
+
 
 const formatInlineValue = (value: unknown, maxLength = 180) => {
   if (value === null || value === undefined || value === '') return null;
@@ -77,16 +50,7 @@ const formatInlineValue = (value: unknown, maxLength = 180) => {
   return normalized.length > maxLength ? `${normalized.slice(0, maxLength)}...` : normalized;
 };
 
-const formatJsonBlock = (value: unknown, maxLength = 1400) => {
-  if (value === null || value === undefined || value === '') return null;
-  try {
-    const json = JSON.stringify(value, null, 2);
-    if (!json) return null;
-    return json.length > maxLength ? `${json.slice(0, maxLength)}...` : json;
-  } catch {
-    return String(value);
-  }
-};
+
 
 const extractContentText = (content: unknown): string | null => {
   if (!Array.isArray(content)) return null;
@@ -137,7 +101,7 @@ const AgentSummaryCard = ({ agent }: { agent: unknown }) => {
   if (!record) return null;
   const id =
     (typeof record.id === 'string' && record.id) ||
-    (typeof record.agentId === 'string' && record.agentId) ||
+    (typeof record.employeeId === 'string' && record.employeeId) ||
     undefined;
   const name = typeof record.name === 'string' ? record.name : 'Unnamed Agent';
   const shortDescription =
@@ -152,8 +116,8 @@ const AgentSummaryCard = ({ agent }: { agent: unknown }) => {
   const importSource = toAgentRecord(record.importSource);
   const sourceUrl =
     typeof importSource?.sourceUrl === 'string' ? importSource.sourceUrl : undefined;
-  const externalAgentId =
-    typeof importSource?.externalAgentId === 'string' ? importSource.externalAgentId : undefined;
+  const externalEmployeeId =
+    typeof importSource?.externalEmployeeId === 'string' ? importSource.externalEmployeeId : undefined;
   const importedAt =
     typeof importSource?.importedAt === 'string' ? importSource.importedAt : undefined;
   return (
@@ -190,9 +154,9 @@ const AgentSummaryCard = ({ agent }: { agent: unknown }) => {
           )}
         </div>
       )}
-      {(sourceUrl || externalAgentId || importedAt) && (
+      {(sourceUrl || externalEmployeeId || importedAt) && (
         <div className="mt-3 text-[11px] text-slate-400">
-          Imported {externalAgentId ? `from ${externalAgentId}` : ''}
+          Imported {externalEmployeeId ? `from ${externalEmployeeId}` : ''}
           {sourceUrl ? ` · ${sourceUrl}` : ''}
           {importedAt ? ` · ${importedAt}` : ''}
         </div>
@@ -322,33 +286,7 @@ const TaskCard = ({
 const toRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 
-const extractToolScript = (args: Record<string, unknown>): string | null => {
-  if (typeof args.script === 'string' && args.script.trim()) {
-    return args.script;
-  }
 
-  const proposedTool =
-    args.proposedTool && typeof args.proposedTool === 'object'
-      ? (args.proposedTool as Record<string, unknown>)
-      : null;
-
-  const files =
-    proposedTool?.files && typeof proposedTool.files === 'object'
-      ? (proposedTool.files as Record<string, unknown>)
-      : null;
-
-  if (!files) return null;
-
-  const mainScript = files['main.sh'];
-  if (typeof mainScript === 'string' && mainScript.trim()) {
-    return mainScript;
-  }
-
-  const firstScript = Object.values(files).find(
-    value => typeof value === 'string' && value.trim().length > 0
-  );
-  return typeof firstScript === 'string' ? firstScript : null;
-};
 
 // p1_system respond_to_user
 export const FinalizeMessageResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
@@ -705,7 +643,7 @@ UpdateSystemResponse.displayName = 'UpdateSystemResponse';
 export const CreateApiKeyResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const output = extractTypedOutput<{
-    agentId?: string;
+    employeeId?: string;
     keyId?: string;
     name?: string;
     key?: string;
@@ -723,7 +661,7 @@ export const CreateApiKeyResponse = memo(({ isError, result, _meta }: ToolRespon
       </div>
       <KeyValueGrid
         rows={[
-          { label: t('toolResponse.labels.agent'), value: output?.agentId, mono: true },
+          { label: t('toolResponse.labels.agent'), value: output?.employeeId, mono: true },
           { label: t('toolResponse.labels.keyId'), value: output?.keyId, mono: true },
           { label: t('toolResponse.labels.name'), value: output?.name },
           { label: t('toolResponse.labels.created'), value: output?.createdAt, mono: true },
@@ -739,7 +677,7 @@ export const PublishPublicChatResponse = memo(({ isError, result, _meta }: ToolR
   const { t } = useTypedTranslation();
   const output = extractTypedOutput<{
     success?: boolean;
-    agentId?: string;
+    employeeId?: string;
     publicChatUrl?: string;
     tunnelUrl?: string;
     status?: string;
@@ -761,7 +699,7 @@ export const PublishPublicChatResponse = memo(({ isError, result, _meta }: ToolR
       <KeyValueGrid
         rows={[
           { label: t('toolResponse.labels.status'), value: output?.status },
-          { label: t('toolResponse.labels.agent'), value: output?.agentId, mono: true },
+          { label: t('toolResponse.labels.agent'), value: output?.employeeId, mono: true },
           { label: t('toolResponse.labels.tunnel'), value: output?.tunnelUrl, mono: true },
         ]}
       />
@@ -772,7 +710,7 @@ PublishPublicChatResponse.displayName = 'PublishPublicChatResponse';
 
 export const UnpublishPublicChatResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
-  const output = extractTypedOutput<{ success?: boolean; agentId?: string; status?: string }>(
+  const output = extractTypedOutput<{ success?: boolean; employeeId?: string; status?: string }>(
     result,
     _meta
   );
@@ -788,7 +726,7 @@ export const UnpublishPublicChatResponse = memo(({ isError, result, _meta }: Too
       <KeyValueGrid
         rows={[
           { label: t('toolResponse.labels.status'), value: output?.status },
-          { label: t('toolResponse.labels.agent'), value: output?.agentId, mono: true },
+          { label: t('toolResponse.labels.agent'), value: output?.employeeId, mono: true },
         ]}
       />
     </div>
@@ -952,7 +890,7 @@ export const InspectTaskRunsResponse = memo(
       success?: boolean;
       action?: string;
       taskId?: string;
-      agentId?: string;
+      employeeId?: string;
       runs?: TaskRunPreview[];
       run?: TaskRunPreview;
       task?: {

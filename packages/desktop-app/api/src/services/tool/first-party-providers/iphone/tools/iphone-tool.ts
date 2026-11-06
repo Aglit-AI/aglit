@@ -196,7 +196,7 @@ export class IphoneTool extends BaseTool {
           'wake',
           'unlock',
         ].includes(action) &&
-        context?.agentId &&
+        context?.employeeId &&
         context.sessionId &&
         context.sessionId !== 'hidden' &&
         context.persistExecution !== false &&
@@ -895,9 +895,9 @@ export class IphoneTool extends BaseTool {
     context?: ToolExecutionContext
   ): { outputPath: string; sessionAssetUri: string } | null {
     const sessionId = typeof context?.sessionId === 'string' ? context.sessionId.trim() : '';
-    const agentId = typeof context?.agentId === 'string' ? context.agentId.trim() : '';
+    const employeeId = typeof context?.employeeId === 'string' ? context.employeeId.trim() : '';
     if (
-      !agentId ||
+      !employeeId ||
       !sessionId ||
       sessionId === 'hidden' ||
       context?.persistExecution === false ||
@@ -905,12 +905,12 @@ export class IphoneTool extends BaseTool {
     ) {
       return null;
     }
-    const safeAgentId = sanitizePathPart(agentId);
+    const safeEmployeeId = sanitizePathPart(employeeId);
     const safeSessionId = sanitizePathPart(sessionId);
     const sessionDir = path.join(
       defaultUserDataPath(),
       'agents',
-      safeAgentId,
+      safeEmployeeId,
       'sessions',
       safeSessionId
     );
@@ -918,7 +918,7 @@ export class IphoneTool extends BaseTool {
     return {
       outputPath: path.join(sessionDir, 'iphone', fileName),
       sessionAssetUri:
-        `/session-assets/${encodeURIComponent(safeAgentId)}/${encodeURIComponent(safeSessionId)}` +
+        `/session-assets/${encodeURIComponent(safeEmployeeId)}/${encodeURIComponent(safeSessionId)}` +
         `/iphone/${encodeURIComponent(fileName)}`,
     };
   }

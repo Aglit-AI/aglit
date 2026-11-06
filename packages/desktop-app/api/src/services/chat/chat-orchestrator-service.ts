@@ -118,7 +118,7 @@ const normalizeRequestedProviderModel = (
 import {
   ActiveSessionSnapshot,
   AgentConfig,
-  isHiddenAgentId,
+  isHiddenEmployeeId,
   isHiddenSessionId,
   Provider,
   ProviderReasoningEffort,
@@ -188,7 +188,7 @@ export type { ActiveSessionSnapshot };
 
 export interface ProviderInvocationRequest {
   provider: ProviderIdentifier;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionPath: string;
   prompt?: string;
@@ -251,7 +251,7 @@ export interface ProviderInvocationHandle {
 
 interface ProviderInvocationRegistryEntry {
   process?: { kill: (signal?: NodeJS.Signals) => void };
-  agentId: string;
+  employeeId: string;
   startTime: number;
   lastUserMessageAt?: number;
   sessionId?: string;
@@ -482,15 +482,15 @@ const activeProviderInvocations = hmrState.activeProviderInvocations;
 const lastToolEventSignature = hmrState.lastToolEventSignature;
 const sessionEventStream = hmrState.sessionEventStream ??= new SessionEventStream({ subscribers: hmrState.sessionEventSubscribers });
 const sessionEventSubscribers = sessionEventStream.subscribers;
-const sessionReplayKey = (agentId: string, sessionId: string) => JSON.stringify([agentId, sessionId]);
-export function subscribeSessionEvents(sessionId: string, subscriber: SessionEventSubscriber, cursor: string | undefined, agentId: string) {
-  return sessionEventStream.subscribe(sessionReplayKey(agentId, sessionId), subscriber, cursor);
+const sessionReplayKey = (employeeId: string, sessionId: string) => JSON.stringify([employeeId, sessionId]);
+export function subscribeSessionEvents(sessionId: string, subscriber: SessionEventSubscriber, cursor: string | undefined, employeeId: string) {
+  return sessionEventStream.subscribe(sessionReplayKey(employeeId, sessionId), subscriber, cursor);
 }
-export function captureSessionEvent(agentId: string, sessionId: string, event: Record<string, unknown>) {
-  return sessionEventStream.capture(sessionReplayKey(agentId, sessionId), event);
+export function captureSessionEvent(employeeId: string, sessionId: string, event: Record<string, unknown>) {
+  return sessionEventStream.capture(sessionReplayKey(employeeId, sessionId), event);
 }
-export function sessionEventReplayState(sessionId: string, cursor: string | undefined, agentId: string) {
-  return sessionEventStream.replay(sessionReplayKey(agentId, sessionId), cursor);
+export function sessionEventReplayState(sessionId: string, cursor: string | undefined, employeeId: string) {
+  return sessionEventStream.replay(sessionReplayKey(employeeId, sessionId), cursor);
 }
 const sessionAutoApproveOverrides = hmrState.sessionAutoApproveOverrides;
 
@@ -561,7 +561,7 @@ const readAutomaticProviderTaskIds = (
 
 export interface ResidentProviderInvocation {
   streamId: string;
-  agentId?: string;
+  employeeId?: string;
   sessionId?: string;
   taskId?: string;
   sessionPath?: string;
@@ -784,7 +784,7 @@ const activeSessionsChangeListeners = new Set<(reason: ActiveSessionsChangeReaso
  */
 export type GlobalSessionEventSubscriber = (
   sessionId: string,
-  agentId: string | undefined,
+  employeeId: string | undefined,
   event: Record<string, unknown>
 ) => void;
 
@@ -807,9 +807,9 @@ export function unsubscribeFromGlobalSessionEvents(subscriber: GlobalSessionEven
 const broadcastSessionEventToSessionSubscribers = (
   sessionId: string,
   event: Record<string, unknown>,
-  ownerAgentId?: string
+  ownerEmployeeId?: string
 ): boolean => {
-  if (ownerAgentId) return sessionEventStream.publish(sessionReplayKey(ownerAgentId, sessionId), event);
+  if (ownerEmployeeId) return sessionEventStream.publish(sessionReplayKey(ownerEmployeeId, sessionId), event);
   // A publisher without an original owner can request a scoped reread, never disclose a payload.
   let emitted = false;
   for (const [key, subscribers] of sessionEventSubscribers) {
@@ -860,7 +860,7 @@ export function removeSessionEventSubscriber(
  */
 export function broadcastSessionEventGlobally(
   sessionId: string,
-  agentId: string | undefined,
+  employeeId: string | undefined,
   event: Record<string, unknown>
 ): void {
   // Only broadcast certain event types that are important for global listeners
@@ -892,7 +892,7 @@ export function broadcastSessionEventGlobally(
   const staleSubscribers: GlobalSessionEventSubscriber[] = [];
   for (const subscriber of globalSessionEventSubscribers) {
     try {
-      subscriber(sessionId, agentId, event);
+      subscriber(sessionId, employeeId, event);
     } catch (error) {
       console.error('[GlobalSessionEvent] Subscriber error:', error);
       staleSubscribers.push(subscriber);
@@ -1030,11 +1030,11 @@ const shouldTrackDesktopActivity = (event: Record<string, unknown>): boolean => 
 };
 
 const recordDesktopActivityForSession = (
-  agentId: string | undefined,
+  employeeId: string | undefined,
   sessionId: string | undefined,
   eventType?: string
 ): void => {
-  if (!agentId || !sessionId) {
+  if (!employeeId || !sessionId) {
     return;
   }
   const desktopService = getDesktopServiceForActivity();
@@ -1042,7 +1042,7 @@ const recordDesktopActivityForSession = (
     return;
   }
   try {
-    desktopService.markSessionActivity(agentId, sessionId, eventType);
+    desktopService.markSessionActivity(employeeId, sessionId, eventType);
   } catch (error) {
     console.warn('⚠️ [ChatOrchestratorService] Failed to record desktop stream activity:', error);
   }
@@ -1106,7 +1106,7 @@ const PERSISTED_INVOCATION_FULL_REFRESH_INTERVAL_MS = 60_000;
 
 interface PersistedInvocationEntry {
   streamId: string;
-  agentId: string;
+  employeeId: string;
   sessionId?: string;
   taskId?: string;
   sessionPath?: string;
@@ -1180,7 +1180,7 @@ const persistActiveInvocationRecord = (
   try {
     const record: PersistedInvocationEntry = {
       streamId,
-      agentId: entry.agentId,
+      employeeId: entry.employeeId,
       sessionId: entry.sessionId,
       taskId: entry.taskId,
       sessionPath: entry.sessionPath,
@@ -1484,7 +1484,7 @@ export const getResidentProviderInvocations = (
     if (!entry.pid || !isProcessAlive(entry.pid)) continue;
     residentByPid.set(entry.pid, {
       streamId,
-      agentId: entry.agentId,
+      employeeId: entry.employeeId,
       sessionId: entry.sessionId,
       taskId: entry.taskId,
       sessionPath: entry.sessionPath,
@@ -1512,7 +1512,7 @@ export const getResidentProviderInvocations = (
     if (!record.pid || !isProcessAlive(record.pid) || residentByPid.has(record.pid)) continue;
     residentByPid.set(record.pid, {
       streamId: record.streamId,
-      agentId: record.agentId,
+      employeeId: record.employeeId,
       sessionId: record.sessionId,
       taskId: record.taskId,
       sessionPath: record.sessionPath,
@@ -1596,13 +1596,13 @@ const resolvePersistedInvocationSessionPath = (record: PersistedInvocationEntry)
   if (typeof record.sessionPath === 'string' && record.sessionPath.trim().length > 0) {
     return record.sessionPath.trim();
   }
-  if (!record.agentId || !record.sessionId) {
+  if (!record.employeeId || !record.sessionId) {
     return null;
   }
   return path.join(
     PathManager.getUserDataPath(),
     'agents',
-    record.agentId,
+    record.employeeId,
     'sessions',
     record.sessionId
   );
@@ -1679,16 +1679,16 @@ export interface ProviderSessionReleaseResult {
 /** Leave the native owner intact until its reply result and successful turn are recorded. */
 export const deferNativePendingTodoReply = async (
   sessionId: string,
-  agentId: string
+  employeeId: string
 ): Promise<boolean> => {
   const { PausedToolService } = await import('../../runtime/desktop-approvals');
   // Read current ownership and holds after the asynchronous dependency load.
   const entry = Array.from(activeProviderInvocations.values()).find(value =>
-    value.agentId === agentId && value.sessionId === sessionId && value.status === 'active');
+    value.employeeId === employeeId && value.sessionId === sessionId && value.status === 'active');
   if (!entry || entry.prewarm || entry.pausedByUser || entry.awaitingUserMessage ||
     entry.hasPendingApproval || !entry.sessionPath ||
     wasSessionUserCancelled(sessionId) || wasSessionClarificationRequested(sessionId) ||
-    isSessionPersistentlyTerminal(sessionId, entry.agentId, entry.sessionPath) ||
+    isSessionPersistentlyTerminal(sessionId, entry.employeeId, entry.sessionPath) ||
     isSessionProviderExplicitlyReleased(sessionId)) return false;
   const mailbox = container.resolve(PendingUserMessageService);
   if (!mailbox.usesNativeUserInput(sessionId)) return false;
@@ -1723,7 +1723,7 @@ export const releaseProviderInvocationsForSession = async (
     recordsByStreamId.set(streamId, {
       ...(recordsByStreamId.get(streamId) ?? {}),
       streamId,
-      agentId: entry.agentId,
+      employeeId: entry.employeeId,
       sessionId: entry.sessionId,
       sessionPath: entry.sessionPath,
       startTime: entry.startTime,
@@ -1933,7 +1933,7 @@ export const coldStopPersistedProviderInvocation = (
     (current
       ? ({
           streamId,
-          agentId: current.agentId,
+          employeeId: current.employeeId,
           sessionId: current.sessionId,
           sessionPath: current.sessionPath,
           startTime: current.startTime,
@@ -2015,7 +2015,7 @@ export const hasProviderInvocationOwnerForSession = (sessionId: string): boolean
     record.sessionId === sessionId && record.provider === 'codex' && record.status === 'stopped' &&
     record.awaitingUserMessage === true && isProcessAlive(record.pid) &&
     !(record.ownerProcessPid === process.pid && typeof record.pid === 'number' &&
-      isOwnedResidentCodexProcess(sessionId, record.agentId, record.pid, true));
+      isOwnedResidentCodexProcess(sessionId, record.employeeId, record.pid, true));
   // Only this process can reattach its captured original owner. A different
   // generation must explicitly release it; a parked row is never a vacant PID.
   if (exactRecord && parkedNativeOwner(exactRecord)) return true;
@@ -2050,7 +2050,7 @@ export interface SessionEventOwner {
   pid: number;
   mainPort: number;
   remotePort: number;
-  sessions: Array<{ agentId: string; sessionId: string; providerPid: number }>;
+  sessions: Array<{ employeeId: string; sessionId: string; providerPid: number }>;
 }
 
 export const getSessionEventOwners = async (): Promise<SessionEventOwner[]> => {
@@ -2075,7 +2075,7 @@ export const getSessionEventOwners = async (): Promise<SessionEventOwner[]> => {
   const owners = new Map<number, SessionEventOwner>();
   for (const record of readPersistedInvocationRecords()) {
     if (
-      !record.agentId ||
+      !record.employeeId ||
       !record.sessionId ||
       record.provider === 'task' ||
       (record.status && record.status !== 'active' && record.status !== 'releasing') ||
@@ -2105,7 +2105,7 @@ export const getSessionEventOwners = async (): Promise<SessionEventOwner[]> => {
       owners.set(record.ownerProcessPid, owner);
     }
     owner.sessions.push({
-      agentId: record.agentId,
+      employeeId: record.employeeId,
       sessionId: record.sessionId,
       providerPid: record.pid!,
     });
@@ -2114,11 +2114,11 @@ export const getSessionEventOwners = async (): Promise<SessionEventOwner[]> => {
 };
 
 export const getSessionEventOwnerPorts = async (
-  agentId: string,
+  employeeId: string,
   sessionId: string
 ): Promise<SessionEventOwner | null> =>
   (await getSessionEventOwners()).find(owner =>
-    owner.sessions.some(session => session.agentId === agentId && session.sessionId === sessionId)
+    owner.sessions.some(session => session.employeeId === employeeId && session.sessionId === sessionId)
   ) ?? null;
 
 const readJsonObjectFile = (filePath: string): Record<string, unknown> | null => {
@@ -2198,12 +2198,12 @@ export function registerProviderInvocation(
   const existing = activeProviderInvocations.get(streamId);
   const targetSessionId = entry.sessionId ?? existing?.sessionId;
   const sameKeyOriginalCodex = Boolean(existing && targetSessionId && entry.provider === 'codex' &&
-    existing.provider === 'codex' && existing.agentId === entry.agentId &&
+    existing.provider === 'codex' && existing.employeeId === entry.employeeId &&
     existing.sessionId === targetSessionId && typeof existing.pid === 'number' &&
-    isOwnedResidentCodexProcess(targetSessionId, entry.agentId, existing.pid));
+    isOwnedResidentCodexProcess(targetSessionId, entry.employeeId, existing.pid));
   if (sameKeyOriginalCodex && options.preserveIdleCodex === true && !entry.pid &&
       existing?.status === 'stopped' && existing.awaitingUserMessage === true &&
-      isOwnedResidentCodexProcess(targetSessionId!, entry.agentId, existing.pid!, true)) {
+      isOwnedResidentCodexProcess(targetSessionId!, entry.employeeId, existing.pid!, true)) {
     // A request without a separate stream ID shares this key. Keep the original
     // parked owner intact until the manager proves and returns its next handle.
     return;
@@ -2221,10 +2221,10 @@ export function registerProviderInvocation(
       if (resident.sessionId !== targetSessionId) continue;
       inheritedPausedByUser ||= resident.pausedByUser === true;
       const originalResident = entry.provider === 'codex' && resident.provider === 'codex' &&
-        resident.agentId === entry.agentId && typeof resident.pid === 'number' &&
-        isOwnedResidentCodexProcess(targetSessionId, entry.agentId, resident.pid) &&
+        resident.employeeId === entry.employeeId && typeof resident.pid === 'number' &&
+        isOwnedResidentCodexProcess(targetSessionId, entry.employeeId, resident.pid) &&
         (entry.pid === resident.pid || options.preserveIdleCodex === true &&
-          isOwnedResidentCodexProcess(targetSessionId, entry.agentId, resident.pid, true));
+          isOwnedResidentCodexProcess(targetSessionId, entry.employeeId, resident.pid, true));
       if (!originalResident) inheritedFinalized ||= resident.finalized === true;
     }
   }
@@ -2245,10 +2245,10 @@ export function registerProviderInvocation(
       }
       if (existingEntry.sessionId === targetSessionId) {
         const originalCodex = existingEntry.provider === 'codex' && entry.provider === 'codex' &&
-          existingEntry.agentId === entry.agentId && typeof existingEntry.pid === 'number' &&
-          isOwnedResidentCodexProcess(targetSessionId, entry.agentId, existingEntry.pid);
+          existingEntry.employeeId === entry.employeeId && typeof existingEntry.pid === 'number' &&
+          isOwnedResidentCodexProcess(targetSessionId, entry.employeeId, existingEntry.pid);
         if (originalCodex && options.preserveIdleCodex && !entry.pid && existingEntry.awaitingUserMessage === true &&
-            isOwnedResidentCodexProcess(targetSessionId, entry.agentId, existingEntry.pid!, true)) continue;
+            isOwnedResidentCodexProcess(targetSessionId, entry.employeeId, existingEntry.pid!, true)) continue;
         if (originalCodex && entry.pid === existingEntry.pid) {
           inheritedCodexSessionId ??= existingEntry.codexSessionId;
           unregisterProviderInvocation(existingStreamId, {persist: false});
@@ -2550,7 +2550,7 @@ export function terminatePausedSession(
     entry.pausedAt = undefined;
     persistActiveInvocationRecord(streamId, entry);
     if (reason === 'resume') {
-      void clearSessionTerminalState(sessionId, entry.agentId, entry.sessionPath);
+      void clearSessionTerminalState(sessionId, entry.employeeId, entry.sessionPath);
     }
 
     const pid = entry.pid;
@@ -2609,7 +2609,7 @@ export function resumePausedSession(sessionId: string, message?: string): { resu
       entry.lastUserMessageAt = now;
     }
     persistActiveInvocationRecord(streamId, entry);
-    void clearSessionTerminalState(sessionId, entry.agentId, entry.sessionPath);
+    void clearSessionTerminalState(sessionId, entry.employeeId, entry.sessionPath);
 
     const pid = entry.pid;
     if (pid && process.platform !== 'win32') {
@@ -2647,7 +2647,7 @@ export function killProviderInvocation(
     return false;
   }
 
-  const { process: processHandle, agentId, terminate } = entry;
+  const { process: processHandle, employeeId, terminate } = entry;
   const pid = entry.pid;
 
   try {
@@ -2715,8 +2715,8 @@ export function killProviderInvocation(
     // Stop all live streams (desktop, browser, terminal) for this session
     // This prevents CPU leak from capture loops continuing after session stop
     const sessionId = entry.sessionId;
-    if (agentId && sessionId) {
-      void stopLiveStreamsForSession(agentId, sessionId);
+    if (employeeId && sessionId) {
+      void stopLiveStreamsForSession(employeeId, sessionId);
     }
 
     // Keep session in registry with 'stopped' status for replay purposes
@@ -2815,7 +2815,7 @@ export function killAllProviderInvocations(
  * Stop all live streams (desktop, browser, terminal) for a session.
  * This is called when a session is terminated to prevent resource leaks.
  */
-async function stopLiveStreamsForSession(agentId: string, sessionId: string): Promise<void> {
+async function stopLiveStreamsForSession(employeeId: string, sessionId: string): Promise<void> {
   try {
     // Clear pending approval indicator so UI doesn't show "pending" after stop
     setSessionPendingApproval(sessionId, false);
@@ -2827,7 +2827,7 @@ async function stopLiveStreamsForSession(agentId: string, sessionId: string): Pr
 
     if (desktopService) {
       try {
-        await desktopService.stopDesktopStreamsForSession(agentId, sessionId);
+        await desktopService.stopDesktopStreamsForSession(employeeId, sessionId);
       } catch (error) {
         console.warn(
           `⚠️ [stopLiveStreamsForSession] Failed to stop desktop streams for session ${sessionId}:`,
@@ -2857,7 +2857,7 @@ async function stopLiveStreamsForSession(agentId: string, sessionId: string): Pr
       : null;
     if (cameraService) {
       try {
-        await cameraService.stopStreamsForSession(agentId, sessionId);
+        await cameraService.stopStreamsForSession(employeeId, sessionId);
       } catch (error) {
         console.warn(
           `⚠️ [stopLiveStreamsForSession] Failed to stop camera streams for ${sessionId}:`,
@@ -2892,7 +2892,7 @@ async function stopLiveStreamsForSession(agentId: string, sessionId: string): Pr
 }
 
 async function adjustDesktopCapturesForSession(
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   shouldPause: boolean
 ): Promise<void> {
@@ -2902,8 +2902,8 @@ async function adjustDesktopCapturesForSession(
       : null;
     if (desktopService) {
       if (!shouldPause) {
-        await desktopService.resumeDesktopStreamsForSession(agentId, sessionId);
-        desktopService.markSessionActivity(agentId, sessionId, 'approval-resolved');
+        await desktopService.resumeDesktopStreamsForSession(employeeId, sessionId);
+        desktopService.markSessionActivity(employeeId, sessionId, 'approval-resolved');
       }
     }
   } catch (error) {
@@ -2926,7 +2926,7 @@ export function getActiveProviderInvocations(
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     // Filter out hidden agents and sessions unless explicitly requested
     if (!includeHidden) {
-      if (isHiddenAgentId(entry.agentId) || isHiddenSessionId(entry.sessionId)) {
+      if (isHiddenEmployeeId(entry.employeeId) || isHiddenSessionId(entry.sessionId)) {
         continue;
       }
       if (entry.hiddenUntilUserMessage === true) {
@@ -2934,11 +2934,12 @@ export function getActiveProviderInvocations(
       }
     }
     const terminalReason = entry.sessionId
-      ? readSessionTerminalReason(entry.sessionId, entry.agentId, entry.sessionPath, entry.startTime)
+      ? readSessionTerminalReason(entry.sessionId, entry.employeeId, entry.sessionPath, entry.startTime)
       : null;
     result.push({
       streamId,
-      agentId: entry.agentId,
+      taskId: entry.taskId,
+      employeeId: entry.employeeId,
       sessionId: entry.sessionId,
       startTime: entry.startTime,
       status: terminalReason
@@ -2992,7 +2993,7 @@ export function getActiveProviderInvocations(
     }
     if (
       !includeHidden &&
-      (isHiddenAgentId(record.agentId) ||
+      (isHiddenEmployeeId(record.employeeId) ||
         isHiddenSessionId(sessionId) ||
         record.hiddenUntilUserMessage === true)
     ) {
@@ -3000,13 +3001,13 @@ export function getActiveProviderInvocations(
     }
     const terminalReason = readSessionTerminalReason(
       sessionId,
-      record.agentId,
+      record.employeeId,
       resolvePersistedInvocationSessionPath(record),
       record.startTime
     );
     result.push({
       streamId: record.streamId,
-      agentId: record.agentId,
+      employeeId: record.employeeId,
       sessionId,
       startTime: record.startTime,
       status: terminalReason ? 'ended' : 'active',
@@ -3176,7 +3177,7 @@ export function setSessionPendingApproval(
   hasPendingApproval: boolean,
   options?: {
     pausedAction?: SessionPausedAction | null;
-    agentId?: string | null;
+    employeeId?: string | null;
     agentName?: string | null;
     title?: string | null;
     provider?: string | null;
@@ -3212,8 +3213,8 @@ export function setSessionPendingApproval(
       }
       // Broadcast the change to SSE clients
       notifyActiveSessionsChanged('session-refresh');
-      if (entry.agentId) {
-        void adjustDesktopCapturesForSession(entry.agentId, sessionId, hasNativePendingApproval);
+      if (entry.employeeId) {
+        void adjustDesktopCapturesForSession(entry.employeeId, sessionId, hasNativePendingApproval);
       }
       if (!hasPendingApproval && entry.syntheticPendingApproval) {
         for (const [streamId, candidate] of activeProviderInvocations.entries()) {
@@ -3228,10 +3229,10 @@ export function setSessionPendingApproval(
   }
   if (hasPendingApproval) {
     const pausedAction = options?.pausedAction ?? null;
-    const syntheticAgentId =
-      pausedAction?.agentId ??
-      (typeof options?.agentId === 'string' && options.agentId.trim().length > 0
-        ? options.agentId.trim()
+    const syntheticEmployeeId =
+      pausedAction?.employeeId ??
+      (typeof options?.employeeId === 'string' && options.employeeId.trim().length > 0
+        ? options.employeeId.trim()
         : 'root-agent');
     const syntheticTitle =
       (typeof options?.title === 'string' && options.title.trim().length > 0
@@ -3240,7 +3241,7 @@ export function setSessionPendingApproval(
       pausedAction?.tool?.presentation?.displayName ??
       'Pending approval';
     const syntheticEntry: ProviderInvocationRegistryEntry = {
-      agentId: syntheticAgentId,
+      employeeId: syntheticEmployeeId,
       sessionId,
       startTime:
         options?.startTime ??
@@ -3264,8 +3265,8 @@ export function setSessionPendingApproval(
       `ℹ️ [ChatOrchestratorService] Created synthetic pending-approval session entry for ${sessionId}`
     );
     notifyActiveSessionsChanged('session-refresh');
-    if (syntheticEntry.agentId) {
-      void adjustDesktopCapturesForSession(syntheticEntry.agentId, sessionId, true);
+    if (syntheticEntry.employeeId) {
+      void adjustDesktopCapturesForSession(syntheticEntry.employeeId, sessionId, true);
     }
     return true;
   }
@@ -3604,14 +3605,14 @@ export function broadcastToSubscribers(streamId: string, event: Record<string, u
     return false;
   }
 
-  if (entry.sessionId && entry.agentId) event = sessionEventStream.capture(sessionReplayKey(entry.agentId, entry.sessionId), event);
+  if (entry.sessionId && entry.employeeId) event = sessionEventStream.capture(sessionReplayKey(entry.employeeId, entry.sessionId), event);
 
   // A mounted chat owns a session subscription across provider turns. An idle
   // connection may not have attached to this replacement invocation's stream yet.
   // Deliver to both sets once, using the registered owner rather than event claims.
   const subscribers = new Set([
     ...(entry.subscribers ?? []),
-    ...(entry.sessionId && entry.agentId ? (sessionEventSubscribers.get(sessionReplayKey(entry.agentId, entry.sessionId)) ?? []) : []),
+    ...(entry.sessionId && entry.employeeId ? (sessionEventSubscribers.get(sessionReplayKey(entry.employeeId, entry.sessionId)) ?? []) : []),
   ]);
   subscribers.delete(entry.writeEvent as SessionEventSubscriber);
   let emitted = false;
@@ -3641,8 +3642,8 @@ export function emitEventToProcess(streamId: string, event: Record<string, unkno
   }
 
   const eventType = typeof event?.type === 'string' ? event.type : undefined;
-  if (shouldTrackDesktopActivity(event) && entry.agentId && entry.sessionId) {
-    recordDesktopActivityForSession(entry.agentId, entry.sessionId, eventType);
+  if (shouldTrackDesktopActivity(event) && entry.employeeId && entry.sessionId) {
+    recordDesktopActivityForSession(entry.employeeId, entry.sessionId, eventType);
   }
 
   let emitted = false;
@@ -3678,17 +3679,17 @@ export function emitEventToProcess(streamId: string, event: Record<string, unkno
 export function emitEventToSession(
   sessionId: string | undefined,
   event: Record<string, unknown>,
-  ownerAgentId?: string
+  ownerEmployeeId?: string
 ): boolean {
   if (!sessionId) {
     return false;
   }
 
-  if (!ownerAgentId) {
+  if (!ownerEmployeeId) {
     const owners = new Set([...activeProviderInvocations.values()]
-      .filter(entry => entry.sessionId === sessionId).map(entry => entry.agentId).filter(Boolean));
+      .filter(entry => entry.sessionId === sessionId).map(entry => entry.employeeId).filter(Boolean));
     if (owners.size > 1) return broadcastSessionEventToSessionSubscribers(sessionId, { type: 'history_refresh' });
-    if (owners.size === 1) ownerAgentId = [...owners][0];
+    if (owners.size === 1) ownerEmployeeId = [...owners][0];
   }
 
   if (!Object.prototype.hasOwnProperty.call(event, '__serverTiming')) {
@@ -3750,9 +3751,9 @@ export function emitEventToSession(
 
   // Try direct lookup by sessionId as key first
   const directEntry = activeProviderInvocations.get(sessionId);
-  if (directEntry && (!ownerAgentId || directEntry.agentId === ownerAgentId)) {
+  if (directEntry && (!ownerEmployeeId || directEntry.employeeId === ownerEmployeeId)) {
     // Also broadcast to global subscribers (active sessions stream)
-    broadcastSessionEventGlobally(sessionId, directEntry.agentId, event);
+    broadcastSessionEventGlobally(sessionId, directEntry.employeeId, event);
     const result = emitEventToProcess(sessionId, event);
     if (event.type === 'remote_camera_request') {
       console.log(
@@ -3766,9 +3767,9 @@ export function emitEventToSession(
   // Note: We return after the first match to avoid emitting the same event multiple times
   // if there are multiple stream entries for the same session
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
-    if (entry.sessionId === sessionId && (!ownerAgentId || entry.agentId === ownerAgentId)) {
+    if (entry.sessionId === sessionId && (!ownerEmployeeId || entry.employeeId === ownerEmployeeId)) {
       // Also broadcast to global subscribers (active sessions stream)
-      broadcastSessionEventGlobally(sessionId, entry.agentId, event);
+      broadcastSessionEventGlobally(sessionId, entry.employeeId, event);
       const result = emitEventToProcess(streamId, event);
       if (event.type === 'remote_camera_request') {
         console.log(
@@ -3778,7 +3779,7 @@ export function emitEventToSession(
       return result;
     }
   }
-  if (broadcastSessionEventToSessionSubscribers(sessionId, event, ownerAgentId)) {
+  if (broadcastSessionEventToSessionSubscribers(sessionId, event, ownerEmployeeId)) {
     return true;
   }
   if (event.type === 'remote_camera_request') {
@@ -3790,7 +3791,7 @@ export function emitEventToSession(
   // Even when there's no active invocation entry (for example, after restart with
   // persisted pending approvals), still publish broadcastable events so connected
   // clients can recover approval UI state.
-  if (ownerAgentId) broadcastSessionEventGlobally(sessionId, ownerAgentId, event);
+  if (ownerEmployeeId) broadcastSessionEventGlobally(sessionId, ownerEmployeeId, event);
 
   // Debug: log registered sessions when lookup fails (throttled to once per 60s per session)
   const now = Date.now();
@@ -3938,11 +3939,11 @@ export function clearFinalizedFlag(sessionId: string): void {
 }
 
 /** Native-owned speech turns reuse the original registered process and lifecycle. */
-export function setOwnedNativeVoiceTurnState(sessionId: string, agentId: string, pid: number, running: boolean): void {
-  if (!isOwnedResidentCodexProcess(sessionId, agentId, pid) || wasSessionUserCancelled(sessionId))
+export function setOwnedNativeVoiceTurnState(sessionId: string, employeeId: string, pid: number, running: boolean): void {
+  if (!isOwnedResidentCodexProcess(sessionId, employeeId, pid) || wasSessionUserCancelled(sessionId))
     throw new Error('Original native voice process required');
   const matches = [...activeProviderInvocations.entries()].filter(([, entry]) =>
-    entry.sessionId === sessionId && entry.agentId === agentId && entry.provider === 'codex' && entry.pid === pid);
+    entry.sessionId === sessionId && entry.employeeId === employeeId && entry.provider === 'codex' && entry.pid === pid);
   if (matches.length !== 1) throw new Error('Original registered native voice owner required');
   const [streamId, entry] = matches[0];
   clearFinalizationState(sessionId);
@@ -4032,7 +4033,7 @@ export function isDesktopAppFocused(): boolean {
  * request body override > session-config > agent config > system default
  */
 export interface InvokeSessionOptions {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   query: string;
   model?: string | null;
@@ -4086,7 +4087,7 @@ export async function invokeSessionHidden(
   options: Omit<InvokeSessionOptions, 'hidden'>
 ): Promise<InvokeSessionResult> {
   const {
-    agentId,
+    employeeId,
     sessionId,
     query,
     model = null,
@@ -4100,7 +4101,7 @@ export async function invokeSessionHidden(
 
   try {
     const requestBody = {
-      agentId,
+      employeeId,
       query,
       sessionId,
       model,
@@ -4113,11 +4114,11 @@ export async function invokeSessionHidden(
       imageAttachment,
       hidden: true, // Tell the handler to skip file I/O
     };
-    const dispatchTicket = registerInternalProviderDispatch({ agentId, sessionId, body: requestBody });
+    const dispatchTicket = registerInternalProviderDispatch({ employeeId, sessionId, body: requestBody });
     let response: Response;
     try {
       response = await fetch(
-        `${getInternalServerUrl()}/chats/${encodeURIComponent(agentId)}/stream`,
+        `${getInternalServerUrl()}/chats/${encodeURIComponent(employeeId)}/stream`,
         {
           method: 'POST',
           headers: {
@@ -4306,7 +4307,7 @@ const drainSseStream = async (
  */
 export async function invokeSession(options: InvokeSessionOptions): Promise<boolean> {
   const {
-    agentId,
+    employeeId,
     sessionId,
     query,
     model = null,
@@ -4330,7 +4331,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
 
   if (
     isRecoverySession &&
-    (isSessionPersistentlyTerminal(sessionId, agentId) ||
+    (isSessionPersistentlyTerminal(sessionId, employeeId) ||
       isSessionProviderExplicitlyReleased(sessionId))
   ) {
     console.log(
@@ -4342,7 +4343,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
   try {
     const resolvedUserToken = normalizeScopedToken(requestScopedPublicApiToken);
     appendAglitProxyDebugLog('invoke_session', {
-      agentId,
+      employeeId,
       sessionId,
       provider,
       hasRequestScopedUserToken: Boolean(resolvedUserToken),
@@ -4354,7 +4355,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       hasTaskRunIdentity: Boolean(taskRunIdentity),
     });
     const requestBody = {
-      agentId,
+      employeeId,
       query,
       sessionId,
       streamId,
@@ -4377,11 +4378,11 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           }
         : undefined,
     };
-    const dispatchTicket = registerInternalProviderDispatch({ agentId, sessionId, body: requestBody });
+    const dispatchTicket = registerInternalProviderDispatch({ employeeId, sessionId, body: requestBody });
     let response: Response;
     try {
       response = await fetch(
-        `${getInternalServerUrl()}/chats/${encodeURIComponent(agentId)}/stream`,
+        `${getInternalServerUrl()}/chats/${encodeURIComponent(employeeId)}/stream`,
         {
           method: 'POST',
           headers: {
@@ -4713,10 +4714,10 @@ export class ChatOrchestratorService {
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
     this.getProviderAdapter(request.provider);
     const endTotalTiming = timeStart(`startInvocation (${request.provider})`);
-    const { agentId, sessionId, sessionPath, workingDirectory, additionalEnv } = request;
+    const { employeeId, sessionId, sessionPath, workingDirectory, additionalEnv } = request;
     PathManager.assertRuntimeOwnedSessionPath(sessionPath);
     const nativeHistoryStorage = container.resolve<FileStorageManager>('StorageManager');
-    const nativeHistory = await prepareNativeSessionHistory(nativeHistoryStorage, agentId, sessionId, request.codexResumeSessionId);
+    const nativeHistory = await prepareNativeSessionHistory(nativeHistoryStorage, employeeId, sessionId, request.codexResumeSessionId);
     request.codexResumeSessionId = nativeHistory.binding?.threadId ?? null;
     appendProviderStartupStage(sessionPath, 'native_history_admitted', {
       deviceNativeExecution: nativeHistory.scope.nativeExecution === true,
@@ -4743,7 +4744,7 @@ export class ChatOrchestratorService {
     }
 
     const endFetchAgent = timeStart('safeFetchAgent');
-    const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(agentId));
+    const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(employeeId));
     endFetchAgent();
 
     const agentProvider = agentConfig?.providerSettings?.chatProvider as
@@ -4752,7 +4753,7 @@ export class ChatOrchestratorService {
 
     if (agentProvider && agentProvider !== request.provider) {
       console.log(
-        `🔄 [ChatOrchestratorService] Agent ${agentId} configured to use provider: ${agentProvider}, but using requested provider: ${request.provider} (CLI/API takes precedence)`
+        `🔄 [ChatOrchestratorService] Agent ${employeeId} configured to use provider: ${agentProvider}, but using requested provider: ${request.provider} (CLI/API takes precedence)`
       );
     }
 
@@ -4800,7 +4801,7 @@ export class ChatOrchestratorService {
         nativeHistoryRolloutPath: nativeHistory.scope.nativeExecution ? nativeHistory.binding?.rolloutPath : undefined,
         onHistoryBinding: async (threadId, rolloutPath) => {
           await persistNativeSessionHistory(nativeHistoryStorage, nativeHistory.scope, {
-            version: 1, originalDeviceId: nativeHistory.scope.originalDeviceId, agentId,
+            version: 1, originalDeviceId: nativeHistory.scope.originalDeviceId, employeeId,
             accountNamespace: nativeHistory.scope.accountNamespace,
             originalCodexHome: nativeHistory.scope.originalCodexHome, threadId,
             ...(rolloutPath ? { rolloutPath } : {}),
@@ -4840,7 +4841,7 @@ export class ChatOrchestratorService {
       ? agentConfig
       : this.withCustomToolsDisabled(agentConfig);
 
-    const { provider, agentId, sessionId, sessionPath, prompt } = request;
+    const { provider, employeeId, sessionId, sessionPath, prompt } = request;
     const rawRequestedModel =
       typeof request.model === 'string' && request.model.trim().length > 0
         ? request.model.trim()
@@ -5006,7 +5007,7 @@ export class ChatOrchestratorService {
     baseEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = '0';
     baseEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = '0';
     baseEnv.AGLIT_CODEX_HOOK_GENERATION = provider === 'codex' && usesResidentCodexOwner() && request.isSubInvocation !== true && request.retainCodexProcess === true
-      ? idleResidentCodexHookGeneration(sessionId, agentId, path.join(sessionPath, '.codex-home', '.codex')) ?? randomUUID()
+      ? idleResidentCodexHookGeneration(sessionId, employeeId, path.join(sessionPath, '.codex-home', '.codex')) ?? randomUUID()
       : randomUUID();
     let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs, {
       codexSandboxMode: codexFileWriteEnabled ? 'workspace-write' : 'read-only',
@@ -5034,7 +5035,7 @@ export class ChatOrchestratorService {
     this.writePromptDebugEntry(sessionPath, {
       timestamp: new Date().toISOString(),
       provider,
-      agentId,
+      employeeId,
       sessionId,
       mode: prompt ? 'one-shot' : 'interactive',
       prompt: effectivePrompt,
@@ -5124,7 +5125,7 @@ invocationEnv.OPENAI_MODEL = requestedModel;
     const providerEnv = adapter.buildEnvironment({
       sessionPath,
       sessionId,
-      agentId,
+      employeeId,
       workingDirectory: cwd,
     });
     // Provider subprocesses and their MCP stdio bridges know exactly one localhost address.
@@ -5156,7 +5157,7 @@ invocationEnv.OPENAI_MODEL = requestedModel;
     let codexHomeOverride: { homeDir: string; codexDir: string; codexConfigDir: string } | null =
       null;
     if (provider === 'codex') {
-      codexHomeOverride = this.prepareCodexSessionHome(sessionPath, hostHomeDir, agentId, sessionId);
+      codexHomeOverride = this.prepareCodexSessionHome(sessionPath, hostHomeDir, employeeId, sessionId);
       await prepareNativeHistoryExecutionHome(params.nativeHistoryScope, codexHomeOverride.codexDir);
       hostEnv.ORIG_HOME = hostHomeDir;
       hostEnv.HOME = hostHomeDir;
@@ -5187,7 +5188,7 @@ invocationEnv.OPENAI_MODEL = requestedModel;
 
     const endPrepareSession = timeStart(`adapter.prepareSession (${provider})`);
     appendProviderStartupStage(sessionPath, 'prepare_session_started', { provider });
-    await adapter.prepareSession(agentId, sessionId, sessionPath, cwd, { env: baseEnv });
+    await adapter.prepareSession(employeeId, sessionId, sessionPath, cwd, { env: baseEnv });
     appendProviderStartupStage(sessionPath, 'prepare_session_finished', { provider });
     endPrepareSession();
 
@@ -5287,7 +5288,7 @@ configEnv.OPENAI_MODEL = requestedModel;
         nativeHistoryModelProvider: params.nativeHistoryScope.nativeModelProvider,
         nativeHistoryModelBaseUrl: params.nativeHistoryScope.nativeModelProvider === 'openai' ? hostEnv.OPENAI_BASE_URL : undefined,
         developerInstructions: request.developerInstructions ?? rawSystemPrompt,
-        agentId,
+        employeeId,
         sessionId,
         sessionPath,
         mcpStandalonePath,
@@ -5350,18 +5351,18 @@ configEnv.OPENAI_MODEL = requestedModel;
       codexNative: {
         onHistoryBinding: params.onHistoryBinding,
               sessionId,
-              agentId,
+              employeeId,
               resident: !params.nativeHistoryScope.nativeExecution && usesResidentCodexOwner() && request.isSubInvocation !== true && request.retainCodexProcess === true,
               canCloseResident: async () => {
                 const entry = Array.from(activeProviderInvocations.values()).find(value =>
-                  value.sessionId === sessionId && value.agentId === agentId && value.pid === handle.pid);
+                  value.sessionId === sessionId && value.employeeId === employeeId && value.pid === handle.pid);
                 return Boolean(entry && entry.status === 'stopped' && entry.awaitingUserMessage === true &&
                   !entry.pausedByUser && !entry.hasPendingApproval && (activeToolCounts.get(sessionId) ?? 0) === 0 &&
                   !listPendingNativeApprovalSessionIds().has(sessionId));
               },
               assertResidentTurnAuthorized: async () => {
                 const entry = Array.from(activeProviderInvocations.values()).find(value =>
-                  value.sessionId === sessionId && value.agentId === agentId && value.pid === handle.pid);
+                  value.sessionId === sessionId && value.employeeId === employeeId && value.pid === handle.pid);
                 if (!entry || entry.status !== 'active' || entry.pausedByUser || entry.awaitingUserMessage || entry.hasPendingApproval ||
                     wasSessionUserCancelled(sessionId) || isSessionProviderExplicitlyReleased(sessionId))
                   throw new Error('Fresh registered native turn authority required');
@@ -5371,7 +5372,7 @@ configEnv.OPENAI_MODEL = requestedModel;
                 // The task lookup yields. Recheck the same registered owner and
                 // current dispatch scope immediately before granting submission.
                 const currentEntry = Array.from(activeProviderInvocations.values()).find(value =>
-                  value.sessionId === sessionId && value.agentId === agentId && value.pid === handle.pid);
+                  value.sessionId === sessionId && value.employeeId === employeeId && value.pid === handle.pid);
                 const currentConfig = readSessionConfig(sessionPath);
                 const currentRunId = typeof currentConfig?.taskRunId === 'string' ? currentConfig.taskRunId : null;
                 if (!currentEntry || currentEntry !== entry || currentEntry.status !== 'active' || currentEntry.pausedByUser ||
@@ -5394,13 +5395,13 @@ configEnv.OPENAI_MODEL = requestedModel;
                 // Re-read stop/pause state after asynchronous inspection, immediately before queueing.
                 const config = readSessionConfig(sessionPath);
                 const entry = Array.from(activeProviderInvocations.values()).find(value =>
-                  value.agentId === agentId && value.sessionId === sessionId && value.pid === handle.pid);
+                  value.employeeId === employeeId && value.sessionId === sessionId && value.pid === handle.pid);
                 // Inspect approvals directly before queueing a new native input turn.
                 const pendingApproval = container.resolve(PausedToolService)
                   .listPendingApprovalSessionIds().includes(sessionId);
                 if (!canQueuePendingTodoFollowUp({
                   userStopped: wasSessionUserCancelled(sessionId) ||
-                    isSessionPersistentlyTerminal(sessionId, agentId, sessionPath),
+                    isSessionPersistentlyTerminal(sessionId, employeeId, sessionPath),
                   released: !entry || isSessionProviderExplicitlyReleased(sessionId),
                   paused: config?.pausedByUser === true || entry?.pausedByUser === true ||
                     (!run || run.sessionId !== sessionId || run.state !== 'running' ||
@@ -5413,7 +5414,7 @@ configEnv.OPENAI_MODEL = requestedModel;
                   pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
                   subInvocation: request.isSubInvocation === true || entry?.prewarm === true,
                 })) return;
-                queuePendingTodoFollowUp({ agentId, sessionId, sessionPath,
+                queuePendingTodoFollowUp({ employeeId, sessionId, sessionPath,
                   mailbox: container.resolve(PendingUserMessageService),
                   emit: event => emitEventToSession(sessionId, event),
                 });
@@ -5526,7 +5527,7 @@ configEnv.OPENAI_MODEL = requestedModel;
         clearClarificationFlag(sessionId);
       }
       const hasSafeHandoff = !hasQueuedFollowUps && (isFinalized || clarificationRequested);
-      const terminalReason = readSessionTerminalReason(sessionId, agentId, sessionPath);
+      const terminalReason = readSessionTerminalReason(sessionId, employeeId, sessionPath);
       const userCancelled =
         wasSessionUserCancelled(sessionId) ||
         terminalReason === 'stopped' ||
@@ -5556,7 +5557,7 @@ configEnv.OPENAI_MODEL = requestedModel;
           reason: 'Provider quota or rate limit reached',
           providerEventType: 'provider_quota_exceeded',
           sessionId,
-          agentId,
+          employeeId,
         });
         doUnregister();
         return;
@@ -5572,7 +5573,7 @@ configEnv.OPENAI_MODEL = requestedModel;
           reason: 'Codex authentication expired. Sign in again before continuing this task.',
           providerEventType: 'provider_auth_expired',
           sessionId,
-          agentId,
+          employeeId,
         });
         doUnregister();
         return;
@@ -5581,13 +5582,13 @@ configEnv.OPENAI_MODEL = requestedModel;
       const success = hasSafeHandoff || ((turnCompletion || code === 0) && signal === null && !userCancelled);
       if (success && !hasSafeHandoff) {
         // A native yield closes this invocation, not the owning Aglit task.
-        await persistSessionTerminalState(sessionId, 'completed', { agentId });
+        await persistSessionTerminalState(sessionId, 'completed', { employeeId });
       }
       emitEventToSession(sessionId, {
         type: 'session_stop',
         success,
         sessionId,
-        agentId,
+        employeeId,
         exitCode: code,
         signal,
         reason: hasSafeHandoff ? undefined : userCancelled ? 'Cancelled by user' :
@@ -5601,7 +5602,7 @@ configEnv.OPENAI_MODEL = requestedModel;
       if (!handle.isResidentIdle?.()) return;
       nativeTurnCompleted = true;
       const entry = Array.from(activeProviderInvocations.entries()).find(([, value]) =>
-        value.sessionId === sessionId && value.agentId === agentId && value.pid === handle.pid);
+        value.sessionId === sessionId && value.employeeId === employeeId && value.pid === handle.pid);
       if (entry) {
         entry[1].status = 'stopped'; entry[1].awaitingUserMessage = true; entry[1].lastActivity = Date.now();
         persistActiveInvocationRecord(entry[0], entry[1]);
@@ -5626,7 +5627,7 @@ configEnv.OPENAI_MODEL = requestedModel;
   private prepareCodexSessionHome(
     sessionPath: string,
     hostHomeDir: string,
-    agentId: string,
+    employeeId: string,
     sessionId: string
   ): { homeDir: string; codexDir: string; codexConfigDir: string } {
     const root = path.join(sessionPath, '.codex-home');
@@ -5637,7 +5638,7 @@ configEnv.OPENAI_MODEL = requestedModel;
     fs.mkdirSync(codexConfigDir, { recursive: true, mode: 0o700 });
 
     const preserveResidentState = usesResidentCodexOwner() &&
-      idleResidentCodexHookGeneration(sessionId, agentId, codexDir) !== null;
+      idleResidentCodexHookGeneration(sessionId, employeeId, codexDir) !== null;
     const sourceCodexDir = path.join(hostHomeDir, '.codex');
 
     const copyIfExists = (relativePath: string) => {
@@ -5936,9 +5937,9 @@ configEnv.OPENAI_MODEL = requestedModel;
    * Stop all live streams (desktop, browser, terminal) for a session.
    * Called when a session is terminated to clean up resources.
    */
-  async stopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
+  async stopStreamsForSession(employeeId: string, sessionId: string): Promise<void> {
     console.log(
-      `🛑 [ChatOrchestratorService] stopStreamsForSession called for agent=${agentId}, session=${sessionId}`
+      `🛑 [ChatOrchestratorService] stopStreamsForSession called for agent=${employeeId}, session=${sessionId}`
     );
 
     let liveStreamController: LiveStreamControllerService | undefined;
@@ -5970,7 +5971,7 @@ configEnv.OPENAI_MODEL = requestedModel;
 
     if (desktopService) {
       try {
-        await desktopService.stopDesktopStreamsForSession(agentId, sessionId);
+        await desktopService.stopDesktopStreamsForSession(employeeId, sessionId);
       } catch {
         // Desktop service may not be available
       }
@@ -5982,7 +5983,7 @@ configEnv.OPENAI_MODEL = requestedModel;
     );
     if (cameraService) {
       try {
-        await cameraService.stopStreamsForSession(agentId, sessionId);
+        await cameraService.stopStreamsForSession(employeeId, sessionId);
       } catch (error) {
         console.warn(
           `⚠️ [ChatOrchestratorService] Failed to stop camera streams for session ${sessionId}:`,
@@ -6002,7 +6003,7 @@ configEnv.OPENAI_MODEL = requestedModel;
     try {
       await liveStreamController.finalizeSessionBeforeCancel({
         sessionId,
-        agentId,
+        employeeId,
         desktopService,
         desktopCapturerService: this.resolveOptionalService<WindowRecordingService>(
           'WindowRecordingService',
@@ -6022,9 +6023,9 @@ configEnv.OPENAI_MODEL = requestedModel;
     }
   }
 
-  private async safeFetchAgent(agentId: string): Promise<AgentConfig | null> {
+  private async safeFetchAgent(employeeId: string): Promise<AgentConfig | null> {
     try {
-      return await this.agentManagementService.getAgent(agentId);
+      return await this.agentManagementService.getAgent(employeeId);
     } catch (error) {
       console.warn('⚠️ [ChatOrchestratorService] Failed to fetch agent config:', error);
       return null;
@@ -6036,7 +6037,7 @@ configEnv.OPENAI_MODEL = requestedModel;
     entry: {
       timestamp: string;
       provider: ProviderIdentifier;
-      agentId: string;
+      employeeId: string;
       sessionId: string;
       mode: 'one-shot' | 'interactive';
       prompt?: string | null;

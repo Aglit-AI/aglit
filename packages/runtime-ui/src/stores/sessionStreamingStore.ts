@@ -36,7 +36,7 @@ export type { SessionActivityState } from './sessionActivityState';
 
 interface ActiveSessionMetadata {
   deviceId?: string;
-  agentId?: string;
+  employeeId?: string;
   agentName?: string;
   title?: string;
   provider?: string;
@@ -134,7 +134,7 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     (pausedAction == null || isNativeApprovalPausedAction(pausedAction));
   return {
     startedAt: session.startTime,
-    agentId: session.agentId,
+    employeeId: session.employeeId,
     agentName: session.agentName,
     title: session.title,
     provider: session.provider,
@@ -193,7 +193,7 @@ const summarizeSessionEntryForDebug = (entry: ActiveSessionEntry | undefined | n
   return {
     status: entry.status ?? null,
     executionStatus: entry.executionStatus ?? null,
-    agentId: entry.agentId ?? null,
+    employeeId: entry.employeeId ?? null,
     agentName: entry.agentName ?? null,
     streamId: entry.streamId ?? null,
     startedAt: entry.startedAt ?? null,
@@ -360,7 +360,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             : (existing?.status ?? 'ended');
         const entry: ActiveSessionEntry = {
           startedAt: metadata?.startedAt ?? existing?.startedAt ?? now,
-          agentId: metadata?.agentId ?? existing?.agentId,
+          employeeId: metadata?.employeeId ?? existing?.employeeId,
           deviceId: metadata?.deviceId ?? existing?.deviceId,
           agentName: metadata?.agentName ?? existing?.agentName,
           title: metadata?.title ?? existing?.title,
@@ -420,9 +420,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
 
     reconcileSessionSnapshot: (snapshot, scope) => {
       const sessionId = snapshot.sessionId;
-      if (!sessionId || !snapshot.agentId || !snapshot.streamId) return;
+      if (!sessionId || !snapshot.employeeId || !snapshot.streamId) return;
       const existing = get().activeSessions[sessionId];
-      if (existing?.agentId && existing.agentId !== snapshot.agentId) return;
+      if (existing?.employeeId && existing.employeeId !== snapshot.employeeId) return;
       if (
         existing?.deviceId &&
         scope &&
@@ -442,7 +442,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       }
       get().markSessionActive(sessionId, {
         ...scope,
-        agentId: snapshot.agentId,
+        employeeId: snapshot.employeeId,
         streamId: snapshot.streamId,
         startedAt: snapshot.startTime,
         lastActivity: Math.max(
@@ -504,7 +504,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           deviceId: typeof context?.deviceId === 'string' && context.deviceId.trim()
             ? context.deviceId.trim() : undefined,
           executionStatus,
-          agentId: summary.agentId,
+          employeeId: summary.employeeId,
           agentName: summary.agentName,
           title: summary.title,
           lastActivity,
@@ -558,7 +558,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         const stoppedEntry: ActiveSessionEntry = {
           deviceId: existing?.deviceId,
           startedAt: existing?.startedAt ?? Date.now(),
-          agentId: existing?.agentId,
+          employeeId: existing?.employeeId,
           agentName: existing?.agentName,
           title: existing?.title,
           provider: existing?.provider,
@@ -870,13 +870,13 @@ let storeSubscriberCount = 0;
 let sseManagerUnsubscribe: (() => void) | null = null;
 let remoteScopeUnsubscribe: (() => void) | null = null;
 
-export const acquireActiveSessionsStoreSubscription = (_agentId?: string | null): (() => void) => {
+export const acquireActiveSessionsStoreSubscription = (_employeeId?: string | null): (() => void) => {
   if (typeof window === 'undefined') {
     return () => {};
   }
 
   storeSubscriberCount += 1;
-  sseSubscriptionManager.setPreferredAgentId(null);
+  sseSubscriptionManager.setPreferredEmployeeId(null);
   if (storeSubscriberCount === 1) {
     sseManagerUnsubscribe = subscribeStoreToSseManager();
     remoteScopeUnsubscribe = subscribeRemoteScopeChanges();

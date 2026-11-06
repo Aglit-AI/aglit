@@ -1,3 +1,4 @@
+import {useUserContext} from '../../hooks/useUser';
 import { useEffect, useState } from 'react';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { typedApi } from '@/api/desktop-api';
@@ -10,13 +11,14 @@ const client = createDesktopPublicApiClient();
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
 
 export function UpgradeToProButton() {
+  const billingEnabled=useUserContext(state=>state.billingEnabled);
   const { user, isAuthResolved } = useAuth();
   const openSettings = useSettingsStore(state => state.openSettings);
   const settingsOpen = useSettingsStore(state => state.isOpen);
   const [subscription, setSubscription] = useState<{ userId: string; active: boolean } | null>(null);
 
   useEffect(() => {
-    if (!isAuthResolved || !user?.id) return;
+    if (!billingEnabled || !isAuthResolved || !user?.id) return;
     const controller = new AbortController();
     const userId = user.id;
     const refresh = () => {
@@ -40,8 +42,8 @@ export function UpgradeToProButton() {
       window.clearInterval(timer);
       window.removeEventListener('focus', foreground);
     };
-  }, [isAuthResolved, user?.id, settingsOpen]);
+  }, [billingEnabled, isAuthResolved, user?.id, settingsOpen]);
 
-  if (!isAuthResolved || (user && (subscription?.userId !== user.id || subscription.active))) return null;
+  if (!billingEnabled || !isAuthResolved || (user && (subscription?.userId !== user.id || subscription.active))) return null;
   return <UpgradePlanButton className="hidden lg:inline-flex" onClick={() => openSettings('account', 'billing-overview')} />;
 }

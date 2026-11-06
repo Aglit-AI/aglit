@@ -68,13 +68,13 @@ export async function prepareManagedWindowsEmployee(value:unknown){
     if((action==='install-windows-in-mini-computer'||action==='open-mini-computer')&&vmId===createdVmId&&createdVmId)return;
     throw Error('Only the admitted new Windows preparation lifecycle is authorized');
    },
-   launchVendorInstaller:async()=>{throw Error('Headless preparation cannot install an engine');},
    openExternal:async()=>{throw Error('Headless preparation cannot acquire media');},
   });
   const before=await setup.getState();
   if(!before.platform.supported||before.platform.os!=='windows'||before.platform.preparation!=='ready'||before.engine!=='ready'||before.vm.state!=='new'||before.vm.vmId||before.configurationAvailable)throw Error('Fresh qualified original Windows factory required');
   await assertOriginal();const created=await setup.createVm();
-  if(!created||created.vmId!==createdVmId||created.vmId===plan.originalVmId||created.state!=='setup')throw Error('Actual new native Windows preparation required');
+  const createdState=await setup.getState();
+  if(!created||created.vmId!==createdVmId||created.vmId===plan.originalVmId||createdState.vm.vmId!==created.vmId||createdState.vm.state!=='setup')throw Error('Actual new native Windows preparation required');
   const deadline=Date.now()+45*60*1000;
   for(;;){
    await assertOriginal();

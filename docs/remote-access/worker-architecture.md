@@ -191,14 +191,14 @@ path after authenticated scope discovery:
 / or /devices
   -> first authorized device
   -> first authorized workspace
-  -> /employees/:deviceId/chats
+  -> /devices/:deviceId/chats
 
 /devices/:deviceId
   -> first authorized workspace on that device
-  -> /employees/:deviceId/chats
+  -> /devices/:deviceId/chats
 
 /devices/:deviceId/workspaces/:workspaceId
-  -> /employees/:deviceId/chats
+  -> /devices/:deviceId/chats
 ```
 
 The suffix-less device and workspace routes remain OpenAPI-declared static-shell entry points only;
@@ -211,8 +211,8 @@ The handler canonicalizes them to `/remote-access`, applies public authenticatio
 mounts the metadata-bearing shell that resolves the first authorized device and workspace.
 
 Workspace primary assistants are also implicit route context. Once the authenticated workspace
-bootstrap resolves its backend-provided primary assistant, the client removes a matching `agentId`
-query parameter. Explicit non-primary employee deep links keep their `agentId` parameter.
+bootstrap resolves its backend-provided primary assistant, the client removes a matching `employeeId`
+query parameter. Explicit non-primary employee deep links keep their `employeeId` parameter.
 
 ## Regression requirements
 

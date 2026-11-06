@@ -31,7 +31,7 @@ public class ChatExample {
     ChatsApi api = new ChatsApi(client);
 
     var body = new CreateChatRequest()
-        .agentId("root-agent")
+        .employeeId("root-agent")
         .initialText("Hello from @aglit-ai/sdk-java");
 
     var resp = api.createChat(body);

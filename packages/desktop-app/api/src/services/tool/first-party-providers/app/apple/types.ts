@@ -53,7 +53,7 @@ export interface ContactInfo {
 export interface AppleToolContext {
   userId: string;
   sessionId?: string;
-  agentId?: string;
+  employeeId?: string;
 }
 
 /**

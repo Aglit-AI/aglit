@@ -6,7 +6,7 @@ import { createRegisteredNativeVideo } from './registeredDeviceNativeVideo';
 export interface RegisteredDeviceCaptureTarget {
   registeredDeviceId: string;
   primaryLaptopDeviceId: string;
-  agentId: string;
+  employeeId: string;
   chatSessionId: string;
   webrtcSessionId: string;
 }
@@ -25,7 +25,7 @@ export async function createRegisteredDeviceWebRtcCapture(target: RegisteredDevi
     {
       sessionId: target.chatSessionId,
       webrtcSessionId: target.webrtcSessionId,
-      agentId: target.agentId,
+      employeeId: target.employeeId,
       deviceId: target.primaryLaptopDeviceId,
       registeredDeviceId: target.registeredDeviceId,
     }

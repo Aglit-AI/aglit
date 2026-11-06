@@ -79,13 +79,13 @@ export interface LiveStreamState {
 
   // ---- Actions ----
   /** Ingest a new live stream event (merges with existing) */
-  ingestEvent: (sessionId: string, event: LiveStream, agentId?: string) => void;
+  ingestEvent: (sessionId: string, event: LiveStream, employeeId?: string) => void;
   /** Update or replace a stream */
-  updateStream: (sessionId: string, event: LiveStream, agentId?: string) => void;
+  updateStream: (sessionId: string, event: LiveStream, employeeId?: string) => void;
   /** Clear a specific stream or all streams for a session */
   clearStream: (sessionId: string, streamId?: string) => void;
   /** Hydrate streams from persisted/fetched data */
-  hydrateStreams: (sessionId: string, events: LiveStream[], agentId?: string) => void;
+  hydrateStreams: (sessionId: string, events: LiveStream[], employeeId?: string) => void;
   /** Mark a session as ended */
   markSessionEnded: (sessionId: string) => void;
 
@@ -267,7 +267,7 @@ const summarizeLiveStreamForDebug = (event: LiveStream | undefined | null) => {
   return {
     streamId: event.streamId,
     sessionId: event.sessionId ?? null,
-    agentId: event.agentId ?? null,
+    employeeId: event.employeeId ?? null,
     type: event.type ?? null,
     appId: event.appId ?? null,
     appName: event.appName ?? null,
@@ -408,7 +408,7 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
 
     // Context - preserve from existing if not in incoming
     sessionId: incoming.sessionId || existing.sessionId,
-    agentId: incoming.agentId || existing.agentId,
+    employeeId: incoming.employeeId || existing.employeeId,
 
     // Merge frames and annotations
     frames: mergedFrames,
@@ -450,7 +450,7 @@ const hasStreamChanged = (
     'tabName',
     'windowName',
     'sessionId',
-    'agentId',
+    'employeeId',
     'status',
     'timestamp',
     'updatedAt',
@@ -745,12 +745,12 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
 
   // ---- Actions ----
 
-  ingestEvent: (sessionId, event, agentId) => {
+  ingestEvent: (sessionId, event, employeeId) => {
     // Skip session_stop pseudo-events - they shouldn't appear as streams
     if (event.appId === 'session' || (event as any).type === 'session_stop') {
       debugLiveStreamStore('ignored-session-event', {
         sessionId,
-        agentId: agentId ?? event.agentId ?? null,
+        employeeId: employeeId ?? event.employeeId ?? null,
         event: summarizeLiveStreamForDebug(event),
       });
       return;
@@ -759,7 +759,7 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
       debugLiveStreamStore('ignored-stream-event', {
         operation: 'ingestEvent',
         sessionId,
-        agentId: agentId ?? event.agentId ?? null,
+        employeeId: employeeId ?? event.employeeId ?? null,
         event: summarizeLiveStreamForDebug(event),
       });
       return;
@@ -772,15 +772,15 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
 
       // Add context fields for interaction support
       merged.sessionId = sessionId;
-      if (agentId) {
-        merged.agentId = agentId;
+      if (employeeId) {
+        merged.employeeId = employeeId;
       }
 
       const changed = hasStreamChanged(existing, merged, true);
       debugLiveStreamStore('store-merge', {
         operation: 'ingestEvent',
         sessionId,
-        agentId: agentId ?? event.agentId ?? null,
+        employeeId: employeeId ?? event.employeeId ?? null,
         streamKeysBefore: Object.keys(sessionStreams),
         changed,
         change: getLiveStreamDebugChange(existing, merged),
@@ -805,12 +805,12 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
     });
   },
 
-  updateStream: (sessionId, event, agentId) => {
+  updateStream: (sessionId, event, employeeId) => {
     if (shouldIgnoreLiveStreamEvent(event)) {
       debugLiveStreamStore('ignored-stream-event', {
         operation: 'updateStream',
         sessionId,
-        agentId: agentId ?? event.agentId ?? null,
+        employeeId: employeeId ?? event.employeeId ?? null,
         event: summarizeLiveStreamForDebug(event),
       });
       return;
@@ -821,7 +821,7 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
       const normalizedEvent: LiveStream = {
         ...event,
         sessionId,
-        agentId: agentId ?? event.agentId,
+        employeeId: employeeId ?? event.employeeId,
       };
       const merged = mergeEvents(existing, normalizedEvent);
 
@@ -829,7 +829,7 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
       debugLiveStreamStore('store-merge', {
         operation: 'updateStream',
         sessionId,
-        agentId: agentId ?? event.agentId ?? null,
+        employeeId: employeeId ?? event.employeeId ?? null,
         streamKeysBefore: Object.keys(sessionStreams),
         changed,
         change: getLiveStreamDebugChange(existing, merged),
@@ -874,7 +874,7 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
     });
   },
 
-  hydrateStreams: (sessionId, events, agentId) => {
+  hydrateStreams: (sessionId, events, employeeId) => {
     set(state => {
       const currentSessionStreams = state.streams[sessionId] || {};
       let changed = false;
@@ -892,7 +892,7 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
         const normalized: LiveStream = {
           ...event,
           sessionId,
-          agentId: agentId ?? event.agentId,
+          employeeId: employeeId ?? event.employeeId,
         };
         const existing = nextSessionStreams[event.streamId];
         const merged = mergeEvents(existing, normalized);
@@ -915,7 +915,7 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
       debugLiveStreamStore('store-merge', {
         operation: 'hydrateStreams',
         sessionId,
-        agentId: agentId ?? null,
+        employeeId: employeeId ?? null,
         eventCount: events.length,
         streamKeysBefore: Object.keys(currentSessionStreams),
         streamKeysAfter: Object.keys(nextSessionStreams),

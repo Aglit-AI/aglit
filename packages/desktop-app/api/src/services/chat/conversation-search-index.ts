@@ -9,7 +9,7 @@ import {
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
-import { readSessionAgentIdFromPath } from './session-path-resolver';
+import { readSessionEmployeeIdFromPath } from './session-path-resolver';
 
 const VERBOSE_SEARCH_LOGS = process.env.AGLIT_VERBOSE_SEARCH_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_SEARCH_LOGS
@@ -25,7 +25,7 @@ const BACKFILL_YIELD_MS = 20;
 
 export interface SearchResult {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   agentName?: string;
   title: string;
   snippet: string;
@@ -35,7 +35,7 @@ export interface SearchResult {
 
 interface IndexedSession {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   title: string;
   lastActivity: number;
   indexedAt: number;
@@ -68,11 +68,11 @@ export class ConversationSearchIndex {
     if (!db) return;
     for (const sessionPath of sessionPaths) {
       const sessionId = path.basename(sessionPath);
-      const agentId = this.resolveAgentIdFromSessionPath(sessionPath);
-      if (!sessionId || !agentId) continue;
-      await this.indexSession(db, agentId, sessionId, sessionPath).catch(error => {
+      const employeeId = this.resolveEmployeeIdFromSessionPath(sessionPath);
+      if (!sessionId || !employeeId) continue;
+      await this.indexSession(db, employeeId, sessionId, sessionPath).catch(error => {
         console.warn(
-          `⚠️ [ConversationSearchService] Failed to incrementally index ${agentId}/${sessionId}:`,
+          `⚠️ [ConversationSearchService] Failed to incrementally index ${employeeId}/${sessionId}:`,
           error
         );
       });
@@ -80,15 +80,15 @@ export class ConversationSearchIndex {
     }
   }
 
-  private resolveAgentIdFromSessionPath(sessionPath: string): string | null {
+  private resolveEmployeeIdFromSessionPath(sessionPath: string): string | null {
     const configPath = path.join(sessionPath, 'session-config.json');
     try {
-      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { agentId?: unknown };
-      if (typeof parsed.agentId === 'string' && parsed.agentId.trim()) {
-        return parsed.agentId.trim();
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { employeeId?: unknown };
+      if (typeof parsed.employeeId === 'string' && parsed.employeeId.trim()) {
+        return parsed.employeeId.trim();
       }
     } catch {
-      // Fall through to deterministic agents/<agentId>/sessions/<sessionId> parsing.
+      // Fall through to deterministic agents/<employeeId>/sessions/<sessionId> parsing.
     }
     const segments = path.resolve(sessionPath).split(path.sep);
     const sessionsIndex = segments.lastIndexOf('sessions');
@@ -130,7 +130,7 @@ export class ConversationSearchIndex {
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS indexed_sessions (
           session_id TEXT PRIMARY KEY,
-          agent_id TEXT NOT NULL,
+          employee_id TEXT NOT NULL,
           title TEXT,
           last_activity INTEGER NOT NULL,
           indexed_at INTEGER NOT NULL,
@@ -144,7 +144,7 @@ export class ConversationSearchIndex {
       this.db.exec(`
         CREATE VIRTUAL TABLE IF NOT EXISTS conversations_fts USING fts5(
           session_id UNINDEXED,
-          agent_id UNINDEXED,
+          employee_id UNINDEXED,
           content,
           tokenize='porter unicode61'
         )
@@ -169,7 +169,7 @@ export class ConversationSearchIndex {
           this.db!.exec(`
             DROP TABLE conversations_fts;
             CREATE VIRTUAL TABLE conversations_fts USING fts5(
-              session_id UNINDEXED, agent_id UNINDEXED, content, tokenize='porter unicode61'
+              session_id UNINDEXED, employee_id UNINDEXED, content, tokenize='porter unicode61'
             );
             DELETE FROM indexed_sessions;
           `);
@@ -219,7 +219,7 @@ export class ConversationSearchIndex {
       const stmt = db.prepare(`
         SELECT
           f.session_id,
-          f.agent_id,
+          f.employee_id,
           s.title,
           s.last_activity,
           snippet(conversations_fts, 2, '<mark>', '</mark>', '...', 32) as snippet,
@@ -233,7 +233,7 @@ export class ConversationSearchIndex {
 
       const results = stmt.all(searchQuery, limit) as Array<{
         session_id: string;
-        agent_id: string;
+        employee_id: string;
         title: string | null;
         last_activity: number;
         snippet: string;
@@ -241,7 +241,7 @@ export class ConversationSearchIndex {
       }>;
 
       return results
-        .filter(row => !this.isSessionHidden(row.agent_id, row.session_id))
+        .filter(row => !this.isSessionHidden(row.employee_id, row.session_id))
         .map(row => {
           const fallbackTitle = `Session ${row.session_id.split('-').pop()}`;
           const sanitizedTitle = this.isGenericSearchTitle(row.title)
@@ -249,7 +249,7 @@ export class ConversationSearchIndex {
             : stripPastedTags(row.title || '').trim() || fallbackTitle;
           return {
             sessionId: row.session_id,
-            agentId: row.agent_id,
+            employeeId: row.employee_id,
             title: sanitizedTitle,
             snippet: row.snippet,
             lastActivity: new Date(row.last_activity),
@@ -327,8 +327,8 @@ export class ConversationSearchIndex {
       for (const sessionId of sessionDirs) {
         try {
           const sessionPath = path.join(sessionsPath, sessionId);
-          const agentId = readSessionAgentIdFromPath(sessionPath) || 'unknown-agent';
-          const result = await this.indexSession(db, agentId, sessionId, sessionPath);
+          const employeeId = readSessionEmployeeIdFromPath(sessionPath) || 'unknown-agent';
+          const result = await this.indexSession(db, employeeId, sessionId, sessionPath);
           if (result === 'indexed') {
             stats.indexed++;
           } else if (result === 'skipped') {
@@ -363,13 +363,13 @@ export class ConversationSearchIndex {
    */
   private async indexSession(
     db: DatabaseType,
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     explicitSessionPath?: string
   ): Promise<'indexed' | 'skipped'> {
     const sessionPath =
       explicitSessionPath ??
-      this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
+      this.storageManager.getFullFilePath(['agents', employeeId, 'sessions', sessionId]);
     if (!hasSessionTimelineEntries(sessionPath)) {
       return 'skipped';
     }
@@ -398,7 +398,7 @@ export class ConversationSearchIndex {
     const { title, lastActivity } = this.extractSessionMetadata(sessionPath, sessionId);
     const sanitizedTitle = stripPastedTags(title).trim() || title;
     const contentHash = createHash('sha256')
-      .update(JSON.stringify([agentId, sanitizedTitle, content]))
+      .update(JSON.stringify([employeeId, sanitizedTitle, content]))
       .digest('hex');
     if (existing?.content_hash === contentHash) {
       // Tool/frame updates also change the timeline. Preserve activity ordering without
@@ -419,18 +419,18 @@ export class ConversationSearchIndex {
 
       // Insert into FTS table
       const inserted = db
-        .prepare('INSERT INTO conversations_fts (session_id, agent_id, content) VALUES (?, ?, ?)')
-        .run(sessionId, agentId, content);
+        .prepare('INSERT INTO conversations_fts (session_id, employee_id, content) VALUES (?, ?, ?)')
+        .run(sessionId, employeeId, content);
 
       // Insert metadata
       db.prepare(
         `
-        INSERT INTO indexed_sessions (session_id, agent_id, title, last_activity, indexed_at, file_mtime, fts_rowid, content_hash)
+        INSERT INTO indexed_sessions (session_id, employee_id, title, last_activity, indexed_at, file_mtime, fts_rowid, content_hash)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `
       ).run(
         sessionId,
-        agentId,
+        employeeId,
         sanitizedTitle,
         lastActivity,
         Date.now(),
@@ -441,7 +441,7 @@ export class ConversationSearchIndex {
     });
 
     transaction();
-    verboseLog(`🔍 [ConversationSearchService] Indexed session: ${agentId}/${sessionId}`);
+    verboseLog(`🔍 [ConversationSearchService] Indexed session: ${employeeId}/${sessionId}`);
     return 'indexed';
   }
 
@@ -592,8 +592,8 @@ export class ConversationSearchIndex {
     return { title, lastActivity };
   }
 
-  private isSessionHidden(agentId: string, sessionId: string): boolean {
-    if (!agentId || !sessionId) {
+  private isSessionHidden(employeeId: string, sessionId: string): boolean {
+    if (!employeeId || !sessionId) {
       return false;
     }
     if (sessionId.toLowerCase().includes('hidden')) {
@@ -601,7 +601,7 @@ export class ConversationSearchIndex {
     }
     const sessionPath = this.storageManager.getFullFilePath([
       'agents',
-      agentId,
+      employeeId,
       'sessions',
       sessionId,
     ]);

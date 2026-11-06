@@ -16,7 +16,7 @@ import { PathManager } from '../../utils/path-manager';
 import { TODO_COMPLETION_GUIDANCE } from '../chat/todo-completion-guidance';
 import { TODO_TRACKING_GUIDANCE, USER_FOLLOWUP_GUIDANCE } from '../chat/user-followup-guidance';
 import { buildAutomaticSpokenReplyInstruction } from './automatic-spoken-replies';
-import { ROOT_AGENT_ID } from './system/root-agent';
+import { ROOT_EMPLOYEE_ID } from './system/root-agent';
 import { resolveUserGivenName } from './user-display-name';
 import { formatWorkspaceTaskReferenceGuidance } from './workspace-task-reference-guidance';
 
@@ -526,17 +526,17 @@ function formatDelegationAgentsForSystemPrompt(agents?: DelegationAgent[] | null
   }
 
   const lines: string[] = [];
-  const seenAgentIds = new Set<string>();
+  const seenEmployeeIds = new Set<string>();
   for (const agent of agents) {
-    const agentId = typeof agent?.id === 'string' ? agent.id.trim() : '';
+    const employeeId = typeof agent?.id === 'string' ? agent.id.trim() : '';
     const shortDescription =
       typeof agent?.shortDescription === 'string' ? agent.shortDescription.trim() : '';
-    if (!agentId || !shortDescription || seenAgentIds.has(agentId)) {
+    if (!employeeId || !shortDescription || seenEmployeeIds.has(employeeId)) {
       continue;
     }
-    seenAgentIds.add(agentId);
+    seenEmployeeIds.add(employeeId);
     const escapedShortDescription = shortDescription.replace(/"/g, "'");
-    lines.push(`- Use \`${agentId}\` whenever you need your "${escapedShortDescription}".`);
+    lines.push(`- Use \`${employeeId}\` whenever you need your "${escapedShortDescription}".`);
   }
 
   return lines.length > 0 ? lines.join('\n') : null;
@@ -766,7 +766,7 @@ function buildSystemPromptWithAssetsInternal(
 
   // Check if memory tools are enabled
   const memoryEnabled = agent.memoryEnabled !== false;
-  const isRootAgent = agent.id === ROOT_AGENT_ID;
+  const isRootAgent = agent.id === ROOT_EMPLOYEE_ID;
 
   const mcpOnlyInstruction = [
     ...(process.env.AGLIT_LOCAL_GUEST === '1' ? ['Aglit Host creates VM accounts with the default local login password admin. Use this only for the executing VM’s authorized local login, never a physical host, another device or an online account. Existing VMs may retain an older or user-changed credential; use its configured scoped system credential when available rather than repeatedly trying the default. Do not expose retrieved credentials in messages or logs.'] : []),
@@ -899,7 +899,7 @@ function buildSystemPromptWithAssetsInternal(
 
 
   parts.push(
-    'Live resource links: Markdown syntax is [California record](/session-resources/<agentId>/<sessionId>/<streamId>?deviceId=<deviceId>); the deviceId query parameter is optional for legacy same-device links. This is illustrative syntax: use actual tool-returned values, never literal placeholders or guessed IDs. Copy the sessionResourceMarkdown returned by the tool into your reply, or use [Open resource](<returned sessionResourceUri>) with a short descriptive label. Do not construct resource URLs from tab/window IDs. These links select an existing PTY, desktop, app, or browser stream; browser/app links also focus its exact target. Use links returned by this conversation’s tools or by an authorized teammate delegation. Preserve the entire returned URI, including deviceId, agent, session, and stream; managers must include teammate resource links in their Markdown report so the user can inspect records on the owning device. Never substitute the manager’s device or reconstruct a teammate link. Development-runtime targets cannot be handed to a production chat by copying their IDs or manually registering a stream. If a link is missing or reports unavailable ownership, recover the same owned target through canonical browser/app tools in the chat runtime, then use the newly returned link. Never bypass ownership checks or create a replacement target just to make a link resolve. Live links are controls, not saved proof; include session-asset evidence separately.'
+    'Live resource links: Markdown syntax is [California record](/session-resources/<employeeId>/<sessionId>/<streamId>?deviceId=<deviceId>); the deviceId query parameter is optional for legacy same-device links. This is illustrative syntax: use actual tool-returned values, never literal placeholders or guessed IDs. Copy the sessionResourceMarkdown returned by the tool into your reply, or use [Open resource](<returned sessionResourceUri>) with a short descriptive label. Do not construct resource URLs from tab/window IDs. These links select an existing PTY, desktop, app, or browser stream; browser/app links also focus its exact target. Use links returned by this conversation’s tools or by an authorized teammate delegation. Preserve the entire returned URI, including deviceId, agent, session, and stream; managers must include teammate resource links in their Markdown report so the user can inspect records on the owning device. Never substitute the manager’s device or reconstruct a teammate link. Development-runtime targets cannot be handed to a production chat by copying their IDs or manually registering a stream. If a link is missing or reports unavailable ownership, recover the same owned target through canonical browser/app tools in the chat runtime, then use the newly returned link. Never bypass ownership checks or create a replacement target just to make a link resolve. Live links are controls, not saved proof; include session-asset evidence separately.'
   );
 
   // in the agent's system prompt, rather than being automatically appended here.
@@ -965,10 +965,10 @@ function buildSystemPromptWithAssetsInternal(
 /**
  * Get the storage directory for an agent's assets
  */
-export function getAgentAssetsDirectory(agentId: string): string {
+export function getAgentAssetsDirectory(employeeId: string): string {
   const aglitHome = PathManager.getUserDataPath();
   const agentsDir = path.join(aglitHome, 'agents');
-  const agentDir = path.join(agentsDir, agentId);
+  const agentDir = path.join(agentsDir, employeeId);
   const assetsDir = path.join(agentDir, 'assets');
 
   // Ensure directory exists
@@ -982,16 +982,16 @@ export function getAgentAssetsDirectory(agentId: string): string {
 /**
  * Get the path to a specific asset file
  */
-export function getAssetPath(agentId: string, assetFileName: string): string {
-  const assetsDir = getAgentAssetsDirectory(agentId);
+export function getAssetPath(employeeId: string, assetFileName: string): string {
+  const assetsDir = getAgentAssetsDirectory(employeeId);
   return path.join(assetsDir, assetFileName);
 }
 
 /**
  * Get or create the cache directory for PDF page images
  */
-export function getAssetCacheDirectory(agentId: string, assetFileName: string): string {
-  const assetsDir = getAgentAssetsDirectory(agentId);
+export function getAssetCacheDirectory(employeeId: string, assetFileName: string): string {
+  const assetsDir = getAgentAssetsDirectory(employeeId);
   const cacheDir = path.join(assetsDir, `${assetFileName}_pages`);
 
   if (!fs.existsSync(cacheDir)) {
@@ -1049,7 +1049,7 @@ export function getBundledResourcePath(relativePath: string): string | null {
  * 3. Bundled resources (if uri starts with 'bundled:') -> check process.resourcesPath
  * 4. Relative paths -> treat as relative to agent's assets directory
  */
-export function resolveAssetUri(agentId: string, uri: string): string {
+export function resolveAssetUri(employeeId: string, uri: string): string {
   // Handle file:// protocol
   if (uri.startsWith('file://')) {
     return uri.substring(7); // Remove file:// prefix
@@ -1078,5 +1078,5 @@ export function resolveAssetUri(agentId: string, uri: string): string {
   }
 
   // Treat as relative to agent's assets directory
-  return getAssetPath(agentId, uri);
+  return getAssetPath(employeeId, uri);
 }

@@ -80,14 +80,14 @@ export interface ToolResultMeta {
       taskId: string;
       ticketId?: string;
       deviceId: string;
-      agentId: string;
+      employeeId: string;
       sessionId: string;
     };
     /** Original employee scope and result retained for inspectable delegated evidence. */
     employee?: {
-      employeeId: string;
+
       deviceId: string;
-      agentId: string;
+      employeeId: string;
       taskId: string;
       result: Record<string, unknown>;
       metadata?: ToolResultMeta;
@@ -119,7 +119,7 @@ export interface ToolResultMeta {
   /** LLM-provided risk score for Intelligent Approval mode (0-100) */
   riskScore?: number;
   /** Agent ID that initiated the execution */
-  agentId?: string;
+  employeeId?: string;
   /** Session ID for the execution context */
   sessionId?: string;
   /**
@@ -258,7 +258,7 @@ export interface BackgroundToolExecution {
   output?: BackgroundToolOutput[];
   userId: string;
   sessionId?: string;
-  agentId?: string;
+  employeeId?: string;
 }
 
 export interface BackgroundToolOutput {

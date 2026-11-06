@@ -1,7 +1,7 @@
 /** Legacy paths are durable references, not network URLs. Keep path data in request bodies. */
 export interface ParsedSessionAssetReference {
   reference: string;
-  agentId?: string;
+  employeeId?: string;
   sessionId: string;
   assetPath: string[];
   query: Record<string, string>;
@@ -31,9 +31,9 @@ export function parseSessionAssetReference(value: unknown): ParsedSessionAssetRe
       query[key] = entry;
     }
   }
-  const agentId = scope === 'sessions' ? params.get('agentId') || undefined : scope;
-  if (agentId && !safeId(agentId)) throw new Error('Invalid asset scope');
-  return { reference: value.split('#', 1)[0], agentId, sessionId, assetPath, query };
+  const employeeId = scope === 'sessions' ? params.get('employeeId') || undefined : scope;
+  if (employeeId && !safeId(employeeId)) throw new Error('Invalid asset scope');
+  return { reference: value.split('#', 1)[0], employeeId, sessionId, assetPath, query };
 }
 
 /** Convert an in-app reference into a fixed transport route before signing/encryption. */
@@ -48,7 +48,7 @@ export function privateAssetRequest(method: string, path: string, body?: unknown
   const asset = parseSessionAssetReference(reference);
   const devicePreview = asset.sessionId === 'device-latest-frame' &&
     asset.assetPath.join('/') === 'desktop/latest.png' &&
-    (!asset.agentId || asset.agentId === 'root-agent');
+    (!asset.employeeId || asset.employeeId === 'root-agent');
   const routing = new URLSearchParams();
   const params = new URLSearchParams(reference.split('?')[1] ?? '');
   for (const key of ['deviceId']) {
@@ -59,6 +59,6 @@ export function privateAssetRequest(method: string, path: string, body?: unknown
   return {
     method: 'POST',
     path: `${path.slice(0, offset)}/assets/read${query ? `?${query}` : ''}`,
-    body: { reference, sessionId: asset.sessionId, ...(asset.agentId && !devicePreview ? { agentId: asset.agentId } : {}) },
+    body: { reference, sessionId: asset.sessionId, ...(asset.employeeId && !devicePreview ? { employeeId: asset.employeeId } : {}) },
   };
 }

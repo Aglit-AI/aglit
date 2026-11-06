@@ -52,7 +52,7 @@ type TaskActionAuthorizationInput = {
   action: string;
   task: Task | null;
   taskId?: string;
-  callerAgentId?: string;
+  callerEmployeeId?: string;
   callerSessionId?: string;
   employeeIdProvided: boolean;
   managedEmployeeHasManager: boolean;
@@ -63,12 +63,12 @@ type TaskActionAuthorizationInput = {
 
 export type TaskActionAuthorization = { allowed: true } | { allowed: false; reason: string };
 
-const taskAgentId = (task: Task | null): string | undefined => {
+const taskEmployeeId = (task: Task | null): string | undefined => {
   if (!task) return undefined;
   const sequence = task.sequence as unknown as {
-    tool?: { agentId?: unknown; config?: { agentId?: unknown } };
+    tool?: { employeeId?: unknown; config?: { employeeId?: unknown } };
   };
-  const candidate = sequence?.tool?.agentId ?? sequence?.tool?.config?.agentId;
+  const candidate = sequence?.tool?.employeeId ?? sequence?.tool?.config?.employeeId;
   return typeof candidate === 'string' && candidate ? candidate : undefined;
 };
 
@@ -76,7 +76,7 @@ export const authorizeTaskAction = ({
   action,
   task,
   taskId,
-  callerAgentId,
+  callerEmployeeId,
   callerSessionId,
   employeeIdProvided,
   managedEmployeeHasManager,
@@ -121,12 +121,12 @@ export const authorizeTaskAction = ({
   // p1_task is the local task boundary. A managed employee still owns tasks created on its
   // laptop; the manager relationship must not turn those ad-hoc tasks into manager receipts.
   // Cross-device manager/direct-report/sibling operations remain on authenticated p1_employee.
-  const localTaskOwner = taskAgentId(task);
+  const localTaskOwner = taskEmployeeId(task);
   const ownsLocalTask =
     task?.delegatedExecution?.role !== 'manager' &&
-    Boolean(callerAgentId) &&
-    (localTaskOwner === callerAgentId ||
-      task?.delegatedExecution?.employeeAgentId === callerAgentId);
+    Boolean(callerEmployeeId) &&
+    (localTaskOwner === callerEmployeeId ||
+      task?.delegatedExecution?.employeeId === callerEmployeeId);
   const createsOrConfiguresLocalTask = !taskId && !requireLocalOwnership;
 
   return ownsLocalTask || createsOrConfiguresLocalTask

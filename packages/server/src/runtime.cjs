@@ -18,7 +18,7 @@ async function main(){
  if(command==='connect'){if(positionals.length!==1||!values.config||Object.keys(values).some(k=>k!=='config'))throw Error('server_arguments_required');await connectDevice(values.config);return;}
  if(positionals.length!==1||!['start','check'].includes(command)||!values.config||!values['state-dir'])throw Error('server_arguments_required');
  const source=JSON.parse(fs.readFileSync(path.resolve(values.config),'utf8'));
- if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','loginReporting'].includes(k))||typeof source.publicOrigin!=='string'||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
+ if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting'].includes(k))||typeof source.publicOrigin!=='string'||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
  const relayEnabled=source.deviceTransport===undefined||source.deviceTransport==='relay';
  if(!relayEnabled&&(source.deviceTransport!=='public'||typeof source.deviceApiOrigin!=='string'))throw Error('invalid_device_ingress');
  const origin=new URL(source.publicOrigin);
@@ -36,6 +36,7 @@ async function main(){
   if(u.username||u.password||u.search||u.hash||(u.protocol!=='https:'&&!(source.allowLoopbackHttp&&u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))))throw Error('invalid_login_reporting');
   if(!license){vars.AGLIT_LOGIN_REPORT_ENDPOINT=reporting.endpoint;vars.AGLIT_LOGIN_REPORT_TOKEN_ENV=reporting.tokenEnv;}
  }
+ if(source.clientOrigins!==undefined)vars.AGLIT_ACCOUNT_CLIENT_ORIGINS=JSON.stringify(source.clientOrigins);
  const policy=deploymentPolicy(vars);
  if(policy.oidc.some(p=>p.clientSecretEnv&&(!/^AUTH_[A-Z][A-Z0-9_]*$/.test(p.clientSecretEnv)||p.clientSecretEnv in vars||p.clientSecretEnv.startsWith('AGLIT_')||['SESSION_HMAC_SECRET','ENVIRONMENT','DOMAIN_NAME','PUBLIC_API_HTTP_CONFIG'].includes(p.clientSecretEnv))))throw Error('invalid_provider_secret_binding');
  const secrets=values['secrets-file']?parse(readPrivate(path.resolve(values['secrets-file']))):{};

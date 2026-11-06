@@ -38,7 +38,7 @@ const { verifyRuntimeDirectory, stageRuntimeRelease, holdRuntimeCustody } = requ
 const { loadHeldCustomerGuestWorker } = require('./customer-guest-worker-loader.cjs');
 const { holdDevelopmentCustomerWorker } = require('./customer-development-worker.cjs');
 import {admittedCustomerDevelopmentSource} from '../../../../electron/customer-development-control';
-import {admittedWindowsDevelopmentSource,windowsDevelopmentGenerationForEntry,type RetainedWindowsDevelopmentGeneration} from '../../../../electron/customer-windows-development-source';
+import {admittedWindowsDevelopmentSource,holdWindowsDevelopmentCustomerWorker,windowsDevelopmentGenerationForEntry,type RetainedWindowsDevelopmentGeneration} from '../../../../electron/customer-windows-development-source';
 const { reclaimRuntimeDirectories } = require('./runtime-release-git.cjs');
 
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
@@ -242,6 +242,12 @@ type SupervisorState = {
   revision: number;
 };
 
+/** Readback from the original native supervisor's status endpoint. */
+export type RuntimeSupervisorStatusResponse = {
+  success: boolean;
+  supervisor: SupervisorState & { capabilities?: { warmUpdaterPolicyVersion?: number; ordinaryQuitVersion?: number }; process?: { pid: number } };
+};
+
 export type SupervisorOptions = {
   host?: string;
   stableRemotePort?: number;
@@ -261,7 +267,7 @@ export type SupervisorOptions = {
   persistentPublisherLifecycle?: {
     reconcile(release: { appPath: string; fingerprint: string }): Promise<unknown>;
     orchestrate?(request: {
-      agentId: string;
+      employeeId: string;
       deviceId: string;
       displayId?: number | null;
       streamId: string;
@@ -1588,7 +1594,7 @@ const fetchGenerationIdentity = async (
   let lastStatus: number | undefined;
   for (const url of urls) {
     const result = await fetchJsonResult<GenerationHealthPayload>(url, timeoutMs, headers);
-    lastStatus = result.status;
+    lastStatus = result.status ?? undefined;
     const generationId =
       typeof result.data?.generationId === 'string' && result.data.generationId.trim()
         ? result.data.generationId.trim()
@@ -2396,7 +2402,7 @@ export class RuntimeGenerationSupervisor {
           const generation = this.getActiveGeneration();
           if (this.isClosing || !generation || (generation.status !== 'ready' && !this.isPendingCustomerSetupGeneration(generation)) || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) return null;
           if (generation.developmentEntryPath && this.options.developmentEntryPath) {
-            const held = holdDevelopmentCustomerWorker(generation.developmentEntryPath);
+            const held = process.platform==='win32'?holdWindowsDevelopmentCustomerWorker(generation.developmentEntryPath):holdDevelopmentCustomerWorker(generation.developmentEntryPath);
             try { return Object.freeze({ generationId: generation.id, source: held.source }); } finally { held.close(); }
           }
           // Observation/cache hint only. Cold public metadata does not admit code;
@@ -2418,7 +2424,7 @@ export class RuntimeGenerationSupervisor {
     const service = this.getCustomerGuestService();
     if (!service) return { state: 'unknown' };
     try {
-      const agentId = await service.resolveCanaryAgent();
+      const employeeId = await service.resolveCanaryAgent();
       markCustomerWindowsRuntimeObservation('initialCanary');
       const sdkPort = this.options.stableMainPort;
       if (!sdkPort) return { state: 'unknown' };
@@ -2443,7 +2449,7 @@ export class RuntimeGenerationSupervisor {
           scope.kind !== 'customer-local-session-job-state-v1' || scope.sessionId !== sessionId ||
           !['active', 'held', 'completed', 'cancelled'].includes(scope.state) ||
           typeof scope.local_installation_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(scope.local_installation_id)) return { state: 'unknown' };
-      if (this.isClosing || await service.resolveCanaryAgent() !== agentId) return { state: 'unknown' };
+      if (this.isClosing || await service.resolveCanaryAgent() !== employeeId) return { state: 'unknown' };
       markCustomerWindowsRuntimeObservation('middleCanary');
       if (scope.state === 'completed') return { state: 'inactive' };
       if (scope.state === 'cancelled') return { state: 'revoked' };
@@ -2453,9 +2459,9 @@ export class RuntimeGenerationSupervisor {
         .filter(generation => generation.pid && isPidAlive(generation.pid))
         .map(async generation => ({ generationId: generation.id, ownerPids: new Set(await listProcessTreePids(generation.pid!)) })));
       markCustomerWindowsRuntimeObservation('processInventory');
-      if (this.isClosing || await service.resolveCanaryAgent() !== agentId) return { state: 'unknown' };
+      if (this.isClosing || await service.resolveCanaryAgent() !== employeeId) return { state: 'unknown' };
       markCustomerWindowsRuntimeObservation('finalCanary');
-      const observed = observeCustomerRuntimeJob(records, agentId, sessionId, generations, isPidAlive);
+      const observed = observeCustomerRuntimeJob(records, employeeId, sessionId, generations, isPidAlive);
       markCustomerWindowsRuntimeObservation('jobJoin');
       return observed;
     } catch { return { state: 'unknown' }; }
@@ -2584,7 +2590,7 @@ export class RuntimeGenerationSupervisor {
     let assertRootCurrent: () => void;
     let developmentWorkerRoot: string | undefined;
     if (generation.developmentEntryPath && this.options.developmentEntryPath) {
-      const development = holdDevelopmentCustomerWorker(generation.developmentEntryPath);
+      const development = process.platform==='win32'?holdWindowsDevelopmentCustomerWorker(generation.developmentEntryPath):holdDevelopmentCustomerWorker(generation.developmentEntryPath);
       rootCustody = development; root = development.root; developmentWorkerRoot = root; source = development.source;
       record = development.files.find((file: { path: string }) => file.path === relative);
       assertRootCurrent = () => development.assertCurrent();
@@ -2738,7 +2744,7 @@ export class RuntimeGenerationSupervisor {
   private readonly latestQueuedVolatileInputs = new Map<
     string,
     {
-      request: { agentId: string; sessionId: string };
+      request: { employeeId: string; sessionId: string };
       packet: Record<string, unknown>;
     }
   >();
@@ -2809,7 +2815,7 @@ export class RuntimeGenerationSupervisor {
    */
   async dispatchPersistentPublisherInput(
     request: {
-      agentId: string;
+      employeeId: string;
       sessionId: string;
     },
     packet: Record<string, unknown>
@@ -2858,7 +2864,7 @@ export class RuntimeGenerationSupervisor {
       releaseVolatileInputSlot();
       throw new Error('No active runtime generation is available for desktop input');
     }
-    const body = Buffer.from(JSON.stringify({ ...packet, agentId: request.agentId }), 'utf8');
+    const body = Buffer.from(JSON.stringify({ ...packet, employeeId: request.employeeId }), 'utf8');
     const route = `/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/webrtc/input`;
     const startedAt = Date.now();
     const timeoutMs = getPersistentPublisherInputTimeoutMs(packet);
@@ -4416,11 +4422,12 @@ export class RuntimeGenerationSupervisor {
         this.state.lastPromotedGeneration || this.state.rollbackGenerationId ||
         this.promotionInFlightGenerationId || this.activeRecoveryPromise) return false;
     const owner = readCustomerGuestLocalOwner(PathManager.getUserDataPath());
-    if (!owner || owner.kind !== 'customer-local-guest-owner-v1') return false;
+    const windowsSourceOwner=process.platform==='win32'&&owner?.kind==='customer-windows-local-guest-owner-v1'&&Boolean(admittedWindowsDevelopmentSource());
+    if (!owner || owner.kind !== 'customer-local-guest-owner-v1' && !windowsSourceOwner) return false;
     const receipt = await this.storageManager.get('customer-local-guest-configuration-v1', 'agent');
     if (receipt && !matchesCustomerGuestLocalConfigurationReceipt(receipt, owner))
       throw new Error('Original development setup configuration required');
-    const held = holdDevelopmentCustomerWorker(entryPath);
+    const held = windowsSourceOwner?holdWindowsDevelopmentCustomerWorker(entryPath):holdDevelopmentCustomerWorker(entryPath);
     const id = `dev-${crypto.randomBytes(6).toString('hex')}`;
     this.promotionInFlightGenerationId = id;
     try {
@@ -4536,7 +4543,8 @@ export class RuntimeGenerationSupervisor {
     initialDesktopSetupChecks.set(this, now());
     // Customer startup selects the already admitted local installation. Release
     // canaries belong to update promotion, not ordinary VM startup.
-    const customer = process.platform === 'darwin' && Boolean(this.options.customerGuestServiceFactory);
+    const windowsSource=process.platform==='win32'&&generation.developmentEntryPath&&this.options.developmentEntryPath?admittedWindowsDevelopmentSource():undefined;
+    const customer = Boolean(this.options.customerGuestServiceFactory) && (process.platform === 'darwin' || Boolean(windowsSource&&readCustomerGuestLocalOwner(PathManager.getUserDataPath())?.kind==='customer-windows-local-guest-owner-v1'));
     const configuration = customer
       ? await this.storageManager.get('customer-local-guest-configuration-v1', 'agent') : undefined;
     if (customer && !configuration) return;
@@ -4548,7 +4556,7 @@ export class RuntimeGenerationSupervisor {
     try {
       assertOwner();
       if (generation.developmentEntryPath && this.options.customerGuestServiceFactory) {
-        const held = holdDevelopmentCustomerWorker(generation.developmentEntryPath);
+        const held = windowsSource?holdWindowsDevelopmentCustomerWorker(generation.developmentEntryPath):holdDevelopmentCustomerWorker(generation.developmentEntryPath);
         try { if (held.source !== pending.sourceCommit || held.sourceSha256 !== pending.fingerprint) throw new Error('Initial development setup source changed'); held.assertCurrent(); }
         finally { held.close(); }
       } else {
@@ -4557,8 +4565,8 @@ export class RuntimeGenerationSupervisor {
       }
       phase = 'configuration';
       const nativeOwner = customer ? readCustomerGuestLocalOwner(PathManager.getUserDataPath()) : undefined;
-      if (customer && (nativeOwner?.kind !== 'customer-local-guest-owner-v1' ||
-          !matchesCustomerGuestLocalConfigurationReceipt(configuration, nativeOwner)))
+      if (customer && (nativeOwner?.kind !== 'customer-local-guest-owner-v1' && !(windowsSource&&nativeOwner?.kind==='customer-windows-local-guest-owner-v1'&&JSON.stringify(windowsSource.owner)===JSON.stringify(nativeOwner)) ||
+          !nativeOwner || !matchesCustomerGuestLocalConfigurationReceipt(configuration, nativeOwner)))
         throw new Error('Original customer setup configuration required');
       const assertCustomerScope = async () => {
         assertOwner();
@@ -5438,7 +5446,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (signedSource || process.platform==='win32'&&process.env.AGLIT_LOCAL_GUEST==='1') {
       // The native entry admits the original owner's fixed Mac share or private
       // Windows generation. Preserve its lexical path for the next native child.
-      const held = holdDevelopmentCustomerWorker(entryPath);
+      const held = process.platform==='win32'?holdWindowsDevelopmentCustomerWorker(entryPath):holdDevelopmentCustomerWorker(entryPath);
       try { signedSource?.assertCurrent(); held.assertCurrent(); resolvedEntry = entryPath; }
       finally { held.close(); }
     } else resolvedEntry = await fs.promises.realpath(entryPath);
@@ -5882,7 +5890,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async verifyCandidateMcpForAgent(
     id: string,
-    agentId: string | undefined,
+    employeeId: string | undefined,
     targetPort?: number,
     phase: 'candidate' | 'post-promotion' = 'candidate'
   ): Promise<void> {
@@ -6009,16 +6017,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         const current = await resolveKeyBoundEmployeeScope(this.storageManager, managedScope.deviceId);
         if (getManagedRemoteAccessDeviceId() !== managedScope.deviceId ||
             !current || current.deviceId !== managedScope.deviceId ||
-            current.workspaceId !== managedScope.workspaceId || current.agentId !== managedScope.agentId) {
+            current.workspaceId !== managedScope.workspaceId || current.employeeId !== managedScope.employeeId) {
           throw new Error('Managed canary employee selection changed during verification');
         }
       };
       if (customerGuest) {
         const selectedAgent = await customerGuest.resolveCanaryAgent();
-        if (agentId && agentId !== selectedAgent) throw new Error('Customer canary agent differs from sealed installation selection');
-        agentId = selectedAgent;
+        if (employeeId && employeeId !== selectedAgent) throw new Error('Customer canary agent differs from sealed installation selection');
+        employeeId = selectedAgent;
       }
-      if (!agentId) {
+      if (!employeeId) {
         await assertTargetGeneration();
         if (!customerGuest && !isManagedRuntimeSupervisor()) {
           // An ordinary signed desktop has no employee assignment or sealed guest
@@ -6034,11 +6042,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             : [];
           if (defaults.length !== 1) throw new Error('Ordinary desktop has no unique authorized default agent for MCP verification');
           await assertTargetGeneration();
-          agentId = (defaults[0].id as string).trim();
+          employeeId = (defaults[0].id as string).trim();
           verifiedOrdinaryDefault = true;
         }
       }
-      if (!agentId) {
+      if (!employeeId) {
         // Code-owned workspace resources are authoritative. The canary is launched below with
         // an explicit read-only agent config, so it must not require a duplicate mutable agent
         // record merely to select a visible managed employee.
@@ -6052,13 +6060,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         }
         managedScope = scope;
         const snapshot = await getManagedResourcesSnapshot(this.storageManager, { readOnly: true });
-        agentId = selectDeployCanaryAgentFromManagedResources(
+        employeeId = selectDeployCanaryAgentFromManagedResources(
           snapshot.agents.filter(entry => entry.source.workspaceId === scope.workspaceId),
-          new Set([scope.agentId])
+          new Set([scope.employeeId])
         );
         await assertTargetGeneration();
       }
-      if (agentId === 'root-agent' && !verifiedOrdinaryDefault)
+      if (employeeId === 'root-agent' && !verifiedOrdinaryDefault)
         throw new Error('Deployment verification cannot use root agent');
       await assertManagedCanaryScope();
 
@@ -6067,10 +6075,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         nodePath,
         [
           mcpServerPath,
-          '--agent-id',
-          agentId,
+          '--employee-id',
+          employeeId,
           '--session-id',
-          `deploy-mcp-canary-${id}-${agentId}`,
+          `deploy-mcp-canary-${id}-${employeeId}`,
           '--deploy-canary',
         ],
         {
@@ -6215,14 +6223,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         }
         await assertTargetGeneration();
         await assertManagedCanaryScope();
-        if (customerGuest && await customerGuest.resolveCanaryAgent() !== agentId) {
+        if (customerGuest && await customerGuest.resolveCanaryAgent() !== employeeId) {
           throw new Error('Customer canary installation selection changed during verification');
         }
-        console.log(`[DeploySupervisor] MCP verified for ${id} (${phase}, agent=${agentId})`);
+        console.log(`[DeploySupervisor] MCP verified for ${id} (${phase}, agent=${employeeId})`);
       } catch (error) {
         const detail = stderr.trim().split('\n').slice(-8).join(' | ');
         throw new Error(
-          `MCP verification failed for ${id} (${phase}, agent=${agentId}): ${
+          `MCP verification failed for ${id} (${phase}, agent=${employeeId}): ${
             error instanceof Error ? error.message : String(error)
           }${detail ? ` (${detail})` : ''}`
         );
@@ -7170,7 +7178,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         return;
       }
       const orchestration = {
-        agentId: String(body.agentId).trim(),
+        employeeId: String(body.employeeId).trim(),
         deviceId: requestedDeviceId,
         streamId: String(body.streamId).trim(),
         streamType: body.streamType as 'desktop' | 'app' | 'browser',
@@ -8826,14 +8834,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
     // Resolve only this exact saved source in the active runtime. Session IDs do not
     // grant access: the separate signed-device read below revalidates current authority.
-    const query = new URLSearchParams({ agentId: scope.agentId, includeMessages: 'false',
+    const query = new URLSearchParams({ employeeId: scope.employeeId, includeMessages: 'false',
       includeToolExecutions: 'false', includeFullToolData: 'false', messageLimit: '0', toolExecutionLimit: '0' });
-    const chat = await fetchJsonResult<{ success?: boolean; conversation?: { id?: string; agentId?: string } }>(
+    const chat = await fetchJsonResult<{ success?: boolean; conversation?: { id?: string; employeeId?: string } }>(
       `http://127.0.0.1:${generation.mainPort}/chats/${encodeURIComponent(scope.sessionId)}?${query}`,
       8000, getLocalSdkAuthorizationHeaders()
     );
     if (!chat.ok || chat.data?.success !== true || chat.data.conversation?.id !== scope.sessionId ||
-        chat.data.conversation.agentId !== scope.agentId || this.getActiveGeneration() !== generation) {
+        chat.data.conversation.employeeId !== scope.employeeId || this.getActiveGeneration() !== generation) {
       throw new Error('publisher_scope_required');
     }
     try {

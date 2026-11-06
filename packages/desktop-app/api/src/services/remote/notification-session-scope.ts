@@ -5,7 +5,7 @@ import { createPublicKey } from 'node:crypto';
 import { managedRuntimeRegistry as managedDeviceRegistry } from '../core/managed-runtime-data';
 
 import type { Task } from '@aglit-ai/types';
-import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
+import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 
 import { PathManager } from '../../utils/path-manager';
 import { readSessionConfig } from '../chat/chat-history-service';
@@ -139,9 +139,9 @@ const readInheritedTaskParticipants = (
     if (!id || visited.has(id)) return [];
     visited.add(id);
     const sessionId = readNonEmptyString(current.chatSessionId);
-    const agentId = getTaskDefinitionAgentId(current as Task);
-    const config = sessionId && agentId
-      ? asRecord(readSessionConfig(path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId)))
+    const employeeId = getTaskDefinitionEmployeeId(current as Task);
+    const config = sessionId && employeeId
+      ? asRecord(readSessionConfig(path.join(PathManager.getUserDataPath(), 'agents', employeeId, 'sessions', sessionId)))
       : null;
     for (const email of normalizeNotificationRecipientEmails(config?.participantEmails)) participants.add(email);
     const parentId = readNonEmptyString(current.parentTaskId);
@@ -159,25 +159,25 @@ const readInheritedTaskParticipants = (
 
 export function resolveNotificationSessionScope(
   storageManager: FileStorageManager,
-  agentId: string,
+  employeeId: string,
   sessionId: string
 ): NotificationSessionScope {
-  if (!/^[A-Za-z0-9_-]+$/.test(agentId) || !/^[A-Za-z0-9_-]+$/.test(sessionId)) {
+  if (!/^[A-Za-z0-9_-]+$/.test(employeeId) || !/^[A-Za-z0-9_-]+$/.test(sessionId)) {
     return { allowedNotificationRecipientEmails: [] };
   }
   const exactAgentPath = path.join(
     PathManager.getUserDataPath(),
     'agents',
-    agentId,
+    employeeId,
     'sessions',
     sessionId
   );
   const sessionPath = fs.existsSync(exactAgentPath)
     ? exactAgentPath
-    : resolveSessionPath(storageManager, { sessionId, agentId });
+    : resolveSessionPath(storageManager, { sessionId, employeeId });
   const config = readSessionConfig(sessionPath);
   const configRecord = asRecord(config);
-  if (!configRecord || (configRecord.agentId && configRecord.agentId !== agentId)) {
+  if (!configRecord || (configRecord.employeeId && configRecord.employeeId !== employeeId)) {
     return { allowedNotificationRecipientEmails: [] };
   }
   const linkedTaskRecord = readLinkedTaskRecord(storageManager, readLinkedTaskId(configRecord));
@@ -218,7 +218,9 @@ export async function resolveLocalAttentionOwner(
   if (managedDevice) {
     // Managed ownership is the canonical registry assignment, bound to the
     // runtime's existing private key. Never generate a key during authorization.
-    const owner = managedDevice.remoteAccess?.ownerEmail?.trim().toLowerCase();
+    const remoteAccess = managedDevice.remoteAccess;
+    const ownerEmail = remoteAccess && 'ownerEmail' in remoteAccess ? remoteAccess.ownerEmail : undefined;
+    const owner = typeof ownerEmail === 'string' ? ownerEmail.trim().toLowerCase() : undefined;
     const registeredKey = managedDevice.deviceIdentity?.publicKey;
     if (!managedDevice.remoteAccess?.enabled || !owner || !registeredKey) return undefined;
     try {
@@ -243,7 +245,7 @@ export async function resolveLocalAttentionOwner(
 export function canReceiveSessionAttention(
   storageManager: FileStorageManager,
   input: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     viewerEmail: string;
     localOwnerEmail?: string;
@@ -252,14 +254,14 @@ export function canReceiveSessionAttention(
 ): boolean {
   const viewer = input.viewerEmail.trim().toLowerCase();
   if (!NOTIFICATION_RECIPIENT_EMAIL_PATTERN.test(viewer) ||
-      !/^[a-zA-Z0-9_-]+$/.test(input.agentId) ||
+      !/^[a-zA-Z0-9_-]+$/.test(input.employeeId) ||
       !/^[a-zA-Z0-9_-]+$/.test(input.sessionId)) return false;
   // Authorization never falls back to a different agent's similarly named session.
-  const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', input.agentId,
+  const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', input.employeeId,
     'sessions', input.sessionId);
   const config = asRecord(readSessionConfig(sessionPath));
-  if (!config || (config.agentId && config.agentId !== input.agentId)) return false;
-  const scope = resolveNotificationSessionScope(storageManager, input.agentId, input.sessionId);
+  if (!config || (config.employeeId && config.employeeId !== input.employeeId)) return false;
+  const scope = resolveNotificationSessionScope(storageManager, input.employeeId, input.sessionId);
 
   const publishedRecipients = normalizeNotificationRecipientEmails(input.recipientEmails);
   if (input.recipientEmails.length > 0 && !publishedRecipients.includes(viewer)) return false;

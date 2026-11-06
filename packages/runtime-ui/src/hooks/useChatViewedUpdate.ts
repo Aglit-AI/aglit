@@ -30,7 +30,7 @@ export function useChatViewedUpdate(chat: MiniChatDescriptor | null) {
       const data = (event as CustomEvent)?.detail?.data;
       if (
         data?.sessionId === chat.sessionId &&
-        data?.agentId === chat.agentId &&
+        data?.employeeId === chat.employeeId &&
         data?.deviceId === chat.deviceId
       )
         read();

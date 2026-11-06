@@ -47,7 +47,7 @@ let agentsLoadPromise: Promise<void> | null = null;
 
 interface AgentState {
   agents: Agent[];
-  currentAgentId: string | null;
+  currentEmployeeId: string | null;
   upsertAgentFromConfig: (agent: ApiAgent) => void;
   renameAgent: (id: string, name: string) => void;
   setCurrentAgent: (id: string | null) => void;
@@ -325,9 +325,9 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   if (isPrivateNativeRuntimeView()) {
     // Read the one configured agent through the existing owner-bound SDK routes.
     // p1_agent manages arbitrary agents and is deliberately unavailable here.
-    const agentId = await privateNativeRuntimeConfiguredAgent();
-    const agent = await runtimeAPI.getAgent(agentId);
-    if (!agent || agent.id !== agentId) throw new Error('Original mini computer agent required');
+    const employeeId = await privateNativeRuntimeConfiguredAgent();
+    const agent = await runtimeAPI.getAgent(employeeId);
+    if (!agent || agent.id !== employeeId) throw new Error('Original mini computer agent required');
     return [mapAgentConfigToAgent(agent)];
   }
   const runtime = getRemoteRuntime();
@@ -382,12 +382,12 @@ const initializeAgents = (() => {
           set(state => {
             // Only preserve current selection if it still exists, don't auto-select first agent
             const currentId =
-              state.currentAgentId && uniqueAgents.some(agent => agent.id === state.currentAgentId)
-                ? state.currentAgentId
+              state.currentEmployeeId && uniqueAgents.some(agent => agent.id === state.currentEmployeeId)
+                ? state.currentEmployeeId
                 : null;
             return {
               agents: uniqueAgents,
-              currentAgentId: currentId,
+              currentEmployeeId: currentId,
             };
           });
         })
@@ -425,11 +425,11 @@ const mapAgentConfigToAgent = (agent: ApiAgent): Agent => {
 
 export const useAgentStore = create<AgentState>()(
   crossWindowSync<AgentState>('agent-store', {
-    // Only sync the agents array, not actions or currentAgentId (UI state)
+    // Only sync the agents array, not actions or currentEmployeeId (UI state)
     include: ['agents'],
   })((set, get) => ({
     agents: [], // Will be loaded from backend REST API
-    currentAgentId: null, // Will be set after loading agents
+    currentEmployeeId: null, // Will be set after loading agents
     upsertAgentFromConfig: (agentConfig: ApiAgent) => {
       set(state => {
         const updatedAgent = mapAgentConfigToAgent(agentConfig);
@@ -451,7 +451,7 @@ export const useAgentStore = create<AgentState>()(
     renameAgent: (id: string, name: string) => {
       set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, name } : a)) }));
     },
-    setCurrentAgent: (id: string | null) => set({ currentAgentId: id }),
+    setCurrentAgent: (id: string | null) => set({ currentEmployeeId: id }),
     setAgentTools: (id: string, toolIds: string[]) => {
       set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, toolIds } : a)) }));
     },
@@ -593,10 +593,10 @@ export const useAgentStore = create<AgentState>()(
           );
           set(state => {
             const currentId =
-              state.currentAgentId && uniqueAgents.some(agent => agent.id === state.currentAgentId)
-                ? state.currentAgentId
+              state.currentEmployeeId && uniqueAgents.some(agent => agent.id === state.currentEmployeeId)
+                ? state.currentEmployeeId
                 : (uniqueAgents[0]?.id ?? null);
-            return { agents: uniqueAgents, currentAgentId: currentId };
+            return { agents: uniqueAgents, currentEmployeeId: currentId };
           });
           agentsLastLoadedAt = Date.now();
         }

@@ -564,9 +564,9 @@ export const getLocalDevMainApiOrigin = (env: RemoteChatEnv): string => {
 
 export type ScopedAssetRequestOptions = {
   restrictToAssetsDirectory?: boolean;
-  agentIdForCookie?: string | null;
+  employeeIdForCookie?: string | null;
   allowViteDev?: boolean;
-  setAgentCookie?: (headers: Headers, agentId: string, isDev: boolean) => void;
+  setAgentCookie?: (headers: Headers, employeeId: string, isDev: boolean) => void;
 };
 
 export const tryServeScopedAssetRequest = async (
@@ -597,10 +597,10 @@ export const tryServeScopedAssetRequest = async (
   const headers = new Headers(assetResponse.headers);
   headers.set('Cache-Control', getRemoteAssetCacheControl(relativeAssetPath));
   applySecurityHeaders(headers, nonce, parseAllowedOrigins(env));
-  if (options.agentIdForCookie && options.setAgentCookie) {
+  if (options.employeeIdForCookie && options.setAgentCookie) {
     options.setAgentCookie(
       headers,
-      options.agentIdForCookie,
+      options.employeeIdForCookie,
       hasDevOrigins(parseAllowedOrigins(env))
     );
   }

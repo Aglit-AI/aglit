@@ -36,7 +36,7 @@ export function getEmployeeReportScope(
 export function isAcceptedEmployeeReport(
   context: ToolExecutionContext | undefined,
   task: Task | null,
-  managerAgentId: string,
+  managerEmployeeId: string,
   sessionId: string
 ): boolean {
   const report = getEmployeeReportScope(context);
@@ -48,9 +48,9 @@ export function isAcceptedEmployeeReport(
     task.id === report.taskId &&
     execution?.role === 'manager' &&
     execution.taskId === report.taskId &&
-    execution.managerAgentId === managerAgentId &&
+    execution.managerEmployeeId === managerEmployeeId &&
     execution.originSessionId === sessionId &&
-    execution.employeeAgentId === getEmployeeReportAuthor(context)?.id &&
+    execution.employeeId === getEmployeeReportAuthor(context)?.id &&
     execution.sessionId === report.sourceSessionId
   );
 }

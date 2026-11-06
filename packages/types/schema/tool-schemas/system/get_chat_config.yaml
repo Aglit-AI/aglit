@@ -9,7 +9,7 @@ $defs:
         type: string
         const: get_chat_config
         description: Fetch remote chat configuration.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID (defaults to current agent context).
   P1SystemGetChatConfigOutput:
@@ -22,7 +22,7 @@ $defs:
       success:
         type: boolean
         description: Success.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
     required:

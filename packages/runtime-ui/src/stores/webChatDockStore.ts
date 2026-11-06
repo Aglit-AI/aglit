@@ -31,7 +31,7 @@ export type MiniChatAttentionOpenOutcome = 'opened' | 'duplicate' | 'dismissed' 
 
 export type MiniChatDescriptor = {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   title: string;
   participants: MiniChatParticipant[];
   requestedByEmail?: string | null;
@@ -88,11 +88,11 @@ const resolveReturnView = (value: unknown): MiniChatReturnView | undefined =>
 
 export type MiniChatIdentity = Pick<
   MiniChatDescriptor,
-  'deviceId' | 'agentId' | 'sessionId' | 'taskId'
+  'deviceId' | 'employeeId' | 'sessionId' | 'taskId'
 >;
 
 export const miniChatIdentityKey = (chat: MiniChatIdentity): string =>
-  JSON.stringify([chat.deviceId ?? null, chat.agentId, chat.sessionId]);
+  JSON.stringify([chat.deviceId ?? null, chat.employeeId, chat.sessionId]);
 
 export const viewedUpdateScopeKey = miniChatIdentityKey;
 
@@ -113,7 +113,7 @@ const requireViewedUpdateScope = (chat: MiniChatDescriptor) => {
   }
   return {
     sessionId: chat.sessionId,
-    agentId: chat.agentId,
+    employeeId: chat.employeeId,
     deviceId: chat.deviceId,
   };
 };
@@ -219,7 +219,7 @@ export const filterUniversalDockChats = (
 
 const dockTaskKey = (chat: MiniChatIdentity): string | null =>
   chat.taskId && chat.deviceId
-    ? JSON.stringify([chat.deviceId, chat.agentId, chat.taskId])
+    ? JSON.stringify([chat.deviceId, chat.employeeId, chat.taskId])
     : null;
 
 const sameDockEntry = (left: MiniChatIdentity, right: MiniChatIdentity): boolean =>
@@ -263,8 +263,8 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
   }
   const candidate = value as Partial<MiniChatDescriptor>;
   const sessionId = candidate.sessionId?.trim();
-  const agentId = candidate.agentId?.trim();
-  if (!sessionId || !agentId) {
+  const employeeId = candidate.employeeId?.trim();
+  if (!sessionId || !employeeId) {
     return null;
   }
   const taskId = candidate.taskId?.trim() || null;
@@ -289,10 +289,10 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
     : [];
   return {
     sessionId,
-    agentId,
+    employeeId,
     title,
     participants:
-      participants.length > 0 ? participants : [{ id: agentId, name: 'Assistant', imageUrl: null }],
+      participants.length > 0 ? participants : [{ id: employeeId, name: 'Assistant', imageUrl: null }],
     requestedByEmail: candidate.requestedByEmail?.trim().toLowerCase() || null,
     taskId,
     ticketLabel: candidate.ticketLabel?.trim() || null,
@@ -597,7 +597,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
             ...chat,
             ...patch,
             sessionId: chat.sessionId,
-            agentId: chat.agentId,
+            employeeId: chat.employeeId,
             deviceId: chat.deviceId,
           }) ?? chat
         );

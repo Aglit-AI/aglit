@@ -119,7 +119,7 @@ interface ChatSessionSettingsDialogProps {
     chatSurface?: string;
     chatMode?: 'text' | 'voice';
     sessionId?: string | null;
-    agentId?: string | null;
+    employeeId?: string | null;
   };
   participants?: readonly ChatSettingsParticipant[];
   auditStreams?: readonly LiveStream[];
@@ -128,7 +128,7 @@ interface ChatSessionSettingsDialogProps {
 }
 
 export type ChatSettingsParticipant = {
-  agentId: string;
+  employeeId: string;
   deviceId: string;
   sessionId: string;
   displayName: string;
@@ -172,7 +172,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   const { t } = useTypedTranslation();
   const identity = useChatSettingsIdentity({
     sessionId,
-    agentId: analyticsContext?.agentId,
+    employeeId: analyticsContext?.employeeId,
     deviceId,
   });
   // Suppress unused variable warnings - these may be used in future iterations
@@ -187,14 +187,14 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
         chat_surface: analyticsContext?.chatSurface,
         chat_mode: analyticsContext?.chatMode,
         session_id: analyticsContext?.sessionId ?? sessionId ?? undefined,
-        agent_id: analyticsContext?.agentId ?? undefined,
+        employee_id: analyticsContext?.employeeId ?? undefined,
         active_tab: activeTab,
         ...params,
       });
     },
     [
       activeTab,
-      analyticsContext?.agentId,
+      analyticsContext?.employeeId,
       analyticsContext?.chatMode,
       analyticsContext?.chatSurface,
       analyticsContext?.sessionId,
@@ -420,7 +420,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             {participants.length > 0 ? (
               participants.map(participant => (
                 <div
-                  key={`${participant.agentId}:${participant.deviceId}:${participant.sessionId}`}
+                  key={`${participant.employeeId}:${participant.deviceId}:${participant.sessionId}`}
                   className="flex items-center gap-3 rounded-lg border border-slate-700/70 bg-slate-950/45 p-2.5"
                 >
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-400">
@@ -502,7 +502,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
         {activeTab === 'tasks' && identity.kind === 'project' ? (
           <ProjectSettingsTasksTab
             projectId={identity.taskId}
-            agentId={identity.agentId || 'root-agent'}
+            employeeId={identity.employeeId || 'root-agent'}
             deviceId={deviceId}
             onClose={onClose}
           />
@@ -533,7 +533,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
         ) : null}
         {activeTab === 'models' ? (
           <SessionModelsTab
-            agentId={identity.agentId || 'root-agent'}
+            employeeId={identity.employeeId || 'root-agent'}
             settings={sessionProviderSettings}
             onChange={onProviderSettingsChange}
             disabled={providerSettingsDisabled}

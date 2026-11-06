@@ -29,7 +29,7 @@ export function nativeActivityIdentity(action: string, path?: string) {
 
 /** Canonical activity from real tool receipts, isolated by owned chat. No shell or filesystem action is executed here. */
 export function createNativeActivityStreams(options: {
-  agentId: string; deviceId: string; uuid(): string; encode(text: string): string;
+  employeeId: string; deviceId: string; uuid(): string; encode(text: string): string;
   assertSession(id: string): void; getFile(path: string): string;
   validate(schema: Record<string, unknown>, value: unknown): void;
   publish(sessionId: string, stream: LiveStream): void;
@@ -72,7 +72,7 @@ export function createNativeActivityStreams(options: {
       const id = `${options.uuid()}.txt`;
       assets.set(id, { sessionId: event.sessionId, text });
       while (assets.size > 32) assets.delete(assets.keys().next().value!);
-      const path = `/session-assets/sessions/${event.sessionId}/live-streams/mobile-activity/${id}?agentId=${encodeURIComponent(options.agentId)}&deviceId=${encodeURIComponent(options.deviceId)}`;
+      const path = `/session-assets/sessions/${event.sessionId}/live-streams/mobile-activity/${id}?employeeId=${encodeURIComponent(options.employeeId)}&deviceId=${encodeURIComponent(options.deviceId)}`;
       const frame: TerminalFrame = { type: 'terminal', path, format: 'plain', timestamp: now }; frames.push(frame);
       media = { kind: 'text', text, format: 'plain', metadata: { terminalSnapshot: text, terminalSequence: now } };
     } else if (typeof args.path === 'string') {
@@ -98,7 +98,7 @@ export function createNativeActivityStreams(options: {
         }
       }
     }
-    const stream: LiveStream = { ...identity, sessionId: event.sessionId, agentId: options.agentId,
+    const stream: LiveStream = { ...identity, sessionId: event.sessionId, employeeId: options.employeeId,
       timestamp: now, createdAt: previous?.createdAt ?? now, updatedAt: now, type: identity.appId,
       status: failed ? 'error' : completed ? 'ended' : 'running', frames: frames.slice(-8), ...(media ? { media } : {}) };
     if (identity.appId === 'file' && typeof args.path === 'string') stream.windowName = args.path.split('/').pop() || args.path;
@@ -130,9 +130,9 @@ export function createNativeActivityStreams(options: {
       const asset = parseSessionAssetReference(input.body.reference), routing = new URLSearchParams(input.body.reference.split('?')[1] ?? '');
       if (!asset.reference.startsWith('/session-assets/sessions/') || input.body.reference.includes('#') || asset.assetPath.length !== 3 ||
           asset.assetPath[0] !== 'live-streams' || asset.assetPath[1] !== 'mobile-activity' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.txt$/i.test(asset.assetPath[2]) ||
-          [...routing.keys()].some(key => !['agentId', 'deviceId'].includes(key) || routing.getAll(key).length !== 1) ||
-          routing.get('agentId') !== options.agentId || routing.get('deviceId') !== options.deviceId ||
-          (input.body.agentId !== undefined && input.body.agentId !== options.agentId) ||
+          [...routing.keys()].some(key => !['employeeId', 'deviceId'].includes(key) || routing.getAll(key).length !== 1) ||
+          routing.get('employeeId') !== options.employeeId || routing.get('deviceId') !== options.deviceId ||
+          (input.body.employeeId !== undefined && input.body.employeeId !== options.employeeId) ||
           (input.body.sessionId !== undefined && input.body.sessionId !== asset.sessionId)) throw new Error('Foreign native activity asset');
       options.assertSession(asset.sessionId);
       const assetValue = assets.get(asset.assetPath[2]);

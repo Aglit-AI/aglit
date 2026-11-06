@@ -17,11 +17,11 @@ const client = createPublicApiClient({
 });
 export const openedChatLayout = (chats: MiniChatDescriptor[]): Chat[] =>
   chats
-    .filter(chat => Boolean(chat.deviceId && chat.agentId && chat.sessionId))
+    .filter(chat => Boolean(chat.deviceId && chat.employeeId && chat.sessionId))
     .slice(-200)
     .map(chat => ({
       sessionId: chat.sessionId,
-      agentId: chat.agentId,
+      employeeId: chat.employeeId,
       deviceId: chat.deviceId!,
       title: chat.title.slice(0, 500),
       minimized: chat.minimized === true,

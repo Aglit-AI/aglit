@@ -21,7 +21,7 @@ function binding(deps: Connection) {
 }
 // This program receives only an already verified native enrollment, never renderer paths.
 const prelude = String.raw`const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),zlib=require('node:zlib');
-const uid=process.getuid(),sha=b=>crypto.createHash('sha256').update(b).digest('hex'),home=process.env.HOME;
+const uid=process.getuid?.(),sha=b=>crypto.createHash('sha256').update(b).digest('hex'),home=process.env.HOME;
 const stamp=s=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
 function directory(p,create=false){if(create&&!fs.existsSync(p))fs.mkdirSync(p,{mode:0o700});const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==uid||(s.mode&0o077)||fs.realpathSync(p)!==p)throw Error('Private original development workspace required');}
 function read(p,max=4096){const s=fs.lstatSync(p),fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{if(!s.isFile()||s.isSymbolicLink()||s.uid!==uid||s.nlink!==1||(s.mode&0o077)||s.size>max||fs.realpathSync(p)!==p||stamp(s)!==stamp(fs.fstatSync(fd)))throw Error('Private original development receipt required');const b=fs.readFileSync(fd);if(b.length!==s.size||stamp(s)!==stamp(fs.fstatSync(fd))||stamp(s)!==stamp(fs.lstatSync(p)))throw Error('Development receipt changed');return b;}finally{fs.closeSync(fd)}}
@@ -70,7 +70,7 @@ async function rpc(deps:Connection,source:string,data:object,timeout=45000):Prom
 function publishSharedGeneration(deps:Connection,g:any){
   const nativeId=deps.enrollment.options.vmId.slice(6),identity=deps.enrollment.options.sshIdentityFile,vmDirectory=path.dirname(identity);
   if(!path.isAbsolute(identity)||path.basename(identity)!=='identity'||path.basename(vmDirectory)!==nativeId||path.basename(path.dirname(vmDirectory))!=='store-native-vms')throw Error('Original native VM storage required');
-  const checkDir=(p:string,create=false)=>{if(create&&!fs.existsSync(p))fs.mkdirSync(p,{mode:0o700});const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077)||fs.realpathSync(p)!==p)throw Error('Private original shared source required')};
+  const checkDir=(p:string,create=false)=>{if(create&&!fs.existsSync(p))fs.mkdirSync(p,{mode:0o700});const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid?.()||(s.mode&0o077)||fs.realpathSync(p)!==p)throw Error('Private original shared source required')};
   checkDir(vmDirectory);const bootstrap=path.join(vmDirectory,'bootstrap');checkDir(bootstrap);
   let base=bootstrap;for(const name of ['desktop-development',deps.sourceSessionId,'generations']){base=path.join(base,name);checkDir(base,true)}
   const target=path.join(base,g.generationSha256),manifest=Buffer.from(JSON.stringify(g.manifest)),expected=new Map<string,any>(g.files.map((row:any)=>[row.path,row]));
@@ -86,7 +86,7 @@ function publishSharedGeneration(deps:Connection,g:any){
         if(![...expected.keys()].some(key=>key.startsWith(relative+path.sep)))throw Error('Unknown shared generation directory preserved');
         walk(file);continue;
       }
-      if(!missing.delete(relative)||!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid()||st.nlink!==1||(st.mode&0o077)||fs.realpathSync(file)!==file)throw Error('Immutable shared generation changed');
+      if(!missing.delete(relative)||!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid?.()||st.nlink!==1||(st.mode&0o077)||fs.realpathSync(file)!==file)throw Error('Immutable shared generation changed');
       const bytes=fs.readFileSync(file),fixed=relative==='generation.json'?manifest:relative===publicationName?publication:undefined;
       if(fixed?!bytes.equals(fixed):bytes.length!==expected.get(relative).bytes||createHash('sha256').update(bytes).digest('hex')!==expected.get(relative).sha256)throw Error('Shared generation hash changed');
     }};

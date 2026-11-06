@@ -135,8 +135,8 @@ export const upsertMobileCachedConversation = (input: CachedConversationInput): 
       agentName:
         input.agentName ??
         existing?.agentName ??
-        (typeof input.agentId === 'string' && input.agentId.trim().length > 0
-          ? input.agentId.trim()
+        (typeof input.employeeId === 'string' && input.employeeId.trim().length > 0
+          ? input.employeeId.trim()
           : 'Assistant'),
       lastActivity:
         input.lastActivity ??

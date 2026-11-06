@@ -58,7 +58,7 @@ export interface PublishableAgentInfo extends Pick<
   | 'startDirectory'
 > {
   /** Agent identifier (maps to AgentConfigReference.id) */
-  agentId: string;
+  employeeId: string;
   /** Tool IDs the agent can use (optional for publishable info) */
   toolIds?: string[];
   /** Assets without URI for security - only metadata is exposed */
@@ -97,7 +97,7 @@ export interface PublishableAgentInfo extends Pick<
 }
 
 // Maximum field lengths
-const MAX_AGENT_ID_LENGTH = 128;
+const MAX_EMPLOYEE_ID_LENGTH = 128;
 const MAX_NAME_LENGTH = 256;
 const MAX_SHORT_DESCRIPTION_LENGTH = 500;
 const MAX_SYSTEM_PROMPT_LENGTH = 50000;
@@ -169,7 +169,7 @@ export function sanitizeUrl(value: string, maxLength: number): string {
 }
 
 /**
- * Validate an identifier (agentId, toolId, profileId)
+ * Validate an identifier (employeeId, toolId, profileId)
  */
 export function validateIdentifier(
   value: string | undefined,
@@ -360,13 +360,13 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
   const errors: AgentValidationError[] = [];
 
   // Required fields
-  const agentIdError = validateIdentifier(info.agentId, 'agentId', MAX_AGENT_ID_LENGTH, true);
-  if (agentIdError) errors.push(agentIdError);
+  const employeeIdError = validateIdentifier(info.employeeId, 'employeeId', MAX_EMPLOYEE_ID_LENGTH, true);
+  if (employeeIdError) errors.push(employeeIdError);
 
   const nameError = validateDisplayString(info.name, 'name', MAX_NAME_LENGTH, true);
   if (nameError) errors.push(nameError);
 
-  const ownerIdError = validateIdentifier(info.ownerId, 'ownerId', MAX_AGENT_ID_LENGTH, true);
+  const ownerIdError = validateIdentifier(info.ownerId, 'ownerId', MAX_EMPLOYEE_ID_LENGTH, true);
   if (ownerIdError) errors.push(ownerIdError);
 
   // Optional fields
@@ -474,7 +474,7 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
       const err = validateIdentifier(
         browserProfileId,
         'browserProfileId',
-        MAX_AGENT_ID_LENGTH,
+        MAX_EMPLOYEE_ID_LENGTH,
         false
       );
       if (err) errors.push(err);
@@ -483,7 +483,7 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
       const err = validateIdentifier(
         terminalProfileId,
         'terminalProfileId',
-        MAX_AGENT_ID_LENGTH,
+        MAX_EMPLOYEE_ID_LENGTH,
         false
       );
       if (err) errors.push(err);
@@ -492,7 +492,7 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
       const err = validateIdentifier(
         desktopAppProfileId,
         'desktopAppProfileId',
-        MAX_AGENT_ID_LENGTH,
+        MAX_EMPLOYEE_ID_LENGTH,
         false
       );
       if (err) errors.push(err);
@@ -567,7 +567,7 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
 
   // Create sanitized version
   const sanitized: PublishableAgentInfo = {
-    agentId: info.agentId!.trim(),
+    employeeId: info.employeeId!.trim(),
     name: sanitizeString(info.name!, MAX_NAME_LENGTH),
     ownerId: info.ownerId!.trim(),
     uploadedAt: info.uploadedAt || new Date().toISOString(),
@@ -706,7 +706,7 @@ export function extractPublishableInfo(
   platform?: 'darwin' | 'linux' | 'win32' | string
 ): Partial<PublishableAgentInfo> {
   const info: Partial<PublishableAgentInfo> = {
-    agentId: agentConfig.id,
+    employeeId: agentConfig.id,
     name: agentConfig.name || agentConfig.id,
     ownerId,
     uploadedAt: new Date().toISOString(),

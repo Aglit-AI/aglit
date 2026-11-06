@@ -33,7 +33,7 @@ type ProofResolutionResult =
   | { proof: null; error?: string };
 
 type TodoCompletionDetails = {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   todoId: string;
   todoContent: string;
@@ -51,7 +51,7 @@ type TodoCompletedNotifier = (
 ) => Promise<void>;
 
 type TodoCancelledNotifier = (details: {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   todoId: string;
   todoContent: string;
@@ -142,11 +142,11 @@ export class TodoTool extends BaseTool {
   }
 
   async execute(args: P1TodoInput, context?: ToolExecutionContext): Promise<CallToolResult> {
-    const agentId = context?.agentId;
+    const employeeId = context?.employeeId;
     const sessionId = context?.sessionId;
 
-    if (!agentId || !sessionId) {
-      return this.createErrorResult('Missing agentId or sessionId in context', {
+    if (!employeeId || !sessionId) {
+      return this.createErrorResult('Missing employeeId or sessionId in context', {
         windowId: 'system',
       });
     }
@@ -159,10 +159,10 @@ export class TodoTool extends BaseTool {
     // Exhaustive switch ensures all actions are handled
     switch (normalizedAction) {
       case 'add':
-        return this.addTodos(agentId, sessionId, (args as TodoAddInput).items);
+        return this.addTodos(employeeId, sessionId, (args as TodoAddInput).items);
       case 'mark_done':
         return this.markDone(
-          agentId,
+          employeeId,
           sessionId,
           args as TodoMarkDoneInput,
           context?.id,
@@ -170,7 +170,7 @@ export class TodoTool extends BaseTool {
         );
       case 'view': {
         const viewArgs = args as TodoViewInput;
-        return this.viewTodos(agentId, sessionId, viewArgs.statusFilter);
+        return this.viewTodos(employeeId, sessionId, viewArgs.statusFilter);
       }
       default: {
         return assertNever(normalizedAction as never);
@@ -179,7 +179,7 @@ export class TodoTool extends BaseTool {
   }
 
   private async addTodos(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     items?: unknown[]
   ): Promise<CallToolResult> {
@@ -201,7 +201,7 @@ export class TodoTool extends BaseTool {
 
     try {
       const { addedItems, allItems } = await this.todoService.addTodos(
-        agentId,
+        employeeId,
         sessionId,
         validItems
       );
@@ -221,7 +221,7 @@ export class TodoTool extends BaseTool {
         cancelled: allItems.filter(i => i.status === 'cancelled').length,
       };
 
-      await this.emitTodosUpdated(agentId, sessionId);
+      await this.emitTodosUpdated(employeeId, sessionId);
 
       return this.createSuccessResult(
         {
@@ -245,7 +245,7 @@ export class TodoTool extends BaseTool {
   }
 
   private async markDone(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     args: TodoMarkDoneInput,
     completionExecutionId: string | undefined,
@@ -328,7 +328,7 @@ export class TodoTool extends BaseTool {
     if (
       proofAssetUri &&
       !proofAssetUri.startsWith(
-        `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/`
+        `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}/`
       )
     ) {
       return this.createErrorResult(
@@ -396,7 +396,7 @@ export class TodoTool extends BaseTool {
     }
 
     try {
-      const existingTodo = await this.todoService.getItem(agentId, sessionId, todoId);
+      const existingTodo = await this.todoService.getItem(employeeId, sessionId, todoId);
       if (!existingTodo) {
         return this.createErrorResult(`Todo with id '${todoId}' not found`, {
           windowId: 'system',
@@ -433,7 +433,7 @@ export class TodoTool extends BaseTool {
           : 'other';
 
         const updatedItem = await this.todoService.markCancelled(
-          agentId,
+          employeeId,
           sessionId,
           todoId,
           typedCancelledType,
@@ -454,9 +454,9 @@ export class TodoTool extends BaseTool {
           other: 'cancelled',
         }[typedCancelledType];
 
-        await this.emitTodosUpdated(agentId, sessionId);
+        await this.emitTodosUpdated(employeeId, sessionId);
         await this.notifyCancelledTodo(
-          agentId,
+          employeeId,
           sessionId,
           updatedItem.id,
           updatedItem.content,
@@ -480,7 +480,7 @@ export class TodoTool extends BaseTool {
       // Handle completion with proof
       const proof = proofToolExecutionId
         ? await this.resolveExecutionProof(
-            agentId,
+            employeeId,
             sessionId,
             todoId,
             proofToolExecutionId,
@@ -492,7 +492,7 @@ export class TodoTool extends BaseTool {
           )
         : hasMediaProof
           ? await this.resolveProof(
-              agentId,
+              employeeId,
               sessionId,
               proofReference!,
               existingTodo.content,
@@ -526,7 +526,7 @@ export class TodoTool extends BaseTool {
       // Manager review observes completed todos; it must not gate each mark_done
       // behind a separate hidden model invocation.
       const updatedItem = await this.todoService.markTodoDone(
-        agentId,
+        employeeId,
         sessionId,
         todoId,
         proof.proof ?? undefined,
@@ -538,7 +538,7 @@ export class TodoTool extends BaseTool {
         return this.createErrorResult(`Failed to update todo '${todoId}'`);
       }
 
-      await this.emitTodosUpdated(agentId, sessionId);
+      await this.emitTodosUpdated(employeeId, sessionId);
 
       const proofSummary = proof.proof?.description || trimmedCompletionSummary!;
 
@@ -555,7 +555,7 @@ export class TodoTool extends BaseTool {
       };
       try {
         const deliveredTimeline = deliverAssistantTimelineMessage({
-          agentId,
+          employeeId,
           sessionId,
           content: `✅ ${updatedItem.content}\n${trimmedCompletionSummary!}`,
           source: 'todo_completed',
@@ -579,19 +579,19 @@ export class TodoTool extends BaseTool {
         }
       } catch (timelineError) {
         await this.todoService.reopenTodo(
-          agentId,
+          employeeId,
           sessionId,
           updatedItem.id,
           'Completion timeline delivery failed before notification.',
           updatedItem.completedAt
         );
-        await this.emitTodosUpdated(agentId, sessionId);
+        await this.emitTodosUpdated(employeeId, sessionId);
         throw timelineError;
       }
 
       try {
         await this.notifyTodoCompleted?.({
-          agentId,
+          employeeId,
           sessionId,
           todoId: updatedItem.id,
           todoContent: updatedItem.content,
@@ -652,7 +652,7 @@ export class TodoTool extends BaseTool {
   }
 
   private async notifyCancelledTodo(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     todoId: string,
     todoContent: string,
@@ -665,7 +665,7 @@ export class TodoTool extends BaseTool {
 
     try {
       await this.notifyTodoCancelled({
-        agentId,
+        employeeId,
         sessionId,
         todoId,
         todoContent,
@@ -679,7 +679,7 @@ export class TodoTool extends BaseTool {
 
   private getNotificationImageUrl(
     framePath?: string,
-    agentId?: string,
+    employeeId?: string,
     sessionId?: string
   ): string | undefined {
     if (!framePath) {
@@ -692,15 +692,15 @@ export class TodoTool extends BaseTool {
     }
 
     if (trimmed.startsWith('/session-assets/')) {
-      if (!agentId || !sessionId) return undefined;
-      const localImagePath = this.resolveSessionImageAssetPath(trimmed, agentId, sessionId);
+      if (!employeeId || !sessionId) return undefined;
+      const localImagePath = this.resolveSessionImageAssetPath(trimmed, employeeId, sessionId);
       return localImagePath
-        ? this.getNotificationImageUrl(localImagePath, agentId, sessionId)
+        ? this.getNotificationImageUrl(localImagePath, employeeId, sessionId)
         : undefined;
     }
 
-    if (path.isAbsolute(trimmed) && fs.existsSync(trimmed) && agentId && sessionId) {
-      const sessionPath = this.todoService.getSessionPath(agentId, sessionId);
+    if (path.isAbsolute(trimmed) && fs.existsSync(trimmed) && employeeId && sessionId) {
+      const sessionPath = this.todoService.getSessionPath(employeeId, sessionId);
       const globalSessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
       const relativeToGlobalSession = path.relative(globalSessionPath, trimmed);
       if (
@@ -720,7 +720,7 @@ export class TodoTool extends BaseTool {
         !path.isAbsolute(relativeToSession)
       ) {
         const scope =
-          path.resolve(sessionPath) === path.resolve(globalSessionPath) ? 'sessions' : agentId;
+          path.resolve(sessionPath) === path.resolve(globalSessionPath) ? 'sessions' : employeeId;
         return `/session-assets/${encodeURIComponent(scope)}/${encodeURIComponent(sessionId)}/${relativeToSession
           .split(path.sep)
           .map(segment => encodeURIComponent(segment))
@@ -732,14 +732,14 @@ export class TodoTool extends BaseTool {
       const destination = path.join(
         PathManager.getUserDataPath(),
         'agents',
-        agentId,
+        employeeId,
         'sessions',
         sessionId,
         ...relativeSegments
       );
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(trimmed, destination);
-      return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${relativeSegments
+      return `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}/${relativeSegments
         .map(segment => encodeURIComponent(segment))
         .join('/')}`;
     }
@@ -777,10 +777,10 @@ export class TodoTool extends BaseTool {
     );
   }
 
-  private async emitTodosUpdated(agentId: string, sessionId: string): Promise<void> {
+  private async emitTodosUpdated(employeeId: string, sessionId: string): Promise<void> {
     try {
-      const items = await this.todoService.list(agentId, sessionId);
-      const summary = await this.todoService.getSummary(agentId, sessionId);
+      const items = await this.todoService.list(employeeId, sessionId);
+      const summary = await this.todoService.getSummary(employeeId, sessionId);
       const chatOrchestratorModule =
         (await import('../../../../chat/chat-orchestrator-service')) as unknown as {
           emitEventToSession?: (targetSessionId: string, event: Record<string, unknown>) => boolean;
@@ -804,13 +804,13 @@ export class TodoTool extends BaseTool {
   }
 
   private async viewTodos(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     statusFilter?: string
   ): Promise<CallToolResult> {
     try {
-      let items = await this.todoService.list(agentId, sessionId);
-      const summary = await this.todoService.getSummary(agentId, sessionId);
+      let items = await this.todoService.list(employeeId, sessionId);
+      const summary = await this.todoService.getSummary(employeeId, sessionId);
 
       if (statusFilter) {
         if (statusFilter === 'unresolved') {
@@ -900,7 +900,7 @@ export class TodoTool extends BaseTool {
   }
 
   private async resolveProof(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     proofReference: string,
     todoContent: string,
@@ -916,9 +916,9 @@ export class TodoTool extends BaseTool {
     try {
       const resolveMedia = () =>
         resolveProofMedia({
-          agentId,
+          employeeId,
           sessionId,
-          agentSessionPath: this.todoService.getSessionPath(agentId, sessionId),
+          agentSessionPath: this.todoService.getSessionPath(employeeId, sessionId),
           assetUri,
           mimeType,
           thumbnailAssetUri,
@@ -940,7 +940,7 @@ export class TodoTool extends BaseTool {
       if (!filePath && !auditedExecution) {
         const allTodos =
           typeof this.todoService.list === 'function'
-            ? await this.todoService.list(agentId, sessionId)
+            ? await this.todoService.list(employeeId, sessionId)
             : [];
         const reusedBy = allTodos.find(
           item => !filePath && item.status === 'completed' && item.proof?.assetUri === assetUri
@@ -956,7 +956,7 @@ export class TodoTool extends BaseTool {
         // whole session or accepting unaudited assets.
         const loadProofPage = (offset: number) =>
           typeof this.chatHistoryService.getConversationById === 'function'
-            ? this.chatHistoryService.getConversationById(sessionId, agentId, {
+            ? this.chatHistoryService.getConversationById(sessionId, employeeId, {
                 includeMessages: false,
                 includeToolExecutions: true,
                 includeFullToolData: true,
@@ -1058,12 +1058,12 @@ export class TodoTool extends BaseTool {
         const digest = createHash('sha256').update(bytes).digest('hex');
         const relative = path.join('proofs', 'files', digest, path.basename(filePath));
         const destination = path.join(
-          this.todoService.getSessionPath(agentId, sessionId),
+          this.todoService.getSessionPath(employeeId, sessionId),
           relative
         );
         await fs.promises.mkdir(path.dirname(destination), { recursive: true });
         await fs.promises.writeFile(destination, bytes);
-        assetUri = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${relative.split(path.sep).map(encodeURIComponent).join('/')}`;
+        assetUri = `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}/${relative.split(path.sep).map(encodeURIComponent).join('/')}`;
       }
       resolved ??= await resolveMedia();
       if (!resolved.proof) {
@@ -1109,7 +1109,7 @@ export class TodoTool extends BaseTool {
   }
 
   private async resolveExecutionProof(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     todoId: string,
     executionId: string,
@@ -1122,7 +1122,7 @@ export class TodoTool extends BaseTool {
     let offset = 0;
     let execution: ToolExecutionRecord | undefined;
     while (true) {
-      const page = await this.chatHistoryService.getConversationById(sessionId, agentId, {
+      const page = await this.chatHistoryService.getConversationById(sessionId, employeeId, {
         includeMessages: false,
         includeToolExecutions: true,
         includeFullToolData: true,
@@ -1179,8 +1179,8 @@ export class TodoTool extends BaseTool {
       };
     }
 
-    const sessionPath = this.todoService.getSessionPath(agentId, sessionId);
-    const scope = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/`;
+    const sessionPath = this.todoService.getSessionPath(employeeId, sessionId);
+    const scope = `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}/`;
     const candidates = new Set<string>();
     const collect = (value: unknown, depth = 0): void => {
       if (depth > 6 || candidates.size >= 30) return;
@@ -1210,7 +1210,7 @@ export class TodoTool extends BaseTool {
     const ordered = [...candidates].sort((a, b) => Number(isImage(b)) - Number(isImage(a)));
     for (const assetUri of ordered) {
       const resolved = await this.resolveProof(
-        agentId,
+        employeeId,
         sessionId,
         assetUri,
         todoContent,
@@ -1253,7 +1253,7 @@ export class TodoTool extends BaseTool {
       };
     }
     return this.resolveProof(
-      agentId,
+      employeeId,
       sessionId,
       scope + relative.split(path.sep).map(encodeURIComponent).join('/'),
       todoContent,
@@ -1279,10 +1279,10 @@ export class TodoTool extends BaseTool {
 
   private resolveSessionImageAssetPath(
     imageAssetUri: string,
-    agentId: string,
+    employeeId: string,
     sessionId: string
   ): string | undefined {
-    const sessionPath = this.todoService.getSessionPath(agentId, sessionId);
+    const sessionPath = this.todoService.getSessionPath(employeeId, sessionId);
     if (path.isAbsolute(imageAssetUri)) {
       const resolvedCandidate = path.resolve(imageAssetUri);
       const resolvedSessionPath = path.resolve(sessionPath);
@@ -1309,10 +1309,10 @@ export class TodoTool extends BaseTool {
 
     const match = imageAssetUri.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
     if (!match) return undefined;
-    const [, rawAgentId, rawSessionId, rawRest] = match;
-    const assetAgentId = decodeURIComponent(rawAgentId);
+    const [, rawEmployeeId, rawSessionId, rawRest] = match;
+    const assetEmployeeId = decodeURIComponent(rawEmployeeId);
     const assetSessionId = decodeURIComponent(rawSessionId);
-    if ((assetAgentId !== agentId && assetAgentId !== 'sessions') || assetSessionId !== sessionId) {
+    if ((assetEmployeeId !== employeeId && assetEmployeeId !== 'sessions') || assetSessionId !== sessionId) {
       return undefined;
     }
     const rest = rawRest
@@ -1320,7 +1320,7 @@ export class TodoTool extends BaseTool {
       .map(segment => decodeURIComponent(segment))
       .filter(Boolean);
     const assetSessionPath =
-      assetAgentId === 'sessions'
+      assetEmployeeId === 'sessions'
         ? path.join(PathManager.getUserDataPath(), 'sessions', sessionId)
         : sessionPath;
     const localPath = path.join(assetSessionPath, ...rest);

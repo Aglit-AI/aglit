@@ -39,7 +39,7 @@ interface OrientationLockModuleInterface {
 
 interface MobileVoiceSessionModuleInterface {
   startVoiceSession(options: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     title?: string | null;
     deviceId?: string | null;
@@ -56,7 +56,7 @@ interface MobileVoiceSessionModuleInterface {
   stopVoiceSession(): Promise<boolean>;
   getCurrentVoiceSession(): Promise<{
     active: boolean;
-    agentId?: string | null;
+    employeeId?: string | null;
     sessionId?: string | null;
     title?: string | null;
   }>;
@@ -65,7 +65,7 @@ interface MobileVoiceSessionModuleInterface {
     configJson: string;
     headers?: Record<string, string> | null;
     aesKeyBase64?: string | null;
-    agentId?: string | null;
+    employeeId?: string | null;
     sessionId?: string | null;
     title?: string | null;
   }): Promise<{
@@ -116,7 +116,7 @@ export const PRIMARY_BUILD_SHORTCUT_KEYS: BuilderShortcutKey[] = [
   'build-tools',
   'build-tasks',
 ];
-export const ROOT_AGENT_ID = 'root-agent';
+export const ROOT_EMPLOYEE_ID = 'root-agent';
 export const ROOT_AGENT_NAME = 'Lucas';
 export const DEFAULT_CHAT_LANDING_AGLIT_ID = '__default__';
 export const DESKTOP_TITLE_FONT_FAMILY = 'Sora';
@@ -150,7 +150,7 @@ export const ROOT_AGENT_CONTEXT_IDS = {
   mcpIntegrator: 'mcp_tool_integrator' as RootAgentContextId,
 } as const;
 
-export const BUILDER_AGENT_IDS = new Set([
+export const BUILDER_EMPLOYEE_IDS = new Set([
   'agent-builder',
   'task-builder',
   'tool-builder',

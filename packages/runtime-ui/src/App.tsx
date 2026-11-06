@@ -1,3 +1,4 @@
+import { useMobileFolderSync } from './services/mobile-folder-sync';
 import { NativeAppLinkHandoff } from './components/NativeAppLinkHandoff';
 import { nativeAppRouteLink } from './utils/nativeAppLinks';
 import { detectMobileEmbed } from './utils/mobileEmbed';
@@ -25,7 +26,6 @@ import type { ScreenOverlayState } from '../../desktop-app/shared/native/screen-
 import analyticsService from './analytics';
 import { typedApi } from './api/desktop-api';
 import { CompanyEmailLoginDialog } from './components/CompanyEmailLoginDialog';
-import { Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { installEmployeeChatLinkInterceptor } from './components/employeeChatLinkNavigation';
 import { ToastContainer } from './components/ToastNotification';
@@ -62,8 +62,6 @@ import { useSubscriptionSync } from './hooks/useUser';
 import { useUserNotificationAttention } from './hooks/useUserNotificationAttention';
 import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
 import { useWebPushNotifications } from './hooks/useWebPushNotifications';
-import { useWorkspace } from './hooks/useWorkspace';
-import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
 import { NewChatPage } from './pages/NewChatPage';
 import { TasksPage } from './pages/TasksPage';
 import { useAgentStore } from './stores/agentStore';
@@ -183,7 +181,7 @@ const isRemoteScopedRouteLocation = (): boolean => {
     return false;
   }
   const pathname = window.location.pathname || '';
-  return !isLocalDesktopRoute(pathname) && (pathname.startsWith('/employees/') || matchRemoteRoute(pathname).matched);
+  return !isLocalDesktopRoute(pathname) && (pathname.startsWith('/devices/') || matchRemoteRoute(pathname).matched);
 };
 
 export default function App(props: AppProps = {}) {
@@ -364,6 +362,7 @@ function AppShell({
   initialView,
   remoteAccountLabel = null,
 }: AppProps = {}) {
+  useMobileFolderSync();
   const { t } = useTypedTranslation();
   const storeInitialView = useRemoteBootstrapStore(state => state.initialView);
   const storeRemoteAuthResolved = useRemoteBootstrapStore(state => state.remoteAuthResolved);
@@ -395,9 +394,6 @@ function AppShell({
     deviceId: dockEmployeeDeviceId,
   });
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(() => remoteScoped);
-  const { selectedWorkspace: shellWorkspace } = useWorkspace();
-  const shellWorkspaceThemeStyle = useWorkspaceThemeStyle(shellWorkspace);
-  const shellWorkspaceBranding = useWorkspaceBranding(shellWorkspace);
   const trafficLightRef = useRef<HTMLDivElement>(null);
   const initialRemoteViewAppliedRef = useRef(false);
   const isMobileEmbeddedRemote = remoteScoped && detectMobileEmbeddedRemote();
@@ -581,7 +577,6 @@ function AppShell({
     remoteScoped ? buildWebChatDockAccountScopeKey(effectiveRemoteAccountLabel) : dockAccountScopeKey
   );
   const isBootstrapping = !initialSetupChecked || !dependencyInstallChecked;
-  const lastAglitSyncIdentityRef = useRef<string | null>(null);
   useWebPushNotifications(!isElectronDesktopContext() && isAuthResolved && isAuthenticated);
 
   // Hide HTML splash when app is ready (APIs loaded)
@@ -634,6 +629,7 @@ function AppShell({
   // Desktop: enable once auth resolves (login not required for local use)
   // Remote: require authentication
   const isDesktop = isElectronDesktopContext();
+  const usesWindowsDragRegions = isDesktop && window.electronAPI?.platform === 'win32';
   const isNativeHostWindow = Boolean(privateNativeRuntimeBridge());
   const isBrowserHostedAppShell = !isDesktop && !isNativeHostWindow && isBrowserHostedAppContext();
   const shouldRedirectBrowserHostedLogin =
@@ -756,17 +752,17 @@ function AppShell({
     if (!isDesktop || remoteScoped || !window.electronAPI?.onOpenChat) return;
     return window.electronAPI.onOpenChat(data => {
       if (data.focus === false || typeof data.sessionId !== 'string' ||
-          typeof data.agentId !== 'string') return;
+          typeof data.employeeId !== 'string') return;
       const sessionId = data.sessionId.trim();
-      const agentId = data.agentId.trim();
-      if (!sessionId || !agentId) return;
+      const employeeId = data.employeeId.trim();
+      if (!sessionId || !employeeId) return;
       // Navigation selects a target; the runtime still authorizes every chat read.
       useRemoteRouteStore.getState().pushRoute({
         deviceId: null,
         view: 'chat',
         sessionId,
-        agentId,
-        sessionInitAgentId: agentId,
+        employeeId,
+        sessionInitEmployeeId: employeeId,
         mode: data.mode === 'voice' ? 'voice' : 'text',
       });
       setCurrentView('new-chat');
@@ -786,8 +782,8 @@ function AppShell({
       route.pushRoute({
         view: 'chat',
         sessionId: route.sessionId,
-        agentId: route.agentId,
-        sessionInitAgentId: route.sessionInitAgentId,
+        employeeId: route.employeeId,
+        sessionInitEmployeeId: route.sessionInitEmployeeId,
       });
     };
 
@@ -817,14 +813,14 @@ function AppShell({
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
 
-  // Handle agent import deep links (aglit-ai://agents/{agentId})
+  // Handle agent import deep links (aglit-ai://agents/{employeeId})
   useEffect(() => {
     if (!isDesktop) return;
 
     const electronAPI = (window as any).electronAPI;
     if (!electronAPI?.onAgentImport) return;
 
-    const cleanup = electronAPI.onAgentImport((data: { agentId: string }) => {
+    const cleanup = electronAPI.onAgentImport((data: { employeeId: string }) => {
       console.log('🤖 [App] Agent import deep link received:', data);
       // The old agents page is retired; keep the link from opening a removed surface.
       setCurrentView('new-chat');
@@ -843,7 +839,7 @@ function AppShell({
               view: 'home' | 'aglits' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
               sourceUrl?: string;
               searchQuery?: string;
-              agentId?: string;
+              employeeId?: string;
               taskId?: string;
               containerProfileId?: string;
               browserProfileId?: string;
@@ -885,7 +881,7 @@ function AppShell({
             new CustomEvent('aglit:conversation-search', {
               detail: {
                 query,
-                agentId: typeof data.agentId === 'string' ? data.agentId.trim() : undefined,
+                employeeId: typeof data.employeeId === 'string' ? data.employeeId.trim() : undefined,
               },
             })
           );
@@ -912,7 +908,7 @@ function AppShell({
     });
     return cleanup;
   }, [isDesktop]);
-  const activeVoiceAgentId = useVoiceServiceStore(state => state.activeAgentId);
+  const activeVoiceEmployeeId = useVoiceServiceStore(state => state.activeEmployeeId);
   const voiceSubscriptions = useVoiceServiceStore(state => state.subscriptions);
   const screenOverlayVisibleUntilRef = useRef(0);
   const lastPublishedScreenOverlayStateRef = useRef<string | null>(null);
@@ -949,11 +945,11 @@ function AppShell({
     const voiceChatActive = voiceConnectionReasons.has('voiceChat');
     const wakeWordListenerActive = voiceConnectionReasons.has('wakeWordSummon');
     const wakeWordVoiceSubscription =
-      (activeVoiceAgentId ? voiceSubscriptions.get(activeVoiceAgentId) : undefined) ??
+      (activeVoiceEmployeeId ? voiceSubscriptions.get(activeVoiceEmployeeId) : undefined) ??
       Array.from(voiceSubscriptions.values()).find(
         subscription =>
           subscription.summonedViaWakeWord === true &&
-          subscription.agentId !== 'wake-word-summon-listener'
+          subscription.employeeId !== 'wake-word-summon-listener'
       );
 
     if (
@@ -963,7 +959,7 @@ function AppShell({
     ) {
       const listeningAgentName =
         wakeWordVoiceSubscription.agentName ||
-        agents.find(agent => agent.id === wakeWordVoiceSubscription.agentId)?.name ||
+        agents.find(agent => agent.id === wakeWordVoiceSubscription.employeeId)?.name ||
         'Aglit';
       return {
         mode: 'voice-listening',
@@ -986,7 +982,7 @@ function AppShell({
 
     return null;
   }, [
-    activeVoiceAgentId,
+    activeVoiceEmployeeId,
     agents,
     conversations,
     voiceConnectionReasons,
@@ -1343,67 +1339,6 @@ function AppShell({
       clearTimeout(subscriptionSyncTimer);
     };
   }, [isRemoteRuntimeSurface, syncNow, isAuthenticated]); // Only run once on auth state change
-
-  // When auth completes, force a server-scope Aglit sync so company pointers
-  // are available immediately instead of waiting for the background auto-refresh window.
-  useEffect(() => {
-    if (!isAuthResolved || !isAuthenticated || !user) {
-      lastAglitSyncIdentityRef.current = null;
-      return;
-    }
-    if (isRemoteRuntimeSurface) {
-      lastAglitSyncIdentityRef.current = null;
-      return;
-    }
-
-    const identity = `${user.userId}:${user.id}:${user.email}`;
-    if (lastAglitSyncIdentityRef.current === identity) {
-      return;
-    }
-    lastAglitSyncIdentityRef.current = identity;
-
-    let cancelled = false;
-    const syncTimer = setTimeout(() => {
-      void (async () => {
-        try {
-          const response = await typedApi.call<{ success?: boolean; error?: string }>({
-            method: 'POST',
-            path: '/workspaces/sync-server',
-            body: {},
-          });
-
-          if (!response?.success) {
-            throw new Error(response?.error || 'Failed to sync company Workspaces after sign-in.');
-          }
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error ?? '');
-          if (message.includes('403 Forbidden')) {
-            return;
-          }
-          console.warn('⚠️ [App] Company Aglit sync after sign-in failed:', message);
-          return;
-        }
-
-        if (cancelled) {
-          return;
-        }
-
-        try {
-          await useAgentStore.getState().refreshAgents();
-        } catch (error) {
-          console.warn(
-            '⚠️ [App] Failed to refresh agents after company Aglit sync:',
-            error instanceof Error ? error.message : error
-          );
-        }
-      })();
-    }, 0);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(syncTimer);
-    };
-  }, [isAuthResolved, isAuthenticated, isRemoteRuntimeSurface, user]);
 
   // Global keyboard shortcuts for editable fields
   useEffect(() => {
@@ -1769,26 +1704,10 @@ function AppShell({
 
   const appShellStyle = useMemo<React.CSSProperties>(
     () => ({
-      WebkitAppRegion: remoteScoped ? 'no-drag' : 'drag',
-      ...(shellWorkspaceThemeStyle ?? {}),
-      ...(shellWorkspaceBranding.fontFamily
-        ? { fontFamily: shellWorkspaceBranding.fontFamily }
-        : { fontFamily: '"Sora", "Manrope", "Segoe UI", sans-serif' }),
-      ...(shellWorkspaceBranding.backgroundLayer
-        ? {
-            backgroundImage: shellWorkspaceBranding.backgroundLayer,
-            backgroundAttachment: 'fixed',
-            backgroundPosition: 'center',
-            backgroundSize: 'cover',
-          }
-        : {}),
+      WebkitAppRegion: usesWindowsDragRegions ? undefined : remoteScoped ? 'no-drag' : 'drag',
+      fontFamily: '"Sora", "Manrope", "Segoe UI", sans-serif',
     }),
-    [
-      remoteScoped,
-      shellWorkspaceBranding.backgroundLayer,
-      shellWorkspaceBranding.fontFamily,
-      shellWorkspaceThemeStyle,
-    ]
+    [remoteScoped, usesWindowsDragRegions]
   );
 
   const handleCloseProviderSetup = useCallback(() => {
@@ -1938,7 +1857,7 @@ function AppShell({
                 {/* Page content with transitions */}
                 <div
                   className="relative z-10 h-full w-full"
-                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                  style={usesWindowsDragRegions ? undefined : { WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 >
                   <div
                     aria-hidden={!isTasksSurface || undefined}

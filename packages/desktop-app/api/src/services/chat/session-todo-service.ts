@@ -63,12 +63,12 @@ export interface TodoCompletionCheck {
 export class SessionTodoService {
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {}
 
-  getSessionPath(agentId: string, sessionId: string): string {
-    return resolveSessionPath(this.storageManager, { agentId, sessionId, ensureDirectory: false });
+  getSessionPath(employeeId: string, sessionId: string): string {
+    return resolveSessionPath(this.storageManager, { employeeId, sessionId, ensureDirectory: false });
   }
 
-  private getTodoPath(agentId: string, sessionId: string): string {
-    const sessionPath = this.getSessionPath(agentId, sessionId);
+  private getTodoPath(employeeId: string, sessionId: string): string {
+    const sessionPath = this.getSessionPath(employeeId, sessionId);
     return path.join(sessionPath, TODO_FILENAME);
   }
 
@@ -107,8 +107,8 @@ export class SessionTodoService {
   /**
    * List all items in FIFO order
    */
-  async list(agentId: string, sessionId: string): Promise<SessionTodoItem[]> {
-    const todoPath = this.getTodoPath(agentId, sessionId);
+  async list(employeeId: string, sessionId: string): Promise<SessionTodoItem[]> {
+    const todoPath = this.getTodoPath(employeeId, sessionId);
     const todoList = await this.loadTodoList(todoPath);
     return todoList.items.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   }
@@ -119,14 +119,14 @@ export class SessionTodoService {
    * user-authored todos are never eligible for compaction even if their text is similar.
    */
   async discardMessagesMatchingPrefixes(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     prefixes: string[]
   ): Promise<number> {
     const normalizedPrefixes = prefixes.map(prefix => prefix.trim()).filter(Boolean);
     if (normalizedPrefixes.length === 0) return 0;
 
-    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoPath = this.getTodoPath(employeeId, sessionId);
     const todoList = await this.loadTodoList(todoPath);
     const retained = todoList.items.filter(item => {
       if (item.type !== 'message') return true;
@@ -141,8 +141,8 @@ export class SessionTodoService {
     return discarded;
   }
 
-  hasUnresolvedTodosSync(agentId: string, sessionId: string): boolean {
-    const todoPath = this.getTodoPath(agentId, sessionId);
+  hasUnresolvedTodosSync(employeeId: string, sessionId: string): boolean {
+    const todoPath = this.getTodoPath(employeeId, sessionId);
     try {
       const data = fs.readFileSync(todoPath, 'utf-8');
       const parsed = JSON.parse(data) as Partial<TodoListFile> | null;
@@ -167,35 +167,35 @@ export class SessionTodoService {
    * Add a queued message (legacy API for backwards compatibility)
    */
   async enqueue(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     content: string,
     metadata?: Record<string, unknown>
   ): Promise<{ item: SessionTodoItem; items: SessionTodoItem[] }> {
-    return this.addItem(agentId, sessionId, content, 'message', metadata);
+    return this.addItem(employeeId, sessionId, content, 'message', metadata);
   }
 
   /**
    * Add a todo item
    */
   async addTodo(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     content: string,
     metadata?: Record<string, unknown>
   ): Promise<{ item: SessionTodoItem; items: SessionTodoItem[] }> {
-    return this.addItem(agentId, sessionId, content, 'todo', metadata);
+    return this.addItem(employeeId, sessionId, content, 'todo', metadata);
   }
 
   /**
    * Add multiple todo items at once
    */
   async addTodos(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     contents: string[]
   ): Promise<{ addedItems: SessionTodoItem[]; allItems: SessionTodoItem[] }> {
-    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoPath = this.getTodoPath(employeeId, sessionId);
     const todoList = await this.loadTodoList(todoPath);
     const now = new Date().toISOString();
     const addedItems: SessionTodoItem[] = [];
@@ -231,14 +231,14 @@ export class SessionTodoService {
 
   /** Record an observational review and replace accepted proof without changing completion. */
   async recordCompletionProofReview(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     itemId: string,
     expectedCompletedAt: string,
     review: Record<string, unknown>,
     recoveredProof?: SessionTodoProof
   ): Promise<SessionTodoItem | null> {
-    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoPath = this.getTodoPath(employeeId, sessionId);
     const todoList = await this.loadTodoList(todoPath);
     const item = todoList.items.find(candidate => candidate.id === itemId);
     // A delayed reviewer must not overwrite a newer completion or reopen a changed item.
@@ -272,7 +272,7 @@ export class SessionTodoService {
 
   /** Reopen a resolved todo while preserving an auditable reason history. */
   async reopenTodo(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     itemId: string,
     reason: string,
@@ -282,7 +282,7 @@ export class SessionTodoService {
     if (!trimmedReason) {
       throw new Error('A reopen reason is required');
     }
-    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoPath = this.getTodoPath(employeeId, sessionId);
     const todoList = await this.loadTodoList(todoPath);
     const item = todoList.items.find(candidate => candidate.id === itemId);
     if (!item || item.type !== 'todo') return null;
@@ -320,7 +320,7 @@ export class SessionTodoService {
    * Add a single item (internal)
    */
   private async addItem(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     content: string,
     type: SessionTodoItemType,
@@ -331,7 +331,7 @@ export class SessionTodoService {
       throw new Error('Content must be non-empty');
     }
 
-    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoPath = this.getTodoPath(employeeId, sessionId);
     const todoList = await this.loadTodoList(todoPath);
     const now = new Date().toISOString();
 
@@ -361,8 +361,8 @@ export class SessionTodoService {
   /**
    * Claim next pending message for processing (legacy API)
    */
-  async claimNextPending(agentId: string, sessionId: string): Promise<SessionTodoItem | null> {
-    const todoPath = this.getTodoPath(agentId, sessionId);
+  async claimNextPending(employeeId: string, sessionId: string): Promise<SessionTodoItem | null> {
+    const todoPath = this.getTodoPath(employeeId, sessionId);
     const todoList = await this.loadTodoList(todoPath);
 
     // Only claim message-type items
@@ -387,15 +387,15 @@ export class SessionTodoService {
   /**
    * Mark a message item as pending again (legacy API)
    */
-  async markPending(agentId: string, sessionId: string, itemId: string): Promise<void> {
-    await this.updateStatus(agentId, sessionId, itemId, 'pending');
+  async markPending(employeeId: string, sessionId: string, itemId: string): Promise<void> {
+    await this.updateStatus(employeeId, sessionId, itemId, 'pending');
   }
 
   /**
    * Mark a message item as completed and remove it (legacy API for messages)
    */
-  async markCompleted(agentId: string, sessionId: string, itemId: string): Promise<void> {
-    const todoPath = this.getTodoPath(agentId, sessionId);
+  async markCompleted(employeeId: string, sessionId: string, itemId: string): Promise<void> {
+    const todoPath = this.getTodoPath(employeeId, sessionId);
     const todoList = await this.loadTodoList(todoPath);
     const item = todoList.items.find(i => i.id === itemId);
 
@@ -410,25 +410,25 @@ export class SessionTodoService {
    * Mark a todo as in progress
    */
   async markInProgress(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     itemId: string
   ): Promise<SessionTodoItem | null> {
-    return this.updateStatus(agentId, sessionId, itemId, 'in_progress');
+    return this.updateStatus(employeeId, sessionId, itemId, 'in_progress');
   }
 
   /**
    * Mark a todo as completed with proof (tool execution reference)
    */
   async markTodoDone(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     itemId: string,
     proof: SessionTodoProof | undefined,
     completionSummary: string,
     notes?: string
   ): Promise<SessionTodoItem | null> {
-    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoPath = this.getTodoPath(employeeId, sessionId);
     const todoList = await this.loadTodoList(todoPath);
     const now = new Date().toISOString();
 
@@ -453,27 +453,27 @@ export class SessionTodoService {
    * @deprecated Use markCancelled instead
    */
   async markNotPossible(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     itemId: string,
     reason: string,
     notes?: string
   ): Promise<SessionTodoItem | null> {
-    return this.markCancelled(agentId, sessionId, itemId, 'not_possible', reason, notes);
+    return this.markCancelled(employeeId, sessionId, itemId, 'not_possible', reason, notes);
   }
 
   /**
    * Mark a todo as cancelled with reason and type
    */
   async markCancelled(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     itemId: string,
     cancelledType: 'not_possible' | 'no_longer_needed' | 'user_cancelled' | 'error' | 'other',
     reason: string,
     notes?: string
   ): Promise<SessionTodoItem | null> {
-    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoPath = this.getTodoPath(employeeId, sessionId);
     const todoList = await this.loadTodoList(todoPath);
     const now = new Date().toISOString();
 
@@ -499,12 +499,12 @@ export class SessionTodoService {
    * Update item status
    */
   async updateStatus(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     itemId: string,
     status: SessionTodoItemStatus
   ): Promise<SessionTodoItem | null> {
-    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoPath = this.getTodoPath(employeeId, sessionId);
     const todoList = await this.loadTodoList(todoPath);
     const now = new Date().toISOString();
 
@@ -525,19 +525,19 @@ export class SessionTodoService {
    * Get a specific item by ID
    */
   async getItem(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     itemId: string
   ): Promise<SessionTodoItem | null> {
-    const items = await this.list(agentId, sessionId);
+    const items = await this.list(employeeId, sessionId);
     return items.find(i => i.id === itemId) || null;
   }
 
   /**
    * Get summary of todo list status
    */
-  async getSummary(agentId: string, sessionId: string): Promise<TodoListSummary> {
-    const items = await this.list(agentId, sessionId);
+  async getSummary(employeeId: string, sessionId: string): Promise<TodoListSummary> {
+    const items = await this.list(employeeId, sessionId);
 
     const pending = items.filter(i => i.status === 'pending');
     const inProgress = items.filter(i => i.status === 'in_progress');
@@ -570,11 +570,11 @@ export class SessionTodoService {
   /**
    * Check if session can be finalized (all todos resolved)
    */
-  async checkCanFinalize(agentId: string, sessionId: string): Promise<TodoCompletionCheck> {
-    const summary = await this.getSummary(agentId, sessionId);
+  async checkCanFinalize(employeeId: string, sessionId: string): Promise<TodoCompletionCheck> {
+    const summary = await this.getSummary(employeeId, sessionId);
 
     // Filter to only todo-type items for finalization check
-    const items = await this.list(agentId, sessionId);
+    const items = await this.list(employeeId, sessionId);
     const todoItems = items.filter(i => i.type === 'todo');
     const unresolvedTodos = todoItems.filter(
       i => i.status === 'pending' || i.status === 'in_progress' || i.status === 'processing'

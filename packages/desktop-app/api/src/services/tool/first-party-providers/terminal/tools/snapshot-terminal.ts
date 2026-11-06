@@ -14,10 +14,10 @@ export class SnapshotTerminalTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId = context?.agentId?.trim();
+    const employeeId = context?.employeeId?.trim();
     const sessionId = context?.sessionId?.trim();
     const executionId = context?.id?.trim();
-    if (!agentId || !sessionId || !executionId) {
+    if (!employeeId || !sessionId || !executionId) {
       return {
         content: [
           {
@@ -56,14 +56,14 @@ export class SnapshotTerminalTool {
     const sessionPath = path.join(
       PathManager.getUserDataPath(),
       'agents',
-      agentId,
+      employeeId,
       'sessions',
       sessionId
     );
     fs.mkdirSync(sessionPath, { recursive: true });
     const snapshot = await createTerminalSnapshotProofImage({
       sessionPath,
-      agentId,
+      employeeId,
       sessionId,
       windowId,
       executionId,

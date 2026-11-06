@@ -46,7 +46,7 @@ class CodexInvocationRuntime {
             if (this.terminalTurnFailure) return { handled: true };
             for (const response of projectCodexResponse(event.message)) {
                 const timestamp = new Date().toISOString();
-                const messageId = `${sessionId}:${this.context.agentId}:codex:${event.message.params.threadId}:${response.id}`;
+                const messageId = `${sessionId}:${this.context.employeeId}:codex:${event.message.params.threadId}:${response.id}`;
                 if (response.type === 'text_delta') {
                     safeWrite({ type: 'text_delta', delta: response.delta, id: messageId });
                     continue;

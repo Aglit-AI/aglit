@@ -3,13 +3,13 @@ import type { DurableObjectNamespace } from '@cloudflare/workers-types';
 import { teamForDevice, type TeamDefinition } from './team-access-catalog';
 import { requestTeamPolicy, type TeamAccessEnv } from './team-access-state';
 import {
-  PRIVATE_SITES, SITES_LOGIN_ORIGIN, isSitesHostname, privateSiteHostname, privateSiteAgentId,
+  PRIVATE_SITES, SITES_LOGIN_ORIGIN, isSitesHostname, privateSiteHostname, privateSiteEmployeeId,
   resolvePrivateSite, type PrivateSite,
 } from './sites-catalog';
 import type { SitesPrincipal, SitesSession } from './sites-state';
 
 export type SitesEnv = TeamAccessEnv & { SITES_STATE?: DurableObjectNamespace };
-export type AuthorizedPrivateSite = PrivateSite & { team: TeamDefinition; hostname: string; agentId: string };
+export type AuthorizedPrivateSite = PrivateSite & { team: TeamDefinition; hostname: string; employeeId: string };
 export type SitesGatewayDependencies = {
   /** Consolidated Aglit authentication; may render its metadata-free login UI. */
   authenticate(c: Context): Promise<SitesPrincipal | Response>;
@@ -85,8 +85,8 @@ async function authorizedSite(env: SitesEnv, host: string, sites: readonly Priva
   const site = resolvePrivateSite(host, sites);
   if (!site) return;
   const team = await teamForDevice(env, site.deviceId);
-  const agentId = team ? privateSiteAgentId(site, team.workspaceId) : undefined;
-  return team && agentId ? { ...site, team, hostname: host, agentId } : undefined;
+  const employeeId = team ? privateSiteEmployeeId(site, team.workspaceId) : undefined;
+  return team && employeeId ? { ...site, team, hostname: host, employeeId } : undefined;
 }
 function binding(site: AuthorizedPrivateSite): string {
   // Changes to tenant, device, name or port invalidate prior site sessions/codes.
@@ -223,7 +223,7 @@ export function createSitesGateway(deps: SitesGatewayDependencies, sites: readon
       if (url.pathname === '/_sites/context') {
         if (c.req.method !== 'GET' || !exactQuery(url, [])) return error(400);
         return secureResponse(Response.json({ site: { name: site.name, displayName: site.displayName, description: site.description,
-          deviceId: site.deviceId, agentId: site.agentId },
+          deviceId: site.deviceId, employeeId: site.employeeId },
           user: { email: session.principal.email }, teamId: site.team.teamId }));
       }
       if ((!SAFE_METHODS.has(c.req.method) || c.req.header('Upgrade')?.toLowerCase() === 'websocket') &&

@@ -87,7 +87,7 @@ not rewrite them or prove adoption by the original managed task run.
 Provider workspace artifacts may still use a legacy global session directory, but MCP tool requests
 must persist their timeline and tool-use records to the existing agent-scoped chat directory. The
 MCP bridge therefore treats an explicit legacy path as a workspace hint, not chat ownership, when
-`agents/<agentId>/sessions/<sessionId>` already exists. This keeps live tool cards, backend-provided
+`agents/<employeeId>/sessions/<sessionId>` already exists. This keeps live tool cards, backend-provided
 tool reasons, completed results, and later chat hydration on one durable timeline.
 
 Codex continuations always resume the recorded native thread from that agent-scoped session home.

@@ -36,6 +36,9 @@ if (process.argv.includes('--computer-use') || installedLaunch) {
     AGLIT_USER_DATA_PATH: receipt.profile, AGLIT_ELECTRON_USER_DATA_PATH: receipt.profile,
     AGLIT_SDK_IPC_DIR: path.join(receipt.profile, 'ipc'),
     AGLIT_SDK_IPC_CONFIG_PATH: path.join(receipt.profile, 'ipc/sdk-ipc.json'),
+    AGLIT_API_SDK_IPC_DIR: path.join(receipt.profile, 'ipc'),
+    AGLIT_API_SDK_IPC_CONFIG_PATH: path.join(receipt.profile, 'ipc/sdk-ipc.json'),
+    ...(development ? { AGLIT_DISABLE_LOCAL_SDK_IPC: '0', AGLIT_SUPERVISED_GENERATION: '0' } : {}),
     SERVER_PORT: String(ports[0]), REMOTE_ACCESS_SERVER_PORT: String(ports[1]), REMOTE_CHAT_PORT: String(ports[2]),
     REMOTE_WEBHOOK_PORT: String(ports[3]), ELECTRON_BRIDGE_PORT: String(ports[4]),
   });

@@ -19,7 +19,7 @@ type SnapshotEntry = {
   windowId?: string;
   type?: string;
   sessionId?: string;
-  agentId?: string;
+  employeeId?: string;
   status?: 'running' | 'ended' | 'error';
   frames?: StreamFrame[];
   updatedAt?: number;
@@ -73,7 +73,7 @@ const buildMissingDisplayNameWarning = (streams: SerializedStream[]): string | n
 
 const normalizeAgentScopedFramePath = (
   framePath: string | null,
-  agentId: string,
+  employeeId: string,
   sessionId: string
 ): string | null => {
   if (!framePath) {
@@ -85,7 +85,7 @@ const normalizeAgentScopedFramePath = (
     return framePath;
   }
 
-  return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+  return `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(
     sessionId
   )}/${framePath.slice(legacyPrefix.length)}`;
 };
@@ -116,7 +116,7 @@ export class ViewLiveStreamsTool extends BaseTool {
   }
 
   async execute(args: any, context?: ToolExecutionContext) {
-    if (!context?.agentId || !context?.sessionId) {
+    if (!context?.employeeId || !context?.sessionId) {
       return this.createErrorResult(
         'Cannot list live streams without an active agent and session context.'
       );
@@ -132,7 +132,7 @@ export class ViewLiveStreamsTool extends BaseTool {
       }
 
       const state = this.liveStreamStateService.loadStateWithFrames(
-        context.agentId,
+        context.employeeId,
         context.sessionId
       );
       const streams = Object.values(state ?? {}) as SnapshotEntry[];
@@ -178,7 +178,7 @@ export class ViewLiveStreamsTool extends BaseTool {
         const lastFrame = frames[frames.length - 1];
         const latestFramePath = normalizeAgentScopedFramePath(
           lastFrame?.path ?? null,
-          context.agentId!,
+          context.employeeId!,
           context.sessionId!
         );
         const visible = status === 'running' || frames.length > 0;
@@ -270,7 +270,7 @@ export class ViewLiveStreamsTool extends BaseTool {
     }
 
     const state = this.liveStreamStateService.loadStateWithFrames(
-      context.agentId!,
+      context.employeeId!,
       context.sessionId!
     );
     const existing = state?.[streamId] as SnapshotEntry | undefined;
@@ -279,7 +279,7 @@ export class ViewLiveStreamsTool extends BaseTool {
     }
 
     this.liveStreamStateService.persistLiveStreamSnapshot(
-      context.agentId!,
+      context.employeeId!,
       context.sessionId!,
       streamId,
       {
@@ -293,7 +293,7 @@ export class ViewLiveStreamsTool extends BaseTool {
         windowName: existing.windowName ?? displayName ?? streamId,
         timestamp: Date.now(),
         sessionId: context.sessionId!,
-        agentId: context.agentId!,
+        employeeId: context.employeeId!,
         status: existing.status ?? 'running',
         type: existing.type ?? existing.appId ?? 'desktop',
       } as any
@@ -374,13 +374,13 @@ export class ViewLiveStreamsTool extends BaseTool {
     const now = Date.now();
 
     const state = this.liveStreamStateService.loadStateWithFrames(
-      context.agentId!,
+      context.employeeId!,
       context.sessionId!
     );
     const existing = (state?.[streamId] as SnapshotEntry | undefined) ?? null;
     const existingFrames = Array.isArray(existing?.frames) ? existing.frames : [];
     this.liveStreamStateService.persistLiveStreamSnapshot(
-      context.agentId!,
+      context.employeeId!,
       context.sessionId!,
       streamId,
       {
@@ -403,7 +403,7 @@ export class ViewLiveStreamsTool extends BaseTool {
           ? { tabUrl: args.tab_url.trim() }
           : {}),
         sessionId: context.sessionId!,
-        agentId: context.agentId!,
+        employeeId: context.employeeId!,
         status,
         type: streamType,
         timestamp: now,

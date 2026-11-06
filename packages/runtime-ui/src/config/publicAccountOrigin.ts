@@ -1,8 +1,13 @@
+import {browserAccountServerOrigin} from './browserAccountServer';
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 
 /** The native account's API can differ from the document serving its renderer. */
 export function resolvePublicAccountOrigin(fallback: string): string {
   if (typeof window === 'undefined') return fallback;
+  const browserNative=Boolean((window as any).electronAPI?.invoke||(window as any).__AGLIT_BROWSER_NATIVE_SCOPE__||(window as any).__AGLIT_MOBILE_CLIENT__);
+  if(!browserNative){const selected=browserAccountServerOrigin();if(selected)return selected;}
+  const selectedNative=(window as any).__AGLIT_NATIVE_ACCOUNT_ORIGIN__;
+  if((window as any).aglitNativeRuntime?.kind==='mobile'&&typeof selectedNative==='string'){const url=new URL(selectedNative);if(url.origin===selectedNative&&(url.protocol==='https:'||import.meta.env.DEV&&url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))return url.origin;}
   const native = window as Window & {
     __AGLIT_BROWSER_NATIVE_SCOPE__?: unknown;
     __AGLIT_MOBILE_CLIENT__?: boolean;

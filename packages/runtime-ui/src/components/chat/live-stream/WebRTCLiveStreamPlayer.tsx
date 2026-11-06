@@ -1267,12 +1267,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     return (
       resolveSessionAssetSrc([fallbackFramePath], {
         hostFileContext: {
-          agentId: stream.agentId,
+          employeeId: stream.employeeId,
           sessionId: stream.sessionId,
         },
       }) ?? fallbackFramePath
     );
-  }, [fallbackFramePath, stream.agentId, stream.sessionId]);
+  }, [fallbackFramePath, stream.employeeId, stream.sessionId]);
   const showFallbackFrame = shouldShowWebRtcFallbackFrame({
     latestFramePath: fallbackFramePath,
     hasConnectedRemoteVideoTrack,
@@ -2223,7 +2223,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               ref={setPrimaryVideoRef}
               data-aglit-voice-preview={streamType === 'desktop' ? 'desktop' : undefined}
               data-aglit-voice-session={stream.sessionId}
-              data-aglit-voice-agent={stream.agentId}
+              data-aglit-voice-agent={stream.employeeId}
               data-testid={
                 mobileClient ? 'webrtc-live-stream-video-mobile' : 'webrtc-live-stream-video'
               }

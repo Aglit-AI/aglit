@@ -9,7 +9,7 @@ The provider/model selector must be shared across Host setup, mobile setup and a
 
 Verify these observable cases with bounded checks in the current source and an authorized product surface:
 
-- Signed out: offer only providers admitted by the original device's capabilities. Hide blocked local integrations such as Antigravity; do not list every known provider or use a static model list as proof of access.
+- Signed out: offer providers supported by the original device's actual native authentication adapter. Allen explicitly requires Host OAuth sign-in for Muse and Antigravity; do not treat the former hardcoded provider blocks as product intent. Verify their official browser authorization, cancellation, protected credential persistence and real account model catalogs. Do not invent an authorization endpoint, substitute API-key entry or use a static model list as proof of access.
 - Signed in: combine usable local accounts with authenticated, configured model-proxy catalogs. A local OAuth restriction must not hide a provider such as Antigravity when an admitted proxy actually serves it. Login alone does not establish proxy access.
 - Multiple proxies: choosing a provider selects a connection that actually exposes that provider, even when it is not the first connection. Preserve an existing valid connection and model where possible. Unavailable, empty or revoked connections cannot satisfy readiness.
 - Device transport support remains authoritative. The mobile shared-Codex adapter is narrower than the desktop proxy catalog; never expose unsupported phone-local providers merely to achieve visual parity. Verify remote-computer selection separately from phone-local inference.

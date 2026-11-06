@@ -17,7 +17,7 @@ import {
   WELL_KNOWN_APP_IDS,
 } from '@aglit-ai/types';
 
-import { customerHostConfiguredAgentId, isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { customerHostConfiguredEmployeeId, isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
@@ -51,7 +51,7 @@ import {
 import {
   AssignedStreamDeviceSelector,
   useAssignedStreamDevices,
-  useDeviceDesktopAgentId,
+  useDeviceDesktopEmployeeId,
 } from './useAssignedStreamDevices';
 import { getVisualStreamType } from './useVisualStreamInteraction';
 import {
@@ -216,7 +216,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const {
     streamId,
     sessionId,
-    agentId: suppliedAgentId,
+    employeeId: suppliedEmployeeId,
     appId,
     appName,
     windowId,
@@ -268,20 +268,21 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     sessionId: webRtcSignalingSessionId,
     streamType,
   });
-  const deviceOwnerAgentId = useDeviceDesktopAgentId({ deviceId: suppliedDeviceId }) ??
-    (isPrivateNativeRuntimeView() ? suppliedAgentId : null);
+  const deviceOwnerEmployeeId = useDeviceDesktopEmployeeId({ deviceId: suppliedDeviceId }) ??
+    (isPrivateNativeRuntimeView() ? suppliedEmployeeId : null);
   const assignedDevices = useAssignedStreamDevices({
     enabled: streamType === 'desktop',
     sessionId: webRtcSignalingSessionId,
-    agentId: deviceDesktop ? deviceOwnerAgentId : suppliedAgentId,
+    employeeId: deviceDesktop ? deviceOwnerEmployeeId : suppliedEmployeeId,
     deviceId: suppliedDeviceId,
     initialDeviceId: event.registeredDeviceId ?? readDeviceViewLaunchIntent({
-      agentId: suppliedAgentId, employeeId: suppliedDeviceId,
+      employeeId: suppliedEmployeeId,
+      deviceId: suppliedDeviceId,
     }).registeredDeviceId,
   });
-  const agentId = deviceDesktop
-    ? (assignedDevices.ownerAgentId ?? deviceOwnerAgentId ?? undefined)
-    : suppliedAgentId;
+  const employeeId = deviceDesktop
+    ? (assignedDevices.ownerEmployeeId ?? deviceOwnerEmployeeId ?? undefined)
+    : suppliedEmployeeId;
   const deviceId = suppliedDeviceId ?? assignedDevices.primaryLaptopDeviceId;
   const registeredDeviceId =
     assignedDevices.selectedId && assignedDevices.selectedId !== deviceId
@@ -295,7 +296,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       streamType,
     })
       ? null
-      : agentId,
+      : employeeId,
     webRtcSignalingSessionId,
     deviceId,
     registeredDeviceId ?? deviceId,
@@ -318,7 +319,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       : appControlInterface(assignedDevices.selected.capabilities))
     : undefined;
   const desktopWebAuthn = useDesktopWebAuthnViewer(JSON.stringify([
-    mediaScopeKey, webrtcStreamId, agentId, streamType, selectedPeripheral,
+    mediaScopeKey, webrtcStreamId, employeeId, streamType, selectedPeripheral,
   ]), streamType === 'desktop' && !registeredDeviceId);
   useEffect(() => {
     setStreamRotationEnabled(false);
@@ -478,13 +479,13 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     () =>
       hasVisualStreamInteractionContext({
         sessionId,
-        agentId,
+        employeeId,
         streamType,
         appId,
         browserInteractionWindowId,
         browserTabId,
       }),
-    [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType]
+    [employeeId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType]
   );
 
   const canToggleFramesVisible =
@@ -615,7 +616,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   // Its admitted original guest uses this same presentation selector in cards.
   const nativeOriginalAgent = streamType === 'desktop' && inputSessionId && webRtcConnected && webRtcRemoteStream &&
     !registeredDeviceId && !deviceId && isCustomerHostGuestView()
-    ? customerHostConfiguredAgentId() : null;
+    ? customerHostConfiguredEmployeeId() : null;
   const nativePreviewDeviceId = registeredDeviceId ?? deviceId ??
     (nativeOriginalAgent ? `agent:${nativeOriginalAgent}` : null);
   const nativeDesktopPreviewKey = useNativeDesktopPreviewKey(nativePreviewDeviceId);
@@ -710,7 +711,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   });
   const isRtcInteractive =
     shouldAttachOwnedDedicatedWebRtc &&
-    (!deviceDesktop || Boolean(agentId)) &&
+    (!deviceDesktop || Boolean(employeeId)) &&
     !interactionBlocked &&
     isDeviceExpanded &&
     hasInteractionContext &&
@@ -810,7 +811,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   } = useWebRtcLiveStreamInteractions({
     registeredDeviceId,
     supportedInputs: selectedDeviceInterface?.inputs,
-    agentId,
+    employeeId,
     appId: registeredAppInputTarget?.appId ?? appId,
     browserInteractionWindowId: registeredAppInputTarget?.windowId ?? browserInteractionWindowId,
     browserTabId,
@@ -887,7 +888,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
   const connectionDetails = useWebRtcLiveStreamViewer({
     registeredDeviceId,
-    agentId,
+    employeeId,
     appId,
     appName,
     browserInteractionWindowId,
@@ -916,7 +917,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc:
-      shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(agentId)) &&
+      shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(employeeId)) &&
       (!registeredDeviceId || Boolean(deviceId)),
     streamId: webrtcStreamId,
     streamType,
@@ -1029,10 +1030,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   }, [pendingModifierLabel, t, typeInput]);
   const publishSelectedControlStream = useCallback(
     (stream: LiveStream) => {
-      if (!sessionId || !agentId) {
+      if (!sessionId || !employeeId) {
         return;
       }
-      useLiveStreamStore.getState().updateStream(sessionId, stream, agentId);
+      useLiveStreamStore.getState().updateStream(sessionId, stream, employeeId);
       onOpenStream?.(sessionId, stream.streamId, 'app_control_picker_direct_webrtc');
       window.setTimeout(() => {
         window.dispatchEvent(
@@ -1045,7 +1046,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         );
       }, 50);
     },
-    [agentId, onOpenStream, sessionId]
+    [employeeId, onOpenStream, sessionId]
   );
   const keepDesktopStreamPrimary = useCallback(() => {
     const desktopStream =
@@ -1060,7 +1061,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
   const handleSelectAppControlTarget = useCallback(
     async (target: AppControlTarget) => {
-      if (!sessionId || !agentId) {
+      if (!sessionId || !employeeId) {
         throw new Error('A live session is required to control an app.');
       }
       const now = Date.now();
@@ -1075,7 +1076,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
                 displayId,
                 streamTransport: 'webrtc',
                 reason: 'UI: Control desktop from live stream app picker',
-                agentId,
+                employeeId,
               },
             }
           );
@@ -1101,7 +1102,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             updatedAt: now,
             status: 'running',
             sessionId,
-            agentId,
+            employeeId,
             type: 'desktop',
           });
           return;
@@ -1117,7 +1118,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             } as any,
             'UI: Focus browser tab from live stream app picker',
             {
-              agentId,
+              employeeId,
               sessionId,
               source: 'user',
               userHidden: true,
@@ -1143,7 +1144,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             frames: [],
             annotations: [],
             sessionId,
-            agentId,
+            employeeId,
             type: 'browser',
           });
           return;
@@ -1161,7 +1162,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           } as any,
           'UI: Focus app from live stream app picker',
           {
-            agentId,
+            employeeId,
             sessionId,
             source: 'user',
             userHidden: true,
@@ -1188,7 +1189,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           } as any,
           'UI: Control desktop from live stream app picker',
           {
-            agentId,
+            employeeId,
             sessionId,
             source: 'user',
             userHidden: true,
@@ -1218,7 +1219,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           } as any,
           'UI: Start browser WebRTC control from live stream app picker',
           {
-            agentId,
+            employeeId,
             sessionId,
             source: 'user',
             userHidden: true,
@@ -1257,7 +1258,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           frames: [],
           annotations: [],
           sessionId,
-          agentId,
+          employeeId,
           type: 'browser',
         });
         return;
@@ -1276,7 +1277,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
       try {
         await p1_desktopTools.desktop(focusArgs, 'UI: Focus app from live stream app picker', {
-          agentId,
+          employeeId,
           sessionId,
           source: 'user',
           userHidden: true,
@@ -1289,7 +1290,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       keepDesktopStreamPrimary();
     },
     [
-      agentId,
+      employeeId,
       desktopDisplayId,
       keepDesktopStreamPrimary,
       onOpenStream,
@@ -1467,12 +1468,12 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             nativeGuestReady: isCustomerHostGuestView(),
             hasSession: Boolean(webRtcSignalingSessionId),
             hasStream: Boolean(webrtcStreamId),
-            hasAgent: Boolean(agentId),
+            hasAgent: Boolean(employeeId),
             deviceScoped: deviceDesktop,
             viewerEligible: shouldUseDedicatedWebRtc,
             viewerAttached: shouldAttachDedicatedWebRtc,
             viewerClaimed: webRtcViewerClaimed,
-            requestEligible: shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(agentId)),
+            requestEligible: shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(employeeId)),
             clientActive: webRtcClientActive,
             runtimeAuthReady: remoteRuntimeAuthReady,
             connected: webRtcConnected,
@@ -1628,7 +1629,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         className="relative z-40 w-full shrink-0 bg-black"
       />
       <AppControlPickerDialog
-        agentId={agentId}
+        employeeId={employeeId}
         deviceId={deviceId}
         isOpen={appControlPickerOpen}
         onClose={() => setAppControlPickerOpen(false)}

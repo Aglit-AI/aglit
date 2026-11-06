@@ -28,7 +28,7 @@ export interface UseVisualStreamInteractionParams {
   /** WebRTC signaling session bound to the input data channel */
   webrtcSessionId: string;
   /** Agent ID for tool execution */
-  agentId: string;
+  employeeId: string;
   /** Explicit device owning the stream when viewed through remote access */
   deviceId?: string;
   registeredDeviceId?: string;
@@ -302,7 +302,7 @@ export function useVisualStreamInteraction({
   sessionId,
   streamId,
   webrtcSessionId,
-  agentId,
+  employeeId,
   deviceId,
   registeredDeviceId,
   supportedInputs,
@@ -356,7 +356,7 @@ export function useVisualStreamInteraction({
         hasTargetContext = Boolean(registeredDeviceId) || normalizedDisplayId !== undefined;
         break;
       case 'app':
-        if (!agentId) {
+        if (!employeeId) {
           return false;
         }
         hasTargetContext = Boolean(
@@ -364,7 +364,7 @@ export function useVisualStreamInteraction({
         );
         break;
       case 'browser':
-        if (!agentId) {
+        if (!employeeId) {
           return false;
         }
         hasTargetContext = Boolean(
@@ -386,7 +386,7 @@ export function useVisualStreamInteraction({
     sessionId,
     streamId,
     webrtcSessionId,
-    agentId,
+    employeeId,
     appId,
     windowId,
     tabId,
@@ -627,7 +627,7 @@ export function useVisualStreamInteraction({
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
       const resolvedCoordinateSystem =
-        coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+        coordinateSystem ?? 'window';
       if (
         sendDirectInput({
           type: 'mouseDown',
@@ -683,7 +683,7 @@ export function useVisualStreamInteraction({
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
       const resolvedCoordinateSystem =
-        coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+        coordinateSystem ?? 'window';
       if (
         sendDirectInput({
           type: 'mouseUp',
@@ -735,7 +735,7 @@ export function useVisualStreamInteraction({
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
       const resolvedCoordinateSystem =
-        coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+        coordinateSystem ?? 'window';
       const payload = {
         type: 'mouseDrag',
         x: normalizedX,

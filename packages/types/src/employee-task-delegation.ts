@@ -25,10 +25,10 @@ export type {
 export type EmployeeTaskContinuationScope = {
   version: 1;
   managerEmployeeId: string;
-  employeeId: string;
+
   sourceDeviceId: string;
   targetDeviceId: string;
-  agentId: string;
+  employeeId: string;
   managerSessionId: string;
   employeeTaskId: string;
   employeeRunId: string;
@@ -43,11 +43,10 @@ export const hasEmployeeTaskHost = (assignment: EmployeeDeviceAssignment): assig
   typeof assignment.primaryLaptopDeviceId === 'string' && !!assignment.primaryLaptopDeviceId.trim();
 
 const uniqueEmployeeIdentities = (assignments: readonly EmployeeDeviceAssignment[]): boolean => {
-  const employees = new Set<string>(), agents = new Set<string>(), devices = new Set<string>();
+  const employees = new Set<string>(), devices = new Set<string>();
   for (const entry of assignments) {
-    if (!entry.employeeId?.trim() || employees.has(entry.employeeId) ||
-        !entry.agentId?.trim() || agents.has(entry.agentId)) return false;
-    employees.add(entry.employeeId); agents.add(entry.agentId);
+    if (!entry.employeeId?.trim() || employees.has(entry.employeeId)) return false;
+    employees.add(entry.employeeId);
     if (entry.primaryLaptopDeviceId !== undefined) {
       if (!hasEmployeeTaskHost(entry) || devices.has(entry.primaryLaptopDeviceId)) return false;
       devices.add(entry.primaryLaptopDeviceId);
@@ -163,7 +162,7 @@ export function parseEmployeeCapacityRequest(value: unknown): EmployeeCapacityRe
     'employeeId',
     'sourceDeviceId',
     'targetDeviceId',
-    'agentId',
+
     'requestId',
   ];
   const scope = exact(parsed.delegation, ['version', ...ids]);
@@ -238,7 +237,7 @@ export function isEmployeeTaskDiscoveryAuthorized(
   const targets = assignments.filter(entry => entry.employeeId === scope.employeeId);
   if (sources.length !== 1 || targets.length !== 1) return false;
   const target = targets[0];
-  if (!hasEmployeeTaskHost(target) || target.primaryLaptopDeviceId !== scope.targetDeviceId || target.agentId !== scope.agentId)
+  if (!hasEmployeeTaskHost(target) || target.primaryLaptopDeviceId !== scope.targetDeviceId || target.employeeId !== scope.employeeId)
     return false;
   // Callers supply the roster selected from explicit squad membership before verifying the signer.
   return true;
@@ -288,7 +287,7 @@ export function parseEmployeeTaskContinuationRequest(value: unknown): {
     'employeeId',
     'sourceDeviceId',
     'targetDeviceId',
-    'agentId',
+
     'managerSessionId',
     'employeeTaskId',
     'employeeRunId',
@@ -310,7 +309,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
     'employeeId',
     'sourceDeviceId',
     'targetDeviceId',
-    'agentId',
+
     'originSessionId',
     'employeeTaskId',
     'requestId',
@@ -359,7 +358,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
   if (parsed.senderOrigin !== undefined) {
     const origin = exact(
       parsed.senderOrigin,
-      ['kind', 'title', 'agentId', 'sessionId', 'deviceId'],
+      ['kind', 'title', 'employeeId', 'sessionId', 'deviceId'],
       ['taskId', 'ticketId'],
       '$.delegation.senderOrigin'
     );
@@ -368,7 +367,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
       typeof origin.title !== 'string' ||
       !origin.title.trim() ||
       origin.title.length > 300 ||
-      ['agentId', 'sessionId', 'deviceId'].some(
+      ['employeeId', 'sessionId', 'deviceId'].some(
         key => !isEmployeeDelegationId(origin[key])
       ) ||
       origin.deviceId !== parsed.sourceDeviceId ||
@@ -633,7 +632,7 @@ export function resolveEmployeeDelegationAssignments(
     employee = employees[0];
   return manager.primaryLaptopDeviceId === scope.sourceDeviceId &&
     employee.primaryLaptopDeviceId === scope.targetDeviceId &&
-    employee.agentId === scope.agentId
+    employee.employeeId === scope.employeeId
     ? { manager, employee }
     : null;
 }
@@ -685,7 +684,7 @@ export function resolveEmployeePeerAssignments(
     !sender ||
     !recipient ||
     scope.targetDeviceId !== recipient.primaryLaptopDeviceId ||
-    scope.agentId !== recipient.agentId
+    scope.employeeId !== recipient.employeeId
   ) {
     return null;
   }
@@ -711,7 +710,7 @@ export function parseEmployeeFileTransferManifest(value: unknown): EmployeeFileT
     'delegation',
     'direction',
     'sourceSessionId',
-    'targetAgentId',
+    'targetEmployeeId',
     'targetSessionId',
     'assetPath',
     'byteCount',
@@ -723,7 +722,7 @@ export function parseEmployeeFileTransferManifest(value: unknown): EmployeeFileT
   if (
     parsed.version !== 1 ||
     !['to_employee', 'to_manager'].includes(String(parsed.direction)) ||
-    !['sourceSessionId', 'targetAgentId', 'targetSessionId'].every(key =>
+    !['sourceSessionId', 'targetEmployeeId', 'targetSessionId'].every(key =>
       isEmployeeDelegationId(parsed[key])
     ) ||
     (parsed.sourceRunId !== undefined && !isEmployeeDelegationId(parsed.sourceRunId)) ||
@@ -760,7 +759,7 @@ export function parseEmployeeFileTransferManifest(value: unknown): EmployeeFileT
     ...(parsed.sourceAssetPath !== undefined
       ? { sourceAssetPath: parsed.sourceAssetPath as string }
       : {}),
-    targetAgentId: parsed.targetAgentId as string,
+    targetEmployeeId: parsed.targetEmployeeId as string,
     targetTaskId: parsed.targetTaskId as string,
     targetSessionId: parsed.targetSessionId as string,
     assetPath: parsed.assetPath as string,

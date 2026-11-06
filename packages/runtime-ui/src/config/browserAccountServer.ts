@@ -1,0 +1,38 @@
+import {getLocalPublicApiOrigin} from '@aglit-ai/types';
+import {accountServerOrigin,createAccountServerController,type AccountServerSelection,type NativeAccountSession} from '../../../host-setup-shared/src/account-server/controller';
+const SELECTION='aglit.account-server.v1',SESSION='aglit.account-server-session.v1';
+let hasAccount=()=>false;let controller:ReturnType<typeof createAccountServerController>|undefined;
+export function browserAccountServerSelection():AccountServerSelection{
+ if(typeof window==='undefined')return {origin:null,revision:'hosted'};
+ const raw=localStorage.getItem(SELECTION);if(!raw)return {origin:null,revision:'hosted'};
+ const state=JSON.parse(raw);if(!state||typeof state.revision!=='string'||state.origin!==null&&accountServerOrigin(state.origin,import.meta.env.DEV)!==state.origin)throw Error('Invalid saved account server.');return state;
+}
+export function browserAccountServerOrigin(){if(typeof window==='undefined'||(window as any).electronAPI?.invoke||(window as any).__AGLIT_BROWSER_NATIVE_SCOPE__||(window as any).__AGLIT_MOBILE_CLIENT__)return null;return browserAccountServerSelection().origin;}
+function session(origin:string):NativeAccountSession|null{
+ const raw=sessionStorage.getItem(SESSION);if(!raw)return null;
+ const value=JSON.parse(raw);if(value.origin!==origin||Date.parse(value.session.expiresAt)<=Date.now())return null;return value.session;
+}
+export function browserAccountServerHeaders(origin:string):Record<string,string>{
+ if(browserAccountServerOrigin()!==origin)throw Error('Account server changed.');const value=session(origin);return value?{'x-aglit-public-chat-session':value.sessionId,'X-AGLIT-CSRF':value.csrfToken}:{};
+}
+export function clearBrowserAccountServerSession(){sessionStorage.removeItem(SESSION);}
+export function browserAccountServerController(isAuthenticated:()=>boolean){
+ hasAccount=isAuthenticated;
+ if(!controller)controller=createAccountServerController({
+  defaultOrigin:typeof window==='undefined'?'https://console.aglit.ai':['localhost','127.0.0.1'].includes(window.location.hostname)?getLocalPublicApiOrigin(window.location.hostname):window.location.origin,allowLoopback:import.meta.env.DEV,read:async()=>browserAccountServerSelection(),
+  save:async value=>{clearBrowserAccountServerSession();localStorage.setItem(SELECTION,JSON.stringify(value));dispatchEvent(new Event('aglit-account-server-changed'));},
+  hasAccount:async()=>hasAccount(),user:async()=>{const origin=browserAccountServerOrigin();const value=origin?session(origin):null;return value?{email:String(value.user.email)}:null;},
+  random:()=>{const bytes=crypto.getRandomValues(new Uint8Array(32));return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');},
+  challenge:async verifier=>{const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');},
+  saveSession:async(origin,value)=>{if(browserAccountServerOrigin()!==origin)throw Error('Account server changed.');sessionStorage.setItem(SESSION,JSON.stringify({origin,session:value}));dispatchEvent(new Event('aglit-account-server-authenticated'));},
+ });return controller;
+}
+
+/** Public app-session transport is bound to the selected installation. Caller
+ * headers must never carry a prior Aglit account into a company deployment. */
+export function accountServerFetch(origin:string):typeof fetch{return async(input,init)=>{
+ if(browserAccountServerOrigin()!==origin||new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url).origin!==origin)throw Error('Account server changed.');
+ const headers=new Headers(init?.headers);for(const name of [...headers.keys()])if(name.toLowerCase().startsWith('x-aglit-')||['authorization','cookie'].includes(name.toLowerCase()))headers.delete(name);
+ for(const [name,value]of Object.entries(browserAccountServerHeaders(origin)))headers.set(name,value);
+ return fetch(input,{...init,headers,credentials:'omit',redirect:'error'});
+};}

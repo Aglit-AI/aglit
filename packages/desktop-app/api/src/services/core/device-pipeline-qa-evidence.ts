@@ -22,7 +22,7 @@ function hasCapture(tool: ToolExecutionRecord, reference: string): boolean {
 /** A model report cannot manufacture a screenshot or a native execution receipt.
  * Candidate/source admission remains owned by the Pipeline acceptance validator. */
 export function verifyPipelineQaEvidence(input: {
-  message: string; sessionId: string; agentId: string; startedAt: string; finishedAt: string;
+  message: string; sessionId: string; employeeId: string; startedAt: string; finishedAt: string;
   tools: ToolExecutionRecord[];
 }): string | null {
   let report: any;
@@ -44,7 +44,7 @@ export function verifyPipelineQaEvidence(input: {
     const images = Array.isArray(item.evidence) ? item.evidence.filter((reference: unknown) => {
       try {
         const asset = parseSessionAssetReference(reference);
-        return asset.sessionId === input.sessionId && (!asset.agentId || asset.agentId === input.agentId) &&
+        return asset.sessionId === input.sessionId && (!asset.employeeId || asset.employeeId === input.employeeId) &&
           !Object.keys(asset.query).length && !asset.assetPath.includes('host-file') &&
           /\.(png|jpe?g|webp|gif|avif)$/i.test(asset.assetPath.at(-1) ?? '');
       } catch { return false; }

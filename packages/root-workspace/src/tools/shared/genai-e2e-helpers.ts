@@ -48,7 +48,7 @@ const extractToolUseFilePath = (waitResult: {
 
 export async function waitForDeferredToolResult(params: {
   harness: TestHarness;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   toolExecutionId: string;
   waitSeconds?: number;
@@ -62,7 +62,7 @@ export async function waitForDeferredToolResult(params: {
       tool_execution_id: params.toolExecutionId,
       poll_interval_ms: 1000,
     } as any,
-    params.agentId,
+    params.employeeId,
     {
       timeout: params.timeoutMs ?? 360_000,
       sessionId: params.sessionId,
@@ -93,7 +93,7 @@ export async function waitForDeferredToolResult(params: {
 
 export async function invokeCustomTool(params: {
   harness: TestHarness;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   toolId: string;
   payload: Record<string, unknown>;
@@ -106,7 +106,7 @@ export async function invokeCustomTool(params: {
       x_aglit_tool_name: params.toolId,
       payload: params.payload,
     } as any,
-    params.agentId,
+    params.employeeId,
     {
       timeout: params.timeoutMs ?? null,
       sessionId: params.sessionId,
@@ -117,7 +117,7 @@ export async function invokeCustomTool(params: {
     if (deferredExecutionId) {
       return waitForDeferredToolResult({
         harness: params.harness,
-        agentId: params.agentId,
+        employeeId: params.employeeId,
         sessionId: params.sessionId,
         toolExecutionId: deferredExecutionId,
       });
@@ -133,7 +133,7 @@ export async function invokeCustomTool(params: {
   if (deferredExecutionId) {
     return waitForDeferredToolResult({
       harness: params.harness,
-      agentId: params.agentId,
+      employeeId: params.employeeId,
       sessionId: params.sessionId,
       toolExecutionId: deferredExecutionId,
     });
@@ -149,7 +149,7 @@ export const trackTabId = (tabIds: Set<string>, value: any): void => {
 
 export async function closeTrackedTabs(params: {
   harness: TestHarness;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   tabIds: Set<string>;
 }): Promise<void> {
@@ -163,7 +163,7 @@ export async function closeTrackedTabs(params: {
             action: 'close_tab',
             tabId,
           } as any,
-          params.agentId,
+          params.employeeId,
           {
             timeout: 20_000,
             sessionId: params.sessionId,

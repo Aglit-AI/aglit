@@ -384,8 +384,8 @@ const isLocalViteAssetPath = (pathname: string): boolean => {
 const isLocalPublicApiPath = (pathname: string): boolean => {
   return (
     pathname.startsWith('/remote-access') ||
-    pathname === '/employees' ||
-    pathname.startsWith('/employees/') ||
+    pathname === '/devices' ||
+    pathname.startsWith('/devices/') ||
     pathname === '/api' ||
     pathname.startsWith('/api/') ||
     pathname === '/auth' ||
@@ -407,7 +407,6 @@ const isLocalPublicApiPath = (pathname: string): boolean => {
 
 const LOCAL_DESKTOP_API_PREFIXES = [
   '/system',
-  '/workspaces',
   '/desktop-sessions',
   '/chats',
   '/session-assets',
@@ -451,8 +450,8 @@ const buildDevelopmentProxyUrl = (url: URL, env: Env, isChatPageNavigation = fal
     isChatPageNavigation ||
     url.pathname === '/remote-access' ||
     url.pathname.startsWith('/remote-access/') ||
-    url.pathname === '/employees' ||
-    url.pathname.startsWith('/employees/') ||
+    url.pathname === '/devices' ||
+    url.pathname.startsWith('/devices/') ||
     isLocalViteAssetPath(url.pathname);
   const defaultViteOrigin =
     isLocalAppRequest && !isRemoteSurfacePageRequest

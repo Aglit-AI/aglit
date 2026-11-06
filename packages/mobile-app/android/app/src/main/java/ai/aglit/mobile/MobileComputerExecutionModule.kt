@@ -1,6 +1,10 @@
 package ai.aglit.mobile
 
 import android.util.Log
+import android.system.Os
+import android.system.OsConstants
+import java.io.File
+import java.util.concurrent.Executors
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -49,6 +53,39 @@ class MobileComputerExecutionModule(private val context: ReactApplicationContext
     jsTasks.remove(id)
     MobileComputerExecutionService.end(id)
     expired(id, "js_task_ended")
+  }
+
+  private val syncFileQueue = Executors.newSingleThreadExecutor()
+
+  /** Same-directory POSIX replacement, confined to the native sync sandbox. */
+  @ReactMethod
+  fun replaceSyncFile(source: String, target: String, promise: Promise) {
+    syncFileQueue.execute {
+      try {
+        check(!invalidated) { "Mobile runtime changed" }
+        val root = context.filesDir.canonicalFile
+        fun checked(value: String, existing: Boolean): File {
+          val uri = android.net.Uri.parse(value)
+          require(uri.scheme == "file" && uri.authority.isNullOrEmpty()) { "Native sync file required" }
+          val input = File(requireNotNull(uri.path)).absoluteFile
+          val original = context.filesDir.absolutePath + "/"
+          val prefix = if (input.path.startsWith(original)) original else root.path + "/"
+          require(input.path.startsWith(prefix)) { "Unsafe sync file" }
+          val relative = input.path.removePrefix(prefix)
+          val file = File(root, relative)
+          require(file.canonicalPath == file.path) { "Unsafe sync file" }
+          require(Regex("^(on-device-computer/folder-sync/|on-device-computers/[a-f0-9]{64}/(legacy|[a-f0-9-]{36})/folder-sync/).+").matches(relative)) { "Private sync file required" }
+          if (existing || file.exists()) require(file.isFile) { "Regular sync file required" }
+          return file
+        }
+        val from = checked(source, true)
+        val to = checked(target, false)
+        require(from.parentFile == to.parentFile && from != to) { "Same-directory replacement required" }
+        val fd = Os.open(from.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
+        try { Os.fsync(fd); Os.rename(from.path, to.path) } finally { Os.close(fd) }
+        promise.resolve(null)
+      } catch (failure: Exception) { promise.reject("folder_sync_replace", "Could not safely replace the synced file", failure) }
+    }
   }
 
   override fun getName() = "MobileComputerExecutionModule"
@@ -148,6 +185,7 @@ class MobileComputerExecutionModule(private val context: ReactApplicationContext
   }
 
   override fun invalidate() {
+    syncFileQueue.shutdown()
     invalidated = true
     context.runOnUiQueueThread {
       ownedIds.toList().forEach { MobileComputerExecutionService.end(it) }

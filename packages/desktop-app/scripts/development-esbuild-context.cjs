@@ -5,6 +5,8 @@ const contexts = new Map();
 const { recordDevelopmentInputs } = require('../../../scripts/dev/development-source-inputs.cjs');
 
 async function build(esbuild, name, options) {
+  if (process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_INPUTS_FILE)
+    options = { ...options, metafile: true };
   if (process.env.NODE_ENV !== 'development' || process.env.AGLIT_DESKTOP_INCREMENTAL_BUILD !== '1')
     return recordDevelopmentInputs(await esbuild.build(options), options);
   const signature = JSON.stringify(options, (_key, value) =>

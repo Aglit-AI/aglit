@@ -1,3 +1,4 @@
+import {readAccountServerSelection} from '../services/user/account-server-state';
 import type { Request } from 'express';
 import { createHash, createPublicKey, verify } from 'crypto';
 
@@ -228,6 +229,8 @@ function claimsEqual(left: RemoteWorkerIdentityClaims, right: RemoteWorkerIdenti
 }
 
 export function remoteWorkerIdentityPublicKeys(): string[] {
+  const selected=readAccountServerSelection();
+  if(selected.origin)return selected.workerIdentityPublicKey?[selected.workerIdentityPublicKey]:[];
   const keys = [REMOTE_WORKER_IDENTITY_PUBLIC_KEY];
   const configured = process.env[WORKER_IDENTITY_PUBLIC_KEY_ENV]?.trim();
   if (configured && configured !== REMOTE_WORKER_IDENTITY_PUBLIC_KEY) {

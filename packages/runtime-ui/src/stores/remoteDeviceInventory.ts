@@ -1,5 +1,5 @@
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
-import { createPublicApiClient } from '@aglit-ai/public-api-client';
+import { createPublicApiClient, type PublicApiDeviceListResponse } from '@aglit-ai/public-api-client';
 import {
   getPublicChatAuthGeneration,
   getRemotePublicApiAuthHeaders,
@@ -39,13 +39,20 @@ export const invalidateRemoteDeviceInventory = () =>
 export const peekRemoteDeviceInventory = () =>
   remoteDeviceInventoryStore.getState().peek();
 
-const fetchInventory: DeviceInventoryLoader = () => {
+const fetchInventory: DeviceInventoryLoader = async () => {
   const client = createPublicApiClient({
     baseUrl: resolvePublicAccountOrigin(window.location.origin),
     credentials: 'include',
     resolveHeaders: getRemotePublicApiAuthHeaders,
   });
-  return client.invoke('/users/me/devices', {});
+  const response = await client.invoke('/users/me/devices', {});
+  if (response.success !== true || !Array.isArray(response.devices) ||
+      typeof response.totalDevices !== 'number' || !Number.isFinite(response.totalDevices) ||
+      !response.devices.every(device => device && typeof device === 'object' &&
+        typeof device.deviceId === 'string' && typeof device.deviceName === 'string')) {
+    throw new Error('Accessible devices could not be loaded');
+  }
+  return response as PublicApiDeviceListResponse;
 };
 export const loadRemoteDeviceInventory = async (
   loader: DeviceInventoryLoader = fetchInventory,

@@ -112,14 +112,14 @@ const normalizeAgentEmailBoxes = (value: unknown): RemoteDesktopDevice['agentEma
             return null;
           }
           const record = entry as Record<string, unknown>;
-          const agentId = normalizeString(record.agentId);
+          const employeeId = normalizeString(record.employeeId);
           const actualEmail = normalizeString(record.actualEmail);
           const emailAlias = normalizeString(record.emailAlias);
-          if (!agentId && !actualEmail && !emailAlias) {
+          if (!employeeId && !actualEmail && !emailAlias) {
             return null;
           }
           return {
-            ...(agentId ? { agentId } : {}),
+            ...(employeeId ? { employeeId } : {}),
             ...(actualEmail ? { actualEmail } : {}),
             ...(emailAlias ? { emailAlias } : {}),
           };

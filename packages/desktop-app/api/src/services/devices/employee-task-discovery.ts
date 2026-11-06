@@ -31,7 +31,7 @@ const taskFields = [
   'ticket_id',
   'name',
   'status',
-  'agent_id',
+  'employee_id',
   'parent_id',
   'kind',
   'updated_at',
@@ -42,12 +42,12 @@ const taskFields = [
   'run_availability',
   'run_reason',
 ] as const;
-const validTask = (task: Record<string, unknown>, agentId: string): boolean =>
+const validTask = (task: Record<string, unknown>, employeeId: string): boolean =>
   Boolean(task) &&
   typeof task === 'object' &&
   !Array.isArray(task) &&
   isEmployeeDelegationId(task.task_id) &&
-  task.agent_id === agentId &&
+  task.employee_id === employeeId &&
   typeof task.name === 'string' &&
   task.name.length <= 20000 &&
   typeof task.ticket_id === 'string' &&
@@ -92,25 +92,25 @@ export async function readEmployeeTaskDiscovery(request: EmployeeTaskDiscoveryRe
   );
   if (!isEmployeeTaskDiscoveryAuthorized(scope, assignments, catalog))
     throw new Error('Employee discovery relationship revoked or unavailable');
-  const authorizedAgentIds = assignments
+  const authorizedEmployeeIds = assignments
     .filter(hasEmployeeTaskHost)
     .filter(owner =>
       isEmployeeTaskDiscoveryAuthorized(
         {
           ...scope,
-          employeeId: owner.employeeId,
+
           targetDeviceId: owner.primaryLaptopDeviceId,
-          agentId: owner.agentId,
+          employeeId: owner.employeeId,
         },
         assignments,
         catalog
       )
     )
-    .map(owner => owner.agentId);
+    .map(owner => owner.employeeId);
   const page = await storage.queryTaskDiscovery({
     teamConfigurationId: configuredTeam.workspaceId,
-    agentId: scope.agentId,
-    authorizedAgentIds,
+    employeeId: scope.employeeId,
+    authorizedEmployeeIds,
     query,
   });
   return { ...page, observed_at: new Date().toISOString(), availability: 'available' as const };
@@ -147,7 +147,7 @@ export async function listEmployeeTasks(
     (args.read_task && (!args.employee_id || currentWork || args.cursor))
   )
     throw new Error('Exact read and current work require a fresh bounded query');
-  if (!context?.agentId || context.employeeTaskDelegation)
+  if (!context?.employeeId || context.employeeTaskDelegation)
     throw new Error('Employee discovery requires the original authenticated agent session');
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
@@ -159,15 +159,15 @@ export async function listEmployeeTasks(
     workspace.workspaceId,
     sourceDeviceId
   );
-  const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
+  const self = resolveEmployeeActor(assignments, context.employeeId, sourceDeviceId);
   if (!self) throw new Error('Employee signing source is not assigned to this session');
   const scopeFor = (employee: typeof self) => ({
     version: 1 as const,
     managerEmployeeId: self.employeeId,
-    employeeId: employee.employeeId,
+
     sourceDeviceId,
     targetDeviceId: employee.primaryLaptopDeviceId,
-    agentId: employee.agentId,
+    employeeId: employee.employeeId,
     requestId: randomUUID(),
   });
   const owners = assignments
@@ -204,7 +204,7 @@ export async function listEmployeeTasks(
         workspace.workspaceId,
         self.employeeId,
         sourceDeviceId,
-        owners.map(owner => [owner.employeeId, owner.agentId, owner.primaryLaptopDeviceId]),
+        owners.map(owner => [owner.employeeId, owner.employeeId, owner.primaryLaptopDeviceId]),
         query,
       ])
     )
@@ -246,13 +246,13 @@ export async function listEmployeeTasks(
     const profile = await getManagedWorkspaceAgent(
       storage,
       workspace.workspaceId,
-      owner.agentId
+      owner.employeeId
     ).catch(() => null);
     const ownerInfo = {
-      employee_id: owner.employeeId,
+
       employee_name: profile?.name ?? null,
       device_id: owner.primaryLaptopDeviceId,
-      agent_id: owner.agentId,
+      employee_id: owner.employeeId,
     };
     if (!profile?.name) {
       employees.push({
@@ -289,7 +289,7 @@ export async function listEmployeeTasks(
         const identity = readManagedDeviceIdentity(storage.userDataPath, sourceDeviceId);
         const response = await signedManagedDeviceRequest({
           baseUrl: getPublicApiBaseUrl(),
-          path: `/remote-access/api/agents/${encodeURIComponent(owner.agentId)}/tools/execute`,
+          path: `/remote-access/api/agents/${encodeURIComponent(owner.employeeId)}/tools/execute`,
           method: 'POST',
           deviceId: identity.deviceId,
           privateKey: identity.privateKey,
@@ -320,7 +320,7 @@ export async function listEmployeeTasks(
           observedAt - Date.now() > 5000 ||
           !Array.isArray(page.tasks) ||
           page.tasks.length > request.query.limit! ||
-          page.tasks.some(task => !validTask(task, owner.agentId)) ||
+          page.tasks.some(task => !validTask(task, owner.employeeId)) ||
           typeof page.has_more !== 'boolean' ||
           (page.has_more &&
             (!page.tasks.length ||
@@ -394,7 +394,7 @@ export async function listEmployeeTasks(
           },
           required_input: ['objective'],
           device_id: owner.primaryLaptopDeviceId,
-          agent_id: owner.agentId,
+          employee_id: owner.employeeId,
           availability: owner.primaryLaptopDeviceId === sourceDeviceId
             ? 'owning_authenticated_runtime_only'
             : 'signed_employee_continuation',

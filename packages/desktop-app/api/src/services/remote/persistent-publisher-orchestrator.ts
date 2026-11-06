@@ -3,7 +3,7 @@ import { normalizePrimaryDesktopStreamId } from '@aglit-ai/types';
 import { readLocalSdkAuthorizationToken } from '../sdk/local-sdk-authorization';
 
 export type PersistentPublisherOrchestrationRequest = {
-  agentId: string;
+  employeeId: string;
   deviceId: string;
   displayId?: number | null;
   streamId: string;
@@ -39,7 +39,7 @@ export const normalizePersistentPublisherOrchestrationRequest = (
 };
 
 const PUBLISHER_REQUEST_KEYS = new Set<keyof PersistentPublisherOrchestrationRequest>([
-  'agentId',
+  'employeeId',
   'deviceId',
   'displayId',
   'streamId',
@@ -66,7 +66,7 @@ export const parsePersistentPublisherOrchestrationRequest = (
   ) {
     return null;
   }
-  for (const key of ['agentId', 'deviceId', 'streamId', 'sessionId'] as const) {
+  for (const key of ['employeeId', 'deviceId', 'streamId', 'sessionId'] as const) {
     if (typeof candidate[key] !== 'string' || !candidate[key].trim()) return null;
   }
   if (!['desktop', 'app', 'browser'].includes(String(candidate.streamType))) return null;

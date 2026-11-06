@@ -267,7 +267,7 @@ export class ToolExecutionStreamingInterceptor {
     // that do not exist for native tab ids and can hold completion indefinitely.
     if (toolId === 'p1_codex_browser' || toolId === 'p1_codex_computer' ||
         toolId.startsWith('custom_web_')) return;
-    if (!context?.sessionId || !context?.agentId) {
+    if (!context?.sessionId || !context?.employeeId) {
       return;
     }
 
@@ -297,16 +297,16 @@ export class ToolExecutionStreamingInterceptor {
       if (userInitiated && context?.id) {
         this.userInitiatedDesktopOverrides.set(context.id, true);
       }
-      const hasAccess = await this.checkDesktopAccess(context.agentId);
+      const hasAccess = await this.checkDesktopAccess(context.employeeId);
       if (!hasAccess && !userInitiated) {
         console.log(
-          `[ToolExecutionStreamingInterceptor] Skipping desktop stream - agent ${context.agentId} has no desktop access`
+          `[ToolExecutionStreamingInterceptor] Skipping desktop stream - agent ${context.employeeId} has no desktop access`
         );
         return;
       }
       if (!hasAccess && userInitiated) {
         console.log(
-          `[ToolExecutionStreamingInterceptor] Allowing desktop stream for user-initiated request despite restricted profile (agent ${context.agentId})`
+          `[ToolExecutionStreamingInterceptor] Allowing desktop stream for user-initiated request despite restricted profile (agent ${context.employeeId})`
         );
       }
     }
@@ -354,7 +354,7 @@ export class ToolExecutionStreamingInterceptor {
       if (context?.id) this.pendingBeforeFrames.delete(context.id);
       return result;
     }
-    if (!context?.sessionId || !context?.agentId) {
+    if (!context?.sessionId || !context?.employeeId) {
       return result;
     }
 
@@ -390,16 +390,16 @@ export class ToolExecutionStreamingInterceptor {
         this.userInitiatedDesktopOverrides.delete(context.id);
       }
       const isUserInitiated = target.userInitiated === true;
-      const hasAccess = await this.checkDesktopAccess(context.agentId);
+      const hasAccess = await this.checkDesktopAccess(context.employeeId);
       if (!hasAccess && !isUserInitiated) {
         console.log(
-          `[ToolExecutionStreamingInterceptor] Skipping desktop stream - agent ${context.agentId} has no desktop access`
+          `[ToolExecutionStreamingInterceptor] Skipping desktop stream - agent ${context.employeeId} has no desktop access`
         );
         return result;
       }
       if (!hasAccess && isUserInitiated) {
         console.log(
-          `[ToolExecutionStreamingInterceptor] Allowing desktop stream for user-initiated request despite restricted profile (agent ${context.agentId})`
+          `[ToolExecutionStreamingInterceptor] Allowing desktop stream for user-initiated request despite restricted profile (agent ${context.employeeId})`
         );
       }
     }
@@ -423,15 +423,15 @@ export class ToolExecutionStreamingInterceptor {
    * Check if an agent has desktop access based on its profile settings.
    * Results are cached per agent to avoid repeated lookups.
    */
-  private async checkDesktopAccess(agentId: string): Promise<boolean> {
+  private async checkDesktopAccess(employeeId: string): Promise<boolean> {
     // Check cache first
-    const cached = this.agentDesktopAccessCache.get(agentId);
+    const cached = this.agentDesktopAccessCache.get(employeeId);
     if (cached !== undefined) {
       return cached;
     }
 
     try {
-      const agentConfig = await this.agentManagementService.getAgent(agentId);
+      const agentConfig = await this.agentManagementService.getAgent(employeeId);
       const desktopAppProfileId = agentConfig?.securityConfig?.desktopAppProfileId;
       const allowedAppIds =
         await this.desktopAppProfileService.getAllowedAppIds(desktopAppProfileId);
@@ -441,12 +441,12 @@ export class ToolExecutionStreamingInterceptor {
         allowedAppIds.includes('*') || allowedAppIds.some(id => id.toLowerCase() === 'desktop');
 
       // Cache the result
-      this.agentDesktopAccessCache.set(agentId, hasDesktopAccess);
+      this.agentDesktopAccessCache.set(employeeId, hasDesktopAccess);
       return hasDesktopAccess;
     } catch (error) {
       // If we can't check access, proceed with starting stream (fail open)
       console.warn(
-        `[ToolExecutionStreamingInterceptor] Failed to check desktop access for ${agentId}, proceeding:`,
+        `[ToolExecutionStreamingInterceptor] Failed to check desktop access for ${employeeId}, proceeding:`,
         error
       );
       return true;
@@ -516,15 +516,15 @@ export class ToolExecutionStreamingInterceptor {
     target: StreamingTarget,
     context: ToolExecutionContext
   ): BeforeFrameData | null {
-    const { sessionId, agentId } = context;
+    const { sessionId, employeeId } = context;
     const streamKey = target.streamId ?? target.windowId;
-    if (!sessionId || !agentId || !streamKey) {
+    if (!sessionId || !employeeId || !streamKey) {
       return null;
     }
 
     try {
       // Get stream state and find latest frame
-      const streamState = this.liveStreamController.getStreamState(agentId, sessionId);
+      const streamState = this.liveStreamController.getStreamState(employeeId, sessionId);
       const stream = streamState?.[streamKey];
 
       if (!stream || !Array.isArray(stream.frames) || stream.frames.length === 0) {
@@ -585,15 +585,15 @@ export class ToolExecutionStreamingInterceptor {
       return result;
     }
 
-    const { sessionId, agentId } = context;
+    const { sessionId, employeeId } = context;
     const streamKey = target.streamId ?? target.windowId;
-    if (!sessionId || !agentId || !streamKey) {
+    if (!sessionId || !employeeId || !streamKey) {
       return result;
     }
 
     try {
       // Get stream state and find latest frame
-      const streamState = this.liveStreamController.getStreamState(agentId, sessionId);
+      const streamState = this.liveStreamController.getStreamState(employeeId, sessionId);
       const stream = streamState?.[streamKey];
 
       if (!stream || !Array.isArray(stream.frames) || stream.frames.length === 0) {
@@ -732,8 +732,8 @@ export class ToolExecutionStreamingInterceptor {
     target: StreamingTarget,
     context: ToolExecutionContext
   ): Promise<void> {
-    const { sessionId, agentId } = context;
-    if (!sessionId || !agentId) {
+    const { sessionId, employeeId } = context;
+    if (!sessionId || !employeeId) {
       return;
     }
 
@@ -762,7 +762,7 @@ export class ToolExecutionStreamingInterceptor {
         if (this.activeStreamKeys.has(candidateStreamId)) {
           return true;
         }
-        const streamState = this.liveStreamController.getStreamState(agentId, sessionId);
+        const streamState = this.liveStreamController.getStreamState(employeeId, sessionId);
         return Boolean(streamState?.[candidateStreamId]);
       };
 
@@ -773,7 +773,7 @@ export class ToolExecutionStreamingInterceptor {
           return;
         }
         await this.desktopService.startInteractiveCapture({
-          agentId,
+          employeeId,
           sessionId,
           streamId,
           streamType: 'desktop',
@@ -792,7 +792,7 @@ export class ToolExecutionStreamingInterceptor {
           streamId = `display-${normalizedDisplayId}`;
           if (!hasExistingStream(streamId)) {
             await this.desktopService.ensureDesktopStreamStarted({
-              agentId,
+              employeeId,
               sessionId,
               streamId,
               label: `Desktop (${normalizedDisplayId})`,
@@ -808,14 +808,14 @@ export class ToolExecutionStreamingInterceptor {
           await startInteractiveDesktop(primaryDisplay.id);
         }
       } else {
-        const streamState = this.liveStreamController.getStreamState(agentId, sessionId);
+        const streamState = this.liveStreamController.getStreamState(employeeId, sessionId);
         const existingDesktopStreamId = Object.keys(streamState ?? {}).find(key =>
           key.startsWith('display-')
         );
         if (existingDesktopStreamId) {
           streamId = existingDesktopStreamId;
         } else {
-          streamId = await this.desktopService.ensureDefaultDesktopStream(agentId, sessionId);
+          streamId = await this.desktopService.ensureDefaultDesktopStream(employeeId, sessionId);
         }
       }
 
@@ -827,7 +827,7 @@ export class ToolExecutionStreamingInterceptor {
     } else {
       // Native app (including browsers) - start app streaming
       // This returns the actual streamKey used (after resolving window info)
-      const actualStreamKey = await this.startAppStreaming(target, sessionId, agentId);
+      const actualStreamKey = await this.startAppStreaming(target, sessionId, employeeId);
       if (actualStreamKey) {
         this.activeStreamKeys.add(actualStreamKey);
       }
@@ -865,8 +865,8 @@ export class ToolExecutionStreamingInterceptor {
     target: StreamingTarget,
     context: ToolExecutionContext
   ): Promise<void> {
-    const { sessionId, agentId } = context;
-    if (!sessionId || !agentId) {
+    const { sessionId, employeeId } = context;
+    if (!sessionId || !employeeId) {
       return;
     }
 
@@ -898,7 +898,7 @@ export class ToolExecutionStreamingInterceptor {
     // Browser frames are projected by CodexNativeControlService.
     if (this.isBrowserAutomationTarget(target)) return;
 
-    const captureTarget = this.desktopService.getCaptureTarget(agentId, sessionId, streamKey);
+    const captureTarget = this.desktopService.getCaptureTarget(employeeId, sessionId, streamKey);
     if (!captureTarget) {
       return;
     }
@@ -906,7 +906,7 @@ export class ToolExecutionStreamingInterceptor {
     try {
       if (captureTarget.type === 'app') {
         await this.desktopService.captureAppFrame({
-          agentId,
+          employeeId,
           sessionId,
           streamId: streamKey,
           appId: captureTarget.appId,
@@ -920,7 +920,7 @@ export class ToolExecutionStreamingInterceptor {
         });
       } else if (captureTarget.type === 'display') {
         await this.desktopService.captureDesktopFrame({
-          agentId,
+          employeeId,
           sessionId,
           streamId: streamKey,
           displayId: String(captureTarget.displayId),
@@ -940,7 +940,7 @@ export class ToolExecutionStreamingInterceptor {
   private async startAppStreaming(
     target: StreamingTarget,
     sessionId: string,
-    agentId: string
+    employeeId: string
   ): Promise<string | null> {
     if (!target.appId) {
       return null;
@@ -971,7 +971,7 @@ export class ToolExecutionStreamingInterceptor {
 
     if (target.userInitiated) {
       const interactiveResult = await this.desktopService.startInteractiveCapture({
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         streamType: 'app',
@@ -995,7 +995,7 @@ export class ToolExecutionStreamingInterceptor {
 
     // Fallback to frame-based capture for non-user-initiated actions or on interactive failure.
     await this.desktopService.ensureDesktopStreamStarted({
-      agentId,
+      employeeId,
       sessionId,
       streamId,
       streamType: 'app',

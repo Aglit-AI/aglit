@@ -182,7 +182,7 @@ async getRecentConversations(query: SessionHistoryQuery = {}): Promise<SessionHi
   return this.performanceMetrics?.time(
     'ChatHistoryService.getRecentConversations',
     async () => this._getRecentConversationsImpl(query),
-    { agentId: query.agentId, limit: query.limit }
+    { employeeId: query.employeeId, limit: query.limit }
   ) ?? this._getRecentConversationsImpl(query);
 }
 ```
@@ -252,7 +252,7 @@ Returns operations exceeding the threshold (default: 100ms).
     "metric": {
       "duration": 245.32,
       "timestamp": 1699564823000,
-      "metadata": { "agentId": "agent-123", "limit": 20 }
+      "metadata": { "employeeId": "agent-123", "limit": 20 }
     }
   }
 ]

@@ -19,7 +19,7 @@ function fixture(native) {
     { module, exports: module.exports, require: name => imports[name], window: { aglitNativeRuntime: native, location: { origin: 'https://console.example' } },
       navigator: { mediaDevices: { getUserMedia: async () => ({}) } }, crypto: { randomUUID: () => 'owned-call' } });
   return { voice: new module.exports.OAuthRealtimeVoice(() => {}, undefined,
-    native?.voice ? { agentId: 'agent', sessionId: 'chat' } : undefined), calls };
+    native?.voice ? { employeeId: 'agent', sessionId: 'chat' } : undefined), calls };
 }
 test('on-device voice negotiates through its native Codex account without a public gateway session', async () => {
   const nativeCalls = [];
@@ -30,7 +30,7 @@ test('on-device voice negotiates through its native Codex account without a publ
   assert.equal((await h.voice.start()).sdp, 'native-answer');
   assert.equal(nativeCalls[0].callId, 'owned-call');
   assert.equal(nativeCalls[0].voice, 'sol');
-  assert.equal(nativeCalls[0].agentId, 'agent');
+  assert.equal(nativeCalls[0].employeeId, 'agent');
   assert.equal(nativeCalls[0].sessionId, 'chat');
   assert.equal(h.calls.length, 0);
   h.voice.stop(); h.voice.stop();

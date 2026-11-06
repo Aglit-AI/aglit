@@ -139,7 +139,7 @@ function authFixture(f, settings = {}) {
     '../utils/public-api-client': {},
     '../services/core/file-storage-manager': {},
     '../services/system-settings-service': { SystemSettingsService: Settings },
-    '../services/agent/system/root-agent': { ROOT_AGENT_ID: 'root-agent' },
+    '../services/agent/system/root-agent': { ROOT_EMPLOYEE_ID: 'root-agent' },
     '../services/devices/employee-device-scope': { resolveKeyBoundEmployeeScope: async () => null },
     '../utils/remote-auth-headers': { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER: 'x-aglit-user-email' },
   });
@@ -147,7 +147,7 @@ function authFixture(f, settings = {}) {
     let resolve, reject;
     const response = new Promise((yes, no) => { resolve = yes; reject = no; });
     const timeout = setTimeout(() => reject(Error('Auth handler response timed out')), 10000);
-    const req = { body, baseUrl: '/remote-access/api', path: '/auth', agentId: 'root-agent',
+    const req = { body, baseUrl: '/remote-access/api', path: '/auth', employeeId: 'root-agent',
       query: { deviceId: target, ...options.query }, params: {}, cookies: {}, headers: { 'user-agent': 'fixture-UA', 'x-aglit-client-instance': f.binding.clientInstanceId, 'x-aglit-user-email': f.binding.authenticatedEmail },
       ...(principal ? { remoteUser: { email: principal } } : {}),
       get(name) { return this.headers[name.toLowerCase()]; } };

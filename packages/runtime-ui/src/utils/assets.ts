@@ -4,7 +4,7 @@ function isRemoteAssetSurface(): boolean {
   if (typeof window === 'undefined') return false;
 
   const pathname = window.location?.pathname || '';
-  return getRemoteRuntime().enabled || pathname.startsWith('/employees/');
+  return getRemoteRuntime().enabled || pathname.startsWith('/devices/');
 }
 
 export function getAssetPath(fileName: string): string {

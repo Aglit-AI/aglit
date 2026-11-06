@@ -78,9 +78,10 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   if (!sessions) { sessions = (async () => {
     const persistence = await openNativeSessionPersistence(computerRef, kind => rememberMissingSnapshot(key, kind));
     return NativeSessionStore.open({
-      agentId: persistence.agentId, deviceId: runtime.state().device_id,
+      employeeId: persistence.employeeId, deviceId: runtime.state().device_id,
       state: () => runtime.state(), persistence, uuid: Crypto.randomUUID,
-      runner: ({ sessionId, clientMessageId, threadId, timing, taskId }, publish) => runtime.createSessionRunner({
+      runner: ({ sessionId, workingDirectory, clientMessageId, threadId, timing, taskId }, publish) => runtime.createSessionRunner({
+        workingDirectory,
         getChatTitle: () => store.getChatTitle(sessionId),
         approveTool: (id, input, signal): Promise<boolean> => store.requestToolApproval(sessionId, id, input, signal),
         requestUserInput: (request, signal) => store.requestUserInput(sessionId, request, signal),
@@ -112,12 +113,12 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   const taskForeground = AppState.addEventListener('change', state => { if (state === 'active') { tasks.wake(); delegationDelivery.wake(); } });
   let surface: DesktopSurface | null = null;
   let windowSurface: WindowSurface | null = null;
-  const ownedStreamBindings = new Set(['stream-only-device', `stream-only-device-${store.agentId}`]);
+  const ownedStreamBindings = new Set(['stream-only-device', `stream-only-device-${store.employeeId}`]);
   const previewPersistence = await openNativePreviewPersistence(computerRef);
   let savingPreviews = false;
   let queuedPreviewSave: unknown;
   const streams = createMobileNativeStreamRuntime({
-    agentId: store.agentId, deviceId: store.deviceId, uuid: Crypto.randomUUID, validate: validateNativeInput,
+    employeeId: store.employeeId, deviceId: store.deviceId, uuid: Crypto.randomUUID, validate: validateNativeInput,
     savePreviews(snapshot) {
       queuedPreviewSave = snapshot;
       if (savingPreviews) return;
@@ -147,7 +148,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   try { streams.restorePreviews(await previewPersistence.load()); }
   catch (error) { report?.({ operationId: 'restoreNativePreviews', status: 503, error: error instanceof Error ? error.message : 'Preview cache unavailable' }); }
   const activity = createNativeActivityStreams({
-    agentId: store.agentId, deviceId: store.deviceId, uuid: Crypto.randomUUID, encode: nativeRuntimeBase64,
+    employeeId: store.employeeId, deviceId: store.deviceId, uuid: Crypto.randomUUID, encode: nativeRuntimeBase64,
     assertSession: id => { store.conversation(id); }, getFile: path => { const value = runtime.cachedFile(path); if (value === undefined) throw new Error('File preview unavailable'); return value; },
     validate: validateNativeInput, publish: (id, stream) => store.publishLiveStream(id, stream),
   });
@@ -273,8 +274,8 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     onFailure(listener) { voiceFailureListeners.add(listener); return () => { voiceFailureListeners.delete(listener); }; },
     async answerOffer(input) {
       if (!input || typeof input !== 'object' || Array.isArray(input) ||
-          Object.keys(input).some(key => !['agentId', 'sessionId', 'callId', 'sdp', 'voice'].includes(key)) ||
-          input.agentId !== store.agentId || typeof input.sessionId !== 'string') throw new Error('Original chat required for voice.');
+          Object.keys(input).some(key => !['employeeId', 'sessionId', 'callId', 'sdp', 'voice'].includes(key)) ||
+          input.employeeId !== store.employeeId || typeof input.sessionId !== 'string') throw new Error('Original chat required for voice.');
       const { sessionId, ...body } = input;
       validateNativeInput(RUNTIME_API_ROUTE_DEFS.answerCodexVoiceOffer.requestBodySchema!, body);
       store.conversation(sessionId);

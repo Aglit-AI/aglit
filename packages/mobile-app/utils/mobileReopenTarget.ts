@@ -17,7 +17,7 @@ export function serializeMobileReopenTarget(
     account,
     deviceId,
     sessionId,
-    agentId: normalize(target.agentId),
+    employeeId: normalize(target.employeeId),
     savedAt: now,
   });
 }
@@ -43,7 +43,7 @@ export function readMobileReopenTarget(
     return {
       deviceId,
       sessionId,
-      agentId: normalize(saved.agentId),
+      employeeId: normalize(saved.employeeId),
       title: 'Chat',
       surface: 'chat',
     };

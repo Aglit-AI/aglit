@@ -1,0 +1,20 @@
+$defs:
+  P1SystemAccountServerInput:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action: {type: string, enum: [get_account_server, inspect_account_server, set_account_server, sign_in_account_server]}
+      server_url: {type: string, maxLength: 2048}
+      provider_id: {type: string, pattern: '^[a-z][a-z0-9-]{0,47}$'}
+  P1SystemAccountServerOutput:
+    type: object
+    additionalProperties: true
+    required: [action, success]
+    properties:
+      action: {type: string}
+      success: {type: boolean}
+      origin: {type: string}
+      custom: {type: boolean}
+      pending: {type: boolean}
+      authorizationUrl: {type: string}

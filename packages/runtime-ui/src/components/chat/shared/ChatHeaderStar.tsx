@@ -9,17 +9,17 @@ const NO_SUMMARIES: Parameters<typeof useChatStars>[1] = [];
 export function ChatHeaderStar({
   title,
   deviceId,
-  agentId,
+  employeeId,
   sessionId,
   defaultStarred,
 }: {
   title: string;
   deviceId?: string | null;
-  agentId: string;
+  employeeId: string;
   sessionId?: string | null;
   defaultStarred?: boolean;
 }) {
-  const ref = deviceId && agentId && sessionId ? { deviceId, agentId, sessionId } : null;
+  const ref = deviceId && employeeId && sessionId ? { deviceId, employeeId, sessionId } : null;
   const stars = useChatStars(Boolean(ref), NO_SUMMARIES, { deviceId }, false);
   const [sessionDefault, setSessionDefault] = useState<{ key: string; starred: boolean } | null>(
     null
@@ -34,7 +34,7 @@ export function ChatHeaderStar({
     void getRuntimeAPI()
       .getChat(
         sessionId,
-        agentId,
+        employeeId,
         { includeMessages: false, includeToolExecutions: false },
         deviceId
       )
@@ -49,7 +49,7 @@ export function ChatHeaderStar({
     return () => {
       cancelled = true;
     };
-  }, [stars.ready, deviceId, sessionId, agentId, defaultStarred, hasChoice, key]);
+  }, [stars.ready, deviceId, sessionId, employeeId, defaultStarred, hasChoice, key]);
   if (!ref) return null;
   const starred =
     choice?.starred ?? defaultStarred ?? (sessionDefault?.key === key && sessionDefault.starred);

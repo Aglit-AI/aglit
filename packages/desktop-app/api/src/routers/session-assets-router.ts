@@ -10,7 +10,7 @@ import type { RemoteAccessRequest } from '../middleware/remote-api-access-securi
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import {
   getAgentSessionPath,
-  readSessionAgentIdFromPath,
+  readSessionEmployeeIdFromPath,
   resolveSessionPath,
 } from '../services/chat/session-path-resolver';
 import type { StreamStateRepository } from '../runtime/desktop-streams';
@@ -26,7 +26,7 @@ export interface SessionAssetsRouterDependencies {
 const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
 const HEIC_FTYP_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1']);
 const MAX_JSON_PRETTY_PRINT_BYTES = 5 * 1024 * 1024;
-const DEVICE_LATEST_FRAME_AGENT_ID = 'root-agent';
+const DEVICE_LATEST_FRAME_EMPLOYEE_ID = 'root-agent';
 const DEVICE_LATEST_FRAME_SESSION_ID = 'device-latest-frame';
 const DEVICE_LATEST_FRAME_RELATIVE_PATH = ['desktop', 'latest.png'];
 const DEVICE_LATEST_FRAME_CACHE_MS = Math.max(
@@ -378,7 +378,7 @@ const isPathWithinRoot = (targetPath: string, rootPath: string): boolean =>
 
 const resolveDevelopmentSiblingAsset = (
   storageManager: FileStorageManager,
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   relativeAssetPath: string
 ): { sessionRoot: string; assetPath: string } | null => {
@@ -388,11 +388,11 @@ const resolveDevelopmentSiblingAsset = (
   }
   const productionRoot = path.join(path.dirname(currentRoot), 'Aglit AI');
   const candidateSessionRoots = [
-    path.join(productionRoot, 'agents', agentId, 'sessions', sessionId),
+    path.join(productionRoot, 'agents', employeeId, 'sessions', sessionId),
     path.join(productionRoot, 'sessions', sessionId),
   ];
   for (const sessionRoot of candidateSessionRoots) {
-    if (readSessionAgentIdFromPath(sessionRoot) !== agentId) {
+    if (readSessionEmployeeIdFromPath(sessionRoot) !== employeeId) {
       continue;
     }
     const assetPath = path.resolve(sessionRoot, relativeAssetPath);
@@ -403,7 +403,7 @@ const resolveDevelopmentSiblingAsset = (
   return null;
 };
 
-const readDevelopmentSiblingSessionAgentId = (
+const readDevelopmentSiblingSessionEmployeeId = (
   storageManager: FileStorageManager,
   sessionId: string
 ): string | null => {
@@ -417,7 +417,7 @@ const readDevelopmentSiblingSessionAgentId = (
     'sessions',
     sessionId
   );
-  return readSessionAgentIdFromPath(productionLegacySessionPath);
+  return readSessionEmployeeIdFromPath(productionLegacySessionPath);
 };
 
 const resolveHostFilePath = (req: Request): string | null => {
@@ -606,19 +606,19 @@ const mergeSnapshotEntries = (
 
 const normalizeAssetPathForRequest = (
   value: string,
-  requestedAgentId: string,
+  requestedEmployeeId: string,
   sessionId: string
 ): string => {
   if (!value) {
     return value;
   }
 
-  const canonicalAgentId = encodeURIComponent(requestedAgentId);
+  const canonicalEmployeeId = encodeURIComponent(requestedEmployeeId);
   const canonicalSessionId = encodeURIComponent(sessionId);
   const collapsedMatch = value.match(/^\/session-assets\/sessions\/([^/]+)\/(.+)$/);
   if (collapsedMatch) {
     const [, rawSessionId, remainder] = collapsedMatch;
-    return `/session-assets/${canonicalAgentId}/${rawSessionId}/${remainder}`;
+    return `/session-assets/${canonicalEmployeeId}/${rawSessionId}/${remainder}`;
   }
 
   const scopedMatch = value.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
@@ -631,7 +631,7 @@ const normalizeAssetPathForRequest = (
       decodedSessionId = rawSessionId;
     }
     if (decodedSessionId === sessionId) {
-      return `/session-assets/${canonicalAgentId}/${canonicalSessionId}/${scopedMatch[3]}`;
+      return `/session-assets/${canonicalEmployeeId}/${canonicalSessionId}/${scopedMatch[3]}`;
     }
     return value;
   }
@@ -651,13 +651,13 @@ const normalizeAssetPathForRequest = (
       if (relativePath.trim().length === 0) {
         break;
       }
-      return `/session-assets/${canonicalAgentId}/${canonicalSessionId}/${relativePath
+      return `/session-assets/${canonicalEmployeeId}/${canonicalSessionId}/${relativePath
         .split('/')
         .filter(Boolean)
         .map(segment => encodeURIComponent(segment))
         .join('/')}`;
     }
-    return `/session-assets/${canonicalAgentId}/${canonicalSessionId}/${HOST_FILE_SEGMENT}?path=${encodeURIComponent(value)}`;
+    return `/session-assets/${canonicalEmployeeId}/${canonicalSessionId}/${HOST_FILE_SEGMENT}?path=${encodeURIComponent(value)}`;
   }
 
   return value;
@@ -665,7 +665,7 @@ const normalizeAssetPathForRequest = (
 
 const normalizeSnapshotForRequest = (
   snapshot: LiveStreamSnapshot,
-  requestedAgentId: string,
+  requestedEmployeeId: string,
   sessionId: string,
   sessionPath: string
 ): LiveStreamSnapshot | null => {
@@ -726,10 +726,10 @@ const normalizeSnapshotForRequest = (
     if (typeof record.path !== 'string' || record.path.length === 0) {
       return [frame];
     }
-    const normalizedPath = normalizeAssetPathForRequest(record.path, requestedAgentId, sessionId);
+    const normalizedPath = normalizeAssetPathForRequest(record.path, requestedEmployeeId, sessionId);
     if (record.type === 'visual') {
       visualPointerCount += 1;
-      const sessionAssetPrefix = `/session-assets/${encodeURIComponent(requestedAgentId)}/${encodeURIComponent(sessionId)}/`;
+      const sessionAssetPrefix = `/session-assets/${encodeURIComponent(requestedEmployeeId)}/${encodeURIComponent(sessionId)}/`;
       const protocolPrefix = `aglit-ai://session/sessions/${encodeURIComponent(sessionId)}/`;
       const relativePath = normalizedPath.startsWith(sessionAssetPrefix)
         ? normalizedPath.slice(sessionAssetPrefix.length)
@@ -789,7 +789,7 @@ const normalizeSnapshotForRequest = (
 
 const resolveLiveStreamSessionPath = (
   storageManager: FileStorageManager,
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   ownedSessionPath: string
 ): string => {
@@ -799,7 +799,7 @@ const resolveLiveStreamSessionPath = (
   });
   // Stream reads precede static asset migration. Retain same-owner legacy evidence without
   // creating directories, moving history, or discovering a different agent's session.
-  return readSessionAgentIdFromPath(legacySessionPath) === agentId
+  return readSessionEmployeeIdFromPath(legacySessionPath) === employeeId
     ? legacySessionPath
     : ownedSessionPath;
 };
@@ -969,7 +969,7 @@ const readLiveStreamEventSnapshots = async (
 };
 
 const loadMergedLiveStreamState = async (
-  requestedAgentId: string,
+  requestedEmployeeId: string,
   sessionId: string,
   sessionPath: string,
   liveStreamStateService?: StreamStateRepository
@@ -990,7 +990,7 @@ const loadMergedLiveStreamState = async (
 
   if (liveStreamStateService) {
     const snapshots = await liveStreamStateService.loadStateWithFramesAsync(
-      requestedAgentId,
+      requestedEmployeeId,
       sessionId
     );
     if (snapshots && typeof snapshots === 'object' && Object.keys(snapshots).length > 0) {
@@ -1044,7 +1044,7 @@ const loadMergedLiveStreamState = async (
   const normalized = Array.from(merged.entries()).flatMap(([mergeKey, snapshot]) => {
     const normalizedSnapshot = normalizeSnapshotForRequest(
       snapshot,
-      requestedAgentId,
+      requestedEmployeeId,
       sessionId,
       sessionPath
     );
@@ -1073,12 +1073,12 @@ export function createSessionAssetsRouter(
     string,
     Promise<Record<string, LiveStreamSnapshot> | null>
   >();
-  const loadSharedLiveStreamState = (agentId: string, sessionId: string, sessionPath: string) => {
-    const key = `${agentId}\u0000${sessionId}`;
+  const loadSharedLiveStreamState = (employeeId: string, sessionId: string, sessionPath: string) => {
+    const key = `${employeeId}\u0000${sessionId}`;
     const pending = pendingLiveStreamStates.get(key);
     if (pending) return pending;
     const read = loadMergedLiveStreamState(
-      agentId,
+      employeeId,
       sessionId,
       sessionPath,
       deps.liveStreamStateService
@@ -1096,7 +1096,7 @@ export function createSessionAssetsRouter(
     deps.storageManager.getFullFilePath(
       [
         'agents',
-        DEVICE_LATEST_FRAME_AGENT_ID,
+        DEVICE_LATEST_FRAME_EMPLOYEE_ID,
         'sessions',
         DEVICE_LATEST_FRAME_SESSION_ID,
         ...DEVICE_LATEST_FRAME_RELATIVE_PATH,
@@ -1213,9 +1213,9 @@ export function createSessionAssetsRouter(
         return res.status(400).json({ error: 'Invalid capture mode' });
       }
       const sessionId = req.params.sessionId;
-      const explicitAgentId =
-        (typeof req.params.agentId === 'string' && req.params.agentId.trim()) ||
-        (typeof req.query.agentId === 'string' && req.query.agentId.trim()) ||
+      const explicitEmployeeId =
+        (typeof req.params.employeeId === 'string' && req.params.employeeId.trim()) ||
+        (typeof req.query.employeeId === 'string' && req.query.employeeId.trim()) ||
         null;
       let pointerSessionPath: string | null = null;
       if (sessionId) {
@@ -1223,19 +1223,19 @@ export function createSessionAssetsRouter(
         // Unscoped references still require unambiguous canonical ownership.
         pointerSessionPath = resolveSessionPath(deps.storageManager, {
           sessionId,
-          ...(explicitAgentId ? { agentId: explicitAgentId } : {}),
+          ...(explicitEmployeeId ? { employeeId: explicitEmployeeId } : {}),
         });
       }
-      const agentId =
-        (pointerSessionPath ? readSessionAgentIdFromPath(pointerSessionPath) : null) ||
-        explicitAgentId ||
-        (sessionId ? readDevelopmentSiblingSessionAgentId(deps.storageManager, sessionId) : null) ||
+      const employeeId =
+        (pointerSessionPath ? readSessionEmployeeIdFromPath(pointerSessionPath) : null) ||
+        explicitEmployeeId ||
+        (sessionId ? readDevelopmentSiblingSessionEmployeeId(deps.storageManager, sessionId) : null) ||
         'root-agent';
       const rawAssetPath = (req.params as unknown as { assetPath?: string | string[] }).assetPath;
 
       verboseLog(
         `🔍 [SessionAssetsRouter] Request params:`,
-        JSON.stringify({ agentId, sessionId, rawAssetPath, params: req.params }, null, 2)
+        JSON.stringify({ employeeId, sessionId, rawAssetPath, params: req.params }, null, 2)
       );
 
       const assetSegmentsSource = Array.isArray(rawAssetPath)
@@ -1258,7 +1258,7 @@ export function createSessionAssetsRouter(
 
       const isDeviceLatestFrameRequest =
         (req.method === 'GET' || req.method === 'POST') &&
-        agentId === DEVICE_LATEST_FRAME_AGENT_ID &&
+        employeeId === DEVICE_LATEST_FRAME_EMPLOYEE_ID &&
         sessionId === DEVICE_LATEST_FRAME_SESSION_ID &&
         relativeSegments.length === DEVICE_LATEST_FRAME_RELATIVE_PATH.length &&
         DEVICE_LATEST_FRAME_RELATIVE_PATH.every(
@@ -1302,16 +1302,16 @@ export function createSessionAssetsRouter(
         // stat'ing every historical frame on each request blocks the Electron main event loop and
         // provides no benefit to WebRTC, which is the live transport. Keep disk fallback fresh to
         // one second while coalescing the repeated filesystem work.
-        const cacheKey = `${agentId}\u0000${sessionId}`;
+        const cacheKey = `${employeeId}\u0000${sessionId}`;
         const now = Date.now();
         const cachedState = liveStreamStateResponseCache.get(cacheKey);
         const mergedState =
           cachedState && cachedState.expiresAt > now
             ? cachedState.value
             : await loadSharedLiveStreamState(
-                agentId,
+                employeeId,
                 sessionId,
-                resolveLiveStreamSessionPath(deps.storageManager, agentId, sessionId, pointerSessionPath)
+                resolveLiveStreamSessionPath(deps.storageManager, employeeId, sessionId, pointerSessionPath)
               );
         if (!cachedState || cachedState.expiresAt <= now) {
           liveStreamStateResponseCache.set(cacheKey, {
@@ -1354,7 +1354,7 @@ export function createSessionAssetsRouter(
       } else {
         relativeAssetPath = path.join(...relativeSegments);
         // Resolve ownership once, then migrate only the requested legacy asset into that scope.
-        sessionRoot = getAgentSessionPath(deps.storageManager, agentId, sessionId, {
+        sessionRoot = getAgentSessionPath(deps.storageManager, employeeId, sessionId, {
           ensureParent: false,
         });
         assetPath = path.resolve(sessionRoot, relativeAssetPath);
@@ -1362,11 +1362,11 @@ export function createSessionAssetsRouter(
           const legacyRoot = deps.storageManager.getFullFilePath(['sessions', sessionId], {
             ensureDirectory: false,
           });
-          const legacyOwner = readSessionAgentIdFromPath(legacyRoot);
-          const ownedOwner = readSessionAgentIdFromPath(sessionRoot);
+          const legacyOwner = readSessionEmployeeIdFromPath(legacyRoot);
+          const ownedOwner = readSessionEmployeeIdFromPath(sessionRoot);
           const legacyAsset = path.resolve(legacyRoot, relativeAssetPath);
           if (
-            (legacyOwner === agentId || (!legacyOwner && ownedOwner === agentId)) &&
+            (legacyOwner === employeeId || (!legacyOwner && ownedOwner === employeeId)) &&
             isPathWithinRoot(legacyAsset, legacyRoot)
           ) {
             try {
@@ -1383,7 +1383,7 @@ export function createSessionAssetsRouter(
         if (!fs.existsSync(assetPath)) {
           const developmentSiblingAsset = resolveDevelopmentSiblingAsset(
             deps.storageManager,
-            agentId,
+            employeeId,
             sessionId,
             relativeAssetPath
           );
@@ -1465,7 +1465,7 @@ export function createSessionAssetsRouter(
           '⚠️ [SessionAssetsRouter] Asset not found',
           JSON.stringify(
             {
-              agentId,
+              employeeId,
               sessionId,
               assetPath,
               sessionRoot,
@@ -1564,14 +1564,14 @@ export function createSessionAssetsRouter(
             // Only log aborted requests at verbose level since they're expected for live streams
             verboseLog(
               '🔄 [SessionAssetsRouter] Request aborted (likely new frame superseded this one):',
-              JSON.stringify({ agentId, sessionId, assetPath }, null, 2)
+              JSON.stringify({ employeeId, sessionId, assetPath }, null, 2)
             );
           } else {
             // Log unexpected errors normally
             console.error(
               '❌ [SessionAssetsRouter] sendFile error:',
               error,
-              JSON.stringify({ agentId, sessionId, assetPath }, null, 2)
+              JSON.stringify({ employeeId, sessionId, assetPath }, null, 2)
             );
           }
 
@@ -1600,18 +1600,18 @@ export function createSessionAssetsRouter(
         }
         const body = req.body;
         if (!body || typeof body !== 'object' || Array.isArray(body) ||
-            Object.keys(body).some(key => !['reference', 'agentId', 'sessionId'].includes(key))) {
+            Object.keys(body).some(key => !['reference', 'employeeId', 'sessionId'].includes(key))) {
           return res.status(400).json({ error: 'Invalid asset request' });
         }
         try {
           const asset = (req as RemoteAccessRequest).authorizedAssetRead ?? parseSessionAssetReference(body.reference);
-          if ((body.agentId !== undefined &&
-               (typeof body.agentId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(body.agentId))) ||
+          if ((body.employeeId !== undefined &&
+               (typeof body.employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(body.employeeId))) ||
               (body.sessionId !== undefined && body.sessionId !== asset.sessionId) ||
-              (body.agentId !== undefined && asset.agentId && body.agentId !== asset.agentId)) {
+              (body.employeeId !== undefined && asset.employeeId && body.employeeId !== asset.employeeId)) {
             return res.status(400).json({ error: 'Invalid asset scope' });
           }
-          req.params = { agentId: asset.agentId || body.agentId, sessionId: asset.sessionId, assetPath: asset.assetPath.map(encodeURIComponent) } as unknown as Request['params'];
+          req.params = { employeeId: asset.employeeId || body.employeeId, sessionId: asset.sessionId, assetPath: asset.assetPath.map(encodeURIComponent) } as unknown as Request['params'];
           Object.defineProperty(req, 'query', { value: asset.query, configurable: true });
           return await serveAssetHandler(req, res);
         } catch {
@@ -1620,7 +1620,7 @@ export function createSessionAssetsRouter(
       },
     },
     {
-      path: '/:agentId/:sessionId/*assetPath',
+      path: '/:employeeId/:sessionId/*assetPath',
       method: 'PUT',
       handler: createEmployeeSessionAssetUploadHandler(deps.storageManager),
       requireCSRF: false,
@@ -1629,14 +1629,14 @@ export function createSessionAssetsRouter(
     {
       path: '/sessions/:sessionId/*assetPath',
       method: 'GET',
-      handler: (_req, res) => res.status(410).json({ error: 'asset_url_retired' }),
+      handler: async (_req, res) => { res.status(410).json({ error: 'asset_url_retired' }); },
       requireCSRF: false,
       executionScope: 'local-control',
     },
     {
-      path: '/:agentId/:sessionId/*assetPath',
+      path: '/:employeeId/:sessionId/*assetPath',
       method: 'GET',
-      handler: (_req, res) => res.status(410).json({ error: 'asset_url_retired' }),
+      handler: async (_req, res) => { res.status(410).json({ error: 'asset_url_retired' }); },
       requireCSRF: false,
       executionScope: 'local-control',
     },

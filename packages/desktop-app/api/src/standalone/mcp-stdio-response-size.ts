@@ -158,7 +158,7 @@ const UI_ONLY_META_KEYS = [
   'reason',
   'terminal',
   'terminalSessionId',
-  'terminalAgentId',
+  'terminalEmployeeId',
   'data',
   'commandForExecution',
   'rawWorkingDirectory',
@@ -256,7 +256,7 @@ export const compactToolResultForModel = (
 };
 
 export type McpStdioResponseLimitContext = {
-  agentId?: string;
+  employeeId?: string;
   sessionId?: string;
   sessionPath?: string;
   toolId?: string;
@@ -447,7 +447,7 @@ const restoreLiveImages = async (
   stored: CallToolResult,
   live: CallToolResult
 ): Promise<CallToolResult> => {
-  const content = (stored.content ?? []).filter(item => item.type !== 'image');
+  const content: CallToolResult['content'] = (stored.content ?? []).filter(item => item.type !== 'image');
   const images = (live.content ?? []).filter(item => item.type === 'image');
   const item = images.at(-1);
   if (!item) return { ...stored, content };
@@ -556,7 +556,7 @@ export class McpStdioResponseSizeLimiter {
               storedAt: new Date().toISOString(),
               executionId,
               sessionId: context.sessionId,
-              agentId: context.agentId,
+              employeeId: context.employeeId,
               toolId: context.toolId,
               result: storedResult,
             },

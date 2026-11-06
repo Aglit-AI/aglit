@@ -4,14 +4,14 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - agentId
+      - employeeId
       - query
     properties:
       action:
         type: string
         const: search
         description: Search memories (and optionally related session history).
-      agentId:
+      employeeId:
         type: string
         description: ID of the agent.
       query:

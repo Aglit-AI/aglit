@@ -2,7 +2,7 @@ import { ChildProcess } from 'child_process';
 import { TunnelProviderId } from '../../../config/remote-config';
 
 export interface TunnelSpawnOptions {
-  agentId?: string;
+  employeeId?: string;
   label?: string;
   localPort: number;
   targetHost?: string;
@@ -67,10 +67,10 @@ export interface TunnelProvider {
    * - Cloudflare: subdomain-based (https://subdomain.aglit.app/chats)
    *
    * @param tunnelUrl - The base tunnel URL
-   * @param agentId - The agent ID
+   * @param employeeId - The agent ID
    * @param domain - Optional stable domain (for Cloudflare)
    */
-  buildPublicChatUrl(tunnelUrl: string, agentId: string, domain?: string): string;
+  buildPublicChatUrl(tunnelUrl: string, employeeId: string, domain?: string): string;
 
   /**
    * Resolve agent ID from a tunnel URL or hostname.

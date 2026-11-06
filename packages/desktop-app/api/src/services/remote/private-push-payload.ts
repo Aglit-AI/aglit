@@ -2,7 +2,7 @@ import type { PushNotificationPayload } from '@aglit-ai/types';
 
 // Push infrastructure needs routing metadata, never task names, arguments, proof
 // URLs or message text. Rebuild this envelope rather than spreading caller data.
-const ROUTING_IDS = ['agentId', 'sessionId', 'deviceId', 'id', 'taskId', 'eventId'] as const;
+const ROUTING_IDS = ['employeeId', 'sessionId', 'deviceId', 'id', 'taskId', 'eventId'] as const;
 const ROUTING_KINDS = ['attentionKind', 'preferenceCategory'] as const;
 const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 
@@ -32,7 +32,7 @@ export function preparePrivatePushPayload(
     );
   }
   if (typeof data.deviceId === 'string' && typeof data.sessionId === 'string') {
-    data.deepLink = `aglit-ai://employees/${encodeURIComponent(data.deviceId)}/chats/${encodeURIComponent(data.sessionId)}`;
+    data.deepLink = `aglit-ai://devices/${encodeURIComponent(data.deviceId)}/chats/${encodeURIComponent(data.sessionId)}`;
   }
   return {
     outer: {

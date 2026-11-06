@@ -67,13 +67,13 @@ export const ticketLabelFromSession = (sessionContext: unknown): string | null =
 };
 
 export const participantsFromSession = ({
-  agentId,
+  employeeId,
   agentName,
   agentImageUrl,
   sessionContext,
   existing,
 }: {
-  agentId: string;
+  employeeId: string;
   agentName?: string | null;
   agentImageUrl?: string | null;
   sessionContext?: unknown;
@@ -85,9 +85,9 @@ export const participantsFromSession = ({
       : null;
   const emails = normalizeParticipantEmails(context?.participantEmails);
   const assistant: MiniChatParticipant = {
-    id: agentId,
-    name: agentName?.trim() || existing?.find(item => item.id === agentId)?.name || 'Assistant',
-    imageUrl: agentImageUrl ?? existing?.find(item => item.id === agentId)?.imageUrl ?? null,
+    id: employeeId,
+    name: agentName?.trim() || existing?.find(item => item.id === employeeId)?.name || 'Assistant',
+    imageUrl: agentImageUrl ?? existing?.find(item => item.id === employeeId)?.imageUrl ?? null,
   };
   const emailParticipants = emails.map(email => ({
     id: email,

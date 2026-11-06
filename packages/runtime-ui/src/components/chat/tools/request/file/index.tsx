@@ -76,7 +76,7 @@ function isRawHostPathUrl(url: string): boolean {
 
 function resolveFilePreviewUrlWithContext(
   candidates: Array<string | undefined>,
-  hostFileContext?: { agentId?: string | null; sessionId?: string | null }
+  hostFileContext?: { employeeId?: string | null; sessionId?: string | null }
 ): string | null {
   for (const candidate of candidates) {
     if (!candidate) continue;
@@ -104,7 +104,7 @@ function resolvePreviewImageUrl(candidates: Array<string | undefined>): string |
 
 // p1_file_view
 export const FileViewRequest = memo(
-  ({ args, result, _meta, agentId, sessionId }: ToolRequestProps) => {
+  ({ args, result, _meta, employeeId, sessionId }: ToolRequestProps) => {
     const filePath =
       typeof args.path === 'string'
         ? args.path
@@ -149,13 +149,13 @@ export const FileViewRequest = memo(
       (typeof args.mimeType === 'string' ? args.mimeType : undefined) ??
       (typeof _meta?.mimeType === 'string' ? _meta.mimeType : undefined) ??
       (typeof resultMeta?.mimeType === 'string' ? resultMeta.mimeType : undefined);
-    const hostContextAgentId =
-      (typeof agentId === 'string' && agentId.trim().length > 0
-        ? agentId.trim()
-        : typeof _meta?.agentId === 'string' && _meta.agentId.trim().length > 0
-          ? _meta.agentId.trim()
-          : typeof args.agentId === 'string' && args.agentId.trim().length > 0
-            ? args.agentId.trim()
+    const hostContextEmployeeId =
+      (typeof employeeId === 'string' && employeeId.trim().length > 0
+        ? employeeId.trim()
+        : typeof _meta?.employeeId === 'string' && _meta.employeeId.trim().length > 0
+          ? _meta.employeeId.trim()
+          : typeof args.employeeId === 'string' && args.employeeId.trim().length > 0
+            ? args.employeeId.trim()
             : null) ?? null;
     const hostContextSessionId =
       (typeof sessionId === 'string' && sessionId.trim().length > 0
@@ -166,9 +166,9 @@ export const FileViewRequest = memo(
             ? args.sessionId.trim()
             : null) ?? null;
     const hostFileContext =
-      hostContextAgentId && hostContextSessionId
+      hostContextEmployeeId && hostContextSessionId
         ? {
-            agentId: hostContextAgentId,
+            employeeId: hostContextEmployeeId,
             sessionId: hostContextSessionId,
           }
         : undefined;

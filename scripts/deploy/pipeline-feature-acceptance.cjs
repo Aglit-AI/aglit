@@ -19,8 +19,8 @@ async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-
  // after an intent remain uncertain; inspection never resends the request.
  const digest=value=>crypto.createHash('sha256').update(typeof value==='string'?value:JSON.stringify(value)).digest('hex');
  const closed=(value,required,optional=[])=>value&&typeof value==='object'&&!Array.isArray(value)&&required.every(k=>Object.hasOwn(value,k))&&Object.keys(value).every(k=>required.includes(k)||optional.includes(k));
- const negativeRequest=()=>({method:'POST',path:'/agents/'+encodeURIComponent(scope.agentId)+'/tools/execute',body:payload('p1_file',{action:'search_paths',path:fixture,file_pattern:scope.searchFile,max_results:1,windowId:'aglit-feature-'+check.deploymentId+'-'+check.deviceId,unknown_contract_probe:true},check.steps['search-unknown'].executionId)});
- const proofBinding=()=>({kind:'aglit-feature-preflight-rejection-v1',deploymentId:check.deploymentId,releaseId:check.releaseId,releaseReceiptDigest:check.releaseReceiptDigest,deviceId:check.deviceId,sourceCommit:check.sourceCommit,generationId:check.generationId,generationPid:generation.pid,executionId:check.steps['search-unknown'].executionId,agentId:scope.agentId,taskId:scope.taskId,sessionId:scope.sessionId,planCreatedAt:check.createdAt,attemptedAt:check.steps['search-unknown'].attemptedAt,requestDigest:digest(negativeRequest())});
+ const negativeRequest=()=>({method:'POST',path:'/agents/'+encodeURIComponent(scope.employeeId)+'/tools/execute',body:payload('p1_file',{action:'search_paths',path:fixture,file_pattern:scope.searchFile,max_results:1,windowId:'aglit-feature-'+check.deploymentId+'-'+check.deviceId,unknown_contract_probe:true},check.steps['search-unknown'].executionId)});
+ const proofBinding=()=>({kind:'aglit-feature-preflight-rejection-v1',deploymentId:check.deploymentId,releaseId:check.releaseId,releaseReceiptDigest:check.releaseReceiptDigest,deviceId:check.deviceId,sourceCommit:check.sourceCommit,generationId:check.generationId,generationPid:generation.pid,executionId:check.steps['search-unknown'].executionId,employeeId:scope.employeeId,taskId:scope.taskId,sessionId:scope.sessionId,planCreatedAt:check.createdAt,attemptedAt:check.steps['search-unknown'].attemptedAt,requestDigest:digest(negativeRequest())});
  function validRejection(response){
   if(!closed(response,['statusCode','body'])||!Number.isInteger(response.statusCode)||response.statusCode<400||response.statusCode>499)return false;
   const body=response.body,e=body?.error,d=e?.data,lookup=d?.schemaLookup,a=lookup?.arguments;
@@ -47,14 +47,14 @@ async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-
  const toolFor=step=>step.startsWith('terminal')?'p1_terminal':step.startsWith('search')?'p1_file':step==='delegation-check'?'p1_employee':'p1_chat';
  const actionFor=step=>({'terminal-open':'open','terminal-view':'view','terminal-close':'close','search-paths':'search_paths','search-content':'search_content','search-unknown':'search_paths','recent-chats':'list','aide-hello':'send_message','aide-work':'send_message','delegation-check':'create'}[step]);
  const workGoal='Create a UTF-8 text artifact containing exactly AGLIT_PIPELINE_WORK_'+check.deploymentId+'_'+check.deviceId+'_'+check.sourceCommit+'. Have a separate subsequent reviewer inspect the actual artifact bytes and independently verify this exact criterion before accepting the work. Use this existing Pipeline QA task; preserve approvals and stop if blocked.';
- function chatArgs(step){return step==='recent-chats'?{action:'list',agent_id:scope.agentId,limit:20,include_hidden:false}:{action:'send_message',task_id:scope.taskId,message:step==='aide-hello'?'hello':workGoal,client_message_id:check.steps[step].executionId,completion_mode:step==='aide-hello'?'finalized':'queued',focus:false};}
+ function chatArgs(step){return step==='recent-chats'?{action:'list',employee_id:scope.employeeId,limit:20,include_hidden:false}:{action:'send_message',task_id:scope.taskId,message:step==='aide-hello'?'hello':workGoal,client_message_id:check.steps[step].executionId,completion_mode:step==='aide-hello'?'finalized':'queued',focus:false};}
  async function record(step){
   if(step==='proxy-response')return probeProxy(input,authority);
   const executionId=check.steps[step].executionId,toolName=toolFor(step);
   const action=actionFor(step);
-  const absent={executionId,toolName,action,agentId:scope.agentId,sessionId:scope.sessionId,state:'absent',approvalPending:false,output:'',exitCode:null,resultSuccess:false,matchCount:0,unknownRejected:false,toolReason:reason,rejectionProof:null};
+  const absent={executionId,toolName,action,employeeId:scope.employeeId,sessionId:scope.sessionId,state:'absent',approvalPending:false,output:'',exitCode:null,resultSuccess:false,matchCount:0,unknownRejected:false,toolReason:reason,rejectionProof:null};
   const candidates=[];
-  for(const session of [path.join(root,'sessions',scope.sessionId),path.join(root,'agents',scope.agentId,'sessions',scope.sessionId)]){
+  for(const session of [path.join(root,'sessions',scope.sessionId),path.join(root,'agents',scope.employeeId,'sessions',scope.sessionId)]){
    const dir=path.join(session,'tool-use');if(!fs.existsSync(dir))continue;if(fs.lstatSync(session).isSymbolicLink()||fs.lstatSync(dir).isSymbolicLink())throw Error('Canonical audit directory required');
    const names=fs.readdirSync(dir);if(names.length>20000)throw Error('Audit directory bound exceeded');
    for(const name of names.filter(n=>n.endsWith('_'+executionId+'.json')))candidates.push(path.join(dir,name));
@@ -64,9 +64,9 @@ async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-
   if(!candidates.length)return step==='delegation-check'?probeDelegation(input,authority):['aide-hello','recent-chats','aide-work'].includes(step)?probeProduct(input,authority,step):absent;if(candidates.length!==1)throw Error('Original execution record is ambiguous');
   const raw=JSON.parse(readPrivate(candidates[0],2*1024**2,false)),meta=raw.metadata,args=raw.request?.arguments,response=raw.response;
   // The writer binds the execution through the unique filename in this canonical
-  // session directory. Regular start/completion records persist agentId, request
+  // session directory. Regular start/completion records persist employeeId, request
   // and isExecuting; id/sessionId are optional approval metadata, not required fields.
-  if(meta?.agentId!==scope.agentId||
+  if(meta?.employeeId!==scope.employeeId||
      meta.id!==undefined&&meta.id!==executionId||
      meta.sessionId!==undefined&&meta.sessionId!==scope.sessionId||
      raw.request?.toolName!==toolName||args?.action!==action||args.x_aglit_ai_tool_reason!==reason||(!step.startsWith('terminal')&&!step.startsWith('search')&&step!=='delegation-check'&&Object.entries(chatArgs(step)).some(([key,value])=>args[key]!==value)))throw Error('Original audited execution identity differs');
@@ -84,18 +84,18 @@ async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-
   let matchCount=Number.isSafeInteger(result?.continuation?.returned)?result.continuation.returned:Array.isArray(result?.matches)?result.matches.length:Array.isArray(result?.paths)?result.paths.length:Array.isArray(result?.results)?result.results.length:0;
   if(step==='recent-chats'&&state==='completed'){
    const summaries=result?.summaries;
-   const found=result?.success===true&&result?.action==='list'&&Array.isArray(summaries)&&summaries.length<=20&&summaries.some(item=>item.id===scope.sessionId&&item.agentId===scope.agentId);
+   const found=result?.success===true&&result?.action==='list'&&Array.isArray(summaries)&&summaries.length<=20&&summaries.some(item=>item.id===scope.sessionId&&item.employeeId===scope.employeeId);
    resultSuccess=found;matchCount=Array.isArray(summaries)?summaries.length:0;
-   output=JSON.stringify({kind:'aglit-recent-chat-proof-v1',agentId:scope.agentId,sessionId:scope.sessionId,found,summaryCount:matchCount});
+   output=JSON.stringify({kind:'aglit-recent-chat-proof-v1',employeeId:scope.employeeId,sessionId:scope.sessionId,found,summaryCount:matchCount});
   }
   if(step==='aide-hello'&&state==='completed'){
    const m=response?._meta,reply=typeof m?.finalMessage==='string'?m.finalMessage:'';
-   resultSuccess=m?.agentId===scope.agentId&&m?.sessionId===scope.sessionId&&m?.completionMode==='finalized'&&m?.awaitFinalMessage===true&&m?.awaitFinalMessageTimedOut===false&&m?.awaitFinalMessageBlockedByUnresolvedTodos!==true&&['respond_to_user','assistant_message'].includes(m?.finalMessageSource)&&reply.trim().length>0;
-   output=JSON.stringify({kind:'aglit-hello-proof-v1',agentId:scope.agentId,sessionId:scope.sessionId,provider:typeof m?.provider==='string'?m.provider:'',finalMessageSource:typeof m?.finalMessageSource==='string'?m.finalMessageSource:'',replySha256:digest(reply),replyLength:reply.length,finalized:resultSuccess});
+   resultSuccess=m?.employeeId===scope.employeeId&&m?.sessionId===scope.sessionId&&m?.completionMode==='finalized'&&m?.awaitFinalMessage===true&&m?.awaitFinalMessageTimedOut===false&&m?.awaitFinalMessageBlockedByUnresolvedTodos!==true&&['respond_to_user','assistant_message'].includes(m?.finalMessageSource)&&reply.trim().length>0;
+   output=JSON.stringify({kind:'aglit-hello-proof-v1',employeeId:scope.employeeId,sessionId:scope.sessionId,provider:typeof m?.provider==='string'?m.provider:'',finalMessageSource:typeof m?.finalMessageSource==='string'?m.finalMessageSource:'',replySha256:digest(reply),replyLength:reply.length,finalized:resultSuccess});
   }
   if(step==='aide-work'&&['completed','failed'].includes(state)){
    const m=response?._meta;
-   if(m?.aideController!==true||m?.agentId!==scope.agentId||m?.sessionId!==scope.sessionId||m?.taskId!==scope.taskId||typeof m?.runId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(m.runId)){state='pending';resultSuccess=false;output='Original Aide controller admission is unconfirmed; preserve its work owner';}
+   if(m?.aideController!==true||m?.employeeId!==scope.employeeId||m?.sessionId!==scope.sessionId||m?.taskId!==scope.taskId||typeof m?.runId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(m.runId)){state='pending';resultSuccess=false;output='Original Aide controller admission is unconfirmed; preserve its work owner';}
    else{
     // Inspection is a fresh authenticated read of the exact admitted occurrence.
     // A missing original send receipt is never replaced by a latest-run search.

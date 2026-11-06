@@ -331,7 +331,6 @@ export * from './tools/tools';
 // User types
 export * from './user-types';
 export * from './social-links';
-export * from './package-resource-routes';
 
 // Subdomain types
 export * from './subdomain-types';
@@ -466,3 +465,5 @@ export { RETIRED_CUSTOM_TOOL_IDS, isRetiredCustomTool, retiredCustomToolMessage 
 export * from './private-sites';
 
 export { isPipelineDeviceId } from './pipeline-native-execution';
+
+export * from './storybook-avatar';

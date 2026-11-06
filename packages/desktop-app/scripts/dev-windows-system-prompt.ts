@@ -29,7 +29,7 @@ function native(code: string, input: unknown): string {
 }
 const write = (value: unknown) => process.stdout.write(JSON.stringify(value) + '\n');
 const service = new SystemPromptService();
-const scope = { agentId: 'local-development-operator', sessionId: randomUUID() };
+const scope = { employeeId: 'local-development-operator', sessionId: randomUUID() };
 const launchers = new Set<ReturnType<typeof spawn>>();
 let closing: Promise<void> | undefined;
 let installer: ReturnType<typeof spawn> | undefined;

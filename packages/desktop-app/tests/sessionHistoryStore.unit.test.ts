@@ -42,7 +42,7 @@ const fetchJsonMock = jest.fn<(method: string, path: string) => Promise<unknown>
 
 let mockedWorkspaceId: string | null = 'workspace-1';
 let mockedDeviceId: string | null = 'device-1';
-let mockedResolvedAgentId: string | null = 'agent-1';
+let mockedResolvedEmployeeId: string | null = 'agent-1';
 let mockedRemoteAccessAuthReady = true;
 let mockedRemoteScopeAuthReady = false;
 
@@ -81,7 +81,7 @@ jest.mock('../src/stores/remoteScopeStore', () => ({
       workspaceId: mockedWorkspaceId,
       deviceId: null,
       authReady: mockedRemoteScopeAuthReady,
-      activeContext: mockedResolvedAgentId ? { resolvedAgentId: mockedResolvedAgentId } : null,
+      activeContext: mockedResolvedEmployeeId ? { resolvedEmployeeId: mockedResolvedEmployeeId } : null,
     }),
   },
 }));
@@ -100,7 +100,7 @@ const makeChatResponse = (id: string) => ({
   summaries: [
     {
       id,
-      agentId: 'agent-1',
+      employeeId: 'agent-1',
       agentName: 'Agle',
       title: id,
       lastActivity: '2026-06-04T00:00:00.000Z',
@@ -123,7 +123,7 @@ describe('sessionHistoryStore remote recents', () => {
     AbortSignal.timeout ??= () => new AbortController().signal;
     mockedWorkspaceId = 'workspace-1';
     mockedDeviceId = 'device-1';
-    mockedResolvedAgentId = 'agent-1';
+    mockedResolvedEmployeeId = 'agent-1';
     mockedRemoteAccessAuthReady = true;
     mockedRemoteScopeAuthReady = false;
     window.history.replaceState(null, '', '/remote-access/devices/device-old');

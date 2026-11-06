@@ -9,13 +9,13 @@ import { usePersistedTaskMetadata } from './usePersistedTaskTitle';
 export function useChatSettingsIdentity(scope: {
   sessionId?: string | null;
   taskId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
   deviceId?: string | null;
 }) {
   const conversation = useSessionConversationStore(state =>
     !scope.sessionId
       ? undefined
-      : scope.agentId
+      : scope.employeeId
         ? selectScopedConversation(state.conversations, scope.sessionId, scope)
         : scope.deviceId
           ? selectEmployeeConversation(state.conversations, scope.sessionId, scope)
@@ -25,10 +25,10 @@ export function useChatSettingsIdentity(scope: {
     taskId: scope.taskId || resolveSessionTaskId(conversation),
     sessionId: scope.sessionId,
   });
-  const agentId = scope.agentId || conversation?.agentId;
-  const metadata = usePersistedTaskMetadata({ ...scope, agentId, taskId });
+  const employeeId = scope.employeeId || conversation?.employeeId;
+  const metadata = usePersistedTaskMetadata({ ...scope, employeeId, taskId });
   const kind =
     metadata.data?.kind || (metadata.data?.project?.isSelf ? 'project' : taskId ? 'task' : 'chat');
   const label = kind === 'project' ? 'Project' : kind === 'task' ? 'Task' : 'Chat';
-  return { kind, label, settingsLabel: `${label} settings`, taskId, agentId };
+  return { kind, label, settingsLabel: `${label} settings`, taskId, employeeId };
 }

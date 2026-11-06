@@ -1,3 +1,4 @@
+import type { components as PublicApiComponents } from '@aglit-ai/types/generated/public-api-types';
 /**
  * OAuth Authentication Middleware
  *
@@ -289,9 +290,9 @@ async function refreshTokenViaCloudflare(
       return { kind: 'transient', status: refreshResponse.status, message };
     }
 
-    const tokenData = await refreshResponse.json();
+    const tokenData = (await refreshResponse.json()) as PublicApiComponents['schemas']['PublicApiRefreshTokenResponse'];
 
-    if (!tokenData.accessToken) {
+    if (typeof tokenData.accessToken !== 'string' || !tokenData.accessToken.trim()) {
       console.error('❌ [OAuthAuth] No access token in refresh response');
       return {
         kind: 'transient',

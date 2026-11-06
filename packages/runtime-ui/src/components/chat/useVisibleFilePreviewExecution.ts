@@ -39,9 +39,9 @@ export function useVisibleFilePreviewExecution(
   const [hydrated, setHydrated] = useState<{ key: string; execution: ToolExecutionRecord } | null>(
     null
   );
-  const agentId = typeof execution.metadata?.agentId === 'string' ? execution.metadata.agentId : '';
+  const employeeId = typeof execution.metadata?.employeeId === 'string' ? execution.metadata.employeeId : '';
   const id = execution.id;
-  const key = JSON.stringify([agentId, sessionId, id]);
+  const key = JSON.stringify([employeeId, sessionId, id]);
   const action = execution.arguments?.action;
   const toolName = execution.toolName ?? execution.toolId;
   const needsFileResult =
@@ -70,13 +70,13 @@ export function useVisibleFilePreviewExecution(
       (action === 'inspect_system_prompt' || action === 'respond_system_prompt')) || isStandardVisualAction(
       normalizeToolIdentifier(toolName),
       action,
-      execution.presentation ?? execution.metadata
+      execution.presentation ? { ...execution.presentation } : execution.metadata
     ));
   const needsResult = needsFileResult || needsVisualResult || needsTerminalOrWaitAudit(execution) ||
     (enabled && needsNativeLifecycleAudit(execution));
 
   useEffect(() => {
-    if (!needsResult || !agentId || !sessionId || !id || !previewRef.current) return;
+    if (!needsResult || !employeeId || !sessionId || !id || !previewRef.current) return;
     let disposed = false;
     let started = false;
     const hydrate = async () => {
@@ -89,7 +89,7 @@ export function useVisibleFilePreviewExecution(
       try {
         const { getRuntimeAPI } = await import('../../api/runtime-api');
         if (disposed) return;
-        const response = await getRuntimeAPI().getChat(sessionId, agentId, {
+        const response = await getRuntimeAPI().getChat(sessionId, employeeId, {
           includeMessages: false,
           includeToolExecutions: true,
           includeFullToolData: true,
@@ -122,7 +122,7 @@ export function useVisibleFilePreviewExecution(
       disposed = true;
       observer.disconnect();
     };
-  }, [agentId, execution.timestamp, id, key, needsResult, sessionId]);
+  }, [employeeId, execution.timestamp, id, key, needsResult, sessionId]);
 
   return {
     previewRef,

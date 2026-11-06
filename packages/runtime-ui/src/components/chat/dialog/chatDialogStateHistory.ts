@@ -42,7 +42,7 @@ export type SessionEvent =
 
 export type SessionContextSnapshot = {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   agentName: string;
   sessionPath: string;
   startTime: Date;

@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import React from 'react';
 import { type Root, createRoot } from 'react-dom/client';
-import { act } from 'react-dom/test-utils';
+import { act } from 'react';
 
 import { RemoteWorkspaceHeader } from '../components/aglit/RemoteWorkspaceHeader';
 
@@ -18,7 +18,10 @@ jest.mock('../stores/remoteBootstrapStore', () => ({
   useRemoteBootstrapStore: (select: any) => select(bootstrap),
 }));
 jest.mock('../stores/remoteScopeStore', () => ({
-  useRemoteScopeStore: (select: any) => select(scope),
+  useRemoteScopeStore: Object.assign((select: any) => select(scope), {
+    getState: () => scope,
+    subscribe: () => () => undefined,
+  }),
 }));
 jest.mock('../stores/remoteRouteStore', () => ({
   useRemoteRouteStore: (select: any) => select(route),
@@ -35,6 +38,7 @@ jest.mock('../stores/settingsStore', () => ({
   useSettingsStore: (select: any) =>
     select({ isOpen: false, openSettings: jest.fn(), closeSettings: jest.fn() }),
 }));
+jest.mock('../components/aglit/UpgradeToProButton', () => ({ UpgradeToProButton: () => null }));
 jest.mock('../components/settings/SettingsDialog', () => ({ SettingsDialog: () => null }));
 jest.mock('../components/chat/dialog/AgentMemoryDialog', () => ({ AgentMemoryDialog: () => null }));
 jest.mock('../components/aglit/EmployeeStreamThumbnail', () => ({

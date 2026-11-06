@@ -26,7 +26,7 @@ export class FolderSyncService {
   constructor(private readonly storage: FileStorageManager) {
     this.engine = new FolderSyncCore({ profile: storage.userDataPath,
       authorize: scope => this.authorize(scope),
-      connection: async (scope, folderId) => ({ device_id: scope.deviceId, agent_id: scope.agentId, folder_id: folderId,
+      connection: async (scope, folderId) => ({ device_id: scope.deviceId, employee_id: scope.employeeId, folder_id: folderId,
         identity_fingerprint: (await readRemoteDeviceIdentity(storage.userDataPath)).fingerprint, ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}) }),
       request: async (record, _operation, input, authentication) => {
         if(record.folder.account_group_id)return this.account.request(record,input);
@@ -34,7 +34,7 @@ export class FolderSyncService {
         if (!source) throw Error('Source connection is missing');
         const response = await requestPrivateDevice({
           endpoint: source, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
-          routeParameters: { agentId: source.agent_id, ...(source.workspace_id ? { workspaceId: source.workspace_id } : {}) },
+          routeParameters: { employeeId: source.employee_id, ...(source.workspace_id ? { workspaceId: source.workspace_id } : {}) },
           identity: async () => { await this.authorize(record.scope); return currentModelOwner(storage); },
           assertDevice: async deviceId => {
             const owner = await currentModelOwner(storage), client = createDesktopPublicApiClient();
@@ -83,22 +83,20 @@ export class FolderSyncService {
     await container.resolve(SystemSettingsService).admitLocalExecution();
     if (scope.workspaceId) {
       const assignments = await getManagedWorkspaceDeviceAssignments(this.storage, scope.workspaceId);
-      if (!assignments.some(assignment => assignment.employeeId === scope.employeeId && assignment.agentId === scope.agentId && assignment.primaryLaptopDeviceId === scope.deviceId))
+      if (!assignments.some(assignment => assignment.employeeId === scope.employeeId && assignment.primaryLaptopDeviceId === scope.deviceId))
         throw Error('Employee assignment changed');
-    } else if (!await container.resolve(AgentManagementService).getAgent(scope.agentId, { skipProviderHydration: true })) {
+    } else if (!await container.resolve(AgentManagementService).getAgent(scope.employeeId, { skipProviderHydration: true })) {
       throw Error('Local employee is unavailable');
     }
   }
-  async scope(agentId: string, deviceId: string, workspaceId?: string): Promise<FolderSyncScope> {
+  async scope(employeeId: string, deviceId: string, workspaceId?: string): Promise<FolderSyncScope> {
     const owner = await currentModelOwner(this.storage);
-    let employeeId = agentId;
     if (workspaceId) {
       const assignments = await getManagedWorkspaceDeviceAssignments(this.storage, workspaceId);
-      const assignment = assignments.find(value => value.agentId === agentId && value.primaryLaptopDeviceId === deviceId);
+      const assignment = assignments.find(value => value.employeeId === employeeId && value.primaryLaptopDeviceId === deviceId);
       if (!assignment) throw Error('Original employee assignment required');
-      employeeId = assignment.employeeId;
     }
-    const scope = { employeeId, agentId, deviceId, ownerId: owner.ownerId, ...(workspaceId ? { workspaceId } : {}) };
+    const scope = {  employeeId, deviceId, ownerId: owner.ownerId, ...(workspaceId ? { workspaceId } : {}) };
     await this.authorize(scope); return scope;
   }
   async configure(scope: FolderSyncScope, folders: RuntimeApi.FolderSyncFolder[]) {
@@ -118,10 +116,10 @@ export class FolderSyncService {
     }
     const fingerprint = folders.length > 0 ? (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint : undefined;
     return { employee_id: scope.employeeId, ...(this.account.error ? { account_error: this.account.error.slice(0,512) } : {}), folders: folders.map(folder => {
-      const record = records.find(record => record.scope.ownerId === scope.ownerId && record.scope.agentId === scope.agentId &&
+      const record = records.find(record => record.scope.ownerId === scope.ownerId && record.scope.employeeId === scope.employeeId &&
         record.folder.id === folder.id && (record.folder.role === 'share' ? record.folder.path : this.engine.locations(record.employeeId, folder.id).source) === folder.local_path);
       if (!record) throw Error('Folder configuration changed; refresh synced folders');
-      return { ...folder, ...(fingerprint ? { connection: { device_id: record.scope.deviceId, agent_id: record.scope.agentId, folder_id: folder.id, identity_fingerprint: fingerprint,
+      return { ...folder, ...(fingerprint ? { connection: { device_id: record.scope.deviceId, employee_id: record.scope.employeeId, folder_id: folder.id, identity_fingerprint: fingerprint,
         ...(folderWorkspace(record) ? { workspace_id: folderWorkspace(record) } : {}),
       } } : {}) };
     }) };

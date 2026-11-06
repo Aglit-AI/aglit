@@ -18,7 +18,7 @@ const receipt=require(path.join(repository,'packages/desktop-app/shared/computer
 const st=fs.lstatSync(profile);
 if(receipt?.profile!==profile||receipt.sourceRoot!==repository||st.isSymbolicLink()||st.uid!==process.getuid()||st.mode&0o077||fs.realpathSync(profile)!==profile)throw Error('Original private source profile required');
 const session=JSON.parse(fs.readFileSync(sessionFile,'utf8'));
-if(![session.agentId,session.sessionId].every(v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,160}$/.test(v))||
+if(![session.employeeId,session.sessionId].every(v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,160}$/.test(v))||
  session.provider!=='custom'||session.model!=='mlx-community/Qwen3.5-9B-4bit')throw Error('Pinned local-model session required');
 const request=JSON.parse(fs.readFileSync(requestFile,'utf8'));
 const runtimeSource=aglitRuntimeSource('compactTaxTab',request);
@@ -42,7 +42,7 @@ if(phase==='act'){
 }
 if(phase==='close')args={action:'close'};
 args.x_aglit_ai_tool_reason=`Compact local benchmark: ${phase}; use only the requested public portal and preserve native approvals.`;
-save('operation.json',{phase,nonce,sessionId:session.sessionId,agentId:session.agentId,status:'dispatching',codeSha256:args.code?crypto.createHash('sha256').update(args.code).digest('hex'):null});
+save('operation.json',{phase,nonce,sessionId:session.sessionId,employeeId:session.employeeId,status:'dispatching',codeSha256:args.code?crypto.createHash('sha256').update(args.code).digest('hex'):null});
 
 // Only JSON emitted by our fixed wrapper is interpreted. Documentation and page
 // text are never executable input, and duplicate wrapper outputs fail closed.
@@ -65,8 +65,8 @@ function jsonItem(text){
 process.env.AGLIT_USER_DATA_PATH=profile;process.env.AGLIT_SDK_TRANSPORT='http';
 const sdk=require(path.join(repository,'packages/sdk'));
 try{
- const response=await sdk.callLocalSdk({method:'POST',path:`/agents/${session.agentId}/tools/execute`,body:{jsonrpc:'2.0',id:nonce,method:'tools/call',
-  params:{name:'p1_codex_browser',arguments:args},_meta:{sessionId:session.sessionId},context:{agentId:session.agentId,sessionId:session.sessionId}}},
+ const response=await sdk.callLocalSdk({method:'POST',path:`/agents/${session.employeeId}/tools/execute`,body:{jsonrpc:'2.0',id:nonce,method:'tools/call',
+  params:{name:'p1_codex_browser',arguments:args},_meta:{sessionId:session.sessionId},context:{employeeId:session.employeeId,sessionId:session.sessionId}}},
   {configPath:path.join(profile,'ipc/sdk-ipc.json'),timeoutMs:180000});
  const result=response.result;
  const summary={phase,nonce,isError:result?.isError===true,executionId:result?._meta?.executionId,contentTypes:result?.content?.map(c=>c.type)};
@@ -85,9 +85,9 @@ try{
   save('data.json',data[0]);
   if(phase==='observe'||observeAfter){
    const asset=result.structuredContent?.imageAssetUri||result._meta?.imageAssetUri;
-   const prefix=`/session-assets/${session.agentId}/${session.sessionId}/`;
+   const prefix=`/session-assets/${session.employeeId}/${session.sessionId}/`;
    if(typeof asset!=='string'||!asset.startsWith(prefix))throw Error('Original native screenshot proof is missing');
-   const root=path.join(profile,'agents',session.agentId,'sessions',session.sessionId);
+   const root=path.join(profile,'agents',session.employeeId,'sessions',session.sessionId);
    const original=path.resolve(root,asset.slice(prefix.length));
    if(!original.startsWith(root+path.sep)||fs.realpathSync(original)!==original)throw Error('Screenshot escaped its original session');
    const image=fs.readFileSync(original),extension=image[0]===137&&image[1]===80?'png':image[0]===255&&image[1]===216?'jpg':null;

@@ -99,10 +99,10 @@ export class FileTransferTool {
         const sourceDeviceId = toEmployee ? manifest.delegation.sourceDeviceId : manifest.delegation.targetDeviceId;
         const destinationDeviceId = toEmployee ? manifest.delegation.targetDeviceId : manifest.delegation.sourceDeviceId;
         const identity = readManagedDeviceIdentity(target.storage.userDataPath, sourceDeviceId);
-        const requestPath = `/remote-access/api/session-assets/${manifest.targetAgentId}/${manifest.targetSessionId}/e2ee/${randomUUID()}`;
+        const requestPath = `/remote-access/api/session-assets/${manifest.targetEmployeeId}/${manifest.targetSessionId}/e2ee/${randomUUID()}`;
         if (!target.targetPublicKey) throw new Error('Enrolled file destination encryption key required');
         const sealed = sealManagedDeviceEnvelope(manifest, target.targetPublicKey, {
-          sourceDeviceId, targetDeviceId: destinationDeviceId, agentId: manifest.targetAgentId, method: 'PUT', path: requestPath,
+          sourceDeviceId, targetDeviceId: destinationDeviceId, employeeId: manifest.targetEmployeeId, method: 'PUT', path: requestPath,
         });
         const rawJson = JSON.stringify(sealed.envelope);
         const url = new URL(requestPath, getPublicApiBaseUrl());
@@ -122,13 +122,13 @@ export class FileTransferTool {
           throw new Error(`Employee file transfer failed (${response.status}); inspect receiving task before retrying`);
         }
         const receipt = sealed.openResponse(await response.json(), response.status) as EmployeeFileTransferReceipt;
-        const assetUrl = `/session-assets/${manifest.targetAgentId}/${manifest.targetSessionId}/${manifest.assetPath}`;
-        if (receipt.success !== true || receipt.deviceId !== destinationDeviceId || receipt.agentId !== manifest.targetAgentId ||
+        const assetUrl = `/session-assets/${manifest.targetEmployeeId}/${manifest.targetSessionId}/${manifest.assetPath}`;
+        if (receipt.success !== true || receipt.deviceId !== destinationDeviceId || receipt.employeeId !== manifest.targetEmployeeId ||
           receipt.sessionId !== manifest.targetSessionId || receipt.taskId !== manifest.targetTaskId ||
           receipt.requestId !== manifest.delegation.requestId || receipt.assetPath !== manifest.assetPath ||
           receipt.sessionAssetUrl !== assetUrl || receipt.byteCount !== file.byteCount || receipt.sha256 !== file.sha256 ||
           typeof receipt.filePath !== 'string' || receipt.source?.deviceId !== sourceDeviceId ||
-          receipt.source.agentId !== context.agentId || receipt.source.sessionId !== context.sessionId ||
+          receipt.source.employeeId !== context.employeeId || receipt.source.sessionId !== context.sessionId ||
           receipt.source.employeeTaskId !== manifest.delegation.employeeTaskId || receipt.source.assetPath !== manifest.sourceAssetPath) {
           throw new Error('Employee transfer returned an invalid scoped receipt');
         }

@@ -306,8 +306,8 @@ async function loadApp(isInitial: boolean = false) {
   try {
     if (isInitial) {
       console.log('[HMR] Bootstrapping services (first time only)...');
-      resetHmrBootstrapState('initial bootstrap');
-      const { bootstrapServices } = require('./src/bootstrap');
+      const { bootstrapServices, resetBootstrap } = require('./src/bootstrap');
+      resetBootstrap();
       cachedServices = await bootstrapServices({ skipWarmup });
       console.log('[HMR] ✅ Services ready');
       try {

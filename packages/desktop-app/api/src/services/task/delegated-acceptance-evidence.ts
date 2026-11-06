@@ -22,9 +22,9 @@ function exact(value: unknown, keys: string[]): asserts value is Record<string, 
 const identityKeys = [
   'teamId',
   'taskId',
-  'agentId',
+  'employeeId',
   'deviceId',
-  'managerAgentId',
+  'managerEmployeeId',
   'sessionId',
   'runId',
 ];
@@ -58,10 +58,10 @@ export function validateAcceptanceEvidence(
     value.taskId !== task.id ||
     owner?.role !== 'manager' ||
     owner.taskId !== task.id ||
-    value.agentId !== owner.employeeAgentId ||
+    value.employeeId !== owner.employeeId ||
     value.deviceId !== owner.employeeDeviceId ||
-    value.managerAgentId !== owner.managerAgentId ||
-    (task.sequence?.tool?.config as { agentId?: string } | undefined)?.agentId !== owner.managerAgentId ||
+    value.managerEmployeeId !== owner.managerEmployeeId ||
+    (task.sequence?.tool?.config as { employeeId?: string } | undefined)?.employeeId !== owner.managerEmployeeId ||
     !owner.runId ||
     !owner.sessionId ||
     value.runId !== owner.runId ||
@@ -71,10 +71,10 @@ export function validateAcceptanceEvidence(
   )
     throw new Error('Acceptance evidence does not match authenticated delegation');
   const scope = value.scope;
-  exact(scope, ['taskId', 'revision', 'capturedAt', 'basis', 'itemIds', 'sessionId', 'agentId']);
+  exact(scope, ['taskId', 'revision', 'capturedAt', 'basis', 'itemIds', 'sessionId', 'employeeId']);
   if (
     scope.taskId !== task.id ||
-    scope.agentId !== value.agentId ||
+    scope.employeeId !== value.employeeId ||
     scope.sessionId !== value.sessionId ||
     scope.basis !== 'original_acceptance_todos' ||
     !date(scope.capturedAt) ||
@@ -125,7 +125,7 @@ export async function recordAcceptanceEvidence(
   runId?: string,
   sessionId?: string
 ): Promise<void> {
-  const teamId = await getConfiguredTeamId(storage);
+  const teamId = (await getConfiguredTeamId(storage)) ?? null;
   const incoming = validateAcceptanceEvidence(value, task, teamId, runId, sessionId);
   if (Date.parse(incoming.observedAt) > Date.now() + 5 * 60 * 1000)
     throw new Error('Acceptance observation is in the future');

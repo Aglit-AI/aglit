@@ -30,7 +30,7 @@ export function SketchCaptureDialog({
       appName: SKETCH_APP_NAME,
       windowId: streamId,
       windowName: SKETCH_WINDOW_NAME,
-      agentId: 'local',
+      employeeId: 'local',
       timestamp: now,
       createdAt: now,
       updatedAt: now,

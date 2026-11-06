@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {managementRecords,configurationBatches}=require('./folder-sync-management.cjs');
-const scope={ownerId:'owner',deviceId:'device',agentId:'root-agent',employeeId:'employee-a',workspaceId:'team-a'};
+const scope={ownerId:'owner',deviceId:'device',employeeId:'root-agent',workspaceId:'team-a'};
 const physical={...scope,employeeId:'root-agent',workspaceId:undefined};
 const row=(id,workspace)=>({employeeId:'root-agent',scope:physical,folder:{id,account_group_id:id,name:id,role:'follow',enabled:true,source:{workspace_id:workspace},excludes:[]}});
 const a=row('a','team-a'),b=row('b','team-b'),personal=row('personal',undefined);

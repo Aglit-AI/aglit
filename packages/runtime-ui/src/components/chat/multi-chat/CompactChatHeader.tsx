@@ -84,17 +84,17 @@ export function CompactChatHeader({
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
     taskId: chat.taskId,
     sessionId: chat.sessionId,
-    agentId: chat.agentId,
+    employeeId: chat.employeeId,
     deviceId: chat.deviceId,
   });
   const employeeName =
-    chat.participants.find(participant => participant.id === chat.agentId)?.name?.trim() || '';
+    chat.participants.find(participant => participant.id === chat.employeeId)?.name?.trim() || '';
   const project = persistedTaskMetadata?.project;
   const taskIcon = persistedTaskMetadata?.icon;
   const { openProject, pending: projectPending } = useTaskProjectChat({
     project,
     deviceId: chat.deviceId,
-    agentId: chat.agentId,
+    employeeId: chat.employeeId,
   });
   const title =
     persistedTaskMetadata?.title?.trim() || chat.title.trim() || employeeName || 'Assistant';
@@ -243,7 +243,7 @@ export function CompactChatHeader({
         <ChatHeaderStar
           title={title}
           deviceId={chat.deviceId}
-          agentId={chat.agentId}
+          employeeId={chat.employeeId}
           sessionId={chat.sessionId}
         />
       ) : null}

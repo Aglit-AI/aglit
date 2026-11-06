@@ -49,10 +49,8 @@ export function createMobileSharedCodexModels(
       // Discovery never opens a verification UI or changes the selected computer.
       const captured = getContext();
       const employees = roster().slice(0, 64);
-      const rows = employees.map(employee => ({ id: 'remote:' + employee.id,
-        name: employee.name + ' shared models', kind: 'remote' as const,
-        device_id: employee.id, available: false,
-        models: [] as Array<{ id: string; name: string; provider: 'codex' }> }));
+      const rows: Array<{ id: string; name: string; kind: 'remote'; device_id: string; available: boolean;
+        models: Array<{ id: string; name: string; provider: 'codex' }> } | undefined> = new Array(employees.length);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12000);
       let next = 0;
@@ -61,8 +59,12 @@ export function createMobileSharedCodexModels(
           const index = next++;
           try {
             const models = await catalog(employees[index].id, controller.signal, false);
-            rows[index] = { ...rows[index], available: models.length > 0, models };
-          } catch { /* Keep the connection visible; never bypass failed verification. */ }
+            // Only the owner's current published catalog establishes a model source.
+            // Enrollment and pairing establish transport access, not proxy delegation.
+            if (models.length) rows[index] = { id: 'remote:' + employees[index].id,
+              name: 'Proxy through ' + employees[index].name, kind: 'remote',
+              device_id: employees[index].id, available: true, models };
+          } catch { /* Failed or revoked discovery cannot fabricate a model connection. */ }
         }
       };
       try { await Promise.all([discover(), discover(), discover(), discover()]); }
@@ -70,7 +72,8 @@ export function createMobileSharedCodexModels(
       const current = getContext();
       if (current.accountId !== captured.accountId || current.scopeId !== captured.scopeId)
         throw new Error('Shared model account changed');
-      return rows;
+      return rows.filter((row): row is NonNullable<typeof row> => Boolean(row &&
+        current.deviceIds.includes(row.device_id) && roster().some(employee => employee.id === row.device_id)));
     },
     async tokens(deviceId: string, model: string, requestId: string, expected?: { ownerId: string; accountId: string; upstreamId: string }, signal?: AbortSignal) {
       if (!validId(model, 128) || !/^[a-f0-9-]{36}$/.test(requestId)) throw new Error('Invalid shared model selection');

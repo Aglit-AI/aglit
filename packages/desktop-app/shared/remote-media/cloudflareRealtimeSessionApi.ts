@@ -25,7 +25,7 @@ export type CloudflareRealtimeManagedDeviceTransport = (
 ) => Promise<CloudflareRealtimeOrchestrationResponse>;
 
 type ScopedRequestBase = {
-  agentId: string;
+  employeeId: string;
   deviceId: string;
   role: CloudflareRealtimeRole;
   sessionId: string;
@@ -110,10 +110,10 @@ const serializeSessionDescription = (
 export const buildCloudflareRealtimePublicApiRequest = (
   request: CloudflareRealtimeOrchestrationRequest
 ): Pick<CloudflareRealtimeManagedDeviceTransportRequest, 'body' | 'method' | 'path'> => {
-  const scopePath = `/remote-access/api/employees/${encodePathPart(request.deviceId)}/chats/${encodePathPart(request.sessionId)}/remote-desktop/realtime`;
+  const scopePath = `/remote-access/api/devices/${encodePathPart(request.deviceId)}/chats/${encodePathPart(request.sessionId)}/remote-desktop/realtime`;
   if (request.action === 'create-session') {
     const createQuery = new URLSearchParams({
-      agentId: request.agentId,
+      employeeId: request.employeeId,
       participantRole: request.role,
       streamId: request.streamId,
     });
@@ -121,7 +121,7 @@ export const buildCloudflareRealtimePublicApiRequest = (
       method: 'POST',
       path: `${scopePath}/sessions?${createQuery.toString()}`,
       body: {
-        agentId: request.agentId,
+        employeeId: request.employeeId,
         participantRole: request.role,
         streamId: request.streamId,
         ...(request.inputChannelMode ? { inputChannelMode: request.inputChannelMode } : {}),
@@ -205,7 +205,7 @@ export const createCloudflareRealtimeSessionApi = (
   options: CloudflareRealtimeSessionApiOptions
 ): CloudflareRealtimeSessionApi => {
   const base = {
-    agentId: options.scope.agentId,
+    employeeId: options.scope.employeeId,
     deviceId: options.scope.deviceId,
     role: options.role,
     sessionId: options.scope.sessionId,

@@ -23,7 +23,7 @@ type HandleStreamPayload = {
 };
 
 export type UseChatInputActionsParams = {
-  agentId: string | null | undefined;
+  employeeId: string | null | undefined;
   resolvedAgentName: string | null | undefined;
   message: string;
   setMessage: Dispatch<SetStateAction<string>>;
@@ -121,7 +121,7 @@ export const useChatInputRuntimeState = ({
 };
 
 export const useChatInputActions = ({
-  agentId,
+  employeeId,
   resolvedAgentName,
   message,
   setMessage,
@@ -160,7 +160,7 @@ export const useChatInputActions = ({
       setMessage(current => clearChatDraftAfterProgrammaticSend(current, trimmed));
       try {
         await handleStream({
-          message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, sendText),
+          message: ensureAskPrefix(resolvedAgentName ?? employeeId ?? undefined, sendText),
           attachments,
           ...(clientMessageId ? { clientMessageId } : {}),
           onDeliveryFailure: restoreDraft,
@@ -170,7 +170,7 @@ export const useChatInputActions = ({
         throw error;
       }
     },
-    [resolvedAgentName, agentId, handleStream, message, setMessage]
+    [resolvedAgentName, employeeId, handleStream, message, setMessage]
   );
 
   const sendTextMessage = useCallback(
@@ -205,7 +205,7 @@ export const useChatInputActions = ({
 
       try {
         await handleStream({
-          message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+          message: ensureAskPrefix(resolvedAgentName ?? employeeId ?? undefined, trimmed),
           attachments,
           onDeliveryFailure: restoreMatchingDraft,
         });
@@ -214,7 +214,7 @@ export const useChatInputActions = ({
         throw error;
       }
     },
-    [resolvedAgentName, agentId, handleStream, setMessage]
+    [resolvedAgentName, employeeId, handleStream, setMessage]
   );
 
   // An explicit retry is an ordinary user request. Only the backend scheduler may originate
@@ -239,7 +239,7 @@ export const useChatInputActions = ({
       };
       try {
         await handleStream({
-          message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+          message: ensureAskPrefix(resolvedAgentName ?? employeeId ?? undefined, trimmed),
           voiceMode: true,
           attachments,
           onDeliveryFailure: restoreSpokenDraft,
@@ -249,7 +249,7 @@ export const useChatInputActions = ({
         throw error;
       }
     },
-    [resolvedAgentName, agentId, handleStream, setMessage]
+    [resolvedAgentName, employeeId, handleStream, setMessage]
   );
 
   const handleQueueMessage = useCallback(
@@ -294,7 +294,7 @@ export const useChatInputActions = ({
       });
     },
     [
-      agentId,
+      employeeId,
       currentSessionId,
       handleStream,
       message,
@@ -351,7 +351,7 @@ export const useChatInputActions = ({
       });
     },
     [
-      agentId,
+      employeeId,
       currentSessionId,
       handleStream,
       message,

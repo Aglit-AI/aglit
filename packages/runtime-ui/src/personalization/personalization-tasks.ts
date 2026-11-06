@@ -1,1 +1,1 @@
-export const MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
+export const MYRA_PERSONALIZATION_EMPLOYEE_ID = 'myra-personalization';

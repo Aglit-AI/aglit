@@ -78,7 +78,6 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   onSettings,
   rightContent,
   stream,
-  browserProfileId,
   onFocus,
   onOpenInEditor,
   onBack,
@@ -163,7 +162,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         ) : null}
         {!isPreview && stream && (
           <span className="shrink-0 ml-1">
-            <LiveStreamDebugButton stream={stream} browserProfileId={browserProfileId} />
+            <LiveStreamDebugButton stream={stream} />
           </span>
         )}
       </div>

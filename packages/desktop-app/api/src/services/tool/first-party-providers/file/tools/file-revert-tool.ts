@@ -149,11 +149,11 @@ export class FileRevertTool {
         );
       }
 
-      const agentId = context?.agentId ?? 'default';
+      const employeeId = context?.employeeId ?? 'default';
       const backupPath = hasChanges
         ? await createSessionFileBackup({
             sourcePath: absolutePath,
-            agentId,
+            employeeId,
             sessionId,
           })
         : null;

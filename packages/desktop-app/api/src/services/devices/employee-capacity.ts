@@ -14,7 +14,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { TaskService } from '../task/task-service';
-import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
+import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { getAutomaticProviderCapacity } from '../chat/chat-orchestrator-service';
 import { evaluateProviderDispatchResourcePressure } from '../chat/resource-pressure';
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
@@ -24,11 +24,11 @@ import type { ToolExecutionContext } from '../tool/tool-provider-types';
 export async function readEmployeeCapacity(
   scope: EmployeeCapacityScope
 ): Promise<P1EmployeeCapacityAvailable> {
-  return readLocalEmployeeCapacity(scope.agentId);
+  return readLocalEmployeeCapacity(scope.employeeId);
 }
 
 /** Internal snapshot only after the caller validates its installed team/device actor. */
-export async function readLocalEmployeeCapacity(agentId: string): Promise<P1EmployeeCapacityAvailable> {
+export async function readLocalEmployeeCapacity(employeeId: string): Promise<P1EmployeeCapacityAvailable> {
   const runs = await container.resolve(DurableTaskRuntimeStore).listCapacityRuns(500);
   const service = container.resolve(TaskService);
   const tasks = [];
@@ -37,7 +37,7 @@ export async function readLocalEmployeeCapacity(agentId: string): Promise<P1Empl
     const task = await service.getTaskForExecution(id);
     if (
       !task ||
-      getTaskDefinitionAgentId(task) !== agentId
+      getTaskDefinitionEmployeeId(task) !== employeeId
     )
       continue;
     tasks.push({
@@ -122,7 +122,7 @@ export async function readLocalEmployeeCapacity(agentId: string): Promise<P1Empl
 /** Explicit teammate admission read; never invoked by ordinary UI roster polling. */
 export async function fetchEmployeeCapacity(
   workspaceId: string,
-  managerAgentId: string,
+  managerEmployeeId: string,
   sourceDeviceId: string,
   employeeId: string,
   context?: ToolExecutionContext
@@ -137,7 +137,7 @@ export async function fetchEmployeeCapacity(
       sourceDeviceId
     );
     const managers = assignments.filter(
-      entry => entry.agentId === managerAgentId && entry.primaryLaptopDeviceId === sourceDeviceId
+      entry => entry.employeeId === managerEmployeeId && entry.primaryLaptopDeviceId === sourceDeviceId
     );
     if (managers.length !== 1) throw new Error('Sending teammate assignment unavailable');
     const caller = managers[0];
@@ -159,17 +159,17 @@ export async function fetchEmployeeCapacity(
       delegation: {
         version: 1,
         managerEmployeeId: caller.employeeId,
-        employeeId,
+
         sourceDeviceId,
         targetDeviceId: employee.primaryLaptopDeviceId,
-        agentId: employee.agentId,
+        employeeId: employee.employeeId,
         requestId: randomUUID(),
       },
     };
     context?.abortSignal?.throwIfAborted();
     const response = await signedManagedDeviceRequest({
       baseUrl: getPublicApiBaseUrl(),
-      path: `/remote-access/api/agents/${encodeURIComponent(employee.agentId)}/tools/execute`,
+      path: `/remote-access/api/agents/${encodeURIComponent(employee.employeeId)}/tools/execute`,
       method: 'POST',
       deviceId: identity.deviceId,
       privateKey: identity.privateKey,

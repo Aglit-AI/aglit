@@ -43,7 +43,7 @@ function isManagedTunnelHost(hostname: string): boolean {
 
 export interface SubdomainRequest extends Request {
   resolvedAgent?: {
-    agentId: string;
+    employeeId: string;
     subdomainHash: string;
     publicKey?: string;
     isVerified: boolean;
@@ -53,14 +53,14 @@ export interface SubdomainRequest extends Request {
 export interface SubdomainResolutionOptions {
   allowLocalhost?: boolean;
   requireVerification?: boolean;
-  fallbackAgentId?: string;
+  fallbackEmployeeId?: string;
 }
 
-const ROOT_AGENT_ID = 'root-agent';
+const ROOT_EMPLOYEE_ID = 'root-agent';
 
 function isWorkspaceScopedRequest(req: Request): boolean {
   const originalUrl = typeof req.originalUrl === 'string' ? req.originalUrl : req.url || '';
-  if (originalUrl.startsWith('/remote-access/api') || /^\/employees\/[^/]+/.test(originalUrl)) {
+  if (originalUrl.startsWith('/remote-access/api') || /^\/devices\/[^/]+/.test(originalUrl)) {
     return true;
   }
 
@@ -136,7 +136,7 @@ async function resolveAgentFromSubdomain(
   subdomain: string,
   options: SubdomainResolutionOptions = {}
 ): Promise<{
-  agentId: string;
+  employeeId: string;
   subdomainHash: string;
   publicKey?: string;
   isVerified: boolean;
@@ -181,7 +181,7 @@ async function resolveAgentFromSubdomain(
         await remoteAccessService.updateLastUsed(agent.id);
 
         return {
-          agentId: agent.id,
+          employeeId: agent.id,
           subdomainHash: subdomain,
           publicKey: agent.publicKey,
           isVerified: true,
@@ -212,7 +212,7 @@ async function resolveAgentFromSubdomain(
         await remoteAccessService.updateLastUsed(agent.id);
 
         return {
-          agentId: agent.id,
+          employeeId: agent.id,
           subdomainHash: subdomain,
           publicKey: agent.publicKey,
           isVerified: true, // Stable domains require registration, treat as verified
@@ -221,9 +221,9 @@ async function resolveAgentFromSubdomain(
     }
 
     // Case 3: Development fallback
-    if (options.fallbackAgentId && options.allowLocalhost) {
+    if (options.fallbackEmployeeId && options.allowLocalhost) {
       return {
-        agentId: options.fallbackAgentId,
+        employeeId: options.fallbackEmployeeId,
         subdomainHash: subdomain,
         isVerified: false,
       };
@@ -278,7 +278,7 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
       // Add privacy headers for all subdomain requests
       addPrivacyHeaders(req, res, host);
 
-      // SECURITY: x-aglit-agent-id header is NOT supported for agent resolution.
+      // SECURITY: x-aglit-employee-id header is NOT supported for agent resolution.
       // All remote access requests MUST resolve the agent from the subdomain/domain.
       // This prevents agent ID injection attacks.
 
@@ -298,7 +298,7 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
         req.resolvedAgent = resolvedAgent;
       } else if (isWorkspaceScopedRequest(req)) {
         req.resolvedAgent = {
-          agentId: ROOT_AGENT_ID,
+          employeeId: ROOT_EMPLOYEE_ID,
           subdomainHash: subdomain,
           isVerified: true,
         };
@@ -319,10 +319,10 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
  * Query parameters are NOT accepted here. User chat routes that need
  * query param support must handle it explicitly in their own handlers.
  */
-export async function getResolvedAgentId(req: SubdomainRequest): Promise<string> {
+export async function getResolvedEmployeeId(req: SubdomainRequest): Promise<string> {
   // Check if agent was already resolved from subdomain
-  if (req.resolvedAgent?.agentId) {
-    return req.resolvedAgent.agentId;
+  if (req.resolvedAgent?.employeeId) {
+    return req.resolvedAgent.employeeId;
   }
 
   // SECURITY: No query param fallback - only subdomain resolution is allowed
@@ -351,7 +351,7 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
 
       if (!agent) {
         if (isWorkspaceScopedRequest(req)) {
-          return ROOT_AGENT_ID;
+          return ROOT_EMPLOYEE_ID;
         }
         throw new Error(
           'No agent resolved from Cloudflare URL. Subdomain resolution is required for external requests.'
@@ -373,7 +373,7 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
 
       if (!agent) {
         if (isWorkspaceScopedRequest(req)) {
-          return ROOT_AGENT_ID;
+          return ROOT_EMPLOYEE_ID;
         }
         throw new Error(
           'No agent resolved from aglit.ai domain. Subdomain resolution is required for external requests.'
@@ -395,7 +395,7 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
 
     return agent.id;
   } catch (error) {
-    console.error(`❌ [getResolvedAgentId] Error during domain lookup:`, error);
+    console.error(`❌ [getResolvedEmployeeId] Error during domain lookup:`, error);
     throw new Error(
       'No agent resolved from subdomain. Subdomain resolution is required for external requests.'
     );
@@ -441,7 +441,7 @@ export function createPublicChatRouteRestriction() {
 
   return async (req: SubdomainRequest, res: Response, next: NextFunction) => {
     // Only apply restrictions if this is a resolved subdomain (published agent)
-    if (!req.resolvedAgent?.agentId) {
+    if (!req.resolvedAgent?.employeeId) {
       return next();
     }
 
@@ -455,7 +455,7 @@ export function createPublicChatRouteRestriction() {
     // Check if agent is published as chat - only restrict if remotePublicChatEnabled
     try {
       const agentManagementService = container.resolve('AgentManagementService') as any;
-      const agent = await agentManagementService.getAgent(req.resolvedAgent.agentId);
+      const agent = await agentManagementService.getAgent(req.resolvedAgent.employeeId);
 
       // Only apply restrictions if this is a CHAT-published agent
       if (!agent?.remotePublicChatEnabled) {

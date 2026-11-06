@@ -13,7 +13,7 @@ import { getObservedRegisteredDeviceAvailability } from './registered-device-ava
 
 export interface RegisteredDeviceScope {
   workspaceId: string;
-  agentId: string;
+  employeeId: string;
   primaryLaptopDeviceId: string;
 }
 
@@ -45,7 +45,7 @@ export function selectEmployeeInventoryAssignments(
   scope: RegisteredDeviceScope
 ): EmployeeDeviceAssignment[] {
   const matches = assignments.filter(
-    assignment => assignment.agentId === scope.agentId
+    assignment => assignment.employeeId === scope.employeeId
   );
   if (matches.length !== 1 || matches[0].primaryLaptopDeviceId !== undefined && matches[0].primaryLaptopDeviceId !== scope.primaryLaptopDeviceId) {
     throw new Error('This employee has no unique code-owned device assignment');
@@ -88,7 +88,7 @@ export function resolveEmployeeDeviceInventory(
   assignments: readonly EmployeeDeviceAssignment[],
   scope: RegisteredDeviceScope
 ): EmployeeDeviceInventory {
-  if (!scope.workspaceId || !scope.agentId || !scope.primaryLaptopDeviceId) {
+  if (!scope.workspaceId || !scope.employeeId || !scope.primaryLaptopDeviceId) {
     throw new Error('Explicit workspace, employee agent, and primary laptop scope are required');
   }
   const registry = normalizeRegisteredDeviceCatalog(rawRegistry);
@@ -105,7 +105,7 @@ export function resolveEmployeeDeviceInventory(
       };
     });
   validateEmployeeDeviceRegistrations(catalog, assignments, assignments.map(entry => entry.employeeId));
-  const matches = assignments.filter(candidate => candidate.agentId === scope.agentId);
+  const matches = assignments.filter(candidate => candidate.employeeId === scope.employeeId);
   const assignment = matches.length === 1 ? matches[0] : undefined;
   if (!assignment || assignment.primaryLaptopDeviceId !== undefined &&
       assignment.primaryLaptopDeviceId !== scope.primaryLaptopDeviceId)
@@ -118,8 +118,8 @@ export function resolveEmployeeDeviceInventory(
   // Assignments are a public contract too; never forward extra stored/source fields.
   return {
     assignment: {
+
       employeeId: assignment.employeeId,
-      agentId: assignment.agentId,
       ...(assignment.primaryLaptopDeviceId ? {primaryLaptopDeviceId: assignment.primaryLaptopDeviceId} : {}),
       additionalDeviceIds: [...assignment.additionalDeviceIds],
     },

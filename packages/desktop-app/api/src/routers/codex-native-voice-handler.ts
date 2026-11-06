@@ -20,7 +20,7 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
           Object.keys(req.query).some(key => !['deviceId', 'workspaceId'].includes(key)))
         throw new Error('Invalid voice scope');
     } catch { return res.status(400).json({ error: 'Invalid native voice request' }); }
-    const { agentId, callId } = req.body;
+    const { employeeId, callId } = req.body;
     const sessionId = req.params.sessionId;
     const native = customerGuestConsoleReceipt(req);
     const remote = (req as RemoteAccessRequest).authorizedSessionEventScope;
@@ -29,17 +29,17 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
     const assertAuthorized = async () => {
       if (native) {
         await native.assertCurrent();
-        if (!native.canReadSession(sessionId, agentId)) throw new Error('Original chat authority required');
+        if (!native.canReadSession(sessionId, employeeId)) throw new Error('Original chat authority required');
       } else if (remote) {
         if ((req as RemoteAccessRequest).authorizedSessionEventScope !== remote ||
-            !remote.canAccessAttention?.({ sessionId, agentId, recipientEmails: [] }))
+            !remote.canAccessAttention?.({ sessionId, employeeId, recipientEmails: [] }))
           throw new Error('Original chat authority required');
       } else {
         if (!sourceOperator()) throw new Error('Original chat authority required');
         const deviceId = getLocalSessionDeviceId();
         if (!deviceId) throw new Error('Original device authority required');
         assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId,
-          authorizedAgentId: agentId, authorizedDeviceId: deviceId, requirePersistedScope: true });
+          authorizedEmployeeId: employeeId, authorizedDeviceId: deviceId, requirePersistedScope: true });
       }
       if (!stop && wasSessionUserCancelled(sessionId)) throw new Error('Stopped native chat');
     };
@@ -50,10 +50,10 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
     res.once('close', disconnected);
     try {
       if (stop) {
-        await stopOwnedCodexVoice({ sessionId, agentId, callId, assertAuthorized });
+        await stopOwnedCodexVoice({ sessionId, employeeId, callId, assertAuthorized });
         return res.json({ success: true });
       }
-      return res.json(await answerOwnedCodexVoice({ sessionId, agentId, input: {
+      return res.json(await answerOwnedCodexVoice({ sessionId, employeeId, input: {
         callId, sdp: req.body.sdp, voice: req.body.voice,
       }, assertAuthorized, signal: cancelled.signal }));
     } catch (error) {

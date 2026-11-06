@@ -7,7 +7,7 @@
 
 export {
   ROOT_AGENT,
-  ROOT_AGENT_ID,
+  ROOT_EMPLOYEE_ID,
   ROOT_AGENT_SCENARIOS,
   ALL_ROOT_AGENT_EXAMPLE_PHRASES,
   ROOT_AGENT_EXAMPLE_PHRASES,
@@ -22,11 +22,11 @@ export {
 } from './agents/root-agent';
 export {
   TASK_RUNNER_AGENT,
-  TASK_RUNNER_AGENT_ID,
+  TASK_RUNNER_EMPLOYEE_ID,
   TASK_RUNNER_PROFILES,
 } from './agents/task-runner';
-export { GIZMO_AGENT, GIZMO_AGENT_ID } from './agents/gizmo';
-export { GROK_AGENT, GROK_AGENT_ID } from './agents/grok';
+export { GIZMO_AGENT, GIZMO_EMPLOYEE_ID } from './agents/gizmo';
+export { GROK_AGENT, GROK_EMPLOYEE_ID } from './agents/grok';
 export { DEFAULT_WORKSPACE_TASKS } from './tasks/index';
 export { DEFAULT_WORKSPACE_PACKAGE } from './manifest';
 
@@ -50,16 +50,16 @@ import type { AgentConfig, AgentScenario } from '@aglit-ai/types';
 import {
   ROOT_PUBLISHED_AGENT,
   ROOT_PUBLISHED_SCENARIOS,
-  ROOT_PUBLISHED_AGENT_ID,
+  ROOT_PUBLISHED_EMPLOYEE_ID,
   ROOT_AGENT_PROFILES,
 } from './agents/root-agent';
 import {
   TASK_RUNNER_AGENT,
-  TASK_RUNNER_AGENT_ID,
+  TASK_RUNNER_EMPLOYEE_ID,
   TASK_RUNNER_PROFILES,
 } from './agents/task-runner';
-import { GIZMO_AGENT, GIZMO_AGENT_ID } from './agents/gizmo';
-import { GROK_AGENT, GROK_AGENT_ID } from './agents/grok';
+import { GIZMO_AGENT, GIZMO_EMPLOYEE_ID } from './agents/gizmo';
+import { GROK_AGENT, GROK_EMPLOYEE_ID } from './agents/grok';
 import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools';
 
 
@@ -93,21 +93,21 @@ export interface DefaultWorkspaceAgent {
 }
 
 export const DEFAULT_WORKSPACE_AGENTS: Record<string, DefaultWorkspaceAgent> = {
-  [ROOT_PUBLISHED_AGENT_ID]: {
+  [ROOT_PUBLISHED_EMPLOYEE_ID]: {
     agent: ROOT_PUBLISHED_AGENT,
     profiles: ROOT_AGENT_PROFILES,
     customTools: ROOT_AGENT_CUSTOM_TOOLS,
     scenarios: ROOT_PUBLISHED_SCENARIOS,
   },
-  [TASK_RUNNER_AGENT_ID]: {
+  [TASK_RUNNER_EMPLOYEE_ID]: {
     agent: TASK_RUNNER_AGENT,
     profiles: TASK_RUNNER_PROFILES,
   },
-  [GIZMO_AGENT_ID]: {
+  [GIZMO_EMPLOYEE_ID]: {
     agent: GIZMO_AGENT,
     profiles: ROOT_AGENT_PROFILES,
   },
-  [GROK_AGENT_ID]: {
+  [GROK_EMPLOYEE_ID]: {
     agent: GROK_AGENT,
     profiles: ROOT_AGENT_PROFILES,
   },

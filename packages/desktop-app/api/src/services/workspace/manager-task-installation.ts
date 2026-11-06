@@ -1,5 +1,5 @@
 type ManagerTeam = { id: string; managerDeviceId: string };
-type AgentAssignment = { agentId: string; primaryLaptopDeviceId: string };
+type AgentAssignment = { employeeId: string; primaryLaptopDeviceId?: string };
 type RetiredTask = { id: string; source: { slug: string }; reason: 'wrong_owner' | 'retired' };
 
 /** An installation marker is a device restriction, so malformed markers deny installation. */
@@ -15,20 +15,21 @@ export function shouldInstallManagerTask(input: {
   if (!marker || typeof marker !== 'object' || Array.isArray(marker)) return false;
   const record = marker as Record<string, unknown>;
   const teamId = typeof record.teamId === 'string' ? record.teamId.trim() : '';
-  const agentId = typeof record.agentId === 'string' ? record.agentId.trim() : '';
+  const employeeId = typeof record.employeeId === 'string' ? record.employeeId.trim() : '';
   const localDeviceId = input.localDeviceId?.trim();
   if (
     !teamId ||
-    !agentId ||
+    !employeeId ||
     !localDeviceId ||
-    (input.selectedAgents && !input.selectedAgents.has(agentId))
+    (input.selectedAgents && !input.selectedAgents.has(employeeId))
   )
     return false;
   const team = input.teams.find(entry => entry.id === teamId);
-  const assignment = input.assignments.find(entry => entry.agentId === agentId);
+  const assignment = input.assignments.find(entry => entry.employeeId === employeeId);
   return Boolean(
     team &&
     assignment &&
+    typeof assignment.primaryLaptopDeviceId === 'string' &&
     team.managerDeviceId === assignment.primaryLaptopDeviceId &&
     localDeviceId === team.managerDeviceId
   );

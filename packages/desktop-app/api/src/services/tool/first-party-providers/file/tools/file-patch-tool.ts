@@ -71,7 +71,7 @@ export class FilePatchTool {
         const buffer = fs.existsSync(filePath) ? await io.readFile(filePath) : null;
         before.set(filePath, buffer);
         if (buffer) {
-          const backup = await createSessionFileBackup({ sourcePath: filePath, agentId: context?.agentId ?? 'default', sessionId });
+          const backup = await createSessionFileBackup({ sourcePath: filePath, employeeId: context?.employeeId ?? 'default', sessionId });
           if (!backup) throw new Error(`Cannot back up ${filePath}.`);
           backups.set(filePath, backup);
         }
@@ -83,7 +83,7 @@ export class FilePatchTool {
       }
       const cwd = terminal.getSession(windowId)?.workingDirectory;
       if (!cwd) throw new Error('Patch permission scope has no working directory.');
-      const policyGrant = await terminal.getNativePatchGrant(windowId, context!.agentId!, sessionId);
+      const policyGrant = await terminal.getNativePatchGrant(windowId, context!.employeeId!, sessionId);
       const writableRoots = [...new Set([...prepared.paths.keys()].map(filePath => {
         // Native sandbox grants must name an existing directory; a missing nested
         // parent cannot authorize creation of that parent on its own.

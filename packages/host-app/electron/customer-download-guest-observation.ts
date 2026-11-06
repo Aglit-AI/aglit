@@ -76,11 +76,11 @@ if(idleBefore&&pendingDrain(idleBefore))return;
 const proof=await sdk('/customer-guest/session-authority',{action:'status'});
 need(proof.state==='validated'&&proof.reason==='verified'&&proof.local_installation_id===owner.installationId&&Number.isSafeInteger(proof.validatedAt)&&proof.validatedAt<=Date.now());
 const asset=/^\/session-assets\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\/native-control\/browser\/([1-9][0-9]{0,15})\/([a-f0-9]{64})\.(png|jpg)$/.exec(proof.imageAssetUri);need(asset&&asset[2]===proof.sessionId);
-const sessionId=proof.sessionId,agentId=asset[1];
-const image=bytes('agents/'+agentId+'/sessions/'+sessionId+'/native-control/browser/'+asset[3]+'/'+asset[4]+'.'+asset[5],14680064);let nativeImageSha256;try{need(asset[5]==='png'?image.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):image[0]===255&&image[1]===216&&image[2]===255&&image.at(-2)===255&&image.at(-1)===217);nativeImageSha256=digest(image)}finally{image.fill(0)};
-const agent=(await sdk('/agents/'+encodeURIComponent(agentId))).agent;need(agent&&agent.id===agentId&&agent.name===data.employeeName);
-const snapshot=json('agents/'+agentId+'/sessions/'+sessionId+'/agent.json',2097152);
-const sessionConfigPath='agents/'+agentId+'/sessions/'+sessionId+'/session-config.json';
+const sessionId=proof.sessionId,employeeId=asset[1];
+const image=bytes('agents/'+employeeId+'/sessions/'+sessionId+'/native-control/browser/'+asset[3]+'/'+asset[4]+'.'+asset[5],14680064);let nativeImageSha256;try{need(asset[5]==='png'?image.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):image[0]===255&&image[1]===216&&image[2]===255&&image.at(-2)===255&&image.at(-1)===217);nativeImageSha256=digest(image)}finally{image.fill(0)};
+const agent=(await sdk('/agents/'+encodeURIComponent(employeeId))).agent;need(agent&&agent.id===employeeId&&agent.name===data.employeeName);
+const snapshot=json('agents/'+employeeId+'/sessions/'+sessionId+'/agent.json',2097152);
+const sessionConfigPath='agents/'+employeeId+'/sessions/'+sessionId+'/session-config.json';
 const sessionConfig=json(sessionConfigPath,2097152);
 // These durable dispatch projections do not grant authority: the runtime-local
 // native proof above separately admits the original live provider invocation.
@@ -91,12 +91,12 @@ const dispatchSha256=digest(canonical({snapshot,sessionConfig}));
 const reasonRequired=Object.values(snapshot.toolIdToAgentSpecificToolContext||{}).some(x=>x&&(x.reason===true||typeof x.reason==='string'&&x.reason.trim()));
 const reasonInstruction='When calling any tool, include \`x_aglit_ai_tool_reason\` with a brief justification (e.g., "checking current page state", "clicking submit button").';
 const expectedPrompt=reasonRequired&&!data.systemPrompt.includes('reason')?(data.systemPrompt?data.systemPrompt.trim()+'\n\nCRITICAL: '+reasonInstruction:'CRITICAL: '+reasonInstruction):data.systemPrompt;
-need(snapshot.id===agentId&&snapshot.name===data.employeeName&&snapshot.systemPrompt===expectedPrompt);
-const configurationSha256=digest(canonical({name:snapshot.name,systemPrompt:data.systemPrompt,provider:selection.provider,model:selection.model,agentId}));
+need(snapshot.id===employeeId&&snapshot.name===data.employeeName&&snapshot.systemPrompt===expectedPrompt);
+const configurationSha256=digest(canonical({name:snapshot.name,systemPrompt:data.systemPrompt,provider:selection.provider,model:selection.model,employeeId}));
 const job=await sdk('/customer-guest/session-job-state',{sessionId});
 need(job.kind==='customer-local-session-job-state-v1'&&job.local_installation_id===owner.installationId&&job.sessionId===sessionId&&job.state==='completed');
 const chat=(await sdk('/chats/'+encodeURIComponent(sessionId)+'?includeMessages=true&includeToolExecutions=true&includeFullToolData=true')).conversation;
-need(chat&&chat.id===sessionId&&chat.agentId===agentId&&!chat.sessionContext?.__aglitPlaceholderSnapshot);
+need(chat&&chat.id===sessionId&&chat.employeeId===employeeId&&!chat.sessionContext?.__aglitPlaceholderSnapshot);
 const tools=(chat.toolExecutions||[]).filter(x=>typeof x.id==='string'&&x.id.startsWith('codex-native-')&&x.arguments?.native_server==='cua_repl'&&x.arguments?.native_tool==='js'&&x.metadata?.imageAssetUri===proof.imageAssetUri&&x.isError!==true&&x.approvalStatus!=='pending'&&x.approvalStatus!=='rejected'&&x.toolExecutionContext?.status==='completed'&&(x.fullToolData?.response??x.result)?.isError!==true&&(x.fullToolData?.response??x.result)?.structuredContent?.success===true);
 need(tools.length===1);
 // A completed controller turn is not a model answer. Require the canonical
@@ -117,7 +117,7 @@ for(const message of candidateReplies){
  // by the actual maintenance scope. The guest build-info source/fingerprint
  // above is separately bound to its admitted baseline, never caller evidence.
  if(selection.provider==='codex'&&m.provider==='codex'&&m.source===undefined&&m.chatDelivery!=='progress'&&m.fromProviderFinalAnswer===true&&typeof data.producerSourceCommit==='string'&&/^[a-f0-9]{40}$/.test(data.producerSourceCommit)&&data.producerSourceCommit===buildIdentity.sourceCommit){
-  const prefix=sessionId+':'+agentId+':codex:';
+  const prefix=sessionId+':'+employeeId+':codex:';
   need(m.messageId===message.id&&message.id.startsWith(prefix));
   const parts=message.id.slice(prefix.length).split(':');
   need(parts.length===2&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(parts[0])&&/^[A-Za-z0-9_-]{1,256}$/.test(parts[1]));
@@ -136,8 +136,8 @@ for(const message of candidateReplies){
  for(const tool of chat.toolExecutions||[]){
   if(tool.toolName!=='p1_system'||tool.arguments?.action!=='respond_to_user'||tool.isError!==false||tool.toolExecutionContext?.status!=='completed'||tool.metadata?.isExecuting!==false||tool.approvalStatus==='pending'||tool.approvalStatus==='rejected'||tool.requiresApproval===true&&tool.approvalStatus!=='approved')continue;
   const name=tool.metadata?.toolUseFileName;
-  need(tool.metadata?.agentId===agentId&&tool.metadata?.provider==='mcp'&&typeof tool.id==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(tool.id)&&typeof name==='string'&&/^[A-Za-z0-9_.-]{1,384}\.json$/.test(name)&&name.endsWith('_'+tool.id+'.json'));
-  const relative='agents/'+agentId+'/sessions/'+sessionId+'/tool-use/'+name;
+  need(tool.metadata?.employeeId===employeeId&&tool.metadata?.provider==='mcp'&&typeof tool.id==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(tool.id)&&typeof name==='string'&&/^[A-Za-z0-9_.-]{1,384}\.json$/.test(name)&&name.endsWith('_'+tool.id+'.json'));
+  const relative='agents/'+employeeId+'/sessions/'+sessionId+'/tool-use/'+name;
   const raw=bytes(relative,2097152);let artifact,artifactSha256;try{artifact=JSON.parse(raw.toString('utf8'));artifactSha256=digest(raw)}finally{raw.fill(0)};
   const a=artifact,response=a.response,meta=response?._meta,ledger=tool.fullToolData;
   if(meta?.finalMessage!==message.content.trim())continue;
@@ -145,7 +145,7 @@ for(const message of candidateReplies){
   const success=r=>r&&r.isError===false&&!r.error&&r.status!=='pending_approval'&&r.status!=='pending_execution'&&r.approvalRequired!==true&&Array.isArray(r.content)&&r.content.length===1&&r.content[0]?.type==='text'&&r.content[0]?.text==='Response delivered to the user.'&&r._meta?.toolName==='p1_system'&&r._meta?.action==='respond_to_user';
   // The SDK row owns the canonical filename selector. Completion metadata in
   // the actual private artifact does not redundantly store that filename.
-  need(a.request?.toolName==='p1_system'&&a.request.arguments?.action==='respond_to_user'&&canonical(a.request.arguments)===canonical(tool.arguments)&&a.isError===false&&a.metadata?.agentId===agentId&&a.metadata?.provider==='mcp'&&a.metadata?.status==='completed'&&a.metadata?.isExecuting===false&&a.metadata?.approvalStatus!=='pending'&&a.metadata?.approvalStatus!=='rejected'&&(a.approvalRequired!==true||a.metadata?.approvalStatus==='approved')&&success(response)&&ledger&&success(ledger.response));
+  need(a.request?.toolName==='p1_system'&&a.request.arguments?.action==='respond_to_user'&&canonical(a.request.arguments)===canonical(tool.arguments)&&a.isError===false&&a.metadata?.employeeId===employeeId&&a.metadata?.provider==='mcp'&&a.metadata?.status==='completed'&&a.metadata?.isExecuting===false&&a.metadata?.approvalStatus!=='pending'&&a.metadata?.approvalStatus!=='rejected'&&(a.approvalRequired!==true||a.metadata?.approvalStatus==='approved')&&success(response)&&ledger&&success(ledger.response));
   // SDK history deliberately retains the original start timestamp when merging
   // the completion row. The private artifact's completedAt is the terminal
   // observation; the delivered message must lie inside that real execution.
@@ -181,17 +181,17 @@ const freshNativeTools=()=>{
  if(!terminal)return;
  const artifact=x=>{
   const name=x.metadata.toolUseFileName;need(typeof name==='string'&&/^[A-Za-z0-9_.-]{1,384}\.json$/.test(name)&&name.endsWith('_'+x.id+'.json'));
-  const raw=bytes('agents/'+agentId+'/sessions/'+sessionId+'/tool-use/'+name,2097152);let a,sha;try{a=JSON.parse(raw.toString('utf8'));sha=digest(raw)}finally{raw.fill(0)};
-  replyArtifacts.set('agents/'+agentId+'/sessions/'+sessionId+'/tool-use/'+name,sha);
-  need(a.request?.toolName===x.toolName&&canonical(a.request.arguments)===canonical(x.arguments)&&a.isError===false&&a.metadata?.agentId===agentId&&a.metadata?.isExecuting===false&&a.response?.isError===false&&canonical(a.response)===canonical(response(x))&&canonical(a.request)===canonical(x.fullToolData?.request));
+  const raw=bytes('agents/'+employeeId+'/sessions/'+sessionId+'/tool-use/'+name,2097152);let a,sha;try{a=JSON.parse(raw.toString('utf8'));sha=digest(raw)}finally{raw.fill(0)};
+  replyArtifacts.set('agents/'+employeeId+'/sessions/'+sessionId+'/tool-use/'+name,sha);
+  need(a.request?.toolName===x.toolName&&canonical(a.request.arguments)===canonical(x.arguments)&&a.isError===false&&a.metadata?.employeeId===employeeId&&a.metadata?.isExecuting===false&&a.response?.isError===false&&canonical(a.response)===canonical(response(x))&&canonical(a.request)===canonical(x.fullToolData?.request));
   return{executionId:x.id,artifactSha256:sha,resultSha256:digest(canonical(a.response))};
  };
  const image=x=>{
-  const prefix='/session-assets/'+encodeURIComponent(agentId)+'/'+encodeURIComponent(sessionId)+'/';
+  const prefix='/session-assets/'+encodeURIComponent(employeeId)+'/'+encodeURIComponent(sessionId)+'/';
   need(x.metadata.imageAssetUri.startsWith(prefix));const relative=x.metadata.imageAssetUri.slice(prefix.length);
   need(/^native-control\/(?:browser|app)\/[A-Za-z0-9_-]{1,256}\/[a-f0-9]{64}\.(?:png|jpg)$/.test(relative));
-  const b=bytes('agents/'+agentId+'/sessions/'+sessionId+'/'+relative,14680064);let sha;try{need(b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||b[0]===255&&b[1]===216&&b.at(-2)===255&&b.at(-1)===217);sha=digest(b)}finally{b.fill(0)};
-  replyArtifacts.set('agents/'+agentId+'/sessions/'+sessionId+'/'+relative,sha);
+  const b=bytes('agents/'+employeeId+'/sessions/'+sessionId+'/'+relative,14680064);let sha;try{need(b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||b[0]===255&&b[1]===216&&b.at(-2)===255&&b.at(-1)===217);sha=digest(b)}finally{b.fill(0)};
+  replyArtifacts.set('agents/'+employeeId+'/sessions/'+sessionId+'/'+relative,sha);
   return{...artifact(x),imageSha256:sha};
  };
  const nonceSha256=digest(nonce);return{kind:'aglit-customer-fresh-native-tools-v1',sessionId,nonceSha256,ledgerSha256:digest(canonical([browser,computer,terminal])),browser:image(browser),computer:image(computer),terminal:{...artifact(terminal),stdoutSha256:digest(marker),nonceSha256,exitCode:0}};
@@ -199,7 +199,7 @@ const freshNativeTools=()=>{
 const nativeToolChecks=freshNativeTools();
 const taskId=chat.taskId||chat.sessionContext?.taskId||null;need(taskId===null||typeof taskId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(taskId));
 const result={buildIdentity,configurationSha256,guestIdentitySha256:digest(canonical({...owner,enrollmentRevision:null})),providerIdentitySha256:digest(canonical({provider:account.provider,accountId:account.accountId,installationId:account.installationId,vmId:account.vmId,hostBinding:owner.hostBinding})),ownerSha256:digest(canonical(owner)),selectionSha256:digest(canonical(selection)),accountSha256:digest(canonical(account)),
- runtime:{sessionId,agentId,conversationSha256:digest(canonical(chat)),toolLedgerSha256:digest(canonical(tools)),modelReplySha256:digest(canonical(replies)),taskId,sessionState:'completed',nativeProofSha256:digest(canonical(proof)),nativeImageSha256,validatedAt:proof.validatedAt,provider:selection.provider,model:selection.model,...(nativeToolChecks?{nativeToolChecks}:{})}};
+ runtime:{sessionId,employeeId,conversationSha256:digest(canonical(chat)),toolLedgerSha256:digest(canonical(tools)),modelReplySha256:digest(canonical(replies)),taskId,sessionState:'completed',nativeProofSha256:digest(canonical(proof)),nativeImageSha256,validatedAt:proof.validatedAt,provider:selection.provider,model:selection.model,...(nativeToolChecks?{nativeToolChecks}:{})}};
 if(data.viewer){
  const view=data.viewer;need(['chatSessionId','sessionId','streamId'].every(k=>typeof view[k]==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(view[k])));
  const log=json('sessions/'+view.chatSessionId+'/user-actions.json',1048576);need(log.sessionId===view.chatSessionId&&Array.isArray(log.actions));
@@ -210,7 +210,7 @@ need(canonical(chat)===canonical((await sdk('/chats/'+encodeURIComponent(session
 need(canonical(proof)===canonical(await sdk('/customer-guest/session-authority',{action:'status'}))&&canonical(job)===canonical(await sdk('/customer-guest/session-job-state',{sessionId})));
 need(canonical(owner)===canonical(json('native-local-owner.json'))&&canonical(selection)===canonical(json(process.platform==='win32'?'windows-model-selection.json':'mac-model-selection.json')));
 if(cliBuild)need(canonical(await readCliBuildInfo(root,nativeCliControl))===canonical(cliBuild));
-need(dispatchSha256===digest(canonical({snapshot:json('agents/'+agentId+'/sessions/'+sessionId+'/agent.json',2097152),sessionConfig:json(sessionConfigPath,2097152)})));
+need(dispatchSha256===digest(canonical({snapshot:json('agents/'+employeeId+'/sessions/'+sessionId+'/agent.json',2097152),sessionConfig:json(sessionConfigPath,2097152)})));
 for(const [relative,expected] of replyArtifacts){const b=bytes(relative,2097152);try{need(digest(b)===expected)}finally{b.fill(0)}}
 if(idleBefore){const after=await readIdle();need(after.generationId===idleBefore.generationId&&Date.parse(after.timestamp)>=Date.parse(idleBefore.timestamp));if(pendingDrain(after))return;}
 for(const file of privateWindows)checkWindows(file);result.guestReadStartedAt=guestReadStartedAt;result.guestReadCompletedAt=Date.now();process.stdout.write(JSON.stringify(result));`;

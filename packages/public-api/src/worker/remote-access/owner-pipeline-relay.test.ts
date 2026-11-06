@@ -26,9 +26,9 @@ function fixture() {
       if (consumed.has(key)) return null;
       consumed.add(key); return { etag: 'fixture' };
     } } };
-  function request(path = '/remote-access/api/pipelines/native/admissions', agentId = `pipeline-device:${targetId}`) {
+  function request(path = '/remote-access/api/pipelines/native/admissions', employeeId = `pipeline-device:${targetId}`) {
     const sealed = sealManagedDeviceEnvelope({ untrustedRole: 'administrator', command: 'opaque fixture only' }, target.publicKey,
-      { sourceDeviceId: sourceId, targetDeviceId: targetId, agentId, method: 'POST', path });
+      { sourceDeviceId: sourceId, targetDeviceId: targetId, employeeId, method: 'POST', path });
     const rawBody = JSON.stringify(sealed.envelope);
     const headers = createManagedDeviceRequestHeaders({ method: 'POST', signedPath: path, deviceId: sourceId,
       privateKey: source.privateKey, bodySha256: createHash('sha256').update(rawBody).digest('hex') });

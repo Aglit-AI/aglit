@@ -28,7 +28,7 @@ export function getVerifiedTaskLifecycleSource(
 /** Context is installed by the authenticated execution boundary, never tool arguments. */
 export async function resolveTaskLifecycleActor(
   context: ToolExecutionContext | undefined,
-  getAgentLabel: (agentId: string) => Promise<string | undefined>
+  getAgentLabel: (employeeId: string) => Promise<string | undefined>
 ): Promise<TaskLifecycleActor | undefined> {
   if (!context) return undefined;
   const remoteAuth = context.metadata?.remoteAuth;
@@ -46,7 +46,7 @@ export async function resolveTaskLifecycleActor(
   }
   if (
     !context.employeeTaskDelegation &&
-    (!context.agentId || context.metadata?.localSdkOperator === true)
+    (!context.employeeId || context.metadata?.localSdkOperator === true)
   )
     return undefined;
 
@@ -72,9 +72,9 @@ export async function resolveTaskLifecycleActor(
         origin: author.origin,
       };
     } else {
-      const agentId = context.agentId;
-      if (!agentId) return undefined;
-      const label = await getAgentLabel(agentId);
+      const employeeId = context.employeeId;
+      if (!employeeId) return undefined;
+      const label = await getAgentLabel(employeeId);
       if (!label) return undefined;
       actor = { kind: 'agent', label };
       const { resolveMessageOrigin } = await import('./message-origin-runtime');
@@ -84,11 +84,11 @@ export async function resolveTaskLifecycleActor(
         await import('../workspace/workspace-service');
       const assignments = await getManagedWorkspaceDeviceAssignments(storage, teamId);
       const exact = assignments.filter(
-        entry => entry.agentId === origin.agentId && entry.primaryLaptopDeviceId === origin.deviceId
+        entry => entry.employeeId === origin.employeeId && entry.primaryLaptopDeviceId === origin.deviceId
       );
       if (
         exact.length !== 1 ||
-        origin.agentId !== agentId ||
+        origin.employeeId !== employeeId ||
         origin.sessionId !== context.sessionId
       )
         return actor;

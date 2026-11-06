@@ -1,8 +1,8 @@
 export type ChatVoiceSessionScope = {
   concreteChatSessionId: string | null;
   activeVoiceSessionId: string | null;
-  activeVoiceAgentId: string | null;
-  agentId: string | null | undefined;
+  activeVoiceEmployeeId: string | null;
+  employeeId: string | null | undefined;
   isLocalDesktop: boolean;
   decoupleStreamSession: boolean;
 };
@@ -11,15 +11,15 @@ export type ChatVoiceSessionScope = {
 export function resolveChatVoiceSessionScope({
   concreteChatSessionId,
   activeVoiceSessionId,
-  activeVoiceAgentId,
-  agentId,
+  activeVoiceEmployeeId,
+  employeeId,
   isLocalDesktop,
   decoupleStreamSession,
 }: ChatVoiceSessionScope): string | null {
   if (decoupleStreamSession) return null;
   if (concreteChatSessionId) return concreteChatSessionId;
   // Only the unbound local overlay follows its own employee's active voice session.
-  if (isLocalDesktop && agentId && activeVoiceAgentId === agentId) {
+  if (isLocalDesktop && employeeId && activeVoiceEmployeeId === employeeId) {
     return activeVoiceSessionId;
   }
   return null;

@@ -5,13 +5,13 @@ import { sanitizeTaskPresentationText } from './taskPresentation';
 export function projectSettingsTasks(
   tasks: Task[],
   projectId: string,
-  agentId: string
+  employeeId: string
 ): P1ChatConversationSummary[] {
   const summaries: P1ChatConversationSummary[] = tasks
     .filter(task => task.kind !== 'project')
     .map(task => ({
       id: task.id,
-      agentId: task.chatTarget?.agentId || agentId,
+      employeeId: task.chatTarget?.employeeId || employeeId,
       agentName: '',
       title: sanitizeTaskPresentationText(task.name) || task.id,
       preview: sanitizeTaskPresentationText(task.description),

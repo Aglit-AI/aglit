@@ -264,7 +264,7 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
       sessionId: response.data.sessionId ?? '',
       streamId: response.data.streamId ?? '',
       terminalSessionId: response.data.windowId ?? response.data.sessionId ?? '',
-      agentId: null,
+      employeeId: null,
     };
   }, [providerSelection]);
 
@@ -564,7 +564,7 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
   );
 }
 
-export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProps) {
+export function VisionProviderSetupDialog({ isOpen, onClose, accountSetupOnly = false }: ProviderSetupDialogProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('VisionProviderSetupDialog');
   useWhyDidYouUpdate('VisionProviderSetupDialog', { isOpen });
@@ -785,7 +785,7 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
           sessionId: response.data.sessionId ?? '',
           streamId: response.data.streamId ?? '',
           terminalSessionId: response.data.windowId ?? response.data.sessionId ?? '',
-          agentId: null,
+          employeeId: null,
         };
       }}
       metadata={{ privacyMode: 'private' }}

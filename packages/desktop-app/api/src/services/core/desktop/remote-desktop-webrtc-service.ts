@@ -65,7 +65,7 @@ interface RemoteDesktopWebRtcSession {
   sessionId: string;
   remoteClientSessionId?: string;
   chatSessionId: string;
-  agentId?: string;
+  employeeId?: string;
   streamId: string;
   target?: RemoteDesktopWebRtcSessionTarget;
   iceServers?: RemoteDesktopWebRtcIceServer[];
@@ -1268,7 +1268,7 @@ export class RemoteDesktopWebRtcService {
   }
 
   createSession(
-    agentId: string | null | undefined,
+    employeeId: string | null | undefined,
     chatSessionId: string,
     streamId: string,
     target?: RemoteDesktopWebRtcSessionTarget,
@@ -1276,15 +1276,15 @@ export class RemoteDesktopWebRtcService {
   ): RemoteDesktopWebRtcSession {
     this.syncSessions();
     const now = Date.now();
-    const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
-    if (!normalizedAgentId) {
-      throw new Error('agentId is required');
+    const normalizedEmployeeId = typeof employeeId === 'string' ? employeeId.trim() : '';
+    if (!normalizedEmployeeId) {
+      throw new Error('employeeId is required');
     }
     const session: RemoteDesktopWebRtcSession = {
       sessionId: randomId(),
       remoteClientSessionId: remoteClientRequestContext.getStore(),
       chatSessionId,
-      agentId: normalizedAgentId,
+      employeeId: normalizedEmployeeId,
       streamId,
       target,
       // An explicit empty list is the authenticated local guest's host-only
@@ -1367,7 +1367,7 @@ export class RemoteDesktopWebRtcService {
     console.log('[RemoteDesktopWebRtcService] set-offer', {
       sessionId,
       chatSessionId: session.chatSessionId,
-      agentId: session.agentId ?? null,
+      employeeId: session.employeeId ?? null,
       streamId: session.streamId,
       from,
       sdp: summarizeSdpForDiagnostics(sdp),
@@ -1424,7 +1424,7 @@ export class RemoteDesktopWebRtcService {
     console.log('[RemoteDesktopWebRtcService] set-answer', {
       sessionId,
       chatSessionId: session.chatSessionId,
-      agentId: session.agentId ?? null,
+      employeeId: session.employeeId ?? null,
       streamId: session.streamId,
       from,
       sdp: summarizeSdpForDiagnostics(sdp),
@@ -1479,7 +1479,7 @@ export class RemoteDesktopWebRtcService {
     console.log('[RemoteDesktopWebRtcService] add-ice-candidate', {
       sessionId,
       chatSessionId: session.chatSessionId,
-      agentId: session.agentId ?? null,
+      employeeId: session.employeeId ?? null,
       streamId: session.streamId,
       from,
       candidate: summarizeIceCandidateForDiagnostics(candidate),
@@ -1556,7 +1556,7 @@ export class RemoteDesktopWebRtcService {
   ): Array<{
     sessionId: string;
     chatSessionId: string;
-    agentId?: string;
+    employeeId?: string;
     streamId: string;
     createdAt: number;
     updatedAt: number;
@@ -1587,7 +1587,7 @@ export class RemoteDesktopWebRtcService {
       .map(session => ({
         sessionId: session.sessionId,
         chatSessionId: session.chatSessionId,
-        ...(session.agentId ? { agentId: session.agentId } : {}),
+        ...(session.employeeId ? { employeeId: session.employeeId } : {}),
         streamId: session.streamId,
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
@@ -1603,7 +1603,7 @@ export class RemoteDesktopWebRtcService {
   listSessionsSince(since: number): Array<{
     sessionId: string;
     chatSessionId: string;
-    agentId?: string;
+    employeeId?: string;
     streamId: string;
     createdAt: number;
     updatedAt: number;
@@ -1630,7 +1630,7 @@ export class RemoteDesktopWebRtcService {
       .map(session => ({
         sessionId: session.sessionId,
         chatSessionId: session.chatSessionId,
-        ...(session.agentId ? { agentId: session.agentId } : {}),
+        ...(session.employeeId ? { employeeId: session.employeeId } : {}),
         streamId: session.streamId,
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
@@ -1646,7 +1646,7 @@ export class RemoteDesktopWebRtcService {
   listActiveSessions(now = Date.now()): Array<{
     sessionId: string;
     chatSessionId: string;
-    agentId?: string;
+    employeeId?: string;
     streamId: string;
     createdAt: number;
     updatedAt: number;
@@ -1676,7 +1676,7 @@ export class RemoteDesktopWebRtcService {
       .map(session => ({
         sessionId: session.sessionId,
         chatSessionId: session.chatSessionId,
-        ...(session.agentId ? { agentId: session.agentId } : {}),
+        ...(session.employeeId ? { employeeId: session.employeeId } : {}),
         streamId: session.streamId,
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,

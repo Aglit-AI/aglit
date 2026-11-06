@@ -48,7 +48,7 @@ export const isSamePersistentDesktopPublisherOrchestration = (
 ): boolean =>
   Boolean(
     current &&
-    current.agentId === next.agentId &&
+    current.employeeId === next.employeeId &&
     current.deviceId === next.deviceId &&
     current.displayId === next.displayId &&
     current.streamId === next.streamId &&
@@ -171,7 +171,7 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
       : `scope:${[
           request.deviceId,
           request.sessionId,
-          request.agentId,
+          request.employeeId,
           request.streamId,
         ].join('\u001f')}`;
   }
@@ -198,13 +198,13 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
     // to the renderer's discovery scopes.
     console.info('[PersistentDesktopPublisher] orchestrate-process', {
       pid: this.pid,
-      agentId: request.agentId,
+      employeeId: request.employeeId,
       deviceId: request.deviceId,
       sessionId: request.sessionId,
       streamId: request.streamId,
       streamType: request.streamType,
       reusesPublishedCapture,
-      scopeKey: [request.deviceId, request.agentId, request.streamId].join(
+      scopeKey: [request.deviceId, request.employeeId, request.streamId].join(
         '\u001f'
       ),
       timestamp: new Date().toISOString(),
@@ -356,7 +356,7 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
   });
   options.ipcMain.handle(channels.discoverOrchestration, async (event, request) => {
     const publisherProcess = current(event);
-    const scopePath = `/remote-access/api/employees/${encodeURIComponent(request.deviceId)}/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/realtime/agents/${encodeURIComponent(request.agentId)}/orchestration?streamId=${encodeURIComponent(request.streamId)}`;
+    const scopePath = `/remote-access/api/devices/${encodeURIComponent(request.deviceId)}/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/realtime/agents/${encodeURIComponent(request.employeeId)}/orchestration?streamId=${encodeURIComponent(request.streamId)}`;
     return signedManagedDeviceRequest({
       baseUrl: await resolveSignedRequestBaseUrl(publisherProcess.desiredPublicApiBaseUrl),
       deviceId: identity.deviceId,
@@ -432,16 +432,16 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
   // canonical signed-device read to revalidate current registration/key authority.
   const authorizeSourceScope = async (request: PersistentDesktopPublisherOrchestration) => {
     if (request.deviceId !== identity.deviceId) throw new Error('publisher_scope_required');
-    const scopePath = `/remote-access/api/employees/${encodeURIComponent(request.deviceId)}/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/realtime/agents/${encodeURIComponent(request.agentId)}/orchestration?streamId=${encodeURIComponent(request.streamId)}`;
+    const scopePath = `/remote-access/api/devices/${encodeURIComponent(request.deviceId)}/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/realtime/agents/${encodeURIComponent(request.employeeId)}/orchestration?streamId=${encodeURIComponent(request.streamId)}`;
     const response = await signedManagedDeviceRequest({
       baseUrl: await resolveSignedRequestBaseUrl(request.publicApiBaseUrl),
       deviceId: identity.deviceId,
       method: 'GET',
       path: scopePath,
       privateKey: identity.privateKey,
-    }) as { deviceId?: string; sessionId?: string; agentId?: string };
+    }) as { deviceId?: string; sessionId?: string; employeeId?: string };
     if (response.deviceId !== request.deviceId || response.sessionId !== request.sessionId ||
-        response.agentId !== request.agentId) throw new Error('publisher_scope_required');
+        response.employeeId !== request.employeeId) throw new Error('publisher_scope_required');
   };
   return Object.assign(lifecycle, { authorizeSourceScope });
 };

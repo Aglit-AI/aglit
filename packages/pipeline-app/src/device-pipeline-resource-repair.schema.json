@@ -50,7 +50,7 @@
       "additionalProperties": false,
       "required": [
         "deviceId",
-        "agentId",
+        "employeeId",
         "ownerEmail"
       ],
       "properties": {
@@ -58,7 +58,7 @@
           "type": "string",
           "pattern": "^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"
         },
-        "agentId": {
+        "employeeId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256

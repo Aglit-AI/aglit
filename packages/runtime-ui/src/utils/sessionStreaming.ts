@@ -5,18 +5,18 @@ import { sseSubscriptionManager } from '../hooks/internal/sseSubscriptionManager
 export const isTaskBackedSessionId = (value?: string | null): boolean =>
   typeof value === 'string' && value.trim().toLowerCase().startsWith('task-');
 
-const normalizeSessionAgentName = (agentId: string, agentName?: string | null): string => {
+const normalizeSessionAgentName = (employeeId: string, agentName?: string | null): string => {
   const normalizedName = agentName?.trim() || '';
-  const normalizedAgentId = agentId.trim();
+  const normalizedEmployeeId = employeeId.trim();
 
   if (/^[a-z0-9-]+-lucas-agent$/i.test(normalizedName)) {
     return 'Lucas';
   }
 
-  if (/^[a-z0-9-]+-lucas-agent$/i.test(normalizedAgentId)) {
+  if (/^[a-z0-9-]+-lucas-agent$/i.test(normalizedEmployeeId)) {
     if (
       !normalizedName ||
-      normalizedName === normalizedAgentId ||
+      normalizedName === normalizedEmployeeId ||
       /\blucas agent\b/i.test(normalizedName)
     ) {
       return 'Lucas';
@@ -28,31 +28,31 @@ const normalizeSessionAgentName = (agentId: string, agentName?: string | null): 
   }
 
   if (
-    normalizedAgentId === 'root-agent' &&
+    normalizedEmployeeId === 'root-agent' &&
     hasRemoteWorkspaceContext() &&
     (!normalizedName ||
-      normalizedName === normalizedAgentId ||
+      normalizedName === normalizedEmployeeId ||
       /^root(?:\s+agent)?$/i.test(normalizedName))
   ) {
     return 'Lucas';
   }
 
-  return normalizedName || normalizedAgentId;
+  return normalizedName || normalizedEmployeeId;
 };
 
 export const markOptimisticRemoteSessionActive = (
   sessionId: string,
-  agentId: string,
+  employeeId: string,
   agentName?: string | null
 ): void => {
-  if (!sessionId || !agentId) {
+  if (!sessionId || !employeeId) {
     return;
   }
   const storeState = useSessionStreamingStore.getState();
   storeState.clearLocalStoppedSession(sessionId);
   storeState.markSessionActive(sessionId, {
-    agentId,
-    agentName: normalizeSessionAgentName(agentId, agentName),
+    employeeId,
+    agentName: normalizeSessionAgentName(employeeId, agentName),
     lastActivity: Date.now(),
     isStreaming: true,
     prewarm: false,
@@ -63,10 +63,10 @@ export const markOptimisticRemoteSessionActive = (
 /** Start an explicit send before mounting its chat; snapshots must retain this pending turn. */
 export const beginOptimisticRemoteSessionTurn = (
   sessionId: string,
-  agentId: string,
+  employeeId: string,
   agentName?: string | null
 ): (() => void) => {
-  const rollback = sseSubscriptionManager.beginLocalTurn(sessionId, agentId);
-  markOptimisticRemoteSessionActive(sessionId, agentId, agentName);
+  const rollback = sseSubscriptionManager.beginLocalTurn(sessionId, employeeId);
+  markOptimisticRemoteSessionActive(sessionId, employeeId, agentName);
   return rollback;
 };

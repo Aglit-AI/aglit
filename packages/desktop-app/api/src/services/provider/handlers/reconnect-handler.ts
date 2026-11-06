@@ -11,7 +11,7 @@ interface ReconnectHandlerParams {
   req: Request;
   res: Response;
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   allowFallback?: boolean;
   includeHidden?: boolean;
 }
@@ -24,7 +24,7 @@ export const handleReconnection = async ({
   req,
   res,
   sessionId,
-  agentId,
+  employeeId,
   allowFallback = false,
   includeHidden = false,
 }: ReconnectHandlerParams): Promise<boolean> => {
@@ -50,7 +50,7 @@ export const handleReconnection = async ({
         status: 'ended',
         success: false,
         sessionId,
-        agentId,
+        employeeId,
       })}\n\n`
     );
     res.end();
@@ -72,7 +72,7 @@ export const handleReconnection = async ({
         status: existingSession.status,
         success: existingSession.status === 'ended',
         sessionId,
-        agentId,
+        employeeId,
       })}\n\n`
     );
     res.end();
@@ -121,7 +121,7 @@ export const handleReconnection = async ({
   }
 
   console.log(
-    `✅ [ProviderInvocationRouter] Added subscriber for reconnection: ${existingSession.streamId} (agent: ${agentId})`
+    `✅ [ProviderInvocationRouter] Added subscriber for reconnection: ${existingSession.streamId} (agent: ${employeeId})`
   );
 
   let clientDisconnected = false;

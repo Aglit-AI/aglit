@@ -51,7 +51,7 @@ import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metada
 import { attachCanonicalProgress, captureOriginalAcceptanceScope } from './canonical-work-progress';
 import { recordAcceptanceEvidence } from './delegated-acceptance-evidence';
 import {
-  getTaskDefinitionAgentId,
+  getTaskDefinitionEmployeeId,
   migrateAndValidatePersistedTaskDefinition,
   TASK_DEFINITION_SCHEMA_VERSION,
   validateTaskDefinition,
@@ -401,9 +401,9 @@ const getTaskRunResultText = (run: TaskRunDetail | null | undefined): string | u
   return undefined;
 };
 
-const getTaskRunAgentId = (run: TaskRunDetail | null | undefined): string | undefined => {
+const getTaskRunEmployeeId = (run: TaskRunDetail | null | undefined): string | undefined => {
   const metadata = getTaskRunResultMetadata(run);
-  return readNonEmptyString(metadata?.agentId ?? metadata?.agent_id);
+  return readNonEmptyString(metadata?.employeeId ?? metadata?.employee_id);
 };
 
 const didTaskRunReceiveFinalResponse = (run: TaskRunDetail | null | undefined): boolean => {
@@ -619,7 +619,7 @@ const readTodoSummaryForSessionPath = async (
 
 export type EnsureTaskForChatSessionParams = {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   startedByUserTurn?: boolean;
   taskId?: string | null;
   agentName?: string | null;
@@ -1152,8 +1152,8 @@ function normalizeTask(task: Task): Task {
   const { workspaceId: _retiredWorkspaceId, ...definition } = task;
   task = definition as Task;
   if (task.chatTarget) {
-    const { sessionId, deviceId, agentId } = task.chatTarget;
-    task = { ...task, chatTarget: { sessionId, deviceId, agentId } };
+    const { sessionId, deviceId, employeeId } = task.chatTarget;
+    task = { ...task, chatTarget: { sessionId, deviceId, employeeId } };
   }
   // Run detail belongs to the run store and is hydrated explicitly for detail
   // reads. Legacy task writes sometimes embedded an older hydrated projection.
@@ -1483,15 +1483,15 @@ export class TaskService {
 
   private async resolveConfiguredWorkspaceTicketPrefix(
     workspaceId: string | undefined,
-    agentId?: string
+    employeeId?: string
   ): Promise<string | null> {
     const workspaceKey = normalizeWorkspaceCounterKey(workspaceId);
     if (workspaceKey !== 'default') {
       const teamPrefix = normalizeWorkspaceTicketPrefix(
         (await getManagedWorkspaceTeamTicketPrefix(this.storageManager, {
           workspaceId: workspaceKey,
-          agentId,
-          ...(!agentId && process.env.AGLIT_MANAGED_DEVICE_ID
+          employeeId,
+          ...(!employeeId && process.env.AGLIT_MANAGED_DEVICE_ID
             ? { deviceId: process.env.AGLIT_MANAGED_DEVICE_ID }
             : {}),
         })) ?? undefined
@@ -1504,30 +1504,30 @@ export class TaskService {
 
   private async resolveWorkspaceTicketPrefix(
     workspaceId: string | undefined,
-    agentId?: string
+    employeeId?: string
   ): Promise<string> {
     const configuredPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(
       workspaceId,
-      agentId
+      employeeId
     );
     if (configuredPrefix) return configuredPrefix;
 
-    return this.resolveAgentTicketPrefix(agentId);
+    return this.resolveAgentTicketPrefix(employeeId);
   }
 
-  private async resolveAgentTicketPrefix(agentId?: string): Promise<string> {
-    if (!agentId) return 'TASK';
+  private async resolveAgentTicketPrefix(employeeId?: string): Promise<string> {
+    if (!employeeId) return 'TASK';
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const managedName = snapshot.agents.find(entry => entry.id === agentId)?.agent.name;
+    const managedName = snapshot.agents.find(entry => entry.id === employeeId)?.agent.name;
     if (managedName?.trim()) return deriveAgentTicketPrefix(managedName);
     const localAgents =
       (await this.storageManager.get<Array<{ id: string; name: string }>>('agents', 'list')) ?? [];
-    return deriveAgentTicketPrefix(localAgents.find(agent => agent.id === agentId)?.name);
+    return deriveAgentTicketPrefix(localAgents.find(agent => agent.id === employeeId)?.name);
   }
 
   private async getNextTicketNumber(
     workspaceId: string | undefined,
-    agentId?: string,
+    employeeId?: string,
     ticketPrefixOverride?: string
   ): Promise<number> {
     return this.withTaskCounterLock(workspaceId, async () => {
@@ -1538,7 +1538,7 @@ export class TaskService {
       );
       const storedNext = toPositiveInteger(counter?.nextNumber);
       const ticketPrefix =
-        ticketPrefixOverride ?? (await this.resolveWorkspaceTicketPrefix(workspaceId, agentId));
+        ticketPrefixOverride ?? (await this.resolveWorkspaceTicketPrefix(workspaceId, employeeId));
       const existingTasks = await this.listLocalTasks();
       const snapshot = await getManagedResourcesSnapshot(this.storageManager);
       const taskPool = [...existingTasks, ...snapshot.tasks.map(entry => entry.task)];
@@ -1572,17 +1572,17 @@ export class TaskService {
     const resolvedExistingTicketNumber = existingTicketNumber ?? derivedExistingTicketNumber;
     task = normalizeTask(task);
     const workspaceId = (await resolveWorkspaceScope(this.storageManager, {})).workspaceId;
-    const taskAgentId = getTaskDefinitionAgentId(task);
+    const taskEmployeeId = getTaskDefinitionEmployeeId(task);
 
     if (existingTicketId && resolvedExistingTicketNumber) return {...task,ticketNumber:resolvedExistingTicketNumber};
     const {tryTeamTaskTicket} = await import('./team-task-ticket');
     const globalTicket = await tryTeamTaskTicket(this.storageManager,task.id);
     if (globalTicket) return {...task,...globalTicket,updatedAt:options?.now ?? task.updatedAt};
 
-    const prefix = await this.resolveAgentTicketPrefix(taskAgentId);
+    const prefix = await this.resolveAgentTicketPrefix(taskEmployeeId);
     const ticketNumber =
       resolvedExistingTicketNumber ??
-      (await this.getNextTicketNumber(workspaceId, taskAgentId, prefix));
+      (await this.getNextTicketNumber(workspaceId, taskEmployeeId, prefix));
     const ticketId =
       existingTicketId && resolvedExistingTicketNumber
         ? existingTicketId
@@ -1862,12 +1862,12 @@ export class TaskService {
 
   private async readChatSessionConfigForTask(task: Task): Promise<Record<string, unknown> | null> {
     const sessionId = getTaskChatSessionId(task);
-    const agentId = getTaskDefinitionAgentId(task);
-    if (!sessionId || !agentId) {
+    const employeeId = getTaskDefinitionEmployeeId(task);
+    if (!sessionId || !employeeId) {
       return null;
     }
     try {
-      const sessionPath = getAgentSessionPath(this.storageManager, agentId, sessionId, { ensureDirectory: false });
+      const sessionPath = getAgentSessionPath(this.storageManager, employeeId, sessionId, { ensureDirectory: false });
       const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
       const parsed = JSON.parse(await fs.promises.readFile(configPath, 'utf-8')) as unknown;
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
@@ -2109,11 +2109,11 @@ export class TaskService {
     return nextTask;
   }
 
-  async reconcileChatSessionTaskTodos(sessionId: string, agentId: string): Promise<Task | null> {
+  async reconcileChatSessionTaskTodos(sessionId: string, employeeId: string): Promise<Task | null> {
     const task = await this.resolveTaskBySessionId(sessionId);
-    if (!task || getTaskDefinitionAgentId(task) !== agentId) return null;
+    if (!task || getTaskDefinitionEmployeeId(task) !== employeeId) return null;
     try {
-      const sessionPath = resolveSessionPath(this.storageManager, { sessionId, agentId });
+      const sessionPath = resolveSessionPath(this.storageManager, { sessionId, employeeId });
       const todoList = JSON.parse(
         await fs.promises.readFile(path.join(sessionPath, 'todo-list.json'), 'utf8')
       );
@@ -2163,10 +2163,10 @@ export class TaskService {
           latestUpdate, status: 'active', waitingReason: null, resolution: null, resolutionNote: null,
         });
         if (task) {
-          const agentId = getTaskDefinitionAgentId(task);
-          if (agentId) {
-            await captureOriginalAcceptanceScope(this.storageManager, task, sessionId, agentId,
-              resolveSessionPath(this.storageManager, { sessionId, agentId }));
+          const employeeId = getTaskDefinitionEmployeeId(task);
+          if (employeeId) {
+            await captureOriginalAcceptanceScope(this.storageManager, task, sessionId, employeeId,
+              resolveSessionPath(this.storageManager, { sessionId, employeeId }));
           }
         }
         return task;
@@ -2409,7 +2409,7 @@ export class TaskService {
           ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
           : {}),
       } as Task,
-      getTaskRunAgentId(effectiveLatestRun)
+      getTaskRunEmployeeId(effectiveLatestRun)
     );
     return includeExecution
       ? (await this.attachExecutionStates([this.attachDelegatedRepairMonitor(attached)]))[0]
@@ -2456,7 +2456,7 @@ export class TaskService {
         : {}),
     } as Task;
     const hydrated = this.attachDelegatedRepairMonitor(
-      await this.attachSessionTodoSummary(attached, getTaskRunAgentId(effectiveLatestRun))
+      await this.attachSessionTodoSummary(attached, getTaskRunEmployeeId(effectiveLatestRun))
     );
     return includeExecution ? (await this.attachExecutionStates([hydrated]))[0] : hydrated;
   }
@@ -2546,7 +2546,7 @@ export class TaskService {
     return results;
   }
 
-  private async attachSessionTodoSummary(task: Task, runAgentId?: string): Promise<Task> {
+  private async attachSessionTodoSummary(task: Task, runEmployeeId?: string): Promise<Task> {
     const taskRecord = task as Record<string, unknown>;
     const sessionId =
       toTrimmedString(taskRecord.latestRunChatSessionId) ?? getTaskChatSessionId(task);
@@ -2555,7 +2555,7 @@ export class TaskService {
     }
     const sessionPath = resolveSessionPath(this.storageManager, {
       sessionId,
-      agentId: runAgentId ?? getTaskDefinitionAgentId(task),
+      employeeId: runEmployeeId ?? getTaskDefinitionEmployeeId(task),
     });
     const todoSummary = await readTodoSummaryForSessionPath(sessionPath);
     if (!todoSummary) {
@@ -3079,7 +3079,7 @@ export class TaskService {
       if (!stored || isTaskExpired(stored)) return [];
       const admission = migrateAndValidatePersistedTaskDefinition(stored);
       return [normalizeTask(admission.accepted ? admission.task : {
-        ...stored, status: 'paused', nextRunAt: null, taskDefinitionRejection: admission.rejection,
+        ...stored, status: 'paused', nextRunAt: undefined, taskDefinitionRejection: admission.rejection,
       } as Task)];
     });
     const result: Task[] = [];
@@ -3160,7 +3160,7 @@ export class TaskService {
             // Retire the removed built-in schedule while retaining its chat and run history.
             // Match the code-owned identity, never a user task's display name.
             if (isDeviceMaintenanceTask(task) ||
-                getTaskDefinitionAgentId(task) === 'myra-personalization') {
+                getTaskDefinitionEmployeeId(task) === 'myra-personalization') {
               await this.storageManager.delete(TASK_DATABASE, key);
               return { task: null, expiredTaskId: null as string | null };
             }
@@ -3283,7 +3283,7 @@ export class TaskService {
       }
     }
     const managedTasks = scopedManagedEntries
-      .filter(entry => getTaskDefinitionAgentId(entry.task) !== 'myra-personalization')
+      .filter(entry => getTaskDefinitionEmployeeId(entry.task) !== 'myra-personalization')
       .map(entry => entry.task);
     appendTaskServiceDebugLog('list_tasks.phase.start', {
       phase: 'prune_legacy_imported_task_copies',
@@ -3471,7 +3471,7 @@ export class TaskService {
 
   async attachCanonicalProgress(tasks: Task[], evidenceRun?: { id: string; chatSessionId?: string }): Promise<Task[]> {
     return attachCanonicalProgress(this.storageManager, tasks,
-      (sessionId, agentId) => resolveSessionPath(this.storageManager, { sessionId, agentId }),
+      (sessionId, employeeId) => resolveSessionPath(this.storageManager, { sessionId, employeeId }),
       async taskId => this.getTaskForLifecycle(taskId), undefined, evidenceRun);
   }
 
@@ -3555,9 +3555,9 @@ export class TaskService {
       if (isManagerReplica) {
         const args = tool?.arguments as Record<string, unknown> | undefined;
         if (execution?.role !== 'manager' || execution.taskId !== row.requestedId ||
-            !execution.managerEmployeeId || !execution.managerDeviceId || !execution.managerAgentId ||
-            !execution.employeeId || !execution.employeeDeviceId || !execution.employeeAgentId || !execution.originSessionId ||
-            tool?.toolId !== 'p1_employee' || tool.agentId !== execution.managerAgentId ||
+            !execution.managerEmployeeId || !execution.managerDeviceId || !execution.managerEmployeeId ||
+            !execution.employeeId || !execution.employeeDeviceId || !execution.employeeId || !execution.originSessionId ||
+            tool?.toolId !== 'p1_employee' || tool.employeeId !== execution.managerEmployeeId ||
             args?.action !== 'run' || args.taskId !== row.requestedId || args.employee_id !== execution.employeeId)
           continue;
         task = exact;
@@ -3707,10 +3707,10 @@ export class TaskService {
       execution.taskId !== taskId ||
       !execution.managerEmployeeId ||
       !execution.managerDeviceId ||
-      !execution.managerAgentId ||
+      !execution.managerEmployeeId ||
       !execution.employeeId ||
       !execution.employeeDeviceId ||
-      !execution.employeeAgentId ||
+      !execution.employeeId ||
       !execution.originSessionId
     )
       return null;
@@ -3720,7 +3720,7 @@ export class TaskService {
     const argumentsRecord = tool?.arguments as Record<string, unknown> | undefined;
     const hasInvalidExecutionPath =
       tool?.toolId !== 'p1_employee' ||
-      tool.agentId !== execution.managerAgentId ||
+      tool.employeeId !== execution.managerEmployeeId ||
       argumentsRecord?.action !== 'run' ||
       argumentsRecord.taskId !== taskId ||
       argumentsRecord.employee_id !== execution.employeeId;
@@ -3863,11 +3863,11 @@ export class TaskService {
   }
 
   private createDefaultSequence(options?: {
-    agentId?: string | null;
+    employeeId?: string | null;
     message?: string | null;
   }): CreateTaskRequest['sequence'] {
     const nodeId = randomUUID();
-    const agentId = toTrimmedString(options?.agentId) ?? 'root-agent';
+    const employeeId = toTrimmedString(options?.employeeId) ?? 'root-agent';
     const message =
       toTrimmedString(options?.message) ?? 'Describe the task that should be performed.';
     return {
@@ -3878,7 +3878,7 @@ export class TaskService {
         description: 'Send a message to an agent',
         config: {
           toolId: TOOL_IDS.chat,
-          agentId,
+          employeeId,
           arguments: {
             action: 'send_message',
             message,
@@ -4039,15 +4039,15 @@ export class TaskService {
 
   private recordTaskLifecycle(task: Task, previousStatus?: TaskStatus): void {
     try {
-      const entry = persistTaskLifecycleEvent(task, previousStatus, (agentId, sessionId) =>
-        getAgentSessionPath(this.storageManager, agentId, sessionId, { ensureDirectory: true })
+      const entry = persistTaskLifecycleEvent(task, previousStatus, (employeeId, sessionId) =>
+        getAgentSessionPath(this.storageManager, employeeId, sessionId, { ensureDirectory: true })
       );
-      const agentId = task.sequence?.tool?.config?.agentId;
-      if (!entry || !agentId || !task.chatSessionId) return;
+      const employeeId = task.sequence?.tool?.config?.employeeId;
+      if (!entry || !employeeId || !task.chatSessionId) return;
       emitEventToSession(task.chatSessionId, {
         type: 'message_added',
         message: {
-          id: `${task.chatSessionId}:${agentId}:message:${entry.sequence}`,
+          id: `${task.chatSessionId}:${employeeId}:message:${entry.sequence}`,
           role: 'system',
           content: entry.content,
           timestamp: entry.timestamp,
@@ -4066,14 +4066,14 @@ export class TaskService {
    * not authority: discover existing code-owned report tasks for that admitted owner.
    * Local task creation already provisions its chat; this covers fresh device discovery.
    */
-  async provisionReportChatsForDiscovery(admittedAgentId: string, onCreated?: () => void): Promise<boolean> {
+  async provisionReportChatsForDiscovery(admittedEmployeeId: string, onCreated?: () => void): Promise<boolean> {
     const deviceId = toTrimmedString(process.env.AGLIT_MANAGED_DEVICE_ID);
-    if (!deviceId || !admittedAgentId) return false;
+    if (!deviceId || !admittedEmployeeId) return false;
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
     const candidates = snapshot.tasks.filter(entry =>
       entry.task.reportHandoffPolicy === 'hourly_persistent_chat' &&
       entry.task.status === 'active' &&
-      getTaskDefinitionAgentId(entry.task) === admittedAgentId
+      getTaskDefinitionEmployeeId(entry.task) === admittedEmployeeId
     ).slice(0, 32);
     let created = false;
     for (const candidate of candidates) {
@@ -4082,7 +4082,7 @@ export class TaskService {
       if (!current || current.delegatedExecution || isTaskExpired(current) ||
           current.status !== 'active' ||
           current.reportHandoffPolicy !== 'hourly_persistent_chat' ||
-          getTaskDefinitionAgentId(current) !== admittedAgentId) continue;
+          getTaskDefinitionEmployeeId(current) !== admittedEmployeeId) continue;
       const admission = validateTaskDefinition(current, { persisted: false });
       if (!admission.accepted) continue;
       await this.provisionManagedHourlyReportChat(admission.task, () => {
@@ -4095,19 +4095,19 @@ export class TaskService {
 
   private async provisionHourlyReportChat(task: Task, onCreated?: () => void): Promise<Task> {
     if (task.reportHandoffPolicy !== 'hourly_persistent_chat') return task;
-    const agentId = getTaskDefinitionAgentId(task);
+    const employeeId = getTaskDefinitionEmployeeId(task);
     const deviceId = toTrimmedString(process.env.AGLIT_MANAGED_DEVICE_ID);
-    if (!agentId || !deviceId) {
+    if (!employeeId || !deviceId) {
       throw new Error('Hourly report chat requires an owning agent and managed device');
     }
     const chat = await ensureCanonicalStandupChat({
       taskId: task.id,
       deviceId,
-      agentId,
+      employeeId,
       title: task.name,
       ...(task.chatSessionId ? { canonicalSessionId: task.chatSessionId } : {}),
       resolveSessionPath: sessionId =>
-        getAgentSessionPath(this.storageManager, agentId, sessionId, {
+        getAgentSessionPath(this.storageManager, employeeId, sessionId, {
           ensureDirectory: true,
         }),
     });
@@ -4126,13 +4126,13 @@ export class TaskService {
   }
 
   private async ensureTaskChatSession(task: Task): Promise<void> {
-    const agentId = getTaskDefinitionAgentId(task);
-    if (!agentId || !task.chatSessionId) throw new Error('Task chat needs an owning agent');
-    const sessionPath = getAgentSessionPath(this.storageManager, agentId, task.chatSessionId, {
+    const employeeId = getTaskDefinitionEmployeeId(task);
+    if (!employeeId || !task.chatSessionId) throw new Error('Task chat needs an owning agent');
+    const sessionPath = getAgentSessionPath(this.storageManager, employeeId, task.chatSessionId, {
       ensureDirectory: true,
     });
     await writeSessionConfigFile(path.join(sessionPath, SESSION_CONFIG_FILENAME), {
-      agentId,
+      employeeId,
       sessionId: task.chatSessionId,
       taskId: task.id,
       ticketId: task.ticketId,
@@ -4182,10 +4182,10 @@ export class TaskService {
       'role',
       'managerEmployeeId',
       'managerDeviceId',
-      'managerAgentId',
+
       'employeeId',
       'employeeDeviceId',
-      'employeeAgentId',
+
       'taskId',
       'originSessionId',
     ] as const;
@@ -4226,7 +4226,7 @@ export class TaskService {
         creation.employeeId === execution.employeeId &&
         creation.sourceDeviceId === execution.managerDeviceId &&
         creation.targetDeviceId === execution.employeeDeviceId &&
-        creation.agentId === execution.employeeAgentId &&
+        creation.employeeId === execution.employeeId &&
         creation.originSessionId === execution.originSessionId
       );
       const legacyPrefix = task.ticketId?.replace(/-[1-9][0-9]*$/, '');
@@ -4280,7 +4280,7 @@ export class TaskService {
     for (const sessionId of changedSessions) {
       const run = runs.find(entry => entry.chatSessionId === sessionId);
       if (!run) continue;
-      broadcastSessionEventGlobally(sessionId, task.delegatedExecution!.employeeAgentId, {
+      broadcastSessionEventGlobally(sessionId, task.delegatedExecution!.employeeId, {
         type: 'task_update',
         taskId: task.id,
         task,
@@ -4295,8 +4295,8 @@ export class TaskService {
     params: EnsureTaskForChatSessionParams
   ): Promise<ChatSessionTaskMetadata | null> {
     const sessionId = toTrimmedString(params.sessionId);
-    const agentId = toTrimmedString(params.agentId);
-    if (!sessionId || !agentId) {
+    const employeeId = toTrimmedString(params.employeeId);
+    if (!sessionId || !employeeId) {
       return null;
     }
 
@@ -4347,7 +4347,7 @@ export class TaskService {
               ...(shouldRepairSequence
                 ? {
                     sequence: this.createDefaultSequence({
-                      agentId,
+                      employeeId,
                       message: toTrimmedString(params.title) ?? 'Resume this chat session.',
                     }),
                   }
@@ -4412,7 +4412,7 @@ export class TaskService {
               ...(shouldRepairSequence
                 ? {
                     sequence: this.createDefaultSequence({
-                      agentId,
+                      employeeId,
                       message: toTrimmedString(params.title) ?? 'Resume this chat session.',
                     }),
                   }
@@ -4457,7 +4457,7 @@ export class TaskService {
     const title = toTrimmedString(params.title);
     const taskWithoutTicket: Task = {
       id: ensureTaskId(id),
-      name: title ?? `Chat with ${params.agentName ?? agentId}`,
+      name: title ?? `Chat with ${params.agentName ?? employeeId}`,
       description: 'Chat session task',
       categories: [],
       status: 'active',
@@ -4471,7 +4471,7 @@ export class TaskService {
       ...(blockedByTaskIds !== undefined ? { blockedByTaskIds } : {}),
       trigger: [],
       sequence: this.createDefaultSequence({
-        agentId,
+        employeeId,
         message: title ?? 'Resume this chat session.',
       }),
       createdAt: now,
@@ -5174,7 +5174,7 @@ export class TaskService {
           resolveSessionPath(this.storageManager, {
             sessionId,
             // Scope the lookup to the persisted task definition, never caller-supplied run metadata.
-            agentId: getTaskDefinitionAgentId(task),
+            employeeId: getTaskDefinitionEmployeeId(task),
           })
         )
       ) ?? candidateChatSessionIds[0];

@@ -132,7 +132,7 @@ const buildPreviewSourceUrl = (
   return (
     resolveSessionAssetSrc([item.preferredPath, item.filePath], {
       hostFileContext: {
-        agentId: event.agentId,
+        employeeId: event.employeeId,
         sessionId: event.sessionId,
       },
     }) ?? null

@@ -19,7 +19,7 @@ type ReferenceSummary = {
   companyName?: string;
   scopeType?: string;
   scopeId?: string;
-  primaryAssistantAgentId?: string;
+  primaryAssistantEmployeeId?: string;
   remoteAccessAllowedEmailPatterns?: string[];
 };
 
@@ -476,7 +476,7 @@ async function run(): Promise<void> {
   const remoteAccessConfigured: Array<{
     slug: string;
     referenceId: string;
-    agentId: string;
+    employeeId: string;
     success: boolean;
     error?: string;
   }> = [];
@@ -519,14 +519,14 @@ async function run(): Promise<void> {
           success: true,
         });
 
-        const primaryAssistantAgentId = toNonEmptyString(matchedReference.primaryAssistantAgentId);
-        if (!primaryAssistantAgentId) {
+        const primaryAssistantEmployeeId = toNonEmptyString(matchedReference.primaryAssistantEmployeeId);
+        if (!primaryAssistantEmployeeId) {
           remoteAccessConfigured.push({
             slug: target.slug,
             referenceId: matchedReference.id,
-            agentId: '',
+            employeeId: '',
             success: false,
-            error: 'Published reference did not expose a primaryAssistantAgentId.',
+            error: 'Published reference did not expose a primaryAssistantEmployeeId.',
           });
           continue;
         }
@@ -541,14 +541,14 @@ async function run(): Promise<void> {
           method: 'POST',
           path: '/system/configure-agent-remote',
           body: {
-            agentId: primaryAssistantAgentId,
+            employeeId: primaryAssistantEmployeeId,
           },
           headers: getJsonHeaders(),
         });
 
         await requester({
           method: 'PUT',
-          path: `/remote-access/agent/${encodeURIComponent(primaryAssistantAgentId)}/chat-config`,
+          path: `/remote-access/agent/${encodeURIComponent(primaryAssistantEmployeeId)}/chat-config`,
           body: {
             authMode: allowedEmailPatterns.length > 0 ? 'email' : 'api_key',
             allowedEmailPatterns,
@@ -559,7 +559,7 @@ async function run(): Promise<void> {
         remoteAccessConfigured.push({
           slug: target.slug,
           referenceId: matchedReference.id,
-          agentId: primaryAssistantAgentId,
+          employeeId: primaryAssistantEmployeeId,
           success: true,
         });
       } catch (error) {
@@ -570,12 +570,12 @@ async function run(): Promise<void> {
           success: false,
           error: error instanceof Error ? error.message : String(error),
         });
-        const primaryAssistantAgentId = toNonEmptyString(matchedReference.primaryAssistantAgentId);
-        if (primaryAssistantAgentId) {
+        const primaryAssistantEmployeeId = toNonEmptyString(matchedReference.primaryAssistantEmployeeId);
+        if (primaryAssistantEmployeeId) {
           remoteAccessConfigured.push({
             slug: target.slug,
             referenceId: matchedReference.id,
-            agentId: primaryAssistantAgentId,
+            employeeId: primaryAssistantEmployeeId,
             success: false,
             error: error instanceof Error ? error.message : String(error),
           });

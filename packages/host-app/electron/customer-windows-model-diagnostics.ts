@@ -64,9 +64,9 @@ try{$response=$request.GetResponse()}catch [Net.WebException]{$result.nativeApiU
 try{$chats=[IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd()|ConvertFrom-Json}finally{$response.Dispose()}
 $request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117/__aglit/deploy/status');$request.Timeout=10000;$request.Headers['x-aglit-sdk-authorization']=$sdk.token
 $response=$request.GetResponse();try{$state=[IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd()|ConvertFrom-Json;$result.runtime=@{selected=$state.supervisor.activeGenerationId;generations=@($state.supervisor.generations.PSObject.Properties.Value|Select-Object -Last 8|ForEach-Object{@{id=$_.id;pid=$_.pid;state=$_.status}})}}finally{$response.Dispose()}
-$request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117/agents/'+$r.agentId);$request.Timeout=10000;$request.Headers['x-aglit-sdk-authorization']=$sdk.token
+$request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117/agents/'+$r.employeeId);$request.Timeout=10000;$request.Headers['x-aglit-sdk-authorization']=$sdk.token
 $response=$request.GetResponse();try{$agentResult=[IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd()|ConvertFrom-Json;$agent=$agentResult.agent;$result.agent=@{provider=$agent.providerSettings.chatProvider;model=$agent.providerSettings.chatModel;remoteMcpEnabled=$agent.remoteMcpEnabled;remotePublicChatEnabled=$agent.remotePublicChatEnabled}}finally{$response.Dispose()}
-$active=@($chats.summaries|Where-Object{$_.agentId -ceq $r.agentId -and $_.status -ceq 'active'}|Select-Object -First 1)
+$active=@($chats.summaries|Where-Object{$_.employeeId -ceq $r.employeeId -and $_.status -ceq 'active'}|Select-Object -First 1)
 $result.chatResponseKeys=@($chats.PSObject.Properties.Name);$result.summaryCount=@($chats.summaries).Count;$result.activeCount=$active.Count
 $processes=@(Get-CimInstance Win32_Process);$result.missingProcessCreationTimes=@($processes|Where-Object{$null -eq $_.CreationDate}).Count
 try{$null=@($processes|ForEach-Object{$_.CreationDate.ToUniversalTime().ToFileTimeUtc().ToString()});$result.processTimestampConversion=$true}catch{$result.processTimestampConversion=$false}
@@ -76,7 +76,7 @@ if($active.Count -eq 1 -and $active[0].id -cmatch '^[a-f0-9-]{36}$'){
   if((Get-Item -LiteralPath $registry).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Original invocation directory required'}
   foreach($file in @(Get-ChildItem -LiteralPath $registry -Filter '*.json' -File|Select-Object -First 128)){
    [AglitPrivateGuestFile]::Verify($file.FullName,$sid,$true);$record=Get-Content -LiteralPath $file.FullName -Raw|ConvertFrom-Json
-   if($record.sessionId -ceq $active[0].id -and $record.agentId -ceq $r.agentId){
+   if($record.sessionId -ceq $active[0].id -and $record.employeeId -ceq $r.employeeId){
     $ancestors=@();$current=$processes|Where-Object{$_.ProcessId -eq $record.pid}|Select-Object -First 1
     for($depth=0;$current -and $depth -lt 16;$depth++){$ancestors+=[int]$current.ProcessId;$parent=$current.ParentProcessId;$current=$processes|Where-Object{$_.ProcessId -eq $parent}|Select-Object -First 1}
     $result.invocations+=@{pid=$record.pid;ownerProcessPid=$record.ownerProcessPid;hasStartTime=($record.startTime -is [ValueType]);hasStreamId=($record.streamId -cmatch '^[A-Za-z0-9._-]{1,128}$');ancestors=$ancestors}
@@ -150,7 +150,7 @@ try{$out=$process.StandardOutput.ReadToEndAsync();$err=$process.StandardError.Re
   }
  }
  $probe=@'
-const path=require('node:path');const {DatabaseSync}=require('node:sqlite');const profile=path.join(process.env.LOCALAPPDATA,'Aglit Customer Guest','profile');let db;try{db=new DatabaseSync(path.join(profile,'storage-v2.sqlite'),{readOnly:true});db.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=1000; BEGIN');const q=db.prepare('SELECT value FROM storage_entries WHERE namespace=? AND key=? AND deleted=0 AND length(value)<=?');const receipt=JSON.parse(q.get('customer-local-guest-configuration-v1','agent',4096).value);const agents=JSON.parse(q.get('agents','list',4194304).value);const actual=agents.filter(a=>a.id===receipt.agentId&&!a.deletedAt);console.log(JSON.stringify({receiptPresent:!!receipt,matchingAgents:actual.length,provider:actual[0]?.providerSettings?.chatProvider,model:actual[0]?.providerSettings?.chatModel,remoteMcpEnabled:actual[0]?.remoteMcpEnabled,remotePublicChatEnabled:actual[0]?.remotePublicChatEnabled}));db.exec('COMMIT')}catch{console.log(JSON.stringify({unavailable:true}))}finally{db?.close()}
+const path=require('node:path');const {DatabaseSync}=require('node:sqlite');const profile=path.join(process.env.LOCALAPPDATA,'Aglit Customer Guest','profile');let db;try{db=new DatabaseSync(path.join(profile,'storage-v2.sqlite'),{readOnly:true});db.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=1000; BEGIN');const q=db.prepare('SELECT value FROM storage_entries WHERE namespace=? AND key=? AND deleted=0 AND length(value)<=?');const receipt=JSON.parse(q.get('customer-local-guest-configuration-v1','agent',4096).value);const agents=JSON.parse(q.get('agents','list',4194304).value);const actual=agents.filter(a=>a.id===receipt.employeeId&&!a.deletedAt);console.log(JSON.stringify({receiptPresent:!!receipt,matchingAgents:actual.length,provider:actual[0]?.providerSettings?.chatProvider,model:actual[0]?.providerSettings?.chatModel,remoteMcpEnabled:actual[0]?.remoteMcpEnabled,remotePublicChatEnabled:actual[0]?.remotePublicChatEnabled}));db.exec('COMMIT')}catch{console.log(JSON.stringify({unavailable:true}))}finally{db?.close()}
 '@
  $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$runtimeNode;$info.Arguments='-e "'+$probe.Replace('"','\"')+'"';$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
  $process=[Diagnostics.Process]::Start($info)

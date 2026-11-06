@@ -34,7 +34,7 @@ export async function readEmployeeDelegationCapability(context?: ToolExecutionCo
   const generationId = nativeGeneration && /^[A-Za-z0-9._-]{1,128}$/.test(nativeGeneration) ? nativeGeneration : null;
   const body: Omit<Capability, 'observedAt' | 'capabilitySha256'> = {
     kind: 'aglit-employee-delegation-capability-v1', state: 'blocked', reason: 'context-unavailable',
-    workspaceId: null, agentId: id(context?.agentId) ? context.agentId : null,
+    workspaceId: null, employeeId: id(context?.employeeId) ? context.employeeId : null,
     sessionId: id(context?.sessionId) ? context.sessionId : null,
     source: null, generationId, generationPid: process.pid, rosterCount: 0,
     rosterSha256: null, eligiblePeers: [],
@@ -43,7 +43,7 @@ export async function readEmployeeDelegationCapability(context?: ToolExecutionCo
     body.reason = reason; body.state = state;
     return { ...body, observedAt: Date.now(), capabilitySha256: digest(body) };
   };
-  if (!body.agentId || !body.sessionId || context?.employeeTaskDelegation)
+  if (!body.employeeId || !body.sessionId || context?.employeeTaskDelegation)
     return finish('context-unavailable');
   let failure: Capability['reason'] = 'roster-unavailable';
   try {
@@ -58,16 +58,16 @@ export async function readEmployeeDelegationCapability(context?: ToolExecutionCo
     body.rosterCount = assignments.length;
     failure = 'roster-invalid';
     const hosts = assignments.filter(hasEmployeeTaskHost);
-    if (assignments.some(member => !id(member.employeeId) || !id(member.agentId) ||
+    if (assignments.some(member => !id(member.employeeId) || !id(member.employeeId) ||
           (member.primaryLaptopDeviceId !== undefined && !device(member.primaryLaptopDeviceId)) ||
           (!hasEmployeeTaskHost(member) && member.primaryLaptopPublicKey !== undefined)) ||
         new Set(assignments.map(member => member.employeeId)).size !== assignments.length ||
-        new Set(assignments.map(member => member.agentId)).size !== assignments.length ||
+        new Set(assignments.map(member => member.employeeId)).size !== assignments.length ||
         new Set(hosts.map(member => member.primaryLaptopDeviceId)).size !== hosts.length)
       return finish('roster-invalid');
-    const source = resolveEmployeeActor(assignments, body.agentId, sourceDeviceId);
+    const source = resolveEmployeeActor(assignments, body.employeeId, sourceDeviceId);
     if (!source || source.primaryLaptopDeviceId !== sourceDeviceId) return finish('context-unavailable');
-    body.source = { employeeId: source.employeeId, agentId: source.agentId,
+    body.source = {  employeeId: source.employeeId,
       deviceId: sourceDeviceId, publicKeyFingerprint: null };
     // Reuse the native key-set policy (unique employee/device/public-key identities).
     // It deliberately preserves missing keys; those remain a blocker below.
@@ -76,7 +76,7 @@ export async function readEmployeeDelegationCapability(context?: ToolExecutionCo
     let incomplete = false;
     for (const member of assignments) {
       if (!hasEmployeeTaskHost(member)) {
-        members.push({ employeeId: member.employeeId, agentId: member.agentId,
+        members.push({  employeeId: member.employeeId,
           deviceId: null, publicKeyFingerprint: null });
         continue;
       }
@@ -88,10 +88,10 @@ export async function readEmployeeDelegationCapability(context?: ToolExecutionCo
         if (key.asymmetricKeyType !== 'rsa') return finish('enrollment-unavailable');
         publicKeyFingerprint = createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex');
       } else incomplete = true;
-      members.push({ employeeId: member.employeeId, agentId: member.agentId,
+      members.push({  employeeId: member.employeeId,
         deviceId: member.primaryLaptopDeviceId, publicKeyFingerprint });
       if (member.employeeId === source.employeeId) body.source.publicKeyFingerprint = publicKeyFingerprint;
-      else if (publicKeyFingerprint) body.eligiblePeers.push({ employeeId: member.employeeId, agentId: member.agentId,
+      else if (publicKeyFingerprint) body.eligiblePeers.push({  employeeId: member.employeeId,
         deviceId: member.primaryLaptopDeviceId, publicKeyFingerprint });
     }
     members.sort((a, b) => a.employeeId < b.employeeId ? -1 : a.employeeId > b.employeeId ? 1 : 0);
@@ -113,17 +113,17 @@ export async function readEmployeeDelegationCapability(context?: ToolExecutionCo
 export function employeeDelegationCreateDenial(
   args: Record<string, unknown>, context: ToolExecutionContext | undefined, capability: Capability
 ): Denial | undefined {
-  if (args.action !== 'create' || !id(args.employee_id) || !id(context?.id) || !id(context?.agentId) ||
+  if (args.action !== 'create' || !id(args.employee_id) || !id(context?.id) || !id(context?.employeeId) ||
       !id(context?.sessionId) || context.employeeTaskDelegation || capability.state !== 'no-peer' ||
       capability.reason !== 'no-enrolled-same-team-peer' || !capability.source ||
       capability.rosterCount < 1 || capability.eligiblePeers.length || !sha(capability.source.publicKeyFingerprint) ||
-      capability.source.employeeId === args.employee_id || capability.agentId !== context.agentId ||
+      capability.source.employeeId === args.employee_id || capability.employeeId !== context.employeeId ||
       capability.sessionId !== context.sessionId || !capability.generationId || capability.generationPid !== process.pid)
     return undefined;
   const request = { toolName: 'p1_employee', arguments: args };
   if (Buffer.byteLength(sortedJson(request), 'utf8') > 512 * 1024) return undefined;
   return { kind: 'aglit-employee-delegation-denial-v1', reason: 'no-enrolled-same-team-peer',
-    observedAt: Date.now(), executionId: context.id, agentId: context.agentId,
+    observedAt: Date.now(), executionId: context.id, employeeId: context.employeeId,
     sessionId: context.sessionId, targetEmployeeId: args.employee_id, requestSha256: digest(request),
     admission: 'no-task-or-run-admitted', capability };
 }

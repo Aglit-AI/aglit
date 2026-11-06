@@ -18,7 +18,7 @@ const timestamp = (value: unknown): string | null => {
  */
 export async function readTaskRunActivity(input: {
   taskId: string;
-  agentId: string | null | undefined;
+  employeeId: string | null | undefined;
   sessionId: string | null | undefined;
   startedAt: string;
   finishedAt?: string | null;
@@ -34,14 +34,14 @@ export async function readTaskRunActivity(input: {
     messages: [],
     tools: [],
   });
-  const { taskId, agentId, sessionId } = input;
-  if (!agentId || !sessionId) {
+  const { taskId, employeeId, sessionId } = input;
+  if (!employeeId || !sessionId) {
     return unavailable('This run has no persisted agent and chat-session binding.');
   }
 
   let conversation: SessionConversation | null;
   try {
-    conversation = await input.history.getConversationById(sessionId, agentId, {
+    conversation = await input.history.getConversationById(sessionId, employeeId, {
       includeMessages: true,
       includeToolExecutions: true,
       includeFullToolData: false,
@@ -60,7 +60,7 @@ export async function readTaskRunActivity(input: {
   if (
     !conversation ||
     conversation.id !== sessionId ||
-    conversation.agentId !== agentId ||
+    conversation.employeeId !== employeeId ||
     conversation.sessionContext.taskId !== taskId
   ) {
     return unavailable(
@@ -134,7 +134,7 @@ export async function readTaskRunActivity(input: {
     const paused = conversation.pausedAction;
     if (
       paused?.status === 'pending' &&
-      paused.agentId === agentId &&
+      paused.employeeId === employeeId &&
       (!paused.sessionId || paused.sessionId === sessionId)
     ) {
       result.blocker = {

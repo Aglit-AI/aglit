@@ -4,11 +4,11 @@ import { buildMobileMcpToolCall } from '../lib/mobileMcpToolCall';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
 
 export type MobileEmployee = {
-  id: string; name: string; team?: string; teamId?: string;
+  id: string; name: string; team?: string; teamId?: string; teamKind?: 'personal' | 'managed';
   registrationType?: 'personal' | 'shared' | 'managed'; shared?: boolean;
 };
 export const isOwnedPersonalEmployee = (employee: MobileEmployee | undefined): employee is MobileEmployee =>
-  employee?.registrationType === 'personal' && employee.shared !== true && !employee.teamId;
+  employee?.registrationType === 'personal' && employee.shared !== true && employee.teamKind === 'personal';
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const present = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
@@ -19,7 +19,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
   initialContext: NativeDeviceAssetContext;
   ensureSession(deviceId: string, signal?: AbortSignal): Promise<void>;
   roster(): MobileEmployee[];
-  source: { deviceId: string; agentId: string; sessionId: string };
+  source: { deviceId: string; employeeId: string; sessionId: string };
   signal?: AbortSignal;
   callMetadata?: MobileEmployeeExecutionMetadata;
 }): Promise<Record<string, unknown>> {
@@ -46,8 +46,8 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     const teammates = members().filter(entry => entry.id !== source.deviceId).map(entry => ({
       employee_id: entry.id, device_id: entry.id, name: entry.name, team: 'Personal Team',
     }));
-    return { success: true, source_device_id: source.deviceId, source_agent_id: source.agentId,
-      self: { employee_id: self.id, device_id: self.id, agent_id: source.agentId, name: self.name }, teammates,
+    return { success: true, source_device_id: source.deviceId, source_employee_id: source.employeeId,
+      self: {  device_id: self.id, employee_id: source.employeeId, name: self.name }, teammates,
       delegation_capability: { kind: 'aglit-personal-team-delegation-v1',
         state: teammates.length ? 'available' : 'no-peer', source, roster_count: teammates.length + 1 } };
   }
@@ -76,14 +76,14 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
   const defaults = profiles.filter(entry => entry.isDefault === true);
   const agent = defaults.length === 1 ? defaults[0] : profiles.length === 1 ? profiles[0] : null;
   if (agents.success !== true || !agent || !present(agent.id)) throw new Error('The Personal Team computer needs one configured default employee');
-  const agentId = agent.id;
+  const employeeId = agent.id;
   const verifyChat = async (sessionId: string) => {
     const reply = await read(client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId }, {
-      query: { deviceId: targetId, agentId, includeMessages: false, includeToolExecutions: false },
+      query: { deviceId: targetId, employeeId, includeMessages: false, includeToolExecutions: false },
     }));
     const conversation = record(reply.conversation), chat = record(reply.chat);
     if (reply.success !== true || (conversation.id ?? conversation.sessionId ?? reply.sessionId) !== sessionId ||
-        (conversation.agentId ?? chat.agentId) !== agentId) throw new Error('Personal Team chat identity changed');
+        (conversation.employeeId ?? chat.employeeId) !== employeeId) throw new Error('Personal Team chat identity changed');
   };
   // Match the normal remote Tasks UI: task management has no unrelated caller chat.
   // The run's original persisted target chat is verified before returning its binding.
@@ -91,12 +91,12 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
   const auditMutation = async (argumentsValue: Record<string, unknown>, startedAt: number) => {
     if (!sessionId) return null;
     const reply = await read(client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId }, {
-      query: { deviceId: targetId, agentId, includeMessages: false, includeToolExecutions: true,
+      query: { deviceId: targetId, employeeId, includeMessages: false, includeToolExecutions: true,
         includeFullToolData: true, toolExecutionLimit: 20 },
     }));
     const conversation = record(reply.conversation);
     if (reply.success !== true || (conversation.id ?? conversation.sessionId) !== sessionId ||
-        conversation.agentId !== agentId || !Array.isArray(conversation.toolExecutions)) return null;
+        conversation.employeeId !== employeeId || !Array.isArray(conversation.toolExecutions)) return null;
     const matching = conversation.toolExecutions.map(record).filter(row => {
       const args = record(row.arguments), at = Date.parse(String(row.timestamp));
       return row.toolName === 'p1_task' && Number.isFinite(at) && at >= startedAt - 5000 &&
@@ -119,8 +119,8 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     const startedAt = Date.now();
     try {
       reply = await performVerifiedMobileDeviceRequest(initial.scopeId, targetId, {
-        method: 'POST', path: client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, { query: { deviceId: targetId, agentId } }),
-        body: { ...tool, context: { agentId, ...(sessionId ? { sessionId } : {}) },
+        method: 'POST', path: client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, { query: { deviceId: targetId, employeeId } }),
+        body: { ...tool, context: { employeeId, ...(sessionId ? { sessionId } : {}) },
           _meta: { ...(sessionId ? { sessionId, conversationSessionId: sessionId } : {}), stream: false, source: 'user' } }, timeoutMs: mutation ? 8000 : 15000,
       }, context);
     } catch (error) {
@@ -150,11 +150,11 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     const taskId = task.id ?? result.taskId;
     if (result.action !== 'get' || !present(taskId) || requestedId !== taskId && requestedId !== task.ticketId)
       throw new Error('Personal Team task identity changed');
-    const configuredAgent = record(record(record(task.sequence).tool).config).agentId;
-    if (configuredAgent !== undefined && configuredAgent !== agentId) throw new Error('Personal Team task belongs to another employee');
+    const configuredAgent = record(record(record(task.sequence).tool).config).employeeId;
+    if (configuredAgent !== undefined && configuredAgent !== employeeId) throw new Error('Personal Team task belongs to another employee');
     return { taskId, task, result };
   };
-  const base = { employee_name: members().find(entry => entry.id === targetId)?.name, success: true, source_device_id: source.deviceId, employee_id: targetId, target_device_id: targetId, agent_id: agentId };
+  const base = { employee_name: members().find(entry => entry.id === targetId)?.name, success: true, source_device_id: source.deviceId,  target_device_id: targetId, employee_id: employeeId };
   if (input.action === 'list_tasks') {
     const result = await call({ action: 'list', summary_only: true, limit: input.limit ?? 20,
       ...(input.cursor ? { cursor: input.cursor } : {}), ...(input.search ? { search: input.search } : {}),
@@ -169,7 +169,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     // audience, instead of inheriting an arbitrary existing Project/chat.
     const initialized = await performVerifiedMobileDeviceRequest(initial.scopeId, targetId, {
       method: 'POST', path: client.url(RuntimeApiEndpoint.INIT_SESSION, {}, { query: { deviceId: targetId } }),
-      body: { agentId, remotelyInitiated: true, userInitiated: false, focus: false },
+      body: { employeeId, remotelyInitiated: true, userInitiated: false, focus: false },
     }, context);
     assertTarget();
     if (initialized.success !== true || !present(initialized.sessionId))
@@ -183,7 +183,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     assertTarget();
     const initialized = await performVerifiedMobileDeviceRequest(initial.scopeId, targetId, {
       method: 'POST', path: client.url(RuntimeApiEndpoint.INIT_SESSION, {}, { query: { deviceId: targetId } }),
-      body: { agentId, remotelyInitiated: true, userInitiated: false, focus: false },
+      body: { employeeId, remotelyInitiated: true, userInitiated: false, focus: false },
     }, context);
     assertTarget();
     if (initialized.success !== true || !present(initialized.sessionId))
@@ -200,7 +200,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     const initialTask = await readTask(taskId);
     createdTaskSessionId = present(initialTask.task.chatSessionId) ? initialTask.task.chatSessionId : null;
     const run = await call({ action: 'run', taskId }, true);
-    if (run.action !== 'run' || run.taskId !== taskId || run.agentId !== undefined && run.agentId !== agentId)
+    if (run.action !== 'run' || run.taskId !== taskId || run.employeeId !== undefined && run.employeeId !== employeeId)
       throw new Error('Task admission needs review on the target before retrying');
     if (!present(run.runId) && ['queued', 'waiting', 'paused'].includes(String(run.status))) {
       const persisted = await readTask(taskId), savedSessionId = persisted.task.chatSessionId;
@@ -250,7 +250,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
         next_action: 'Approve this exact run in the original task chat, then inspect the run receipt and get_run. Do not repeat run_task.' };
     }
     if (run.action !== 'run' || run.taskId !== existing.taskId ||
-        run.agentId !== undefined && run.agentId !== agentId)
+        run.employeeId !== undefined && run.employeeId !== employeeId)
       throw new Error('Task run admission needs review before retrying');
     if (!present(run.runId) && !['queued', 'waiting', 'paused'].includes(String(run.status)))
       throw new Error('Task run outcome needs review in its original chat before retrying');
@@ -268,7 +268,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
   }
   if (input.action === 'get_run') {
     const result = await call({ action: 'get_run', taskId: existing.taskId, runId: input.run_id }), run = record(result.run);
-    if (result.action !== 'get_run' || result.taskId !== existing.taskId || run.taskId !== existing.taskId || run.id !== input.run_id || result.agentId !== undefined && result.agentId !== agentId)
+    if (result.action !== 'get_run' || result.taskId !== existing.taskId || run.taskId !== existing.taskId || run.id !== input.run_id || result.employeeId !== undefined && result.employeeId !== employeeId)
       throw new Error('Personal Team task run identity changed');
     if (present(run.chatSessionId)) await verifyChat(run.chatSessionId);
     return { ...base, ticket_id: existing.task.ticketId, task_id: existing.taskId, result };
@@ -294,7 +294,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
   const execution = record(result.execution);
   if (result.action !== 'continue' || result.decision !== 'continued' || result.selectedTaskId !== existing.taskId ||
       result.selectedChatSessionId !== originalSessionId || result.followUpQueued !== true ||
-      Object.keys(execution).length > 0 && (execution.taskId !== existing.taskId || execution.sessionId !== originalSessionId || execution.agentId !== agentId))
+      Object.keys(execution).length > 0 && (execution.taskId !== existing.taskId || execution.sessionId !== originalSessionId || execution.employeeId !== employeeId))
     throw new Error('Follow-up outcome needs review in the original Personal Team task before retrying');
   return { ...base, task_id: existing.taskId, ticket_id: existing.task.ticketId, session_id: originalSessionId, follow_up_queued: true, completion_pending: true };
 }

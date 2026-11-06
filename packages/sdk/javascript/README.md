@@ -26,7 +26,7 @@ const api = new ChatsApi(createIpcApiClient());
 
 async function main() {
   const res = await api.createChat({
-    agentId: 'root-agent',
+    employeeId: 'root-agent',
     initialText: 'Hello from @aglit-ai/sdk-javascript',
   });
   console.log('chat id', res.data?.chat?.id);

@@ -55,6 +55,8 @@ export class CustomerMacFactoryConsumer {
   private readonly desktopCredentials: CustomerMacDesktopCredentialStore;
   private desktop?: { context: CustomerMacDesktopContext; enrolled: CustomerMacDesktopEnrollment };
   private display?: { child: ChildProcess; capture: PrivateTartVncCapture };
+  private currentChild(): CustomerMacFactoryConsumer['child'] { return this.child; }
+  private currentDisplay(): CustomerMacFactoryConsumer['display'] { return this.display; }
   private firstDesktop?: CustomerMacFirstDesktop;
   private desktopDeadline?: number;
   private desktopBusy = false;
@@ -988,12 +990,14 @@ export class CustomerMacFactoryConsumer {
             for (;;) {
               if (performance.now() >= deadline || this.signal.aborted) throw new Error('Original cold-start deadline expired');
               try { await channel(deadline); break; }
-              catch (error) { if (!this.child || this.child.exitCode !== null || this.revoked) throw error; await new Promise(resolve => setTimeout(resolve, Math.min(250, deadline - performance.now()))); }
+              catch (error) { const child = this.currentChild(); if (!child || child.exitCode !== null || this.revoked) throw error; await new Promise(resolve => setTimeout(resolve, Math.min(250, deadline - performance.now()))); }
             }
-            if (this.child !== transition.newChild || this.transition !== transition) throw new Error('Same-clone cold-start process changed');
+            const currentChild = this.currentChild();
+            if (currentChild !== transition.newChild || this.transition !== transition) throw new Error('Same-clone cold-start process changed');
             this.transition = undefined; await pending.assertLive();
-            if (!this.display || this.display.child !== this.child) throw new Error('Fresh private display required');
-            return this.display.capture.take(Math.max(1, Math.min(180000, Math.floor(deadline - performance.now()))));
+            const currentDisplay = this.currentDisplay();
+            if (!currentDisplay || currentDisplay.child !== currentChild) throw new Error('Fresh private display required');
+            return currentDisplay.capture.take(Math.max(1, Math.min(180000, Math.floor(deadline - performance.now()))));
           } catch (error) { await this.revokePending(); throw error; }
           finally { if (this.transition === transition) this.transition = undefined; }
         },

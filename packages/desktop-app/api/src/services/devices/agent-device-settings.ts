@@ -14,7 +14,7 @@ import { resolveEmployeeDeviceInventory, type RegisteredDeviceScope } from './re
 const namespace = 'employee-phone-attachments';
 const catalog = managedRuntimeCatalog as unknown as RegisteredDeviceCatalog;
 export type Attachment = {
-  employeeId: string; agentId: string; primaryLaptopDeviceId: string;
+   employeeId: string; primaryLaptopDeviceId: string;
   device: RegisteredDeviceDescriptor;
   connection: Exclude<RegisteredDeviceConnection, { transport: 'desktop' }>;
 };
@@ -44,7 +44,7 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   const current = normalizeRegisteredDeviceCatalog(registry);
   const merged = assignments.map(entry => ({ ...entry, additionalDeviceIds: [...entry.additionalDeviceIds] }));
   for (const phone of phones) {
-    const employee = merged.find(entry => entry.employeeId === phone.employeeId && entry.agentId === phone.agentId &&
+    const employee = merged.find(entry => entry.employeeId === phone.employeeId &&
       (entry.primaryLaptopDeviceId === undefined || entry.primaryLaptopDeviceId === phone.primaryLaptopDeviceId));
     if (!employee || !['ios_bridge', 'adb', 'app'].includes(phone.connection?.transport) ||
         phone.connection.hostDeviceId !== phone.primaryLaptopDeviceId ||
@@ -143,7 +143,7 @@ export function detachAgentDevice(storage: FileStorageManager, scope: DeviceSett
       throw new DeviceSettingsError('The primary computer cannot be removed here.', 409);
     const phones = await read(storage, scope.workspaceId);
     const phone = phones.find(entry => entry.device.deviceId === deviceId);
-    if (phone && (phone.employeeId !== assignment.employeeId || phone.agentId !== scope.agentId ||
+    if (phone && (phone.employeeId !== assignment.employeeId || phone.employeeId !== scope.employeeId ||
         phone.primaryLaptopDeviceId !== scope.primaryLaptopDeviceId))
       throw new DeviceSettingsError('Original peripheral owner required.', 409);
     if (!phone && assignment.additionalDeviceIds.includes(deviceId))
@@ -180,7 +180,7 @@ export function registerAgentDevice(storage: FileStorageManager, scope: DeviceSe
     const phones = await read(storage, scope.workspaceId);
     const existing = phones.findIndex(entry => entry.device.deviceId === device.device.deviceId);
     if (existing >= 0 && (phones[existing].employeeId !== assignment.employeeId ||
-        phones[existing].agentId !== scope.agentId || phones[existing].primaryLaptopDeviceId !== scope.primaryLaptopDeviceId ||
+        phones[existing].employeeId !== scope.employeeId || phones[existing].primaryLaptopDeviceId !== scope.primaryLaptopDeviceId ||
         phones[existing].connection.transport !== 'app'))
       throw new DeviceSettingsError('Original device owner required.', 409);
     if (existing < 0 && (phones.length >= 160 || registry.devices.some(entry => entry.descriptor.deviceId === device.device.deviceId) ||

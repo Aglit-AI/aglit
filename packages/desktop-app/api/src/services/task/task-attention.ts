@@ -33,13 +33,13 @@ export function projectTaskAttention(task: Task, state: AttentionSessionState = 
     reasons.push('blocked');
   if (failed) reasons.push('errored');
   if (!reasons.length) return undefined;
-  const ownerAgentId =
-    task.delegatedExecution?.employeeAgentId ?? task.sequence?.tool?.config?.agentId;
+  const ownerEmployeeId =
+    task.delegatedExecution?.employeeId ?? task.sequence?.tool?.config?.employeeId;
   return {
     taskId: task.id,
     ...(task.ticketId ? { ticketId: task.ticketId } : {}),
     name: task.name,
-    ...(ownerAgentId ? { ownerAgentId } : {}),
+    ...(ownerEmployeeId ? { ownerEmployeeId } : {}),
     reasons,
     reason:
       task.waitingReason ||

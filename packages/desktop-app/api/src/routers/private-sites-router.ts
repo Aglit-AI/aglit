@@ -36,7 +36,12 @@ export function validatePrivateSiteRequest(value: unknown): PrivateSiteRequest {
       decodedPath === '/_sites' || decodedPath.startsWith('/_sites/') || decodedPath === '/remote-access/api' ||
       decodedPath.startsWith('/remote-access/api/')) throw new Error('Reserved site path');
   if (Buffer.from((body.bodyBase64 as string) ?? '', 'base64').byteLength > REQUEST_LIMIT) throw new Error('Site request too large');
-  return body as PrivateSiteRequest;
+  return {
+    method: body.method as PrivateSiteRequest['method'],
+    path: body.path,
+    headers: body.headers as Record<string, string>,
+    ...(typeof body.bodyBase64 === 'string' ? { bodyBase64: body.bodyBase64 } : {}),
+  };
 }
 
 async function readBounded(response: globalThis.Response): Promise<Buffer> {
@@ -74,8 +79,8 @@ export function createPrivateSitesRouter(): Router {
     }
     const name = req.params.site_name;
     const deviceId = getLocalSessionDeviceId();
-    if (Object.keys(req.query).some(key => !['deviceId', 'agentId'].includes(key)) ||
-        req.query.deviceId !== deviceId || typeof req.query.agentId !== 'string' || !req.query.agentId) {
+    if (Object.keys(req.query).some(key => !['deviceId', 'employeeId'].includes(key)) ||
+        req.query.deviceId !== deviceId || typeof req.query.employeeId !== 'string' || !req.query.employeeId) {
       return res.status(400).json({ error: 'Invalid or unknown site routing inputs' });
     }
     const admittedDeviceId = remote.authorizedSessionEventScope?.deviceId;
@@ -84,9 +89,9 @@ export function createPrivateSitesRouter(): Router {
     }
     try {
       const assignment = await resolveKeyBoundEmployeeScope(container.resolve(FileStorageManager), deviceId);
-      const selectedAgent = remote.agentId;
+      const selectedAgent = remote.employeeId;
       if (!assignment || assignment.deviceId !== deviceId || getLocalSessionDeviceId() !== deviceId ||
-          selectedAgent !== assignment.agentId || req.query.agentId !== assignment.agentId) {
+          selectedAgent !== assignment.employeeId || req.query.employeeId !== assignment.employeeId) {
         return res.status(403).json({ error: 'Assigned site workspace scope required' });
       }
     } catch {

@@ -6,7 +6,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 
 export type ViewedUpdateScope = {
   deviceId: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
 };
 
@@ -22,7 +22,7 @@ export const participantReceiptKey = (email: string): string => {
 };
 
 const namespace = (scope: ViewedUpdateScope): string => {
-  const parts = [scope.deviceId, scope.agentId, scope.sessionId];
+  const parts = [scope.deviceId, scope.employeeId, scope.sessionId];
   if (parts.some(part => !part.trim())) throw new Error('Explicit chat scope required');
   return `chat-viewed-updates/${digest(parts)}`;
 };
@@ -55,7 +55,7 @@ export class ParticipantViewedUpdates {
         // Adopt the old opaque journal using trusted configuration only. Saved
         // chat/task fields and caller hints cannot select a historical journal.
         const previous = `chat-viewed-updates/${digest([
-          scope.deviceId, configurationId, scope.agentId, scope.sessionId,
+          scope.deviceId, configurationId, scope.employeeId, scope.sessionId,
         ])}`;
         const keys = await this.storage.list(previous);
         if (keys.length > 5000) throw new Error('Chat receipt migration exceeds its bounded journal');

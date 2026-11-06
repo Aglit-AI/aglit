@@ -3,7 +3,7 @@ import type { ChatUIMode, LiveStream } from '@aglit-ai/types';
 import { isPrivateNativeRuntimeView } from '../api/private-native-runtime';
 import type { View } from '../stores/pageStore';
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
-import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
+import { ROOT_EMPLOYEE_ID } from '../components/chat/dialog/types';
 import { openWindowedEmployeeChat } from '../components/employeeChatLinkNavigation';
 import { readMetaContent } from '../config/api-auth-storage';
 import { isRemoteDevHostLocation, matchRemoteRoute } from '../config/remote-route-paths';
@@ -105,7 +105,7 @@ export function syncRemoteScopedUrlForView(
       deviceId: routeFromLocation.deviceId,
       view: 'chat',
       sessionId: routeFromLocation.sessionId,
-      agentId: state.agentId,
+      employeeId: state.employeeId,
     });
     return;
   }
@@ -115,13 +115,13 @@ export function syncRemoteScopedUrlForView(
   updateRoute({
     view: surface,
     sessionId: shouldKeepSessionContext ? state.sessionId : null,
-    agentId: shouldKeepSessionContext ? state.agentId : null,
+    employeeId: shouldKeepSessionContext ? state.employeeId : null,
   });
 }
 
 export function notifyRemoteChatSessionChanged(
   sessionId: string | null,
-  agentId: string | null
+  employeeId: string | null
 ): void {
   if (typeof window === 'undefined') {
     return;
@@ -130,7 +130,7 @@ export function notifyRemoteChatSessionChanged(
   const message = {
     type: 'remoteChatSessionChanged',
     sessionId,
-    agentId,
+    employeeId,
   };
   try {
     const bridge = (
@@ -157,7 +157,7 @@ export interface RemoteChatTerminalSessionDescriptor {
   sessionId: string;
   streamId: string;
   terminalSessionId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
 }
 
 const REMOTE_CHAT_PREFERRED_SURFACE_PREFIX = 'aglit.remoteChat.preferredSurface:';
@@ -290,7 +290,7 @@ export function setPreferredRemoteChatTerminalSession(
     sessionId: descriptor.sessionId?.trim() || trimmedSessionId,
     streamId,
     terminalSessionId: descriptor.terminalSessionId?.trim() || streamId,
-    agentId: descriptor.agentId?.trim() || null,
+    employeeId: descriptor.employeeId?.trim() || null,
   };
   try {
     window.sessionStorage.setItem(
@@ -331,8 +331,8 @@ export function readPreferredRemoteChatTerminalSession(
         typeof parsed.terminalSessionId === 'string' && parsed.terminalSessionId.trim()
           ? parsed.terminalSessionId.trim()
           : streamId,
-      agentId:
-        typeof parsed.agentId === 'string' && parsed.agentId.trim() ? parsed.agentId.trim() : null,
+      employeeId:
+        typeof parsed.employeeId === 'string' && parsed.employeeId.trim() ? parsed.employeeId.trim() : null,
     };
   } catch {
     return null;
@@ -343,7 +343,7 @@ export function navigateToRemoteScopedChatSession(
   sessionId: string,
   options?: {
     mode?: ChatUIMode;
-    agentId?: string;
+    employeeId?: string;
     deviceId?: string | null;
     fullScreen?: boolean;
   }
@@ -352,7 +352,7 @@ export function navigateToRemoteScopedChatSession(
   if (isPrivateNativeRuntimeView()) {
     const trimmedSessionId = sessionId.trim();
     if (!trimmedSessionId) return;
-    const trimmedAgentId = typeof options?.agentId === 'string' ? options.agentId.trim() : '';
+    const trimmedEmployeeId = typeof options?.employeeId === 'string' ? options.employeeId.trim() : '';
     // The native bridge owns the guest; its employee alias stays in chat state,
     // while in-app navigation must not start remote device bootstrap.
     state.pushRoute({
@@ -360,8 +360,8 @@ export function navigateToRemoteScopedChatSession(
       view: 'chat',
       sessionId: trimmedSessionId,
       mode: options?.mode === 'voice' ? 'voice' : 'text',
-      agentId: trimmedAgentId === ROOT_AGENT_ID ? null : trimmedAgentId || null,
-      sessionInitAgentId: trimmedAgentId || null,
+      employeeId: trimmedEmployeeId === ROOT_EMPLOYEE_ID ? null : trimmedEmployeeId || null,
+      sessionInitEmployeeId: trimmedEmployeeId || null,
     });
     return;
   }
@@ -378,7 +378,7 @@ export function navigateToRemoteScopedChatSession(
   if (!trimmedSessionId) {
     return;
   }
-  const trimmedAgentId = typeof options?.agentId === 'string' ? options.agentId.trim() : '';
+  const trimmedEmployeeId = typeof options?.employeeId === 'string' ? options.employeeId.trim() : '';
   if (!options?.fullScreen && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
     openWindowedEmployeeChat(deviceId, trimmedSessionId);
     return;
@@ -388,11 +388,11 @@ export function navigateToRemoteScopedChatSession(
     view: 'chat',
     sessionId: trimmedSessionId,
     mode: options?.mode === 'voice' ? 'voice' : 'text',
-    agentId: trimmedAgentId === ROOT_AGENT_ID ? null : trimmedAgentId || null,
-    sessionInitAgentId: trimmedAgentId || null,
+    employeeId: trimmedEmployeeId === ROOT_EMPLOYEE_ID ? null : trimmedEmployeeId || null,
+    sessionInitEmployeeId: trimmedEmployeeId || null,
   });
   notifyRemoteChatSessionChanged(
     trimmedSessionId,
-    trimmedAgentId === ROOT_AGENT_ID ? null : trimmedAgentId || null
+    trimmedEmployeeId === ROOT_EMPLOYEE_ID ? null : trimmedEmployeeId || null
   );
 }

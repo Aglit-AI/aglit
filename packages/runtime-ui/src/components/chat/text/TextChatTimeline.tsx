@@ -1669,7 +1669,7 @@ interface TextChatTimelineProps {
   deviceId?: string | null;
   // Primary identifiers - component fetches data from stores
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   /** Durable todo records used to restore completion proof cards after refresh. */
   todos?: SessionTodoItem[];
 
@@ -1728,7 +1728,7 @@ interface TextChatTimelineProps {
     chatSurface?: string;
     chatMode?: 'text' | 'voice';
     sessionId?: string | null;
-    agentId?: string | null;
+    employeeId?: string | null;
   };
 }
 
@@ -1776,7 +1776,7 @@ const SubtasksDialog = memo(function SubtasksDialog({
     setLoadError(null);
     setLoadingSessionId(subtask.childSessionId);
     try {
-      const result = await getRuntimeAPI().getChat(subtask.childSessionId, subtask.childAgentId, {
+      const result = await getRuntimeAPI().getChat(subtask.childSessionId, subtask.childEmployeeId, {
         includeMessages: true,
         includeToolExecutions: true,
         includeFullToolData: false,
@@ -1885,7 +1885,7 @@ const SubtasksDialog = memo(function SubtasksDialog({
           const isLoading = loadingSessionId === subtask.childSessionId;
           return (
             <button
-              key={`${subtask.childAgentId}:${subtask.childSessionId}`}
+              key={`${subtask.childEmployeeId}:${subtask.childSessionId}`}
               type="button"
               onClick={() => void openSubtask(subtask)}
               className="flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left transition hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-neutral-300"
@@ -2281,7 +2281,7 @@ export function getMemoizedCollapsedTimelineFromSession(
   options?: TimelineBuildOptions
 ): TextChatTimelineItem[] {
   const items = getMemoizedBuiltTimelineItems(session, options);
-  return getMemoizedCollapsedTimelineItems(items, session?.toolExecutions, session?.agentId);
+  return getMemoizedCollapsedTimelineItems(items, session?.toolExecutions, session?.employeeId);
 }
 
 /** Build each normal timeline before merging, so tools never attach to another speaker. */
@@ -2291,7 +2291,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   deviceId,
   // Primary identifiers
   sessionId,
-  agentId,
+  employeeId,
   todos,
   sessionProp,
   agentOverride = null,
@@ -2351,7 +2351,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const now = new Date();
     return {
       id: sessionId,
-      agentId,
+      employeeId,
       agentName: '',
       sessionPath: '',
       startTime: now,
@@ -2361,7 +2361,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       toolExecutions: [],
       sessionContext: {},
     };
-  }, [sessionProp, storeConversation, sessionId, agentId]);
+  }, [sessionProp, storeConversation, sessionId, employeeId]);
 
   // ============================================================================
   // Store reads - agent data
@@ -2369,8 +2369,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // ============================================================================
   const agents = useAgentStore(state => state.agents);
   const agentFromStore = useMemo(
-    () => agents.find(a => a.id === agentId) ?? null,
-    [agents, agentId]
+    () => agents.find(a => a.id === employeeId) ?? null,
+    [agents, employeeId]
   );
   const agent = agentOverride ?? agentFromStore;
 
@@ -2378,9 +2378,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     // The loaded conversation owns its speaker identity. A workspace/agent overlay
     // can still contain the previously selected employee while auth refreshes.
     if (session.agentName) return session.agentName;
-    if (agent?.id === session.agentId && agent.name) return agent.name;
+    if (agent?.id === session.employeeId && agent.name) return agent.name;
     return null;
-  }, [agent?.id, agent?.name, session.agentId, session.agentName]);
+  }, [agent?.id, agent?.name, session.employeeId, session.agentName]);
 
   // Get user info for variable substitution in streaming text
   const { user } = useAuth();
@@ -2432,12 +2432,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       analyticsContext ?? {
         chatMode: voiceSessionState?.isVoiceMode ? ('voice' as const) : ('text' as const),
         sessionId: session.id ?? sessionId,
-        agentId: session.agentId ?? agentId,
+        employeeId: session.employeeId ?? employeeId,
       },
     [
-      agentId,
+      employeeId,
       analyticsContext,
-      session.agentId,
+      session.employeeId,
       session.id,
       sessionId,
       voiceSessionState?.isVoiceMode,
@@ -2446,11 +2446,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const effectiveFilteredExamplePhrases =
     filteredExamplePhrases ?? voiceSessionState?.textTimelineExamplePhrases ?? [];
   const analyticsSessionId = effectiveAnalyticsContext?.sessionId ?? session.id ?? sessionId;
-  const analyticsAgentId = effectiveAnalyticsContext?.agentId ?? session.agentId ?? agentId;
+  const analyticsEmployeeId = effectiveAnalyticsContext?.employeeId ?? session.employeeId ?? employeeId;
   const toolPreviewScope = useMemo(() => {
     const scopedSessionId = session.id ?? sessionId;
-    return scopedSessionId ? { agentId: session.agentId ?? agentId, sessionId: scopedSessionId, deviceId } : null;
-  }, [session.id, session.agentId, sessionId, agentId, deviceId]);
+    return scopedSessionId ? { employeeId: session.employeeId ?? employeeId, sessionId: scopedSessionId, deviceId } : null;
+  }, [session.id, session.employeeId, sessionId, employeeId, deviceId]);
 
   const trackTimelineEvent = useCallback(
     (eventName: string, params?: Record<string, unknown>) => {
@@ -2458,12 +2458,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         chat_surface: effectiveAnalyticsContext?.chatSurface,
         chat_mode: effectiveAnalyticsContext?.chatMode,
         session_id: analyticsSessionId || undefined,
-        agent_id: analyticsAgentId || undefined,
+        employee_id: analyticsEmployeeId || undefined,
         ...params,
       });
     },
     [
-      analyticsAgentId,
+      analyticsEmployeeId,
       effectiveAnalyticsContext?.chatMode,
       effectiveAnalyticsContext?.chatSurface,
       analyticsSessionId,
@@ -2744,7 +2744,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const collapsed = getMemoizedCollapsedTimelineItems(
       items,
       stableToolExecutions,
-      session?.agentId
+      session?.employeeId
     );
     if (!conversationOnly || effectiveShowHiddenMessages) return collapsed;
     // Mini-chats use the same current thinking card as full chat. Only older
@@ -2766,7 +2766,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [
     items,
     stableToolExecutions,
-    session?.agentId,
+    session?.employeeId,
     conversationOnly,
     effectiveShowHiddenMessages,
     hidePrewarmGreeting,
@@ -3420,14 +3420,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
       try {
         const offset = resolveToolExecutionOffset(tool);
-        const targetAgentId = session.agentId || agentId;
-        if (!targetAgentId) {
+        const targetEmployeeId = session.employeeId || employeeId;
+        if (!targetEmployeeId) {
           return;
         }
         const fetchToolWindow = async (limit: number, requestedOffset?: number) =>
           getRuntimeAPI().getChat(
             session.id,
-            targetAgentId,
+            targetEmployeeId,
             {
               includeMessages: false,
               includeToolExecutions: true,
@@ -3477,7 +3477,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         delete fullToolHydrationInflightRef.current[toolExecutionId];
       }
     },
-    [agentId, deviceId, resolveToolExecutionOffset, session.agentId, session.id]
+    [employeeId, deviceId, resolveToolExecutionOffset, session.employeeId, session.id]
   );
 
   const handleToolBadgeClick = useCallback(
@@ -4223,15 +4223,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const userActionCardElement = (
     <>
     {session.pausedAction?.type === 'manual' && session.pausedAction.status === 'pending' &&
-      session.pausedAction.agentId === agentId && session.pausedAction.sessionId === sessionId &&
+      session.pausedAction.employeeId === employeeId && session.pausedAction.sessionId === sessionId &&
       session.pausedAction.userInputRequest ? (
         <div className={timelineMessagePaddingClass}>
           <NativeUserInputCard key={session.pausedAction.id}
             request={session.pausedAction.userInputRequest}
             onAnswer={async userInputAnswers => {
               const result = await getRuntimeAPI().approvePendingTool(session.pausedAction!.id, {
-                agentId, sessionId, userInputAnswers,
-                ...(deviceId ? { ownerScope: { deviceId, agentId } } : {}),
+                employeeId, sessionId, userInputAnswers,
+                ...(deviceId ? { ownerScope: { deviceId, employeeId } } : {}),
               });
               if (!result.success) throw new Error('The question is no longer waiting for an answer.');
             }} />

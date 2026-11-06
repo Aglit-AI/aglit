@@ -67,16 +67,16 @@ def validate_plan(plan):
     if plan['kind'] != 'aglit-offline-codex-import-plan-v1':
         raise ValueError('Unsupported import plan')
     owner = plan['owner']
-    closed(owner, ('deviceId', 'agentId', 'accountNamespace', 'profileRoot', 'employeeRoot'))
+    closed(owner, ('deviceId', 'employeeId', 'accountNamespace', 'profileRoot', 'employeeRoot'))
     if any(not isinstance(owner[k], str) or not owner[k].strip() for k in owner):
         raise ValueError('Original owner binding is required')
-    if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', owner['agentId']):
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', owner['employeeId']):
         raise ValueError('Invalid original employee binding')
     profile = Path(owner['profileRoot'])
     if not profile.is_absolute() or profile.resolve() != profile:
         raise ValueError('Original profile must already be resolved')
     employee = beneath(owner['employeeRoot'], profile)
-    if employee != profile / 'agents' / owner['agentId']:
+    if employee != profile / 'agents' / owner['employeeId']:
         raise ValueError('Employee root conflicts with the original profile')
     if not isinstance(plan['entries'], list) or not 1 <= len(plan['entries']) <= 100:
         raise ValueError('An explicit bounded list of sources is required')
@@ -106,7 +106,7 @@ def validate_plan(plan):
         if total_bytes > MAX_SOURCE_BYTES:
             raise ValueError('Plan exceeds the bounded in-memory conversion budget')
         refs = entry.get('artifactReferences', [])
-        if not isinstance(refs, list) or any(not isinstance(r, str) or not r.startswith('/session-assets/' + owner['agentId'] + '/') or '?' in r or '#' in r for r in refs):
+        if not isinstance(refs, list) or any(not isinstance(r, str) or not r.startswith('/session-assets/' + owner['employeeId'] + '/') or '?' in r or '#' in r for r in refs):
             raise ValueError('Only original session-scoped artifact references are retained')
     return employee
 
@@ -172,7 +172,7 @@ def convert_owner_plan(plan, upstream_source):
             raise ValueError('Missing tool IDs require a qualified deterministic repair plan')
         if session.source_sha256 != entry['sourceSha256'] or source_snapshot(source, entry['sourceFormat'])[0] != entry['sourceSha256']:
             raise ValueError('Source changed during conversion')
-        identity = json.dumps([owner['deviceId'], owner['agentId'], owner['accountNamespace'], entry['sourceFormat'], str(source), session.session_id], separators=(',', ':'))
+        identity = json.dumps([owner['deviceId'], owner['employeeId'], owner['accountNamespace'], entry['sourceFormat'], str(source), session.session_id], separators=(',', ':'))
         target_id = str(uuid.uuid5(UUID_NAMESPACE, identity))
         timestamp_fallback = not valid_time(session.started_at)
         if timestamp_fallback:
@@ -184,7 +184,7 @@ def convert_owner_plan(plan, upstream_source):
                         artifactReferences=entry.get('artifactReferences', []), nativeIndexAuthority='codex',
                         nativeBindingVerified=False, sourceTimestampFallback=timestamp_fallback,
                         targetBindingProposal={'version': 1, 'originalDeviceId': owner['deviceId'],
-                            'agentId': owner['agentId'], 'accountNamespace': owner['accountNamespace'],
+                            'employeeId': owner['employeeId'], 'accountNamespace': owner['accountNamespace'],
                             'threadId': target_id, 'originalCodexHome': entry['targetHome'], 'rolloutPath': str(target)},
                         limitations=['Private reasoning and runtime configuration are not migrated.',
                                      'Legacy tool records may not appear as native UI items.',

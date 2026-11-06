@@ -13,7 +13,7 @@ RSpec.describe 'CreateChat' do
     config.base_path = base if base && !base.empty?
     api = Agate::ChatsApi.new(Agate::ApiClient.new(config))
 
-    body = Agate::CreateChatRequest.new(agentId: 'root-agent', initialText: 'Hello from sdk-ruby test')
+    body = Agate::CreateChatRequest.new(employeeId: 'root-agent', initialText: 'Hello from sdk-ruby test')
     resp = api.create_chat(body)
     expect(resp).not_to be_nil
   end

@@ -60,7 +60,7 @@ export async function prepareAppDevice(scope: DeviceSettingsScope, input: Record
   if (controlInterface.inputs.some(input => ['move','mouseDown','mouseUp','mouseDrag','click','drag','scroll'].includes(input))) capabilities.push('pointer_input');
   if (controlInterface.inputs.some(input => ['type','key','clipboard'].includes(input))) capabilities.push('text_input');
   const deviceId = 'device-app-' + createHash('sha256').update(connection.hostDeviceId + ':' + input.device_key).digest('hex').slice(0,24);
-  return {employeeId:'',agentId:scope.agentId,primaryLaptopDeviceId:scope.primaryLaptopDeviceId,connection,
+  return {employeeId:scope.employeeId,primaryLaptopDeviceId:scope.primaryLaptopDeviceId,connection,
     device:projectRegisteredDevice({deviceId,displayName:input.display_name.trim(),kind:input.kind,
       platform:'other',capabilities,controlInterface})};
 }
@@ -75,7 +75,7 @@ export async function discoverAppDeviceSurfaces(scope: DeviceSettingsScope, regi
     if (!device) continue;
     try {
       await scope.assertCurrent(); await registeredAppWindow(runtime.connection);
-      found.push({employeeId:'',agentId:scope.agentId,primaryLaptopDeviceId:scope.primaryLaptopDeviceId,
+      found.push({employeeId:scope.employeeId,primaryLaptopDeviceId:scope.primaryLaptopDeviceId,
         connection:runtime.connection,device:{...projectRegisteredDevice(device),availability:'online'}});
     } catch { /* Closed control windows remain registered and visibly offline. */ }
   }

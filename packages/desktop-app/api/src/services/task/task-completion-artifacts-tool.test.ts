@@ -29,7 +29,7 @@ jest.mock('../tool/first-party-providers/system/tools/workspace-scope', () => ({
   resolveWorkspaceScope: async () => ({ workspaceId: 'workspace-a', workspaceIdSource: 'session' }),
 }));
 jest.mock('./task-scheduler-service', () => ({
-  getConfiguredTaskAgentId: (task: any) => task?.sequence?.tool?.config?.agentId,
+  getConfiguredTaskEmployeeId: (task: any) => task?.sequence?.tool?.config?.employeeId,
   TaskSchedulerService: class TaskSchedulerService {},
 }));
 jest.mock('../agent/agent-management-service', () => ({
@@ -90,7 +90,7 @@ describe('completion results isolation and acceptance', () => {
       trigger: [],
       delegatedExecution: {
         role: 'manager',
-        managerAgentId: 'manager',
+        managerEmployeeId: 'manager',
         employeeId: 'employee',
         reportedStatus: 'running',
       },
@@ -107,7 +107,7 @@ describe('completion results isolation and acceptance', () => {
         status: 'completed',
         completion_artifacts: [artifact],
       } as any,
-      { agentId: 'manager', sessionId: 'manager-session' } as any
+      { employeeId: 'manager', sessionId: 'manager-session' } as any
     );
     expect(result.isError).toBe(true);
     expect(service.updateTask).not.toHaveBeenCalled();

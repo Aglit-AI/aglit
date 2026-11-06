@@ -41,12 +41,12 @@ import { resolveAglitReferenceAccessByApiKey } from '../services/package/aglit-r
 import {
   getManagedResourcesSnapshot,
   getManagedWorkspaceDeviceAssignments,
-  resolveManagedWorkspacePrimaryAgentId,
+  resolveManagedWorkspacePrimaryEmployeeId,
 } from '../services/workspace/workspace-service';
 import {
   verifyRemoteWorkerEmailIdentity,
 } from '../utils/remote-worker-identity';
-import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware';
+import { getResolvedEmployeeId, SubdomainRequest } from './subdomain-resolver-middleware';
 import { loadChatResources } from '../routers/remote-access-assets-server';
 import {
   isRemoteAccessAgentOptionalPath,
@@ -90,11 +90,11 @@ export type RemoteAccessSecurityMode = 'mcp' | 'remote';
 export interface RemoteAccessRequest extends SubdomainRequest {
   /** Native installation owner; never accepted from JSON or routing headers. */
   authorizedAgentSettingsScope?: Readonly<{
-    agentId: string; primaryLaptopDeviceId: string; assertCurrent(): Promise<void>;
+    employeeId: string; primaryLaptopDeviceId: string; assertCurrent(): Promise<void>;
   }>;
   /** Minted after owner authentication against the enrolled workspace and key. */
   authorizedDeviceSettingsScope?: Readonly<{
-    workspaceId: string; agentId: string; primaryLaptopDeviceId: string;
+    workspaceId: string; employeeId: string; primaryLaptopDeviceId: string;
     assertCurrent(): Promise<void>;
   }>;
   /** Minted only after human authentication, canonical session and registered-device admission. */
@@ -102,7 +102,7 @@ export interface RemoteAccessRequest extends SubdomainRequest {
   authorizedApprovalOversight?: {
     deviceId: string;
     workspaceId: string;
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     actorEmail: string;
   };
@@ -111,7 +111,7 @@ export interface RemoteAccessRequest extends SubdomainRequest {
   /** Minted only by this consolidated middleware for participant receipt routes. */
   authorizedViewedUpdate?: {
     deviceId: string;
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     participantEmail: string;
   };
@@ -121,7 +121,7 @@ export interface RemoteAccessRequest extends SubdomainRequest {
     deviceId: string;
     /** Installed by consolidated session authorization; absent means deny attention. */
     canAccessAttention?: (input: {
-      agentId: string;
+      employeeId: string;
       sessionId: string;
       recipientEmails: readonly string[];
     }) => boolean;
@@ -133,7 +133,7 @@ export interface RemoteAccessRequest extends SubdomainRequest {
     primaryLaptopDeviceId: string;
     connection: import('@aglit-ai/types/device-registration').RegisteredDeviceConnection;
   };
-  agentId?: string;
+  employeeId?: string;
   agent?: any;
   remoteUser?: {
     email: string;
@@ -182,8 +182,8 @@ const timingMs = (startedAt: number): number => Date.now() - startedAt;
 
 const MCP_COMPAT_TOKEN_HEADERS = ['x-aglit-authorization', 'authorization'];
 const MCP_COMPAT_TOKEN_COOKIES = ['aglit_access_token'];
-const DEFAULT_REMOTE_AGENT_ID =
-  (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() || 'root-agent';
+const DEFAULT_REMOTE_EMPLOYEE_ID =
+  (process.env.REMOTE_DEMO_EMPLOYEE_ID || 'root-agent').trim() || 'root-agent';
 const DEFAULT_REMOTE_WORKSPACE_ID = 'default';
 const DEFAULT_DEMO_DOMAIN_ROOT =
   process.env.NODE_ENV === 'production' ? 'demo.aglit.ai' : 'localhost';
@@ -196,7 +196,7 @@ const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
 const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
 const WORKER_API_KEY_IDENTITY_EMAIL = 'api-key@aglit.ai';
 const WORKSPACE_AGENT_TIMEOUT_MS = 1_500;
-const INVALID_AGENT_ID_PREFIXES = ['vm-device:'];
+const INVALID_EMPLOYEE_ID_PREFIXES = ['vm-device:'];
 const VERBOSE_REMOTE_AUTH_LOGS = process.env.AGLIT_REMOTE_AUTH_VERBOSE_LOGS === '1';
 type SignatureSource = 'header' | 'query' | null;
 interface SignatureInfo {
@@ -278,7 +278,7 @@ function normalizeHeaderValue(value?: string | string[]): string | null {
   return trimmed ? trimmed : null;
 }
 
-function normalizeAgentId(value: string): string {
+function normalizeEmployeeId(value: string): string {
   const trimmed = value.trim();
   const atIndex = trimmed.lastIndexOf('@');
   if (atIndex <= 0 || atIndex === trimmed.length - 1) {
@@ -287,14 +287,14 @@ function normalizeAgentId(value: string): string {
   return trimmed.slice(0, atIndex);
 }
 
-const isInvalidAgentIdCandidate = (agentId: string): boolean => {
-  const trimmed = agentId.trim();
-  return INVALID_AGENT_ID_PREFIXES.some(prefix => trimmed.startsWith(prefix));
+const isInvalidEmployeeIdCandidate = (employeeId: string): boolean => {
+  const trimmed = employeeId.trim();
+  return INVALID_EMPLOYEE_ID_PREFIXES.some(prefix => trimmed.startsWith(prefix));
 };
 
-const PLACEHOLDER_REMOTE_AGENT_IDS = new Set(['root-agent', 'assistant']);
+const PLACEHOLDER_REMOTE_EMPLOYEE_IDS = new Set(['root-agent', 'assistant']);
 
-const isPlaceholderRemoteAgentId = (value: string | null | undefined): boolean => {
+const isPlaceholderRemoteEmployeeId = (value: string | null | undefined): boolean => {
   if (typeof value !== 'string') {
     return true;
   }
@@ -303,36 +303,36 @@ const isPlaceholderRemoteAgentId = (value: string | null | undefined): boolean =
     return true;
   }
   return (
-    PLACEHOLDER_REMOTE_AGENT_IDS.has(normalized) ||
-    normalized === DEFAULT_REMOTE_AGENT_ID.toLowerCase()
+    PLACEHOLDER_REMOTE_EMPLOYEE_IDS.has(normalized) ||
+    normalized === DEFAULT_REMOTE_EMPLOYEE_ID.toLowerCase()
   );
 };
 
-const sanitizeAgentIdCandidate = (value: unknown): string | null => {
+const sanitizeEmployeeIdCandidate = (value: unknown): string | null => {
   if (typeof value !== 'string') {
     return null;
   }
-  const normalized = normalizeAgentId(value);
-  if (!normalized || isInvalidAgentIdCandidate(normalized)) {
+  const normalized = normalizeEmployeeId(value);
+  if (!normalized || isInvalidEmployeeIdCandidate(normalized)) {
     return null;
   }
   return normalized;
 };
 
-const extractAgentIdFromCanonicalRemotePath = (
+const extractEmployeeIdFromCanonicalRemotePath = (
   method: string,
   requestPath: string
 ): string | null => {
   const matchedRoute = matchRoute(method, requestPath, 'remote');
-  return sanitizeAgentIdCandidate(matchedRoute?.params.agentId);
+  return sanitizeEmployeeIdCandidate(matchedRoute?.params.deviceId);
 };
 
-const extractExplicitBodyAgentId = (req: RemoteAccessRequest): string | null => {
+const extractExplicitBodyEmployeeId = (req: RemoteAccessRequest): string | null => {
   const body = req.body;
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return null;
   }
-  return sanitizeAgentIdCandidate((body as { agentId?: unknown }).agentId);
+  return sanitizeEmployeeIdCandidate((body as { employeeId?: unknown }).employeeId);
 };
 
 function extractRemoteUserEmail(req: SubdomainRequest): string | null {
@@ -562,7 +562,7 @@ function extractScopedRemoteBrowserRouteIds(value: string): {
 } {
   const [withoutQuery] = value.split('?');
   const [pathname] = (withoutQuery ?? value).split('#');
-  const match = pathname.match(/^\/employees\/([^/?#]+)(?:\/|$)/);
+  const match = pathname.match(/^\/devices\/([^/?#]+)(?:\/|$)/);
   if (!match?.[1]) {
     return { deviceId: null, workspaceId: null };
   }
@@ -616,19 +616,19 @@ function workspaceReferenceIdMatches(requestedAliases: Set<string>, value: unkno
   );
 }
 
-async function resolveWorkspaceReferenceAgentId(workspaceId: string): Promise<string | null> {
+async function resolveWorkspaceReferenceEmployeeId(workspaceId: string): Promise<string | null> {
   const trimmedWorkspaceId = workspaceId.trim();
   if (!trimmedWorkspaceId) {
     return null;
   }
   if (trimmedWorkspaceId.toLowerCase() === DEFAULT_REMOTE_WORKSPACE_ID) {
-    return DEFAULT_REMOTE_AGENT_ID;
+    return DEFAULT_REMOTE_EMPLOYEE_ID;
   }
 
   try {
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
     return await Promise.race([
-      resolveManagedWorkspacePrimaryAgentId(storageManager, trimmedWorkspaceId),
+      resolveManagedWorkspacePrimaryEmployeeId(storageManager, trimmedWorkspaceId),
       new Promise<null>(resolve => {
         const timer = setTimeout(() => resolve(null), WORKSPACE_AGENT_TIMEOUT_MS);
         timer.unref?.();
@@ -645,12 +645,12 @@ async function resolveWorkspaceReferenceAgentId(workspaceId: string): Promise<st
 }
 
 async function resolveManagedWorkspaceAgentConfig(
-  agentId: string,
+  employeeId: string,
   workspaceId: string
 ): Promise<any | null> {
-  const trimmedAgentId = agentId.trim();
+  const trimmedEmployeeId = employeeId.trim();
   const trimmedWorkspaceId = workspaceId.trim();
-  if (!trimmedAgentId || !trimmedWorkspaceId) {
+  if (!trimmedEmployeeId || !trimmedWorkspaceId) {
     return null;
   }
 
@@ -662,7 +662,7 @@ async function resolveManagedWorkspaceAgentConfig(
     if (agentService?.getManagedAgentForWorkspace) {
       const managedAgent = await agentService.getManagedAgentForWorkspace(
         trimmedWorkspaceId,
-        trimmedAgentId,
+        trimmedEmployeeId,
         { skipProviderHydration: true }
       );
       if (managedAgent) {
@@ -683,21 +683,21 @@ async function resolveManagedWorkspaceAgentConfig(
           : typeof candidate.agent?.id === 'string'
             ? candidate.agent.id.trim()
             : '';
-      return candidateId === trimmedAgentId || candidate.agent?.id === trimmedAgentId;
+      return candidateId === trimmedEmployeeId || candidate.agent?.id === trimmedEmployeeId;
     });
     return entry?.agent ?? null;
   } catch (error) {
     console.warn(
-      `⚠️ [RemoteAccessSec] Failed to resolve managed workspace agent ${trimmedAgentId} for workspace ${trimmedWorkspaceId}:`,
+      `⚠️ [RemoteAccessSec] Failed to resolve managed workspace agent ${trimmedEmployeeId} for workspace ${trimmedWorkspaceId}:`,
       error
     );
     return null;
   }
 }
 
-async function resolveInstalledAgentId(agentId: string): Promise<string | null> {
-  const trimmedAgentId = agentId.trim();
-  if (!trimmedAgentId) {
+async function resolveInstalledEmployeeId(employeeId: string): Promise<string | null> {
+  const trimmedEmployeeId = employeeId.trim();
+  if (!trimmedEmployeeId) {
     return null;
   }
 
@@ -706,7 +706,7 @@ async function resolveInstalledAgentId(agentId: string): Promise<string | null> 
     if (!agentService) {
       return null;
     }
-    const directAgent = await agentService.getAgent(trimmedAgentId, {
+    const directAgent = await agentService.getAgent(trimmedEmployeeId, {
       skipProviderHydration: true,
     });
     if (directAgent?.id) {
@@ -715,14 +715,14 @@ async function resolveInstalledAgentId(agentId: string): Promise<string | null> 
 
     const allAgents = await agentService.getAllAgents(true);
     const importMatch = allAgents.find(candidate => {
-      const importSourceAgentId =
-        typeof (candidate as { importSource?: { agentId?: unknown } }).importSource?.agentId ===
+      const importSourceEmployeeId =
+        typeof (candidate as { importSource?: { employeeId?: unknown } }).importSource?.employeeId ===
           'string' &&
-        (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
+        (candidate as { importSource?: { employeeId?: string } }).importSource!.employeeId!.trim()
           .length > 0
-          ? (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
+          ? (candidate as { importSource?: { employeeId?: string } }).importSource!.employeeId!.trim()
           : null;
-      return importSourceAgentId === trimmedAgentId;
+      return importSourceEmployeeId === trimmedEmployeeId;
     });
     if (importMatch?.id) {
       return importMatch.id;
@@ -733,12 +733,12 @@ async function resolveInstalledAgentId(agentId: string): Promise<string | null> 
         return false;
       }
       const normalizedId = candidate.id.trim();
-      return normalizedId.length > 0 && normalizedId.endsWith(`-${trimmedAgentId}`);
+      return normalizedId.length > 0 && normalizedId.endsWith(`-${trimmedEmployeeId}`);
     });
     return suffixMatch?.id ?? null;
   } catch (error) {
     console.warn(
-      `⚠️ [RemoteAccessSec] Failed to resolve installed agent alias for ${agentId}:`,
+      `⚠️ [RemoteAccessSec] Failed to resolve installed agent alias for ${employeeId}:`,
       error
     );
     return null;
@@ -749,7 +749,7 @@ async function resolveInstalledAgentId(agentId: string): Promise<string | null> 
 async function resolveWorkspaceAgentFromApiKey(
   apiKey: string,
   expectedWorkspaceId: string | null
-): Promise<{ agentId: string; workspaceId: string; aglitAccess: unknown } | null> {
+): Promise<{ employeeId: string; workspaceId: string; aglitAccess: unknown } | null> {
   const trimmedApiKey = apiKey.trim();
   if (!trimmedApiKey) {
     return null;
@@ -772,24 +772,24 @@ async function resolveWorkspaceAgentFromApiKey(
       return null;
     }
 
-    const primaryAssistantAgentId =
-      typeof (aglitAccess as { primaryAssistantAgentId?: unknown })?.primaryAssistantAgentId ===
+    const primaryAssistantEmployeeId =
+      typeof (aglitAccess as { primaryAssistantEmployeeId?: unknown })?.primaryAssistantEmployeeId ===
         'string' &&
-      (aglitAccess as { primaryAssistantAgentId?: string }).primaryAssistantAgentId!.trim().length >
+      (aglitAccess as { primaryAssistantEmployeeId?: string }).primaryAssistantEmployeeId!.trim().length >
         0
-        ? (aglitAccess as { primaryAssistantAgentId: string }).primaryAssistantAgentId.trim()
+        ? (aglitAccess as { primaryAssistantEmployeeId: string }).primaryAssistantEmployeeId.trim()
         : null;
-    const workspaceResolvedAgentId = await resolveWorkspaceReferenceAgentId(workspaceId);
-    const installedPrimaryAssistantAgentId = primaryAssistantAgentId
-      ? await resolveInstalledAgentId(primaryAssistantAgentId)
+    const workspaceResolvedEmployeeId = await resolveWorkspaceReferenceEmployeeId(workspaceId);
+    const installedPrimaryAssistantEmployeeId = primaryAssistantEmployeeId
+      ? await resolveInstalledEmployeeId(primaryAssistantEmployeeId)
       : null;
-    const agentId =
-      workspaceResolvedAgentId || installedPrimaryAssistantAgentId || primaryAssistantAgentId;
-    if (!agentId) {
+    const employeeId =
+      workspaceResolvedEmployeeId || installedPrimaryAssistantEmployeeId || primaryAssistantEmployeeId;
+    if (!employeeId) {
       return null;
     }
 
-    return { agentId, workspaceId, aglitAccess };
+    return { employeeId, workspaceId, aglitAccess };
   } catch (error) {
     console.warn('⚠️ [RemoteAccessSec] Failed to resolve workspace agent from API key:', error);
     return null;
@@ -859,8 +859,8 @@ async function fetchVerifiedGoogleUser(
 /**
  * Get agent config with caching
  */
-async function getCachedAgentConfig(agentId: string): Promise<any> {
-  const cached = agentConfigCache.get(agentId);
+async function getCachedAgentConfig(employeeId: string): Promise<any> {
+  const cached = agentConfigCache.get(employeeId);
   const now = Date.now();
 
   // Return cached if still valid
@@ -878,16 +878,16 @@ async function getCachedAgentConfig(agentId: string): Promise<any> {
     const timer = setTimeout(() => resolve(null), timeoutMs);
     timer.unref?.();
   });
-  const agent = await Promise.race([agentService.getAgent(agentId), timeoutPromise]).catch(
+  const agent = await Promise.race([agentService.getAgent(employeeId), timeoutPromise]).catch(
     () => null
   );
 
   // Update cache
   if (agent) {
-    agentConfigCache.set(agentId, { agent, timestamp: now });
+    agentConfigCache.set(employeeId, { agent, timestamp: now });
   } else {
     // Remove from cache if agent no longer exists
-    agentConfigCache.delete(agentId);
+    agentConfigCache.delete(employeeId);
   }
 
   return agent;
@@ -896,8 +896,8 @@ async function getCachedAgentConfig(agentId: string): Promise<any> {
 /**
  * Clear cached agent config (call when agent is updated)
  */
-export function clearAgentConfigCache(agentId: string): void {
-  agentConfigCache.delete(agentId);
+export function clearAgentConfigCache(employeeId: string): void {
+  agentConfigCache.delete(employeeId);
 }
 
 /**
@@ -941,17 +941,17 @@ export async function registeredDeviceScopeMiddleware(
   }
   const requestedWorkspaceId = extractRequestedWorkspaceId(req);
   const requestedDeviceId = extractRequestedDeviceId(req) ?? customerGuestConsoleReceipt(req)?.deviceId;
-  const agentIds = [req.agentId, req.body?.agentId, req.query?.agentId].filter(
+  const employeeIds = [req.employeeId, req.body?.employeeId, req.query?.employeeId].filter(
     value => value !== undefined && value !== null
   );
   if (
-    agentIds.some(value => typeof value !== 'string' || !value.trim()) ||
-    new Set(agentIds).size > 1
+    employeeIds.some(value => typeof value !== 'string' || !value.trim()) ||
+    new Set(employeeIds).size > 1
   ) {
     res.status(400).json({ error: 'Conflicting or invalid employee agent scope' });
     return;
   }
-  const agentId = typeof agentIds[0] === 'string' ? agentIds[0] : null;
+  const employeeId = typeof employeeIds[0] === 'string' ? employeeIds[0] : null;
   const selectedDeviceIds = [
     req.body?.registeredDeviceId,
     req.query?.registeredDeviceId,
@@ -970,7 +970,7 @@ export async function registeredDeviceScopeMiddleware(
       typeof selectedDeviceId !== 'string' ||
       !selectedDeviceId.trim() ||
       !requestedDeviceId ||
-      !agentId
+      !employeeId
     ) {
       res.status(400).json({
         error: 'Explicit registered device, laptop, and agent scope are required',
@@ -980,7 +980,7 @@ export async function registeredDeviceScopeMiddleware(
     try {
       const storage = container.resolve(FileStorageManager);
       const native = customerGuestConsoleReceipt(req);
-      const local = await customerPhoneScope(storage, agentId);
+      const local = await customerPhoneScope(storage, employeeId);
       const personal = local?.personalOwner;
       const personalCaller = personal && (isAuthenticatedLocalSdkRequest(req) || isNativeHistoryIpcRequest(req) ||
         getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
@@ -990,12 +990,12 @@ export async function registeredDeviceScopeMiddleware(
         await local.scope.assertCurrent();
         if (requestedDeviceId !== local.scope.primaryLaptopDeviceId ||
             requestedDeviceId !== getLocalSessionDeviceId() ||
-            native && native.agentId !== agentId ||
+            native && native.employeeId !== employeeId ||
             requestedWorkspaceId && requestedWorkspaceId !== local.scope.workspaceId)
           throw Error('Original native phone owner required');
         const connection = resolveAssignedDeviceConnection(local.registry, local.assignments, local.scope,
           selectedDeviceId, 'screen_view', local.scope.primaryLaptopDeviceId);
-        req.agentId = agentId;
+        req.employeeId = employeeId;
         req.registeredDeviceTarget = { deviceId: selectedDeviceId, workspaceId: local.scope.workspaceId,
           primaryLaptopDeviceId: local.scope.primaryLaptopDeviceId, connection };
         next(); return;
@@ -1013,12 +1013,12 @@ export async function registeredDeviceScopeMiddleware(
       const connection = resolveAssignedDeviceConnection(
         registeredDeviceCatalogSource,
         assignments,
-        { workspaceId: scope.workspaceId, agentId, primaryLaptopDeviceId: requestedDeviceId },
+        { workspaceId: scope.workspaceId, employeeId, primaryLaptopDeviceId: requestedDeviceId },
         selectedDeviceId,
         'screen_view',
         requestedDeviceId
       );
-      req.agentId = agentId;
+      req.employeeId = employeeId;
       req.registeredDeviceTarget = {
         deviceId: selectedDeviceId,
         workspaceId: scope.workspaceId,
@@ -1092,11 +1092,11 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       // Step 1: Resolve agent ID. Scoped remote surfaces must carry the selected
       // agent in the request body or path; middleware stores the result on the
       // request object and never rewrites URL query params.
-      let agentId: string | null = null;
+      let employeeId: string | null = null;
 
       let requestedWorkspaceId = extractRequestedWorkspaceId(req);
       let requestedDeviceId = extractRequestedDeviceId(req);
-      let resolvedWorkspaceAgentId: string | null = null;
+      let resolvedWorkspaceEmployeeId: string | null = null;
       const publicChatSessionId = mode === 'remote' ? extractPublicChatSessionId(req) : null;
       const workspaceSessionContext =
         mode === 'remote' && publicChatSessionId
@@ -1111,8 +1111,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           (req.query as Record<string, unknown>).workspaceId = workspaceSessionContext.workspaceId;
         }
       }
-      if (!resolvedWorkspaceAgentId && workspaceSessionContext?.agentId) {
-        resolvedWorkspaceAgentId = workspaceSessionContext.agentId;
+      if (!resolvedWorkspaceEmployeeId && workspaceSessionContext?.employeeId) {
+        resolvedWorkspaceEmployeeId = workspaceSessionContext.employeeId;
       }
       if (!requestedDeviceId && typeof workspaceSessionContext?.deviceId === 'string') {
         requestedDeviceId = workspaceSessionContext.deviceId.trim() || null;
@@ -1126,32 +1126,32 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       }
 
       const requiredType: 'mcp' | 'remote' = mode;
-      const queryAgentIdRaw = req.query?.agentId;
-      const rawQueryAgentId = Array.isArray(queryAgentIdRaw) ? queryAgentIdRaw[0] : queryAgentIdRaw;
-      const explicitQueryAgentId = sanitizeAgentIdCandidate(rawQueryAgentId);
-      const explicitBodyAgentId = extractExplicitBodyAgentId(req);
-      const explicitParamAgentId = sanitizeAgentIdCandidate(req.params?.agentId);
-      const explicitPathAgentId =
+      const queryEmployeeIdRaw = req.query?.employeeId;
+      const rawQueryEmployeeId = Array.isArray(queryEmployeeIdRaw) ? queryEmployeeIdRaw[0] : queryEmployeeIdRaw;
+      const explicitQueryEmployeeId = sanitizeEmployeeIdCandidate(rawQueryEmployeeId);
+      const explicitBodyEmployeeId = extractExplicitBodyEmployeeId(req);
+      const explicitParamEmployeeId = sanitizeEmployeeIdCandidate(req.params?.employeeId);
+      const explicitPathEmployeeId =
         mode === 'remote'
-          ? extractAgentIdFromCanonicalRemotePath(req.method, normalizedSecurityPath)
+          ? extractEmployeeIdFromCanonicalRemotePath(req.method, normalizedSecurityPath)
           : null;
       if (
         mode === 'remote' &&
         requestedWorkspaceId &&
         !allowRemoteWithoutAgent &&
-        !explicitBodyAgentId &&
-        !explicitQueryAgentId &&
-        !explicitParamAgentId
+        !explicitBodyEmployeeId &&
+        !explicitQueryEmployeeId &&
+        !explicitParamEmployeeId
       ) {
-        resolvedWorkspaceAgentId = await resolveWorkspaceReferenceAgentId(requestedWorkspaceId);
+        resolvedWorkspaceEmployeeId = await resolveWorkspaceReferenceEmployeeId(requestedWorkspaceId);
       }
 
       if (mode === 'remote') {
         // Remote: first try explicit request body, query, or route params, then workspace, then subdomain.
-        // Note: agentId can be an array if it appears multiple times in the URL (e.g., from worker adding it)
-        const userQueryAgentId = sanitizeAgentIdCandidate(rawQueryAgentId);
-        const userBodyAgentId = explicitBodyAgentId;
-        const userParamAgentId = sanitizeAgentIdCandidate(req.params?.agentId);
+        // Note: employeeId can be an array if it appears multiple times in the URL (e.g., from worker adding it)
+        const userQueryEmployeeId = sanitizeEmployeeIdCandidate(rawQueryEmployeeId);
+        const userBodyEmployeeId = explicitBodyEmployeeId;
+        const userParamEmployeeId = sanitizeEmployeeIdCandidate(req.params?.employeeId);
         // A registered device has one employee. Its installed identity selects
         // configuration; a caller-supplied agent ID is never another selector.
         // Authentication, signed-channel and device access checks still run below.
@@ -1167,62 +1167,62 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (managedDevice && !registeredEmployee) {
             return res.status(403).json({error:'The device employee configuration is unavailable.'});
           }
-          installedEmployeeId = registeredEmployee?.agentId ?? 'root-agent';
+          installedEmployeeId = registeredEmployee?.employeeId ?? 'root-agent';
         }
-        const claimedAgentId = userBodyAgentId ?? userQueryAgentId ?? userParamAgentId ?? explicitPathAgentId;
+        const claimedEmployeeId = userBodyEmployeeId ?? userQueryEmployeeId ?? userParamEmployeeId ?? explicitPathEmployeeId;
         if (installedEmployeeId) {
-          if (claimedAgentId && claimedAgentId !== installedEmployeeId) {
+          if (claimedEmployeeId && claimedEmployeeId !== installedEmployeeId) {
             return res.status(403).json({error:'The selected device has one employee.'});
           }
-          agentId = installedEmployeeId;
-        } else if (userBodyAgentId) {
-          agentId = userBodyAgentId;
+          employeeId = installedEmployeeId;
+        } else if (userBodyEmployeeId) {
+          employeeId = userBodyEmployeeId;
           if (
             req.body &&
             typeof req.body === 'object' &&
             !Array.isArray(req.body) &&
-            (req.body as { agentId?: unknown }).agentId !== agentId
+            (req.body as { employeeId?: unknown }).employeeId !== employeeId
           ) {
-            (req.body as { agentId?: string }).agentId = agentId;
+            (req.body as { employeeId?: string }).employeeId = employeeId;
           }
-        } else if (userQueryAgentId) {
-          agentId = userQueryAgentId;
-        } else if (userParamAgentId) {
-          agentId = userParamAgentId;
+        } else if (userQueryEmployeeId) {
+          employeeId = userQueryEmployeeId;
+        } else if (userParamEmployeeId) {
+          employeeId = userParamEmployeeId;
           if (
             (req.params as Record<string, unknown> | undefined) &&
-            typeof req.params?.agentId === 'string' &&
-            agentId !== req.params.agentId.trim()
+            typeof req.params?.employeeId === 'string' &&
+            employeeId !== req.params.employeeId.trim()
           ) {
-            (req.params as Record<string, unknown>).agentId = agentId;
+            (req.params as Record<string, unknown>).employeeId = employeeId;
           }
-        } else if (explicitPathAgentId) {
-          agentId = explicitPathAgentId;
+        } else if (explicitPathEmployeeId) {
+          employeeId = explicitPathEmployeeId;
         } else if (isRemoteAuthBootstrapRoute) {
-          agentId = null;
+          employeeId = null;
         } else if (allowRemoteWithoutAgent) {
-          agentId = null;
+          employeeId = null;
         } else if (requestedWorkspaceId) {
-          const workspaceAgentId =
-            resolvedWorkspaceAgentId ??
-            (await resolveWorkspaceReferenceAgentId(requestedWorkspaceId));
-          resolvedWorkspaceAgentId = workspaceAgentId;
-          if (workspaceAgentId) {
-            agentId = workspaceAgentId;
+          const workspaceEmployeeId =
+            resolvedWorkspaceEmployeeId ??
+            (await resolveWorkspaceReferenceEmployeeId(requestedWorkspaceId));
+          resolvedWorkspaceEmployeeId = workspaceEmployeeId;
+          if (workspaceEmployeeId) {
+            employeeId = workspaceEmployeeId;
             console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback agentId for remote route: ${workspaceAgentId}`
+              `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback employeeId for remote route: ${workspaceEmployeeId}`
             );
           } else {
             return res.status(400).json({
               error: 'Bad Request',
-              message: 'Could not determine agent. Ensure agentId is provided.',
+              message: 'Could not determine agent. Ensure employeeId is provided.',
               code: 'AGENT_RESOLUTION_FAILED',
             });
           }
         } else {
           // Fall back to subdomain resolution (for direct tunnel access)
           try {
-            agentId = await getResolvedAgentId(req);
+            employeeId = await getResolvedEmployeeId(req);
           } catch {
             console.warn(
               `🚫 [RemoteAccessSec] [${requestId}] Agent resolution failed for remote route`,
@@ -1236,34 +1236,34 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             );
             return res.status(400).json({
               error: 'Bad Request',
-              message: 'Could not determine agent. Ensure agentId is provided.',
+              message: 'Could not determine agent. Ensure employeeId is provided.',
               code: 'AGENT_RESOLUTION_FAILED',
             });
           }
         }
       } else {
         // MCP: try query param first, then subdomain resolution.
-        const mcpQueryAgentId = sanitizeAgentIdCandidate(rawQueryAgentId);
-        const mcpParamAgentId = sanitizeAgentIdCandidate(req.params?.agentId);
-        if (mcpQueryAgentId) {
-          agentId = mcpQueryAgentId;
+        const mcpQueryEmployeeId = sanitizeEmployeeIdCandidate(rawQueryEmployeeId);
+        const mcpParamEmployeeId = sanitizeEmployeeIdCandidate(req.params?.employeeId);
+        if (mcpQueryEmployeeId) {
+          employeeId = mcpQueryEmployeeId;
           console.log(
-            `✅ [RemoteAccessSec] [${requestId}] Using agentId from query param: ${agentId}`
+            `✅ [RemoteAccessSec] [${requestId}] Using employeeId from query param: ${employeeId}`
           );
-        } else if (mcpParamAgentId) {
-          agentId = mcpParamAgentId;
+        } else if (mcpParamEmployeeId) {
+          employeeId = mcpParamEmployeeId;
           if (
             (req.params as Record<string, unknown> | undefined) &&
-            typeof req.params?.agentId === 'string' &&
-            agentId !== req.params.agentId.trim()
+            typeof req.params?.employeeId === 'string' &&
+            employeeId !== req.params.employeeId.trim()
           ) {
-            (req.params as Record<string, unknown>).agentId = agentId;
+            (req.params as Record<string, unknown>).employeeId = employeeId;
           }
           console.log(
-            `✅ [RemoteAccessSec] [${requestId}] Using agentId from route param: ${agentId}`
+            `✅ [RemoteAccessSec] [${requestId}] Using employeeId from route param: ${employeeId}`
           );
         }
-        if (!agentId) {
+        if (!employeeId) {
           const apiKeyForWorkspaceResolution = normalizeHeaderValue(req.headers?.['x-api-key']);
           if (apiKeyForWorkspaceResolution) {
             const resolvedFromApiKey = await resolveWorkspaceAgentFromApiKey(
@@ -1271,44 +1271,44 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               requestedWorkspaceId
             );
             if (resolvedFromApiKey) {
-              agentId = resolvedFromApiKey.agentId;
+              employeeId = resolvedFromApiKey.employeeId;
               requestedWorkspaceId = resolvedFromApiKey.workspaceId;
               (req as any).aglitAccess = resolvedFromApiKey.aglitAccess;
               if ((req.query as Record<string, unknown> | undefined) && !req.query?.workspaceId) {
                 (req.query as Record<string, unknown>).workspaceId = resolvedFromApiKey.workspaceId;
               }
               console.log(
-                `✅ [RemoteAccessSec] [${requestId}] Resolved agent from API key scope: ${resolvedFromApiKey.agentId}`
+                `✅ [RemoteAccessSec] [${requestId}] Resolved agent from API key scope: ${resolvedFromApiKey.employeeId}`
               );
             }
           }
 
-          if (agentId) {
+          if (employeeId) {
             // Resolved from API key scope.
           } else {
             let subdomainResolveError: unknown = null;
 
             // Fall back to subdomain resolution
             try {
-              agentId = await getResolvedAgentId(req);
+              employeeId = await getResolvedEmployeeId(req);
             } catch (resolveError) {
               subdomainResolveError = resolveError;
             }
 
-            if (!agentId && requestedWorkspaceId) {
-              const workspaceAgentId =
-                resolvedWorkspaceAgentId ??
-                (await resolveWorkspaceReferenceAgentId(requestedWorkspaceId));
-              resolvedWorkspaceAgentId = workspaceAgentId;
-              if (workspaceAgentId) {
-                agentId = workspaceAgentId;
+            if (!employeeId && requestedWorkspaceId) {
+              const workspaceEmployeeId =
+                resolvedWorkspaceEmployeeId ??
+                (await resolveWorkspaceReferenceEmployeeId(requestedWorkspaceId));
+              resolvedWorkspaceEmployeeId = workspaceEmployeeId;
+              if (workspaceEmployeeId) {
+                employeeId = workspaceEmployeeId;
                 console.log(
-                  `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback agentId: ${workspaceAgentId}`
+                  `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback employeeId: ${workspaceEmployeeId}`
                 );
               }
             }
 
-            if (!agentId) {
+            if (!employeeId) {
               console.error(
                 `❌ [RemoteAccessSec] [${requestId}] Failed to resolve agent from subdomain:`,
                 subdomainResolveError
@@ -1329,68 +1329,68 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         requestedWorkspaceId !== DEFAULT_REMOTE_WORKSPACE_ID
       ) {
         const shouldPreferWorkspaceAgent =
-          isPlaceholderRemoteAgentId(agentId) ||
-          (!explicitBodyAgentId && !explicitQueryAgentId && !explicitParamAgentId);
+          isPlaceholderRemoteEmployeeId(employeeId) ||
+          (!explicitBodyEmployeeId && !explicitQueryEmployeeId && !explicitParamEmployeeId);
         if (shouldPreferWorkspaceAgent) {
-          const workspaceAgentId =
-            resolvedWorkspaceAgentId ??
-            (await resolveWorkspaceReferenceAgentId(requestedWorkspaceId));
-          resolvedWorkspaceAgentId = workspaceAgentId;
-          if (workspaceAgentId && agentId !== workspaceAgentId) {
-            agentId = workspaceAgentId;
+          const workspaceEmployeeId =
+            resolvedWorkspaceEmployeeId ??
+            (await resolveWorkspaceReferenceEmployeeId(requestedWorkspaceId));
+          resolvedWorkspaceEmployeeId = workspaceEmployeeId;
+          if (workspaceEmployeeId && employeeId !== workspaceEmployeeId) {
+            employeeId = workspaceEmployeeId;
             // Keep the signed encrypted body unchanged until channel verification.
             // The resolved agent is attached to the request context below.
             console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Preferring workspace-scoped agentId: ${workspaceAgentId}`
+              `✅ [RemoteAccessSec] [${requestId}] Preferring workspace-scoped employeeId: ${workspaceEmployeeId}`
             );
           }
         }
       }
 
       // Step 2: Get agent config (with caching)
-      let agent = agentId ? await getCachedAgentConfig(agentId) : null;
+      let agent = employeeId ? await getCachedAgentConfig(employeeId) : null;
 
-      if (agentId && !agent && mode === 'remote' && requestedWorkspaceId) {
+      if (employeeId && !agent && mode === 'remote' && requestedWorkspaceId) {
         try {
           const managedWorkspaceAgent = await resolveManagedWorkspaceAgentConfig(
-            agentId,
+            employeeId,
             requestedWorkspaceId
           );
           if (managedWorkspaceAgent) {
             agent = managedWorkspaceAgent;
-            agentConfigCache.set(agentId, { agent, timestamp: Date.now() });
+            agentConfigCache.set(employeeId, { agent, timestamp: Date.now() });
             console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Using managed workspace agent config for ${agentId}`
+              `✅ [RemoteAccessSec] [${requestId}] Using managed workspace agent config for ${employeeId}`
             );
           }
         } catch (managedWorkspaceAgentError) {
           console.warn(
-            `⚠️ [RemoteAccessSec] [${requestId}] Failed managed workspace agent lookup for ${agentId}:`,
+            `⚠️ [RemoteAccessSec] [${requestId}] Failed managed workspace agent lookup for ${employeeId}:`,
             managedWorkspaceAgentError
           );
         }
       }
 
-      if (agentId && !agent && mode === 'remote' && requestedWorkspaceId) {
+      if (employeeId && !agent && mode === 'remote' && requestedWorkspaceId) {
         try {
-          const workspaceResources = await loadChatResources(agentId);
+          const workspaceResources = await loadChatResources(employeeId);
           if (workspaceResources?.fullAgentConfig) {
             agent = workspaceResources.fullAgentConfig;
-            agentConfigCache.set(agentId, { agent, timestamp: Date.now() });
+            agentConfigCache.set(employeeId, { agent, timestamp: Date.now() });
             console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Using workspace-loaded agent config for ${agentId}`
+              `✅ [RemoteAccessSec] [${requestId}] Using workspace-loaded agent config for ${employeeId}`
             );
           }
         } catch (workspaceAgentError) {
           console.warn(
-            `⚠️ [RemoteAccessSec] [${requestId}] Failed workspace agent fallback for ${agentId}:`,
+            `⚠️ [RemoteAccessSec] [${requestId}] Failed workspace agent fallback for ${employeeId}:`,
             workspaceAgentError
           );
         }
       }
 
-      if (agentId && !agent) {
-        console.warn(`⚠️ [RemoteAccessSec] [${requestId}] Agent not found: ${agentId}`);
+      if (employeeId && !agent) {
+        console.warn(`⚠️ [RemoteAccessSec] [${requestId}] Agent not found: ${employeeId}`);
         return res.status(404).json({
           error: 'Not Found',
           message: 'Agent not found',
@@ -1413,7 +1413,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
         if (agent.remoteMcpEnabled !== true) {
           console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Remote MCP not enabled for agent: ${agentId}`
+            `🚫 [RemoteAccessSec] [${requestId}] Remote MCP not enabled for agent: ${employeeId}`
           );
           return res.status(403).json({
             error: 'Forbidden',
@@ -1424,17 +1424,17 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       }
 
       const remoteUserToken = extractRemoteUserToken(req, mode, isRemoteAccessApiScope);
-      const publicChatSessionAgentId =
+      const publicChatSessionEmployeeId =
         mode === 'remote'
-          ? agentId ||
-            (requestedWorkspaceId && resolvedWorkspaceAgentId ? resolvedWorkspaceAgentId : null)
+          ? employeeId ||
+            (requestedWorkspaceId && resolvedWorkspaceEmployeeId ? resolvedWorkspaceEmployeeId : null)
           : null;
       const publicChatSession =
-        mode === 'remote' && publicChatSessionAgentId && publicChatSessionId
+        mode === 'remote' && publicChatSessionEmployeeId && publicChatSessionId
           ? (() => {
               const remoteAccessService = container.resolve(RemoteAccessService);
               const directSession = remoteAccessService.validatePublicChatSession(
-                publicChatSessionAgentId,
+                publicChatSessionEmployeeId,
                 publicChatSessionId
               );
               if (directSession) {
@@ -1445,8 +1445,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                   requestedDeviceId,
                   publicChatSessionId
                 );
-                if (deviceSession?.agentId) {
-                  req.agentId = deviceSession.agentId;
+                if (deviceSession?.employeeId) {
+                  req.employeeId = deviceSession.employeeId;
                 }
                 if (deviceSession) {
                   return deviceSession;
@@ -1459,8 +1459,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 requestedWorkspaceId,
                 publicChatSessionId
               );
-              if (workspaceSession?.agentId) {
-                req.agentId = workspaceSession.agentId;
+              if (workspaceSession?.employeeId) {
+                req.employeeId = workspaceSession.employeeId;
               }
               return workspaceSession;
             })()
@@ -1518,7 +1518,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         if (!allowRemoteUser) {
           if (hasRemoteUserAuthArtifacts) {
             console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Remote user access not permitted for this endpoint (agent: ${agentId})`
+              `🚫 [RemoteAccessSec] [${requestId}] Remote user access not permitted for this endpoint (agent: ${employeeId})`
             );
             return res.status(403).json({
               error: 'Forbidden',
@@ -1595,7 +1595,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
           if (
             !authenticatedViaOAuth &&
-            publicChatSessionAgentId &&
+            publicChatSessionEmployeeId &&
             publicChatSessionId &&
             publicChatSessionOwnerToken &&
             remoteUserEmail
@@ -1603,7 +1603,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             const ownerTokenValid = container
               .resolve(RemoteAccessService)
               .validatePublicChatSessionOwner(
-                publicChatSessionAgentId,
+                publicChatSessionEmployeeId,
                 publicChatSessionId,
                 publicChatSessionOwnerToken
               );
@@ -1684,12 +1684,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               if (remoteSessionToken) {
                 remoteAuthPath = 'google-oauth-fallback-remote-session';
                 console.log(
-                  `🔄 [RemoteAccessSec] [${requestId}] OAuth token expired, falling back to remote session token for agent: ${agentId}`
+                  `🔄 [RemoteAccessSec] [${requestId}] OAuth token expired, falling back to remote session token for agent: ${employeeId}`
                 );
                 // Fall through to remote session token validation
               } else {
                 console.warn(
-                  `🚫 [RemoteAccessSec] [${requestId}] Invalid Google OAuth token and no remote session for agent: ${agentId}`
+                  `🚫 [RemoteAccessSec] [${requestId}] Invalid Google OAuth token and no remote session for agent: ${employeeId}`
                 );
                 return res.status(401).json({
                   error: 'Unauthorized',
@@ -1731,7 +1731,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
             if (!signatureInfo.signature || !signatureInfo.nonce || !signatureInfo.source) {
               console.warn(
-                `🚫 [RemoteAccessSec] [${requestId}] Device session requires signed request (agent: ${agentId})`
+                `🚫 [RemoteAccessSec] [${requestId}] Device session requires signed request (agent: ${employeeId})`
               );
               return res.status(401).json({
                 error: 'Unauthorized',
@@ -1774,7 +1774,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             }
 
             console.log(`🔐 [RemoteAccessSec] [${requestId}] Device signature auth`, {
-              agentId,
+              employeeId,
               userEmail: remoteUserEmail,
               source: signatureInfo.source,
               path: signatureInfo.source === 'query' ? req.originalUrl.split('?')[0] : req.path,
@@ -1785,7 +1785,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
             if (!signatureMatch.session) {
               console.warn(
-                `🚫 [RemoteAccessSec] [${requestId}] Invalid device signature (agent: ${agentId}, reason=${signatureMatch.reason})`
+                `🚫 [RemoteAccessSec] [${requestId}] Invalid device signature (agent: ${employeeId}, reason=${signatureMatch.reason})`
               );
               return res.status(401).json({
                 error: 'Unauthorized',
@@ -1806,7 +1806,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             remoteAuthPath = remoteAuthPath ?? 'remote-session';
           } else if (!authenticatedViaOAuth && !remoteSessionToken && !authenticatedViaDevice) {
             console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Missing remote session or OAuth token for remote user request on agent: ${agentId}`,
+              `🚫 [RemoteAccessSec] [${requestId}] Missing remote session or OAuth token for remote user request on agent: ${employeeId}`,
               {
                 path: req.originalUrl,
                 remoteUserEmail,
@@ -1837,7 +1837,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
       } else if (requireRemoteUser) {
         console.warn(
-          `🚫 [RemoteAccessSec] [${requestId}] Remote user authentication required but not provided for agent: ${agentId}`,
+          `🚫 [RemoteAccessSec] [${requestId}] Remote user authentication required but not provided for agent: ${employeeId}`,
           {
             path: req.originalUrl,
             hasUserEmailHeader:
@@ -1870,17 +1870,17 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       const hasAllowedBearerToken = hasBearerToken && allowBearerToken;
 
       const validateApiKeyForRequest = async (
-        resolvedAgentId: string,
+        resolvedEmployeeId: string,
         providedApiKey: string
       ): Promise<boolean> => {
         const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
         if (mode !== 'remote') {
-          return apiKeyService.validateApiKey(resolvedAgentId, providedApiKey);
+          return apiKeyService.validateApiKey(resolvedEmployeeId, providedApiKey);
         }
 
         const storageManager = container.resolve<FileStorageManager>('StorageManager');
         const validation = await validateAgentOrAglitApiKey({
-          agentId: resolvedAgentId,
+          employeeId: resolvedEmployeeId,
           apiKey: providedApiKey,
           apiKeyService,
           storageManager,
@@ -1893,7 +1893,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         if (!apiKey) {
           if (hasAllowedBearerToken) {
             console.log(
-              `🔑 [RemoteAccessSec] [${requestId}] Bearer token accepted for agent: ${agentId}`
+              `🔑 [RemoteAccessSec] [${requestId}] Bearer token accepted for agent: ${employeeId}`
             );
           } else if (allowNoApiKey) {
             console.log(
@@ -1901,7 +1901,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             );
           } else {
             console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Missing API key for agent: ${agentId}`
+              `🚫 [RemoteAccessSec] [${requestId}] Missing API key for agent: ${employeeId}`
             );
             return res.status(401).json({
               error: 'Unauthorized',
@@ -1910,7 +1910,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             });
           }
         } else {
-          if (!agentId) {
+          if (!employeeId) {
             return res.status(400).json({
               error: 'Bad Request',
               message: 'Agent context is required for API key validation.',
@@ -1919,7 +1919,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           }
           if (hasBearerToken && !allowBearerToken) {
             console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Bearer tokens are not permitted for agent: ${agentId}`
+              `🚫 [RemoteAccessSec] [${requestId}] Bearer tokens are not permitted for agent: ${employeeId}`
             );
             return res.status(401).json({
               error: 'Unauthorized',
@@ -1928,11 +1928,11 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             });
           }
 
-          const isValid = await validateApiKeyForRequest(agentId, apiKey);
+          const isValid = await validateApiKeyForRequest(employeeId, apiKey);
 
           if (!isValid) {
             console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
+              `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${employeeId}`
             );
             return res.status(401).json({
               error: 'Unauthorized',
@@ -1942,13 +1942,13 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           }
 
           console.log(
-            `✅ [RemoteAccessSec] [${requestId}] API key validated for agent: ${agentId}`
+            `✅ [RemoteAccessSec] [${requestId}] API key validated for agent: ${employeeId}`
           );
         }
       } else {
         if (!allowNoApiKey && !apiKey && !hasAllowedBearerToken) {
           console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Missing OAuth token for agent: ${agentId}`
+            `🚫 [RemoteAccessSec] [${requestId}] Missing OAuth token for agent: ${employeeId}`
           );
           return res.status(401).json({
             error: 'Unauthorized',
@@ -1958,16 +1958,16 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
 
         if (apiKey) {
-          if (!agentId) {
+          if (!employeeId) {
             console.warn(
               `⚠️ [RemoteAccessSec] [${requestId}] API key provided without agent context`
             );
           } else {
-            const isValid = await validateApiKeyForRequest(agentId, apiKey);
+            const isValid = await validateApiKeyForRequest(employeeId, apiKey);
 
             if (!isValid) {
               console.warn(
-                `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
+                `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${employeeId}`
               );
               return res.status(401).json({
                 error: 'Unauthorized',
@@ -1977,7 +1977,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             }
 
             console.log(
-              `✅ [RemoteAccessSec] [${requestId}] API key validated for agent: ${agentId}`
+              `✅ [RemoteAccessSec] [${requestId}] API key validated for agent: ${employeeId}`
             );
           }
         }
@@ -1985,7 +1985,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
       if (hasBearerToken && !allowBearerToken) {
         console.warn(
-          `🚫 [RemoteAccessSec] [${requestId}] Bearer tokens are not permitted for agent: ${agentId}`
+          `🚫 [RemoteAccessSec] [${requestId}] Bearer tokens are not permitted for agent: ${employeeId}`
         );
         return res.status(401).json({
           error: 'Unauthorized',
@@ -1995,12 +1995,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       }
 
       // Step 5: Attach agent info to request and proceed
-      if (agentId && agent) {
-        req.agentId = agentId;
+      if (employeeId && agent) {
+        req.employeeId = employeeId;
         req.agent = agent;
         // Also set resolvedAgent for handlers that expect it (like session-live-streams)
-        // Use agentId as subdomainHash since we resolved via query param not subdomain
-        req.resolvedAgent = { agentId, subdomainHash: agentId, isVerified: true };
+        // Use employeeId as subdomainHash since we resolved via query param not subdomain
+        req.resolvedAgent = { employeeId, subdomainHash: employeeId, isVerified: true };
       }
 
       // CONSOLIDATED AUTH: For 'remote' mode (the main remote-access API and desktop stream
@@ -2027,12 +2027,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
         const chatScopeMatch =
           req.method === 'GET' ? /^\/chats\/([^/]+)(?:\/|$)/.exec(normalizedSecurityPath) : null;
-        if (mode === 'remote' && chatScopeMatch && agentId) {
+        if (mode === 'remote' && chatScopeMatch && employeeId) {
           try {
             assertCanonicalChatScope({
               userDataPath: container.resolve(FileStorageManager).userDataPath,
               sessionId: decodeURIComponent(chatScopeMatch[1]),
-              authorizedAgentId: agentId,
+              authorizedEmployeeId: employeeId,
             });
           } catch {
             res.status(403).json({ error: 'Session workspace access denied' });
@@ -2061,16 +2061,16 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           try {
             const body = req.body;
             if (!body || typeof body !== 'object' || Array.isArray(body) ||
-                Object.keys(body).some(key => !['reference', 'agentId', 'sessionId'].includes(key))) {
+                Object.keys(body).some(key => !['reference', 'employeeId', 'sessionId'].includes(key))) {
               res.status(400).json({ error: 'Invalid asset request' });
               return;
             }
             const asset = parseSessionAssetReference(body.reference);
             const devicePreview = Boolean(requestedDeviceId) && asset.sessionId === 'device-latest-frame' &&
               asset.assetPath.join('/') === 'desktop/latest.png' &&
-              (!asset.agentId || asset.agentId === 'root-agent');
-            if (!agentId || (!devicePreview && asset.agentId && asset.agentId !== agentId) ||
-                (body.agentId !== undefined && body.agentId !== agentId) ||
+              (!asset.employeeId || asset.employeeId === 'root-agent');
+            if (!employeeId || (!devicePreview && asset.employeeId && asset.employeeId !== employeeId) ||
+                (body.employeeId !== undefined && body.employeeId !== employeeId) ||
                 (body.sessionId !== undefined && body.sessionId !== asset.sessionId)) {
               res.status(403).json({ error: 'Asset scope denied' });
               return;
@@ -2080,7 +2080,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               assertCanonicalChatScope({
                 userDataPath: container.resolve(FileStorageManager).userDataPath,
                 sessionId: asset.sessionId,
-                authorizedAgentId: agentId,
+                authorizedEmployeeId: employeeId,
                 requirePersistedScope: true,
               });
             }
@@ -2117,7 +2117,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const viewedUpdateMatch = normalizedSecurityPath.match(
           /^\/chats\/([^/]+)\/viewed-update\/?$/
         );
-        const isAgentSettingsOwnerRequest = (/^\/agents\/[^/]+\/folder-sync(?:\/(?:run|exchange))?\/?$/.test(normalizedSecurityPath) && ['GET', 'PUT', 'POST'].includes(req.method)) || (req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings|name|system-prompt|skills(?:\/[^/]+)?|codex-memories)\/?$/.test(normalizedSecurityPath)) ||
+        const isAgentSettingsOwnerRequest = (req.method === 'POST' && /^\/(?:chats|sessions)\/init\/?$/.test(normalizedSecurityPath) && Object.prototype.hasOwnProperty.call(req.body ?? {}, 'workingDirectory')) || (/^\/agents\/[^/]+\/folder-sync(?:\/(?:run|exchange))?\/?$/.test(normalizedSecurityPath) && ['GET', 'PUT', 'POST'].includes(req.method)) || (req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings|name|system-prompt|skills(?:\/[^/]+)?|codex-memories)\/?$/.test(normalizedSecurityPath)) ||
           (req.method === 'GET' && /^\/agents\/[^/]+\/model-catalog\/?$/.test(normalizedSecurityPath));
         let localOwnerEmail: string | undefined;
         try {
@@ -2139,19 +2139,19 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           const employee = await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId);
           const personalOwner = (isAgentSettingsOwnerRequest || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath)) && !employee && !requestedWorkspaceId &&
             (await listPackageReferences(attentionStorage)).filter(reference => reference.enabled !== false).length === 0
-            ? await readComputerUseHistoryOwner(attentionStorage.userDataPath, originalDeviceId, agentId ?? '')
+            ? await readComputerUseHistoryOwner(attentionStorage.userDataPath, originalDeviceId, employeeId ?? '')
             : null;
           if (personalOwner && mode === 'remote' && actorEmail && actorEmail !== WORKER_API_KEY_IDENTITY_EMAIL &&
               getAuthenticatedRemoteChannel(req)?.kind === 'viewer' && localOwnerEmail &&
               actorEmail === localOwnerEmail.trim().toLowerCase() &&
               actorEmail === personalOwner.email.trim().toLowerCase() && requestedDeviceId === originalDeviceId) {
             const binding = JSON.stringify(personalOwner);
-            req.authorizedAgentSettingsScope = Object.freeze({ agentId: personalOwner.agentId,
+            req.authorizedAgentSettingsScope = Object.freeze({ employeeId: personalOwner.employeeId,
               primaryLaptopDeviceId: originalDeviceId, assertCurrent: async () => {
                 if (getLocalSessionDeviceId() !== originalDeviceId ||
                     (await listPackageReferences(attentionStorage)).some(reference => reference.enabled !== false) ||
                     JSON.stringify(await readComputerUseHistoryOwner(attentionStorage.userDataPath,
-                      originalDeviceId, personalOwner.agentId)) !== binding)
+                      originalDeviceId, personalOwner.employeeId)) !== binding)
                   throw Error('Personal computer ownership changed.');
               },
             });
@@ -2159,14 +2159,14 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             if (mode !== 'remote' || !actorEmail || actorEmail === WORKER_API_KEY_IDENTITY_EMAIL ||
                 getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !localOwnerEmail ||
                 actorEmail !== localOwnerEmail.trim().toLowerCase() || !employee ||
-                requestedDeviceId !== originalDeviceId || agentId !== employee.agentId ||
+                requestedDeviceId !== originalDeviceId || employeeId !== employee.employeeId ||
                 !getWorkspaceReferenceIdAliases(employee.workspaceId).has(requestedWorkspaceId ?? '')) {
               res.status(403).json({ error: 'The original employee device owner is required.' });
               return;
             }
             const binding = JSON.stringify(employee);
             req.authorizedDeviceSettingsScope = Object.freeze({ workspaceId: employee.workspaceId,
-              agentId: employee.agentId, primaryLaptopDeviceId: originalDeviceId,
+              employeeId: employee.employeeId, primaryLaptopDeviceId: originalDeviceId,
               assertCurrent: async () => {
                 if (getLocalSessionDeviceId() !== originalDeviceId ||
                     JSON.stringify(await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId)) !== binding ||
@@ -2178,7 +2178,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
         if (viewedUpdateMatch) {
           const participantEmail = req.remoteUser?.email?.trim().toLowerCase();
-          const agentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : '';
+          const employeeId = typeof req.query.employeeId === 'string' ? req.query.employeeId.trim() : '';
           const sessionId = decodeURIComponent(viewedUpdateMatch[1]);
           if (!participantEmail) {
             res.status(401).json({ error: 'Authenticated participant required' });
@@ -2187,8 +2187,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           const safeIdentifier = /^[a-zA-Z0-9_.:-]+$/;
           if (
             !requestedDeviceId ||
-            !agentId ||
-            ![requestedDeviceId, agentId, sessionId].every(id =>
+            !employeeId ||
+            ![requestedDeviceId, employeeId, sessionId].every(id =>
               safeIdentifier.test(id)
             )
           ) {
@@ -2215,7 +2215,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           }
           if (
             !canReceiveSessionAttention(attentionStorage, {
-              agentId,
+              employeeId,
               sessionId,
               viewerEmail: participantEmail,
               localOwnerEmail,
@@ -2227,7 +2227,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           }
           req.authorizedViewedUpdate = Object.freeze({
             deviceId: requestedDeviceId,
-            agentId,
+            employeeId,
             sessionId,
             participantEmail,
           });
@@ -2276,7 +2276,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (oversightMatch) {
             if (mode !== 'remote' || !req.remoteUser?.email ||
                 req.remoteUser.email === WORKER_API_KEY_IDENTITY_EMAIL || !requestedDeviceId ||
-                !requestedWorkspaceId || !agentId || !req.authorizedSessionEventScope) {
+                !requestedWorkspaceId || !employeeId || !req.authorizedSessionEventScope) {
               res.status(403).json({ error: 'Authenticated approval scope required' });
               return;
             }
@@ -2286,11 +2286,11 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               assertCanonicalChatScope({
                 userDataPath: attentionStorage.userDataPath,
                 sessionId,
-                authorizedAgentId: agentId,
+                authorizedEmployeeId: employeeId,
                 requirePersistedScope: true,
               });
               if (!req.authorizedSessionEventScope.canAccessAttention?.({
-                agentId, sessionId, recipientEmails: [],
+                employeeId, sessionId, recipientEmails: [],
               })) throw new Error('Denied');
             } catch {
               res.status(403).json({ error: 'Approval session access denied' });
@@ -2298,7 +2298,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             }
             req.authorizedApprovalOversight = Object.freeze({
               deviceId: requestedDeviceId, workspaceId: requestedWorkspaceId,
-              agentId, sessionId, actorEmail: req.remoteUser.email.toLowerCase(),
+              employeeId, sessionId, actorEmail: req.remoteUser.email.toLowerCase(),
             });
           }
           const terminalOperation = getTerminalOperation(req.method, normalizedSecurityPath);
@@ -2311,7 +2311,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               }
               await admitRemoteTerminalOperation(req, terminalOperation, {
                 deviceId: requestedDeviceId ?? '', workspaceId: terminalWorkspace.workspaceId,
-                authorizedAgentId: req.agentId ?? '', actorEmail: req.remoteUser?.email ?? '',
+                authorizedEmployeeId: req.employeeId ?? '', actorEmail: req.remoteUser?.email ?? '',
               });
             } catch {
               res.status(403).json({ error: 'terminal_scope_denied' });
@@ -2347,10 +2347,10 @@ export const mcpSecurity = createRemoteAccessSecurityMiddleware('mcp');
 
 export const __testOnly__ = {
   extractRequestedWorkspaceId,
-  extractExplicitBodyAgentId,
+  extractExplicitBodyEmployeeId,
   extractScopedRemoteBrowserRouteIds,
   getTrustedWorkspaceEmailSessionIdentity,
-  isPlaceholderRemoteAgentId,
+  isPlaceholderRemoteEmployeeId,
   resolveManagedWorkspaceAgentConfig,
 };
 

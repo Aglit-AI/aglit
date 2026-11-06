@@ -5,7 +5,6 @@ import {
   waitFor,
   cleanup,
 } from "@testing-library/react";
-import React from "react";
 
 import { AudioLiveStreamPreview } from "./AudioLiveStreamPreview";
 

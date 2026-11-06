@@ -119,7 +119,7 @@ async function main(): Promise<void> {
     try {
       const geminiOpen = await invokeCustomTool({
         harness,
-        agentId: agent.id,
+        employeeId: agent.id,
         sessionId: SESSION_ID,
         toolId: 'custom_web_gemini',
         payload: { action: 'open' },
@@ -127,7 +127,7 @@ async function main(): Promise<void> {
       trackTabId(tabIds, geminiOpen);
       const gemini = await invokeCustomTool({
         harness,
-        agentId: agent.id,
+        employeeId: agent.id,
         sessionId: SESSION_ID,
         toolId: 'custom_web_gemini',
         payload: {
@@ -151,7 +151,7 @@ async function main(): Promise<void> {
     try {
       const grokOpen = await invokeCustomTool({
         harness,
-        agentId: agent.id,
+        employeeId: agent.id,
         sessionId: SESSION_ID,
         toolId: 'custom_web_grok',
         payload: { action: 'open' },
@@ -159,7 +159,7 @@ async function main(): Promise<void> {
       trackTabId(tabIds, grokOpen);
       const grok = await invokeCustomTool({
         harness,
-        agentId: agent.id,
+        employeeId: agent.id,
         sessionId: SESSION_ID,
         toolId: 'custom_web_grok',
         payload: {
@@ -180,7 +180,7 @@ async function main(): Promise<void> {
       JSON.stringify(
         {
           sessionId: SESSION_ID,
-          agentId: agent.id,
+          employeeId: agent.id,
           runs,
         },
         null,
@@ -190,7 +190,7 @@ async function main(): Promise<void> {
   } finally {
     await closeTrackedTabs({
       harness,
-      agentId: agent.id,
+      employeeId: agent.id,
       sessionId: SESSION_ID,
       tabIds,
     });

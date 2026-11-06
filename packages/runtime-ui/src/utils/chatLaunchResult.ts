@@ -42,11 +42,11 @@ export const getChatLaunchError = (result: unknown, fallback: string): string =>
 };
 
 export const resolveLatestChatSessionId = async (
-  agentId?: string | null
+  employeeId?: string | null
 ): Promise<string | null> => {
   const query = new URLSearchParams({
     limit: '1',
-    ...(agentId ? { agentId } : {}),
+    ...(employeeId ? { employeeId } : {}),
   });
   const data = await getRuntimeAPI().fetchJson<{
     summaries?: Array<{ id?: string }>;

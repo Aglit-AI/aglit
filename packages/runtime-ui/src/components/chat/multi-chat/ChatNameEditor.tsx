@@ -16,7 +16,7 @@ export function ChatNameEditor({ chat }: { chat: MiniChatDescriptor }) {
   const metadata = usePersistedTaskMetadata(chat);
   const updateTask = useUpdateTask(
     chat.deviceId
-      ? { deviceId: chat.deviceId, agentId: chat.agentId }
+      ? { deviceId: chat.deviceId, employeeId: chat.employeeId }
       : undefined
   );
   const label =
@@ -37,15 +37,15 @@ export function ChatNameEditor({ chat }: { chat: MiniChatDescriptor }) {
       } else {
         const result = await executeTool({
           toolName: 'p1_chat',
-          agentId: chat.agentId,
+          employeeId: chat.employeeId,
           deviceId: chat.deviceId ?? undefined,
-          args: { action: 'rename', session_id: chat.sessionId, agent_id: chat.agentId, title },
+          args: { action: 'rename', session_id: chat.sessionId, employee_id: chat.employeeId, title },
           x_aglit_ai_tool_reason: 'UI: Rename chat',
           x_aglit_ai_risk_score: 40,
         });
         if (!result.success) throw new Error(result.error || 'Could not save chat name.');
       }
-      propagateChatTitle(chat.sessionId, chat.agentId, title, chat.taskId, chat);
+      propagateChatTitle(chat.sessionId, chat.employeeId, title, chat.taskId, chat);
       void queryClient.invalidateQueries({ queryKey: ['tasks', 'display-title'] });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not save name.');

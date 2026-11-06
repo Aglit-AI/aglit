@@ -1,17 +1,17 @@
 import type { MiniChatDescriptor } from '../stores/webChatDockStore';
 
-type ChatIdentity = Pick<MiniChatDescriptor, 'sessionId' | 'agentId' | 'deviceId'>;
+type ChatIdentity = Pick<MiniChatDescriptor, 'sessionId' | 'employeeId' | 'deviceId'>;
 
 const matchesIdentity = (candidate: ChatIdentity, chat: ChatIdentity): boolean =>
   candidate.sessionId === chat.sessionId &&
-  candidate.agentId === chat.agentId &&
+  candidate.employeeId === chat.employeeId &&
   candidate.deviceId === chat.deviceId;
 
 export const resolveAuthenticatedSwitchChat = ({
   chat,
   activeSessionId,
   routeDeviceId,
-  authenticatedAgentId,
+  authenticatedEmployeeId,
   isAuthenticated,
   hasCompletedInitialAuthValidation,
   savedChat,
@@ -20,7 +20,7 @@ export const resolveAuthenticatedSwitchChat = ({
   chat: MiniChatDescriptor | null;
   activeSessionId: string | null;
   routeDeviceId: string | null;
-  authenticatedAgentId: string | null;
+  authenticatedEmployeeId: string | null;
   isAuthenticated: boolean;
   hasCompletedInitialAuthValidation: boolean;
   savedChat: MiniChatDescriptor | null;
@@ -33,8 +33,8 @@ export const resolveAuthenticatedSwitchChat = ({
     chat.sessionId !== activeSessionId ||
     !chat.deviceId ||
     chat.deviceId !== routeDeviceId ||
-    !chat.agentId ||
-    chat.agentId !== authenticatedAgentId
+    !chat.employeeId ||
+    chat.employeeId !== authenticatedEmployeeId
   ) {
     return null;
   }

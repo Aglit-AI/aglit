@@ -28,13 +28,13 @@ let generationState:
   | undefined;
 
 const readLinkedTaskRunSnapshot = async (
-  agentId: string,
+  employeeId: string,
   sessionId: string
 ): Promise<LinkedTaskRunContinuitySnapshot | null> => {
   const configPath = path.join(
     PathManager.getUserDataPath(),
     'agents',
-    agentId,
+    employeeId,
     'sessions',
     sessionId,
     'session-config.json'
@@ -130,7 +130,7 @@ const eventDigest = (value: unknown): { digest: string; type: string } | null =>
         .map(([key, item]) => [key, normalize(item)])
     );
   };
-  const { agentId: _agent, sessionId: _session, __serverTiming: _timing, ...payload } = event;
+  const { employeeId: _agent, sessionId: _session, __serverTiming: _timing, ...payload } = event;
   const emittedAt = (_timing as { emittedAt?: unknown } | undefined)?.emittedAt;
   const timestamp =
     event.timestamp ?? (event.data as { timestamp?: unknown } | undefined)?.timestamp;
@@ -202,7 +202,7 @@ async function verifyOwner(
 ): Promise<Record<string, unknown>> {
   if (!session || !alive(session.providerPid) || !alive(owner.pid))
     throw new Error('candidate_provider_owner_exited');
-  const linkedTaskRunBefore = await readLinkedTaskRunSnapshot(session.agentId, session.sessionId);
+  const linkedTaskRunBefore = await readLinkedTaskRunSnapshot(session.employeeId, session.sessionId);
   const denied = await fetch(
     buildRuntimeApiUrl(
       RuntimeApiEndpoint.SESSION_EVENTS_STREAM,
@@ -210,7 +210,7 @@ async function verifyOwner(
       {
         baseUrl: `http://127.0.0.1:${Number(process.env.REMOTE_ACCESS_SERVER_PORT)}`,
         context: 'remote',
-        query: { agentId: session.agentId },
+        query: { employeeId: session.employeeId },
       }
     ),
     { signal }
@@ -234,7 +234,7 @@ async function verifyOwner(
       global &&
       (envelope.type !== 'session_event' ||
         envelope.sessionId !== session.sessionId ||
-        (envelope.agentId !== undefined && envelope.agentId !== session.agentId))
+        (envelope.employeeId !== undefined && envelope.employeeId !== session.employeeId))
     )
       return;
     const fingerprint = eventDigest(global ? envelope.event : payload);
@@ -252,7 +252,7 @@ async function verifyOwner(
           current.pid === owner.pid &&
           current.sessions.some(
             item =>
-              item.agentId === session.agentId &&
+              item.employeeId === session.employeeId &&
               item.sessionId === session.sessionId &&
               item.providerPid === session.providerPid
           )
@@ -260,13 +260,13 @@ async function verifyOwner(
       if (!stillOwned || !alive(session.providerPid) || !alive(owner.pid))
         throw new Error('candidate_provider_owner_changed');
       const linkedTaskRunAfter = await readLinkedTaskRunSnapshot(
-        session.agentId,
+        session.employeeId,
         session.sessionId
       );
       if (!hasLinkedTaskRunContinuity(linkedTaskRunBefore, linkedTaskRunAfter, session.sessionId))
         throw new Error('candidate_linked_task_run_changed');
       resolveMatch({
-        agentId: session.agentId,
+        employeeId: session.employeeId,
         sessionId: session.sessionId,
         providerPid: session.providerPid,
         ownerPid: owner.pid,
@@ -286,7 +286,7 @@ async function verifyOwner(
         buildRuntimeApiUrl(
           RuntimeApiEndpoint.SESSION_EVENTS_STREAM,
           { sessionId: session.sessionId },
-          { baseUrl, query: { agentId: session.agentId } }
+          { baseUrl, query: { employeeId: session.employeeId } }
         ),
         `${label}:session`,
         token,

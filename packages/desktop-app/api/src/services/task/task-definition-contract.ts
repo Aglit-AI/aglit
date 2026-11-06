@@ -36,9 +36,9 @@ const isRecord = (value: unknown): value is TaskRecord =>
 const nonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined;
 
-export const getTaskDefinitionAgentId = (task: Pick<Task, 'sequence'>): string | undefined => {
+export const getTaskDefinitionEmployeeId = (task: Pick<Task, 'sequence'>): string | undefined => {
   const config = isRecord(task.sequence?.tool?.config) ? task.sequence.tool.config : null;
-  return nonEmptyString(config?.agentId);
+  return nonEmptyString(config?.employeeId);
 };
 
 const taskIdentity = (
@@ -243,7 +243,7 @@ export function validateTaskDefinition(
     node?.type !== 'call-tool' ||
     !nonEmptyString(node.id) ||
     !toolId ||
-    !nonEmptyString(config?.agentId)
+    !nonEmptyString(config?.employeeId)
   ) {
     return reject(
       source,

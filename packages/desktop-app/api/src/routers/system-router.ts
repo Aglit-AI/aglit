@@ -1332,12 +1332,12 @@ export function createSystemRouter(
   const launchConnectorTerminalHandler = async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
-      const { agentId, agentName } = req.body ?? {};
+      const { employeeId, agentName } = req.body ?? {};
 
-      if (typeof agentId !== 'string' || agentId.trim().length === 0) {
+      if (typeof employeeId !== 'string' || employeeId.trim().length === 0) {
         return res.status(400).json({
           success: false,
-          error: 'agentId is required',
+          error: 'employeeId is required',
         });
       }
 
@@ -1349,8 +1349,8 @@ export function createSystemRouter(
         });
       }
 
-      const sanitizedAgentId = agentId.replace(/[^a-zA-Z0-9_-]/g, '-');
-      const serverName = `aglit-${sanitizedAgentId}`;
+      const sanitizedEmployeeId = employeeId.replace(/[^a-zA-Z0-9_-]/g, '-');
+      const serverName = `aglit-${sanitizedEmployeeId}`;
 
       const nodeExecutable = PathManager.getNodeExecutablePath();
       const claudeCliPath = (() => {
@@ -1391,14 +1391,14 @@ export function createSystemRouter(
 
       const buildScript = (): string | null => {
         const lines: string[] = ['set -e'];
-        lines.push(`# Agent: ${agentName || agentId}`);
+        lines.push(`# Agent: ${agentName || employeeId}`);
         lines.push(`export AGLIT_AI_PATH=${quote(appInstallationPath)}`);
         lines.push(`export AGLIT_MCP_ORIGINAL_PATH=${quote(mcpStandalonePath)}`);
         lines.push(`export AGLIT_MCP_ORIGINAL_NODE=${quote(nodeExecutable)}`);
         lines.push(`SERVER_NAME=${quote(serverName)}`);
         lines.push(`NODE_PATH=${quote(nodeExecutable)}`);
         lines.push(`MCP_PATH=${quote(mcpStandalonePath)}`);
-        lines.push(`AGENT_ID=${quote(agentId)}`);
+        lines.push(`EMPLOYEE_ID=${quote(employeeId)}`);
         lines.push('');
 
         const buildCliScript = (
@@ -1429,11 +1429,11 @@ export function createSystemRouter(
         // --bypass-approvals defers tool approval to the caller's system (the CLI tool)
         const codexMcpRemove = 'run_cli mcp remove $SERVER_NAME';
         const codexMcpAdd =
-          'run_cli mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID" --bypass-approvals';
+          'run_cli mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --employee-id "$EMPLOYEE_ID" --bypass-approvals';
         // Claude and Qwen use --scope user with NAME after COMMAND
         const standardMcpRemove = 'run_cli mcp remove --scope user $SERVER_NAME';
         const standardMcpAdd =
-          'run_cli mcp add --scope user $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID" --bypass-approvals';
+          'run_cli mcp add --scope user $SERVER_NAME $NODE_PATH -- $MCP_PATH --employee-id "$EMPLOYEE_ID" --bypass-approvals';
 
         if (normalizedProvider === 'claude-code') {
           if (!claudeCliPath) {
@@ -2524,6 +2524,7 @@ export function createSystemRouter(
         const identityStorage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
         const identity = await readRemoteDeviceIdentity(identityStorage.userDataPath);
         const deviceIdentityFingerprint = identity.fingerprint;
+        const registeredDeviceId = await identityService.getRegisteredDeviceId();
         if (managedOverrides.deviceId) {
           const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('AgentManagementService').getInstalledEmployee();
           const deviceInfo = getDeviceInfo(employee.name);
@@ -2532,7 +2533,7 @@ export function createSystemRouter(
             status: {
               enabled: true,
               tunnelUrl: `https://${managedOverrides.deviceId}-api.aglit.ai`,
-              deviceId: managedOverrides.deviceId,
+              deviceId: registeredDeviceId,
               deviceName: deviceInfo.deviceName,
               deviceIdentityFingerprint,
             },
@@ -2541,15 +2542,12 @@ export function createSystemRouter(
         }
 
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-        const systemSettingsService = container.resolve(SystemSettingsService);
         const status = await Promise.race([
           remoteAccessService.getUserRemoteAccessInfo({ repairManagedTunnel: false }),
           new Promise<{ enabled: boolean; tunnelUrl: string | null }>(resolve => {
             setTimeout(() => resolve({ enabled: true, tunnelUrl: null }), 2500);
           }),
         ]);
-        const remoteAccessDeviceId =
-          await systemSettingsService.getSetting<string>('remoteAccessDeviceId');
         const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('AgentManagementService').getInstalledEmployee();
         const deviceInfo = getDeviceInfo(employee.name);
 
@@ -2557,10 +2555,7 @@ export function createSystemRouter(
           success: true,
           status: {
             ...status,
-            deviceId:
-              managedOverrides.deviceId ||
-              (typeof remoteAccessDeviceId === 'string' ? remoteAccessDeviceId.trim() : '') ||
-              deviceInfo.deviceId,
+            deviceId: registeredDeviceId,
             deviceName: deviceInfo.deviceName,
             deviceIdentityFingerprint,
           },
@@ -2879,20 +2874,20 @@ export function createSystemRouter(
   const configureAgentRemoteHandler = createTypedHandler<'/system/configure-agent-remote', 'post'>(
     async (req, res) => {
       try {
-        const { agentId, accessToken } = req.body as {
-          agentId: string;
+        const { employeeId, accessToken } = req.body as {
+          employeeId: string;
           userId?: string;
           accessToken?: string;
         };
 
-        if (!agentId) {
+        if (!employeeId) {
           return res.status(400).json({
             success: false,
-            error: 'agentId is required',
+            error: 'employeeId is required',
           });
         }
 
-        console.log(`🔐 [System] Configure agent remote access requested for: ${agentId}`);
+        console.log(`🔐 [System] Configure agent remote access requested for: ${employeeId}`);
 
         // First enable Remote MCP if not already enabled
         if (!remoteMCPControlCallbacks.enable) {
@@ -2909,11 +2904,11 @@ export function createSystemRouter(
         // This handles everything: keypair generation, domain registration, tunnel setup
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
         const remoteAccessConfig = await remoteAccessService.enableRemoteAccess(
-          agentId,
+          employeeId,
           accessToken
         );
 
-        console.log(`✅ [System] Remote access configured for agent: ${agentId}`);
+        console.log(`✅ [System] Remote access configured for agent: ${employeeId}`);
         console.log(`🔗 [System] Subdomain verified: ${remoteAccessConfig.domain}`);
         console.log(`🔄 [System] Tunnel health monitoring will verify tunnel status automatically`);
 
@@ -2953,7 +2948,7 @@ export function createSystemRouter(
             success: false,
             error: 'tunnel_failed',
             message: error.message,
-            agentId: error.agentId,
+            employeeId: error.employeeId,
             userMessage:
               'Tunnel setup failed. The agent may still be published but not accessible externally.',
           });
@@ -2979,30 +2974,30 @@ export function createSystemRouter(
   const unpublishAgentHandler = createTypedHandler<'/system/unpublish-agent', 'post'>(
     async (req, res) => {
       try {
-        const { agentId, accessToken } = req.body as {
-          agentId: string;
+        const { employeeId, accessToken } = req.body as {
+          employeeId: string;
           userId?: string;
           accessToken?: string;
         };
 
-        if (!agentId) {
+        if (!employeeId) {
           return res.status(400).json({
             success: false,
-            error: 'agentId is required',
+            error: 'employeeId is required',
           });
         }
 
-        console.log(`🔒 [System] Unpublish agent requested for: ${agentId}`);
+        console.log(`🔒 [System] Unpublish agent requested for: ${employeeId}`);
 
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
         // Step 1: Get current subdomain hash for the agent
-        const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+        const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(employeeId);
         const subdomainHash = remoteAccessMapping?.subdomainHash;
 
         // Step 2: Disable remote access using the dedicated service (preserve mapping for republish)
-        await remoteAccessService.disableRemoteAccess(agentId, false, accessToken);
-        console.log(`✅ [System] Agent ${agentId} remote access disabled and mapping preserved`);
+        await remoteAccessService.disableRemoteAccess(employeeId, false, accessToken);
+        console.log(`✅ [System] Agent ${employeeId} remote access disabled and mapping preserved`);
 
         // Step 3: Revoke subdomain from production API
         if (subdomainHash) {
@@ -3050,17 +3045,17 @@ export function createSystemRouter(
           // Step 5: Local subdomain mapping preserved for republish
           try {
             // Mapping is disabled but preserved by remoteAccessService.disableRemoteAccess() call above
-            console.log(`✅ [System] Local subdomain mapping preserved for republish: ${agentId}`);
+            console.log(`✅ [System] Local subdomain mapping preserved for republish: ${employeeId}`);
           } catch (mappingError) {
             console.warn(`⚠️ [System] Mapping cleanup failed:`, mappingError);
           }
         }
 
-        console.log(`✅ [System] Agent ${agentId} unpublished successfully`);
+        console.log(`✅ [System] Agent ${employeeId} unpublished successfully`);
 
         res.json({
           success: true,
-          agentId: agentId,
+          employeeId: employeeId,
           message: 'Agent unpublished successfully. All tunnels and mappings cleaned up.',
         });
       } catch (error) {
@@ -4063,7 +4058,7 @@ export function createSystemRouter(
     ['/safari-extension/bridge/drain', 'POST'],
     ['/safari-extension/bridge/complete', 'POST'],
   ] as const) {
-    baseRouter.registerRoute({ path: routePath, method, handler: (_req: Request, res: Response) => {
+    baseRouter.registerRoute({ path: routePath, method, handler: async (_req: Request, res: Response) => {
       res.status(410).json({ success: false, error: 'Aglit browser extensions are retired. Use p1_codex_browser with the preinstalled Codex extension.' });
     } });
   }
@@ -4247,7 +4242,8 @@ export function createSystemRouter(
             }
           );
           if (!response.ok) return false;
-          const payload = await response.json().catch(() => ({}));
+          const payload: unknown = await response.json();
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
           res.status(response.status).json({ ...payload, mode: 'supervisor' });
           return true;
         } catch {

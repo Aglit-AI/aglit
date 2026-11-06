@@ -194,7 +194,7 @@ export function ChatAttachmentControls({
       windowId: displayName,
       windowName: displayName,
       sessionId: normalizedSessionId,
-      agentId: 'local',
+      employeeId: 'local',
       timestamp: now,
       createdAt: now,
       updatedAt: now,

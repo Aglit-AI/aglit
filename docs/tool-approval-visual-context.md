@@ -7,7 +7,7 @@ Approval-gated tools use one deny-by-default visual-context boundary in the desk
 Every action that crosses the configured approval threshold must provide one of these proof sources:
 
 1. A canonical browser or desktop pre-action preview resolved for the same agent session. The preview must identify the live stream and the exact tab or window, and the action must be a supported visible interaction such as click, type, key, scroll, select, or tap.
-2. An explicit `x_aglit_ai_tool_approval_image` that resolves to an existing `/session-assets/<agentId>/<sessionId>/...` image in the exact executing agent/session scope.
+2. An explicit `x_aglit_ai_tool_approval_image` that resolves to an existing `/session-assets/<employeeId>/<sessionId>/...` image in the exact executing agent/session scope.
 
 Explicit approval images must be recent, decodable, at least 32 by 32 pixels, and contain meaningful visual variation rather than an effectively solid frame of any color. Agents should attach an image only when its exact session-scoped URI is already available; they must not invent, reconstruct, search for, or create one just for approval. Global `/session-assets/sessions/...` references, cross-agent references, missing files, stale files, future-dated files, and invalid images are discarded as optional context. The normal approval still appears and remains actionable without the image.
 

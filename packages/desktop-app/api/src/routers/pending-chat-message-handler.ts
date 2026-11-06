@@ -10,9 +10,9 @@ import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-author
 /** The composer uses the canonical chat controller, without granting its AI tool. */
 export function createPendingChatMessageHandler(deps: {
   decrypt: (req: Request, res: Response) => boolean;
-  resolveAgentId: (
+  resolveEmployeeId: (
     sessionId: string,
-    explicitAgentId?: string
+    explicitEmployeeId?: string
   ) => string | null;
   executeTool: (
     toolId: string,
@@ -25,8 +25,8 @@ export function createPendingChatMessageHandler(deps: {
     if (!deps.decrypt(req, res)) return;
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
-        Object.keys(body).some(key => !['message','agentId','clientMessageId','completionMode'].includes(key)) ||
-        body.agentId !== undefined && (typeof body.agentId !== 'string' || !body.agentId.trim()) ||
+        Object.keys(body).some(key => !['message','employeeId','clientMessageId','completionMode'].includes(key)) ||
+        body.employeeId !== undefined && (typeof body.employeeId !== 'string' || !body.employeeId.trim()) ||
         body.clientMessageId !== undefined && (typeof body.clientMessageId !== 'string' ||
           !body.clientMessageId.trim() || body.clientMessageId.length > 256 || /[\r\n]/.test(body.clientMessageId)) ||
         body.completionMode !== undefined && !['queued','finalized'].includes(body.completionMode)) {
@@ -46,15 +46,15 @@ export function createPendingChatMessageHandler(deps: {
           error: !sessionId ? 'Missing sessionId' : 'Missing or empty message',
         });
     }
-    const explicitAgentId = [
-      req.body?.agentId,
-      req.query?.agentId,
-      remoteReq.agentId,
+    const explicitEmployeeId = [
+      req.body?.employeeId,
+      req.query?.employeeId,
+      remoteReq.employeeId,
     ].find((value) => typeof value === 'string' && value.trim()) as
       | string
       | undefined;
-    const agentId = deps.resolveAgentId(sessionId, explicitAgentId?.trim());
-    if (!agentId)
+    const employeeId = deps.resolveEmployeeId(sessionId, explicitEmployeeId?.trim());
+    if (!employeeId)
       return res.status(400).json({ error: 'Unknown chat session' });
     // Identity comes only from the authenticated middleware, never the request body.
     const userEmail =
@@ -70,7 +70,7 @@ export function createPendingChatMessageHandler(deps: {
         'p1_chat',
         {
           action,
-          agent_id: agentId,
+          employee_id: employeeId,
           // Consolidated middleware already admitted this persisted chat. The
           // controller initializes its first turn in place, or continues it.
           ...(action === 'queue_message' ? { session_id: sessionId, resume_inactive_session: true }
@@ -81,7 +81,7 @@ export function createPendingChatMessageHandler(deps: {
         },
         {
           id: requestId,
-          agentId,
+          employeeId,
           sessionId,
           metadata: {
             userInitiated: true,
@@ -97,10 +97,10 @@ export function createPendingChatMessageHandler(deps: {
       }
       await localScope?.assertCurrent();
       const meta = result._meta ?? {};
-      if (meta.agentId !== undefined && meta.agentId !== agentId ||
+      if (meta.employeeId !== undefined && meta.employeeId !== employeeId ||
           meta.sessionId !== undefined && meta.sessionId !== sessionId)
         throw new Error('Original chat controller receipt differs');
-      const receipt: ChatMessageAcceptanceReceipt = { requestId, agentId, sessionId, action, completionMode };
+      const receipt: ChatMessageAcceptanceReceipt = { requestId, employeeId, sessionId, action, completionMode };
       for (const key of ['provider','finalMessage','finalMessageSource','taskId','runId','status'] as const) {
         const value = meta[key];
         if (value === undefined) continue;

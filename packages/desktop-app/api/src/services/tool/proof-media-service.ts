@@ -110,7 +110,7 @@ const mediaKindForMimeType = (mimeType: string): ProofMediaKind => {
 
 const resolveScopedAsset = (options: {
   assetUri: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   agentSessionPath: string;
   allowLegacySharedStorageFallback?: boolean;
@@ -126,7 +126,7 @@ const resolveScopedAsset = (options: {
   const restSegments = match[3].split('/').filter(Boolean).map(decodeSegment);
   if (
     assetSessionId !== options.sessionId ||
-    (scope !== options.agentId && scope !== 'sessions') ||
+    (scope !== options.employeeId && scope !== 'sessions') ||
     restSegments.length === 0 ||
     restSegments.some(segment => segment === '.' || segment === '..' || segment.includes(path.sep))
   ) {
@@ -142,7 +142,7 @@ const resolveScopedAsset = (options: {
   // new results use the canonical scope that matches the file on disk.
   if (
     options.allowLegacySharedStorageFallback !== false &&
-    scope === options.agentId &&
+    scope === options.employeeId &&
     (resolvedSessionPath === path.resolve(sharedSessionPath) || !fs.existsSync(localPath))
   ) {
     const sharedLocalPath = path.resolve(sharedSessionPath, ...restSegments);
@@ -183,7 +183,7 @@ const scopedUriForLocalPath = (asset: ScopedAsset, localPath: string): string | 
 /** Resolve an existing image using the same session boundary as proof media. */
 export const resolveSessionImageAsset = (options: {
   assetUri: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   agentSessionPath: string;
 }): { assetUri: string; assetPath: string } | null => {
@@ -200,7 +200,7 @@ export const resolveSessionImageAsset = (options: {
 };
 
 export const resolveProofMedia = async (options: {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   agentSessionPath: string;
   assetUri: string;
@@ -211,7 +211,7 @@ export const resolveProofMedia = async (options: {
 }): Promise<{ proof?: ResolvedProofMedia; error?: string }> => {
   const source = resolveScopedAsset({
     assetUri: options.assetUri,
-    agentId: options.agentId,
+    employeeId: options.employeeId,
     sessionId: options.sessionId,
     agentSessionPath: options.agentSessionPath,
     allowLegacySharedStorageFallback: options.allowLegacySharedStorageFallback,
@@ -233,7 +233,7 @@ export const resolveProofMedia = async (options: {
   if (options.thumbnailAssetUri) {
     thumbnail = resolveScopedAsset({
       assetUri: options.thumbnailAssetUri,
-      agentId: options.agentId,
+      employeeId: options.employeeId,
       sessionId: options.sessionId,
       agentSessionPath: options.agentSessionPath,
       allowLegacySharedStorageFallback: options.allowLegacySharedStorageFallback,
@@ -268,7 +268,7 @@ export const resolveProofMedia = async (options: {
     if (!isTextFile) {
       generatedThumbnailUri = await ensureFileProofImage({
         sessionPath: source.sessionPath,
-        agentId: options.agentId,
+        employeeId: options.employeeId,
         sessionId: options.sessionId,
         sourcePath: source.assetUri,
       });
@@ -282,7 +282,7 @@ export const resolveProofMedia = async (options: {
       }
       thumbnail = resolveScopedAsset({
         assetUri: generatedThumbnailUri,
-        agentId: options.agentId,
+        employeeId: options.employeeId,
         sessionId: options.sessionId,
         agentSessionPath: options.agentSessionPath,
         allowLegacySharedStorageFallback: options.allowLegacySharedStorageFallback,

@@ -6,7 +6,7 @@ import { matchRemoteRoute } from '../config/remote-route-paths';
 export interface RemoteResolvedContext {
   authenticatedEmail?: string;
   deviceId?: string;
-  resolvedAgentId?: string;
+  resolvedEmployeeId?: string;
   resolvedAgentName?: string;
   resolvedAgentShortDescription?: string;
   resolvedAgentExamplePhrases?: string[];
@@ -71,20 +71,20 @@ const normalizeRemoteResolvedContext = (payload: unknown): RemoteResolvedContext
       ? (record.aglitAccess as Record<string, unknown>)
       : null;
 
-  const resolvedAgentId =
-    readTrimmedString(record.resolvedAgentId) ??
-    readTrimmedString(record.primaryAssistantAgentId) ??
-    readTrimmedString(aglitAccess?.primaryAssistantAgentId);
+  const resolvedEmployeeId =
+    readTrimmedString(record.resolvedEmployeeId) ??
+    readTrimmedString(record.primaryAssistantEmployeeId) ??
+    readTrimmedString(aglitAccess?.primaryAssistantEmployeeId);
 
-  const primaryAgentId =
-    readTrimmedString(record.primaryAssistantAgentId) ??
-    readTrimmedString(aglitAccess?.primaryAssistantAgentId);
-  const isPrimaryAssistant = Boolean(resolvedAgentId && resolvedAgentId === primaryAgentId);
+  const primaryEmployeeId =
+    readTrimmedString(record.primaryAssistantEmployeeId) ??
+    readTrimmedString(aglitAccess?.primaryAssistantEmployeeId);
+  const isPrimaryAssistant = Boolean(resolvedEmployeeId && resolvedEmployeeId === primaryEmployeeId);
 
   const context: RemoteResolvedContext = {
     authenticatedEmail: readTrimmedString(record.authenticatedEmail)?.toLowerCase() ?? undefined,
     deviceId: readTrimmedString(record.deviceId) ?? readTrimmedString(record.selectedDeviceId),
-    resolvedAgentId,
+    resolvedEmployeeId,
     resolvedAgentName:
       readTrimmedString(record.resolvedAgentName) ??
       (isPrimaryAssistant
@@ -128,7 +128,7 @@ const normalizeRemoteResolvedContext = (payload: unknown): RemoteResolvedContext
       (aglitAccess?.websiteBranding as AglitWebsiteBranding | undefined),
   };
 
-  if (!context.deviceId && !context.resolvedAgentId && !context.authenticatedEmail) {
+  if (!context.deviceId && !context.resolvedEmployeeId && !context.authenticatedEmail) {
     return null;
   }
   return context;

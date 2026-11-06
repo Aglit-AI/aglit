@@ -10,7 +10,7 @@ const DEFAULT_REASON_DESCRIPTION =
 const DEFAULT_APPROVAL_REQUEST_DESCRIPTION =
   'Short user-facing approval request aligned with x_aglit_ai_tool_reason. Write it as a direct permission question (for example, "Can I search Google for OpenClaw feedback?"). Avoid tool IDs (e.g., p1_browser); use a human action or display name instead.';
 const DEFAULT_APPROVAL_IMAGE_DESCRIPTION =
-  'Optional existing /session-assets/<agentId>/<sessionId>/... image from this exact session. Supply it only when the URI is already available and useful; otherwise omit it. Never invent, reconstruct, search for, or create an image URI just for approval. An invalid optional image is discarded and must not block the normal approval.';
+  'Optional existing /session-assets/<employeeId>/<sessionId>/... image from this exact session. Supply it only when the URI is already available and useful; otherwise omit it. Never invent, reconstruct, search for, or create an image URI just for approval. An invalid optional image is discarded and must not block the normal approval.';
 const DEFAULT_RISK_SCORE_DESCRIPTION =
   'Risk score for this action from 0 to 100. Use 0-25 for low-risk reads/drafts/setup-only actions, 26-75 for reversible edits or moderate side effects, and 76-100 for high-risk actions like sending emails, purchases/checkouts, deleting data, publishing, credentials, or security changes.';
 

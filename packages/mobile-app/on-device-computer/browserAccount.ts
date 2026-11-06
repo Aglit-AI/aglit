@@ -1,3 +1,4 @@
+import {readMobileAccountServer} from '../config/accountServerSelection';
 import type { createBrowserNativeSessionBridge } from './browserNativeSessionBridge';
 import { getRemoteSurfaceHostUrl } from '../config/mobileRuntimeConfig';
 import { createContext } from 'react';
@@ -7,7 +8,7 @@ export const DEFAULT_BROWSER_HOME = getRemoteSurfaceHostUrl().replace(/\/+$/, ''
 export function browserAccountOrigin(value: string): string | undefined {
   try {
     const origin = new URL(value).origin;
-    return ['https://console.aglit.ai', 'https://console.aglit.app'].includes(origin) ? origin : undefined;
+    return ['https://console.aglit.ai', 'https://console.aglit.app',readMobileAccountServer().origin].includes(origin) ? origin : undefined;
   } catch { return undefined; }
 }
 

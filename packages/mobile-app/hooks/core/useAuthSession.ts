@@ -1,3 +1,4 @@
+import {subscribeMobileAccountServerSession} from '../../on-device-computer/accountServer';
 import { REFRESH_TOKEN_STORAGE_KEY, USER_EMAIL_STORAGE_KEY, OAUTH_PROVIDER_STORAGE_KEY, PUBLIC_SESSION_ID_STORAGE_KEY, CSRF_TOKEN_STORAGE_KEY, REMOTE_SESSION_TOKEN_STORAGE_KEY, REMOTE_SESSION_ID_STORAGE_KEY, REMOTE_SESSION_MAP_STORAGE_KEY, ACTIVE_REMOTE_DEVICE_STORAGE_KEY, SIGNING_KEYS_STORAGE_KEY, ENCRYPTION_KEYS_STORAGE_KEY, CLIENT_INSTANCE_STORAGE_KEY, X_OAUTH_REQUEST_STORAGE_KEY } from '../../config/mobileStorageKeys';
 import { injectMobileWebViewBridgeRepair } from '../../utils/mobileWebViewBridgeRepair';
 import { useCallback, useEffect, useRef } from 'react';
@@ -389,6 +390,8 @@ export function useAuthSession(props: any) {
       USER_EMAIL_STORAGE_KEY,
     ]
   );
+
+  useEffect(()=>subscribeMobileAccountServerSession(async session=>{oauthProviderRef.current='email';await applyAuthPayload({...session,refreshToken:null,userEmail:session.user.email,accessTokenExpiresAt:session.expiresAt});setIsRestoringSession(false);}),[applyAuthPayload,oauthProviderRef,setIsRestoringSession]);
 
   const scheduleRefresh = useCallback(
     (maybeExpiresAt: number | null | undefined) => {

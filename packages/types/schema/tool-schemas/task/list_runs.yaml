@@ -65,7 +65,7 @@ $defs:
       chatSessionId:
         type: string
         maxLength: 256
-      agentId:
+      employeeId:
         type: string
         maxLength: 256
   P1TaskListRunsOutput:
@@ -89,7 +89,7 @@ $defs:
       taskId:
         type: string
         description: Task ID.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID configured by the task sequence for these runs.
       runs:

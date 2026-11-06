@@ -7,14 +7,14 @@ import type {
 } from './remote-desktop-webrtc-service';
 
 export const REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID = 'remote-desktop-host';
-export const REMOTE_DESKTOP_HOST_DEFAULT_AGENT_ID = 'root-agent';
+export const REMOTE_DESKTOP_HOST_DEFAULT_EMPLOYEE_ID = 'root-agent';
 
 /** Routing namespace only. Callers must independently prove the original guest owner. */
-export const nativeDesktopSessionId = (deviceId: string, agentId: string): string =>
-  `stream-only-${createHash('sha256').update(JSON.stringify([deviceId, agentId])).digest('hex')}`;
+export const nativeDesktopSessionId = (deviceId: string, employeeId: string): string =>
+  `stream-only-${createHash('sha256').update(JSON.stringify([deviceId, employeeId])).digest('hex')}`;
 
 export type RemoteDesktopHostConnectInput = {
-  agentId?: string | null;
+  employeeId?: string | null;
   sessionId?: string | null;
   chatSessionId?: string | null;
   streamId?: string | null;
@@ -22,7 +22,7 @@ export type RemoteDesktopHostConnectInput = {
 };
 
 export type RemoteDesktopHostConnectContext = {
-  agentId: string;
+  employeeId: string;
   chatSessionId: string;
   streamId: string;
   target?: RemoteDesktopWebRtcSessionTarget;
@@ -38,11 +38,15 @@ const normalizeId = (value: string | null | undefined): string | null => {
 @singleton()
 export class RemoteDesktopHostService {
   private readonly startedAt = Date.now();
+  private rendererReady = false;
 
-  getDefaultAgentId(): string {
+  setRendererReady(ready: boolean): void { this.rendererReady = ready; }
+
+
+  getDefaultEmployeeId(): string {
     return (
-      normalizeId(process.env.AGLIT_REMOTE_DESKTOP_HOST_AGENT_ID) ??
-      REMOTE_DESKTOP_HOST_DEFAULT_AGENT_ID
+      normalizeId(process.env.AGLIT_REMOTE_DESKTOP_HOST_EMPLOYEE_ID) ??
+      REMOTE_DESKTOP_HOST_DEFAULT_EMPLOYEE_ID
     );
   }
 
@@ -66,14 +70,14 @@ export class RemoteDesktopHostService {
   resolveConnectContext(input: RemoteDesktopHostConnectInput): RemoteDesktopHostConnectContext {
     const target = input.target;
     return {
-      agentId: normalizeId(input.agentId) ?? this.getDefaultAgentId(),
+      employeeId: normalizeId(input.employeeId) ?? this.getDefaultEmployeeId(),
       chatSessionId:
         normalizeId(input.chatSessionId) ??
         normalizeId(input.sessionId) ??
         this.getDefaultSessionId(),
       streamId: normalizeId(input.streamId) ?? this.getDefaultStreamId(target),
       ...(target ? { target } : {}),
-      hostReady: true,
+      hostReady: this.rendererReady,
       hostStartedAt: this.startedAt,
     };
   }
@@ -83,16 +87,16 @@ export class RemoteDesktopHostService {
     online: boolean;
     ready: boolean;
     startedAt: number;
-    defaultAgentId: string;
+    defaultEmployeeId: string;
     defaultSessionId: string;
     activeSessions?: ReturnType<RemoteDesktopWebRtcService['listActiveSessions']>;
   } {
     return {
       success: true,
       online: true,
-      ready: true,
+      ready: this.rendererReady,
       startedAt: this.startedAt,
-      defaultAgentId: this.getDefaultAgentId(),
+      defaultEmployeeId: this.getDefaultEmployeeId(),
       defaultSessionId: this.getDefaultSessionId(),
       ...(webrtcService ? { activeSessions: webrtcService.listActiveSessions() } : {}),
     };

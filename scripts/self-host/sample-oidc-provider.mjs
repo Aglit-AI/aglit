@@ -6,6 +6,8 @@ import {createHash,randomBytes} from 'node:crypto';
 import {generateKeyPair,exportJWK,SignJWT} from 'jose';
 const issuer=process.env.AGLIT_SAMPLE_OIDC_ORIGIN||'http://127.0.0.1:59091',client='aglit-self-host-sample';
 const appOrigin=process.env.AGLIT_SAMPLE_APP_ORIGIN||'http://127.0.0.1:59090';
+const tokenLifetime=Number(process.env.AGLIT_SAMPLE_TOKEN_TTL_SECONDS||300);
+if(!Number.isSafeInteger(tokenLifetime)||tokenLifetime<300||tokenLifetime>3600)throw Error('Demo token lifetime must be 300–3600 seconds');
 for(const [origin,port]of [[issuer,'59091'],[appOrigin,'59090']]){
  const value=new URL(origin);
  if(value.origin!==origin||value.protocol!=='http:'||!['localhost','127.0.0.1'].includes(value.hostname)||value.port!==port)throw Error('Demo issuer and application must use explicit loopback origins');
@@ -14,7 +16,8 @@ const redirect=appOrigin+'/auth/providers/work/callback';
 const subject=process.env.AGLIT_SAMPLE_OIDC_SUBJECT||'local-demo-subject';
 if(!/^[a-zA-Z0-9_-]{1,64}$/.test(subject))throw Error('Invalid local demo subject');
 const {privateKey,publicKey}=await generateKeyPair('RS256');
-const jwk={...await exportJWK(publicKey),kid:'local-demo',alg:'RS256',use:'sig'};
+const publicJwk=await exportJWK(publicKey);
+const jwk={...publicJwk,kid:'local-demo-'+createHash('sha256').update(JSON.stringify(publicJwk)).digest('hex').slice(0,16),alg:'RS256',use:'sig'};
 const consent=new Map(),codes=new Map();
 const id=()=>randomBytes(32).toString('base64url');
 const send=(res,status,value,headers={})=>{res.writeHead(status,{'Cache-Control':'no-store','Content-Type':'application/json',...headers});res.end(typeof value==='string'?value:JSON.stringify(value));};
@@ -48,8 +51,8 @@ const server=http.createServer(async(req,res)=>{
    }
    const code=body.get('code'),request=codes.get(code);codes.delete(code);
    if(!request||body.get('client_id')!==client||body.get('redirect_uri')!==redirect||body.get('grant_type')!=='authorization_code'||createHash('sha256').update(body.get('code_verifier')||'').digest('base64url')!==request.challenge)return send(res,400,{error:'invalid_grant'});
-   const token=await new SignJWT({nonce:request.nonce,email:'aglit-demo@example.test',email_verified:true,given_name:'Aglit',family_name:'Demo'}).setProtectedHeader({alg:'RS256',kid:jwk.kid}).setIssuer(issuer).setAudience(client).setSubject(subject).setIssuedAt().setExpirationTime('5m').sign(privateKey);
-   return send(res,200,{id_token:token,token_type:'Bearer',expires_in:300});
+   const token=await new SignJWT({nonce:request.nonce,email:'aglit-demo@example.test',email_verified:true,given_name:'Aglit',family_name:'Demo'}).setProtectedHeader({alg:'RS256',kid:jwk.kid}).setIssuer(issuer).setAudience(client).setSubject(subject).setIssuedAt().setExpirationTime(Math.floor(Date.now()/1000)+tokenLifetime).sign(privateKey);
+   return send(res,200,{id_token:token,token_type:'Bearer',expires_in:tokenLifetime});
   }
   return send(res,404,{error:'not_found'});
  }catch{return send(res,500,{error:'demo_unavailable'});}

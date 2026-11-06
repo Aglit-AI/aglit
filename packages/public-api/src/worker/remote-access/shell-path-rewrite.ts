@@ -45,7 +45,7 @@ export const canonicalizeRemoteAccessPath = (pathname: string): string => {
   ) {
     return REMOTE_ACCESS_PAGE_PREFIX;
   }
-  if (normalizedPath.startsWith('/employees/')) {
+  if (normalizedPath.startsWith('/devices/')) {
     return withoutTrailingSlash(normalizedPath);
   }
   return normalizedPath;

@@ -41,6 +41,21 @@ $defs:
     type: object
     additionalProperties: true
     properties:
+      nativeHistory:
+        type: boolean
+        description: Authenticated native history presentation metadata. Grants no access.
+      nativeHistoryReadOnly:
+        type: boolean
+        description: History reader resume availability. The native backend still authorizes every continuation.
+      nativeThreadId:
+        type: string
+        description: Original thread identity projected by the authenticated history reader.
+      nativeSourceSessionId:
+        type: string
+        description: Original owning session projected by the authenticated history reader.
+      nextMessageCursor:
+        type: [string, 'null']
+        description: Opaque cursor for the next authorized native history page.
       coverImageAssetUri:
         type: [string, 'null']
         description: Persistent session-scoped chat cover. Null uses automatic previews.
@@ -141,7 +156,7 @@ $defs:
       - type
       - status
       - createdAt
-      - agentId
+      - employeeId
     properties:
       id:
         type: string
@@ -162,7 +177,7 @@ $defs:
       updatedAt:
         type: string
         description: Updated at.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
       sessionId:
@@ -179,7 +194,7 @@ $defs:
     additionalProperties: false
     required:
       - id
-      - agentId
+      - employeeId
       - agentName
       - title
       - lastActivity
@@ -198,7 +213,7 @@ $defs:
       id:
         type: string
         description: ID.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
       agentName:
@@ -383,7 +398,7 @@ $defs:
     additionalProperties: false
     required:
       - id
-      - agentId
+      - employeeId
       - agentName
       - sessionPath
       - startTime
@@ -396,7 +411,7 @@ $defs:
       id:
         type: string
         description: ID.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
       agentName:
@@ -459,7 +474,7 @@ $defs:
     additionalProperties: false
     required:
       - id
-      - agentId
+      - employeeId
       - title
       - snippet
       - lastActivity
@@ -468,7 +483,7 @@ $defs:
       id:
         type: string
         description: ID.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
       title:

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { windowsSystemPromptProgram } from './windows-system-prompt-program';
 import { requestWindowsSystemPromptBroker } from './windows-system-prompt-broker';
 
-type Scope = { agentId: string; sessionId: string };
+type Scope = { employeeId: string; sessionId: string };
 type Response = 'allow_once' | 'deny';
 type NativeRequest = { operation: 'inspect' } | { operation: 'respond'; expected: string; response: Response };
 type NativeResult =
@@ -67,7 +67,7 @@ export class SystemPromptService {
   private closed = false;
 
   close(scope?: Scope): void {
-    if (!scope || this.active?.scope === JSON.stringify([scope.agentId, scope.sessionId])) {
+    if (!scope || this.active?.scope === JSON.stringify([scope.employeeId, scope.sessionId])) {
       this.generation++;
       this.active?.abort.abort();
     }
@@ -76,7 +76,7 @@ export class SystemPromptService {
   }
 
   private clearScope(scope: Scope): void {
-    const key = JSON.stringify([scope.agentId, scope.sessionId]);
+    const key = JSON.stringify([scope.employeeId, scope.sessionId]);
     for (const [id, challenge] of this.challenges) if (challenge.scope === key) this.challenges.delete(id);
   }
 
@@ -86,7 +86,7 @@ export class SystemPromptService {
     // Validate independently of the tool registry, before consuming a challenge
     // or launching native code. Approval metadata remains the registry's concern.
     const fields = args.action === 'inspect_system_prompt' ? ['action'] : ['action', 'challenge_id', 'response'];
-    if (!scope.agentId || !scope.sessionId || Object.keys(args).some(key => !fields.includes(key)) ||
+    if (!scope.employeeId || !scope.sessionId || Object.keys(args).some(key => !fields.includes(key)) ||
         !['inspect_system_prompt', 'respond_system_prompt'].includes(String(args.action)) ||
         (args.action === 'respond_system_prompt' && (typeof args.challenge_id !== 'string' ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(args.challenge_id) ||
@@ -95,7 +95,7 @@ export class SystemPromptService {
     if (this.busy) return failure('system_prompt_busy');
     this.busy = true;
     const generation = this.generation;
-    const key = JSON.stringify([scope.agentId, scope.sessionId]);
+    const key = JSON.stringify([scope.employeeId, scope.sessionId]);
     const active = this.active = { scope: key, abort: new AbortController() };
     signal = signal ? AbortSignal.any([signal, active.abort.signal]) : active.abort.signal;
     let authorizationDenied = false;

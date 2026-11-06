@@ -1,5 +1,5 @@
 import {
-  startDevicePairingClient, verifyDevicePairingConfirmation,
+  startDevicePairingClient, verifyDevicePairingConfirmation, devicePairingContext,
   type DevicePairingBinding, type DevicePairingRequest,
 } from '@aglit-ai/crypto/remote-device-pairing';
 import {
@@ -92,31 +92,65 @@ const pairedBootstraps = new WeakMap<object, {
   sessionKey: string; exchangeId: string; binding: DevicePairingBinding;
 }>();
 
-export async function authenticateRemoteDevicePairing<T extends {
-  authenticated?: unknown; pairing?: unknown;
-}>(options: {
+export type PreparedRemoteDevicePairing = Readonly<{ deviceId: string }>;
+type PairingPreparation = {
+  binding: DevicePairingBinding; exchangeId: string; message: string; sessionKey: string; expiresAt: number;
+};
+const preparedPairings = new WeakMap<PreparedRemoteDevicePairing, PairingPreparation>();
+
+/** Discover the code's issuer without minting a session or changing routing. */
+export async function prepareRemoteDevicePairing(options: {
   code: string; binding: DevicePairingBinding;
-  request: (pairing: DevicePairingRequest) => Promise<T | null>;
-}): Promise<T | null> {
+  request(pairing: DevicePairingRequest): Promise<{ authenticated?: unknown; pairing?: unknown } | null>;
+}): Promise<PreparedRemoteDevicePairing> {
   const binding = { ...options.binding };
   const client = await startDevicePairingClient(options.code, binding);
   const response = await options.request({ version: 1, stage: 'start', message: client.message });
+  if (response?.authenticated === true) throw Error('Device pairing completed before mutual verification.');
   const pairing = response?.pairing as { version?: unknown; exchangeId?: unknown; message?: unknown } | undefined;
-  if (!pairing) {
-    if (response?.authenticated === true) throw new Error('Device pairing cannot fall back to an unverified bootstrap.');
-    return response;
-  }
-  if (response?.authenticated === true) throw new Error('Device pairing completed before mutual verification.');
-  if (pairing.version !== 1 || typeof pairing.exchangeId !== 'string' ||
-      !/^[a-f0-9-]{36}$/.test(pairing.exchangeId) || typeof pairing.message !== 'string') {
-    throw new Error('Device pairing response is invalid.');
-  }
+  if (!pairing || pairing.version !== 1 || typeof pairing.exchangeId !== 'string' ||
+      !/^[a-f0-9-]{36}$/.test(pairing.exchangeId) || typeof pairing.message !== 'string')
+    throw Error('Device pairing response is unavailable.');
   const proof = client.finish(pairing.message);
-  const payload = await options.request({ version: 1, stage: 'finish',
-    exchangeId: pairing.exchangeId, message: proof.message });
-  if (payload && (payload.authenticated === true || isRemoteBootstrapEnvelope(payload))) {
-    pairedBootstraps.set(payload, { sessionKey: proof.sessionKey, exchangeId: pairing.exchangeId, binding });
+  const token = Object.freeze({ deviceId: binding.deviceId });
+  preparedPairings.set(token, { binding, exchangeId: pairing.exchangeId,
+    message: proof.message, sessionKey: proof.sessionKey, expiresAt: Date.now() + 120000 });
+  return token;
+}
+
+export async function authenticateRemoteDevicePairing<T extends {
+  authenticated?: unknown; pairing?: unknown;
+}>(options: {
+  code: string; binding: DevicePairingBinding; prepared?: PreparedRemoteDevicePairing;
+  request: (pairing: DevicePairingRequest) => Promise<T | null>;
+}): Promise<T | null> {
+  const binding = { ...options.binding };
+  let exchangeId: string, message: string, sessionKey: string;
+  if (options.prepared) {
+    const prepared = preparedPairings.get(options.prepared);
+    preparedPairings.delete(options.prepared);
+    if (!prepared || prepared.expiresAt <= Date.now() ||
+        devicePairingContext(prepared.binding) !== devicePairingContext(binding))
+      throw Error('Prepared device approval expired or changed.');
+    ({ exchangeId, message, sessionKey } = prepared);
+  } else {
+    const client = await startDevicePairingClient(options.code, binding);
+    const response = await options.request({ version: 1, stage: 'start', message: client.message });
+    const pairing = response?.pairing as { version?: unknown; exchangeId?: unknown; message?: unknown } | undefined;
+    if (!pairing) {
+      if (response?.authenticated === true) throw Error('Device pairing cannot fall back to an unverified bootstrap.');
+      return response;
+    }
+    if (response?.authenticated === true) throw Error('Device pairing completed before mutual verification.');
+    if (pairing.version !== 1 || typeof pairing.exchangeId !== 'string' ||
+        !/^[a-f0-9-]{36}$/.test(pairing.exchangeId) || typeof pairing.message !== 'string')
+      throw Error('Device pairing response is invalid.');
+    const proof = client.finish(pairing.message);
+    exchangeId = pairing.exchangeId; message = proof.message; sessionKey = proof.sessionKey;
   }
+  const payload = await options.request({ version: 1, stage: 'finish', exchangeId, message });
+  if (payload && (payload.authenticated === true || isRemoteBootstrapEnvelope(payload)))
+    pairedBootstraps.set(payload, { sessionKey, exchangeId, binding });
   return payload;
 }
 

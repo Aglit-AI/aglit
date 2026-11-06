@@ -1,3 +1,4 @@
+import { folderSyncStorage, mobileFolderSyncAvailable } from './folderSyncStorage';
 import { readMobileModelSelection, type MobileModelSelection } from './mobileModelSelection';
 import { writeComputerRecord } from './computerStorage';
 import { NativeModules, Platform, Share } from 'react-native';
@@ -62,16 +63,30 @@ function nativeSnapshot(root: string, kind: MissingSnapshotKind | 'previews' | '
   };
 }
 
+/** Upgrade the storage key once; the original employee UUID must not change. */
+async function employeeIdentity(readValue: (key: string) => Promise<string | null>, writeValue: (key: string, value: string | null) => Promise<void>) {
+  const previous = await readValue('agent_id');
+  if (previous) {
+    await writeValue('employee_id', previous);
+    await writeValue('agent_id', null);
+    return previous;
+  }
+  const saved = await readValue('employee_id');
+  if (saved) return saved;
+  const created = Crypto.randomUUID();
+  await writeValue('employee_id', created);
+  return created;
+}
+
 export async function openComputerPersistence(computer?: LocalComputerRef, onMissing?: MissingSnapshotHandler): Promise<ComputerPersistence> {
   const binding = computer ? computerStorageBinding(computer) : null;
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
   const readValue = (value: string) => { if (computer) computerStorageBinding(computer); return read(key(value)); };
-  const writeValue = (value: string, text: string) => writeComputerRecord(computer, value, () => write(key(value), text));
+  const writeValue = (value: string, text: string | null) => writeComputerRecord(computer, value, () => write(key(value), text));
   let deviceId = await readValue('device_id');
   if (!deviceId) { deviceId = `mobile-${Crypto.randomUUID()}`; await writeValue('device_id', deviceId); }
   // This is the same employee ID used by the native chat/session store.
-  let employeeId = await readValue('agent_id');
-  if (!employeeId) { employeeId = Crypto.randomUUID(); await writeValue('agent_id', employeeId); }
+  const employeeId = await employeeIdentity(readValue, writeValue);
   const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
   if (Platform.OS !== 'web') {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
@@ -81,6 +96,7 @@ export async function openComputerPersistence(computer?: LocalComputerRef, onMis
   return {
     ...(computer ? { providerNamespace: computer.accountNamespace } : {}),
     ...(computer ? { employeeName: computer.name, appearance: computer.appearance } : {}),
+    ...(computer && mobileFolderSyncAvailable() ? { syncedFiles: folderSyncStorage(computer) } : {}),
     deviceId, employeeId, platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
     async openBrowserProfile(accountKey: string): Promise<BrowserPersistence> {
       // The caller supplies the native account context, never a tool/page value.
@@ -177,9 +193,8 @@ export async function openNativeSessionPersistence(computer?: LocalComputerRef, 
   const binding = computer ? computerStorageBinding(computer) : null;
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
   const readValue = (value: string) => { if (computer) computerStorageBinding(computer); return read(key(value)); };
-  const writeValue = (value: string, text: string) => writeComputerRecord(computer, value, () => write(key(value), text));
-  let agentId = await readValue('agent_id');
-  if (!agentId) { agentId = Crypto.randomUUID(); await writeValue('agent_id', agentId); }
+  const writeValue = (value: string, text: string | null) => writeComputerRecord(computer, value, () => write(key(value), text));
+  const employeeId = await employeeIdentity(readValue, writeValue);
   const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
   if (Platform.OS !== 'web') {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
@@ -187,7 +202,7 @@ export async function openNativeSessionPersistence(computer?: LocalComputerRef, 
   }
   const sessions = nativeSnapshot(root, 'sessions', readValue, writeValue, onMissing);
   return {
-    agentId,
+    employeeId,
     async load(): Promise<unknown> {
       if (Platform.OS === 'web') { const saved = await readValue('sessions'); return saved === null ? null : JSON.parse(saved); }
       return sessions.load();
@@ -203,7 +218,7 @@ export async function openNativeTaskPersistence(computer?: LocalComputerRef, onM
   const binding = computer ? computerStorageBinding(computer) : null;
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
   const readValue = (value: string) => { if (computer) computerStorageBinding(computer); return read(key(value)); };
-  const writeValue = (value: string, text: string) => writeComputerRecord(computer, value, () => write(key(value), text));
+  const writeValue = (value: string, text: string | null) => writeComputerRecord(computer, value, () => write(key(value), text));
   const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
   if (Platform.OS !== 'web') {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');

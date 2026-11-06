@@ -27,7 +27,7 @@ type TerminalMirroringDialogProps = {
   embedded?: boolean;
   targetSessionId: string | null;
   ensureSessionId?: () => Promise<string | null>;
-  agentId: string | null;
+  employeeId: string | null;
   deviceId?: string | null;
   allowSessionActions: boolean;
   showInfo: (message: string) => void;
@@ -107,7 +107,7 @@ type TerminalPtySurfaceProps = {
   onSessionChange: (session: TerminalSessionDescriptor | null) => void;
   onLaunchError?: (error: Error) => void;
   metadata?: Record<string, unknown>;
-  agentId?: string | null;
+  employeeId?: string | null;
   mobileEmbedMode?: boolean;
 };
 
@@ -118,7 +118,7 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
   onSessionChange,
   onLaunchError,
   metadata,
-  agentId: explicitAgentId,
+  employeeId: explicitEmployeeId,
   mobileEmbedMode = false,
 }: TerminalPtySurfaceProps) {
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(selectedSession);
@@ -174,27 +174,27 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
   const resolvedMetadata = useMemo<Record<string, unknown> | null>(() => {
     const base: Record<string, unknown> =
       metadata && typeof metadata === 'object' ? { ...metadata } : {};
-    if (session?.agentId && typeof base.agentId !== 'string') {
-      base.agentId = session.agentId;
-    } else if (explicitAgentId && typeof base.agentId !== 'string') {
-      base.agentId = explicitAgentId;
+    if (session?.employeeId && typeof base.employeeId !== 'string') {
+      base.employeeId = session.employeeId;
+    } else if (explicitEmployeeId && typeof base.employeeId !== 'string') {
+      base.employeeId = explicitEmployeeId;
     }
     return Object.keys(base).length > 0 ? base : null;
-  }, [metadata, session?.agentId, explicitAgentId]);
+  }, [metadata, session?.employeeId, explicitEmployeeId]);
 
-  const isStandalone = !session?.agentId && !explicitAgentId;
+  const isStandalone = !session?.employeeId && !explicitEmployeeId;
   const standaloneState = useStandaloneTerminalStream({
     windowId: isStandalone ? windowId : null,
     enabled: isStandalone && Boolean(session),
   });
-  const resolvedAgentId = session?.agentId ?? explicitAgentId ?? 'root-agent';
+  const resolvedEmployeeId = session?.employeeId ?? explicitEmployeeId ?? 'root-agent';
   const regularState = useTerminalStream({
     sessionId,
     streamId,
     terminalSessionId: windowId,
     metadata: resolvedMetadata ?? undefined,
     enabled: !isStandalone && Boolean(session),
-    agentId: resolvedAgentId,
+    employeeId: resolvedEmployeeId,
   });
   const terminalState = isStandalone ? standaloneState : regularState;
 
@@ -241,7 +241,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   embedded = false,
   targetSessionId,
   ensureSessionId,
-  agentId,
+  employeeId,
   deviceId,
   allowSessionActions,
   executeTool,
@@ -290,7 +290,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
           sessionId: stream.sessionId || terminalSessionTargetId || '',
           streamId: stream.streamId,
           terminalSessionId: stream.windowId || stream.streamId,
-          agentId: stream.agentId || agentId,
+          employeeId: stream.employeeId || employeeId,
         },
         updatedAt: stream.updatedAt ?? stream.timestamp ?? 0,
         status: stream.status ?? null,
@@ -318,7 +318,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       Array.from(byKey.values()).sort((a, b) => b.updatedAt - a.updatedAt)
     );
   }, [
-    agentId,
+    employeeId,
     availableTerminalStreams,
     liveTerminalStreams,
     selectedTerminalSession,
@@ -365,7 +365,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   }, [
     handleTerminalSessionChange,
     initialTerminalSession,
-    initialTerminalSession?.agentId,
+    initialTerminalSession?.employeeId,
     initialTerminalSession?.sessionId,
     initialTerminalSession?.streamId,
     initialTerminalSession?.terminalSessionId,
@@ -426,7 +426,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
         action: 'open',
         name: dialogTitle,
       },
-      agentId: agentId ?? undefined,
+      employeeId: employeeId ?? undefined,
       deviceId: deviceId ?? undefined,
       sessionId,
       x_aglit_ai_tool_reason: 'UI: Open terminal stream',
@@ -454,13 +454,13 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       sessionId: outputSessionId,
       streamId: windowId,
       terminalSessionId: windowId,
-      agentId: agentId ?? null,
+      employeeId: employeeId ?? null,
     };
     handleTerminalSessionChange(descriptor);
     return descriptor;
   }, [
     dialogTitle,
-    agentId,
+    employeeId,
     allowSessionActions,
     ensureSessionId,
     executeTool,
@@ -540,9 +540,9 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
               surface: 'remote-device-terminal',
               deviceId,
               userInitiated: true,
-              agentId: agentId ?? undefined,
+              employeeId: employeeId ?? undefined,
             }}
-            agentId={agentId}
+            employeeId={employeeId}
           />
         </div>
       </div>
@@ -564,9 +564,9 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
               surface: 'remote-device-terminal',
               deviceId,
               userInitiated: true,
-              agentId: agentId ?? undefined,
+              employeeId: employeeId ?? undefined,
             }}
-            agentId={agentId}
+            employeeId={employeeId}
           />
         </div>
       </div>

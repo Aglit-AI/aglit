@@ -1,4 +1,3 @@
-import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { isCustomerHostGuestView, customerHostChatReadAvailable } from '../../../api/customer-host-transport';
 import { nativeChatReadScope } from '../../../utils/warmChatRead';
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
@@ -37,10 +36,10 @@ export type SessionHistoryPaginationState = {
 };
 
 type UseSessionHistoryParams = {
-  agentId: string;
+  employeeId: string;
   deviceId?: string | null;
   sessionId: string | null;
-  resolvedAgentId: string | null | undefined;
+  resolvedEmployeeId: string | null | undefined;
   currentSession: SessionConversation | null;
   sessionIdRef: MutableRefObject<string | null>;
   sessionEventsRef: MutableRefObject<Record<string, Array<any>>>;
@@ -64,10 +63,10 @@ export const defaultHistoryPaginationState = (): SessionHistoryPaginationState =
 });
 
 export const useSessionHistory = ({
-  agentId,
+  employeeId,
   deviceId,
   sessionId,
-  resolvedAgentId,
+  resolvedEmployeeId,
   currentSession,
   sessionIdRef,
   sessionEventsRef,
@@ -77,7 +76,7 @@ export const useSessionHistory = ({
   setCurrentSession,
   olderSessionHistoryPageSize,
 }: UseSessionHistoryParams) => {
-  const historyAgentId = currentSession?.agentId ?? agentId ?? resolvedAgentId ?? null;
+  const historyEmployeeId = currentSession?.employeeId ?? employeeId ?? resolvedEmployeeId ?? null;
   const historySessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const cacheEpoch = useRemoteScopeStore(state => state.cacheEpoch);
@@ -89,9 +88,9 @@ export const useSessionHistory = ({
     mounted.current = { active: true, generation: mounted.current.generation + 1 };
     return () => { mounted.current = { active: false, generation: mounted.current.generation + 1 }; };
   }, []);
-  const historyScopeKey = JSON.stringify([accountScopeKey, deviceId ?? null, historyAgentId, cacheEpoch, readInvalidation]);
+  const historyScopeKey = JSON.stringify([accountScopeKey, deviceId ?? null, historyEmployeeId, cacheEpoch, readInvalidation]);
   const historyIdentity = JSON.stringify([
-    accountScopeKey, deviceId ?? null, historyAgentId, historySessionId, cacheEpoch, readInvalidation,
+    accountScopeKey, deviceId ?? null, historyEmployeeId, historySessionId, cacheEpoch, readInvalidation,
   ]);
   const latestHistoryIdentity = useRef({ key: historyIdentity, generation: 0 });
   if (latestHistoryIdentity.current.key !== historyIdentity) {
@@ -173,10 +172,10 @@ export const useSessionHistory = ({
       if (scopeChanged) {
         // Session IDs can repeat across accounts/devices. Seed only the new
         // owner's cache; the previous owner's offsets must never carry over.
-        const cached = historySessionId && historyAgentId
+        const cached = historySessionId && historyEmployeeId
           ? useSessionConversationStore.getState().getConversation(
               historySessionId,
-              deviceId ? { deviceId, agentId: historyAgentId } : undefined
+              deviceId ? { deviceId, employeeId: historyEmployeeId } : undefined
             )
           : null;
         return cached ? { [cached.id]: deriveHistoryPaginationState(cached) } : {};
@@ -188,7 +187,7 @@ export const useSessionHistory = ({
         id, { ...page, loadingOlder: false },
       ]));
     });
-  }, [historyIdentity, historyScopeKey, historySessionId, historyAgentId, deviceId,
+  }, [historyIdentity, historyScopeKey, historySessionId, historyEmployeeId, deviceId,
     deriveHistoryPaginationState, setHistoryPaginationBySession]);
 
   const markOlderHistoryRequestFinished = useCallback(
@@ -214,8 +213,8 @@ export const useSessionHistory = ({
 
   const loadOlderHistory = useCallback(async () => {
     const targetSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
-    const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgentId ?? null;
-    if (!targetSessionId || !targetAgentId) {
+    const targetEmployeeId = currentSession?.employeeId ?? employeeId ?? resolvedEmployeeId ?? null;
+    if (!targetSessionId || !targetEmployeeId) {
       return;
     }
 
@@ -227,7 +226,7 @@ export const useSessionHistory = ({
     const mountedGeneration = mounted.current.generation;
     let responseCurrent: (() => boolean) | null = null;
     const requestIdentity = JSON.stringify([
-      accountScopeKey, deviceId ?? null, targetAgentId, targetSessionId, requestEpoch, requestInvalidation,
+      accountScopeKey, deviceId ?? null, targetEmployeeId, targetSessionId, requestEpoch, requestInvalidation,
     ]);
     const requestGeneration = latestHistoryIdentity.current.generation;
     const isCurrentOwner = () =>
@@ -256,10 +255,10 @@ export const useSessionHistory = ({
     inFlightOlder.current = { identity: requestIdentity, token: requestToken };
     logRecentChatDebug('Loading older history', {
       sessionId: targetSessionId,
-      targetAgentId,
+      targetEmployeeId,
       shouldLoadMessages,
       shouldLoadTools,
-      executionAgentId: 'root-agent',
+      executionEmployeeId: 'root-agent',
     });
     setHistoryPaginationBySession(prev => isCurrentRequest() ? {
       ...prev,
@@ -277,7 +276,7 @@ export const useSessionHistory = ({
           (runtime.getContext() === 'remote' || Boolean(nativeChatReadScope()) || customerHostChatReadAvailable());
         const runtimeResult = await runtime.getChat(
           targetSessionId,
-          targetAgentId,
+          targetEmployeeId,
           {
             includeMessages: shouldLoadMessages,
             includeToolExecutions: shouldLoadTools,
@@ -317,7 +316,7 @@ export const useSessionHistory = ({
         return;
       }
       if (
-        olderChunk.id !== targetSessionId || olderChunk.agentId !== targetAgentId ||
+        olderChunk.id !== targetSessionId || olderChunk.employeeId !== targetEmployeeId ||
         (deviceId && olderChunk.sessionContext?.deviceId &&
           olderChunk.sessionContext.deviceId !== deviceId)
       ) {
@@ -334,10 +333,10 @@ export const useSessionHistory = ({
       const existingConversation = (
         storeState.getConversation(
           targetSessionId,
-          deviceId ? { deviceId, agentId: targetAgentId } : undefined
+          deviceId ? { deviceId, employeeId: targetEmployeeId } : undefined
         ) ?? (
           sessionIdRef.current === targetSessionId && currentSession?.id === targetSessionId &&
-          currentSession.agentId === targetAgentId &&
+          currentSession.employeeId === targetEmployeeId &&
           (!deviceId || currentSession.sessionContext?.deviceId === deviceId)
             ? currentSession
             : null
@@ -490,7 +489,7 @@ export const useSessionHistory = ({
       storeState.updateConversation(targetSessionId, mergedConversation);
       if (sessionIdRef.current === targetSessionId) {
         setCurrentSession(prev =>
-          isCurrentRequest() && prev?.id === targetSessionId && prev.agentId === targetAgentId &&
+          isCurrentRequest() && prev?.id === targetSessionId && prev.employeeId === targetEmployeeId &&
           (!deviceId || prev.sessionContext?.deviceId === deviceId) ? mergedConversation : prev
         );
       }
@@ -530,8 +529,8 @@ export const useSessionHistory = ({
     sessionIdRef,
     sessionId,
     currentSession,
-    agentId,
-    resolvedAgentId,
+    employeeId,
+    resolvedEmployeeId,
     deviceId,
     historyPaginationBySession,
     setHistoryPaginationBySession,

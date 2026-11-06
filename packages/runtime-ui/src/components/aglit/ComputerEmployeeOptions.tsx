@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { MonitorSmartphone, Power, Settings, Plus, Trash2 } from 'lucide-react';
+import { SecureImage } from '../shared/SecureMedia';
 
 export type ComputerEmployeeOption = { id: string; name: string; canStop?: boolean; canDelete?: boolean; canSelect?: boolean; preview?: string; background?: string; description?: string; group?: string };
 export type ComputerEmployeeSource = {
   label: string;
   grouped?: boolean;
+  removalKind?: 'registration' | 'computer-data';
   list(cursor?: string): Promise<{ computers: ComputerEmployeeOption[]; nextCursor?: string }>;
   create?(): Promise<void>;
   delete?(id: string): Promise<void>;
@@ -47,6 +49,7 @@ export function ComputerEmployeeOptions({ source, onClose }: { source: ComputerE
       if (action === 'delete' && source.delete) { await source.delete(id); setDeleting(null); if (live.current && request === generation.current) await load(); }
       else if (action === 'edit' && source.edit) { await source.edit(id); if (live.current && request === generation.current) onClose(); }
       else if (action === 'stop' && source.stop) { await source.stop(id); if (live.current && request === generation.current) await load(); }
+      else if (action !== 'select') throw Error('This employee action is unavailable');
       else { await source.select(id); if (live.current && request === generation.current) onClose(); }
     } catch (failure) {
       if (live.current && request === generation.current) setError(failure instanceof Error ? failure.message : 'Employee could not be opened');
@@ -71,17 +74,17 @@ export function ComputerEmployeeOptions({ source, onClose }: { source: ComputerE
     {label && <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">{label}</h3>}
     {options.map(computer => <div key={computer.id} className="flex items-center gap-2 rounded-xl px-3 py-2 hover:bg-neutral-50">
       <button type="button" disabled={busy || computer.canSelect === false} onClick={() => void act(computer.id)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-left text-sm font-semibold text-neutral-950 disabled:opacity-50">
-        <span style={computer.background ? { backgroundColor: computer.background } : undefined} className="grid h-12 w-16 shrink-0 place-items-center rounded-lg bg-neutral-100 text-neutral-500">{computer.preview ? <img src={computer.preview} alt="" className="h-full w-full rounded-lg object-cover" /> : <MonitorSmartphone size={20} aria-hidden="true" />}</span><span><span className="block">{computer.name}</span>{computer.description && <span className="block text-xs font-normal text-neutral-500">{computer.description}</span>}</span>
+        <span style={computer.background ? { backgroundColor: computer.background } : undefined} className="relative grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-neutral-100 text-neutral-500"><MonitorSmartphone size={20} aria-hidden="true" />{computer.preview && <SecureImage src={computer.preview} alt="" loading="eager" className="absolute inset-0 h-full w-full object-cover" fallback={<></>} />}</span><span><span className="block">{computer.name}</span>{computer.description && <span className="block text-xs font-normal text-neutral-500">{computer.description}</span>}</span>
       </button>
-      {computer.canDelete && source.delete && <button type="button" disabled={busy} onClick={() => setDeleting(computer)} title={`Delete ${computer.name}`} aria-label={`Delete ${computer.name}`} className="rounded-lg border border-neutral-200 p-2 text-neutral-600 hover:bg-red-50 hover:text-red-700"><Trash2 size={14} aria-hidden="true" /></button>}
-      {source.edit && <button type="button" disabled={busy} onClick={() => void act(computer.id, 'edit')}
-        title={`Agent settings for ${computer.name}`} aria-label={`Agent settings for ${computer.name}`} className="rounded-lg border border-neutral-200 p-2 text-neutral-600 hover:bg-neutral-100"><Settings size={14} aria-hidden="true" /></button>}
+      <button type="button" disabled={busy || !source.edit} onClick={() => void act(computer.id, 'edit')}
+        title={`Agent settings for ${computer.name}`} aria-label={`Agent settings for ${computer.name}`} className="rounded-lg border border-neutral-200 p-2 text-neutral-600 hover:bg-neutral-100"><Settings size={14} aria-hidden="true" /></button>
+      <button type="button" disabled={busy || !computer.canDelete || !source.delete} onClick={() => setDeleting(computer)} title={`Remove ${computer.name}`} aria-label={`Remove ${computer.name}`} className="rounded-lg border border-neutral-200 p-2 text-neutral-600 hover:bg-red-50 hover:text-red-700"><Trash2 size={14} aria-hidden="true" /></button>
       {computer.canStop && source.stop && <button type="button" disabled={busy} onClick={() => void act(computer.id, 'stop')}
         title={`Shut down ${computer.name}`} aria-label={`Shut down ${computer.name}`} className="rounded-lg border border-neutral-200 p-2 text-neutral-600 hover:bg-neutral-100"><Power size={14} /></button>}
     </div>)}</div>)}
-    {deleting && <div role="alertdialog" aria-label={`Delete ${deleting.name}?`} className="mx-3 rounded-xl border border-red-200 p-3 text-sm">
-      <p>Permanently delete {deleting.name} and their local computer data, including files, chats, browser data and saved assets? <strong>This cannot be undone.</strong></p>
-      <div className="mt-2 flex gap-3"><button type="button" disabled={busy} onClick={() => void act(deleting.id, 'delete')} className="min-h-11 rounded-lg bg-red-700 px-3 font-semibold text-white">Delete employee</button><button type="button" disabled={busy} onClick={() => setDeleting(null)} className="min-h-11 px-3">Cancel</button></div>
+    {deleting && <div role="alertdialog" aria-label={`Remove ${deleting.name}?`} className="mx-3 rounded-xl border border-red-200 p-3 text-sm">
+      <p>{source.removalKind === 'registration' ? <>Remove {deleting.name} from your employees and disconnect its remote access? Its files, chats and saved computer data will be kept. Other employees are unaffected.</> : <>Permanently remove {deleting.name} and delete only this employee’s isolated mini computer data, including files, chats, browser data and saved assets? Other employees and this physical computer’s unrelated data are unaffected. <strong>This cannot be undone.</strong></>}</p>
+      <div className="mt-2 flex gap-3"><button type="button" disabled={busy} onClick={() => void act(deleting.id, 'delete')} className="min-h-11 rounded-lg bg-red-700 px-3 font-semibold text-white">Remove employee</button><button type="button" disabled={busy} onClick={() => setDeleting(null)} className="min-h-11 px-3">Cancel</button></div>
     </div>}
     {source.create && <button type="button" disabled={busy} onClick={() => void create()} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50"><Plus size={18} aria-hidden="true" />New employee</button>}
     {cursor && <button type="button" disabled={busy} className="min-h-10 px-3 text-xs underline" onClick={() => void load(cursor)}>More employees</button>}

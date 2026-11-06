@@ -1,6 +1,6 @@
 export type NativeImportOwner = Readonly<{
   deviceId: string;
-  agentId: string;
+  employeeId: string;
   accountNamespace: string;
   profileRoot: string;
   employeeRoot: string;

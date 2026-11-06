@@ -483,8 +483,8 @@ function FormattedToolRequestAndResponseComponent({
       child => !isToolExecutionHiddenFromPill(child)
     );
   }, [argsRecord.action, execution, toolId]);
-  const executionAgentId =
-    typeof execution.metadata?.agentId === 'string' ? execution.metadata.agentId : null;
+  const executionEmployeeId =
+    typeof execution.metadata?.employeeId === 'string' ? execution.metadata.employeeId : null;
   const executionSessionIdFromMetadata =
     typeof execution.metadata?.sessionId === 'string' ? execution.metadata.sessionId : null;
   const executionSessionId = sessionId ?? executionSessionIdFromMetadata;
@@ -1000,7 +1000,7 @@ function FormattedToolRequestAndResponseComponent({
       _meta={componentPreviewMeta} isError={execution.isError} />;
   }
   // Persisted histories can contain retired tool identifiers.
-  switch (typedToolId as TypedToolId | 'p1_custom') {
+  switch (typedToolId as TypedToolId | 'p1_custom' | 'p1_photos') {
     // Consolidated File Tool (p1_file with action parameter)
     case 'p1_file':
       if (
@@ -1039,7 +1039,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 _meta={componentPreviewMeta}
-                agentId={executionAgentId}
+                employeeId={executionEmployeeId}
                 sessionId={executionSessionId}
               />
             );
@@ -1822,7 +1822,7 @@ function FormattedToolRequestAndResponseComponent({
             isError={execution.isError}
             _meta={componentPreviewMeta}
             response={showResponse}
-            agentId={executionAgentId}
+            employeeId={executionEmployeeId}
             sessionId={executionSessionId}
             deviceId={
               typeof execution.metadata?.deviceId === 'string'
@@ -1876,7 +1876,7 @@ function FormattedToolRequestAndResponseComponent({
             isError={execution.isError}
             _meta={componentPreviewMeta}
             response={showResponse}
-            agentId={executionAgentId}
+            employeeId={executionEmployeeId}
             sessionId={executionSessionId}
             deviceId={
               typeof execution.metadata?.deviceId === 'string'

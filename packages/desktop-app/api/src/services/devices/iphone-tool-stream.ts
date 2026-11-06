@@ -49,7 +49,7 @@ export function selectIphoneToolStreamDevice(
 
 export function buildIphoneToolStream(
   device: RegisteredDeviceDescriptor,
-  context: { agentId: string; sessionId: string },
+  context: { employeeId: string; sessionId: string },
   framePath?: string
 ): LiveStream {
   const timestamp = Date.now();
@@ -80,7 +80,7 @@ export async function registerIphoneToolStream(
   framePath?: string
 ): Promise<LiveStream | null> {
   if (
-    !context?.agentId ||
+    !context?.employeeId ||
     !context.sessionId ||
     context.sessionId === 'hidden' ||
     undefined ||
@@ -98,7 +98,7 @@ export async function registerIphoneToolStream(
     const { LiveStreamControllerService } =
       await import('../live-stream/live-stream-controller-service');
     const storage = container.resolve(FileStorageManager);
-    const local = await customerPhoneScope(storage, context.agentId);
+    const local = await customerPhoneScope(storage, context.employeeId);
     const scope = local ? { workspaceId: local.scope.workspaceId, workspaceIdSource: 'device' } :
       await resolveWorkspaceScope(storage, {}, context);
     if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
@@ -109,7 +109,7 @@ export async function registerIphoneToolStream(
       assignments,
       {
         workspaceId: scope.workspaceId,
-        agentId: context.agentId,
+        employeeId: context.employeeId,
         primaryLaptopDeviceId,
       },
       target
@@ -118,15 +118,15 @@ export async function registerIphoneToolStream(
     const stream = buildIphoneToolStream(
       device,
       {
-        agentId: context.agentId,
+        employeeId: context.employeeId,
         sessionId: context.sessionId,
       },
       framePath
     );
     const controller = container.resolve(LiveStreamControllerService);
-    await controller.publishEvent(context.agentId, context.sessionId, stream);
+    await controller.publishEvent(context.employeeId, context.sessionId, stream);
     await controller.persistStreamSnapshot({
-      agentId: context.agentId,
+      employeeId: context.employeeId,
       sessionId: context.sessionId,
       streamId: stream.streamId,
       streamType: 'desktop',

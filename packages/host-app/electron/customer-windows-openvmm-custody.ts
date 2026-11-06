@@ -1,3 +1,6 @@
+import {getWindowsDevelopmentSourceCapability} from './customer-windows-development-capability';
+import {openVmmDevelopmentForwardProgram} from './customer-windows-openvmm-development-forward';
+import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import fs from 'node:fs';
 import {customerWindowsGuestStdin} from './customer-windows-guest-stdin';
 import path from 'node:path';
@@ -193,6 +196,28 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   }
  }
 
+
+ async openDevelopmentRelay(user:CustomerWindowsGuestUser,passwordFile:string){
+  const capability=getWindowsDevelopmentSourceCapability();if(!capability)throw Error('Original native source capability required');
+  await this.native();const owner=await this.ownerRecord();if(user!==this.settings().user||await this.readControlState()!=='running')throw Error('Original running source guest required');
+  const program=openVmmDevelopmentForwardProgram(),sha256=createHash('sha256').update(program).digest('hex'),name='source-forward-'+sha256+'.ps1';
+  const remote=await this.runGuestProgram(user,passwordFile,customerWindowsPrivateFilePrelude+String.raw`
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'bytes,sha256,source' -or $r.bytes -lt 1 -or $r.bytes -gt 131072 -or $r.sha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Closed original source relay required'}
+$bytes=[Convert]::FromBase64String($r.source);$hash=[Security.Cryptography.SHA256]::Create();try{$actual=([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
+if($bytes.Length -ne $r.bytes -or $actual -cne $r.sha256){throw 'Fixed source relay changed'}
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$directory=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile\development';[AglitPrivateGuestFile]::CreatePrivateDirectory($directory,$sid)
+$file=Join-Path $directory ('source-forward-'+$r.sha256+'.ps1')
+if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::ReadPrivate($file,$sid,131072);if([Convert]::ToBase64String($existing) -cne $r.source){throw 'Existing source relay differs; preserved'}}else{[AglitPrivateGuestFile]::WritePrivate($file,$sid,$bytes)}
+[Console]::Write($file)
+`,{bytes:Buffer.byteLength(program),sha256,source:Buffer.from(program).toString('base64')},{guestHardwareId:owner.vmId,guestSid:null},30000);
+  if(!path.win32.isAbsolute(remote)||!remote.endsWith('\\Aglit Customer Guest\\profile\\development\\'+name)||/["\r\n]/.test(remote))throw Error('Fixed original source relay required');
+  await this.native();if(getWindowsDevelopmentSourceCapability()!==capability||(await this.ownerRecord()).vmId!==owner.vmId||user!==this.settings().user||await this.readControlState()!=='running')throw Error('Original source relay ownership changed');
+  const relay=spawn(this.ssh,this.sshArgs(user,'powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "'+remote+'"'),{windowsHide:true,stdio:'pipe'});
+  relay.stderr.on('data',bytes=>{const text=bytes.toString('utf8');for(const match of text.matchAll(/OpenVmmSourceStage=(admitted|node-started|scope-ready)/g))console.log(JSON.stringify({kind:'aglit-openvmm-source-stage-v1',stage:match[1]}));for(const match of text.matchAll(/OpenVmmSourceFailure=([A-Za-z][A-Za-z0-9]{0,63}):([0-9]{1,6})/g))console.error(JSON.stringify({kind:'aglit-openvmm-source-failure-v1',nativeClass:match[1],line:Number(match[2])}));});return relay;
+ }
+
  async openUiRelay(user:CustomerWindowsGuestUser,passwordFile:string){
   await this.native();const r=await this.ownerRecord(),remote=String.raw`C:\ProgramData\Aglit OpenVMM Development\ui.ps1`,program=openVmmGuestUiProgram();
   await this.runGuestProgram(user,passwordFile,String.raw`$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$bytes=[Convert]::FromBase64String($r.source);[IO.File]::WriteAllBytes($r.path,$bytes)`,{path:remote,source:Buffer.from(program).toString('base64')},{guestHardwareId:r.vmId,guestSid:null},30000);
@@ -230,16 +255,18 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   // Retry default devices even when a previous blank boot saved failed entries.
   // Existing VMGS/TPM state is retained; installed/nonblank boots are unchanged.
   const firmware=['--uefi','firmware='+assets.firmware+(firstBoot?',default_boot_always_attempt':'')];
-  const args=['--single-process','--hypervisor','whp','--hv',...firmware,'--processors',String(s.resources.cpuCount),'--memory',s.resources.memoryMiB+'M','--tpm','--secure-boot','--secure-boot-template','windows','--vmgs','file:'+vmgs,'--smbios','type=1,manufacturer=Microsoft Corporation,product=Virtual Machine,uuid='+r.vmId,'--vmbus-scsi','id=scsi0','--disk','file:'+path.join(paths.machine,'system.vhdx')+',on=scsi0','--net','consomme','--gfx','--vnc-port',String(s.vncPort),'--com1','null','--com3','file='+path.join(paths.machine,'openhcl.log'),'--guest-shutdown-action','exit'];
+  const args=['--single-process','--hypervisor','whp','--hv',...firmware,'--processors',String(s.resources.cpuCount),'--memory',s.resources.memoryMiB+'M','--tpm','--secure-boot','--secure-boot-template','windows','--vmgs','file:'+path.toNamespacedPath(vmgs),'--smbios','type=1,manufacturer=Microsoft Corporation,product=Virtual Machine,uuid='+r.vmId,'--vmbus-scsi','id=scsi0','--disk','file:'+path.toNamespacedPath(path.join(paths.machine,'system.vhdx'))+',on=scsi0','--net','consomme','--gfx','--vnc-port',String(s.vncPort),'--com1','null','--com3','file='+path.toNamespacedPath(path.join(paths.machine,'openhcl.log')),'--guest-shutdown-action','exit'];
   // The installer is always read-only and never reattached after enrollment.
-  if(!s.installed)args.push('--disk','file:'+paths.image+',dvd,on=scsi0','--disk','file:'+path.join(paths.machine,'answer.iso')+',dvd,on=scsi0');
+  if(!s.installed)args.push('--disk','file:'+path.toNamespacedPath(paths.image)+',dvd,on=scsi0','--disk','file:'+path.toNamespacedPath(path.join(paths.machine,'answer.iso'))+',dvd,on=scsi0');
   args.push('--vmbus-vsock-path','openvmm-v1.sock');
   if(firstBoot)args.push('--paused');
   const logPath=path.join(paths.machine,'engine.log');
   if(firstBoot)directLogFd=fs.openSync(logPath,fs.constants.O_CREAT|fs.constants.O_RDWR|fs.constants.O_APPEND,0o600);
   // The OS writes first-boot output directly: a blocked Electron event loop must
   // not delay the Worker's native resume/failure observations.
-  const c:OwnedEngine=firstBoot?spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:['pipe',directLogFd!,directLogFd!]}):spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:'pipe'});
+  const spawned=firstBoot?spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:['pipe',directLogFd!,directLogFd!]}):spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:'pipe'});
+  if(!spawned.stdin){spawned.kill();throw Error('Original native engine input pipe unavailable');}
+  const c:OwnedEngine=Object.assign(spawned,{stdin:spawned.stdin});
   const runningFile=path.join(paths.machine,'running.json'),runningJson=JSON.stringify({pid:c.pid,vmId:r.vmId,sshPort:s.sshPort,vncPort:s.vncPort});
   let launchFailure:Error|undefined;c.once('error',error=>{launchFailure=error;});c.stdin.on('error',()=>{});live.set(this.root,c);if(process.env.NODE_ENV==='development')sourceConsoleOwnership.set(c,{record:recordBytes,settings:settingsBytes,diskDev:original.dev,diskIno:original.ino});
   const log=firstBoot?undefined:fs.createWriteStream(logPath,{flags:'a',mode:0o600});if(log){c.stdout!.pipe(log,{end:false});c.stderr!.pipe(log,{end:false});}

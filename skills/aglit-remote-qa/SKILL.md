@@ -65,7 +65,7 @@ Appium driver. A separate CLI/Python WDA session can invalidate the active Appiu
 
 ## Inputs
 
-- `QA_BASE_URL`: employee URL, for example `https://console.aglit.ai/employees/<employeeId>`.
+- `QA_BASE_URL`: employee URL, for example `https://console.aglit.ai/devices/<employeeId>`.
 - `QA_EMAIL`: the explicitly assigned, configured account. Squad development uses `allen@aglit.ai`; preserve existing `allen@aglit.ai` sessions. Account assignment alone does not grant access to another task, device, workspace, or production surface.
 - `QA_CODE`: optional email verification code.
 - `QA_PROFILE`: deprecated. Do not create a separate browser profile for user-facing E2E.
@@ -219,7 +219,7 @@ environment labels must not override it. A CLI “logged in” flag is not a mod
 pass: exercise a real first turn and same-native-thread follow-up with a saved
 MCP tool result. Record a model-owner sign-in gate before inference as blocked.
 
-Exercise the actual global Recent Chats request without an `agentId` query. Each
+Exercise the actual global Recent Chats request without an `employeeId` query. Each
 authenticated device endpoint must resolve its installed primary employee from
 backend configuration; a successful explicitly filtered SDK request does not
 prove the browser's default all-employee path works.

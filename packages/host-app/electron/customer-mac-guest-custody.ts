@@ -29,7 +29,7 @@ import {parseCustomerCliBootstrap} from '../../host-setup-shared/src/contracts/c
 import {installCustomerGuestLocalOwner} from './customer-guest-local-owner';
 import {customerMacHostTransportCommand} from './customer-mac-cli-bootstrap';
 import type { NativeCustomerGuestCustody, NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
-import { validateLocalMacGuestOptions } from './local-mac-guest';
+import { validateLocalMacGuestOptions, type LocalMacGuestOptions } from './local-mac-guest';
 import {
   customerGuestSshOptions, customerGuestStopCommand, installCustomerGuestApp,
   shellQuote,runCustomerGuestCommand,type CustomerGuestArtifact,
@@ -70,9 +70,9 @@ export interface CustomerMacGuestCustodyDependencies {
   qualificationConsent?():Promise<boolean>;
   onProgress?(status: { vmId: string; phase: string; downloadedBytes?: number }): void;
   startLocalBootstrap?(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string,
-    signal: AbortSignal): Promise<{ close(): Promise<void>; configuration: Promise<{ agentId?: string; readiness?: 'installed' | 'ready' }> }>;
+    signal: AbortSignal): Promise<{ close(): Promise<void>; configuration: Promise<{ employeeId?: string; readiness?: 'installed' | 'ready' }> }>;
   startModelTransport?(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string,
-    signal: AbortSignal): Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
+    signal: AbortSignal): Promise<{ close(): Promise<void>; configuration: Promise<{ employeeId: string }> }>;
 }
 
 /** Main-process owner of fresh restore receipts, SSH trust, publisher and cancellation. */
@@ -83,7 +83,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private cancellation = new AbortController();
   private readonly setupProcesses = new Map<string, ChildProcess>();
   private readonly modelTransports = new Map<string, { close(): Promise<void> }>();
-  private readonly configurationStates = new Map<string, { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string }>();
+  private readonly configurationStates = new Map<string, { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; employeeId?: string }>();
   private pendingVm?: string;
   private tart?: string;
   private tartSha256?: string;
@@ -503,14 +503,14 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       return { vmId, enrolled: true };
     } finally { this.busy = false; }
   }
-  private async vendorWarmIdentity(saved:StoredVendorEnrollment,agentId:string):Promise<VendorWarmIdentity>{
+  private async vendorWarmIdentity(saved:StoredVendorEnrollment,employeeId:string):Promise<VendorWarmIdentity>{
     await this.assertVendorLive(saved);const issued=this.vendorIssued!,vendor=this.vendor!;
     const ip=await vendor.privateAddress(issued.record,this.cancellation.signal);
-    const observed=await readVendorHostGuestState({enrollment:saved,ssh:customerGuestSshOptions(saved.options),destination:saved.options.sshUser+'@'+ip,agentId,signal:this.cancellation.signal,assertLive:()=>this.assertVendorLive(saved)});
+    const observed=await readVendorHostGuestState({enrollment:saved,ssh:customerGuestSshOptions(saved.options),destination:saved.options.sshUser+'@'+ip,employeeId,signal:this.cancellation.signal,assertLive:()=>this.assertVendorLive(saved)});
     const vm=await vendor.warmIdentity(issued.record,saved.owner),o=saved.owner;
     const enrollmentIdentitySha256=generationHash(vendorWarmCanonical({owner:{uid:o.uid,hostBinding:o.hostBinding,installationId:o.installationId},hostEnrollmentId:saved.hostEnrollmentId,restoreId:saved.restoreId,revision:saved.revision,options:saved.options,artifact:saved.artifact,publisherTeamId:saved.publisherTeamId,vendorProvenance:saved.vendorProvenance}));
     await this.assertVendorLive(saved);
-    return{vmId:saved.options.vmId,restoreId:saved.restoreId,enrollmentIdentitySha256,bootSessionUuid:observed.bootSessionUuid,guestStateSha256:observed.guestStateSha256,rootAgentId:observed.agentId,generation:observed.generation,vm};
+    return{vmId:saved.options.vmId,restoreId:saved.restoreId,enrollmentIdentitySha256,bootSessionUuid:observed.bootSessionUuid,guestStateSha256:observed.guestStateSha256,rootEmployeeId:observed.employeeId,generation:observed.generation,vm};
   }
   private vendorTicketMatches(ticket:HostGenerationTicket){
     const actual=vendorWarmTicket(this.deps.profile);
@@ -528,9 +528,9 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
         vendorWarmCanonical(previous.vendorProvenance)!==vendorWarmCanonical(this.vendor.provenance(record))||vendorWarmCanonical(previous.options)!==vendorWarmCanonical(this.vendor.options(record)))throw Error('Original vendor enrollment required');
     const saved:StoredVendorEnrollment={...previous,owner,expiresAt:Date.now()+24*60*60*1000,installedAsarSha256:this.installedDigest!};
     this.vendorWarm={ticket,prepared,previous,incumbent:false,phase:'prepared'};this.vendorIssued={record,saved};
-    this.configurationStates.set(saved.revision,{state:'ready',agentId:prepared.identity.rootAgentId});
+    this.configurationStates.set(saved.revision,{state:'ready',employeeId:prepared.identity.rootEmployeeId});
     this.vendorTicketMatches(ticket);await this.assertVendorLive(saved);
-    if(vendorWarmCanonical(await this.vendorWarmIdentity(saved,prepared.identity.rootAgentId))!==vendorWarmCanonical(prepared.identity))throw Error('Original vendor guest changed before standby');
+    if(vendorWarmCanonical(await this.vendorWarmIdentity(saved,prepared.identity.rootEmployeeId))!==vendorWarmCanonical(prepared.identity))throw Error('Original vendor guest changed before standby');
     return saved;
   }
   private async prepareVendorWarm(target:CustomerTartWarmTarget,assertAdmission:()=>Promise<void>){
@@ -590,7 +590,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
           const observed=await readReopenedVendorHostGuestState({enrollment:saved,ssh,destination,signal:this.cancellation.signal,assertLive:()=>this.assertVendorLive(saved)});
           if(canonicalDesktopJson(await this.deps.storage.get(vendorRuntimeNamespace,record.vmId))!==canonicalDesktopJson(previous))throw Error('The original guest enrollment changed');
           await this.deps.storage.put(vendorRuntimeNamespace,record.vmId,saved);this.vendorReopening=undefined;this.vendorReopened=observed;
-          this.configurationStates.set(saved.revision,{state:'ready',agentId:observed.agentId});await this.assertVendorLive(saved);return saved;
+          this.configurationStates.set(saved.revision,{state:'ready',employeeId:observed.employeeId});await this.assertVendorLive(saved);return saved;
         }catch(error){this.vendorReopening=undefined;this.vendorIssued=undefined;throw error;}
       }
       const artifact=await this.appArtifact();await this.vendor.assertLive(record,owner);
@@ -726,23 +726,23 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   }
   isWarmHostUpdate(enrollment:NativeCustomerGuestEnrollment):boolean{return Boolean(this.vendorWarm&&!this.vendorWarm.incumbent&&this.vendorIssued&&canonicalDesktopJson(enrollment)===canonicalDesktopJson(this.vendorIssued.saved)||this.factoryIssued?.runtime.warmForUpdate&&canonicalDesktopJson(enrollment)===canonicalDesktopJson(this.factoryIssued.saved));}
   async readWarmHostIdentity(){
-    if(this.vendor){const issued=this.vendorIssued;if(!issued)throw Error('Original vendor enrollment required');const agentId=this.vendorWarm?.prepared.identity.rootAgentId??this.configurationStates.get(issued.saved.revision)?.agentId;if(!agentId)throw Error('Original configured vendor guest required');return this.vendorWarmIdentity(issued.saved,agentId);}
+    if(this.vendor){const issued=this.vendorIssued;if(!issued)throw Error('Original vendor enrollment required');const employeeId=this.vendorWarm?.prepared.identity.rootEmployeeId??this.configurationStates.get(issued.saved.revision)?.employeeId;if(!employeeId)throw Error('Original configured vendor guest required');return this.vendorWarmIdentity(issued.saved,employeeId);}
     const issued=this.factoryIssued;if(!issued)throw new Error('Original live factory enrollment required');
     await this.assertFactoryLive(issued.saved);
-    const state=this.configurationStates.get(issued.saved.revision),agentId=issued.runtime.continuation?.rootAgentId??state?.agentId;
-    if(!agentId)throw new Error('Original configured guest required');
-    const observed=await this.observeHostUpdate(issued.saved,agentId);
+    const state=this.configurationStates.get(issued.saved.revision),employeeId=issued.runtime.continuation?.rootEmployeeId??state?.employeeId;
+    if(!employeeId)throw new Error('Original configured guest required');
+    const observed=await this.observeHostUpdate(issued.saved,employeeId);
     const saved=issued.saved,owner=saved.owner;
     // Native session and controller app.asar legitimately change at transfer;
     // original VM/account/revision/artifact/provenance and guest state do not.
     const enrollmentIdentitySha256=createHash('sha256').update(canonicalDesktopJson({owner:{uid:owner.uid,hostBinding:owner.hostBinding,installationId:owner.installationId},hostEnrollmentId:saved.hostEnrollmentId,restoreId:saved.restoreId,revision:saved.revision,options:saved.options,artifact:saved.artifact,publisherTeamId:saved.publisherTeamId,factoryProvenance:saved.factoryProvenance})).digest('hex');
-    return {vmId:issued.runtime.vmId,restoreId:issued.runtime.restoreId,enrollmentIdentitySha256,bootSessionUuid:observed.bootSessionUuid,guestStateSha256:observed.guestStateSha256,rootAgentId:observed.agentId};
+    return {vmId:issued.runtime.vmId,restoreId:issued.runtime.restoreId,enrollmentIdentitySha256,bootSessionUuid:observed.bootSessionUuid,guestStateSha256:observed.guestStateSha256,rootEmployeeId:observed.employeeId};
   }
   async prepareWarmHostUpdate(target:CustomerTartWarmTarget,assertAdmission:()=>Promise<void>){
     if(this.vendor)return this.prepareVendorWarm(target,assertAdmission);
     const enrollment=await this.inspectHostUpdate();await this.factory.assertWarmHostUpdateSupported();
     const identity=await this.readWarmHostIdentity();
-    const held=await this.factory.prepareWarmHostUpdate(target,{bootSessionUuid:identity.bootSessionUuid,enrollmentSha256:factoryEnrollmentDigest(enrollment),guestStateSha256:identity.guestStateSha256,rootAgentId:identity.rootAgentId},async()=>{await assertAdmission();this.hostUpdateAttempted=true;});
+    const held=await this.factory.prepareWarmHostUpdate(target,{bootSessionUuid:identity.bootSessionUuid,enrollmentSha256:factoryEnrollmentDigest(enrollment),guestStateSha256:identity.guestStateSha256,rootEmployeeId:identity.rootEmployeeId},async()=>{await assertAdmission();this.hostUpdateAttempted=true;});
     this.hostUpdateHeld=true;clearInterval(this.poll);return held;
   }
   async assertWarmHostUpdateSupported(){if(this.vendor){const entry=JSON.parse(generationRead(path.join(this.deps.appBundle,'Contents/Resources/customer-host-entry.json'),16384).toString('utf8'));if(entry.hostUpdateProtocol!=='warm-generation-v2')throw Error('Vendor warm Host protocol required');await this.inspectHostUpdate();await this.readWarmHostIdentity();return;}await this.factory.assertWarmHostUpdateSupported();}
@@ -764,7 +764,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     const issued=this.factoryIssued;
     if(!issued?.runtime.continuedForUpdate||!this.continuedPrevious||this.continuedComplete||canonicalDesktopJson(enrollment)!==canonicalDesktopJson(issued.saved))return;
     await this.assertLive(enrollment);
-    const observed=await this.observeHostUpdate(enrollment,issued.runtime.continuation!.rootAgentId);
+    const observed=await this.observeHostUpdate(enrollment,issued.runtime.continuation!.rootEmployeeId);
     if(observed.bootSessionUuid!==issued.runtime.continuation!.bootSessionUuid||observed.guestStateSha256!==issued.runtime.continuation!.guestStateSha256)throw new Error('Original guest changed during native update; VM remains held');
     const previous=this.continuedPrevious;
     if(canonicalDesktopJson(await this.deps.storage.get(factoryRuntimeNamespace,enrollment.options.vmId))!==canonicalDesktopJson(previous))throw new Error('Original enrollment changed during native update');
@@ -774,20 +774,20 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     catch(error){if(!issued.runtime.warmForUpdate&&canonicalDesktopJson(await this.deps.storage.get(factoryRuntimeNamespace,enrollment.options.vmId))===canonicalDesktopJson(issued.saved))await this.deps.storage.put(factoryRuntimeNamespace,enrollment.options.vmId,previous);throw error;}
   }
   async inspectHostUpdate(){
-    if(this.vendor){const issued=this.vendorIssued;if(!issued||this.busy||this.setupOpening||this.hostUpdateHeld||this.hostUpdateAttempted)throw Error('Original vendor guest is not idle');await this.assertVendorLive(issued.saved);const state=this.configurationStates.get(issued.saved.revision);if(!state?.agentId||state.state!=='ready')throw Error('Original configured vendor guest required');return issued.saved;}
+    if(this.vendor){const issued=this.vendorIssued;if(!issued||this.busy||this.setupOpening||this.hostUpdateHeld||this.hostUpdateAttempted)throw Error('Original vendor guest is not idle');await this.assertVendorLive(issued.saved);const state=this.configurationStates.get(issued.saved.revision);if(!state?.employeeId||state.state!=='ready')throw Error('Original configured vendor guest required');return issued.saved;}
     const issued=this.factoryIssued;if(!issued||this.busy||this.setupOpening||this.hostUpdateHeld||this.hostUpdateAttempted)throw new Error('Original factory guest is not idle');
     await this.assertFactoryLive(issued.saved);await this.factory.runtimeHandoff();
-    const state=this.configurationStates.get(issued.saved.revision);if(!state?.agentId||!['ready','installed'].includes(state.state))throw new Error('Original configured guest required');
+    const state=this.configurationStates.get(issued.saved.revision);if(!state?.employeeId||!['ready','installed'].includes(state.state))throw new Error('Original configured guest required');
     return issued.saved;
   }
-  private async observeHostUpdate(enrollment:NativeCustomerGuestEnrollment,agentId:string):Promise<FactoryHostGuestState>{
+  private async observeHostUpdate(enrollment:NativeCustomerGuestEnrollment,employeeId:string):Promise<FactoryHostGuestState>{
     const ip=await this.factoryIssued!.runtime.privateAddress(this.cancellation.signal);
-    return readFactoryHostGuestState({enrollment,ssh:customerGuestSshOptions(enrollment.options),destination:enrollment.options.sshUser+'@'+ip,agentId,signal:this.cancellation.signal,assertLive:()=>this.assertLive(enrollment)});
+    return readFactoryHostGuestState({enrollment,ssh:customerGuestSshOptions(enrollment.options),destination:enrollment.options.sshUser+'@'+ip,employeeId,signal:this.cancellation.signal,assertLive:()=>this.assertLive(enrollment)});
   }
   async prepareHostUpdate(target:CustomerTartUpdateTarget,assertAdmission:()=>Promise<void>){
     const enrollment=await this.inspectHostUpdate();const state=this.configurationStates.get(enrollment.revision)!;
-    const observed=await this.observeHostUpdate(enrollment,state.agentId!);await this.assertLive(enrollment);
-    const held=await this.factory.prepareHostUpdate(target,{bootSessionUuid:observed.bootSessionUuid,enrollmentSha256:factoryEnrollmentDigest(enrollment),guestStateSha256:observed.guestStateSha256,rootAgentId:observed.agentId},async()=>{await assertAdmission();this.hostUpdateAttempted=true;});
+    const observed=await this.observeHostUpdate(enrollment,state.employeeId!);await this.assertLive(enrollment);
+    const held=await this.factory.prepareHostUpdate(target,{bootSessionUuid:observed.bootSessionUuid,enrollmentSha256:factoryEnrollmentDigest(enrollment),guestStateSha256:observed.guestStateSha256,rootEmployeeId:observed.employeeId},async()=>{await assertAdmission();this.hostUpdateAttempted=true;});
     this.hostUpdateHeld=true;clearInterval(this.poll);return held;
   }
   async detachForHostUpdate(enrollment:NativeCustomerGuestEnrollment){
@@ -900,7 +900,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       throw new Error('Create a new VM in this setup first');
     this.pendingVm = saved.vmId; return saved.vmId;
   }
-  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; imageDigest?:string; tartVersion?:string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; setupMethod?: 'factory'|'vendor'; manuallyStopped?: boolean; factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'desktop-verified' | 'interrupted'; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
+  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; imageDigest?:string; tartVersion?:string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; setupMethod?: 'factory'|'vendor'; manuallyStopped?: boolean; factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'desktop-verified' | 'interrupted'; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; employeeId?: string } }> {
     const owner = await this.owner();
     if (!this.vendor && this.busy && this.activeScope && this.progress) return { state: 'creating', ...this.progress, setupMethod: 'factory' };
     if(this.vendor){
@@ -994,20 +994,20 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     await this.verifyPublisher(true);
     if(enrollment.vendorProvenance&&this.vendorReopened){
       const before=this.vendorReopened;
-      const observed=await readVendorHostGuestState({enrollment,ssh,destination,agentId:before.agentId,signal,assertLive:()=>this.assertLive(enrollment)});
+      const observed=await readVendorHostGuestState({enrollment,ssh,destination,employeeId:before.employeeId,signal,assertLive:()=>this.assertLive(enrollment)});
       if(observed.bootSessionUuid!==before.bootSessionUuid||observed.guestStateSha256!==before.guestStateSha256)throw Error('The running guest changed; reconnect without stopping it');
-      this.vendorReopened=observed;this.configurationStates.set(enrollment.revision,{state:'ready',agentId:observed.agentId});return;
+      this.vendorReopened=observed;this.configurationStates.set(enrollment.revision,{state:'ready',employeeId:observed.employeeId});return;
     }
     if(enrollment.vendorProvenance&&this.vendorWarm&&!this.vendorWarm.incumbent){
       if(signal.aborted||!this.vendorIssued||canonicalDesktopJson(enrollment)!==canonicalDesktopJson(this.vendorIssued.saved)||vendorWarmCanonical(await this.readWarmHostIdentity())!==vendorWarmCanonical(this.vendorWarm.prepared.identity))throw Error('Original vendor standby guest changed');
-      this.configurationStates.set(enrollment.revision,{state:'ready',agentId:this.vendorWarm.prepared.identity.rootAgentId});return;
+      this.configurationStates.set(enrollment.revision,{state:'ready',employeeId:this.vendorWarm.prepared.identity.rootEmployeeId});return;
     }
     const issued=this.factoryIssued;
     if(issued?.runtime.continuedForUpdate){
       if(canonicalDesktopJson(enrollment)!==canonicalDesktopJson(issued.saved)||!issued.runtime.continuation||signal.aborted)throw new Error('Original native continuation required');
-      const observed=await readFactoryHostGuestState({enrollment,ssh,destination,agentId:issued.runtime.continuation.rootAgentId,signal,assertLive:()=>this.assertLive(enrollment)});
+      const observed=await readFactoryHostGuestState({enrollment,ssh,destination,employeeId:issued.runtime.continuation.rootEmployeeId,signal,assertLive:()=>this.assertLive(enrollment)});
       if(observed.bootSessionUuid!==issued.runtime.continuation.bootSessionUuid||observed.guestStateSha256!==issued.runtime.continuation.guestStateSha256)throw new Error('Original guest changed during native update; VM remains held');
-      this.configurationStates.set(enrollment.revision,{state:'ready',agentId:observed.agentId});return;
+      this.configurationStates.set(enrollment.revision,{state:'ready',employeeId:observed.employeeId});return;
     }
     if(enrollment.artifact.cliBootstrap){
       await runCustomerGuestCommand('ssh',[...ssh,destination,customerMacHostTransportCommand()],()=>this.assertLive(enrollment),signal,6*60000,'install');
@@ -1033,7 +1033,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
         if (this.modelTransports.get(enrollment.revision) === transport)
           this.configurationStates.set(enrollment.revision, {
             state: 'readiness' in result && result.readiness === 'installed' ? 'installed' : 'ready',
-            ...(result.agentId ? { agentId: result.agentId } : {}),
+            ...(result.employeeId ? { employeeId: result.employeeId } : {}),
           });
       }).catch(() => {
         if (!signal.aborted && this.modelTransports.get(enrollment.revision) === transport) {

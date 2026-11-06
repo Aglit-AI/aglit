@@ -2106,9 +2106,9 @@ def _scan_file(path: Path, agent_format: AgentFormat, root: Path) -> _Scan:
                 started_at = started_at or _string(value.get("timestamp"))
                 cli_version = cli_version or _string(value.get("version"))
                 sidechain = sidechain or value.get("isSidechain") is True
-                agent_id = _bounded(_string(value.get("agentId")), LABEL_LIMIT)
-                if agent_id:
-                    labels.append(_Label("agent_id", agent_id, record.index, 10))
+                employee_id = _bounded(_string(value.get("employeeId")), LABEL_LIMIT)
+                if employee_id:
+                    labels.append(_Label("employee_id", employee_id, record.index, 10))
                 has_conversation = has_conversation or record_type in {"user", "assistant"}
                 if record_type == "custom-title":
                     title = _bounded(_string(value.get("customTitle")), LABEL_LIMIT)

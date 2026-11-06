@@ -107,7 +107,7 @@ test('mobile approval still revokes on expiry, abort and background before execu
 test('shared chat approval uses the same human review deadline and rejects mismatched actions',async()=>{
  const h=approvalHarness();
  const {NativeSessionStore}=evaluate(path.join(directory,'sessionStore.ts'),{'@aglit-ai/types':{COMPUTER_TOOL_ICONS:{}},'./mobileTurnTiming':{startMobileTurnTiming(){}},'./nativeActivityStreams':{nativeActivityIdentity(){}},'./toolTrust':h.trust},h.globals);
- const store=await NativeSessionStore.open({agentId:'phone',deviceId:'device',state:()=>({assistant_name:'Phone',model:'codex',provider_connected:true}),persistence:{load:async()=>null,save:async()=>{}},runner:()=>{},uuid:()=> 'chat'});
+ const store=await NativeSessionStore.open({employeeId:'phone',deviceId:'device',state:()=>({assistant_name:'Phone',model:'codex',provider_connected:true}),persistence:{load:async()=>null,save:async()=>{}},runner:()=>{},uuid:()=> 'chat'});
  const chat=await store.create(),input={action:'files_write',path:'/note.txt',content:'original'};
  store.sessions.get(chat.id).conversation.toolExecutions.push({id:'tool',arguments:input,toolName:'local_tool',presentation:{}});
  const abort=new AbortController();const pending=store.requestToolApproval(chat.id,'tool',input,abort.signal);await flush();
@@ -153,10 +153,10 @@ test('native chat approvals use scoped canonical endpoints once, never the deskt
   '../hooks/useToolsAPI':{executeTool:()=>{throw Error('Legacy desktop approval must not execute');}},
   '../api/private-native-runtime':{isPrivateNativeRuntimeView:()=>true},
  });
- await api.approvePendingToolRequest({toolExecutionId:'tool',agentId:'phone',sessionId:'chat'});
- assert.equal(decisions.length,1);assert.equal(decisions[0].options.agentId,'phone');assert.equal(decisions[0].options.sessionId,'chat');
- await api.rejectPendingToolRequest({toolExecutionId:'tool2',agentId:'phone',sessionId:'chat',reason:'Rejected'});
+ await api.approvePendingToolRequest({toolExecutionId:'tool',employeeId:'phone',sessionId:'chat'});
+ assert.equal(decisions.length,1);assert.equal(decisions[0].options.employeeId,'phone');assert.equal(decisions[0].options.sessionId,'chat');
+ await api.rejectPendingToolRequest({toolExecutionId:'tool2',employeeId:'phone',sessionId:'chat',reason:'Rejected'});
  assert.equal(decisions.length,2);assert.equal(decisions[1].action,'reject');
- fail=true;await assert.rejects(api.approvePendingToolRequest({toolExecutionId:'tool3',agentId:'phone',sessionId:'chat'}),/Uncertain decision/);
+ fail=true;await assert.rejects(api.approvePendingToolRequest({toolExecutionId:'tool3',employeeId:'phone',sessionId:'chat'}),/Uncertain decision/);
  assert.equal(decisions.length,3);
 });

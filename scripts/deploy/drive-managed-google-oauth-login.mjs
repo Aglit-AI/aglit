@@ -25,7 +25,7 @@ Options:
   --website <website>         p1_passwords website key. Defaults to google.
   --scopes <scope[,scope...]> OAuth scopes to request.
   --api-base <url>            Desktop local API base. Defaults to http://127.0.0.1:49117.
-  --agent-id <id>             Agent used for tool execution. Defaults to root-agent.
+  --employee-id <id>             Agent used for tool execution. Defaults to root-agent.
   --session-id <id>           Tool session id. Defaults to managed-google-oauth-login.
   --window-id <id>            Reuse a browser window id.
   --tab-id <id>               Reuse a browser tab id.
@@ -41,7 +41,7 @@ if (hasFlag('--help')) {
 const email = readOption('--email').trim().toLowerCase();
 const website = readOption('--website', 'google').trim();
 const apiBase = readOption('--api-base', 'http://127.0.0.1:49117').replace(/\/+$/, '');
-const agentId = readOption('--agent-id', 'root-agent').trim();
+const employeeId = readOption('--employee-id', 'root-agent').trim();
 const sessionId = readOption('--session-id', 'managed-google-oauth-login').trim();
 let windowId = readOption('--window-id').trim() || undefined;
 const tabIdRaw = readOption('--tab-id').trim();
@@ -239,7 +239,7 @@ const makeToolCaller = client => {
       },
     },
     context: {
-      agentId,
+      employeeId,
       sessionId,
       ...(windowId ? { windowId } : {}),
       ...(Number.isFinite(tabId) ? { tabId } : {}),
@@ -250,7 +250,7 @@ const makeToolCaller = client => {
     },
   };
   const response = await client.call(
-    { method: 'POST', path: `/agents/${encodeURIComponent(agentId)}/tools/execute`, body },
+    { method: 'POST', path: `/agents/${encodeURIComponent(employeeId)}/tools/execute`, body },
     timeoutMs
   );
   if (response?.result?.isError) {
@@ -264,7 +264,7 @@ const makeToolCaller = client => {
  return async (name, args, reason, timeoutMs = 120_000) => {
   if (name !== 'p1_codex_browser') return raw(name,args,reason,timeoutMs);
   const sdk = createRequire(import.meta.url)('../../packages/sdk/dist');
-  const adapted = await sdk.adaptNativeControl({toolName:name,args,reason,agentId,sessionId,timeoutMs},
+  const adapted = await sdk.adaptNativeControl({toolName:name,args,reason,employeeId,sessionId,timeoutMs},
     request => raw(request.toolName,request.args,request.reason,timeoutMs), sdk.unwrapNativeControlResult);
   const result = sdk.unwrapNativeControlResult(adapted);
   const response = {result};

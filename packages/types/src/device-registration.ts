@@ -98,7 +98,7 @@ export function validateEmployeeDeviceRegistrations(
   const assigned = new Set<string>();
   const primaryLaptops = new Set<string>();
   for (const assignment of assignments) {
-    if (!assignment.agentId?.trim())
+    if (!assignment.employeeId?.trim())
       throw new Error('Employee assignment requires an agent profile');
     if (!employees.has(assignment.employeeId)) {
       throw new Error(`Device assignment references unknown employee: ${assignment.employeeId}`);

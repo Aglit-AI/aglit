@@ -3,7 +3,7 @@ import { DEFAULT_BROWSER_PROFILE_IDS, MANAGED_BROWSER_PROFILE_DEFINITIONS } from
 
 import { GIZMO_AGENT } from './agents/gizmo';
 import { GROK_AGENT } from './agents/grok';
-import { ROOT_AGENT, ROOT_AGENT_ID, ROOT_AGENT_PROFILES } from './agents/root-agent';
+import { ROOT_AGENT, ROOT_EMPLOYEE_ID, ROOT_AGENT_PROFILES } from './agents/root-agent';
 import { TASK_RUNNER_AGENT, TASK_RUNNER_PROFILES } from './agents/task-runner';
 import { DEFAULT_WORKSPACE_TASKS } from './tasks/index';
 import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools';
@@ -39,7 +39,7 @@ export const DEFAULT_WORKSPACE_PACKAGE = {
   companyId: 'aglit.ai',
   companyName: 'Aglit AI',
   companyLogoUrl: 'assets/company-logo.png',
-  primaryAssistantAgentId: ROOT_AGENT_ID,
+  primaryAssistantEmployeeId: ROOT_EMPLOYEE_ID,
   primaryAssistantName: ROOT_AGENT.name,
   primaryAssistantShortDescription: ROOT_AGENT.shortDescription,
   primaryAssistantExamplePhrases: ROOT_AGENT.examplePhrases

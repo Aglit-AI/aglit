@@ -11,7 +11,7 @@ import type { ToolExecutionContext } from '../../tool/tool-provider-types';
 @singleton()
 export class CodexBrowserRegistryService {
   private async invoke(args: Record<string, unknown>, context: ToolExecutionContext): Promise<CallToolResult> {
-    if (!context.agentId || !context.sessionId) throw new Error('Native browser requires authenticated chat context.');
+    if (!context.employeeId || !context.sessionId) throw new Error('Native browser requires authenticated chat context.');
     const { ToolsProviderService } = await import('../../tool/tools-provider-service');
     const result = await container.resolve(ToolsProviderService).executeTool('p1_codex_browser', args, { ...context, id: randomUUID() });
     if (result.isError) throw new Error('Native browser operation failed; inspect its registry receipt before retrying.');
@@ -35,8 +35,8 @@ export class CodexBrowserRegistryService {
     await this.execute('var aglitProfileBrowser = await cua.getBrowser({id:"chrome"});', 'Select installed Chrome', context);
     const { value } = await this.receipt('const value = await cua.listTabs({browser:"chrome",emit:false});', context);
     if (!Array.isArray(value)) throw new Error('Native tab inventory unavailable.');
-    const scoped = nativeControlContext({ agentId: context.agentId!, sessionId: context.sessionId!,
-      sessionPath: path.join(PathManager.getUserDataPath(), 'agents', context.agentId!, 'sessions', context.sessionId!) });
+    const scoped = nativeControlContext({ employeeId: context.employeeId!, sessionId: context.sessionId!,
+      sessionPath: path.join(PathManager.getUserDataPath(), 'agents', context.employeeId!, 'sessions', context.sessionId!) });
     const bindings = await getCodexNativeControlService().listBrowserTargets(scoped);
     const ids = new Set(bindings.map(binding => binding.tabId));
     return value.filter(tab => typeof tab.id === 'string' && ids.has(tab.id));
@@ -57,8 +57,8 @@ export class CodexBrowserRegistryService {
     if (!Number.isSafeInteger(tabId) || tabId <= 0) throw new Error('Invalid native tab ID.');
     // This selection is read-only and revalidates the agent's current native grant.
     const variable = `aglitInputTab_${tabId}`;
-    const scoped = nativeControlContext({ agentId: context.agentId!, sessionId: context.sessionId!,
-      sessionPath: path.join(PathManager.getUserDataPath(), 'agents', context.agentId!, 'sessions', context.sessionId!) });
+    const scoped = nativeControlContext({ employeeId: context.employeeId!, sessionId: context.sessionId!,
+      sessionPath: path.join(PathManager.getUserDataPath(), 'agents', context.employeeId!, 'sessions', context.sessionId!) });
     const targets = await getCodexNativeControlService().listBrowserTargets(scoped);
     if (targets.filter(target => target.streamId === streamId && target.tabId === String(tabId)).length !== 1) {
       throw new Error('Native stream target is unavailable; capture it again.');

@@ -211,7 +211,7 @@ async function executeBrowserTool(sdk, args, timeoutMs) {
   try {
     const response = await Promise.race([
       sdk.executeNativeControl({
-        toolName: 'p1_codex_browser', agentId: 'root-agent', sessionId: browserToolSessionId,
+        toolName: 'p1_codex_browser', employeeId: 'root-agent', sessionId: browserToolSessionId,
         args: { ...args, ...(Number(args.x_aglit_ai_risk_score ?? 85) >= 76 ? { x_aglit_ai_approval_request: args.x_aglit_ai_approval_request || `Approve this Play Console action: ${args.x_aglit_ai_tool_reason || args.action}?` } : {}) }, reason: args.x_aglit_ai_tool_reason || 'Automate Google Play Console review submission',
         timeoutMs,
       }),

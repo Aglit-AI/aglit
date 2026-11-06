@@ -14,6 +14,8 @@ let stopActiveBrowserVoice: (() => void) | null = null;
 
 export type UseOAuthRealtimeVoiceOptions = UseVoiceServiceOptions & {
   runtimeDeviceId?: string | null;
+  /** Validated chat-local cosmetic selection; applied on the next call only. */
+  realtimeVoiceOverride?: string;
   /** Settings from the authorized employee record rendered by the chat. */
   providerSettings?: ProviderModelSettings | null;
   /** Resolve persisted cosmetic preferences before microphone/native ownership. */
@@ -29,6 +31,7 @@ export function useOAuthRealtimeVoice(
   options: UseOAuthRealtimeVoiceOptions
 ): UseVoiceServiceResult & {
   speakText: (text: string) => void;
+  outputAudioLevel: number | null;
 } {
   const callbacks = useRef(options);
   callbacks.current = options;
@@ -39,21 +42,23 @@ export function useOAuthRealtimeVoice(
   const [audioLevel, setAudioLevel] = useState(0);
   const [transcription, setTranscription] = useState<string | null>(null);
   const [speaking, setSpeaking] = useState(false);
+  const [outputAudioLevel, setOutputAudioLevel] = useState<number | null>(null);
+  const outputLevelSeen = useRef(false);
   const scope = useRef<string | null>(null);
   const preferenceRequest = useRef(0);
   const resolvingPreference = useRef(false);
   const preference = useRef<{
     resolve: NonNullable<UseOAuthRealtimeVoiceOptions['resolveProviderSettings']>;
-    agentId: string; deviceId?: string | null; at: number;
+    employeeId: string; deviceId?: string | null; at: number;
     pending: Promise<ProviderModelSettings | null | undefined>;
   } | null>(null);
   const readPreference = useCallback((starting: UseOAuthRealtimeVoiceOptions) => {
     const resolve = starting.resolveProviderSettings!;
     const cached = preference.current;
-    if (cached?.resolve === resolve && cached.agentId === starting.agentId &&
+    if (cached?.resolve === resolve && cached.employeeId === starting.employeeId &&
       cached.deviceId === starting.runtimeDeviceId && Date.now() - cached.at < 30000)
       return cached.pending;
-    const entry = { resolve, agentId: starting.agentId, deviceId: starting.runtimeDeviceId,
+    const entry = { resolve, employeeId: starting.employeeId, deviceId: starting.runtimeDeviceId,
       at: Date.now(), pending: Promise.resolve().then(resolve) };
     preference.current = entry;
     void entry.pending.catch(() => { if (preference.current === entry) preference.current = null; });
@@ -62,8 +67,8 @@ export function useOAuthRealtimeVoice(
   useEffect(() => {
     if (!options.disabled && options.resolveProviderSettings)
       void readPreference(options).catch(() => {});
-  }, [options.disabled, options.agentId, options.runtimeDeviceId, options.resolveProviderSettings, readPreference]);
-  const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
+  }, [options.disabled, options.employeeId, options.runtimeDeviceId, options.resolveProviderSettings, readPreference]);
+  const activeEmployeeId = useVoiceServiceStore(state => state.activeEmployeeId);
   const activeSessionId = useVoiceServiceStore(state => state.activeSessionId);
   const stop = useCallback(() => {
     if (call.current) reportDevVoice('stop');
@@ -75,10 +80,12 @@ export function useOAuthRealtimeVoice(
     call.current = null;
     scope.current = null;
     const store = useVoiceServiceStore.getState();
-    if (ownedScope && ownedScope === `${store.activeAgentId}:${store.activeSessionId}`)
+    if (ownedScope && ownedScope === `${store.activeEmployeeId}:${store.activeSessionId}`)
       store.clearActiveAgent();
     setRecordingState('idle');
     setAudioLevel(0);
+    outputLevelSeen.current = false;
+    setOutputAudioLevel(null);
     setSpeaking(false);
   }, []);
   const startRecording = useCallback(
@@ -100,14 +107,14 @@ export function useOAuthRealtimeVoice(
       }
       const starting = callbacks.current;
       const sessionId = overrideSessionId ?? starting.sessionId;
-      if (!sessionId || !starting.agentId)
+      if (!sessionId || !starting.employeeId)
         throw new Error('Select a chat before starting voice.');
       const request = ++preferenceRequest.current;
       setError(null);
       setRecordingState('connecting');
       const preferenceIsCurrent = () =>
         request === preferenceRequest.current && !callbacks.current.disabled && !call.current &&
-        callbacks.current.agentId === starting.agentId &&
+        callbacks.current.employeeId === starting.employeeId &&
         callbacks.current.sessionId === starting.sessionId &&
         callbacks.current.runtimeDeviceId === starting.runtimeDeviceId &&
         callbacks.current.resolveProviderSettings === starting.resolveProviderSettings;
@@ -134,6 +141,7 @@ export function useOAuthRealtimeVoice(
       }
       const voiceSettings = {
         ...providerSettings,
+        realtimeVoice: starting.realtimeVoiceOverride ?? providerSettings?.realtimeVoice,
         ttsVoice: starting.ttsVoiceOverride ?? providerSettings?.ttsVoice,
       };
       // Reject unsupported preferences before acquiring microphone ownership.
@@ -150,8 +158,8 @@ export function useOAuthRealtimeVoice(
       stopActiveBrowserVoice = stop;
       setError(null);
       setRecordingState('connecting');
-      scope.current = `${callbacks.current.agentId}:${sessionId}`;
-      useVoiceServiceStore.getState().setActiveAgent(callbacks.current.agentId, sessionId);
+      scope.current = `${callbacks.current.employeeId}:${sessionId}`;
+      useVoiceServiceStore.getState().setActiveAgent(callbacks.current.employeeId, sessionId);
       const nativeBridge = window.__AGLIT_NATIVE_REALTIME_VOICE__;
       const observed = new Set<string>();
       const receive = (event: import('@aglit-ai/types').RealtimeVoiceEvent) => {
@@ -168,8 +176,13 @@ export function useOAuthRealtimeVoice(
           case 'level':
             setAudioLevel(event.value);
             break;
+          case 'output-level':
+            outputLevelSeen.current = true;
+            setOutputAudioLevel(event.value);
+            break;
           case 'speaking':
             setSpeaking(event.active);
+            if (!event.active) setOutputAudioLevel(outputLevelSeen.current ? 0 : null);
             break;
           case 'partial':
             setTranscription(event.text);
@@ -192,13 +205,13 @@ export function useOAuthRealtimeVoice(
       };
       const next = nativeBridge
         ? new MobileNativeRealtimeVoice(receive, nativeBridge)
-        : new OAuthRealtimeVoice(receive, voiceSettings, { agentId: starting.agentId, sessionId,
+        : new OAuthRealtimeVoice(receive, voiceSettings, { employeeId: starting.employeeId, sessionId,
             runtimeDeviceId: starting.runtimeDeviceId });
       call.current = next;
       try {
         if (next instanceof MobileNativeRealtimeVoice) {
           await next.start({
-            agentId: callbacks.current.agentId,
+            employeeId: callbacks.current.employeeId,
             sessionId,
             voice,
             // The native shell selects the remote device; deviceId here is a microphone ID.
@@ -226,7 +239,7 @@ export function useOAuthRealtimeVoice(
       const detail = (event as CustomEvent).detail;
       const owned = call.current;
       if (!(owned instanceof OAuthRealtimeVoice) || !owned.callId || detail?.callId !== owned.callId ||
-          scope.current !== `${callbacks.current.agentId}:${detail?.sessionId}`) return;
+          scope.current !== `${callbacks.current.employeeId}:${detail?.sessionId}`) return;
       const message = typeof detail.message === 'string' ? detail.message : 'Native voice disconnected.';
       reportDevVoice('native-call-failed', { message });
       stop();
@@ -260,17 +273,18 @@ export function useOAuthRealtimeVoice(
       options.disabled ||
       (scope.current &&
         options.sessionId &&
-        scope.current !== `${options.agentId}:${options.sessionId}`)
+        scope.current !== `${options.employeeId}:${options.sessionId}`)
     )
       stop();
-  }, [options.agentId, options.sessionId, options.disabled, stop]);
+  }, [options.employeeId, options.sessionId, options.disabled, stop]);
   useEffect(() => {
-    if (scope.current && scope.current !== `${activeAgentId}:${activeSessionId}`) stop();
-  }, [activeAgentId, activeSessionId, stop]);
+    if (scope.current && scope.current !== `${activeEmployeeId}:${activeSessionId}`) stop();
+  }, [activeEmployeeId, activeSessionId, stop]);
   const speakText = useCallback((text: string) => call.current?.speak(text), []);
   return {
     recordingState,
     audioLevel,
+    outputAudioLevel,
     startRecording,
     stopRecording: async () => {
       stop();

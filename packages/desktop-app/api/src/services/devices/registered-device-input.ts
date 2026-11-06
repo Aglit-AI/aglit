@@ -30,7 +30,7 @@ const POINTER_SEQUENCE_TIMEOUT_MS = 30_000;
  * buffered packets cannot survive deletion or switch to another native target.
  */
 export async function dispatchRegisteredDeviceInput(
-  agentId: string | null | undefined,
+  employeeId: string | null | undefined,
   chatSessionId: string,
   message: WebRtcInputMessage
 ): Promise<boolean> {
@@ -40,10 +40,10 @@ export async function dispatchRegisteredDeviceInput(
   const target = session?.target;
   if (!message.target.registeredDeviceId && !target?.registeredDeviceId) return false;
   if (
-    !agentId ||
+    !employeeId ||
     !session ||
     !target?.registeredDeviceId ||
-    session.agentId !== agentId ||
+    session.employeeId !== employeeId ||
     session.chatSessionId !== chatSessionId ||
     session.streamId !== message.target.streamId ||
     target?.registeredDeviceId !== message.target.registeredDeviceId ||
@@ -63,7 +63,7 @@ export async function dispatchRegisteredDeviceInput(
       : message.type === 'key' || message.type === 'gesture'
         ? 'hardware_buttons'
         : 'pointer_input';
-  const local = await customerPhoneScope(container.resolve(FileStorageManager), agentId);
+  const local = await customerPhoneScope(container.resolve(FileStorageManager), employeeId);
   if (local && (local.scope.workspaceId !== workspaceId || local.scope.primaryLaptopDeviceId !== primaryLaptopDeviceId))
     throw Error('Original phone enrollment required');
   const catalog = local?.registry ?? registry;
@@ -73,7 +73,7 @@ export async function dispatchRegisteredDeviceInput(
     catalog,
     assignments,
     {
-      agentId,
+      employeeId,
       workspaceId,
       primaryLaptopDeviceId,
     },
@@ -88,7 +88,7 @@ export async function dispatchRegisteredDeviceInput(
     const descriptor = normalizeRegisteredDeviceCatalog(catalog).devices.find(entry => entry.descriptor.deviceId === registeredDeviceId)?.descriptor;
     const control = descriptor?.controlInterface ?? appControlInterface(descriptor?.capabilities ?? []);
     if (message.type !== 'focus')
-      resolveAssignedDeviceConnection(catalog, assignments, {agentId,workspaceId,primaryLaptopDeviceId},
+      resolveAssignedDeviceConnection(catalog, assignments, {employeeId,workspaceId,primaryLaptopDeviceId},
         registeredDeviceId, actionCapability, primaryLaptopDeviceId);
     if (target.streamType !== 'app' || target.appId !== connection.appId ||
         message.target.streamType !== 'app' || message.target.appId !== target.appId ||
@@ -109,7 +109,7 @@ export async function dispatchRegisteredDeviceInput(
     catalog,
     assignments,
     {
-      agentId,
+      employeeId,
       workspaceId,
       primaryLaptopDeviceId,
     },
@@ -119,7 +119,7 @@ export async function dispatchRegisteredDeviceInput(
   );
   const dimensions = getRegisteredDeviceFrameSize(registeredDeviceId, connection);
   const pointerKey = JSON.stringify([
-    agentId,
+    employeeId,
     chatSessionId,
     message.target.webrtcSessionId,
     registeredDeviceId,
@@ -135,7 +135,7 @@ export async function dispatchRegisteredDeviceInput(
       .getSession(message.target.webrtcSessionId);
     if (
       !current ||
-      current.agentId !== agentId ||
+      current.employeeId !== employeeId ||
       current.chatSessionId !== chatSessionId ||
       current.streamId !== message.target.streamId ||
       current.target?.registeredDeviceId !== registeredDeviceId ||
@@ -144,7 +144,7 @@ export async function dispatchRegisteredDeviceInput(
     ) {
       throw new Error('Registered input session was released before native dispatch');
     }
-    const context = { id: randomUUID(), agentId, sessionId: chatSessionId };
+    const context = { id: randomUUID(), employeeId, sessionId: chatSessionId };
     if (connection.transport === 'ios_bridge') {
       await new IphoneTool().executeRegisteredAction(
         action,

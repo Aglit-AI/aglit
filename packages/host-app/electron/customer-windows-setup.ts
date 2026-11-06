@@ -13,7 +13,7 @@ import {createCustomerWindowsAccounts} from './customer-windows-accounts';
 import { CUSTOMER_WINDOWS_DOWNLOAD_URL, CUSTOMER_WINDOWS_ISO_SHA256 } from './customer-windows-acquisition';
 import {customerLocalProviders, type CustomerLocalDraft} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {parseCustomerLocalDraft} from './customer-local-setup-storage';
-import {isCustomerWindowsConfiguredAgentId,customerWindowsPreservedRootAgentId} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
+import {isCustomerWindowsConfiguredEmployeeId,customerWindowsPreservedRootEmployeeId} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 import {customerHostStartupAction,customerHostUnfinishedSetupCheckpoint,closeCustomerHostVm,CustomerHostStartupRecoveryError,type CustomerHostVmCloseIntent,type CustomerHostVmLifecycleState} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import type {CustomerHostVmControlState} from '../../host-setup-shared/src/contracts/customer-host-vm-control';
@@ -22,7 +22,7 @@ import {createCustomerWindowsDiskGrowth} from './customer-windows-disk-growth';
 export interface CustomerWindowsSetupState {
   platform: CustomerHostPlatform;
   engine: 'missing' | 'ready' | 'verification-unavailable';
-  vm: {state:'new'|'creating'|'setup'|'enrolled';creationRetryAvailable?:boolean;vmId?:string;phase?:string;downloadedBytes?:number;guestPower?:'running'|'stopped';selectionLocked:boolean;runtime?:{state:'stopped'|'starting'|'ready'|'error';error?:string};configuration?:{state:'installed'|'bootstrapping'|'waiting-for-codex-installation'|'ready'|'error';agentId?:string}};
+  vm: {state:'new'|'creating'|'setup'|'enrolled';creationRetryAvailable?:boolean;vmId?:string;phase?:string;downloadedBytes?:number;guestPower?:'running'|'stopped';selectionLocked:boolean;runtime?:{state:'stopped'|'starting'|'ready'|'error';error?:string};configuration?:{state:'installed'|'bootstrapping'|'waiting-for-codex-installation'|'ready'|'error';employeeId?:string}};
   configurationAvailable:boolean;
   providerChoicesEditable:boolean;
 }
@@ -34,7 +34,7 @@ export interface CustomerWindowsSetupDependencies {
   profile: string;
   protectedStorage:CustomerWindowsStorage;
   prepareGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<void>;
-  configureGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<{agentId?:string;preservedRoot?:true}>;
+  configureGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<{employeeId?:string;preservedRoot?:true}>;
   accounts?:ReturnType<typeof createCustomerWindowsAccounts>;
   assertRuntime(): void;
   assertConsent(action:'prepare-windows'|'create-mini-computer'|'open-mini-computer'|'stop-mini-computer'|'install-windows-in-mini-computer'|'bootstrap-mini-computer'|'change-mini-computer-description',vmId?:string):Promise<void>;
@@ -106,12 +106,12 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   };
   const startupCheckpoint=async()=>{
     const checkpoint=await runtime.activationCheckpoint();
-    return checkpoint?.agentId&&['installed','ready'].includes(checkpoint.state)&&await runtime.signInConfigured()
-      ?{state:'configured' as const,agentId:checkpoint.agentId}:await runtime.hasRecordedUnfinishedActivationFailure()?customerHostUnfinishedSetupCheckpoint(checkpoint,false):checkpoint?{state:'uncertain' as const}:{state:'new' as const};
+    return checkpoint?.employeeId&&['installed','ready'].includes(checkpoint.state)&&await runtime.signInConfigured()
+      ?{state:'configured' as const,employeeId:checkpoint.employeeId}:await runtime.hasRecordedUnfinishedActivationFailure()?customerHostUnfinishedSetupCheckpoint(checkpoint,false):checkpoint?{state:'uncertain' as const}:{state:'new' as const};
   };
   const configured = async () => {
     const checkpoint = await runtime.activationCheckpoint();
-    return Boolean(checkpoint?.agentId && ['installed', 'ready'].includes(checkpoint.state) && await runtime.signInConfigured());
+    return Boolean(checkpoint?.employeeId && ['installed', 'ready'].includes(checkpoint.state) && await runtime.signInConfigured());
   };
   const powerState=()=>custody.powerState?custody.powerState():custody.readControlState();
   const stopOriginal = async (signal: AbortSignal, disconnect?: () => Promise<unknown>) => {
@@ -259,14 +259,14 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       // A retained checkpoint describes the interrupted attempt, not a live worker.
       // Offer recovery after Host restart instead of showing an endless busy state.
       if(configuration?.state==='bootstrapping'&&!operation)configuration={state:'error'};
-      const selectionLocked=!!configuration&&!(configuration.state==='installed'&&!configuration.agentId);
+      const selectionLocked=!!configuration&&!(configuration.state==='installed'&&!configuration.employeeId);
       const creationRetryAvailable=!operation&&(saved.state==='creating'||
         saved.state==='setup'&&guestState==='unprepared'&&'runtime' in saved&&saved.runtime==='stopped')&&await custody.canResumeCreation();
       const vm:CustomerWindowsSetupState['vm']={creationRetryAvailable,state:guestState==='enrolled'?'enrolled':saved.state,vmId:saved.vmId,selectionLocked,
         ...(downloadingWindows ? {state:'creating' as const,phase:'Downloading and verifying Windows…',downloadedBytes} : {}),
         ...(guestState==='installing-windows'?{phase:'runtime' in saved&&saved.runtime==='stopped'?'windows-installation-stopped':'installing-windows'}:{}),
         ...('runtime' in saved&&(saved.runtime==='running'||saved.runtime==='stopped')?{guestPower:saved.runtime,runtime:{state:saved.runtime==='stopped'?'stopped' as const:configuration?.state==='installed'||configuration?.state==='ready'?'ready' as const:operation?'starting' as const:configuration?.state==='error'?'error' as const:'stopped' as const}}:{}),...(configuration?{configuration}: {}),...(operation&&activationPhase?{phase:activationPhase}:{})};
-      return {platform,engine,vm,configurationAvailable:typeof deps.configureGuest==='function',providerChoicesEditable:!operation&&(!configuration||(configuration.state==='installed'&&!configuration.agentId))};
+      return {platform,engine,vm,configurationAvailable:typeof deps.configureGuest==='function',providerChoicesEditable:!operation&&(!configuration||(configuration.state==='installed'&&!configuration.employeeId))};
     },
     saveChoices:(next:CustomerLocalDraft,current:CustomerLocalDraft|null,save:()=>Promise<unknown>,recoveryRequired=false) => exclusive(async () => {
       next=parseCustomerLocalDraft(next);current=current?parseCustomerLocalDraft(current,{allowIncomplete:true}):null;
@@ -275,7 +275,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const saved=await custody.savedState();
       if(saved.state==='setup'){
         const checkpoint=await runtime.activationCheckpoint();
-        if(checkpoint&&!(checkpoint.state==='installed'&&!checkpoint.agentId)){
+        if(checkpoint&&!(checkpoint.state==='installed'&&!checkpoint.employeeId)){
           const actual=await custody.inspect();
           const sameModels=current&&JSON.stringify([[...next.providers].sort(),next.primaryProvider,next.model])===JSON.stringify([[...current.providers].sort(),current.primaryProvider,current.model]);
           if(!('runtime' in actual)||actual.runtime!=='stopped'||!sameModels)throw new Error('Keep the existing AI choices to retry; shut down the mini computer before editing its description');
@@ -386,7 +386,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
           if(!deps.connectGuest)throw Error('Original native guest connection unavailable');
           await deps.connectGuest(connection);signal.throwIfAborted();await runtime.assertEnrolledVm(original.vmId);
           if(JSON.stringify(await custody.ownerRecord())!==JSON.stringify(original))throw Error('Original mini computer changed during reconnect');
-          return{agentId:checkpoint.agentId,...(checkpoint.agentId===customerWindowsPreservedRootAgentId?{preservedRoot:true as const}:{})};
+          return{employeeId:checkpoint.employeeId,...(checkpoint.employeeId===customerWindowsPreservedRootEmployeeId?{preservedRoot:true as const}:{})};
         }
         const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);reportActivation('Preparing automatic Windows sign-in…');await runtime.configureSignIn(async () => ({mode:'automatic'}),signal);reportActivation('Checking the Windows desktop session…');await runtime.ensureFirstDesktopSession(signal);const connection=await runtime.getConnection();await runtime.recordActivation('bootstrapping');configuration={state:'bootstrapping'};reportActivation('Preparing your selected Codex account…');await deps.prepareGuest?.(connection,signal);reportActivation('Installing Aglit Desktop…');const bootstrap=await runtime.installSharedApplication(signal);
         if(bootstrap.state==='waiting-for-codex-installation'){
@@ -394,16 +394,16 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
           return {state:'waiting-for-codex-installation' as const};
         }
         reportActivation('Connecting your AI and browser…');const result=await deps.configureGuest(connection,signal);
-        if(result.agentId!==undefined&&(!isCustomerWindowsConfiguredAgentId(result.agentId)||
-          result.agentId===customerWindowsPreservedRootAgentId&&result.preservedRoot!==true))throw new Error('Native configured agent unavailable');
-        await runtime.recordActivation('installed',result.agentId);configuration={state:'installed',agentId:result.agentId};return result;
+        if(result.employeeId!==undefined&&(!isCustomerWindowsConfiguredEmployeeId(result.employeeId)||
+          result.employeeId===customerWindowsPreservedRootEmployeeId&&result.preservedRoot!==true))throw new Error('Native configured agent unavailable');
+        await runtime.recordActivation('installed',result.employeeId);configuration={state:'installed',employeeId:result.employeeId};return result;
       }catch(error){if(error instanceof CustomerHostStartupRecoveryError)throw error;if(configuration?.state==='bootstrapping'){await runtime.recordActivation('error').catch(()=>{});configuration={state:'error'};}throw new Error('Mini computer setup could not finish; open it and retry');}finally{activationPhase=undefined;}
     }),
     // Main-only reservation. It cannot prepare an unfinished setup or password change.
     inspectCurrentCustomerUpdate:() => exclusive(async () => {
       if (!await runtime.signInConfigured()) throw new Error('Finish the original sign-in transaction before updating');
       const checkpoint = await runtime.activationCheckpoint();
-      if (!checkpoint || !['installed', 'ready'].includes(checkpoint.state) || !checkpoint.agentId)
+      if (!checkpoint || !['installed', 'ready'].includes(checkpoint.state) || !checkpoint.employeeId)
         throw new Error('Existing configured native guest required before updating');
       await runtime.assertEnrolledVm((await custody.ownerRecord()).vmId);
       return custody.readUpdatePreservation();
@@ -411,7 +411,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     prepareCurrentCustomerUpdate:(readGuest:() => Promise<string>, detach:() => Promise<void>) => exclusive(async () => {
       if (!await runtime.signInConfigured()) throw new Error('Finish the original sign-in transaction before updating');
       const checkpoint = await runtime.activationCheckpoint();
-      if (!checkpoint || !['installed', 'ready'].includes(checkpoint.state) || !checkpoint.agentId)
+      if (!checkpoint || !['installed', 'ready'].includes(checkpoint.state) || !checkpoint.employeeId)
         throw new Error('Existing configured native guest required before updating');
       const before = await custody.readUpdatePreservation(), guestSha256 = await readGuest();
       if (!/^[a-f0-9]{64}$/.test(guestSha256)) throw new Error('Actual original guest evidence required');

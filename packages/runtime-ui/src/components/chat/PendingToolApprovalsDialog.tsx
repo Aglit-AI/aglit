@@ -63,7 +63,7 @@ export function PendingToolApprovalsDialog({
   const selected = visible.find(item => approvalItemKey(item) === selectedKey) ?? visible[0];
   const { data: task } = usePersistedTaskMetadata({
     taskId: selected?.taskId,
-    agentId: selected?.agentId,
+    employeeId: selected?.employeeId,
     deviceId: selected?.deviceId,
   });
   const decide = async (snapshot: PendingApprovalItem[], action: 'approve' | 'reject') => {
@@ -90,7 +90,7 @@ export function PendingToolApprovalsDialog({
           const options = {
             toolExecutionId: item.approval.id,
             sessionId: item.sessionId,
-            agentId: item.agentId,
+            employeeId: item.employeeId,
             ownerScope: approvalOwnerScope(item),
           };
           const response =

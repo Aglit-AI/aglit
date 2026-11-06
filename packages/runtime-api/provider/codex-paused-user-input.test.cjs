@@ -23,7 +23,7 @@ test('native questions use the original waiter and redact answers from durable a
   await service.ensureStorageLoaded();
   const request = { threadId: 'thread', turnId: 'turn', itemId: 'question', isBlocking: true,
     questions: [{ id: 'answer', header: 'Answer', question: 'Your answer?', isSecret: true }] };
-  const entry = { id: randomUUID(), agentId: 'agent', sessionId: 'chat', sessionPath: root,
+  const entry = { id: randomUUID(), employeeId: 'agent', sessionId: 'chat', sessionPath: root,
     toolName: 'request_user_input', arguments: request, userInputRequest: request,
     presentation: { resolvedToolId: 'request_user_input', displayName: 'Your input', actionLabel: null, appIcon: null, appId: null },
     requestedAt: new Date().toISOString(), status: 'pending', pausedType: 'manual', executionOwnerPid: process.pid };
@@ -47,7 +47,7 @@ test('native questions use the original waiter and redact answers from durable a
     }, { resolveSessionPath: () => root, wasSessionFinalized: () => false, setSessionPendingApproval: () => true });
     await reader.ensureStorageLoaded();
     assert.equal(reader.listPendingApprovalsForSession('chat').length, 0);
-    assert.equal(await reader.rehydratePendingApproval(entry.id, { sessionId: 'chat', agentId: 'agent' }), null);
+    assert.equal(await reader.rehydratePendingApproval(entry.id, { sessionId: 'chat', employeeId: 'agent' }), null);
     assert.equal(service.getSessionPausedAction('chat'), null);
     const pending = service.waitForApprovalResolution(entry.id);
     assert.equal(service.getSessionPausedAction('chat').userInputRequest.itemId, 'question');
@@ -66,7 +66,7 @@ test('native questions use the original waiter and redact answers from durable a
 });
 
 test('retired manual reply/question records stay read-only and cannot recreate a waiter', async () => {
-  const legacy = { id: randomUUID(), agentId: 'agent', sessionId: 'chat', toolName: 'p1_system',
+  const legacy = { id: randomUUID(), employeeId: 'agent', sessionId: 'chat', toolName: 'p1_system',
     arguments: { action: 'request_clarification' }, requestedAt: new Date().toISOString(), status: 'pending', pausedType: 'manual',
     presentation: { resolvedToolId: 'p1_system', displayName: 'Old question', actionLabel: null, appIcon: null, appId: null } };
   let writes = 0;
@@ -95,7 +95,7 @@ test('a recorded pending tool and live PID cannot recreate actionable approval w
   }, { resolveSessionPath: () => root, wasSessionFinalized: () => false,
     setSessionPendingApproval: (_session, pending) => projections.push(pending) });
   await service.ensureStorageLoaded();
-  const entry = { id: randomUUID(), agentId: 'agent', sessionId: 'chat', sessionPath: root,
+  const entry = { id: randomUUID(), employeeId: 'agent', sessionId: 'chat', sessionPath: root,
     toolName: 'p1_codex_computer', arguments: { action: 'inspect_system_prompt' },
     presentation: { resolvedToolId: 'p1_codex_computer', displayName: 'Recorded inspection', actionLabel: null, appIcon: null, appId: null },
     requestedAt: new Date().toISOString(), status: 'pending', pausedType: 'tool', executionOwnerPid: process.pid };

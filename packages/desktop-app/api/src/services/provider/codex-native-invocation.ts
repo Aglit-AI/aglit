@@ -95,15 +95,15 @@ type NativeStartupDiagnostics = {
 };
 
 const activeNativeConversations = new Map<string, CodexNativeConversation>();
-const pendingNativeVoiceOffers = new Map<string, { agentId: string; callId: string; abort: AbortController }>();
-export function hasOwnedCodexHistoryOwner(sessionId: string, agentId: string, home: string): boolean {
+const pendingNativeVoiceOffers = new Map<string, { employeeId: string; callId: string; abort: AbortController }>();
+export function hasOwnedCodexHistoryOwner(sessionId: string, employeeId: string, home: string): boolean {
   const owner = activeNativeConversations.get(sessionId);
   if (!owner) return false;
-  owner.assertHistoryOwner(agentId, home);
+  owner.assertHistoryOwner(employeeId, home);
   return true;
 }
 type NativeHistoryScope = Pick<CodexHistoryOwner,
-  'originalDeviceId' | 'agentId' | 'agentName' | 'accountNamespace' | 'originalCodexHome'>;
+  'originalDeviceId' | 'employeeId' | 'agentName' | 'accountNamespace' | 'originalCodexHome'>;
 
 /** Backend authority supplies this scope; saved bindings and HTTP selectors cannot admit a lease. */
 export async function acquireOwnedCodexHistoryLease(options: {
@@ -112,7 +112,7 @@ export async function acquireOwnedCodexHistoryLease(options: {
 }): Promise<CodexHistoryOwner> {
   const scope = Object.freeze({ ...await options.authorize() });
   const owner = activeNativeConversations.get(options.sessionId);
-  if (!owner || ['originalDeviceId', 'agentId', 'agentName', 'accountNamespace', 'originalCodexHome']
+  if (!owner || ['originalDeviceId', 'employeeId', 'agentName', 'accountNamespace', 'originalCodexHome']
       .some(key => typeof scope[key as keyof NativeHistoryScope] !== 'string' || !scope[key as keyof NativeHistoryScope].trim()))
     throw new Error('Original native history owner unavailable');
   const assertCurrent = async () => {
@@ -120,7 +120,7 @@ export async function acquireOwnedCodexHistoryLease(options: {
     if (activeNativeConversations.get(options.sessionId) !== owner ||
         Object.keys(scope).some(key => current[key as keyof NativeHistoryScope] !== scope[key as keyof NativeHistoryScope]))
       throw new Error('Native history authority changed');
-    owner.assertHistoryOwner(scope.agentId, scope.originalCodexHome);
+    owner.assertHistoryOwner(scope.employeeId, scope.originalCodexHome);
   };
   await assertCurrent();
   return Object.freeze({ ...scope, assertCurrent,
@@ -156,7 +156,7 @@ export async function inspectActiveCustomerCodexNativeRuntime(
 
 /** The existing native owner handles voice; HTTP callers must supply their admitted chat scope. */
 export async function answerOwnedCodexVoice(options: {
-  sessionId: string; agentId: string; input: { callId: string; sdp: string; voice: string };
+  sessionId: string; employeeId: string; input: { callId: string; sdp: string; voice: string };
   assertAuthorized(): Promise<void>;
   signal?: AbortSignal;
 }): Promise<{ sdp: string }> {
@@ -164,13 +164,13 @@ export async function answerOwnedCodexVoice(options: {
   if (options.signal?.aborted) throw new Error('Voice start was cancelled');
   if (pendingNativeVoiceOffers.has(options.sessionId) || pendingNativeVoiceOffers.size >= 8)
     throw new Error('A native voice offer is already pending');
-  const pending = { agentId: options.agentId, callId: options.input.callId, abort: new AbortController() };
+  const pending = { employeeId: options.employeeId, callId: options.input.callId, abort: new AbortController() };
   pendingNativeVoiceOffers.set(options.sessionId, pending);
   let owner: CodexNativeConversation | undefined;
   let starting = false;
   const cancel = () => {
     pending.abort.abort();
-    if (starting) void owner?.stopVoice(options.agentId, options.input.callId).catch(() => {});
+    if (starting) void owner?.stopVoice(options.employeeId, options.input.callId).catch(() => {});
   };
   options.signal?.addEventListener('abort', cancel, { once: true });
   if (options.signal?.aborted) cancel();
@@ -187,14 +187,14 @@ export async function answerOwnedCodexVoice(options: {
     await options.assertAuthorized();
     if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
     starting = true;
-    const answer = await owner.startVoice(options.agentId, options.input, options.assertAuthorized);
+    const answer = await owner.startVoice(options.employeeId, options.input, options.assertAuthorized);
     if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
     await options.assertAuthorized();
     if (activeNativeConversations.get(options.sessionId) !== owner)
       throw new Error('The original native chat owner changed');
     return answer;
   } catch (error) {
-    if (starting) await owner?.stopVoice(options.agentId, options.input.callId);
+    if (starting) await owner?.stopVoice(options.employeeId, options.input.callId);
     throw error;
   } finally {
     options.signal?.removeEventListener('abort', cancel);
@@ -202,23 +202,23 @@ export async function answerOwnedCodexVoice(options: {
   }
 }
 export async function stopOwnedCodexVoice(options: {
-  sessionId: string; agentId: string; callId: string; assertAuthorized(): Promise<void>;
+  sessionId: string; employeeId: string; callId: string; assertAuthorized(): Promise<void>;
 }): Promise<void> {
   await options.assertAuthorized();
   const pending = pendingNativeVoiceOffers.get(options.sessionId);
-  if (pending?.agentId === options.agentId && pending.callId === options.callId) pending.abort.abort();
-  await activeNativeConversations.get(options.sessionId)?.stopVoice(options.agentId, options.callId);
+  if (pending?.employeeId === options.employeeId && pending.callId === options.callId) pending.abort.abort();
+  await activeNativeConversations.get(options.sessionId)?.stopVoice(options.employeeId, options.callId);
 }
 
 /** In-memory original-process proof only; identifiers never grant dispatch authority. */
-export function isOwnedResidentCodexProcess(sessionId: string, agentId: string, pid: number, idleOnly = false): boolean {
+export function isOwnedResidentCodexProcess(sessionId: string, employeeId: string, pid: number, idleOnly = false): boolean {
   const original = activeNativeConversations.get(sessionId);
-  return Boolean(original?.ownsProcess(agentId, pid) && (!idleOnly || original.canRetain()));
+  return Boolean(original?.ownsProcess(employeeId, pid) && (!idleOnly || original.canRetain()));
 }
 
 /** Preserve only the original process's evidence queue, never a credential or caller grant. */
-export function idleResidentCodexHookGeneration(sessionId: string, agentId: string, home: string): string | null {
-  return activeNativeConversations.get(sessionId)?.hookGeneration(agentId, home) ?? null;
+export function idleResidentCodexHookGeneration(sessionId: string, employeeId: string, home: string): string | null {
+  return activeNativeConversations.get(sessionId)?.hookGeneration(employeeId, home) ?? null;
 }
 
 /** Internal stop coordination uses the live native item lifecycle, not transcript logs. */
@@ -278,7 +278,7 @@ export class CodexNativeConversation {
   constructor(
     private readonly options: {
       sessionId: string;
-      agentId: string;
+      employeeId: string;
       codexHome?: string;
       historyHome?: string;
       modelConnectionApiKey?: string;
@@ -445,14 +445,14 @@ export class CodexNativeConversation {
       // delegation envelope is internal input, not a second user card.
     }
     else if (event.type === 'turn.completed') {
-      this.voiceBroker!.setOwnedNativeVoiceTurnState(this.options.sessionId, this.options.agentId, this.nativeChild!.childPid, false);
+      this.voiceBroker!.setOwnedNativeVoiceTurnState(this.options.sessionId, this.options.employeeId, this.nativeChild!.childPid, false);
       events.push({ type: 'message_stream_end' }, { type: 'history_refresh' }, { type: 'session_finalized' });
     }
     else if (event.type === 'turn.failed') events.push({ type: 'provider_error', message: 'Native voice turn failed.' });
     if (!events.length) return;
     if (this.stopped || activeNativeConversations.get(this.options.sessionId) !== this) return;
     for (const value of events)
-      this.voiceBroker?.emitEventToSession(this.options.sessionId, value, this.options.agentId);
+      this.voiceBroker?.emitEventToSession(this.options.sessionId, value, this.options.employeeId);
   }
 
   beginResidentClose(): void {
@@ -490,15 +490,15 @@ export class CodexNativeConversation {
     await this.startInputTurn(true);
   }
 
-  hookGeneration(agentId: string, home: string): string | null {
-    if (!this.canRetain() || this.options.agentId !== agentId ||
+  hookGeneration(employeeId: string, home: string): string | null {
+    if (!this.canRetain() || this.options.employeeId !== employeeId ||
         this.options.codexHome !== home || !this.options.guard) return null;
     const generation = path.basename(this.options.guard.lifecycleDirectory);
     return /^[a-f0-9-]{36}$/.test(generation) ? generation : null;
   }
 
-  ownsProcess(agentId: string, pid: number): boolean {
-    return !this.stopped && this.options.agentId === agentId &&
+  ownsProcess(employeeId: string, pid: number): boolean {
+    return !this.stopped && this.options.employeeId === employeeId &&
       this.nativeChild?.childPid === pid && this.nativeChildIsLive?.() === true;
   }
 
@@ -834,7 +834,7 @@ export class CodexNativeConversation {
     if (this.stopped) return;
     if (this.voiceLease) void this.voiceTranscript?.(message)?.catch(() => {
       this.voiceBroker?.emitEventToSession(this.options.sessionId,
-        { type: 'provider_error', message: 'Unable to display the native voice transcript.' }, this.options.agentId);
+        { type: 'provider_error', message: 'Unable to display the native voice transcript.' }, this.options.employeeId);
     });
     for (const listener of this.nativeVoiceListeners) {
       try { listener(message); } catch { /* Voice presentation cannot change tool authorization. */ }
@@ -844,7 +844,7 @@ export class CodexNativeConversation {
       clearInterval(this.voiceAuthorityTimer); this.voiceAuthorityTimer = undefined;
       if (this.voiceCallId) this.voiceBroker?.emitEventToSession(this.options.sessionId,
         { type: 'provider_error', source: 'native_voice_error', nativeVoiceCallId: this.voiceCallId,
-          message: codexVoiceFailureMessage(message.params?.message) }, this.options.agentId);
+          message: codexVoiceFailureMessage(message.params?.message) }, this.options.employeeId);
       this.voiceLease = false; this.voiceCallId = undefined; this.voiceTranscript = undefined;
       this.voice?.close();
       this.voice = undefined;
@@ -914,7 +914,7 @@ export class CodexNativeConversation {
             turnId: this.turnId,
             signal: question.controller.signal,
             request: (request, signal) => requestCodexUserInput({
-              agentId: this.options.agentId, sessionId: this.options.sessionId, request, signal,
+              employeeId: this.options.employeeId, sessionId: this.options.sessionId, request, signal,
             }),
           }).then(result => {
             if (!this.stopped && !question.resolved) this.options.write({ id: message.id, result });
@@ -980,7 +980,7 @@ export class CodexNativeConversation {
       }
       if (message.method === 'turn/started') {
         if (this.voiceLease && this.idle) {
-          this.voiceBroker!.setOwnedNativeVoiceTurnState(this.options.sessionId, this.options.agentId, this.nativeChild!.childPid, true);
+          this.voiceBroker!.setOwnedNativeVoiceTurnState(this.options.sessionId, this.options.employeeId, this.nativeChild!.childPid, true);
           this.voiceTurn = true; this.idle = false;
         }
         this.turnId = params.turn.id;
@@ -1054,8 +1054,8 @@ export class CodexNativeConversation {
     }
   }
 
-  async startVoice(agentId: string, input: { callId: string; sdp: string; voice: string }, assertAuthorized: () => Promise<void>): Promise<{ sdp: string }> {
-    if (this.options.agentId !== agentId || this.stopped || !this.threadId || !this.options.resident ||
+  async startVoice(employeeId: string, input: { callId: string; sdp: string; voice: string }, assertAuthorized: () => Promise<void>): Promise<{ sdp: string }> {
+    if (this.options.employeeId !== employeeId || this.stopped || !this.threadId || !this.options.resident ||
         !this.nativeChild || !this.nativeChildIsLive?.())
       throw new Error('The original native conversation must be ready before starting Voice');
     if (this.voiceLease) throw new Error('A native voice call is already active in this chat');
@@ -1076,7 +1076,7 @@ export class CodexNativeConversation {
         if (this.stopped || this.voiceCallId !== input.callId || this.threadId !== threadId ||
             activeNativeConversations.get(this.options.sessionId) !== this) return;
         this.voiceBroker!.emitEventToSession(this.options.sessionId, { type: 'message_added',
-          message: { ...codexVoiceMessage(threadId, transcript), sessionId: this.options.sessionId } }, this.options.agentId);
+          message: { ...codexVoiceMessage(threadId, transcript), sessionId: this.options.sessionId } }, this.options.employeeId);
       });
       const answer = await this.voice.gateway.answerOffer(input);
       if (this.stopped || !this.voiceLease || this.voiceCallId !== input.callId)
@@ -1084,7 +1084,7 @@ export class CodexNativeConversation {
       let checking = false;
       this.voiceAuthorityTimer = setInterval(() => {
         if (checking) return; checking = true;
-        void assertAuthorized().catch(() => this.stopVoice(agentId, input.callId))
+        void assertAuthorized().catch(() => this.stopVoice(employeeId, input.callId))
           .finally(() => { checking = false; }).catch(() => {});
       }, 1000);
       this.voiceAuthorityTimer.unref();
@@ -1096,8 +1096,8 @@ export class CodexNativeConversation {
     }
   }
 
-  async stopVoice(agentId: string, callId: string): Promise<void> {
-    if (this.options.agentId !== agentId) throw new Error('Original native voice owner required');
+  async stopVoice(employeeId: string, callId: string): Promise<void> {
+    if (this.options.employeeId !== employeeId) throw new Error('Original native voice owner required');
     if (this.voiceCallId !== callId) return;
     clearInterval(this.voiceAuthorityTimer); this.voiceAuthorityTimer = undefined;
     await this.voice?.gateway.stop(callId);
@@ -1211,9 +1211,9 @@ export class CodexNativeConversation {
     return !this.stopped && this.threadId !== null && this.pendingMcpCalls.size === 0;
   }
 
-  assertHistoryOwner(agentId: string, codexHome: string): void {
+  assertHistoryOwner(employeeId: string, codexHome: string): void {
     if (this.stopped || !this.nativeChildIsLive?.() || !this.threadId ||
-        this.options.agentId !== agentId || this.options.historyHome !== codexHome)
+        this.options.employeeId !== employeeId || this.options.historyHome !== codexHome)
       throw new Error('Original live native history owner unavailable');
   }
 
@@ -1267,7 +1267,7 @@ export interface CodexNativeInvocationOptions {
   env: NodeJS.ProcessEnv;
   cwd: string;
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   input: CodexNativeInput;
   guard: CodexNativeGuard;
   mailbox: NativeUserMailbox;
@@ -1434,7 +1434,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   let stdoutChars = 0, stderrChars = 0, stdoutLines = 0;
   const conversation = new CodexNativeConversation({
     sessionId: options.sessionId,
-    agentId: options.agentId,
+    employeeId: options.employeeId,
     codexHome: typeof nativeCommand.env.CODEX_HOME === 'string' ? nativeCommand.env.CODEX_HOME : undefined,
     historyHome: nativeCommand.env.CODEX_SQLITE_HOME ?? nativeCommand.env.CODEX_HOME,
     cwd: options.cwd,

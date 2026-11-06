@@ -25,7 +25,7 @@ export const createEmployeeSessionAssetUploadHandler =
       ? req.params.assetPath.join('/')
       : req.params.assetPath;
     if (
-      req.params.agentId !== manifest.targetAgentId ||
+      req.params.employeeId !== manifest.targetEmployeeId ||
       req.params.sessionId !== manifest.targetSessionId ||
       assetPath !== routeAssetPath
     ) {
@@ -42,7 +42,7 @@ export const createEmployeeSessionAssetUploadHandler =
       return;
     }
     let sessionRoot: string;
-    let sourceAgentId: string;
+    let sourceEmployeeId: string;
     try {
       sessionRoot = await validateEmployeeTransferDestination(storage, manifest);
       const senderDeviceId =
@@ -53,7 +53,7 @@ export const createEmployeeSessionAssetUploadHandler =
         await getManagedWorkspaceDeviceAssignments(storage, await requireConfiguredTeamId(storage))
       ).filter(a => a.primaryLaptopDeviceId === senderDeviceId);
       if (senders.length !== 1) throw new Error('Source employee assignment unavailable');
-      sourceAgentId = senders[0].agentId;
+      sourceEmployeeId = senders[0].employeeId;
     } catch {
       res.status(403).json({ error: 'Receiving task/session relationship denied' });
       return;
@@ -81,18 +81,18 @@ export const createEmployeeSessionAssetUploadHandler =
         deviceId: toEmployee
           ? manifest.delegation.targetDeviceId
           : manifest.delegation.sourceDeviceId,
-        agentId: manifest.targetAgentId,
+        employeeId: manifest.targetEmployeeId,
         sessionId: manifest.targetSessionId,
         taskId: manifest.targetTaskId,
         requestId: manifest.delegation.requestId,
         assetPath: manifest.assetPath,
-        sessionAssetUrl: `/session-assets/${manifest.targetAgentId}/${manifest.targetSessionId}/${manifest.assetPath}`,
+        sessionAssetUrl: `/session-assets/${manifest.targetEmployeeId}/${manifest.targetSessionId}/${manifest.assetPath}`,
         ...file,
         source: {
           deviceId: toEmployee
             ? manifest.delegation.sourceDeviceId
             : manifest.delegation.targetDeviceId,
-          agentId: sourceAgentId,
+          employeeId: sourceEmployeeId,
           sessionId: manifest.sourceSessionId,
           employeeTaskId: manifest.delegation.employeeTaskId,
           ...(manifest.sourceAssetPath ? { assetPath: manifest.sourceAssetPath } : {}),

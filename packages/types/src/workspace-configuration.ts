@@ -1,5 +1,5 @@
 type Team = { id: string; name: string; taskIdPrefix: string; managerDeviceId: string; icDeviceIds: string[] };
-type Assignment = { employeeId: string; agentId: string; primaryLaptopDeviceId?: string; additionalDeviceIds: string[] };
+type Assignment = {  employeeId: string; primaryLaptopDeviceId?: string; additionalDeviceIds: string[] };
 export type WorkspaceConfiguration = {
   workspaceId: string; slug: string; name: string; companyId: string; companyName: string;
   teams: Team[]; deviceAssignments: Assignment[];
@@ -18,21 +18,19 @@ export function parseWorkspaceConfiguration(value: unknown): WorkspaceConfigurat
       !/^[a-f0-9]{32}$/.test(String(value.workspaceId)) || !object(value.employees) ||
       !Object.keys(value.employees).length || Object.keys(value.employees).length > 100 ||
       !Array.isArray(value.teams) || !value.teams.length || value.teams.length > 100) return fail();
-  const employees = new Map<string, Assignment>(), deviceIds = new Set<string>(), employeeIds = new Set<string>(), agentIds = new Set<string>();
+  const employees = new Map<string, Assignment>(), deviceIds = new Set<string>(), employeeIds = new Set<string>();
   for (const [name, employee] of Object.entries(value.employees)) {
-    if (!text(name) || !object(employee) || !keys(employee, ['agentId'], ['deviceId', 'employeeId', 'additionalDeviceIds']) ||
-        !text(employee.agentId) || !/^[a-z0-9-]+$/.test(employee.agentId) || agentIds.has(employee.agentId) ||
+    if (!text(name) || !object(employee) || !keys(employee, ['employeeId'], ['deviceId', 'additionalDeviceIds']) ||
+        !text(employee.employeeId) || !/^[a-z0-9-]+$/.test(employee.employeeId) || employeeIds.has(employee.employeeId) ||
         (employee.deviceId !== undefined && (!deviceId(employee.deviceId) || deviceIds.has(employee.deviceId))) ||
-        (employee.employeeId !== undefined && (!text(employee.employeeId) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(employee.employeeId))) ||
-        (employee.deviceId === undefined && employee.employeeId === undefined) ||
         (employee.additionalDeviceIds !== undefined && (!Array.isArray(employee.additionalDeviceIds) ||
           employee.additionalDeviceIds.length > 10 || !employee.additionalDeviceIds.every(text) ||
           new Set(employee.additionalDeviceIds).size !== employee.additionalDeviceIds.length))) return fail();
-    const employeeId = employee.employeeId ?? 'employee-' + employee.deviceId;
+    const employeeId = employee.employeeId;
     if (typeof employeeId !== 'string' || employeeIds.has(employeeId)) return fail();
     if (typeof employee.deviceId === 'string') deviceIds.add(employee.deviceId);
-    employeeIds.add(employeeId); agentIds.add(employee.agentId);
-    employees.set(name, { employeeId, agentId: employee.agentId,
+    employeeIds.add(employeeId);
+    employees.set(name, {  employeeId: employee.employeeId,
       ...(typeof employee.deviceId === 'string' ? {primaryLaptopDeviceId: employee.deviceId} : {}),
       additionalDeviceIds: (employee.additionalDeviceIds ?? []) as string[] });
   }

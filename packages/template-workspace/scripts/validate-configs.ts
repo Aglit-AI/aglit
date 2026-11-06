@@ -29,8 +29,8 @@ function run(): void {
   assert(cloudflareAgent, 'Template Cloudflare security agent is required.');
   assert(redditAgent, 'Template Reddit moderation agent is required.');
   assert(
-    manifest.primaryAssistantAgentId === 'template-cloudflare-security-agent',
-    'Template manifest should define the Cloudflare agent as primaryAssistantAgentId.'
+    manifest.primaryAssistantEmployeeId === 'template-cloudflare-security-agent',
+    'Template manifest should define the Cloudflare agent as primaryAssistantEmployeeId.'
   );
   assert(
     manifest.primaryAssistantName === 'Ethan',
@@ -94,7 +94,7 @@ function run(): void {
 
     const args = toolNode?.config?.arguments as Record<string, unknown> | undefined;
     assert(args?.action === 'send_message', `Task ${taskTemplate.id} action must be send_message.`);
-    assert(args?.agent_id === 'root-agent', `Task ${taskTemplate.id} should target root-agent.`);
+    assert(args?.employee_id === 'root-agent', `Task ${taskTemplate.id} should target root-agent.`);
     assert(
       typeof args?.message === 'string' && args.message.length > 0,
       `Task ${taskTemplate.id} missing message.`

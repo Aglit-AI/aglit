@@ -19,10 +19,10 @@ pnpm add @aglit-ai/sdk
 ```ts
 import { executeTool } from '@aglit-ai/sdk';
 
-const agentId = 'root-agent';
+const employeeId = 'root-agent';
 
 const response = await executeTool({
-  agentId,
+  employeeId,
   request: {
     jsonrpc: '2.0',
     id: 'sdk-example',
@@ -36,7 +36,7 @@ const response = await executeTool({
     },
     context: {
       sessionId: `sdk-session-${Date.now()}`,
-      agentId,
+      employeeId,
     },
   },
 });
@@ -51,7 +51,7 @@ const { executeTool } = require('@aglit-ai/sdk');
 
 (async () => {
   const response = await executeTool({
-    agentId: 'root-agent',
+    employeeId: 'root-agent',
     request: {
       jsonrpc: '2.0',
       id: 'sdk-example',
@@ -64,7 +64,7 @@ const { executeTool } = require('@aglit-ai/sdk');
         },
       },
       context: {
-        agentId: 'root-agent',
+        employeeId: 'root-agent',
         sessionId: 'sdk-session',
       },
     },
@@ -78,7 +78,7 @@ const { executeTool } = require('@aglit-ai/sdk');
 All tool invocations **must** include:
 
 - `x_aglit_ai_tool_reason` — Brief explanation of why the tool is being executed (enforced by the IPC broker)
-- `agentId` — Target agent (`root-agent` by default)
+- `employeeId` — Target agent (`root-agent` by default)
 - `sessionId` — Links logs and state to a specific run
 
 ## IPC Configuration

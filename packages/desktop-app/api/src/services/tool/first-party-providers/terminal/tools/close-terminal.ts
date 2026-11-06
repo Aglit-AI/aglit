@@ -75,7 +75,7 @@ export class CloseTerminalTool {
             toolId: TERMINAL_SESSION_TOOL_ID,
           });
           await annotateTerminalToolResult({
-            agentId: context?.agentId ?? args?.agentId,
+            employeeId: context?.employeeId ?? args?.employeeId,
             sessionId: targetSessionId,
             windowId: undefined,
             toolResult: sessionResult,
@@ -231,11 +231,11 @@ To start a new terminal session, use \`p1_terminal\` with \`{"action":"open"}\`.
         baseResult,
         sessionId,
         resolvedTerminalId,
-        session.agentId
+        session.employeeId
       );
 
       await annotateTerminalToolResult({
-        agentId: context?.agentId ?? session.agentId,
+        employeeId: context?.employeeId ?? session.employeeId,
         sessionId,
         windowId: resolvedTerminalId,
         toolResult: augmentedResult,

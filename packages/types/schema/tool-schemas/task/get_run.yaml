@@ -43,7 +43,7 @@ $defs:
           name: { type: string }
           description: { type: string }
           status: { type: string }
-      agentId:
+      employeeId:
         type: string
         description: Agent ID configured by the task sequence for this run.
       run:
@@ -147,12 +147,12 @@ $defs:
       root:
         type: object
         additionalProperties: false
-        required: [taskId, runId, sessionId, agentId, deviceId]
+        required: [taskId, runId, sessionId, employeeId, deviceId]
         properties:
           taskId: { type: string, minLength: 1, maxLength: 128 }
           runId: { type: string, minLength: 1, maxLength: 128 }
           sessionId: { type: string, minLength: 1, maxLength: 128 }
-          agentId: { type: string, minLength: 1, maxLength: 128 }
+          employeeId: { type: string, minLength: 1, maxLength: 128 }
           deviceId: { type: string, minLength: 1, maxLength: 128 }
       goalSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
       definitionSha256: { type: string, pattern: '^[a-f0-9]{64}$' }

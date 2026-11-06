@@ -332,6 +332,7 @@ function releaseInputs(packageName,platform,readManifest){
  };
  include(packageName,'@aglit-ai/'+packageName);
  if(packageName==='desktop-app')include('runtime-ui','@aglit-ai/runtime-ui');
+ if(packageName==='desktop-app')for(const relative of ['scripts/mobile/build-folder-sync-browser.cjs','scripts/mobile/folder-sync-vite-plugin.cjs','scripts/mobile/folder-sync-browser'])paths.add(relative);
  for(const relative of ['assets/icons','patches'])paths.add(relative);
  if(packageName==='desktop-app'){
   paths.add('packages/cli/src/runtime-download.cjs');

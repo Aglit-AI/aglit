@@ -12,12 +12,12 @@ const encodeSessionAssetPathSegment = (value: string): string =>
   encodeURIComponent(decodeUriComponentSafe(value));
 
 const buildSessionAssetPathForRemote = (
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   pathSegments: string[],
   search = ''
 ): string => {
-  const encodedAgent = encodeURIComponent(agentId);
+  const encodedAgent = encodeURIComponent(employeeId);
   const encodedSession = encodeURIComponent(sessionId);
   const encodedRest = pathSegments
     .filter(segment => segment.length > 0)
@@ -33,7 +33,7 @@ const buildSessionAssetPathForRemote = (
 
 export const normalizePreviewFramePathForRemote = (
   rawFramePath: string | undefined,
-  fallbackAgentId?: string,
+  fallbackEmployeeId?: string,
   fallbackSessionId?: string
 ): string | undefined => {
   if (!rawFramePath || typeof rawFramePath !== 'string') {
@@ -57,7 +57,7 @@ export const normalizePreviewFramePathForRemote = (
       const parsed = new URL(normalizedSessionAssetInput, 'http://aglit.local');
       const match = parsed.pathname.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
       if (match) {
-        const agentId = decodeUriComponentSafe(match[1]);
+        const employeeId = decodeUriComponentSafe(match[1]);
         const sessionId = decodeUriComponentSafe(match[2]);
         const restOfPath = match[3];
 
@@ -73,7 +73,7 @@ export const normalizePreviewFramePathForRemote = (
 
         const search = parsed.search || '';
         const normalized = buildSessionAssetPathForRemote(
-          agentId,
+          employeeId,
           sessionId,
           restOfPath.split('/'),
           search
@@ -97,9 +97,9 @@ export const normalizePreviewFramePathForRemote = (
     return trimmed;
   }
 
-  if (!fallbackAgentId || !fallbackSessionId) {
+  if (!fallbackEmployeeId || !fallbackSessionId) {
     return undefined;
   }
 
-  return buildSessionAssetPathForRemote(fallbackAgentId, fallbackSessionId, [trimmed]) || undefined;
+  return buildSessionAssetPathForRemote(fallbackEmployeeId, fallbackSessionId, [trimmed]) || undefined;
 };

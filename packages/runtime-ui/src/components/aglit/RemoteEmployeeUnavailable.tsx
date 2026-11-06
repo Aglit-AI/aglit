@@ -37,9 +37,7 @@ export function RemoteEmployeeUnavailable({
   const routeView = useRemoteRouteStore(state => state.view);
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
   const pushRoute = useRemoteRouteStore(state => state.pushRoute);
-  const { workspaces, refreshWorkspaces, refreshing } = useWorkspace({
-    includeAllRemoteReferences: true,
-  });
+  const { workspaces, refreshWorkspaces, refreshing } = useWorkspace();
   const selectedDevice = devices.find(device => device.deviceId === selectedDeviceId);
   const employeeName = selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : undefined;
   const updateRequired = isRemoteClientUpdateRequired(error);
@@ -58,8 +56,8 @@ export function RemoteEmployeeUnavailable({
       deviceId: selectedDeviceId,
       view,
       sessionId: null,
-      agentId: null,
-      sessionInitAgentId: null,
+      employeeId: null,
+      sessionInitEmployeeId: null,
     });
   };
   const selectEmployee = (deviceId: string) => {
@@ -97,7 +95,7 @@ export function RemoteEmployeeUnavailable({
                 const context = summary.sessionContext as Record<string, unknown> | undefined;
                 navigateToRemoteScopedChatSession(sessionId, {
                   mode: 'text',
-                  agentId: summary.agentId ?? undefined,
+                  employeeId: summary.employeeId ?? undefined,
                   deviceId:
                     typeof context?.deviceId === 'string' ? context.deviceId : selectedDeviceId,
                   fullScreen: true,
@@ -130,7 +128,7 @@ export function RemoteEmployeeUnavailable({
           {noComputers && <a className="text-sm font-medium underline" href="https://aglit.ai/">Get Aglit for mobile or desktop</a>}
           {updateRequired && selectedDeviceId ? (
             <a className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700"
-              href={`${getPublicAppOrigin()}/employees/${encodeURIComponent(selectedDeviceId)}/chats`}
+              href={`${getPublicAppOrigin()}/devices/${encodeURIComponent(selectedDeviceId)}/chats`}
               target="_blank" rel="noopener noreferrer">Open web app</a>
           ) : null}
           <button

@@ -62,7 +62,9 @@ async function windowsPrivateBroker(profile: string, sessionId: string, signal: 
       headers: { 'content-type': 'application/json', 'x-aglit-sdk-authorization': cfg.token }, body: JSON.stringify({ sessionId }),
       signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
     const result = await boundedPrivateJson(response); assertOwner();
-    if (!result || Object.keys(result).sort().join(',') !== 'local_installation_id,sessionId' || result.local_installation_id !== owner.installationId || result.sessionId !== sessionId ||
+    if (!result || typeof result !== 'object' || Array.isArray(result) ||
+      !('local_installation_id' in result) || !('sessionId' in result) ||
+      Object.keys(result).sort().join(',') !== 'local_installation_id,sessionId' || result.local_installation_id !== owner.installationId || result.sessionId !== sessionId ||
         JSON.stringify(read()) !== JSON.stringify(connection)) throw new Error('Actual original Windows session revoked'); };
   const assertLive = async () => { await authorize();
     // Two fresh native job observations can each require a Windows process
@@ -142,7 +144,9 @@ export async function assertCustomerNativeBrowserSession(profile: string, sessio
   });
   if (!response.ok) throw new Error('Actual guest session is not authorized');
   const result = await response.json();
-  if (!result || Object.keys(result).sort().join(',') !== 'local_installation_id,sessionId' ||
+  if (!result || typeof result !== 'object' || Array.isArray(result) ||
+      !('local_installation_id' in result) || !('sessionId' in result) ||
+      Object.keys(result).sort().join(',') !== 'local_installation_id,sessionId' ||
       result.local_installation_id !== owner.installationId || result.sessionId !== sessionId ||
       JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner))
     throw new Error('Actual guest session authorization changed');

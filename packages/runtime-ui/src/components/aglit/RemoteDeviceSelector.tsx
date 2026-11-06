@@ -14,13 +14,13 @@ export interface RemoteHeaderDeviceOption {
   desktopLabel?: components['schemas']['PublicApiRemoteDesktopDevice']['desktopLabel'];
   isDemoComputer?: boolean;
   agentEmailBoxes?: Array<{
-    agentId?: string;
+    employeeId?: string;
     actualEmail?: string;
     emailAlias?: string;
   }>;
   lastDesktopFrameUrl?: string;
   lastDesktopFrameUpdatedAt?: string;
-  platform?: 'mac' | 'win' | 'linux';
+  platform?: components['schemas']['PublicApiRemoteDesktopDevice']['platform'];
   enabled?: boolean;
   registrationType?: 'personal' | 'shared' | 'managed';
   shared?: boolean;
@@ -42,7 +42,7 @@ export interface RemoteHeaderDeviceOption {
     teamName?: string;
     runtimeConfig?: Record<string, unknown>;
     remoteAccessAllowedEmailPatterns?: string[];
-    primaryAssistantAgentId?: string;
+    primaryAssistantEmployeeId?: string;
     primaryAssistantName?: string;
     primaryAssistantShortDescription?: string;
     primaryAssistantExamplePhrases?: string[];
@@ -123,7 +123,7 @@ const DevicePlatformBrandIcon = ({
   platform,
   className,
 }: {
-  platform?: 'mac' | 'win' | 'linux';
+  platform?: components['schemas']['PublicApiRemoteDesktopDevice']['platform'];
   className?: string;
 }) => {
   if (platform === 'mac') {

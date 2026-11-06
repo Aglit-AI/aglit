@@ -62,23 +62,23 @@ test('committed snapshot wins over an alternate, and corrupt committed data is n
 });
 test('stale Keychain pointers with missing files open an empty history without resetting settings or identity', async t => {
   const h = harness(t), prefix = 'aglit_on_device_computer_v1_test_', notices = [];
-  h.keys.set(prefix + 'sessions_slot', 'a'); h.keys.set(prefix + 'agent_id', 'existing-agent');
+  h.keys.set(prefix + 'sessions_slot', 'a'); h.keys.set(prefix + 'employee_id', 'existing-agent');
   h.keys.set(prefix + 'device_id', 'existing-device');
   const configuration = JSON.stringify({ provider: 'codex', name: 'Configured employee' }); h.keys.set(prefix + 'configuration', configuration);
   const storage = await h.persistence.openNativeSessionPersistence(h.ref, kind => notices.push(kind));
   assert.equal(await storage.load(), null);
   assert.equal(h.keys.get(prefix + 'sessions_slot'), 'a');
-  assert.equal(storage.agentId, 'existing-agent');
+  assert.equal(storage.employeeId, 'existing-agent');
   const computer = await h.persistence.openComputerPersistence(h.ref);
   assert.equal(computer.deviceId, 'existing-device');
   assert.equal(JSON.stringify(await computer.loadConfiguration()), configuration);
   assert.deepEqual(notices, ['sessions']);
   const { NativeSessionStore } = evaluate(path.resolve(__dirname, '../../runtime-api/provider/session-store.cjs'), { './codex-adapter.cjs': {} });
-  const store = await NativeSessionStore.open({ agentId: storage.agentId, deviceId: computer.deviceId, persistence: storage, uuid: () => 'new-chat', state: () => ({ assistant_name: 'Configured employee', model: 'model' }), runner: () => ({ run: async () => {} }) });
+  const store = await NativeSessionStore.open({ employeeId: storage.employeeId, deviceId: computer.deviceId, persistence: storage, uuid: () => 'new-chat', state: () => ({ assistant_name: 'Configured employee', model: 'model' }), runner: () => ({ run: async () => {} }) });
   const chat = await store.create(); assert.equal(chat.id, 'new-chat');
   const reopened = await h.persistence.openNativeSessionPersistence(h.ref, () => assert.fail('New saved history must reopen normally'));
   assert.equal((await reopened.load()).version, 1);
-  assert.equal(reopened.agentId, 'existing-agent');
+  assert.equal(reopened.employeeId, 'existing-agent');
   assert.equal(h.keys.get(prefix + 'configuration'), configuration);
 });
 test('a failed first save after missing history keeps the stale pointer and configuration intact', async t => {
@@ -122,7 +122,7 @@ test('explicit employee selection survives registry reopen and rejects another a
 test('shared store persists and restores histories above the former 8 MB ceiling', async () => {
   const { NativeSessionStore } = evaluate(path.resolve(__dirname, '../../runtime-api/provider/session-store.cjs'), { './codex-adapter.cjs': {} });
   let snapshot;
-  const options = { agentId: 'agent', deviceId: 'phone', uuid: () => 'chat', state: () => ({ assistant_name: 'Employee', model: 'model' }), runner: () => ({ run: async () => {} }),
+  const options = { employeeId: 'agent', deviceId: 'phone', uuid: () => 'chat', state: () => ({ assistant_name: 'Employee', model: 'model' }), runner: () => ({ run: async () => {} }),
     persistence: { load: async () => snapshot ?? null, save: async value => { snapshot = JSON.parse(JSON.stringify(value)); } } };
   const store = await NativeSessionStore.open(options), chat = await store.create();
   await store.publish(chat.id, { type: 'message_added', message: { id: 'large', role: 'assistant', content: 'x'.repeat(9_000_000), timestamp: new Date().toISOString() } });

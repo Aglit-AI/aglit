@@ -1,0 +1,41 @@
+import { useState } from 'react';
+import { Download } from 'lucide-react';
+import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
+import { downloadJson } from '../../../utils/downloadUtils';
+import { downloadAvatarAsset } from './avatarAssets';
+import { STORYBOOK_AVATAR_PRESETS, type AvatarAsset, type AvatarClip, type AvatarFormat, type StorybookSettings } from './avatarPresentation';
+import type { StorybookArguments, StorybookResult } from './useStorybook';
+export type StorybookInvoke = (args: StorybookArguments) => Promise<StorybookResult | undefined>;
+export type StorybookPanelProps = { settings: StorybookSettings; invoke: StorybookInvoke; busy: boolean };
+const Save = ({ busy }: { busy: boolean }) => <button className="storybook-save" disabled={busy} type="submit">{busy ? 'Saving…' : 'Save'}</button>;
+
+export function AvatarAssetEditor({ settings, invoke, busy, imported }: StorybookPanelProps & { imported?: { url: string; format: AvatarFormat } }) {
+  const [draft, setDraft] = useState<AvatarAsset>(() => imported ? { name: settings.avatar.name, ...imported } : settings.avatar);
+  return <><div className="storybook-presets" aria-label="Included Lucas avatars">{STORYBOOK_AVATAR_PRESETS.map(asset => <button key={asset.url} type="button" disabled={busy} aria-pressed={settings.avatar.url === asset.url} onClick={() => { setDraft(asset); void invoke({ action: 'set_avatar', avatar: asset }); }}>{asset.name}</button>)}</div>
+    <form onSubmit={event => { event.preventDefault(); void invoke({ action: 'set_avatar', avatar: draft }); }}>
+      <label>Character name<input value={draft.name} maxLength={80} required onChange={e => setDraft({ ...draft, name: e.target.value })}/></label>
+      <label>Format<select value={draft.format} onChange={e => setDraft({ ...draft, format: e.target.value as AvatarFormat })}><option value="image">Image</option><option value="gif">Animated GIF</option><option value="vrm">VRM 0 / VRM 1</option></select></label>
+      <label>Avatar URL<input value={draft.url} onChange={e => setDraft({ ...draft, url: e.target.value, mouth: undefined, spriteSheet: undefined })} required placeholder="HTTPS or imported asset URL"/></label>
+      {draft.format === 'image' && <details><summary>Sprite animation (demo)</summary><label><input type="checkbox" checked={Boolean(draft.spriteSheet)} onChange={e => setDraft({ ...draft, spriteSheet: e.target.checked ? { columns: 4, rows: 2, idleFrame: 0, blinkFrames: [1, 2, 3] } : undefined })}/>Use a sprite sheet</label>{draft.spriteSheet && <div className="storybook-mouth-fields">{(['columns', 'rows', 'idleFrame'] as const).map(key => <label key={key}>{key}<input type="number" min={key === 'idleFrame' ? 0 : 1} max={key === 'idleFrame' ? 255 : 16} value={draft.spriteSheet![key]} onChange={e => setDraft({ ...draft, spriteSheet: { ...draft.spriteSheet!, [key]: Number(e.target.value) } })}/></label>)}<label>Blink frames<input value={draft.spriteSheet.blinkFrames.join(',')} onChange={e => setDraft({ ...draft, spriteSheet: { ...draft.spriteSheet!, blinkFrames: e.target.value.split(',').filter(Boolean).map(Number) } })}/></label></div>}</details>}
+      <label>Talking image / GIF (optional)<input value={draft.talkingUrl ?? ''} onChange={e => setDraft({ ...draft, talkingUrl: e.target.value || undefined })}/></label>
+      {draft.format !== 'vrm' && <details><summary>Mouth placement</summary><p>Percentage coordinates on the image. A talking GIF can provide its own mouth movement.</p><label><input type="checkbox" checked={Boolean(draft.mouth)} onChange={e => setDraft({ ...draft, mouth: e.target.checked ? { x: 50, y: 50, width: 4, height: 2 } : undefined })}/>Use a speech-reactive mouth</label>{draft.mouth && <div className="storybook-mouth-fields">{(['x','y','width','height'] as const).map(key => <label key={key}>{key}<input type="number" min={0} max={100} step={.1} value={draft.mouth![key]} onChange={e => setDraft({ ...draft, mouth: { ...draft.mouth!, [key]: Number(e.target.value) } })}/></label>)}</div>}</details>}
+      <Save busy={busy}/>
+    </form></>;
+}
+export function AvatarBackgroundEditor({ settings, invoke, busy }: StorybookPanelProps) {
+  const [color, setColor] = useState(settings.background.color), [url, setUrl] = useState(settings.background.url ?? '');
+  return <form onSubmit={event => { event.preventDefault(); void invoke({ action: 'set_background', background: { color, ...(url ? { url } : {}) } }); }}><label>Paper color<input type="color" value={color} onChange={e => setColor(e.target.value)}/></label><label>Scene image (optional)<input value={url} onChange={e => setUrl(e.target.value)} placeholder="HTTPS or imported asset URL"/></label><Save busy={busy}/></form>;
+}
+export function AvatarVoiceSelector({ settings, invoke, busy }: StorybookPanelProps) {
+  const [saved, setSaved] = useState(false);
+  return <><label>Codex voice<select value={settings.voice ?? ''} disabled={busy} onChange={e => { setSaved(false); void invoke({ action: 'set_voice', voice: e.target.value }).then(value => { if (value) setSaved(true); }); }}><option value="">Use employee voice</option>{OPENAI_CODEX_REALTIME_VOICES.map(voice => <option key={voice} value={voice}>{voice}</option>)}</select></label><p>{saved ? 'Voice saved. Restart voice mode to hear it.' : 'Uses the existing voice connection. Changes apply on the next call.'}</p></>;
+}
+export function AvatarActionEditor({ settings, invoke, busy }: StorybookPanelProps) {
+  const [name, setName] = useState('My action'), [motion, setMotion] = useState<AvatarClip['motion']>('wave'), [url, setUrl] = useState(''), [durationMs, setDuration] = useState(3200);
+  return <><div className="storybook-presets" aria-label="Saved actions">{settings.actions.map(action => <button type="button" key={action.name} disabled={busy} onClick={() => void invoke({ action: 'play_action', name: action.name })}>{action.name}</button>)}</div><form onSubmit={event => { event.preventDefault(); void invoke({ action: 'create_action', clip: { name, motion, durationMs, ...(url ? { url } : {}) } }); }}><label>Action name<input value={name} required maxLength={60} onChange={e => setName(e.target.value)}/></label><label>Movement<select value={motion} onChange={e => setMotion(e.target.value as AvatarClip['motion'])}>{['wave','nod','bounce','none'].map(value => <option key={value}>{value}</option>)}</select></label><label>Action image / GIF (optional)<input value={url} onChange={e => setUrl(e.target.value)}/></label><label>Duration (milliseconds)<input type="number" min={200} max={30000} step={100} value={durationMs} onChange={e => setDuration(Number(e.target.value))}/></label><Save busy={busy}/></form></>;
+}
+export function AvatarFilesPanel({ settings, invoke, busy, onImport, onError }: StorybookPanelProps & { onImport: (asset: { url: string; format: AvatarFormat }) => void; onError: (message: string) => void }) {
+  const [filePath, setFilePath] = useState(''), [url, setUrl] = useState('');
+  const select = (result: StorybookResult | undefined) => { if (result?.url && result.format) onImport({ url: result.url, format: result.format }); };
+  return <><p>Import from the selected computer, or download a public image, GIF or VRM (up to 32 MiB).</p><form onSubmit={e => { e.preventDefault(); void invoke({ action: 'import_asset', filePath }).then(select); }}><label>Local asset path<input value={filePath} required onChange={e => setFilePath(e.target.value)}/></label><button disabled={busy || !filePath} type="submit">Import</button></form><form onSubmit={e => { e.preventDefault(); void invoke({ action: 'download_asset', url }).then(select); }}><label>Public HTTPS asset URL<input type="url" value={url} required onChange={e => setUrl(e.target.value)}/></label><button disabled={busy || !url} type="submit">Download</button></form><div className="storybook-file-buttons"><button type="button" disabled={busy} onClick={() => void invoke({ action: 'export' }).then(value => { if (value) downloadJson(value.state, 'storybook.json'); })}><Download size={14}/>Download settings</button><button type="button" disabled={busy} onClick={() => void downloadAvatarAsset(settings.avatar.url, settings.avatar.name).catch(error => onError(error instanceof Error ? error.message : 'Could not download avatar.'))}>Download avatar</button></div></>;
+}

@@ -27,17 +27,17 @@ const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const resolveSignedInRequesterEmail = (env: NodeJS.ProcessEnv = process.env): string => {
   const userDataPath = env.AGLIT_USER_DATA_PATH?.trim();
-  const agentId = env.AGLIT_AGENT_ID?.trim();
+  const employeeId = env.AGLIT_EMPLOYEE_ID?.trim();
   const sessionId = env.AGLIT_SESSION_ID?.trim();
-  if (!userDataPath || !agentId || !sessionId) return '';
-  if (!/^[a-zA-Z0-9_-]+$/.test(agentId) || !/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
+  if (!userDataPath || !employeeId || !sessionId) return '';
+  if (!/^[a-zA-Z0-9_-]+$/.test(employeeId) || !/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
     return '';
   }
   try {
     const configPath = path.join(
       userDataPath,
       'agents',
-      agentId,
+      employeeId,
       'sessions',
       sessionId,
       'session-config.json'

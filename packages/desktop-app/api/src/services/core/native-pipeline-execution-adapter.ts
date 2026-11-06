@@ -12,7 +12,7 @@ import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-ser
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { resolveOwnerPipelineEndpoints, ownerPipelineAgentId } from './native-pipeline-owner-scope';
+import { resolveOwnerPipelineEndpoints, ownerPipelineEmployeeId } from './native-pipeline-owner-scope';
 
 type Context = {
   pipelineId: string; runId: string; sourceCommit: string; configRevision: string;
@@ -59,7 +59,7 @@ export function createNativePipelineExecutionAdapter(options: {
       return signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(), method: 'POST',
         path: '/remote-access/api/pipelines/native/' + operation, body: body as Record<string, unknown>,
         deviceId: sourceDeviceId, privateKey: identity.privateKey, targetDeviceId: binding.targetDeviceId,
-        targetPublicKey: owner.keys.get(binding.targetDeviceId)!, targetAgentId: ownerPipelineAgentId(binding.targetDeviceId),
+        targetPublicKey: owner.keys.get(binding.targetDeviceId)!, targetEmployeeId: ownerPipelineEmployeeId(binding.targetDeviceId),
         timeoutMs: operation === 'admissions' ? 15000 : 8000 });
     }
     if (!binding.workspaceId || binding.ownerId !== undefined) throw Error('Native pipeline workspace binding denied');
@@ -79,7 +79,7 @@ export function createNativePipelineExecutionAdapter(options: {
       baseUrl: getPublicApiBaseUrl(), method: 'POST',
       path: '/remote-access/api/pipelines/native/' + operation, body: body as Record<string, unknown>,
       deviceId: sourceDeviceId, privateKey: identity.privateKey,
-      targetDeviceId: binding.targetDeviceId, targetPublicKey: targetKey, targetAgentId: targets[0].agentId,
+      targetDeviceId: binding.targetDeviceId, targetPublicKey: targetKey, targetEmployeeId: targets[0].employeeId,
       timeoutMs: operation === 'admissions' ? 15000 : 8000,
     });
   }

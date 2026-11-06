@@ -40,16 +40,16 @@ export class PublicChatTool extends BaseTool {
   }
 
   async execute(args: PublicChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
-    const agentId = args.agent_id || context?.agentId;
+    const employeeId = args.employee_id || context?.employeeId;
 
     const action = args.action;
 
     // Exhaustive switch ensures all actions are handled
     switch (action) {
       case 'publish':
-        return this.publish(agentId);
+        return this.publish(employeeId);
       case 'unpublish':
-        return this.unpublish(agentId);
+        return this.unpublish(employeeId);
       default: {
         // TypeScript will error here if any action is not handled
         const _exhaustiveCheck: never = action;
@@ -58,23 +58,23 @@ export class PublicChatTool extends BaseTool {
     }
   }
 
-  private async publish(agentId?: string): Promise<CallToolResult> {
-    if (!agentId) {
+  private async publish(employeeId?: string): Promise<CallToolResult> {
+    if (!employeeId) {
       return this.createErrorResult(
-        'Agent ID is required. Provide agent_id or call from an agent context.',
+        'Agent ID is required. Provide employee_id or call from an agent context.',
         { windowId: 'system' }
       );
     }
 
     try {
-      this.logExecution('Publishing public chat', { agentId });
+      this.logExecution('Publishing public chat', { employeeId });
 
-      const result = await this.remoteAccessService.enableRemotePublicChat(agentId);
+      const result = await this.remoteAccessService.enableRemotePublicChat(employeeId);
       const publicKey = await this.remoteAccessService.getAppPublicKey();
 
       return this.createSuccessResult(
         {
-          agentId,
+          employeeId,
           action: 'publish',
           subdomain: result.subdomainHash,
           domain: result.domain,
@@ -88,30 +88,30 @@ export class PublicChatTool extends BaseTool {
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      this.logExecution('Failed to publish public chat', { agentId, error: errorMessage });
+      this.logExecution('Failed to publish public chat', { employeeId, error: errorMessage });
       return this.createErrorResult(`Failed to publish public chat: ${errorMessage}`, {
         windowId: 'system',
-        agentId,
+        employeeId,
       });
     }
   }
 
-  private async unpublish(agentId?: string): Promise<CallToolResult> {
-    if (!agentId) {
+  private async unpublish(employeeId?: string): Promise<CallToolResult> {
+    if (!employeeId) {
       return this.createErrorResult(
-        'Agent ID is required. Provide agentId parameter or call from an agent context.',
+        'Agent ID is required. Provide employeeId parameter or call from an agent context.',
         { windowId: 'system' }
       );
     }
 
     try {
-      this.logExecution('Unpublishing public chat', { agentId });
+      this.logExecution('Unpublishing public chat', { employeeId });
 
-      await this.remoteAccessService.disableRemotePublicChat(agentId);
+      await this.remoteAccessService.disableRemotePublicChat(employeeId);
 
       return this.createSuccessResult(
         {
-          agentId,
+          employeeId,
           action: 'unpublish',
           status: 'unpublished',
         },
@@ -120,10 +120,10 @@ export class PublicChatTool extends BaseTool {
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      this.logExecution('Failed to unpublish public chat', { agentId, error: errorMessage });
+      this.logExecution('Failed to unpublish public chat', { employeeId, error: errorMessage });
       return this.createErrorResult(`Failed to unpublish public chat: ${errorMessage}`, {
         windowId: 'system',
-        agentId,
+        employeeId,
       });
     }
   }

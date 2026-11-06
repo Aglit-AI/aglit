@@ -293,7 +293,7 @@ export function createRemoteUserAccessRouter(
    * Query parameters:
    * - limit: number of conversations to return (default: 20)
    * - offset: number of newest matching conversations to skip (default: 0)
-   * - agentId: filter by specific agent
+   * - employeeId: filter by specific agent
    * - sortBy: 'lastActivity' | 'startTime' | 'title'
    * - sortOrder: 'asc' | 'desc'
    */
@@ -320,7 +320,7 @@ export function createRemoteUserAccessRouter(
       }
 
       const query: SessionHistoryQuery = {
-        agentId: req.query.agentId as string | undefined,
+        employeeId: req.query.employeeId as string | undefined,
         limit: parseNonNegativeIntQuery(req.query.limit, 20),
         offset: parseNonNegativeIntQuery(req.query.offset, 0),
         sortBy: (req.query.sortBy as any) || 'lastActivity',
@@ -359,7 +359,7 @@ export function createRemoteUserAccessRouter(
         if (sessionContext && rawRecentPreviewFramePath) {
           sessionContext.recentPreviewFramePath = normalizePreviewFramePathForRemote(
             rawRecentPreviewFramePath,
-            String(conversation.agentId ?? ''),
+            String(conversation.employeeId ?? ''),
             String(conversation.id ?? '')
           );
         }
@@ -384,20 +384,20 @@ export function createRemoteUserAccessRouter(
   };
 
   /**
-   * GET /remote-user-access/chats/:sessionId?agentId=xxx
+   * GET /remote-user-access/chats/:sessionId?employeeId=xxx
    * Get full conversation details by session ID.
    *
-   * agentId is accepted only as an optional hint; sessions/{sessionId}/session-config.json
+   * employeeId is accepted only as an optional hint; sessions/{sessionId}/session-config.json
    * is the canonical owner for restore.
    */
   const getRemoteChatDetailsHandler: RequestHandler = async (req, res) => {
     const cloudflareReq = req as CloudflareAuthenticatedRequest;
     try {
       const { sessionId } = req.params;
-      const agentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : null;
+      const employeeId = typeof req.query.employeeId === 'string' ? req.query.employeeId.trim() : null;
 
       console.log(
-        `💬 [RemoteUserAccess] Getting chat details for session: ${sessionId}, agent hint: ${agentId ?? 'none'}, OAuth user: ${cloudflareReq.userEmail}`
+        `💬 [RemoteUserAccess] Getting chat details for session: ${sessionId}, agent hint: ${employeeId ?? 'none'}, OAuth user: ${cloudflareReq.userEmail}`
       );
 
       // Verify OAuth email matches the desktop app owner
@@ -417,7 +417,7 @@ export function createRemoteUserAccessRouter(
         return;
       }
 
-      const conversation = await sessionsService.getConversationById(sessionId, agentId, {
+      const conversation = await sessionsService.getConversationById(sessionId, employeeId, {
         includeMessages: parseBooleanQuery(req.query.includeMessages, true),
         includeToolExecutions: parseBooleanQuery(req.query.includeToolExecutions, true),
         includeFullToolData: parseBooleanQuery(req.query.includeFullToolData, false),

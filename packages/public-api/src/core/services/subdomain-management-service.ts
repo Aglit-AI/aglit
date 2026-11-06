@@ -58,7 +58,7 @@ export class SubdomainManagementService {
   async register(request: SubdomainRegistrationRequest): Promise<APIResponse> {
     try {
       this.log(`Registering subdomain for public key fingerprint: ${request.fingerprint}`);
-      const registrationScope = request.deviceTunnel?.deviceId || request.agentId;
+      const registrationScope = request.deviceTunnel?.deviceId || request.employeeId;
 
       // Validate required fields
       if (
@@ -69,7 +69,7 @@ export class SubdomainManagementService {
         !registrationScope
       ) {
         return this.createErrorResponse(
-          'Missing required fields (publicKey, fingerprint, agentId or deviceTunnel.deviceId, signature, timestamp)',
+          'Missing required fields (publicKey, fingerprint, employeeId or deviceTunnel.deviceId, signature, timestamp)',
           400
         );
       }
@@ -306,7 +306,7 @@ export class SubdomainManagementService {
         !request.signature ||
         !request.timestamp ||
         !request.subdomainHash ||
-        !request.agentId
+        !request.employeeId
       ) {
         return this.createErrorResponse('Missing required fields for unregistration', 400);
       }
@@ -347,18 +347,18 @@ export class SubdomainManagementService {
       }
 
       // Verify agent ID matches if specified in registration
-      if (registration.allowedAgents && !registration.allowedAgents.includes(request.agentId)) {
+      if (registration.allowedAgents && !registration.allowedAgents.includes(request.employeeId)) {
         return this.createErrorResponse('Agent ID not authorized for this subdomain', 403);
       }
 
       // Delete the registration completely (unlike revoke which marks as revoked)
       await this.storage.delete('subdomain-registry', request.subdomainHash);
 
-      this.log(`✅ Unregistered: ${request.subdomainHash} for agent: ${request.agentId}`);
+      this.log(`✅ Unregistered: ${request.subdomainHash} for agent: ${request.employeeId}`);
 
       return this.createSuccessResponse({
         subdomainHash: request.subdomainHash,
-        agentId: request.agentId,
+        employeeId: request.employeeId,
         status: 'unregistered',
         unregisteredAt: new Date().toISOString(),
       });
@@ -371,14 +371,14 @@ export class SubdomainManagementService {
   /**
    * Generate subdomain hash from public key (consistent with crypto package)
    */
-  private async generateSubdomainHash(publicKey: string, agentId: string): Promise<string> {
+  private async generateSubdomainHash(publicKey: string, employeeId: string): Promise<string> {
     const crypto = await import('node:crypto');
 
-    // Use consistent algorithm with crypto package - include agentId for unique per-agent subdomains
+    // Use consistent algorithm with crypto package - include employeeId for unique per-agent subdomains
     const keyBody = publicKey.trim().split(/\r?\n/).slice(1, -1).join('\n');
 
     // Combine public key and agent ID for unique hash (same as backend)
-    const combinedData = `${keyBody}:${agentId}`;
+    const combinedData = `${keyBody}:${employeeId}`;
     const hash = crypto.createHash('sha256');
     hash.update(combinedData, 'utf8');
     return hash.digest('hex').substring(0, 40);

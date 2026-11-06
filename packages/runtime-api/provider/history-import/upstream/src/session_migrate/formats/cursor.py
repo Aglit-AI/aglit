@@ -58,7 +58,7 @@ MAX_TEXT_BYTES = 64 * 1024 * 1024
 
 _MODES = {"default", "auto-run", "plan", "background", "search", "debug"}
 _METADATA_KEYS = {
-    "agentId",
+    "employeeId",
     "latestRootBlobId",
     "name",
     "createdAt",
@@ -219,7 +219,7 @@ def serialize(
     root = b"".join(_field_bytes(8, turn_id) for turn_id in turn_ids)
     root_id = _store_blob(blobs, root)
     metadata = {
-        "agentId": session_id,
+        "employeeId": session_id,
         "latestRootBlobId": root_id.hex(),
         "name": title or session.title or "Imported conversation",
         "createdAt": _timestamp_ms(started_at),
@@ -248,7 +248,7 @@ def parse(path: Path, *, cwd: Path | None = None) -> ParsedCursorSession:
             raise SessionMigrateError("Cursor store workspace directory does not match cwd")
     metadata = projection.metadata
     return ParsedCursorSession(
-        session_id=metadata["agentId"],
+        session_id=metadata["employeeId"],
         source_path=source.resolve(),
         cwd=workspace,
         started_at=_timestamp_text(metadata["createdAt"]),
@@ -517,7 +517,7 @@ def _parse_database_bytes(
     with _database_from_bytes(data) as db:
         _validate_schema(db)
         metadata = _read_metadata(db)
-        if expected_session_id is not None and metadata["agentId"] != expected_session_id:
+        if expected_session_id is not None and metadata["employeeId"] != expected_session_id:
             raise SessionMigrateError("Cursor metadata session ID does not match its directory")
         blobs = _read_blobs(db)
     projection = _project_native(metadata, blobs, generated=generated)
@@ -595,10 +595,10 @@ def _read_metadata(db: sqlite3.Connection) -> dict[str, Any]:
     unknown = set(value) - _METADATA_KEYS
     if unknown:
         raise SessionMigrateError("Cursor metadata contains fields outside the pinned schema")
-    required = {"agentId", "latestRootBlobId", "name", "createdAt", "mode"}
+    required = {"employeeId", "latestRootBlobId", "name", "createdAt", "mode"}
     if not required <= set(value):
         raise SessionMigrateError("Cursor metadata is missing required fields")
-    _require_uuid4(value.get("agentId"), "Cursor metadata agent ID")
+    _require_uuid4(value.get("employeeId"), "Cursor metadata agent ID")
     root = value.get("latestRootBlobId")
     if not _is_blob_hex(root):
         raise SessionMigrateError("Cursor metadata root blob ID is invalid")

@@ -47,7 +47,7 @@ export async function resumeWindowsDevelopmentComputer(window: BrowserWindow, pr
   try {
     const state = await window.webContents.executeJavaScript('window.electronAPI.customerSetup.getState()');
     if (state?.vm?.state !== 'enrolled') throw Error('Existing enrolled development computer required');
-    record('connecting',JSON.stringify({selectionLocked:state.vm.selectionLocked===true,configured:Boolean(state.vm.configuration?.agentId),modelAccounts:state.modelAccounts?.length??0,savedModel:typeof state.draft?.model==='string'}));
+    record('connecting',JSON.stringify({selectionLocked:state.vm.selectionLocked===true,configured:Boolean(state.vm.configuration?.employeeId),modelAccounts:state.modelAccounts?.length??0,savedModel:typeof state.draft?.model==='string'}));
     // The renderer automatically resumes an enrolled computer. Observe that
     // real continuation rather than racing it with a second activation.
     const at = process.argv.indexOf('--duration-ms');

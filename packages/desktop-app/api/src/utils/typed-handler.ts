@@ -7,10 +7,10 @@
  * Usage:
  *   import { createTypedHandler, Schemas } from '../utils/typed-handler';
  *
- *   const getAgentHandler = createTypedHandler<'/agents/{agentId}', 'get'>(
+ *   const getAgentHandler = createTypedHandler<'/agents/{employeeId}', 'get'>(
  *     async (req, res) => {
- *       const { agentId } = req.params; // typed as string
- *       const agent = await agentService.getAgent(agentId);
+ *       const { employeeId } = req.params; // typed as string
+ *       const agent = await agentService.getAgent(employeeId);
  *       res.json(agent); // type-checked against schema
  *     }
  *   );
@@ -169,10 +169,10 @@ export type TypedHandlerFn<P extends ApiPaths, M extends keyof paths[P]> = (
  * - `res.json()` is type-checked against response schema
  *
  * @example
- * const getAgentHandler = createTypedHandler<'/agents/{agentId}', 'get'>(
+ * const getAgentHandler = createTypedHandler<'/agents/{employeeId}', 'get'>(
  *   async (req, res) => {
- *     const { agentId } = req.params; // typed as string
- *     const agent = await agentService.getAgent(agentId);
+ *     const { employeeId } = req.params; // typed as string
+ *     const agent = await agentService.getAgent(employeeId);
  *     res.json(agent); // type-checked
  *   }
  * );

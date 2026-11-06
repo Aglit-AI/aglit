@@ -116,13 +116,13 @@ export async function requestNativeDeviceAssetRead(
 export async function requestNativeDeviceRecentChats(input: NativeDeviceReadInput & {
   limit: number;
   offset: number;
-  agentId?: string;
+  employeeId?: string;
   remoteAuthUserEmail?: string;
   includeHidden?: boolean;
 }): Promise<unknown> {
   return requestNativeDeviceRead(input, {
     type: 'nativeDeviceRecentChats', limit: input.limit, offset: input.offset,
-    ...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
+    ...(input.employeeId !== undefined ? { employeeId: input.employeeId } : {}),
     ...(input.remoteAuthUserEmail !== undefined ? { remoteAuthUserEmail: input.remoteAuthUserEmail } : {}),
     ...(input.includeHidden !== undefined ? { includeHidden: input.includeHidden } : {}),
   });

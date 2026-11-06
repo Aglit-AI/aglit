@@ -31,7 +31,7 @@ func main() {
   api := desktop.NewChatsApi(desktop.NewAPIClient(cfg))
 
   chat, _, err := api.CreateChat(context.Background()).CreateChatRequest(desktop.CreateChatRequest{
-    AgentId:     "root-agent",
+    EmployeeId:     "root-agent",
     InitialText: "Hello from @aglit-ai/sdk-go",
   }).Execute()
   if err != nil {

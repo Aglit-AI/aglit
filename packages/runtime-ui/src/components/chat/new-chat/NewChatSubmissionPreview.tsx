@@ -22,7 +22,7 @@ export type SubmissionScope = {
   account: string | null;
   workspace: string;
   deviceId: string | null;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   authEpoch: number;
 };
@@ -46,13 +46,13 @@ export function useNewChatSubmissionHandoff() {
   useEffect(() => subscribePrivateNativeRuntimeInvalidation(clear), [clear]);
   const select = (scope: SubmissionScope): SubmissionPreview | null => {
     const native = handoff?.native && isPrivateNativeRuntimeView() && handoff.native === privateNativeRuntimeBridge();
-    if (!handoff || (!native && (!scope.account || !scope.deviceId)) || !scope.agentId || !scope.sessionId)
+    if (!handoff || (!native && (!scope.account || !scope.deviceId)) || !scope.employeeId || !scope.sessionId)
       return null;
     const retained = handoff.scope;
     return scope.account === retained.account &&
       scope.workspace === retained.workspace &&
       scope.deviceId === retained.deviceId &&
-      scope.agentId === retained.agentId &&
+      scope.employeeId === retained.employeeId &&
       scope.sessionId === retained.sessionId &&
       scope.authEpoch === retained.authEpoch
       ? handoff.submission
@@ -103,7 +103,7 @@ export function NewChatSubmissionPreview({
       .join("\n");
     return {
       id: "",
-      agentId: "",
+      employeeId: "",
       agentName: submission.agentName ?? "",
       sessionPath: "",
       startTime: now,
@@ -126,7 +126,7 @@ export function NewChatSubmissionPreview({
         <UserCard className={getChatCardBubbleClass('user')}><div className="whitespace-pre-wrap">{session.messages[0]?.content}</div></UserCard>
       </div>}><TextChatTimeline
         sessionId=""
-        agentId=""
+        employeeId=""
         sessionProp={session}
         isChatActiveOverride={true}
         isRequestInFlight={true}

@@ -631,7 +631,7 @@ const connectionFailure = (error: unknown) => {
 };
 
 export const useWebRtcLiveStreamViewer = ({
-  agentId,
+  employeeId,
   appId,
   appName,
   browserInteractionWindowId,
@@ -720,7 +720,7 @@ export const useWebRtcLiveStreamViewer = ({
   const webRtcStaleSessionStoppedRef = useRef(false);
   const viewerMicrophoneStreamRef = useRef<MediaStream | null>(null);
   const viewerAuthPrimedSessionRef = useRef<string | null>(null);
-  const webRtcResolvedAgentIdRef = useRef<string | null>(null);
+  const webRtcResolvedEmployeeIdRef = useRef<string | null>(null);
   const webRtcResolvedChatSessionIdRef = useRef<string | null>(null);
   const webRtcWasBackgroundedRef = useRef(false);
   const webRtcLastFocusRetryAtRef = useRef(0);
@@ -1010,16 +1010,16 @@ export const useWebRtcLiveStreamViewer = ({
       viewerStartAttemptKeyRef.current = null;
       // Browser viewers can rerender during healthy reconnects, so soft retries keep
       // their signaling session. Hard stops delete it so the desktop host can stop capture.
-      const cleanupAgentId =
-        webRtcResolvedAgentIdRef.current ??
-        (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null);
+      const cleanupEmployeeId =
+        webRtcResolvedEmployeeIdRef.current ??
+        (typeof employeeId === 'string' && employeeId.trim().length > 0 ? employeeId.trim() : null);
       const cleanupChatSessionId = webRtcResolvedChatSessionIdRef.current ?? sessionId;
       if (
         !isCloudflareRealtimeViewer &&
         shouldTerminateRemoteSession &&
         cleanupChatSessionId &&
         nextSessionId &&
-        cleanupAgentId
+        cleanupEmployeeId
       ) {
         viewerReleaseRef.current.add(() =>
           getRuntimeAPI().requestEndpoint(
@@ -1028,10 +1028,10 @@ export const useWebRtcLiveStreamViewer = ({
               input: {
                 sessionId: cleanupChatSessionId,
                 webrtcSessionId: nextSessionId,
-                agentId: cleanupAgentId,
+                employeeId: cleanupEmployeeId,
               },
               query: {
-                agentId: cleanupAgentId,
+                employeeId: cleanupEmployeeId,
                 ...(deviceId ? { deviceId } : {}),
               },
             }
@@ -1078,7 +1078,7 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcStartingRef,
       webRtcDisconnectedRestartTimerRef,
       sessionId,
-      agentId,
+      employeeId,
       deviceId,
       recordViewerDebugStep,
       streamType,
@@ -1180,11 +1180,11 @@ export const useWebRtcLiveStreamViewer = ({
         ? WEBRTC_STARTUP_FAILURE_NOTICE
         : null
     );
-    const targetAgentId =
-      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+    const targetEmployeeId =
+      typeof employeeId === 'string' && employeeId.trim().length > 0 ? employeeId.trim() : null;
     const scopedQuery = {
       ...(deviceId ? { deviceId } : {}),
-      ...(targetAgentId ? { agentId: targetAgentId } : {}),
+      ...(targetEmployeeId ? { employeeId: targetEmployeeId } : {}),
     };
     const clearStaleStartupLock = (): void => {
       if (instanceToken !== webRtcInstanceTokenRef.current) {
@@ -1294,9 +1294,9 @@ export const useWebRtcLiveStreamViewer = ({
         transport: shouldUseCloudflareRealtimeFanout ? 'cloudflare-realtime-sfu' : 'direct-webrtc',
       });
       if (shouldUseCloudflareRealtimeFanout && deviceId && normalizedStreamId) {
-        const resolvedAgentId = targetAgentId ?? 'root-agent';
+        const resolvedEmployeeId = targetEmployeeId ?? 'root-agent';
         const scope = {
-          agentId: resolvedAgentId,
+          employeeId: resolvedEmployeeId,
           deviceId: deviceId.trim(),
           sessionId,
           streamId: normalizedStreamId.trim(),
@@ -1458,7 +1458,7 @@ export const useWebRtcLiveStreamViewer = ({
         // the same authenticated employee scope; the viewer retains API and source
         // bindings from its original owner while it is parked.
         const handoffKey = buildCloudflareRealtimeViewerHandoffKey({
-          agentId: scope.agentId,
+          employeeId: scope.employeeId,
           deviceId: scope.deviceId,
           streamId: scope.streamId,
         });
@@ -1486,7 +1486,7 @@ export const useWebRtcLiveStreamViewer = ({
             viewer.takeControl();
           };
         }
-        webRtcResolvedAgentIdRef.current = resolvedAgentId;
+        webRtcResolvedEmployeeIdRef.current = resolvedEmployeeId;
         webRtcResolvedChatSessionIdRef.current = sessionId;
         const realtimeInputTransport = shouldUseCloudflareRealtimeInputTransport({
           controlPlaneEnabled: CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
@@ -1542,7 +1542,7 @@ export const useWebRtcLiveStreamViewer = ({
                 : {}),
               captureSpeakerAudio,
               sendViewerMicrophoneAudio: viewerMicrophoneEnabled,
-              ...(targetAgentId ? { agentId: targetAgentId } : {}),
+              ...(targetEmployeeId ? { employeeId: targetEmployeeId } : {}),
             },
             query: scopedQuery,
             signal,
@@ -1568,16 +1568,16 @@ export const useWebRtcLiveStreamViewer = ({
       if (!resolvedWebRtcChatSessionId) {
         throw new Error('viewer chat session binding missing');
       }
-      const resolvedWebRtcAgentId =
-        typeof (createBody as any)?.agentId === 'string' &&
-        (createBody as any).agentId.trim().length > 0
-          ? (createBody as any).agentId.trim()
-          : (targetAgentId ?? 'root-agent');
+      const resolvedWebRtcEmployeeId =
+        typeof (createBody as any)?.employeeId === 'string' &&
+        (createBody as any).employeeId.trim().length > 0
+          ? (createBody as any).employeeId.trim()
+          : (targetEmployeeId ?? 'root-agent');
       webRtcResolvedChatSessionIdRef.current = resolvedWebRtcChatSessionId;
-      webRtcResolvedAgentIdRef.current = resolvedWebRtcAgentId;
+      webRtcResolvedEmployeeIdRef.current = resolvedWebRtcEmployeeId;
       const signalingQuery = {
         ...(deviceId ? { deviceId } : {}),
-        agentId: resolvedWebRtcAgentId,
+        employeeId: resolvedWebRtcEmployeeId,
       };
       const rawIceServers = normalizeWebRtcIceServers((createBody as any)?.iceServers);
       const iceServers = compactMobileWebRtcIceServers(rawIceServers);
@@ -1622,7 +1622,7 @@ export const useWebRtcLiveStreamViewer = ({
             streamId,
             webrtcSessionId,
             chatSessionId: resolvedWebRtcChatSessionId,
-            agentId: resolvedWebRtcAgentId,
+            employeeId: resolvedWebRtcEmployeeId,
             iceServers,
             streamType,
             ...(appId ? { appId } : {}),
@@ -1721,7 +1721,7 @@ export const useWebRtcLiveStreamViewer = ({
             input: {
               sessionId: resolvedWebRtcChatSessionId,
               webrtcSessionId,
-              agentId: resolvedWebRtcAgentId,
+              employeeId: resolvedWebRtcEmployeeId,
               from: 'viewer',
               candidate,
             },
@@ -2448,7 +2448,7 @@ export const useWebRtcLiveStreamViewer = ({
               input: {
                 sessionId: resolvedWebRtcChatSessionId,
                 webrtcSessionId,
-                agentId: resolvedWebRtcAgentId,
+                employeeId: resolvedWebRtcEmployeeId,
                 from: 'viewer',
                 sdp: offerSdp,
               },
@@ -2554,7 +2554,7 @@ export const useWebRtcLiveStreamViewer = ({
                   input: {
                     sessionId: resolvedWebRtcChatSessionId,
                     webrtcSessionId: activeWebRtcSessionId,
-                    agentId: resolvedWebRtcAgentId,
+                    employeeId: resolvedWebRtcEmployeeId,
                     role: 'viewer',
                     since: webRtcSinceRef.current,
                     waitMs: 25_000,
@@ -2949,7 +2949,7 @@ export const useWebRtcLiveStreamViewer = ({
       stopWebRtcViewer({ reason: 'startup-error' });
     }
   }, [
-    agentId,
+    employeeId,
     appId,
     appName,
     browserInteractionWindowId,
@@ -3166,7 +3166,7 @@ export const useWebRtcLiveStreamViewer = ({
     const nextTargetKey = buildWebRtcViewerBindingKey({
       webAuthnEnabled,
       webAuthnGeneration,
-      agentId,
+      employeeId,
       browserInteractionWindowId,
       browserTabId,
       deviceId,
@@ -3208,7 +3208,7 @@ export const useWebRtcLiveStreamViewer = ({
   }, [
     webAuthnEnabled,
     webAuthnGeneration,
-    agentId,
+    employeeId,
     browserInteractionWindowId,
     browserTabId,
     deviceId,
@@ -3248,7 +3248,7 @@ export const useWebRtcLiveStreamViewer = ({
     const attemptTargetKey = buildWebRtcViewerBindingKey({
       webAuthnEnabled,
       webAuthnGeneration,
-      agentId,
+      employeeId,
       browserInteractionWindowId,
       browserTabId,
       deviceId,
@@ -3285,7 +3285,7 @@ export const useWebRtcLiveStreamViewer = ({
   }, [
     webAuthnEnabled,
     webAuthnGeneration,
-    agentId,
+    employeeId,
     sessionId,
     webRtcClientActive,
     browserInteractionWindowId,

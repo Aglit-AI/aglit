@@ -1,3 +1,4 @@
+import type { components as PublicApiComponents } from '@aglit-ai/types/generated/public-api-types';
 import crypto from 'node:crypto';
 import express from 'express';
 import {
@@ -141,7 +142,7 @@ export async function startIsolatedHostOwnerSignIn(options: LocalHostShellOption
         { signal: AbortSignal.timeout(10000) }
       );
       if (!response.ok) throw new Error('Public API exchange denied');
-      const data = await response.json();
+      const data = (await response.json()) as PublicApiComponents['schemas']['PublicApiCreateUserWithOAuthResponse'];
       const user = data.user;
       if (
         !user ||

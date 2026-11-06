@@ -32,11 +32,11 @@ captures a single lifecycle stage so you can copy/paste the appropriate cURL sni
 - **Execution API** – tools still execute via the MCP JSON-RPC format, but local calls happen
   through the IPC broker (`@aglit-ai/sdk` or another generated client) so there is never an
   unauthenticated HTTP endpoint exposed on loopback. Remote routes such as
-  `/agents/{agentId}/tools/execute` remain available behind the Remote Access proxies with 2FA,
+  `/agents/{employeeId}/tools/execute` remain available behind the Remote Access proxies with 2FA,
   signing, and encryption.
 - **Invoking other tools** – custom tools can invoke any other tool (browser, terminal, desktop
   app, etc.) via the execute API. Environment variables are automatically available in `main.sh`:
-  - `AGLIT_AGENT_ID` – current agent ID
+  - `AGLIT_EMPLOYEE_ID` – current agent ID
   - `AGLIT_SESSION_ID` – current session ID for log grouping
   - `AGLIT_SERVER_PORT` – Express server port
   - `AGLIT_API_URL` – full API base URL (e.g., `http://127.0.0.1:49117`)
@@ -56,7 +56,7 @@ captures a single lifecycle stage so you can copy/paste the appropriate cURL sni
 | `DELETE /user/tools/:toolId?version=` | Remove a version or the entire tool directory. |
 | `POST /system/write-tool-file` | Write `main.sh` or helper files. |
 | `POST /system/read-tool-file` | Fetch existing implementation files. |
-| `POST /agents/:agentId/tools/execute` | Execute any tool via JSON-RPC (used by Tool Test). |
+| `POST /agents/:employeeId/tools/execute` | Execute any tool via JSON-RPC (used by Tool Test). |
 
 Set `SERVER_PORT` (or `PORT`) before starting the desktop app so every environment string passed to
 providers, the MCP bridge, and cURL examples below points to the right Express server.
@@ -79,7 +79,7 @@ client for many popular languages from the OpenAPI spec.
 | `POST` | `/user/tools` | Create a custom tool |
 | `PUT` | `/user/tools/{toolId}` | Update tool metadata and schemas |
 | `DELETE` | `/user/tools/{toolId}` | Delete tool or specific version |
-| `POST` | `/agents/{agentId}/tools/execute` | Execute tool via JSON-RPC |
+| `POST` | `/agents/{employeeId}/tools/execute` | Execute tool via JSON-RPC |
 | `POST` | `/system/write-tool-file` | Write implementation file |
 | `POST` | `/system/read-tool-file` | Read implementation file |
 
@@ -225,7 +225,7 @@ const { executeTool } = require('@aglit-ai/sdk');
     },
     context: {
       sessionId: 'docs-demo-session',
-      agentId: 'root-agent',
+      employeeId: 'root-agent',
     },
     _meta: {
       sessionId: 'docs-demo-session',
@@ -235,7 +235,7 @@ const { executeTool } = require('@aglit-ai/sdk');
   };
 
   const response = await executeTool({
-    agentId: 'root-agent',
+    employeeId: 'root-agent',
     request,
   });
   console.log(JSON.stringify(response, null, 2));

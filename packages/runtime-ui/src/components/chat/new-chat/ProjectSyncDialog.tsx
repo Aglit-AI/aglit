@@ -7,7 +7,7 @@ import { folderSyncConfiguration, folderSyncStatusLabels } from '../../settings/
 import { projectName } from './projectDirectory';
 
 const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
-type Props = { agentId: string; workspaceId?: string; teamName?: string; path: string; onClose(): void; onSaved(enabled: boolean): void };
+type Props = { employeeId: string; workspaceId?: string; teamName?: string; path: string; onClose(): void; onSaved(enabled: boolean): void };
 export function ProjectSyncDialog(props: Props) {
   if (isMobileNativeRuntimeView()) return <Dialog isOpen onClose={props.onClose} title={`Sync ${projectName(props.path)}`} maxWidth="lg"
     description="Projects created inside this phone’s mini computer can be used for local chats. Sharing these local folders across devices isn’t supported yet.">
@@ -15,15 +15,15 @@ export function ProjectSyncDialog(props: Props) {
   </Dialog>;
   return <ConnectedProjectSyncDialog {...props} />;
 }
-function ConnectedProjectSyncDialog({ agentId, workspaceId, teamName, path, onClose, onSaved }: Props) {
+function ConnectedProjectSyncDialog({ employeeId, workspaceId, teamName, path, onClose, onSaved }: Props) {
   const [settings, setSettings] = useState<RuntimeApi.FolderSyncSettings>();
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const lifetime = useRef(new AbortController());
   const load = useCallback(async (signal: AbortSignal) => {
-    const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { agentId }, ...(workspaceId ? { query: { workspaceId } } : {}), signal });
+    const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, ...(workspaceId ? { query: { workspaceId } } : {}), signal });
     if (!signal.aborted) setSettings(result);
     return result;
-  }, [agentId, workspaceId]);
+  }, [employeeId, workspaceId]);
   useEffect(() => {
     const controller = new AbortController(); lifetime.current = controller;
     setBusy(true);
@@ -51,7 +51,7 @@ function ConnectedProjectSyncDialog({ agentId, workspaceId, teamName, path, onCl
         const id = crypto.randomUUID();
         folders.push({ id, account_group_id: id, name: projectName(path).slice(0, 100), role: 'share', path, enabled: true, excludes: [] });
       }
-      await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.CONFIGURE_AGENT_FOLDER_SYNC, { input: { agentId, folders }, ...(workspaceId ? { query: { workspaceId } } : {}), signal });
+      await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.CONFIGURE_AGENT_FOLDER_SYNC, { input: { employeeId, folders }, ...(workspaceId ? { query: { workspaceId } } : {}), signal });
       const saved = await load(signal);
       if (signal.aborted) return;
       const verified = saved.folders.find(value => value.local_path === path);

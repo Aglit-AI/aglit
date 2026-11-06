@@ -44,14 +44,14 @@ const AssignedDeviceIcon = ({ src }: { src?: string | null }) => {
 };
 
 /** Backend-resolved device owner, independent of the conversation's agent. */
-export function useDeviceDesktopAgentId(scope: {
+export function useDeviceDesktopEmployeeId(scope: {
   deviceId?: string | null;
 }): string | null {
   return useRemoteScopeStore(state => {
     const context = state.activeContext;
     if (!context) return null;
     return context?.deviceId === scope.deviceId
-      ? context.resolvedAgentId?.trim() || null
+      ? context.resolvedEmployeeId?.trim() || null
       : null;
   });
 }
@@ -59,19 +59,19 @@ export function useDeviceDesktopAgentId(scope: {
 export function useAssignedStreamDevices(scope: {
   enabled: boolean;
   sessionId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
   deviceId?: string | null;
   initialDeviceId?: string | null;
 }) {
-  const { enabled, sessionId, agentId, deviceId, initialDeviceId } = scope;
+  const { enabled, sessionId, employeeId, deviceId, initialDeviceId } = scope;
   const isVisible = useDocumentVisibility();
   // Selecting another peripheral keeps the same authorized employee inventory.
-  const scopeKey = JSON.stringify([sessionId, agentId, deviceId]);
+  const scopeKey = JSON.stringify([sessionId, employeeId, deviceId]);
   const [inventory, setInventory] = useState<{
     scopeKey: string;
     devices: RegisteredDeviceDescriptor[];
     participants: RuntimeApi.ChatDesktopParticipant[];
-    ownerAgentId?: string;
+    ownerEmployeeId?: string;
     primaryLaptopDeviceId?: string;
   }>({ scopeKey, devices: [], participants: [] });
   // A scope change renders before effects run. Never render the previous
@@ -106,7 +106,7 @@ export function useAssignedStreamDevices(scope: {
       current.scopeKey === scopeKey ? current : { scopeKey, deviceId: initialDeviceId ?? null }
     );
     setError(null);
-    if (!isVisible || !enabled || !sessionId || !agentId ||
+    if (!isVisible || !enabled || !sessionId || !employeeId ||
       (!deviceId && !isCustomerHostGuestView() && !isElectronDesktopContext())) return;
     const controller = new AbortController();
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -120,15 +120,15 @@ export function useAssignedStreamDevices(scope: {
             try {
               if (isCustomerHostGuestView() || (!deviceId && isElectronDesktopContext())) {
                 const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_DEVICES,
-                  { input: { agentId }, signal: requestController.signal });
-                return { devices: result.devices, participants: [], assignment: { agentId,
+                  { input: { employeeId }, signal: requestController.signal });
+                return { devices: result.devices, participants: [], assignment: { employeeId,
                   primaryLaptopDeviceId: result.devices.find(device => device.kind === 'laptop')?.deviceId } };
               }
               if (!deviceId) throw Error('Original desktop device required');
               return await getRuntimeAPI().requestEndpoint(
                 RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES,
                 {
-                  input: { sessionId, agentId, deviceId },
+                  input: { sessionId, employeeId, deviceId },
                   transport: 'http',
                   signal: requestController.signal,
                 }
@@ -143,7 +143,7 @@ export function useAssignedStreamDevices(scope: {
           scopeKey,
           devices: result.devices,
           participants: result.participants ?? [],
-          ownerAgentId: result.assignment?.agentId ?? agentId,
+          ownerEmployeeId: result.assignment?.employeeId ?? employeeId,
           primaryLaptopDeviceId: result.assignment?.primaryLaptopDeviceId,
         });
         setError(null);
@@ -159,7 +159,7 @@ export function useAssignedStreamDevices(scope: {
       controller.abort();
       if (refreshTimer !== undefined) clearTimeout(refreshTimer);
     };
-  }, [isVisible, enabled, sessionId, agentId, deviceId, initialDeviceId, scopeKey]);
+  }, [isVisible, enabled, sessionId, employeeId, deviceId, initialDeviceId, scopeKey]);
 
   const primaryLaptopDeviceId = enabled && inventory.scopeKey === scopeKey ? inventory.primaryLaptopDeviceId : undefined;
   const defaultDeviceId = devices.find(device => device.deviceId === deviceId)?.deviceId ??
@@ -176,8 +176,8 @@ export function useAssignedStreamDevices(scope: {
     error,
     participants,
     selectedParticipant,
-    ownerAgentId:
-      enabled && inventory.scopeKey === scopeKey ? (inventory.ownerAgentId ?? null) : null,
+    ownerEmployeeId:
+      enabled && inventory.scopeKey === scopeKey ? (inventory.ownerEmployeeId ?? null) : null,
     selectParticipant,
   };
 }

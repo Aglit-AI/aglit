@@ -34,7 +34,7 @@ const sanitizeStreamId = (value: string): string => value.replace(/[^a-zA-Z0-9_-
 
 export const generateLiveStreamThumbnailPath = (
   streamId?: string | null,
-  _agentId?: string | null,
+  _employeeId?: string | null,
   sessionId?: string | null
 ): string | undefined => {
   if (typeof streamId !== 'string' || streamId.trim().length === 0) {

@@ -27,7 +27,7 @@ The JSON payload for streaming uses `ChatStreamEvent` and currently only require
 ```
 
 The request payload is `CreateChatRequest` and includes:
-- `agentId`, `sessionId`, `providerId`, `modelId`, `prompt`
+- `employeeId`, `sessionId`, `providerId`, `modelId`, `prompt`
 - Optional `imageAttachment` (path/url/base64 + mimeType)
 - Optional `mcp` connection details (URL, transport, headers)
 

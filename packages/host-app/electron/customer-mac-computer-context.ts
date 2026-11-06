@@ -1,6 +1,6 @@
 import type { BrowserWindow } from 'electron';
 import { createCustomerControllerStorage } from './customer-controller-storage';
-import { mountCustomerSetup } from './customer-setup-main';
+import { mountCustomerSetup, isCustomerMacSetup } from './customer-setup-main';
 import { LocalMacGuestController } from './local-mac-guest';
 import { startCustomerGuestModelSelection } from './customer-guest-model-selection';
 import type { mountCustomerControllerAccounts } from './customer-controller-accounts';
@@ -54,7 +54,7 @@ export function openCustomerMacComputerContext(deps: {
     }, stopGuest: shutdown, openProduct: () => deps.show(false),
     focusGuestWindow: async () => { if (!('custody' in setup)) return false; await setup.custody.openSetup(); return true; },
   });
-  if (!('custody' in created)) throw Error('Native Mac computer required');
+  if (!isCustomerMacSetup(created)) throw Error('Native Mac computer required');
   setup = created;
   return { setup, connection: () => product,
     assertSelectionIdle: () => setup.assertSelectionIdle(),

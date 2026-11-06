@@ -6,7 +6,7 @@ import type { LiveStream } from '@aglit-ai/types';
 
 export type StreamSessionPath = (
   sessionId: string,
-  options: { agentId: string; ensureDirectory: boolean; ensureParent: boolean }
+  options: { employeeId: string; ensureDirectory: boolean; ensureParent: boolean }
 ) => string;
 
 export class LiveStreamEventStore {
@@ -22,8 +22,8 @@ export class LiveStreamEventStore {
 
   constructor(private readonly getSessionPath: StreamSessionPath) {}
 
-  async appendEvent(agentId: string, sessionId: string, event: LiveStream): Promise<void> {
-    const key = this.cacheKey(agentId, sessionId);
+  async appendEvent(employeeId: string, sessionId: string, event: LiveStream): Promise<void> {
+    const key = this.cacheKey(employeeId, sessionId);
 
     const eventToPersist = this.prepareEventForPersistence(event);
 
@@ -34,18 +34,18 @@ export class LiveStreamEventStore {
     }
     this.eventCache.set(key, events);
 
-    const logPath = this.getEventLogPath(agentId, sessionId);
+    const logPath = this.getEventLogPath(employeeId, sessionId);
     const serialized = this.serializeEventWithinBudget(eventToPersist);
     await this.enqueueWrite(logPath, `${serialized}\n`, this.serializeCompactedLog(events));
   }
 
-  loadEvents(agentId: string, sessionId: string): LiveStream[] {
-    const key = this.cacheKey(agentId, sessionId);
+  loadEvents(employeeId: string, sessionId: string): LiveStream[] {
+    const key = this.cacheKey(employeeId, sessionId);
     if (this.eventCache.has(key)) {
       return [...(this.eventCache.get(key) ?? [])];
     }
 
-    const logPath = this.getEventLogPath(agentId, sessionId, { ensureParent: false });
+    const logPath = this.getEventLogPath(employeeId, sessionId, { ensureParent: false });
     if (!fs.existsSync(logPath)) {
       this.eventCache.set(key, []);
       return [];
@@ -70,7 +70,7 @@ export class LiveStreamEventStore {
       return [...sanitized];
     } catch (error) {
       console.warn(
-        `⚠️ [LiveStreamEventStore] Failed to load events for ${agentId}/${sessionId}:`,
+        `⚠️ [LiveStreamEventStore] Failed to load events for ${employeeId}/${sessionId}:`,
         error
       );
       this.eventCache.set(key, []);
@@ -78,35 +78,35 @@ export class LiveStreamEventStore {
     }
   }
 
-  clear(agentId: string, sessionId: string): void {
-    const key = this.cacheKey(agentId, sessionId);
+  clear(employeeId: string, sessionId: string): void {
+    const key = this.cacheKey(employeeId, sessionId);
     this.eventCache.delete(key);
-    const logPath = this.getEventLogPath(agentId, sessionId, { ensureParent: false });
+    const logPath = this.getEventLogPath(employeeId, sessionId, { ensureParent: false });
     try {
       if (fs.existsSync(logPath)) {
         fs.unlinkSync(logPath);
       }
     } catch (error) {
       console.warn(
-        `⚠️ [LiveStreamEventStore] Failed to clear event log for ${agentId}/${sessionId}:`,
+        `⚠️ [LiveStreamEventStore] Failed to clear event log for ${employeeId}/${sessionId}:`,
         error
       );
     }
   }
 
-  private cacheKey(agentId: string, sessionId: string): string {
-    return `${agentId}:${sessionId}`;
+  private cacheKey(employeeId: string, sessionId: string): string {
+    return `${employeeId}:${sessionId}`;
   }
 
   private getEventLogPath(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     options: { ensureParent?: boolean } = { ensureParent: true }
   ): string {
     const ensureParent = options.ensureParent !== false;
     const fullPath = path.join(
       this.getSessionPath(sessionId, {
-        agentId,
+        employeeId,
         ensureDirectory: ensureParent,
         ensureParent,
       }),
@@ -332,7 +332,7 @@ export class LiveStreamEventStore {
     const minimal: LiveStream = {
       streamId: event.streamId,
       sessionId: event.sessionId,
-      agentId: event.agentId,
+      employeeId: event.employeeId,
       appId: event.appId,
       appName: event.appName,
       appIcon: null,

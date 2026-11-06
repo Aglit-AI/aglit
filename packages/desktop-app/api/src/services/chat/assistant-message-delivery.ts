@@ -16,7 +16,7 @@ type AssistantTimelineProof = {
 };
 
 type DeliverAssistantTimelineMessageOptions = {
-  agentId?: string;
+  employeeId?: string;
   sessionId?: string;
   content: string;
   source: string;
@@ -46,16 +46,16 @@ const resolveProofMimeType = (assetUri: string): string => {
 export const deliverAssistantTimelineMessage = (
   options: DeliverAssistantTimelineMessageOptions
 ): SessionTimelineLogEntry | null => {
-  const agentId = options.agentId?.trim();
+  const employeeId = options.employeeId?.trim();
   const sessionId = options.sessionId?.trim();
   const content = options.content.trim();
   const source = options.source.trim();
-  if (!agentId || !sessionId || !content || !source) {
+  if (!employeeId || !sessionId || !content || !source) {
     return null;
   }
 
   const sessionPath = resolveSessionPath(assistantTimelineStorageManager, {
-    agentId,
+    employeeId,
     sessionId,
     ensureDirectory: true,
   });
@@ -125,7 +125,7 @@ export const deliverAssistantTimelineMessage = (
       timestamp,
       metadata,
     });
-    const messageId = `${sessionId}:${agentId}:message:${entry.sequence}`;
+    const messageId = `${sessionId}:${employeeId}:message:${entry.sequence}`;
     emitEventToSession(sessionId, {
       type: 'message_added',
       message: {

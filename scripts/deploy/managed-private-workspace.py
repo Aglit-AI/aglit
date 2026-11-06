@@ -184,7 +184,7 @@ class WorkspacePreservation:
         for entry in authority['workspaces']:
             require(isinstance(entry, dict) and all(isinstance(entry.get(key), str)
                     and SAFE_ID.fullmatch(entry[key]) for key in
-                    ['workspaceId', 'slug', 'primaryAssistantAgentId']),
+                    ['workspaceId', 'slug', 'primaryAssistantEmployeeId']),
                     'Closed assigned workspace identities are required')
             require(entry['workspaceId'] not in self.workspaces,
                     'Assigned workspace identity is ambiguous')
@@ -425,8 +425,8 @@ console.log(JSON.stringify({busy}));
         assignments = [row for row in metadata.get('deviceAssignments', [])
                        if row.get('primaryLaptopDeviceId') == self.authority['deviceId']]
         require(metadata.get('workspaceId') == entry['workspaceId'] and len(assignments) == 1
-                and assignments[0].get('agentId') == entry['primaryAssistantAgentId']
-                and isinstance(agents, list) and sum(row.get('id') == entry['primaryAssistantAgentId']
+                and assignments[0].get('employeeId') == entry['primaryAssistantEmployeeId']
+                and isinstance(agents, list) and sum(row.get('id') == entry['primaryAssistantEmployeeId']
                     and row.get('hidden') is not True for row in agents) == 1,
                 'Original assigned workspace manifest does not match registered device')
         return root

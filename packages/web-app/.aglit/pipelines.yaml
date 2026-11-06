@@ -3,6 +3,8 @@ name: Web
 cache:
   directory: ~/.aglit-ai/pipelines/web-app
 inputs:
+  - ../desktop-app/api/src/services/devices/folder-sync-core.cjs
+  - ../desktop-app/api/src/services/devices/folder-sync-document.cjs
   - ../../patches
   - ../../scripts
   - ../host-setup-shared

@@ -20,13 +20,13 @@ export function scopeEmployeeTaskResult(
   result: CallToolResult,
   reference: EmployeeTaskReference,
   managerTask: Task,
-  managerAgentId: string
+  managerEmployeeId: string
 ): CallToolResult {
   const scope = reference.delegation;
   if (
     managerTask.id !== scope.employeeTaskId ||
     !managerTask.delegatedExecution ||
-    Object.entries(delegatedTaskExecution(scope, managerAgentId, 'manager')).some(
+    Object.entries(delegatedTaskExecution(scope, managerEmployeeId, 'manager')).some(
       ([field, value]) =>
         managerTask.delegatedExecution![field as keyof NonNullable<Task['delegatedExecution']>] !== value
     )
@@ -38,19 +38,19 @@ export function scopeEmployeeTaskResult(
   // without a session cannot produce a link, and a tool result cannot substitute a session.
   const employeeSessionId = managerTask.delegatedExecution.sessionId;
   const chatPath = employeeSessionId
-    ? `/employees/${encodeURIComponent(scope.targetDeviceId)}/chats/${encodeURIComponent(employeeSessionId)}`
+    ? `/devices/${encodeURIComponent(scope.targetDeviceId)}/chats/${encodeURIComponent(employeeSessionId)}`
     : undefined;
   const manager = {
     taskId: managerTask.id,
     ...(managerTask.ticketId ? { ticketId: managerTask.ticketId } : {}),
     deviceId: scope.sourceDeviceId,
-    agentId: managerAgentId,
+    employeeId: managerEmployeeId,
     sessionId: scope.originSessionId,
   };
   const employee = {
-    employeeId: scope.employeeId,
+
     deviceId: scope.targetDeviceId,
-    agentId: scope.agentId,
+    employeeId: scope.employeeId,
     taskId: scope.employeeTaskId,
     ...(employeeSessionId ? { sessionId: employeeSessionId } : {}),
     ...(chatPath ? { chatPath } : {}),

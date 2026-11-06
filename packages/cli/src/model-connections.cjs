@@ -102,7 +102,7 @@ async function modelCommand(control, command, id, values, question, selectChoice
     if (typeof result.console_url === 'string') {
       try { const url = new URL(result.console_url);
         if ((url.protocol === 'https:' || process.env.NODE_ENV === 'development' && url.protocol === 'http:' && url.hostname === '127.0.0.1') &&
-            !url.username && !url.password && !url.search && !url.hash && url.pathname === '/employees/' + encodeURIComponent(values.device)) consoleUrl = url.href;
+            !url.username && !url.password && !url.search && !url.hash && url.pathname === '/devices/' + encodeURIComponent(values.device)) consoleUrl = url.href;
       } catch { /* Never present an unvalidated authentication destination. */ }
     }
     const instructions = `A security-code dialog appears on ${fields.name}. Check that device.` +

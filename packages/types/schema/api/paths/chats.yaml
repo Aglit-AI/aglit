@@ -29,7 +29,7 @@
       tags: [Chats]
       parameters:
         - $ref: '#/components/parameters/SessionId'
-        - name: agentId
+        - name: employeeId
           in: query
           required: true
           description: Agent that owns the session.
@@ -63,7 +63,7 @@
       tags: [Chats]
       parameters:
         - $ref: '#/components/parameters/SessionId'
-        - name: agentId
+        - name: employeeId
           in: query
           schema:
             type: string
@@ -80,7 +80,7 @@
                     type: boolean
                   wasRunning:
                     type: boolean
-                  agentId:
+                  employeeId:
                     type: string
 
   /session-live-streams/sessions/{sessionId}:
@@ -94,7 +94,7 @@
           required: true
           schema:
             type: string
-        - name: agentId
+        - name: employeeId
           in: query
           required: false
           schema:

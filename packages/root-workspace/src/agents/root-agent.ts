@@ -315,7 +315,7 @@ export const ROOT_AGENT_QUEUED_MESSAGE_PHRASES: string[] = [
   'Queued up, one moment.',
 ];
 
-export const ROOT_AGENT_ID = 'root-agent';
+export const ROOT_EMPLOYEE_ID = 'root-agent';
 const ROOT_AGENT_REQUIRED_TOOL_IDS: readonly ToolId[] = [];
 const ROOT_AGENT_DEFAULT_CUSTOM_TOOL_IDS: readonly ToolId[] = [
   'custom_web_gmail',
@@ -386,7 +386,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
   traits.map(name => ({ name, enabled: true, source: 'system' as const }));
 
 export const ROOT_AGENT: AgentConfig = {
-  id: ROOT_AGENT_ID,
+  id: ROOT_EMPLOYEE_ID,
   name: 'Lucas',
   version: 151, // Bump to trigger packaged prompt/tool refresh
   shortDescription: 'Your all-purpose computer assistant.',
@@ -458,6 +458,6 @@ export {
   OSWORLD_BENCHMARK_PROMPTS,
   OSWORLD_STATS,
   ROOT_AGENT as ROOT_PUBLISHED_AGENT,
-  ROOT_AGENT_ID as ROOT_PUBLISHED_AGENT_ID,
+  ROOT_EMPLOYEE_ID as ROOT_PUBLISHED_EMPLOYEE_ID,
   ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS,
 };

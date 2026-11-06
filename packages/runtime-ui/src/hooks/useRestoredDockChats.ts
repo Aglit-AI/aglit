@@ -181,7 +181,7 @@ export function useRestoredDockChatState(
                   ? Promise.resolve(null)
                   : getRuntimeAPI().getChat(
                       chat.sessionId,
-                      chat.agentId,
+                      chat.employeeId,
                       { includeMessages: false, includeToolExecutions: false, includeFullToolData: false },
                       chat.deviceId,
                       { revalidateAuthorization: true, timeoutMs: 8_000, signal: controller.signal }
@@ -200,10 +200,10 @@ export function useRestoredDockChatState(
             if (
               !conversation ||
               conversation.id !== chat.sessionId ||
-              conversation.agentId !== chat.agentId ||
+              conversation.employeeId !== chat.employeeId ||
               (context?.deviceId != null && typeof context.deviceId !== 'string') ||
               !customerHostChatDeviceMatches(
-                chat.deviceId, context?.deviceId as string | null | undefined, chat.agentId
+                chat.deviceId, context?.deviceId as string | null | undefined, chat.employeeId
               )
             ) {
               checkedKeys.add(key);

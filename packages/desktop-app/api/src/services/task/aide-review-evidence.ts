@@ -26,7 +26,7 @@ export interface AideEvidenceReview {
 export interface AideReviewOccurrence {
   task: Task;
   run: TaskRunDetail;
-  agentId: string;
+  employeeId: string;
   deviceId: string;
   artifactRoots: readonly string[];
 }
@@ -48,8 +48,8 @@ function occurrence(scope: AideReviewOccurrence): { sessionId: string; start: nu
   const sessionId = run.chatSessionId;
   const config = record(record(record(task.sequence)?.tool)?.config);
   const start = time(run.startedAt), end = time(run.finishedAt);
-  if (!scope.deviceId || !scope.agentId || run.taskId !== task.id || typeof run.id !== 'string' ||
-      typeof sessionId !== 'string' || !sessionId || config?.agentId !== scope.agentId ||
+  if (!scope.deviceId || !scope.employeeId || run.taskId !== task.id || typeof run.id !== 'string' ||
+      typeof sessionId !== 'string' || !sessionId || config?.employeeId !== scope.employeeId ||
       (task.latestRunChatSessionId !== undefined && task.latestRunChatSessionId !== sessionId) ||
       !Number.isFinite(start) || !Number.isFinite(end) || end < start ||
       !['succeeded', 'failed', 'cancelled'].includes(String(run.status))) {
@@ -98,7 +98,7 @@ function execution(conversation: SessionConversation, id: string, scope: AideRev
   if (!original || !response || !args || item.isError || original.isError === true || response.isError === true ||
       (item.requiresApproval && item.approvalStatus !== 'approved') || item.approvalStatus === 'pending' || item.approvalStatus === 'rejected' ||
       metadata?.status !== 'completed' || metadata.isExecuting === true ||
-      metadata.agentId !== scope.agentId || responseMeta?.sessionId !== window.sessionId ||
+      metadata.employeeId !== scope.employeeId || responseMeta?.sessionId !== window.sessionId ||
       request?.toolName !== item.toolName || !Number.isFinite(completed) ||
       completed < window.start || completed > window.end ||
       (responseMeta.executionId !== undefined && responseMeta.executionId !== id) ||
@@ -142,7 +142,7 @@ export async function validateAideReviewEvidence(input: {
   goalSha256?: string;
   producer: AideReviewOccurrence;
   reviewer: AideReviewOccurrence;
-  history: { getConversationById(sessionId: string, agentId?: string | null,
+  history: { getConversationById(sessionId: string, employeeId?: string | null,
     options?: { includeMessages: boolean; includeToolExecutions: boolean; includeFullToolData: boolean;
       messageLimit: number; toolExecutionLimit: number }): Promise<SessionConversation | null> };
 }): Promise<AideEvidenceReview> {
@@ -158,8 +158,8 @@ export async function validateAideReviewEvidence(input: {
     const options = { includeMessages: true, includeToolExecutions: true, includeFullToolData: true,
       messageLimit: 100, toolExecutionLimit: 100 };
     const [production, review] = await Promise.all([
-      input.history.getConversationById(producer.sessionId, input.producer.agentId, options),
-      input.history.getConversationById(reviewer.sessionId, input.reviewer.agentId, options),
+      input.history.getConversationById(producer.sessionId, input.producer.employeeId, options),
+      input.history.getConversationById(reviewer.sessionId, input.reviewer.employeeId, options),
     ]);
     // The authenticated task occurrences supplied the canonical history keys.
     // Hydrated owner/task metadata can lag a migration and is not authority.
@@ -235,7 +235,7 @@ export async function inspectAideReview(input: {
   const agent = (task: Task): string => {
     const data = task as unknown as RecordValue;
     const config = record(record(record(data.sequence)?.tool)?.config);
-    return typeof config?.agentId === 'string' ? config.agentId : '';
+    return typeof config?.employeeId === 'string' ? config.employeeId : '';
   };
   const session = (run: TaskRunDetail): string => {
     const data = run as unknown as RecordValue;
@@ -252,9 +252,9 @@ export async function inspectAideReview(input: {
     input.history.getConversationById(reviewerSessionId, reviewerAgent, options),
   ]);
   // Reuse these same immutable read snapshots; do not mix two history generations.
-  const cachedHistory = { getConversationById: async (id: string, agentId?: string | null) =>
-    id === producerSessionId && agentId === producerAgent ? producerHistory :
-      id === reviewerSessionId && agentId === reviewerAgent ? reviewerHistory : null };
+  const cachedHistory = { getConversationById: async (id: string, employeeId?: string | null) =>
+    id === producerSessionId && employeeId === producerAgent ? producerHistory :
+      id === reviewerSessionId && employeeId === reviewerAgent ? reviewerHistory : null };
   const roots = producerHistory ? [producerHistory.sessionPath,
     ...(typeof producerHistory.sessionContext.project === 'string' && path.isAbsolute(producerHistory.sessionContext.project)
       ? [producerHistory.sessionContext.project] : [])] : [];
@@ -263,14 +263,14 @@ export async function inspectAideReview(input: {
     // Admit only this authenticated task's alias, never a model-supplied root.
     const userDataPath = PathManager.getUserDataPath();
     assertCanonicalChatScope({ userDataPath, sessionId: producerSessionId,
-      authorizedAgentId: producerAgent, authorizedDeviceId: getLocalSessionDeviceId(),
+      authorizedEmployeeId: producerAgent, authorizedDeviceId: getLocalSessionDeviceId(),
       requiredTaskId: input.producerTask.id, requirePersistedScope: true });
     roots.push(path.join(userDataPath, 'sessions', producerSessionId));
   }
   const result = await validateAideReviewEvidence({ goalSha256: input.goalSha256, history: cachedHistory,
-    producer: { task: input.producerTask, run: input.producerRun, agentId: producerAgent,
+    producer: { task: input.producerTask, run: input.producerRun, employeeId: producerAgent,
       deviceId: producerHistory?.sessionContext.deviceId ?? '', artifactRoots: roots },
-    reviewer: { task: input.reviewerTask, run: input.reviewerRun, agentId: reviewerAgent,
+    reviewer: { task: input.reviewerTask, run: input.reviewerRun, employeeId: reviewerAgent,
       deviceId: reviewerHistory?.sessionContext.deviceId ?? '', artifactRoots: [] },
   });
   const inspected = result.outcome === 'accepted' && result.criterionPassed && !result.disqualified;

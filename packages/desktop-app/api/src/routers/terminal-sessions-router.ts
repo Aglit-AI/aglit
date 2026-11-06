@@ -25,11 +25,12 @@ export function createTerminalSessionsRouter(
   // The enhancement HTTP executor had no generated contract or active callers.
   // Keep a metadata-free tombstone for old clients; it must never mint an actor,
   // wildcard security profile, process environment, or native approval receipt.
-  const retiredEnhancementHandler = (_req: Request, res: Response) =>
+  const retiredEnhancementHandler = async (_req: Request, res: Response) => {
     res.status(410).json({
       error: 'terminal_http_lifecycle_retired',
       message: 'Manage terminal lifecycle and commands through the authenticated tool registry.',
     });
+  };
 
   // SSE stream for terminal output - single source of truth
   // If PTY is alive: sends backlog + streams live chunks
@@ -137,11 +138,11 @@ export function createTerminalSessionsRouter(
       const { windowId } = req.params;
       const body = req.body;
       if (!body || typeof body !== 'object' || Array.isArray(body) ||
-          Object.keys(body).some(key => !['input','data','waitForOutput','agentId','sessionId','deviceId'].includes(key)) ||
+          Object.keys(body).some(key => !['input','data','waitForOutput','employeeId','sessionId','deviceId'].includes(key)) ||
           (body.input !== undefined && body.data !== undefined) ||
           (body.input !== undefined && typeof body.input !== 'string') || (body.data !== undefined && typeof body.data !== 'string') ||
           (body.waitForOutput !== undefined && typeof body.waitForOutput !== 'boolean') ||
-          ['agentId','sessionId','deviceId'].some(key => body[key] !== undefined && (typeof body[key] !== 'string' || !body[key].trim()))) return res.status(400).json({ error: 'Invalid terminal input body' });
+          ['employeeId','sessionId','deviceId'].some(key => body[key] !== undefined && (typeof body[key] !== 'string' || !body[key].trim()))) return res.status(400).json({ error: 'Invalid terminal input body' });
       const rawInput = body.input ?? body.data;
       const input = typeof rawInput === 'string' ? rawInput : null;
 
@@ -180,8 +181,8 @@ export function createTerminalSessionsRouter(
     try {
       const { windowId } = req.params;
       const body = req.body;
-      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['cols','rows','agentId','sessionId','deviceId'].includes(key)) ||
-          ['agentId','sessionId','deviceId'].some(key => body[key] !== undefined && (typeof body[key] !== 'string' || !body[key].trim()))) return res.status(400).json({ error: 'Invalid terminal resize body' });
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['cols','rows','employeeId','sessionId','deviceId'].includes(key)) ||
+          ['employeeId','sessionId','deviceId'].some(key => body[key] !== undefined && (typeof body[key] !== 'string' || !body[key].trim()))) return res.status(400).json({ error: 'Invalid terminal resize body' });
       const cols = body.cols;
       const rows = body.rows;
 

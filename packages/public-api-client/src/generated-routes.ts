@@ -9,7 +9,7 @@ export interface GeneratedPublicApiRoutes {
   "displayName": string;
   "description": string;
   "deviceId": string;
-  "agentId": string;
+  "employeeId": string;
 };
   "user": {
   "email": string;
@@ -590,7 +590,7 @@ export interface GeneratedPublicApiRoutes {
 }[];
   "attention"?: {
   "eventId"?: string;
-  "agentId": string;
+  "employeeId": string;
   "sessionId": string;
   "deviceId": string;
   "taskId"?: string;
@@ -672,6 +672,29 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PublicApiEmailVerifyCodeRequest'];
     output: components['schemas']['PublicApiEmailVerifyCodeResponse'];
   };
+  '/auth/native/exchange': {
+    input: {
+  "requestId": string;
+  "codeVerifier": string;
+};
+    output: {
+  "sessionId": string;
+  "csrfToken": string;
+  "user": components['schemas']['GenericObject'];
+  "expiresAt": string;
+};
+  };
+  '/auth/native/start': {
+    input: {
+  "providerId": string;
+  "codeChallenge": string;
+};
+    output: {
+  "requestId": string;
+  "authorizationUrl": string;
+  "expiresAt": string;
+};
+  };
   '/auth/passkeys/complete': {
     input: {
   "ticket": string;
@@ -704,6 +727,7 @@ export interface GeneratedPublicApiRoutes {
   "provider": "stripe" | "disabled";
   "enabled": boolean;
 };
+  "workerIdentityPublicKey"?: string;
   "providers": {
   "id": string;
   "displayName": string;
@@ -839,80 +863,80 @@ export interface GeneratedPublicApiRoutes {
   "accessTokenExpiresAt"?: unknown;
 };
   };
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/agents/:agentId/orchestration': {
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/agents/:employeeId/orchestration': {
     input: {
-  "employeeId": string;
+  "deviceId": string;
   "sessionId": string;
-  "agentId": string;
+  "employeeId": string;
 };
     output: components['schemas']['RemoteDesktopRealtimeOrchestrationResponse'];
   };
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions': {
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions': {
     input: {
-  "employeeId": string;
+  "deviceId": string;
   "sessionId": string;
 } & components['schemas']['RemoteDesktopRealtimeCreateSessionRequest'];
     output: components['schemas']['RemoteDesktopRealtimeCreateSessionResponse'];
   };
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId': {
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId': {
     input: {
-  "employeeId": string;
+  "deviceId": string;
   "sessionId": string;
   "realtimeSessionId": string;
 };
     output: components['schemas']['RemoteDesktopRealtimeCloseSessionResponse'];
   };
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels': {
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels': {
     input: {
-  "employeeId": string;
+  "deviceId": string;
   "sessionId": string;
   "realtimeSessionId": string;
 } & components['schemas']['RemoteDesktopRealtimeDataChannelsRequest'];
     output: components['schemas']['RemoteDesktopRealtimeDataChannelsResponse'];
   };
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/close': {
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/close': {
     input: {
-  "employeeId": string;
+  "deviceId": string;
   "sessionId": string;
   "realtimeSessionId": string;
 } & components['schemas']['RemoteDesktopRealtimeCloseDataChannelsRequest'];
     output: components['schemas']['RemoteDesktopRealtimeDataChannelsResponse'];
   };
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish': {
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish': {
     input: {
-  "employeeId": string;
+  "deviceId": string;
   "sessionId": string;
   "realtimeSessionId": string;
 } & components['schemas']['RemoteDesktopRealtimeEstablishDataChannelRequest'];
     output: components['schemas']['RemoteDesktopRealtimeEstablishDataChannelResponse'];
   };
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/update': {
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/update': {
     input: {
-  "employeeId": string;
+  "deviceId": string;
   "sessionId": string;
   "realtimeSessionId": string;
 } & components['schemas']['RemoteDesktopRealtimeDataChannelsRequest'];
     output: components['schemas']['RemoteDesktopRealtimeDataChannelsResponse'];
   };
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate': {
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate': {
     input: {
-  "employeeId": string;
+  "deviceId": string;
   "sessionId": string;
   "realtimeSessionId": string;
 } & components['schemas']['RemoteDesktopRealtimeRenegotiateRequest'];
     output: components['schemas']['RemoteDesktopRealtimeRenegotiateResponse'];
   };
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks': {
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks': {
     input: {
-  "employeeId": string;
+  "deviceId": string;
   "sessionId": string;
   "realtimeSessionId": string;
 } & components['schemas']['RemoteDesktopRealtimeTracksRequest'];
     output: components['schemas']['RemoteDesktopRealtimeTracksResponse'];
   };
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks/close': {
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks/close': {
     input: {
-  "employeeId": string;
+  "deviceId": string;
   "sessionId": string;
   "realtimeSessionId": string;
 } & components['schemas']['RemoteDesktopRealtimeCloseTracksRequest'];
@@ -1511,7 +1535,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["requestId","teamId","companyId","teamName","workspaceId","managerAgentId","managerDeviceId","deviceIds"],
+    requestBodyKeys: ["requestId","teamId","companyId","teamName","workspaceId","managerEmployeeId","managerDeviceId","deviceIds"],
   },
   '/users/auth/passkeys/complete': {
     pathTemplate: '/users/auth/passkeys/complete',
@@ -1817,6 +1841,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["email","code"],
   },
+  '/auth/native/exchange': {
+    pathTemplate: '/auth/native/exchange',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: ["requestId","codeVerifier"],
+  },
+  '/auth/native/start': {
+    pathTemplate: '/auth/native/start',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: ["providerId","codeChallenge"],
+  },
   '/auth/passkeys/complete': {
     pathTemplate: '/auth/passkeys/complete',
     method: 'POST',
@@ -2033,80 +2073,80 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/agents/:agentId/orchestration': {
-    pathTemplate: '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/agents/:agentId/orchestration',
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/agents/:employeeId/orchestration': {
+    pathTemplate: '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/agents/:employeeId/orchestration',
     method: 'GET',
     methods: ["GET"],
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: null,
   },
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions': {
-    pathTemplate: '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions',
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions': {
+    pathTemplate: '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions',
     method: 'POST',
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["agentId","inputChannelMode","participantRole","streamId","sessionPurpose","realtimeSessionId","tracks"],
+    requestBodyKeys: ["employeeId","inputChannelMode","participantRole","streamId","sessionPurpose","realtimeSessionId","tracks"],
   },
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId': {
-    pathTemplate: '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId',
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId': {
+    pathTemplate: '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId',
     method: 'DELETE',
     methods: ["DELETE"],
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: null,
   },
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels': {
-    pathTemplate: '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels',
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels': {
+    pathTemplate: '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels',
     method: 'POST',
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: ["dataChannels"],
   },
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/close': {
-    pathTemplate: '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/close',
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/close': {
+    pathTemplate: '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/close',
     method: 'PUT',
     methods: ["PUT"],
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: ["dataChannels"],
   },
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish': {
-    pathTemplate: '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish',
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish': {
+    pathTemplate: '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish',
     method: 'POST',
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: ["sessionDescription"],
   },
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/update': {
-    pathTemplate: '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/update',
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/update': {
+    pathTemplate: '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/update',
     method: 'PUT',
     methods: ["PUT"],
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: ["dataChannels"],
   },
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate': {
-    pathTemplate: '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate',
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate': {
+    pathTemplate: '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate',
     method: 'PUT',
     methods: ["PUT"],
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: ["sessionDescription"],
   },
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks': {
-    pathTemplate: '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks',
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks': {
+    pathTemplate: '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks',
     method: 'POST',
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: ["sessionDescription","tracks"],
   },
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks/close': {
-    pathTemplate: '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks/close',
+  '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks/close': {
+    pathTemplate: '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks/close',
     method: 'PUT',
     methods: ["PUT"],
     target: 'root',

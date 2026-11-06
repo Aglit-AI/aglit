@@ -9,7 +9,7 @@ $defs:
         type: string
         enum: [list, discover, save, delete, configure, publish, register, catalog, select]
         description: Manage the current signed-in owner's models on the addressed device. Custom endpoints run on that device and handle their own authentication. Sharing never enables Anywhere Access.
-      agent_id: {type: string}
+      employee_id: {type: string}
       provider: {type: string}
       use_model_proxy: {type: boolean}
       endpoint_url: {type: string, description: Loopback HTTP endpoint URL on the addressed device.}

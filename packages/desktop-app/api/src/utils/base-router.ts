@@ -131,7 +131,7 @@ export class BaseRouter {
             if (req.aborted || res.destroyed || res.writableEnded) return;
             if (nativeHistoryOperations.has(matchRoute(method, req.originalUrl || req.path)?.operationId ?? '')) {
               await normalizeNativeHistorySelectors(req, container.resolve<FileStorageManager>('StorageManager'),
-                (req as Request & { agentId?: string }).agentId, matchRoute(method, req.originalUrl || req.path)?.operationId);
+                (req as Request & { employeeId?: string }).employeeId, matchRoute(method, req.originalUrl || req.path)?.operationId);
               projectNativeHistoryResponse(req, res);
             }
             if (!res.headersSent) {
@@ -204,7 +204,7 @@ export class BaseRouter {
             if (req.aborted || res.destroyed || res.writableEnded) return;
             if (nativeHistoryOperations.has(matchRoute(method, req.originalUrl || req.path)?.operationId ?? '')) {
               await normalizeNativeHistorySelectors(req, container.resolve<FileStorageManager>('StorageManager'),
-                (req as Request & { agentId?: string }).agentId, matchRoute(method, req.originalUrl || req.path)?.operationId);
+                (req as Request & { employeeId?: string }).employeeId, matchRoute(method, req.originalUrl || req.path)?.operationId);
               projectNativeHistoryResponse(req, res);
             }
             await handler(req, res);
@@ -514,7 +514,7 @@ export class BaseRouter {
       if (options?.signal?.aborted) throw new Error('Tool request cancelled');
       if (nativeHistoryOperations.has(matched?.operationId ?? '')) {
         await normalizeNativeHistorySelectors(mockReq, container.resolve<FileStorageManager>('StorageManager'),
-          (mockReq as Request & { agentId?: string }).agentId, matched?.operationId);
+          (mockReq as Request & { employeeId?: string }).employeeId, matched?.operationId);
         projectNativeHistoryResponse(mockReq, mockRes as any);
       }
       await route.handler(mockReq, mockRes as any);
@@ -647,7 +647,7 @@ export class BaseRouter {
       setHeader: (name: string, value: number | string | readonly string[]) => {
         assertHeadersWritable();
         validateHeaderName(name);
-        validateHeaderValue(name, value);
+        validateHeaderValue(name, String(value));
         headers.set(name.toLowerCase(), Array.isArray(value) ? [...value] : value);
         return mockResponse;
       },

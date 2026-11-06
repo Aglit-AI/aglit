@@ -3,12 +3,12 @@ import { create } from 'zustand';
 export interface DelegationRecord {
   id: string;
   parentSessionId: string;
-  parentAgentId: string;
+  parentEmployeeId: string;
   parentAgentName?: string;
-  targetAgentId?: string;
+  targetEmployeeId?: string;
   targetAgentName?: string;
   childSessionId?: string;
-  childAgentId?: string;
+  childEmployeeId?: string;
   childAgentName?: string;
   status: 'running' | 'ended';
   startedAt: string;
@@ -21,15 +21,15 @@ interface DelegationState {
   linksByChild: Record<string, string>;
   registerDelegation: (payload: {
     parentSessionId: string;
-    parentAgentId: string;
+    parentEmployeeId: string;
     parentAgentName?: string;
-    targetAgentId?: string;
+    targetEmployeeId?: string;
     targetAgentName?: string;
   }) => string;
   attachChild: (payload: {
     parentSessionId: string;
     childSessionId?: string | null;
-    childAgentId?: string | null;
+    childEmployeeId?: string | null;
     childAgentName?: string | null;
   }) => void;
   markCompleted: (payload: { parentSessionId: string; childSessionId?: string | null }) => void;
@@ -46,9 +46,9 @@ export const useDelegationStore = create<DelegationState>((set, _get) => ({
 
   registerDelegation: ({
     parentSessionId,
-    parentAgentId,
+    parentEmployeeId,
     parentAgentName,
-    targetAgentId,
+    targetEmployeeId,
     targetAgentName,
   }) => {
     if (!parentSessionId) {
@@ -60,9 +60,9 @@ export const useDelegationStore = create<DelegationState>((set, _get) => ({
     const record: DelegationRecord = {
       id,
       parentSessionId,
-      parentAgentId,
+      parentEmployeeId,
       parentAgentName,
-      targetAgentId,
+      targetEmployeeId,
       targetAgentName,
       status: 'running',
       startedAt,
@@ -86,7 +86,7 @@ export const useDelegationStore = create<DelegationState>((set, _get) => ({
     return id;
   },
 
-  attachChild: ({ parentSessionId, childSessionId, childAgentId, childAgentName }) => {
+  attachChild: ({ parentSessionId, childSessionId, childEmployeeId, childAgentName }) => {
     if (!parentSessionId) {
       return;
     }
@@ -114,7 +114,7 @@ export const useDelegationStore = create<DelegationState>((set, _get) => ({
       const updatedRecord: DelegationRecord = {
         ...record,
         childSessionId: childSessionId ?? record.childSessionId,
-        childAgentId: (childAgentId ?? undefined) || record.childAgentId,
+        childEmployeeId: (childEmployeeId ?? undefined) || record.childEmployeeId,
         childAgentName: (childAgentName ?? undefined) || record.childAgentName,
       };
 

@@ -1087,7 +1087,7 @@ export interface LiveStream {
   /** Session ID (populated from envelope context) */
   sessionId: string;
   /** Agent ID (populated from envelope context) */
-  agentId: string;
+  employeeId: string;
 
   // ---- Deprecated (for backwards compatibility) ----
 
@@ -1099,25 +1099,25 @@ export interface LiveStream {
  * Payload accepted when publishing a live stream event.
  * Only streamId is required; all other fields are hydrated by the controller.
  */
-export type LiveStreamPublishPayload = Partial<Omit<LiveStream, 'sessionId' | 'agentId'>> & {
+export type LiveStreamPublishPayload = Partial<Omit<LiveStream, 'sessionId' | 'employeeId'>> & {
   streamId: string;
   sessionId: string;
-  agentId: string;
+  employeeId: string;
 };
 
 /**
  * Payload accepted when persisting live stream snapshots.
  * Controller fills missing metadata (app/window identity, timestamps) before storage.
  */
-export type LiveStreamSnapshotPayload = Partial<Omit<LiveStream, 'sessionId' | 'agentId'>> & {
+export type LiveStreamSnapshotPayload = Partial<Omit<LiveStream, 'sessionId' | 'employeeId'>> & {
   streamId: string;
   sessionId: string;
-  agentId: string;
+  employeeId: string;
 };
 
 export interface LiveStreamEventEnvelope {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   event: LiveStream;
 }
 
@@ -1129,7 +1129,7 @@ export interface LiveStreamEventEnvelope {
  * Request payload for annotating a stream with tool metadata.
  */
 export interface LiveStreamAnnotationRequest {
-  agentId?: string | null;
+  employeeId?: string | null;
   sessionId?: string | null;
   streamId?: string | null;
   streamType: ManagedStreamType;
@@ -1140,7 +1140,7 @@ export interface LiveStreamAnnotationRequest {
  * Request payload for persisting a snapshot of a stream.
  */
 export interface LiveStreamSnapshotPersistRequest {
-  agentId?: string | null;
+  employeeId?: string | null;
   sessionId?: string | null;
   streamId?: string | null;
   streamType: ManagedStreamType;
@@ -1152,7 +1152,7 @@ export interface LiveStreamSnapshotPersistRequest {
  */
 export interface LiveStreamController {
   publishEvent(
-    agentId?: string | null,
+    employeeId?: string | null,
     sessionId?: string | null,
     event?: LiveStreamPublishPayload,
     options?: {
@@ -1161,8 +1161,8 @@ export interface LiveStreamController {
   ): Promise<void>;
   persistStreamSnapshot(params: LiveStreamSnapshotPersistRequest): Promise<void>;
   annotateStreamAction(params: LiveStreamAnnotationRequest): Promise<void>;
-  getStreamState(agentId: string, sessionId: string): Record<string, any>;
-  setInteractiveMode(agentId: string, sessionId: string, streamId: string, enabled: boolean): void;
+  getStreamState(employeeId: string, sessionId: string): Record<string, any>;
+  setInteractiveMode(employeeId: string, sessionId: string, streamId: string, enabled: boolean): void;
 }
 
 // ============================================================================

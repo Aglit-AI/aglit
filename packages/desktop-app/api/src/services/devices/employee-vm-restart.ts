@@ -22,7 +22,7 @@ export async function requestEmployeeVmRestart(
   requestId: string | undefined,
   context?: ToolExecutionContext,
 ): Promise<Record<string, unknown>> {
-  if (!context?.agentId || context.employeeTaskDelegation)
+  if (!context?.employeeId || context.employeeTaskDelegation)
     throw new Error("Recovery requires a local employee session");
   const storage = container.resolve(FileStorageManager);
   const sourceDeviceId = await container
@@ -36,7 +36,7 @@ export async function requestEmployeeVmRestart(
     sourceDeviceId,
   );
   if (
-    !resolveEmployeeActor(assignments, context.agentId, sourceDeviceId) ||
+    !resolveEmployeeActor(assignments, context.employeeId, sourceDeviceId) ||
     !assignments.some((entry) => entry.employeeId === employeeId)
   )
     throw new Error("Same-team employee required");

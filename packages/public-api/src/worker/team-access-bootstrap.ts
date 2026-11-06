@@ -55,10 +55,10 @@ export function resolveInvitationConversationScope(
   team: TeamDefinition,
   recipientEmail: string
 ): InvitationConversationScope {
-  if (!team.managerDeviceId || !team.managerAgentId || !team.deviceIds.includes(team.managerDeviceId))
+  if (!team.managerDeviceId || !team.managerEmployeeId || !team.deviceIds.includes(team.managerDeviceId))
     throw new TeamPolicyError('Registered invitation manager unavailable', 409);
   return { companyId: team.companyId, teamId: team.teamId, recipientEmail,
-    deviceId: team.managerDeviceId, agentId: team.managerAgentId };
+    deviceId: team.managerDeviceId, employeeId: team.managerEmployeeId };
 }
 
 function verifyReadback(chat: PersistedInvitationChat, reservation: InvitationConversation) {
@@ -67,7 +67,7 @@ function verifyReadback(chat: PersistedInvitationChat, reservation: InvitationCo
     'teamId',
     'recipientEmail',
     'deviceId',
-    'agentId',
+    'employeeId',
     'sessionId',
   ] as const) {
     if (chat[key] !== reservation[key])
@@ -197,7 +197,7 @@ export async function bootstrapInvitationConversation(options: {
       }
       const result = await runtime.executeChat(scope, {
         action: 'send_message',
-        agent_id: scope.agentId,
+        employee_id: scope.employeeId,
         create_session_id: reservation.sessionId,
         client_message_id: `invitation:${reservation.invitationId}`,
         context: JSON.stringify({

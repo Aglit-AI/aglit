@@ -1,3 +1,4 @@
+import { useAgentSettingsDeviceId } from './agent-settings-action';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type RuntimeApi, type ToolInput, type P1EmployeeListDeviceInterfacesOutput } from '@aglit-ai/types';
 import { executeTool } from '../../hooks/useToolsAPI';
@@ -11,8 +12,9 @@ const deviceKeyFromName = (name: string) => name.trim().toLowerCase().normalize(
   .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
 const buttonClass = 'rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs text-neutral-800 disabled:opacity-50';
 
-export function AgentDevicesSettings({ agentId }: { agentId: string }) {
-  const currentAgent = useRef(agentId); currentAgent.current = agentId;
+export function AgentDevicesSettings({ employeeId }: { employeeId: string }) {
+  const deviceId = useAgentSettingsDeviceId();
+  const currentAgent = useRef(employeeId); currentAgent.current = employeeId;
   const [inventory, setInventory] = useState<Inventory>();
   const [selected, setSelected] = useState('');
   const [busy, setBusy] = useState(false);
@@ -31,7 +33,7 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
   const selectedView = interfaces?.find(view => windowInterfaceKey(view) === selectedInterface);
   const registrationKey = deviceKey.trim() || deviceKeyFromName(deviceName);
   const hostId = inventory?.devices.find(device => device.kind === 'laptop')?.deviceId;
-  const taskScope = hostId ? { deviceId: hostId, agentId } : undefined;
+  const taskScope = hostId ? { deviceId: hostId, employeeId } : undefined;
   const createSetupTask = useCreateTask(taskScope, Boolean(hostId));
   const runSetupTask = useRunTask(taskScope, Boolean(hostId));
   const deviceAction = useCallback(async (action: 'discover_devices' | 'attach_device' | 'detach_device', device_id?: string) => {
@@ -39,7 +41,7 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
     if (action !== 'discover_devices' && !device_id) throw Error('Select a detected device first.');
     const args: DeviceArgs = action === 'discover_devices' ? { action } :
       action === 'attach_device' ? { action, device_id: device_id! } : { action, device_id: device_id! };
-    const result = await executeTool({ toolName: 'p1_employee', agentId, persistExecution: action !== 'discover_devices',
+    const result = await executeTool({ toolName: 'p1_employee', employeeId, deviceId, persistExecution: action !== 'discover_devices',
       args,
       x_aglit_ai_tool_reason: action === 'discover_devices' ? 'Discover connected devices' :
         action === 'attach_device' ? 'Register selected device' : 'Remove selected device registration' });
@@ -47,16 +49,16 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
     if (!result.success || result.isError || !response?.inventory)
       throw Error(result.error || 'Device operation unavailable');
     return response.inventory;
-  }, [agentId]);
+  }, [employeeId,deviceId]);
   const load = useCallback(async (signal?: AbortSignal) => {
     setBusy(true); setError(undefined);
     try {
       const next = await deviceAction('discover_devices');
-      if (!signal?.aborted && currentAgent.current === agentId) { setInventory(next); setSelected(next.available[0]?.deviceId ?? ''); }
+      if (!signal?.aborted && currentAgent.current === employeeId) { setInventory(next); setSelected(next.available[0]?.deviceId ?? ''); }
     } catch (failure) {
-      if (!signal?.aborted && currentAgent.current === agentId) setError(failure instanceof Error ? failure.message : 'Unable to find connected devices.');
-    } finally { if (!signal?.aborted && currentAgent.current === agentId) setBusy(false); }
-  }, [deviceAction, agentId]);
+      if (!signal?.aborted && currentAgent.current === employeeId) setError(failure instanceof Error ? failure.message : 'Unable to find connected devices.');
+    } finally { if (!signal?.aborted && currentAgent.current === employeeId) setBusy(false); }
+  }, [deviceAction, employeeId]);
   useEffect(() => {
     setInventory(undefined); setSelected(''); setSetupTaskId(undefined); setSetupStarted(false); setNotice(undefined);
     setInterfaces(undefined); setInterfacesLoading(false); setRegistrationError(undefined);
@@ -68,13 +70,13 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
     if (interfacesLoading || busy) return;
     setInterfacesLoading(true); setRegistrationError(undefined);
     try {
-      const result = await executeTool({ toolName: 'p1_employee', agentId, persistExecution: false,
+      const result = await executeTool({ toolName: 'p1_employee', employeeId, deviceId, persistExecution: false,
         args: { action: 'list_device_interfaces' },
         x_aglit_ai_tool_reason: 'List open control windows for device registration' });
       const response = result.data as unknown as { interfaces?: DeviceWindowInterface[] } | undefined;
       if (!result.success || result.isError || !Array.isArray(response?.interfaces))
         throw Error(result.error || 'Unable to list device control windows.');
-      if (currentAgent.current !== agentId) return;
+      if (currentAgent.current !== employeeId) return;
       const nextViews = response.interfaces;
       const nextView = nextViews.find(view => windowInterfaceKey(view) === selectedInterface);
       const nextKey = nextView ? windowInterfaceKey(nextView) : '';
@@ -83,9 +85,9 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
         setControlDeclaration(nextView ? JSON.stringify(nextView.control_interface, null, 2) : '');
       if (!deviceName.trim() && nextView) setDeviceName(nextView.display_name.slice(0, 120));
     } catch (failure) {
-      if (currentAgent.current === agentId)
+      if (currentAgent.current === employeeId)
         setRegistrationError(failure instanceof Error ? failure.message : 'Unable to list control windows.');
-    } finally { if (currentAgent.current === agentId) setInterfacesLoading(false); }
+    } finally { if (currentAgent.current === employeeId) setInterfacesLoading(false); }
   };
   const selectInterface = (key: string) => {
     const nextView = interfaces?.find(view => windowInterfaceKey(view) === key);
@@ -111,30 +113,30 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
       const args: RegisterArgs = { action: 'register_device', device_key: registrationKey,
         display_name: name, kind: deviceKind, app_id: selectedView.app_id, window_id: selectedView.window_id,
         control_interface: declaration };
-      const result = await executeTool({ toolName: 'p1_employee', agentId, persistExecution: true, args,
+      const result = await executeTool({ toolName: 'p1_employee', employeeId, deviceId, persistExecution: true, args,
         x_aglit_ai_tool_reason: 'Register the selected device control window' });
       const response = result.data as unknown as { inventory?: Inventory } | undefined;
       if (!result.success || result.isError || !response?.inventory)
         throw Error(result.error || 'Unable to register this device.');
-      if (currentAgent.current !== agentId) return;
+      if (currentAgent.current !== employeeId) return;
       setInventory(response.inventory); setSelected(response.inventory.available[0]?.deviceId ?? '');
       setNotice('Registered ' + name + '. Select it from a chat’s device menu.');
     } catch (failure) {
-      if (currentAgent.current === agentId)
+      if (currentAgent.current === employeeId)
         setRegistrationError(failure instanceof Error ? failure.message : 'Unable to register this device.');
-    } finally { if (currentAgent.current === agentId) setBusy(false); }
+    } finally { if (currentAgent.current === employeeId) setBusy(false); }
   };
   const attach = async () => {
     if (!selected || busy) return;
     setBusy(true); setError(undefined);
     try {
       const next = await deviceAction('attach_device', selected);
-      if (currentAgent.current !== agentId) return;
+      if (currentAgent.current !== employeeId) return;
       setInventory(next); setSelected(next.available[0]?.deviceId ?? '');
     } catch (failure) {
-      if (currentAgent.current !== agentId) return;
+      if (currentAgent.current !== employeeId) return;
       setError(failure instanceof Error ? failure.message : 'Unable to attach this device.');
-    } finally { if (currentAgent.current === agentId) setBusy(false); }
+    } finally { if (currentAgent.current === employeeId) setBusy(false); }
   };
   const attachAll = async () => {
     if (busy || !inventory?.available.length) return;
@@ -143,14 +145,14 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
     try {
       for (const device of inventory.available) {
         const next = await deviceAction('attach_device', device.deviceId);
-        if (currentAgent.current !== agentId) return;
+        if (currentAgent.current !== employeeId) return;
         setInventory(next); setSelected(next.available[0]?.deviceId ?? ''); added++;
       }
       setNotice(`Added ${added} devices. Choose one from the chat's device menu to control it.`);
     } catch (failure) {
-      if (currentAgent.current !== agentId) return;
+      if (currentAgent.current !== employeeId) return;
       setError(`${added} devices added. ${failure instanceof Error ? failure.message : 'Could not add the remaining devices.'}`);
-    } finally { if (currentAgent.current === agentId) setBusy(false); }
+    } finally { if (currentAgent.current === employeeId) setBusy(false); }
   };
   const setup = async () => {
     if (busy || !hostId || setupStarted) return;
@@ -160,28 +162,28 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
         name: 'Set up device remote controls',
         description: `On this employee's original computer, inspect registered physical devices and existing simulators. Use the root device-control skill and skills/aglit-device-control/SKILL.md. Configure missing supported capture, typing, keyboard, touch and device-button controls using existing authenticated authority. Reuse existing idle simulators; do not create devices, download runtimes, grant access or reset accounts. Preserve active sessions and do not restart a reserved physical-phone bridge. Register through the employee device flow, verify persisted assignment, then perform a bounded actual capture/tap/swipe/text/Enter/Tab/Backspace check in a disposable field. Report video versus capture-only support and any concrete blocker.`,
       })).id;
-      if (currentAgent.current !== agentId) return;
+      if (currentAgent.current !== employeeId) return;
       setSetupTaskId(taskId);
       const result = await runSetupTask.mutateAsync({ taskId, triggerSource: 'manual' });
-      if (currentAgent.current !== agentId) return;
+      if (currentAgent.current !== employeeId) return;
       setSetupStarted(true);
       setNotice(`Setup task ${result.taskId} submitted. Check Tasks for progress, then refresh devices.`);
     } catch (failure) {
-      if (currentAgent.current !== agentId) return;
+      if (currentAgent.current !== employeeId) return;
       setError(failure instanceof Error ? failure.message : 'Could not start device setup.');
-    } finally { if (currentAgent.current === agentId) setBusy(false); }
+    } finally { if (currentAgent.current === employeeId) setBusy(false); }
   };
   const detach = async (deviceId: string) => {
     if (busy) return;
     setBusy(true); setError(undefined);
     try {
       const next = await deviceAction('detach_device', deviceId);
-      if (currentAgent.current !== agentId) return;
+      if (currentAgent.current !== employeeId) return;
       setInventory(next); setSelected(next.available[0]?.deviceId ?? '');
     } catch (failure) {
-      if (currentAgent.current !== agentId) return;
+      if (currentAgent.current !== employeeId) return;
       setError(failure instanceof Error ? failure.message : 'Unable to remove this registration.');
-    } finally { if (currentAgent.current === agentId) setBusy(false); }
+    } finally { if (currentAgent.current === employeeId) setBusy(false); }
   };
   return <div className="space-y-4 rounded-2xl border border-neutral-200 bg-white p-4 text-xs text-neutral-800 sm:p-5">
     <div>

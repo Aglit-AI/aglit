@@ -16,7 +16,7 @@ $defs:
       sessionId:
         type: string
         description: Optional session ID (defaults to current session).
-      agentId:
+      employeeId:
         type: string
         description: Optional agent ID (defaults to current agent).
   P1SystemViewToolResultOutput:
@@ -29,7 +29,7 @@ $defs:
       success:
         type: boolean
         description: Success.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
       sessionId:
@@ -63,7 +63,7 @@ $defs:
     required:
       - action
       - success
-      - agentId
+      - employeeId
       - sessionId
       - toolExecutionId
       - toolName

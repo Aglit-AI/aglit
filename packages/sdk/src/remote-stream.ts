@@ -4,7 +4,7 @@ export type RemoteStreamTarget =
   | { streamType: 'desktop'; displayId: number };
 
 export type RemoteStreamBinding = {
-  agentId: string;
+  employeeId: string;
   deviceId: string;
   sessionId: string;
   streamId: string;
@@ -74,7 +74,7 @@ export type RemoteStreamSurface = {
  * No app launch, capture start, credentials or account grants are created here.
  */
 export function mountRemoteStream(container: HTMLElement, options: RemoteStreamOptions): RemoteStreamSurface {
-  for (const value of [options.transport.binding.agentId, options.transport.binding.deviceId, options.transport.binding.sessionId, options.transport.binding.streamId]) {
+  for (const value of [options.transport.binding.employeeId, options.transport.binding.deviceId, options.transport.binding.sessionId, options.transport.binding.streamId]) {
     if (typeof value !== 'string' || !value.trim()) throw new Error('An exact authorized stream scope is required');
   }
   const target = Object.freeze({ ...options.transport.binding.target });

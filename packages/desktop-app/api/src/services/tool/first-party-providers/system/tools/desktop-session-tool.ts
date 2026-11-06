@@ -79,9 +79,9 @@ export class DesktopSessionTool extends BaseTool {
   }
 
   private async listSessions(args: Record<string, any>): Promise<CallToolResult> {
-    const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
-    const sessions = agentId
-      ? this.desktopService.getAgentSessions(agentId)
+    const employeeId = typeof args.employeeId === 'string' ? args.employeeId : undefined;
+    const sessions = employeeId
+      ? this.desktopService.getAgentSessions(employeeId)
       : this.desktopService.getAllSessions();
 
     return this.createSuccessResult(
@@ -93,13 +93,13 @@ export class DesktopSessionTool extends BaseTool {
 
   private async getSession(args: Record<string, any>): Promise<CallToolResult> {
     const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
-    const agentId = typeof args.agentId === 'string' ? args.agentId : '';
+    const employeeId = typeof args.employeeId === 'string' ? args.employeeId : '';
 
-    if (!sessionId || !agentId) {
-      return this.createErrorResult('sessionId and agentId are required for get.');
+    if (!sessionId || !employeeId) {
+      return this.createErrorResult('sessionId and employeeId are required for get.');
     }
 
-    const session = this.desktopService.getSession(sessionId, agentId);
+    const session = this.desktopService.getSession(sessionId, employeeId);
     if (!session) {
       return this.createErrorResult(`Session not found: ${sessionId}`);
     }

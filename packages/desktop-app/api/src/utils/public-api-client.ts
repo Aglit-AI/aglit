@@ -48,6 +48,12 @@ export const createBearerAuthHeaders = (accessToken?: string | null): HeadersIni
   if (!normalized) {
     return undefined;
   }
+  if(normalized.startsWith('aglit-session-v1.')){
+    const data=JSON.parse(Buffer.from(normalized.slice('aglit-session-v1.'.length),'base64url').toString('utf8'));
+    if(Object.keys(data).sort().join(',')!=='csrf,expiresAt,origin,session'||data.origin!==new URL(getPublicApiBaseUrl()).origin||typeof data.session!=='string'||typeof data.csrf!=='string'||!data.session||!data.csrf||data.session.length>8192||data.csrf.length>8192||typeof data.expiresAt!=='string'||!Number.isFinite(Date.parse(data.expiresAt))||Date.parse(data.expiresAt)<=Date.now())throw Error('Account session origin or expiry mismatch');
+    return {'x-aglit-public-chat-session':data.session,'X-AGLIT-CSRF':data.csrf};
+  }
+
   return {
     Authorization: normalized.startsWith('Bearer ') ? normalized : `Bearer ${normalized}`,
   };

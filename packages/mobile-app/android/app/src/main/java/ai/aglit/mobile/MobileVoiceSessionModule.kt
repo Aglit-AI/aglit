@@ -99,16 +99,16 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
 
   @ReactMethod
   fun startVoiceSession(options: ReadableMap, promise: Promise) {
-    val agentId = options.getStringOrNull("agentId")
+    val employeeId = options.getStringOrNull("employeeId")
     val sessionId = options.getStringOrNull("sessionId")
-    if (agentId.isNullOrBlank() || sessionId.isNullOrBlank()) {
-      promise.reject("INVALID_ARGUMENTS", "agentId and sessionId are required")
+    if (employeeId.isNullOrBlank() || sessionId.isNullOrBlank()) {
+      promise.reject("INVALID_ARGUMENTS", "employeeId and sessionId are required")
       return
     }
 
     try {
       activeSession = options
-      startForegroundSession(agentId, sessionId, options.getStringOrNull("title"))
+      startForegroundSession(employeeId, sessionId, options.getStringOrNull("title"))
       promise.resolve(
         Arguments.createMap().apply {
           putBoolean("active", true)
@@ -171,7 +171,7 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
     promise.resolve(
       Arguments.createMap().apply {
         putBoolean("active", true)
-        putString("agentId", session.getStringOrNull("agentId"))
+        putString("employeeId", session.getStringOrNull("employeeId"))
         putString("sessionId", session.getStringOrNull("sessionId"))
         putString("title", session.getStringOrNull("title"))
       }
@@ -186,7 +186,7 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
       promise.reject("INVALID_ARGUMENTS", "wsUrl and configJson are required")
       return
     }
-    val agentId = options.getStringOrNull("agentId")
+    val employeeId = options.getStringOrNull("employeeId")
     val sessionId = options.getStringOrNull("sessionId")
 
     try {
@@ -207,8 +207,8 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
       voiceReceiveSequence = 0L
       voiceReceiveClosed = false
       voiceChannelFailed = false
-      if (!agentId.isNullOrBlank() && !sessionId.isNullOrBlank()) {
-        startForegroundSession(agentId, sessionId, options.getStringOrNull("title"))
+      if (!employeeId.isNullOrBlank() && !sessionId.isNullOrBlank()) {
+        startForegroundSession(employeeId, sessionId, options.getStringOrNull("title"))
       }
 
       val requestBuilder = Request.Builder().url(wsUrl)
@@ -318,9 +318,9 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
     promise.resolve(sent)
   }
 
-  private fun startForegroundSession(agentId: String, sessionId: String, title: String?) {
+  private fun startForegroundSession(employeeId: String, sessionId: String, title: String?) {
     val intent = Intent(reactContext, MobileVoiceForegroundService::class.java).apply {
-      putExtra(MobileVoiceForegroundService.EXTRA_AGENT_ID, agentId)
+      putExtra(MobileVoiceForegroundService.EXTRA_EMPLOYEE_ID, employeeId)
       putExtra(MobileVoiceForegroundService.EXTRA_SESSION_ID, sessionId)
       putExtra(MobileVoiceForegroundService.EXTRA_TITLE, title?.takeIf { it.isNotBlank() } ?: "Aglit voice")
     }

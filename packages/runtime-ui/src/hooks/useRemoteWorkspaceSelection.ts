@@ -1,15 +1,15 @@
 import React from 'react';
 
-import { isPrivateNativeRuntimeView, mobileNativeRuntimeAgentId, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
-import { customerHostConfiguredAgentId } from '../api/customer-host-transport';
+import { isPrivateNativeRuntimeView, mobileNativeRuntimeEmployeeId, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
+import { customerHostConfiguredEmployeeId } from '../api/customer-host-transport';
 
 import {
   type AglitWorkspace,
   isDefaultWorkspace,
-  normalizePrimaryAssistantAgentId,
+  normalizePrimaryAssistantEmployeeId,
   resolveWorkspaceCanonicalId,
 } from '../components/aglit/aglitWorkspaceModel';
-import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
+import { ROOT_EMPLOYEE_ID } from '../components/chat/dialog/types';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -123,10 +123,10 @@ export function useRemoteWorkspaceSelection() {
                 ),
             }
           : {}),
-        primaryAssistantAgentId:
-          normalizePrimaryAssistantAgentId(managedWorkspace.primaryAssistantAgentId) ||
-          normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId) ||
-          ROOT_AGENT_ID,
+        primaryAssistantEmployeeId:
+          normalizePrimaryAssistantEmployeeId(managedWorkspace.primaryAssistantEmployeeId) ||
+          normalizePrimaryAssistantEmployeeId(remoteResolvedContext?.resolvedEmployeeId) ||
+          ROOT_EMPLOYEE_ID,
         primaryAssistantName:
           managedWorkspace.primaryAssistantName?.trim() ||
           remoteResolvedContext?.resolvedAgentName?.trim() ||
@@ -149,7 +149,7 @@ export function useRemoteWorkspaceSelection() {
     remoteHeaderDevices,
     selectedRemoteDeviceId,
     remoteResolvedContext?.resolvedAgentExamplePhrases,
-    remoteResolvedContext?.resolvedAgentId,
+    remoteResolvedContext?.resolvedEmployeeId,
     remoteResolvedContext?.resolvedAgentName,
     remoteResolvedContext?.resolvedAgentShortDescription,
     workspaceState.workspaces,
@@ -208,16 +208,16 @@ export function useRemoteWorkspaceSelection() {
         : [...effectiveRemoteHeaderWorkspaces, selectedWorkspace],
     [effectiveRemoteHeaderWorkspaces, selectedWorkspace]
   );
-  const hostAgentId = customerHostConfiguredAgentId();
-  const hostDeviceId = hostAgentId ? `agent:${hostAgentId}` : null;
+  const hostEmployeeId = customerHostConfiguredEmployeeId();
+  const hostDeviceId = hostEmployeeId ? `agent:${hostEmployeeId}` : null;
   // An admitted local Host uses the same presentation selector as its employee
   // picker. Keep an explicit remote selection instead of redirecting its settings.
   const deviceId = mobileNativeRuntimeDeviceId() ?? selectedRemoteDeviceId ?? hostDeviceId;
-  const primaryAgentId = mobileNativeRuntimeAgentId() ||
-    (deviceId === hostDeviceId ? hostAgentId : null) ||
-    normalizePrimaryAssistantAgentId(selectedWorkspace.primaryAssistantAgentId) ||
-    normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId) ||
-    ROOT_AGENT_ID;
+  const primaryEmployeeId = mobileNativeRuntimeEmployeeId() ||
+    (deviceId === hostDeviceId ? hostEmployeeId : null) ||
+    normalizePrimaryAssistantEmployeeId(selectedWorkspace.primaryAssistantEmployeeId) ||
+    normalizePrimaryAssistantEmployeeId(remoteResolvedContext?.resolvedEmployeeId) ||
+    ROOT_EMPLOYEE_ID;
   const primaryAgentName =
     selectedWorkspace.primaryAssistantName?.trim() ||
     remoteResolvedContext?.resolvedAgentName?.trim() ||
@@ -228,13 +228,13 @@ export function useRemoteWorkspaceSelection() {
   React.useEffect(() => {
     syncSelection({
       deviceId,
-      primaryAgentId,
+      primaryEmployeeId,
       primaryAgentName,
       source,
     });
   }, [
     deviceId,
-    primaryAgentId,
+    primaryEmployeeId,
     primaryAgentName,
     source,
     syncSelection,
@@ -248,7 +248,7 @@ export function useRemoteWorkspaceSelection() {
     headerWorkspaces,
     selectedHeaderWorkspaceId,
     deviceId,
-    primaryAgentId,
+    primaryEmployeeId,
     primaryAgentName,
     source,
   };

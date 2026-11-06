@@ -84,13 +84,13 @@ export function readPendingTodoFollowUpState(sessionPath: string): {
 
 /** Called only by the current native turn owner after a successful ordinary turn. */
 export function queuePendingTodoFollowUp(options: {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionPath: string;
   mailbox: Pick<PendingUserMessageService, 'queue' | 'hasPending'>;
   emit: (event: Record<string, unknown>) => void;
 }): boolean {
-  const { agentId, sessionId, sessionPath, mailbox } = options;
+  const { employeeId, sessionId, sessionPath, mailbox } = options;
   // Real input owns the next turn; automation must not overtake it.
   if (mailbox.hasPending(sessionId)) return false;
   const state = readPendingTodoFollowUpState(sessionPath);
@@ -99,7 +99,7 @@ export function queuePendingTodoFollowUp(options: {
   const messageId =
     'pending-todo:' +
     createHash('sha256')
-      .update(JSON.stringify([agentId, sessionId, latestInputSequence, unresolvedIds]))
+      .update(JSON.stringify([employeeId, sessionId, latestInputSequence, unresolvedIds]))
       .digest('hex');
   const metadata = {
     source: TODO_AUTOMATION_SOURCE,

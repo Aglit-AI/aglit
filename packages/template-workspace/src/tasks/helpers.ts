@@ -2,9 +2,9 @@ import type { AglitTaskTemplate } from '../types';
 import type { P1ChatInput } from '@aglit-ai/types';
 
 type ChatSendMessageInput = Extract<P1ChatInput, { action: 'send_message'; message: string }>;
-type TaskChatSendMessageArguments = Omit<ChatSendMessageInput, 'agent_id'>;
+type TaskChatSendMessageArguments = Omit<ChatSendMessageInput, 'employee_id'>;
 type ChatSendMessageOverrides = Partial<
-  Omit<ChatSendMessageInput, 'action' | 'agent_id' | 'message'>
+  Omit<ChatSendMessageInput, 'action' | 'employee_id' | 'message'>
 >;
 
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
@@ -14,7 +14,7 @@ interface CreateOnDemandCreateChatTaskInput {
   id: string;
   name: string;
   description: string;
-  agentId: string;
+  employeeId: string;
   message: string;
   categories?: string[];
   autoApproveTools?: boolean;
@@ -49,7 +49,7 @@ export function createOnDemandCreateChatTask(
           description: 'Launch an on-demand create-chat task.',
           config: {
             toolId: 'p1_chat',
-            agentId: input.agentId,
+            employeeId: input.employeeId,
             arguments: chatArguments,
             metadata: {
               [TASK_EXECUTION_METADATA_KEY]: {
@@ -67,7 +67,7 @@ interface CreateWebsiteLaunchTaskInput {
   id: string;
   name: string;
   description: string;
-  agentId?: string;
+  employeeId?: string;
   categories?: string[];
   topicParameterName?: string;
   projectPathParameterName?: string;
@@ -81,7 +81,7 @@ export function createWebsiteLaunchTask(input: CreateWebsiteLaunchTaskInput): Ag
     id: input.id,
     name: input.name,
     description: input.description,
-    agentId: input.agentId ?? 'root-agent',
+    employeeId: input.employeeId ?? 'root-agent',
     categories: [...(input.categories ?? []), 'website', 'vercel', 'gmail', 'deployment'],
     chatArguments: {
       enable_agent_mode: false,

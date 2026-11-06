@@ -44,7 +44,7 @@ export type EmailLoginSendOptions = {
   refreshTokenOverride?: string | null;
 };
 
-type EmailLoginDeliveryResult = { delivery: 'gmail-service-account' | 'development-log' };
+type EmailLoginDeliveryResult = { delivery: 'gmail-service-account' };
 
 export class EmailLoginError extends Error {
   status: number;
@@ -167,9 +167,8 @@ const sendEmailLoginCode = async (
   code: string,
   options: EmailLoginSendOptions = {}
 ): Promise<EmailLoginDeliveryResult> => {
-  if ((env.ENVIRONMENT || '').trim().toLowerCase() !== 'production' && !hasGmailSendCredentials(env)) {
-    console.info(`[email-login] development verification code for ${to} is ${code}`);
-    return { delivery: 'development-log' };
+  if (!hasGmailSendCredentials(env)) {
+    throw new EmailLoginError(503, { error: 'Email delivery unavailable', message: 'Sign-in email is temporarily unavailable. Please try again later.' });
   }
   const content = buildAglitEmailLoginCodeContent(code, {
     expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
@@ -196,7 +195,7 @@ export const requestEmailLoginChallengeCode = async (
   success: true;
   codeSent: true;
   expiresInSeconds: number;
-  delivery: 'gmail-service-account' | 'development-log' | 'app-review-fixed-code';
+  delivery: 'gmail-service-account' | 'app-review-fixed-code';
 }> => {
   const normalizedEmail = normalizeEmailAddress(email);
   if (!normalizedEmail) {

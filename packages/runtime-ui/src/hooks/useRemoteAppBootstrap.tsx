@@ -1,3 +1,5 @@
+import { executeTool } from './useToolsAPI';
+import { resolveEmployeeSettingsTarget } from '../components/aglit/employee-settings-target';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
@@ -38,7 +40,7 @@ import type {
   AglitWebsiteBranding,
   AglitWorkspaceRuntimeConfig,
 } from '../components/aglit/aglitWorkspaceModel';
-import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
+import { ROOT_EMPLOYEE_ID } from '../components/chat/dialog/types';
 import {
   REMOTE_API_PREFIX,
   clearPublicChatAuthSessionId,
@@ -88,7 +90,7 @@ import {
   isRemoteDeviceUnavailableText,
   shouldRetainRemoteBootstrapAuth,
 } from '../utils/remoteBootstrapFailurePolicy';
-import { normalizeExplicitRemoteAgentId } from '../utils/remoteChatRouteSession';
+import { normalizeExplicitRemoteEmployeeId } from '../utils/remoteChatRouteSession';
 import {
   REMOTE_DEVICE_REACHABLE_EVENT,
   type RemoteDeviceReachableEventDetail,
@@ -212,7 +214,7 @@ const isAuthenticationRequiredError = (error: unknown): boolean => {
 interface WorkspaceAccessPayload {
   workspaceId: string;
   slug: string;
-  resolvedAgentId?: string;
+  resolvedEmployeeId?: string;
   resolvedAgentName?: string;
   resolvedAgentShortDescription?: string;
   displayName?: string;
@@ -227,7 +229,7 @@ interface WorkspaceAccessPayload {
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
   runtimeConfig?: AglitWorkspaceRuntimeConfig;
-  primaryAssistantAgentId?: string;
+  primaryAssistantEmployeeId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
@@ -687,20 +689,20 @@ const normalizeRemoteHeaderDevices = (
                 return null;
               }
               const record = box as Record<string, unknown>;
-              const agentId = readTrimmedString(record.agentId);
+              const employeeId = readTrimmedString(record.employeeId);
               const actualEmail = readTrimmedString(record.actualEmail);
               const emailAlias = readTrimmedString(record.emailAlias);
-              if (!agentId && !actualEmail && !emailAlias) {
+              if (!employeeId && !actualEmail && !emailAlias) {
                 return null;
               }
               return {
-                ...(agentId ? { agentId } : {}),
+                ...(employeeId ? { employeeId } : {}),
                 ...(actualEmail ? { actualEmail } : {}),
                 ...(emailAlias ? { emailAlias } : {}),
               };
             })
             .filter(
-              (box): box is { agentId?: string; actualEmail?: string; emailAlias?: string } =>
+              (box): box is { employeeId?: string; actualEmail?: string; emailAlias?: string } =>
                 box !== null
             )
         : undefined;
@@ -740,9 +742,9 @@ const normalizeRemoteHeaderDevices = (
                 typeof record.companyName === 'string' ? record.companyName.trim() : '';
               const companyLogoUrl =
                 typeof record.companyLogoUrl === 'string' ? record.companyLogoUrl.trim() : '';
-              const primaryAssistantAgentId =
-                typeof record.primaryAssistantAgentId === 'string'
-                  ? record.primaryAssistantAgentId.trim()
+              const primaryAssistantEmployeeId =
+                typeof record.primaryAssistantEmployeeId === 'string'
+                  ? record.primaryAssistantEmployeeId.trim()
                   : '';
               const primaryAssistantName =
                 typeof record.primaryAssistantName === 'string'
@@ -793,7 +795,7 @@ const normalizeRemoteHeaderDevices = (
                 ...(remoteAccessAllowedEmailPatterns.length > 0
                   ? { remoteAccessAllowedEmailPatterns }
                   : {}),
-                ...(primaryAssistantAgentId ? { primaryAssistantAgentId } : {}),
+                ...(primaryAssistantEmployeeId ? { primaryAssistantEmployeeId } : {}),
                 ...(primaryAssistantName ? { primaryAssistantName } : {}),
                 ...(primaryAssistantShortDescription ? { primaryAssistantShortDescription } : {}),
                 ...(primaryAssistantExamplePhrases.length > 0
@@ -813,7 +815,7 @@ const normalizeRemoteHeaderDevices = (
                 companyLogoUrl?: string;
                 runtimeConfig?: Record<string, unknown>;
                 remoteAccessAllowedEmailPatterns?: string[];
-                primaryAssistantAgentId?: string;
+                primaryAssistantEmployeeId?: string;
                 primaryAssistantName?: string;
                 primaryAssistantShortDescription?: string;
                 primaryAssistantExamplePhrases?: string[];
@@ -955,9 +957,9 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
                   typeof record.companyName === 'string' ? record.companyName.trim() : '';
                 const companyLogoUrl =
                   typeof record.companyLogoUrl === 'string' ? record.companyLogoUrl.trim() : '';
-                const primaryAssistantAgentId =
-                  typeof record.primaryAssistantAgentId === 'string'
-                    ? record.primaryAssistantAgentId.trim()
+                const primaryAssistantEmployeeId =
+                  typeof record.primaryAssistantEmployeeId === 'string'
+                    ? record.primaryAssistantEmployeeId.trim()
                     : '';
                 const primaryAssistantName =
                   typeof record.primaryAssistantName === 'string'
@@ -1008,7 +1010,7 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
                   ...(remoteAccessAllowedEmailPatterns.length > 0
                     ? { remoteAccessAllowedEmailPatterns }
                     : {}),
-                  ...(primaryAssistantAgentId ? { primaryAssistantAgentId } : {}),
+                  ...(primaryAssistantEmployeeId ? { primaryAssistantEmployeeId } : {}),
                   ...(primaryAssistantName ? { primaryAssistantName } : {}),
                   ...(primaryAssistantShortDescription ? { primaryAssistantShortDescription } : {}),
                   ...(primaryAssistantExamplePhrases.length > 0
@@ -1282,6 +1284,7 @@ export interface RemoteAppBootstrapState {
 
 export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const isDocumentVisible = useDocumentVisibility();
+  const pendingDeviceApprovalId = useRemoteBootstrapStore(state => state.pendingDeviceApprovalId);
   const setRemoteBootstrapState = useRemoteBootstrapStore(state => state.setBootstrapState);
   const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
 
@@ -1313,11 +1316,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
   const pushRoute = useRemoteRouteStore(state => state.pushRoute);
-  const setSessionInitAgentId = useRemoteRouteStore(state => state.setSessionInitAgentId);
+  const setSessionInitEmployeeId = useRemoteRouteStore(state => state.setSessionInitEmployeeId);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const routeView = useRemoteRouteStore(state => state.view);
-  const routeAgentId = useRemoteRouteStore(state => state.agentId);
-  const routeSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
+  const routeEmployeeId = useRemoteRouteStore(state => state.employeeId);
+  const routeSessionInitEmployeeId = useRemoteRouteStore(state => state.sessionInitEmployeeId);
   const requestedSessionId = useRemoteRouteStore(state => state.sessionId);
   const routeFromLocation = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -1346,33 +1349,33 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   // The selected employee determines the team on the server.
   const workspaceReferenceId = useMemo<string | null>(() => null, []);
   const hasConcreteChatIdentity = routeView === 'chat' && Boolean(requestedSessionId);
-  const explicitRouteAgentId = normalizeExplicitRemoteAgentId(
-    routeAgentId,
+  const explicitRouteEmployeeId = normalizeExplicitRemoteEmployeeId(
+    routeEmployeeId,
     hasConcreteChatIdentity
   );
-  const explicitWorkspaceAssistantAgentId = normalizeExplicitRemoteAgentId(
+  const explicitWorkspaceAssistantEmployeeId = normalizeExplicitRemoteEmployeeId(
     remoteResolvedContext?.deviceId === effectiveRouteDeviceId
-      ? remoteResolvedContext.resolvedAgentId
+      ? remoteResolvedContext.resolvedEmployeeId
       : null
   );
 
   useEffect(() => {
-    const normalizedSessionInitAgentId =
+    const normalizedSessionInitEmployeeId =
       typeof window === 'undefined'
         ? null
         : firstMeaningfulLabel(
-            new URL(window.location.href).searchParams.get('sessionInitAgentId')
+            new URL(window.location.href).searchParams.get('sessionInitEmployeeId')
           );
     const shouldClearPrimaryAgent = Boolean(
       !hasConcreteChatIdentity &&
-      explicitRouteAgentId &&
-      explicitWorkspaceAssistantAgentId &&
-      explicitRouteAgentId === explicitWorkspaceAssistantAgentId
+      explicitRouteEmployeeId &&
+      explicitWorkspaceAssistantEmployeeId &&
+      explicitRouteEmployeeId === explicitWorkspaceAssistantEmployeeId
     );
     const shouldClearImplicitSessionInit = Boolean(
-      normalizedSessionInitAgentId &&
-      (normalizedSessionInitAgentId === ROOT_AGENT_ID ||
-        normalizedSessionInitAgentId === explicitWorkspaceAssistantAgentId)
+      normalizedSessionInitEmployeeId &&
+      (normalizedSessionInitEmployeeId === ROOT_EMPLOYEE_ID ||
+        normalizedSessionInitEmployeeId === explicitWorkspaceAssistantEmployeeId)
     );
     if (!shouldClearPrimaryAgent && !shouldClearImplicitSessionInit) {
       return;
@@ -1382,24 +1385,24 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     // assistant. Keep explicit non-primary employee deep links, but remove a
     // redundant primary agent from the public URL once that context resolves.
     replaceRoute({
-      agentId: shouldClearPrimaryAgent ? null : routeAgentId,
-      sessionInitAgentId: null,
+      employeeId: shouldClearPrimaryAgent ? null : routeEmployeeId,
+      sessionInitEmployeeId: null,
     });
   }, [
     hasConcreteChatIdentity,
-    explicitRouteAgentId,
-    explicitWorkspaceAssistantAgentId,
+    explicitRouteEmployeeId,
+    explicitWorkspaceAssistantEmployeeId,
     replaceRoute,
-    routeAgentId,
-    routeSessionInitAgentId,
+    routeEmployeeId,
+    routeSessionInitEmployeeId,
   ]);
 
-  const resolvedSessionInitAgentId =
+  const resolvedSessionInitEmployeeId =
     firstMeaningfulLabel(
-      explicitRouteAgentId,
-      hasConcreteChatIdentity ? routeSessionInitAgentId : null,
-      explicitWorkspaceAssistantAgentId
-    ) || (hasConcreteChatIdentity || workspaceReferenceId ? null : ROOT_AGENT_ID);
+      explicitRouteEmployeeId,
+      hasConcreteChatIdentity ? routeSessionInitEmployeeId : null,
+      explicitWorkspaceAssistantEmployeeId
+    ) || (hasConcreteChatIdentity || workspaceReferenceId ? null : ROOT_EMPLOYEE_ID);
   const deviceId = effectiveRouteDeviceId;
   const initialView = (routeFromLocation?.matched ? routeFromLocation.page : routeView) as View;
   const localVanityRemoteWorkspaceHost = useMemo(() => isLocalVanityRemoteWorkspaceHost(), []);
@@ -1684,6 +1687,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       });
     };
 
+    // Completion clears this synchronously before calling the captured callback.
+    const pendingApprovalId = useRemoteBootstrapStore.getState().pendingDeviceApprovalId;
+    if (pendingApprovalId && pendingApprovalId === (deviceId || remoteHeaderSelectedDeviceId)) {
+      setIsInitializing(false);
+      return;
+    }
     if (showLoginDialog || showTwoFactorPage) {
       logHydrationPhase('skip-dialog-active', { showLoginDialog, showTwoFactorPage });
       setIsInitializing(false);
@@ -2682,6 +2691,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     routeView,
     routeDeviceId,
     showLoginDialog,
+    pendingDeviceApprovalId,
     showTwoFactorPage,
     setIsInitializing,
     setError,
@@ -2920,8 +2930,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   }, [isAuthenticated, setSelectedWorkspaceId, workspaceReferenceId]);
 
   useEffect(() => {
-    setSessionInitAgentId(resolvedSessionInitAgentId);
-  }, [resolvedSessionInitAgentId, setSessionInitAgentId]);
+    setSessionInitEmployeeId(resolvedSessionInitEmployeeId);
+  }, [resolvedSessionInitEmployeeId, setSessionInitEmployeeId]);
 
   useEffect(() => {
     if (!workspaceReferenceId && !isCanonicalDeviceSurface) {
@@ -2961,10 +2971,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     remoteViewRequiresWorkspace &&
     (!workspaceReferenceId ||
       !(routeDeviceId || effectiveRemoteHeaderSelectedDeviceId || deviceId));
-  const status: RemoteBootstrapStatus = routePending
-    ? 'booting'
-    : showTwoFactorPage
-      ? 'needs_2fa'
+  const acceptedDeviceApprovalPending = Boolean(pendingDeviceApprovalId &&
+    pendingDeviceApprovalId === (routeDeviceId || effectiveRemoteHeaderSelectedDeviceId || deviceId));
+  const status: RemoteBootstrapStatus = acceptedDeviceApprovalPending
+    ? 'needs_2fa'
+    : routePending
+      ? 'booting'
+      : showTwoFactorPage
+        ? 'needs_2fa'
       : showLoginDialog
         ? 'needs_email'
       : bootstrapError && !canRenderShellForSelectedDeviceError
@@ -3156,8 +3170,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         deviceId: normalized,
         view: 'new-chat',
         sessionId: null,
-        agentId: null,
-        sessionInitAgentId: null,
+        employeeId: null,
+        sessionInitEmployeeId: null,
       });
     },
     [clearRemoteResolvedContext, remoteHeaderSelectedDeviceId, pushRoute]
@@ -3238,13 +3252,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
       const target = remoteHeaderDevices.find(device => device.deviceId === normalized);
-      const isPersonal =
-        target?.registrationType === 'personal' ||
-        (!target?.registrationType && target?.shared !== true);
-      if (!isPersonal) {
-        return;
-      }
-      await publicApiClient.invoke('/users/me/devices/:deviceId', { deviceId: normalized });
+      if (!target) throw Error('Selected employee is no longer listed');
+      const { employeeId } = await resolveEmployeeSettingsTarget(normalized);
+      const removal = await executeTool({toolName:'p1_employee',employeeId,deviceId:normalized,
+        args:{action:'remove_registration',employee_id:employeeId,device_id:normalized,confirm:true},
+        x_aglit_ai_tool_reason:'Remove selected employee registration'});
+      const receipt = removal.data as {device_id?:string;employee_id?:string;removed?:boolean;data_deleted?:boolean}|undefined;
+      if (!removal.success || removal.isError || receipt?.device_id !== normalized || receipt.employee_id !== employeeId ||
+          receipt.removed !== true || receipt.data_deleted !== false)
+        throw Error(removal.error || 'Selected employee removal could not be verified');
       invalidateRemoteUserDeviceListCache();
       const nextDevices = remoteHeaderDevices.filter(device => device.deviceId !== normalized);
       setRemoteHeaderDevices(nextDevices);

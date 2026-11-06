@@ -15,17 +15,17 @@ import { resolveToolPreviewFocusTarget, type ToolPreviewFocusTarget } from './pr
 export { type ToolPreviewFocusTarget, resolveToolPreviewFocusTarget } from './preview-focus-target';
 
 type LiveStreamFocusContext = {
-  agentId?: string | null;
+  employeeId?: string | null;
   sessionId?: string | null;
   deviceId?: string | null;
 };
 
 const buildFocusContext = ({
-  agentId,
+  employeeId,
   sessionId,
   deviceId,
 }: LiveStreamFocusContext): Record<string, unknown> => ({
-  agentId: agentId ?? undefined,
+  employeeId: employeeId ?? undefined,
   sessionId: sessionId ?? undefined,
   ...(deviceId ? { deviceId } : {}),
   source: 'user' as const,
@@ -63,16 +63,16 @@ const assertNativeFocusSucceeded = (result: unknown, streamId: string): void => 
 
 export const focusToolPreviewTarget = async ({
   target,
-  agentId,
+  employeeId,
   sessionId,
   deviceId,
 }: {
   target: ToolPreviewFocusTarget;
-  agentId?: string;
+  employeeId?: string;
   sessionId?: string;
   deviceId?: string | null;
 }): Promise<void> => {
-  const context = buildFocusContext({ agentId, sessionId, deviceId });
+  const context = buildFocusContext({ employeeId, sessionId, deviceId });
 
   if (target.kind === 'native-stream') {
     const focus = target.surface === 'browser'
@@ -143,12 +143,12 @@ export const focusToolPreviewTarget = async ({
 
 export const focusLiveStreamPreviewTarget = async ({
   stream,
-  agentId,
+  employeeId,
   sessionId,
   deviceId,
 }: {
   stream: LiveStream;
-  agentId?: string | null;
+  employeeId?: string | null;
   sessionId?: string | null;
   deviceId?: string | null;
 }): Promise<boolean> => {
@@ -167,7 +167,7 @@ export const focusLiveStreamPreviewTarget = async ({
     streamType,
   });
   const context = buildFocusContext({
-    agentId: stream.agentId ?? agentId,
+    employeeId: stream.employeeId ?? employeeId,
     sessionId: stream.sessionId ?? sessionId,
     deviceId,
   });
@@ -256,16 +256,16 @@ export function ToolExecutionPreviewFocusProvider({ execution, sessionId, enable
 }) {
   const chatScope = useToolPreviewScope();
   const metadata = execution ? resolveToolPreviewMetadata(execution) : undefined;
-  const agent = execution?.metadata?.agentId;
+  const agent = execution?.metadata?.employeeId;
   const recordedSession = execution?.metadata?.sessionId;
   const device = execution?.metadata?.deviceId;
   const topLevelSession = (execution as (ToolExecutionRecord & { sessionId?: unknown }) | null)?.sessionId;
   const scoped = chatScope && (sessionId ?? recordedSession ?? chatScope.sessionId) === chatScope.sessionId &&
-    (agent == null || agent === chatScope.agentId) &&
+    (agent == null || agent === chatScope.employeeId) &&
     (recordedSession == null || recordedSession === chatScope.sessionId) &&
     (topLevelSession == null || topLevelSession === chatScope.sessionId) &&
     (device == null || device === chatScope.deviceId) &&
-    (metadata?.agentId == null || metadata.agentId === chatScope.agentId) &&
+    (metadata?.employeeId == null || metadata.employeeId === chatScope.employeeId) &&
     (metadata?.sessionId == null || metadata.sessionId === chatScope.sessionId) &&
     (metadata?.deviceId == null || metadata.deviceId === chatScope.deviceId) ? chatScope : null;
   const target = enabled && execution ? resolveToolPreviewFocusTarget({
@@ -273,7 +273,7 @@ export function ToolExecutionPreviewFocusProvider({ execution, sessionId, enable
     metadata,
   }) : null;
   return (
-    <ToolPreviewFocusProvider target={target} agentId={scoped?.agentId} sessionId={scoped?.sessionId}
+    <ToolPreviewFocusProvider target={target} employeeId={scoped?.employeeId} sessionId={scoped?.sessionId}
       deviceId={scoped?.deviceId} streamId={typeof metadata?.streamId === 'string' ? metadata.streamId : undefined}
       onFocused={onFocused}>
       {children}
@@ -285,14 +285,14 @@ export const ToolPreviewFocusProvider = memo(
   ({
     children,
     target,
-    agentId,
+    employeeId,
     sessionId,
     deviceId,
     streamId,
     onFocused,
   }: {
     target: ToolPreviewFocusTarget | null;
-    agentId?: string;
+    employeeId?: string;
     sessionId?: string;
     deviceId?: string | null;
     streamId?: string;
@@ -307,17 +307,17 @@ export const ToolPreviewFocusProvider = memo(
       generation.current += 1;
       setStatus('');
       return () => { generation.current += 1; };
-    }, [targetKey, agentId, sessionId, deviceId, streamId]);
+    }, [targetKey, employeeId, sessionId, deviceId, streamId]);
     const activate = useCallback(() => {
       if (busy.current || !target) return;
-      if (!agentId || !sessionId) {
+      if (!employeeId || !sessionId) {
         setStatus('The original conversation for this saved target is unavailable.');
         return;
       }
       busy.current = true;
       const started = generation.current;
       setStatus('Opening saved target…');
-      void focusToolPreviewTarget({ target, agentId, sessionId, deviceId }).then(() => {
+      void focusToolPreviewTarget({ target, employeeId, sessionId, deviceId }).then(() => {
         if (generation.current !== started) return;
         const savedStreamId = target.kind === 'native-stream' ? target.streamId : streamId;
         if (savedStreamId) {
@@ -335,7 +335,7 @@ export const ToolPreviewFocusProvider = memo(
           setStatus('The saved tab or window could not be focused. Restore this exact target in its original conversation.');
         }
       }).finally(() => { busy.current = false; });
-    }, [target, agentId, sessionId, deviceId, streamId, onFocused]);
+    }, [target, employeeId, sessionId, deviceId, streamId, onFocused]);
     return (
       <ToolPreviewFocusContext.Provider value={target ? activate : undefined}>
         {children}

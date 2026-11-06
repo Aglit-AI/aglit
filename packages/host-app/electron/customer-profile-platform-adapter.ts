@@ -60,7 +60,7 @@ export function customerProfilePlatformAdapter(deps: {
     // Existing platform checkpoints call a configured application "installed".
     // Derive readiness only from that checkpoint AND the existing live proof;
     // do not persist a second flag or promote script completion to readiness.
-    if (setup.vm.configuration?.state === 'installed' && setup.vm.configuration.agentId &&
+    if (setup.vm.configuration?.state === 'installed' && setup.vm.configuration.employeeId &&
         setup.vm.runtime?.state === 'ready' && setup.vm.nativeValidation?.state === 'validated')
       return { ...setup, vm: { ...setup.vm, configuration: { ...setup.vm.configuration, state: 'ready' } } };
     return setup;
@@ -98,7 +98,7 @@ export function customerProfilePlatformAdapter(deps: {
       signal.throwIfAborted();
       // Waiting for native onboarding is resumable; never import accounts or
       // reinstall configured apps merely to poll browser validation.
-      if (!setup.vm.configuration?.agentId || !['installed', 'ready'].includes(setup.vm.configuration.state))
+      if (!setup.vm.configuration?.employeeId || !['installed', 'ready'].includes(setup.vm.configuration.state))
         await deps.invoke('activate-native');
     }),
     selectComputer: (id, signal) => run(id, signal, async () => {

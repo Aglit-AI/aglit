@@ -1378,7 +1378,7 @@ const resolveSlackAppRoot = async (
 const ensureSlackTriggerTaskConfigured = async (
   taskName: string,
   taskDescription: string,
-  agentId: string,
+  employeeId: string,
   messageTemplate: string,
   appToken: string,
   botToken: string,
@@ -1415,10 +1415,10 @@ const ensureSlackTriggerTaskConfigured = async (
         description: 'Send the inbound Slack message to Lucas in autopilot mode.',
         config: {
           toolId: 'p1_chat',
-          agentId: agentId || 'root-agent',
+          employeeId: employeeId || 'root-agent',
           arguments: {
             action: 'send_message',
-            agent_id: agentId || 'root-agent',
+            employee_id: employeeId || 'root-agent',
             message: messageTemplate,
             enable_autopilot: true,
             await_final_message: true,
@@ -1496,7 +1496,7 @@ const runSetupSocketModeTriggerAction = async (
   const taskDescription =
     toNonEmptyString(context.input.taskDescription) ||
     'Auto-configured Socket Mode trigger for inbound Slack messages routed to Lucas.';
-  const agentId = toNonEmptyString(context.input.agentId) || 'root-agent';
+  const employeeId = toNonEmptyString(context.input.employeeId) || 'root-agent';
   const messageTemplate =
     toNonEmptyString(context.input.messageTemplate) ||
     'Handle this Slack request from the user: {{results.webhook.payload.event.text}}';
@@ -1690,7 +1690,7 @@ const runSetupSocketModeTriggerAction = async (
   const setup = await ensureSlackTriggerTaskConfigured(
     taskName,
     taskDescription,
-    agentId,
+    employeeId,
     messageTemplate,
     appToken,
     botToken,

@@ -5,7 +5,7 @@ Use the installed native MCP server and supported `p1_task create/run/get_run` a
 Create a task-local plan outside source:
 
 ```json
-{"trials":[{"id":"ui-baseline","agentId":"assigned-agent","task":"Inspect one authorized real UI interaction in an owned background tab.","hint":"Show the control and changed result with identifying context."}]}
+{"trials":[{"id":"ui-baseline","employeeId":"assigned-agent","task":"Inspect one authorized real UI interaction in an owned background tab.","hint":"Show the control and changed result with identifying context."}]}
 ```
 
 For readback of an existing owned experiment, include both its actual `taskId` and `runId`; such entries are never dispatched again. All trials in a batch must belong to the current maintained caller. A fresh task uses the caller's canonical default sequence, with no execution-context or approval overrides.

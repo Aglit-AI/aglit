@@ -41,7 +41,7 @@ export interface FileToolInterface {
 }
 
 type LiveStreamReference = {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   streamId: string;
 };
@@ -161,7 +161,7 @@ export class FileProvider implements FirstPartyToolProvider {
       }
 
       // If the tool result includes stream metadata, initialize a file stream
-      if (result._meta && context?.agentId && context?.sessionId) {
+      if (result._meta && context?.employeeId && context?.sessionId) {
         const meta = result._meta as any;
 
         logger.log(`📁 [FileProvider] Tool result _meta:`, {
@@ -230,7 +230,7 @@ export class FileProvider implements FirstPartyToolProvider {
               });
               if (
                 index === 0 &&
-                liveStreamReference.agentId === context.agentId &&
+                liveStreamReference.employeeId === context.employeeId &&
                 liveStreamReference.sessionId === context.sessionId
               ) {
                 (result._meta as any).windowId = liveStreamReference.streamId;
@@ -429,7 +429,7 @@ export class FileProvider implements FirstPartyToolProvider {
       return null;
     }
 
-    const [, rawAgentId, rawSessionId, relativePath] = match;
+    const [, rawEmployeeId, rawSessionId, relativePath] = match;
     const segments = relativePath.split('/').filter(Boolean);
     if (segments.length < 2) {
       return null;
@@ -450,7 +450,7 @@ export class FileProvider implements FirstPartyToolProvider {
 
     const streamId = this.toBrowserStreamId(streamFolder);
     return {
-      agentId: this.safeDecodeUriComponent(rawAgentId),
+      employeeId: this.safeDecodeUriComponent(rawEmployeeId),
       sessionId: this.safeDecodeUriComponent(rawSessionId),
       streamId,
     };
@@ -475,7 +475,7 @@ export class FileProvider implements FirstPartyToolProvider {
     const { reference, context } = params;
     try {
       const state = this.liveStreamControllerService.getStreamState(
-        reference.agentId,
+        reference.employeeId,
         reference.sessionId
       );
       if (!state || !state[reference.streamId]) {
@@ -483,11 +483,12 @@ export class FileProvider implements FirstPartyToolProvider {
       }
 
       await this.liveStreamControllerService.annotateStreamAction({
-        agentId: reference.agentId,
+        employeeId: reference.employeeId,
         sessionId: reference.sessionId,
         streamId: reference.streamId,
         streamType: 'app',
         toolResult: {
+          content: [],
           _meta: {
             action: 'view',
             toolReason: 'View',
@@ -520,7 +521,7 @@ export class FileProvider implements FirstPartyToolProvider {
     logger.log(`📁 [FileProvider] Creating/updating file stream:`, {
       streamId,
       filePath,
-      agentId: context.agentId,
+      employeeId: context.employeeId,
       sessionId: context.sessionId,
     });
 
@@ -639,7 +640,7 @@ export class FileProvider implements FirstPartyToolProvider {
     const snapshot: LiveStream = {
       streamId,
       sessionId: context.sessionId!,
-      agentId: context.agentId!,
+      employeeId: context.employeeId!,
       appId: 'file',
       appName: 'File',
       windowId: preferredPreviewPath,
@@ -651,12 +652,12 @@ export class FileProvider implements FirstPartyToolProvider {
       status: (assetEvent.status as LiveStream['status']) || 'ended',
     };
     await this.liveStreamControllerService.publishEvent(
-      context.agentId,
+      context.employeeId,
       context.sessionId,
       snapshot
     );
     await this.liveStreamControllerService.persistStreamSnapshot({
-      agentId: context.agentId,
+      employeeId: context.employeeId,
       sessionId: context.sessionId,
       streamId,
       streamType: 'file',

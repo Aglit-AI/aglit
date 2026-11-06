@@ -6,7 +6,7 @@ export const TASKS: AglitTaskTemplate[] = [
     id: 'template-designer-on-demand',
     name: 'Template Designer Task',
     description: 'Low-risk root-agent task for product design requests.',
-    agentId: 'root-agent',
+    employeeId: 'root-agent',
     categories: ['template', 'design', 'on-demand'],
     message: `Run this designer task:
 1. Produce a concrete design direction for the requested scope.
@@ -17,7 +17,7 @@ export const TASKS: AglitTaskTemplate[] = [
     id: 'template-release-canary-on-demand',
     name: 'Template Canary Release Validation',
     description: 'Low-risk root-agent task for canary release validation.',
-    agentId: 'root-agent',
+    employeeId: 'root-agent',
     categories: ['template', 'release', 'canary', 'on-demand'],
     message: `Execute this canary release checklist:
 1. Run the desktop release/deploy command from the repository.
@@ -30,7 +30,7 @@ export const TASKS: AglitTaskTemplate[] = [
     id: 'template-marketing-video-on-demand',
     name: 'Template Marketing Video Task',
     description: 'Low-risk root-agent task for marketing video generation.',
-    agentId: 'root-agent',
+    employeeId: 'root-agent',
     categories: ['template', 'marketing', 'video', 'on-demand'],
     message: `Run this marketing video task:
 1. Draft a short launch video concept with a script and shot plan.

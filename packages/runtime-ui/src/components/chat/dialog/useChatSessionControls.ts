@@ -29,7 +29,7 @@ type DebugWindow = Window & {
 };
 
 export type UseChatSessionControlsParams = {
-  agentId: string | null | undefined;
+  employeeId: string | null | undefined;
   resolvedAgent: { id: string; name?: string } | null;
   currentSession: SessionConversation | null;
   sessionId: string | null;
@@ -62,7 +62,7 @@ export type UseChatSessionControlsParams = {
 
 export const useChatSessionControls = (params: UseChatSessionControlsParams) => {
   const {
-    agentId,
+    employeeId,
     resolvedAgent,
     currentSession,
     sessionId,
@@ -105,10 +105,10 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
       }
       setMessage('');
       void handleStream({
-        message: ensureAskPrefix(resolvedAgent?.name ?? agentId ?? undefined, trimmed),
+        message: ensureAskPrefix(resolvedAgent?.name ?? employeeId ?? undefined, trimmed),
       });
     },
-    [agentId, handleStream, resolvedAgent?.name, setMessage]
+    [employeeId, handleStream, resolvedAgent?.name, setMessage]
   );
 
   const markSessionStoppedLocally = useCallback(
@@ -192,7 +192,7 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
       if (ENABLE_SESSION_DEBUG_LOGS) {
         sessionDebugLog(`🛑 [abortStreaming] Stopping session: ${targetSessionId}`);
       }
-      const agentIdentifier = resolvedAgent?.id ?? agentId ?? null;
+      const employeeIdentifier = resolvedAgent?.id ?? employeeId ?? null;
       try {
         await runtimeAPI.stopChat(targetSessionId, { source: 'stop_button' });
       } catch (stopApiError) {
@@ -203,7 +203,7 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
         await executeTool({
           toolName: 'p1_system',
           args: { action: 'stop_session', sessionId: targetSessionId },
-          agentId: agentIdentifier ?? 'root-agent',
+          employeeId: employeeIdentifier ?? 'root-agent',
           x_aglit_ai_tool_reason: 'UI: Stop session fallback',
         });
       }
@@ -215,7 +215,7 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
     }
   }, [
     resolvedAgent?.id,
-    agentId,
+    employeeId,
     currentSession?.id,
     sessionId,
     storeSessionKey,
@@ -235,17 +235,17 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
 
   const reconnectSession = useCallback(async () => {
     const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
-    const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+    const targetEmployeeId = currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? null;
     if (!targetSessionId) {
       return;
     }
-    if (targetAgentId) {
+    if (targetEmployeeId) {
       try {
-        await sessionEventsManager.forceReconnect(targetSessionId, targetAgentId);
+        await sessionEventsManager.forceReconnect(targetSessionId, targetEmployeeId);
       } catch (error) {
         console.warn('[ChatDialogController] Failed to force reconnect session stream', {
           targetSessionId,
-          targetAgentId,
+          targetEmployeeId,
           error,
         });
       }
@@ -253,8 +253,8 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
     await hydrateSession(targetSessionId, { force: true });
     setErrorBanner(null);
   }, [
-    agentId,
-    currentSession?.agentId,
+    employeeId,
+    currentSession?.employeeId,
     hydrateSession,
     resolvedAgent?.id,
     setErrorBanner,
@@ -289,10 +289,10 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
           return;
         }
         void reconnectSession();
-        const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
-        if (targetAgentId) {
+        const targetEmployeeId = currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? null;
+        if (targetEmployeeId) {
           void sessionEventsManager
-            .subscribeToSession(sessionIdRef.current!, targetAgentId)
+            .subscribeToSession(sessionIdRef.current!, targetEmployeeId)
             .catch(err => {
               console.warn(`[ChatDialogController] Failed to resubscribe on ${source}`, err);
             });
@@ -320,7 +320,7 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
       document?.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('aglitMobileAppStateChange', handleMobileAppStateChange);
     };
-  }, [agentId, currentSession?.agentId, isOpen, reconnectSession, resolvedAgent?.id, sessionIdRef]);
+  }, [employeeId, currentSession?.employeeId, isOpen, reconnectSession, resolvedAgent?.id, sessionIdRef]);
 
   return {
     handleExamplePhraseClick,

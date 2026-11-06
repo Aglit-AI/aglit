@@ -10,11 +10,11 @@ async function load(){
 }
 test('empty or heartbeat-only model streams produce one visible terminal event without resending',async()=>{
  const api=await load();
- for(const body of ['',': heartbeat\n\n']){api.setResponse(new Response(body,{headers:{'content-type':'text/event-stream'}}));const events=[];await api.streamProviderInvocation({agentId:'root-agent',deviceId:'agle',body:{query:'Hi'},onEvent:e=>events.push(e)});assert.equal(api.calls,1);assert.equal(events.length,1);assert.equal(events[0].type,'error');assert.match(events[0].error,/ended without returning a response/);}
+ for(const body of ['',': heartbeat\n\n']){api.setResponse(new Response(body,{headers:{'content-type':'text/event-stream'}}));const events=[];await api.streamProviderInvocation({employeeId:'root-agent',deviceId:'agle',body:{query:'Hi'},onEvent:e=>events.push(e)});assert.equal(api.calls,1);assert.equal(events.length,1);assert.equal(events[0].type,'error');assert.match(events[0].error,/ended without returning a response/);}
 });
 test('valid model events pass through and user cancellation is not reported as failure',async()=>{
  const api=await load(),events=[];api.setResponse(new Response('data: {"type":"text_delta","delta":"Hi"}\n\n'));
- await api.streamProviderInvocation({agentId:'root-agent',body:{query:'Hi'},onEvent:e=>events.push(e)});assert.deepEqual(events,[{type:'text_delta',delta:'Hi'}]);
+ await api.streamProviderInvocation({employeeId:'root-agent',body:{query:'Hi'},onEvent:e=>events.push(e)});assert.deepEqual(events,[{type:'text_delta',delta:'Hi'}]);
  const controller=new AbortController();controller.abort();api.setResponse(new Response(''));const cancelled=[];
- await api.streamProviderInvocation({agentId:'root-agent',body:{query:'Hi'},signal:controller.signal,onEvent:e=>cancelled.push(e)});assert.equal(cancelled.length,0);
+ await api.streamProviderInvocation({employeeId:'root-agent',body:{query:'Hi'},signal:controller.signal,onEvent:e=>cancelled.push(e)});assert.equal(cancelled.length,0);
 });

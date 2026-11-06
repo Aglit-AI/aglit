@@ -10,11 +10,11 @@ export function buildTaskChatRouteLink(
     !task.id ||
     !target?.sessionId ||
     !target.deviceId ||
-    !target.agentId
+    !target.employeeId
   )
     return null;
   const path = buildRemoteBrowserRoutePath('deviceChatSession', {
-    employeeId: target.deviceId,
+    deviceId: target.deviceId,
     sessionId: task.id,
   });
   return path;

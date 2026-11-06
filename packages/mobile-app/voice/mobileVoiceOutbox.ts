@@ -40,7 +40,7 @@ export class MobileVoiceOutbox {
     }
     const turn: MobileVoiceTurn = {
       accountId,
-      scope: { deviceId: scope.deviceId, agentId: scope.agentId, sessionId: scope.sessionId },
+      scope: { deviceId: scope.deviceId, employeeId: scope.employeeId, sessionId: scope.sessionId },
       text: text.trim(),
       clientMessageId,
       createdAt: Date.now(),
@@ -72,8 +72,8 @@ export class MobileVoiceOutbox {
   }
 
   private scopeKey(turn: MobileVoiceTurn): string {
-    const { deviceId, agentId, sessionId } = turn.scope;
-    return JSON.stringify([turn.accountId, deviceId, agentId, sessionId]);
+    const { deviceId, employeeId, sessionId } = turn.scope;
+    return JSON.stringify([turn.accountId, deviceId, employeeId, sessionId]);
   }
 
   resume(retryRejectedScopes = false): void {

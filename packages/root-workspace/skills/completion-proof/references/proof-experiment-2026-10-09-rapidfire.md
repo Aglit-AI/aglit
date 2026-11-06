@@ -16,9 +16,9 @@ Exact hint strings are preserved in [short hints v4](proof-hints-v4-short.md). A
 
 Owned chat routes recovered from surfaced session artifacts:
 
-- [P01-Miki](https://console.aglit.ai/employees/9ebc83c5d85d7b0e/chats/7a707dd2-516b-47de-9f07-5f68eda2421e)
-- [P03-Miki](https://console.aglit.ai/employees/9ebc83c5d85d7b0e/chats/d45d577b-a3c3-4e36-8a53-f8924e2c5ac5)
-- [P04-Miki](https://console.aglit.ai/employees/9ebc83c5d85d7b0e/chats/dfdadd61-ce82-48bf-b505-f439395b0733)
+- [P01-Miki](https://console.aglit.ai/devices/9ebc83c5d85d7b0e/chats/7a707dd2-516b-47de-9f07-5f68eda2421e)
+- [P03-Miki](https://console.aglit.ai/devices/9ebc83c5d85d7b0e/chats/d45d577b-a3c3-4e36-8a53-f8924e2c5ac5)
+- [P04-Miki](https://console.aglit.ai/devices/9ebc83c5d85d7b0e/chats/dfdadd61-ce82-48bf-b505-f439395b0733)
 
 Other trial IDs remain searchable by their exact P02-Miki/P05-Miki/P06-Miki chat titles on Miki. Their canonical session IDs were not extracted before the control failure; do not invent links or duplicate the dispatch to obtain them.
 

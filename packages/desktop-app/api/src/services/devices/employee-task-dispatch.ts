@@ -145,7 +145,7 @@ function adoptEmployeeCreatedTicket(
 /** Migrate pre-intent receipts only from the exact audited originating execution. */
 async function recoverCreationIntent(
   storage: FileStorageManager,
-  managerAgentId: string,
+  managerEmployeeId: string,
   reference: EmployeeTaskReference
 ) {
   if (reference.creationIntent) return;
@@ -154,7 +154,7 @@ async function recoverCreationIntent(
   const directory = path.join(
     storage.userDataPath,
     'agents',
-    managerAgentId,
+    managerEmployeeId,
     'sessions',
     scope.originSessionId,
     'tool-use'
@@ -178,7 +178,7 @@ async function recoverCreationIntent(
     throw new Error('The audited creation intent does not match the delegated task');
   }
   reference.creationIntent = { arguments: creationInput(args, reference.parentTaskId) };
-  await saveEmployeeTaskReference(storage, managerAgentId, reference);
+  await saveEmployeeTaskReference(storage, managerEmployeeId, reference);
 }
 
 /** Admission used by the provider lifecycle guard before permitting manager controls. */
@@ -186,7 +186,7 @@ export async function authorizeEmployeeTaskControl(
   args: Record<string, unknown>,
   context?: ToolExecutionContext
 ): Promise<void> {
-  if (!context?.agentId || !context.sessionId || !safeId(args.employee_id))
+  if (!context?.employeeId || !context.sessionId || !safeId(args.employee_id))
     throw new Error('Manager context is required');
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
@@ -199,7 +199,7 @@ export async function authorizeEmployeeTaskControl(
     workspace.workspaceId,
     sourceDeviceId
   );
-  const manager = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
+  const manager = resolveEmployeeActor(assignments, context.employeeId, sourceDeviceId);
   const report = assignments.find(entry => entry.employeeId === args.employee_id);
   if (!manager || !report?.primaryLaptopDeviceId || !report.primaryLaptopPublicKey)
     throw new Error('Both employees require assigned task computers in the authenticated team');
@@ -216,7 +216,7 @@ export async function executeEmployeeTaskOperation(
       'employee_id is supported only for delegated task creation, status, follow-up, priority, pause, and resume'
     );
   }
-  if (!context?.id || !safeId(context.agentId) || !safeId(context.sessionId)) {
+  if (!context?.id || !safeId(context.employeeId) || !safeId(context.sessionId)) {
     throw new Error('Employee delegation requires an originating agent session and execution');
   }
   if (context.employeeTaskDelegation)
@@ -257,7 +257,7 @@ export async function executeEmployeeTaskOperation(
           reference.id,
           sourceDeviceId
         );
-        const manager = resolveEmployeeActor(entries, context.agentId, sourceDeviceId);
+        const manager = resolveEmployeeActor(entries, context.employeeId, sourceDeviceId);
         if (manager && entries.some(entry => entry.employeeId === args.employee_id))
           candidates.push(reference.id);
       } catch {
@@ -274,7 +274,7 @@ export async function executeEmployeeTaskOperation(
     workspace.workspaceId,
     sourceDeviceId
   );
-  const manager = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
+  const manager = resolveEmployeeActor(assignments, context.employeeId, sourceDeviceId);
   if (!manager) throw new Error('This agent is not assigned to the local employee laptop');
   const reports = assignments.filter(entry => entry.employeeId === args.employee_id);
   const peerReports = assignments.filter(
@@ -301,7 +301,7 @@ export async function executeEmployeeTaskOperation(
   const employeeProfile = await getManagedWorkspaceAgent(
     storage,
     workspace.workspaceId,
-    employee.agentId
+    employee.employeeId
   );
   if (!employeeProfile?.name) throw new Error('The code-owned employee profile is unavailable');
   const identity = readManagedDeviceIdentity(storage.userDataPath, sourceDeviceId);
@@ -320,7 +320,7 @@ export async function executeEmployeeTaskOperation(
               : '';
       if (!objective) throw new Error('An objective is required to find an employee task');
       const candidates = rankEmployeeTaskReferences(
-        await listOutboundReceipts(storage, context.agentId),
+        await listOutboundReceipts(storage, context.employeeId),
         objective,
         employee.employeeId,
         {
@@ -379,7 +379,7 @@ export async function executeEmployeeTaskOperation(
   const callerSessionPath = path.join(
     storage.userDataPath,
     'agents',
-    context.agentId,
+    context.employeeId,
     'sessions',
     context.sessionId
   );
@@ -401,10 +401,10 @@ export async function executeEmployeeTaskOperation(
       delegation: {
         version: 1,
         managerEmployeeId: delegationManagerEmployeeId!,
-        employeeId: employee.employeeId,
+
         sourceDeviceId,
         targetDeviceId: targetDeviceId,
-        agentId: employee.agentId,
+        employeeId: employee.employeeId,
         originSessionId: context.sessionId,
         employeeTaskId: canonicalTaskId,
         requestId,
@@ -442,7 +442,7 @@ export async function executeEmployeeTaskOperation(
       }));
     }
     const duplicate = findRecentDuplicateCreation(
-      await listOutboundReceipts(storage, context.agentId),
+      await listOutboundReceipts(storage, context.employeeId),
       {
         employeeId: employee.employeeId,
         originSessionId: context.sessionId,
@@ -487,10 +487,10 @@ export async function executeEmployeeTaskOperation(
       delegation: {
         version: 1,
         managerEmployeeId: delegationManagerEmployeeId!,
-        employeeId: employee.employeeId,
+
         sourceDeviceId,
         targetDeviceId: targetDeviceId,
-        agentId: employee.agentId,
+        employeeId: employee.employeeId,
         originSessionId: context.sessionId,
         employeeTaskId,
         requestId,
@@ -519,19 +519,19 @@ export async function executeEmployeeTaskOperation(
     };
     // A retry retains the original receipt, canonical ticket, and completed execution evidence.
     try {
-      reference = await readEmployeeTaskReference(storage, context.agentId, employeeTaskId);
+      reference = await readEmployeeTaskReference(storage, context.employeeId, employeeTaskId);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
     // Publish the recoverable identity before sending a mutating request.
-    await saveEmployeeTaskReference(storage, context.agentId, reference);
+    await saveEmployeeTaskReference(storage, context.employeeId, reference);
   } else {
     throw new Error('Unsupported team task operation');
   }
   const managerProfile = await getManagedWorkspaceAgent(
     storage,
     workspace.workspaceId,
-    manager.agentId
+    manager.employeeId
   );
   if (reference.handoff && managerProfile?.name) {
     reference.handoff = { ...reference.handoff, manager_name: managerProfile.name };
@@ -553,10 +553,10 @@ export async function executeEmployeeTaskOperation(
     const canonicalTask = await ensureCanonicalManagerTask(
       taskService,
       reference,
-      context.agentId,
+      context.employeeId,
       args
     );
-    await saveEmployeeTaskReference(storage, context.agentId, reference);
+    await saveEmployeeTaskReference(storage, context.employeeId, reference);
     if (args.action === 'run') {
       const blocked = await taskService.getIncompleteDependencyIds(canonicalTask);
       if (blocked.length) throw new Error('The canonical manager task has incomplete dependencies');
@@ -566,7 +566,7 @@ export async function executeEmployeeTaskOperation(
     const canonicalTask = await ensureCanonicalManagerTask(
       taskService,
       reference,
-      context.agentId,
+      context.employeeId,
       args
     );
     return {
@@ -607,7 +607,7 @@ export async function executeEmployeeTaskOperation(
     const { senderOrigin: _previousSenderOrigin, ...delegationScope } = reference.delegation;
     const payload = await signedManagedDeviceRequest({
       baseUrl,
-      path: `/remote-access/api/agents/${encodeURIComponent(employee.agentId)}/tools/execute`,
+      path: `/remote-access/api/agents/${encodeURIComponent(employee.employeeId)}/tools/execute`,
       method: 'POST',
       deviceId: identity.deviceId,
       privateKey: identity.privateKey,
@@ -658,7 +658,7 @@ export async function executeEmployeeTaskOperation(
     if (timeoutMs <= 0) return null;
     const payload = await signedManagedDeviceRequest({
       baseUrl,
-      path: `/remote-access/api/agents/${encodeURIComponent(employee.agentId)}/tools/execute`,
+      path: `/remote-access/api/agents/${encodeURIComponent(employee.employeeId)}/tools/execute`,
       method: 'POST',
       deviceId: identity.deviceId,
       privateKey: identity.privateKey,
@@ -749,16 +749,16 @@ export async function executeEmployeeTaskOperation(
     reference = reconcileCreationIdentity(
       reference,
       verified,
-      context.agentId,
+      context.employeeId,
       readRequestId,
       new Date().toISOString()
     );
-    await saveEmployeeTaskReference(storage, context.agentId, reference);
+    await saveEmployeeTaskReference(storage, context.employeeId, reference);
   }
   let result: CallToolResult;
   let recovered = false;
   if (args.action === 'run' && !coordinationOnly && !reference.creationIntent?.confirmedAt) {
-    await recoverCreationIntent(storage, context.agentId, reference);
+    await recoverCreationIntent(storage, context.employeeId, reference);
     let creationResult: CallToolResult;
     try {
       // Reuse the original creation identity. Destination replay claims remain intact:
@@ -784,7 +784,7 @@ export async function executeEmployeeTaskOperation(
     assertEmployeeTaskCreationIdentity(creationResult, reference.delegation.employeeTaskId);
     adoptEmployeeCreatedTicket(creationResult, reference);
     reference.creationIntent!.confirmedAt = new Date().toISOString();
-    await saveEmployeeTaskReference(storage, context.agentId, reference);
+    await saveEmployeeTaskReference(storage, context.employeeId, reference);
   }
   const continuationRequestId = args.action === 'continue' ? randomUUID() : undefined;
   const runRequestId = args.action === 'run'
@@ -793,16 +793,17 @@ export async function executeEmployeeTaskOperation(
   const runId = args.action === 'get_run' && typeof args.runId === 'string' ? args.runId : null;
   const runReadDeadlineAt = runId ? Math.min(Date.now() + 45000, readOptions?.deadlineAt ?? Infinity) : undefined;
   const reservedRead = runId
-    ? await reserveEmployeeRunRead(storage, context.agentId, reference, runId)
+    ? await reserveEmployeeRunRead(storage, context.employeeId, reference, runId)
     : undefined;
   const readExecutionId = reservedRead?.toolExecutionId;
+  const readOwnerEmployeeId = context.employeeId;
   if (runId && reservedRead && runReadDeadlineAt) {
     result = await performDeferredEmployeeRunRead<CallToolResult>({
       existing: reservedRead.existing,
       deadlineAt: runReadDeadlineAt,
       executionId: reservedRead.toolExecutionId,
       invoke: async timeoutMs => {
-        const ownsAttempt = await markEmployeeRunReadAttempted(storage, context.agentId, reference, reservedRead.toolExecutionId, runReadDeadlineAt);
+        const ownsAttempt = await markEmployeeRunReadAttempted(storage, readOwnerEmployeeId, reference, reservedRead.toolExecutionId, runReadDeadlineAt);
         if (!ownsAttempt) return readExactResult(runId, reservedRead.toolExecutionId, Math.max(0, runReadDeadlineAt - Date.now()));
         // The durable attempted claim precedes this one SDK invocation. From here
         // every failure is uncertain and retains this exact execution for recovery.
@@ -905,7 +906,7 @@ export async function executeEmployeeTaskOperation(
         _meta: { result: { action: 'get_run', status: 'pending', toolExecutionId: readExecutionId } },
       };
     }
-    await clearEmployeeRunRead(storage, context.agentId, reference, readExecutionId);
+    await clearEmployeeRunRead(storage, context.employeeId, reference, readExecutionId);
   }
   const outcome = result._meta?.result;
   if (args.action === 'create' && !result.isError && reference.creationIntent) {
@@ -997,14 +998,14 @@ export async function executeEmployeeTaskOperation(
       throw new Error('Acceptance evidence requires a successful manager delegation response');
     // Preserve ordinary dispatch receipt durability; evidence must validate before any receipt write.
     if (!hasAcceptanceEvidence)
-      await saveEmployeeTaskReference(storage, context.agentId, reference);
+      await saveEmployeeTaskReference(storage, context.employeeId, reference);
     if (!peerCoordination && !result.isError)
       canonicalManagerTask = await syncCanonicalManagerTaskResult(
         container.resolve(TaskService),
         reference,
-        context.agentId
+        context.employeeId
       );
-    if (hasAcceptanceEvidence) await saveEmployeeTaskReference(storage, context.agentId, reference);
+    if (hasAcceptanceEvidence) await saveEmployeeTaskReference(storage, context.employeeId, reference);
   }
   const continuationOutcome = outcome as Record<string, unknown> | undefined;
   const continuationTicketId =
@@ -1021,9 +1022,9 @@ export async function executeEmployeeTaskOperation(
     !result.isError && employeeSessionId
       ? {
           kind: 'chat' as const,
-          path: `/employees/${encodeURIComponent(reference.delegation.targetDeviceId)}/chats/${encodeURIComponent(employeeSessionId)}`,
+          path: `/devices/${encodeURIComponent(reference.delegation.targetDeviceId)}/chats/${encodeURIComponent(employeeSessionId)}`,
           sessionId: employeeSessionId,
-          agentId: reference.delegation.agentId,
+          employeeId: reference.delegation.employeeId,
           deviceId: reference.delegation.targetDeviceId,
         }
       : undefined;
@@ -1034,13 +1035,13 @@ export async function executeEmployeeTaskOperation(
     managerProfile?.name &&
     employeeSessionId
       ? buildTaskMessagePresentation(
-          { kind: 'agent', id: manager.agentId, displayName: managerProfile.name },
+          { kind: 'agent', id: manager.employeeId, displayName: managerProfile.name },
           {
             kind: 'task',
             title: reference.handoff?.task_name ?? 'Task',
             ticketId: continuationTicketId ?? canonicalManagerTask?.ticketId,
             sessionId: employeeSessionId,
-            agentId: reference.delegation.agentId,
+            employeeId: reference.delegation.employeeId,
             deviceId: reference.delegation.targetDeviceId,
           },
           args.user_summary ?? args.message ?? args.objective,

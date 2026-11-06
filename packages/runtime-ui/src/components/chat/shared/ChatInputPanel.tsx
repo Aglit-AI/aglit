@@ -95,6 +95,8 @@ export interface ChatInputPanelProps {
   voiceInputMode?: 'dictation' | 'voice';
   voiceAvailable?: boolean;
   voiceModeActiveOverride?: boolean;
+  avatarModeActive?: boolean;
+  onToggleAvatarMode?: () => void;
   isLoadingOverride?: boolean;
   attachment?: AttachmentProps;
   allowAppCapture?: boolean;
@@ -528,8 +530,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       is_voice_active: isVoiceActive ? 1 : 0,
     });
     if (isVoiceActive) requestVoiceStop(sessionId);
+    else if (!voiceAvailable) showError('Voice is unavailable for the selected account. Choose a connected account with voice support in Settings.');
     else requestVoiceStart(sessionId);
-  }, [isVoiceActive, requestVoiceStart, requestVoiceStop, sessionId]);
+  }, [isVoiceActive, requestVoiceStart, requestVoiceStop, sessionId, voiceAvailable, showError]);
   const handlePrimaryActionClick = useCallback(() => {
     analyticsService.trackEvent('chat_send_button_clicked', {
       session_id: sessionId,
@@ -546,6 +549,23 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     pendingAttachment,
     sessionId,
   ]);
+  const voiceModeButton = (<VoiceWaveButton
+              onClick={handleVoiceActionClick}
+              disabled={false}
+              recordingState={recordingState}
+              audioLevel={audioLevel}
+              size={isInlineLayout ? 34 : 32}
+              isVoiceMode={isVoiceActive}
+              captureConfirmed={recordingState === 'recording'}
+              iconOnly
+              label={
+                recordingState === 'recording'
+                  ? 'Microphone on · End voice session'
+                  : isVoiceActive
+                    ? 'Voice session active · End voice session'
+                    : 'Start voice session'
+              }
+            />);
   return (
     <div
       className={`flex-shrink-0 ${isInlineLayout ? 'space-y-2 pb-2' : 'space-y-4'}`}
@@ -682,23 +702,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 ) : null}
               </button>
             )}
-            {voiceAvailable && <VoiceWaveButton
-              onClick={handleVoiceActionClick}
-              disabled={false}
-              recordingState={recordingState}
-              audioLevel={audioLevel}
-              size={isInlineLayout ? 34 : 32}
-              isVoiceMode={isVoiceActive}
-              captureConfirmed={recordingState === 'recording'}
-              iconOnly
-              label={
-                recordingState === 'recording'
-                  ? 'Microphone on · End voice session'
-                  : isVoiceActive
-                    ? 'Voice session active · End voice session'
-                    : 'Start voice session'
-              }
-            />}
+            {voiceModeButton}
 
             {/* Stop button or Send button */}
             {primaryActionMode === 'stop' ? (

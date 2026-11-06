@@ -2,11 +2,11 @@ $defs:
   P1SystemAgentSettingsInput:
     type: object
     additionalProperties: false
-    required: [action, agent_id, section]
+    required: [action, employee_id, section]
     properties:
       action: {type: string, enum: [get_agent_settings, update_agent_settings]}
-      agent_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
-      section: {type: string, enum: [name, prompt, approvals, skills, skill, memories]}
+      employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
+      section: {type: string, enum: [overview, name, prompt, approvals, skills, skill, memories]}
       name: {type: string}
       system_prompt: {type: string, maxLength: 16000}
       text: {type: string, maxLength: 131072}
@@ -31,8 +31,8 @@ $defs:
   P1SystemAgentSettingsOutput:
     type: object
     additionalProperties: true
-    required: [action, success, agentId]
+    required: [action, success, employeeId]
     properties:
       action: {type: string, enum: [get_agent_settings, update_agent_settings]}
       success: {type: boolean}
-      agentId: {type: string}
+      employeeId: {type: string}

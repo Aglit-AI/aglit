@@ -9,14 +9,14 @@ import { readCustomerHostOwner } from './customer-host-owner';
 import type { CustomerHostPrincipal } from './customer-host-session-service';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { DefaultAgentService } from '../agent/default-agent-service';
-import { ROOT_AGENT_ID } from '../agent/system/root-agent';
+import { ROOT_EMPLOYEE_ID } from '../agent/system/root-agent';
 import { LocalHostTargetError } from '../../standalone/local-host-shell-target';
 import { readCustomerGuestLocalOwner, customerGuestLocalConfigurationReceipt, matchesCustomerGuestLocalConfigurationReceipt, type CustomerGuestLocalConfigurationReceipt, type CustomerGuestLocalOwner } from './customer-guest-local-owner';
 
 type Owner = { kind: 'account'; principal: Readonly<CustomerHostPrincipal> } |
   { kind: 'local-os'; principal: Readonly<CustomerGuestLocalOwner> };
 type Grant = { owner: Owner; expiresAt: number };
-type Receipt = { version: 1; ownerId: string; ownerEmail: string; agentId: string };
+type Receipt = { version: 1; ownerId: string; ownerEmail: string; employeeId: string };
 type LocalReceipt = CustomerGuestLocalConfigurationReceipt;
 const database = 'customer-guest-configuration';
 const localDatabase = 'customer-local-guest-configuration-v1';
@@ -49,10 +49,10 @@ export class CustomerGuestConfigurationService {
     const bound = () => owner.kind === 'local-os'
       ? matchesCustomerGuestLocalConfigurationReceipt(receipt, owner.principal)
       : receipt && 'ownerId' in receipt && receipt.version === 1 && receipt.ownerId === owner.principal.ownerId &&
-        receipt.ownerEmail === owner.principal.ownerEmail && /^[0-9a-f-]{36}$/.test(receipt.agentId);
+        receipt.ownerEmail === owner.principal.ownerEmail && /^[0-9a-f-]{36}$/.test(receipt.employeeId);
     if (!receipt || !bound()) throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
     let ready: boolean;
-    try { ready = await ensureConfiguredNativeBrowserExtension(receipt.agentId); }
+    try { ready = await ensureConfiguredNativeBrowserExtension(receipt.employeeId); }
     catch (error) {
       // A failed native attempt is a recovery state, never pending progress.
       // Return a closed error; do not expose native stderr or alter restrictions.
@@ -108,7 +108,7 @@ export class CustomerGuestConfigurationService {
       if (!allowed)
         throw new LocalHostTargetError(400, 'invalid_guest_configuration');
       phase = 'receipt';
-      let agentId: string;
+      let employeeId: string;
       if (grant.owner.kind === 'local-os') {
         const owner = grant.owner.principal;
         let receipt = await this.storage.get<LocalReceipt>(localDatabase, 'agent');
@@ -118,23 +118,23 @@ export class CustomerGuestConfigurationService {
           receipt = customerGuestLocalConfigurationReceipt(owner, randomUUID());
           await live(); await this.storage.put(localDatabase, 'agent', receipt); await live();
         }
-        agentId = receipt.agentId;
+        employeeId = receipt.employeeId;
       } else {
         const owner = grant.owner.principal;
         let receipt = await this.storage.get<Receipt>(database, 'agent');
         if (receipt && (receipt.version !== 1 || receipt.ownerId !== owner.ownerId || receipt.ownerEmail !== owner.ownerEmail ||
-            !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(receipt.agentId)))
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(receipt.employeeId)))
           throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
         if (!receipt) {
-          receipt = { version: 1, ownerId: owner.ownerId, ownerEmail: owner.ownerEmail, agentId: randomUUID() };
+          receipt = { version: 1, ownerId: owner.ownerId, ownerEmail: owner.ownerEmail, employeeId: randomUUID() };
           await live(); await this.storage.put(database, 'agent', receipt); await live();
         }
-        agentId = receipt.agentId;
+        employeeId = receipt.employeeId;
       }
       phase = 'root';
-      const root = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
+      const root = DefaultAgentService.getAgentById(ROOT_EMPLOYEE_ID);
       if (!root) throw new LocalHostTargetError(503, 'guest_default_tools_unavailable');
-      if (agentId === ROOT_AGENT_ID) {
+      if (employeeId === ROOT_EMPLOYEE_ID) {
         // Only an existing exact Windows native-owner receipt can select root;
         // requests never contain an agent ID and the fresh path creates UUIDs.
         if (grant.owner.kind !== 'local-os' || grant.owner.principal.kind !== 'customer-windows-local-guest-owner-v1')
@@ -143,13 +143,13 @@ export class CustomerGuestConfigurationService {
         const currentRootReceipt = async () => {
           await live();
           const current = await this.storage.get<LocalReceipt>(localDatabase, 'agent');
-          if (!matchesCustomerGuestLocalConfigurationReceipt(current, owner) || current.agentId !== ROOT_AGENT_ID)
+          if (!matchesCustomerGuestLocalConfigurationReceipt(current, owner) || current.employeeId !== ROOT_EMPLOYEE_ID)
             throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
           await live();
         };
         await currentRootReceipt();
         phase = 'agent-read';
-        const preserved = await this.agents.getAgent(ROOT_AGENT_ID);
+        const preserved = await this.agents.getAgent(ROOT_EMPLOYEE_ID);
         await live();
         const harness = (provider: unknown) => ['grok', 'muse', 'antigravity'].includes(provider as string) ? 'codex' : provider;
         if (!preserved || input.employeeName !== preserved.name || input.systemPrompt !== '' ||
@@ -160,10 +160,10 @@ export class CustomerGuestConfigurationService {
         // Do not call updateAgent, which forbids editing the code-owned root base.
         await currentRootReceipt();
         return {local_installation_id: grant.owner.principal.installationId,
-          agentId: ROOT_AGENT_ID, configured: true as const, preservedRoot: true as const};
+          employeeId: ROOT_EMPLOYEE_ID, configured: true as const, preservedRoot: true as const};
       }
       phase = 'agent-read';
-      const existing = await this.agents.getAgent(agentId, { skipProviderHydration: true });
+      const existing = await this.agents.getAgent(employeeId, { skipProviderHydration: true });
       await live();
       // Reconnecting the Host must preserve a model chosen in agent settings.
       // Retain it only while the same account's fresh catalog still admits it.
@@ -171,18 +171,18 @@ export class CustomerGuestConfigurationService {
         model.provider === input.provider && model.id === existing.providerSettings?.chatModel)
         ? existing.providerSettings.chatModel : input.model;
       const configuration = { name: input.employeeName, systemPrompt: input.systemPrompt,
-        providerSettings: { chatProvider: input.provider === 'claude' && !catalog ? 'claude' : 'codex', chatModel: selectedModel },
+        providerSettings: { chatProvider: input.provider === 'claude' && !catalog ? 'claude' as const : 'codex' as const, chatModel: selectedModel },
         remoteMcpEnabled: false, remotePublicChatEnabled: false, enableAutopilotByDefault: false };
       // Copy defaults at creation; the employee owns its saved configuration.
       const naming = { ignoreCodeManagedRootName: true };
       phase = 'agent-write';
-      if (existing) await this.agents.updateAgent(agentId, configuration, naming);
-      else await this.agents.createAgent({ ...root, ...configuration, id: agentId,
+      if (existing) await this.agents.updateAgent(employeeId, configuration, naming);
+      else await this.agents.createAgent({ ...root, ...configuration, id: employeeId,
         toolIds: [...root.toolIds] }, naming);
       await live();
       return grant.owner.kind === 'local-os'
-        ? { local_installation_id: grant.owner.principal.installationId, agentId, configured: true as const }
-        : { ownerId: grant.owner.principal.ownerId, agentId, configured: true as const };
+        ? { local_installation_id: grant.owner.principal.installationId, employeeId, configured: true as const }
+        : { ownerId: grant.owner.principal.ownerId, employeeId, configured: true as const };
     } catch (error) {
       // Closed diagnostics only: request/agent data and exception text may contain secrets.
       // A logging failure must never replace the original exception or HTTP behavior.

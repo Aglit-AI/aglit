@@ -7,7 +7,7 @@ The hosted Tasks page and mini-chat dock are user-global presentation surfaces. 
 - The authenticated device inventory remains the source of accessible employee scopes.
 - Each task list request is sent through the existing remote-access proxy with an explicit `deviceId` and `workspaceId`.
 - The proxy remains responsible for authorization. A client-provided identifier is routing context only and never grants access.
-- A task or mini chat retains its originating `deviceId`, `workspaceId`, and `agentId`. Opening it navigates to that exact scope.
+- A task or mini chat retains its originating `deviceId`, `workspaceId`, and `employeeId`. Opening it navigates to that exact scope.
 - Failed or offline employee scopes do not hide successful scopes. The Tasks page returns the available aggregate and retries through its normal live polling.
 
 ## Data flow

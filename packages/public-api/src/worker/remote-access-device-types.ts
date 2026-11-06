@@ -1,5 +1,5 @@
 export type AgentEmailBox = {
-  agentId?: string;
+  employeeId?: string;
   actualEmail?: string;
   emailAlias?: string;
 };

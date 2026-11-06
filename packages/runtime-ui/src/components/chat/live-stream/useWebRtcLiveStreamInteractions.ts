@@ -35,7 +35,7 @@ import {
 } from './webRtcLiveStreamShared';
 
 type UseWebRtcLiveStreamInteractionsOptions = {
-  agentId?: string | null;
+  employeeId?: string | null;
   appId?: string | null;
   browserInteractionWindowId?: string | null;
   browserTabId?: string | number | null;
@@ -423,7 +423,7 @@ const resolveRemoteDesktopPlatform = (
 };
 
 export const useWebRtcLiveStreamInteractions = ({
-  agentId,
+  employeeId,
   appId,
   browserInteractionWindowId,
   browserTabId,
@@ -756,7 +756,7 @@ export const useWebRtcLiveStreamInteractions = ({
     sessionId: sessionId ?? '',
     streamId: streamId ?? '',
     webrtcSessionId: webrtcSessionId ?? '',
-    agentId: agentId ?? '',
+    employeeId: employeeId ?? '',
     deviceId: deviceId ?? undefined,
     registeredDeviceId: registeredDeviceId ?? undefined,
     supportedInputs,
@@ -779,8 +779,8 @@ export const useWebRtcLiveStreamInteractions = ({
     requireDirectInputTransport: nativeMobileInput,
     directInputFallback: async payload => {
       if (!supportsInput(payload.type)) throw new Error('This device does not support that input event');
-      const resolvedAgentId = (agentId ?? '').trim();
-      if (!sessionId || !resolvedAgentId) {
+      const resolvedEmployeeId = (employeeId ?? '').trim();
+      if (!sessionId || !resolvedEmployeeId) {
         throw new Error('Remote desktop input fallback requires a chat session and agent');
       }
       await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
@@ -788,11 +788,11 @@ export const useWebRtcLiveStreamInteractions = ({
           sessionId,
           body: {
             ...payload,
-            agentId: resolvedAgentId,
+            employeeId: resolvedEmployeeId,
           },
         },
         query: {
-          agentId: resolvedAgentId,
+          employeeId: resolvedEmployeeId,
           ...(deviceId ? { deviceId } : {}),
         },
         transport: 'http',
@@ -4801,7 +4801,7 @@ export const useWebRtcLiveStreamInteractions = ({
   );
 
   const readRemoteClipboardText = useCallback(async (): Promise<string> => {
-    if (!sessionId || !agentId) {
+    if (!sessionId || !employeeId) {
       return '';
     }
     const response = await runtimeAPI.requestEndpoint(
@@ -4811,7 +4811,7 @@ export const useWebRtcLiveStreamInteractions = ({
           sessionId,
         },
         query: {
-          agentId,
+          employeeId,
         },
       }
     );
@@ -4820,7 +4820,7 @@ export const useWebRtcLiveStreamInteractions = ({
       typeof (response as { text?: unknown }).text === 'string'
       ? (response as { text: string }).text
       : '';
-  }, [agentId, sessionId,]);
+  }, [employeeId, sessionId,]);
 
   const readRemoteClipboardTextAfterCopy = useCallback(
     async (sentinel: string): Promise<string> => {

@@ -17,7 +17,7 @@ export type CustomerSetupState = {
     phase?: string;
     downloadedBytes?: number;
     runtime?: { state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; error?: string };
-    configuration?: { state: 'waiting-for-login' | 'ready' | 'error'; agentId?: string };
+    configuration?: { state: 'waiting-for-login' | 'ready' | 'error'; employeeId?: string };
   };
 };
 
@@ -28,8 +28,8 @@ export type CustomerSetupBridge = {
   restartVm?(): Promise<unknown>;
   getState(): Promise<CustomerSetupState>;
   saveConfiguration(input: components['schemas']['LocalGuestSetupInput']): Promise<unknown>;
-  connectProvider(input: { provider: 'codex' | 'grok' | 'claude'; source?: 'new-login' }): Promise<unknown>;
-  createVm(input: ComputerSetupInput): Promise<unknown>;
+  connectProvider(input: { provider: 'codex' | 'grok' | 'claude'; source?: 'new-login' | 'existing-login' }): Promise<unknown>;
+  createVm(): Promise<unknown>;
   openSetupTerms?(input: { term: string }): Promise<unknown>;
   openVmSetup(): Promise<{ vmId: string }>;
   getVmInstructions(): Promise<{ publicKey: string; command: string; instructions: string }>;

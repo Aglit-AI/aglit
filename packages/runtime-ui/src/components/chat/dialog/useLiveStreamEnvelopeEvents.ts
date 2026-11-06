@@ -9,11 +9,11 @@ type LiveStreamEnvelopeEvent = {
   event?: LiveStream | null;
   snapshots?: Record<string, LiveStream> | LiveStream[] | null;
   sessionId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
 };
 
 type UseLiveStreamEnvelopeEventsParams = {
-  agentId: string | null | undefined;
+  employeeId: string | null | undefined;
   resolvedAgent: { id: string } | null;
   serializeEvent: (event: LiveStreamEnvelopeEvent) => string | null;
   lastLiveEventSignatureRef: MutableRefObject<
@@ -30,7 +30,7 @@ const summarizeEnvelopeLiveStream = (event: LiveStream | null | undefined) => {
   return {
     streamId: event.streamId,
     sessionId: event.sessionId ?? null,
-    agentId: event.agentId ?? null,
+    employeeId: event.employeeId ?? null,
     appId: event.appId ?? null,
     appName: event.appName ?? null,
     windowId: event.windowId ?? null,
@@ -55,7 +55,7 @@ const summarizeEnvelopeLiveStream = (event: LiveStream | null | undefined) => {
 };
 
 export const useLiveStreamEnvelopeEvents = (params: UseLiveStreamEnvelopeEventsParams) => {
-  const { agentId, resolvedAgent, serializeEvent, lastLiveEventSignatureRef } = params;
+  const { employeeId, resolvedAgent, serializeEvent, lastLiveEventSignatureRef } = params;
 
   const handleLiveStreamEnvelopeEvent = useCallback(
     (event: LiveStreamEnvelopeEvent, trackedSessionId: string): boolean => {
@@ -105,19 +105,19 @@ export const useLiveStreamEnvelopeEvents = (params: UseLiveStreamEnvelopeEventsP
           };
         }
 
-        const envelopeAgentId =
-          typeof envelope?.agentId === 'string' && envelope.agentId.trim().length > 0
-            ? envelope.agentId.trim()
-            : (agentId ?? undefined);
+        const envelopeEmployeeId =
+          typeof envelope?.employeeId === 'string' && envelope.employeeId.trim().length > 0
+            ? envelope.employeeId.trim()
+            : (employeeId ?? undefined);
 
         debugLogToMain('live_stream_event: ingesting', {
           targetSessionId,
           trackedSessionId,
           envelopeSessionId: envelope.sessionId ?? null,
-          agentId: envelopeAgentId,
+          employeeId: envelopeEmployeeId,
           event: summarizeEnvelopeLiveStream(liveEvent),
         });
-        useLiveStreamStore.getState().ingestEvent(targetSessionId, liveEvent, envelopeAgentId);
+        useLiveStreamStore.getState().ingestEvent(targetSessionId, liveEvent, envelopeEmployeeId);
 
         return true;
       }
@@ -139,10 +139,10 @@ export const useLiveStreamEnvelopeEvents = (params: UseLiveStreamEnvelopeEventsP
               : null,
         });
         if (snapshotPayload) {
-          const snapshotAgentId =
-            typeof envelope?.agentId === 'string' && envelope.agentId.trim().length > 0
-              ? envelope.agentId.trim()
-              : (agentId ?? resolvedAgent?.id ?? undefined);
+          const snapshotEmployeeId =
+            typeof envelope?.employeeId === 'string' && envelope.employeeId.trim().length > 0
+              ? envelope.employeeId.trim()
+              : (employeeId ?? resolvedAgent?.id ?? undefined);
 
           const snapshotList = Array.isArray(snapshotPayload)
             ? snapshotPayload
@@ -156,7 +156,7 @@ export const useLiveStreamEnvelopeEvents = (params: UseLiveStreamEnvelopeEventsP
               snapshotToLiveStreamEvent(
                 snapshot,
                 trackedSessionId,
-                snapshotAgentId ?? snapshot.agentId ?? agentId ?? resolvedAgent?.id ?? ''
+                snapshotEmployeeId ?? snapshot.employeeId ?? employeeId ?? resolvedAgent?.id ?? ''
               )
             )
             .filter((entry): entry is LiveStream => Boolean(entry));
@@ -167,7 +167,7 @@ export const useLiveStreamEnvelopeEvents = (params: UseLiveStreamEnvelopeEventsP
           if (normalizedSnapshots.length > 0) {
             useLiveStreamStore
               .getState()
-              .hydrateStreams(trackedSessionId, normalizedSnapshots, snapshotAgentId ?? undefined);
+              .hydrateStreams(trackedSessionId, normalizedSnapshots, snapshotEmployeeId ?? undefined);
             debugLogToMain('hydrateStreams called', {
               sessionId: trackedSessionId,
               streamCount: normalizedSnapshots.length,
@@ -179,7 +179,7 @@ export const useLiveStreamEnvelopeEvents = (params: UseLiveStreamEnvelopeEventsP
 
       return false;
     },
-    [agentId, resolvedAgent?.id, serializeEvent]
+    [employeeId, resolvedAgent?.id, serializeEvent]
   );
 
   return { handleLiveStreamEnvelopeEvent };

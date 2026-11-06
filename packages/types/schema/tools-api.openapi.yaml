@@ -124,9 +124,9 @@ paths:
                     type: "actions"
                 total: 2
 
-  /agents/{agentId}/tools/execute:
+  /agents/{employeeId}/tools/execute:
     parameters:
-      - name: agentId
+      - name: employeeId
         in: path
         required: true
         schema:
@@ -154,7 +154,7 @@ paths:
 
         | Variable | Description |
         |----------|-------------|
-        | `AGLIT_AGENT_ID` | Agent executing the tool |
+        | `AGLIT_EMPLOYEE_ID` | Agent executing the tool |
         | `AGLIT_SESSION_ID` | Session ID for log grouping |
         | `AGLIT_SERVER_PORT` | Express server port |
         | `AGLIT_API_URL` | Full API base URL |
@@ -181,7 +181,7 @@ paths:
                       x_aglit_ai_tool_reason: "Docs demo: speak text"
                   context:
                     sessionId: "session-xyz"
-                    agentId: "root-agent"
+                    employeeId: "root-agent"
                   _meta:
                     sessionId: "session-xyz"
                     conversationSessionId: "session-xyz"
@@ -197,7 +197,7 @@ paths:
                       x_aglit_ai_tool_reason: "Docs example execution"
                   context:
                     sessionId: "docs-session"
-                    agentId: "root-agent"
+                    employeeId: "root-agent"
                   _meta:
                     sessionId: "docs-session"
               terminalApprovalWithImage:
@@ -216,7 +216,7 @@ paths:
                       x_aglit_ai_tool_approval_image: "/session-assets/root-agent/docs-session/proofs/mobile-current.png"
                   context:
                     sessionId: "docs-session"
-                    agentId: "root-agent"
+                    employeeId: "root-agent"
               createChat:
                 summary: Create a chat session via tool execution
                 value:
@@ -226,12 +226,12 @@ paths:
                     name: "p1_system_create_chat"
                     arguments:
                       initial_text: "Spin up a chat that triages my PagerDuty incidents."
-                      agent_id: "root-agent"
+                      employee_id: "root-agent"
                       context: "You are the hidden incident orchestration guide."
                       x_aglit_ai_tool_reason: "Docs example: create chat"
                   context:
                     sessionId: "docs-session"
-                    agentId: "root-agent"
+                    employeeId: "root-agent"
                   _meta:
                     sessionId: "docs-session"
               followUpChat:
@@ -243,13 +243,13 @@ paths:
                     name: "p1_system_send_follow_up_chat"
                     arguments:
                       follow_up_text: "Summarize any open incidents."
-                      agent_id: "root-agent"
+                      employee_id: "root-agent"
                       session_id: "{{sessionId}}"
                       history_limit: 20
                       x_aglit_ai_tool_reason: "Docs example: follow-up chat"
                   context:
                     sessionId: "docs-session"
-                    agentId: "root-agent"
+                    employeeId: "root-agent"
                   _meta:
                     sessionId: "docs-session"
               browserTool:
@@ -265,7 +265,7 @@ paths:
                       x_aglit_ai_tool_reason: "Load example page"
                   context:
                     sessionId: "session-xyz"
-                    agentId: "root-agent"
+                    employeeId: "root-agent"
                   _meta:
                     sessionId: "session-xyz"
                     stream: false
@@ -795,7 +795,7 @@ components:
                   description: A concise, specific description of what this tool call will accomplish. Describe the actual action and purpose, not just "Using a tool". Examples - "Searching for Journal pages in Notion", "Navigating to news.yahoo.com to find today's headlines", "Reading the user's calendar events for today".
                 x_aglit_ai_tool_approval_image:
                   type: string
-                  description: Optional contextual image that should reference a recent, nonblank, existing /session-assets/<agentId>/<sessionId>/... image from the exact executing agent/session. Strongly recommended when it helps the user understand the action, especially in phone notifications, but omission never blocks creation of the approval. When valid, it is shown above the normal approval preview and attached to mobile approval notifications.
+                  description: Optional contextual image that should reference a recent, nonblank, existing /session-assets/<employeeId>/<sessionId>/... image from the exact executing agent/session. Strongly recommended when it helps the user understand the action, especially in phone notifications, but omission never blocks creation of the approval. When valid, it is shown above the normal approval preview and attached to mobile approval notifications.
               required: [x_aglit_ai_tool_reason]
               additionalProperties: true
           required: [name, arguments]
@@ -806,7 +806,7 @@ components:
             sessionId:
               type: string
               description: Session ID for log grouping
-            agentId:
+            employeeId:
               type: string
               description: Agent executing the tool
         _meta:
@@ -1358,7 +1358,7 @@ components:
           schema:
             type: object
             properties:
-              agentId:
+              employeeId:
                 type: string
                 description: Agent ID
               publicChatUrl:
@@ -1370,27 +1370,27 @@ components:
               status:
                 type: string
                 enum: [published]
-            required: [agentId, publicChatUrl, status]
+            required: [employeeId, publicChatUrl, status]
 
         - name: Unpublish Public Chat
           description: Unpublish an agent's public chat to disable external access
           schema:
             type: object
             properties:
-              agentId:
+              employeeId:
                 type: string
                 description: Agent ID
               status:
                 type: string
                 enum: [unpublished]
-            required: [agentId, status]
+            required: [employeeId, status]
 
         - name: Create API Key
           description: Create a new API key for an agent
           schema:
             type: object
             properties:
-              agentId:
+              employeeId:
                 type: string
                 description: Agent ID
               keyId:
@@ -1406,7 +1406,7 @@ components:
                 type: string
                 format: date-time
                 description: When the key was created
-            required: [agentId, keyId, name, key, createdAt]
+            required: [employeeId, keyId, name, key, createdAt]
 
     codeDebuggerToolOutput:
       description: |

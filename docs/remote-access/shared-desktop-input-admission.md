@@ -4,7 +4,7 @@ A device desktop has one registered producer. A chat viewer's agent metadata doe
 not transfer ownership of that producer. Device authorization remains in the
 consolidated remote middleware and the verified worker boundary.
 
-CreateSession requires an explicit agentId. The generated client must retain it,
+CreateSession requires an explicit employeeId. The generated client must retain it,
 and the Worker must not substitute a workspace's primary agent. These existing
 changes landed in b0b00ce38 and must run together across the client, Worker, and
 desktop runtime. Rewriting the agent only during publisher orchestration is not
@@ -57,10 +57,10 @@ The read-only production deployment listing identifies Worker
 `cee3179c-7cea-4c28-a221-5e36165e19a9` as the latest 100% deployment,
 created September 12 at 18:18:51 UTC. Inspection of the downloaded, currently
 served Worker confirms CreateSession chooses
-`generatedWorkspace.primaryAssistantAgentId || body.agentId || "root-agent"`.
+`generatedWorkspace.primaryAssistantEmployeeId || body.employeeId || "root-agent"`.
 Thus a supplied Agle identity can be replaced by workspace-primary Mike.
 
-The local b0b00ce38 change (September 12, 22:57 UTC) requires explicit agentId
+The local b0b00ce38 change (September 12, 22:57 UTC) requires explicit employeeId
 in the schema, retains it in the generated client's request body keys, and uses
 only the submitted agent in the Worker. Release timing alone was insufficient
 evidence; inspecting served code confirmed the old precedence. This establishes
@@ -75,7 +75,7 @@ also require conversion to CSS coordinates before interpreting a failed click.
 
 A later real product check against the existing runtime visibly focused Chrome
 and entered `AGLI62-local-control-1815` in its address field. The local Worker
-registered the viewer with `agentId: aglit-agle-agent`. This proves click/text
+registered the viewer with `employeeId: aglit-agle-agent`. This proves click/text
 delivery, but not uninterrupted control: the viewer automatically reconnected
 while the product stream identity stayed unchanged. Correlate each action with
 the SFU session active at that moment, not the first registration in the tab.
@@ -158,7 +158,7 @@ retention check, not the full crash/recovery, dispatch-ACK, or agent-switching g
 
 Before a Public API rollout, inventory every still-served managed publisher's
 create-session request capability. The retained September 12 publisher omits
-`agentId`, while the corrected Worker requires it. Use a matched supported
+`employeeId`, while the corrected Worker requires it. Use a matched supported
 runtime/web/API rollout and verify retained sessions plus fresh bootstrap; do
 not restore the workspace-primary fallback. This compatibility gate and explicit
 rollout authorization are separate from the unfinished local runtime gate.

@@ -26,7 +26,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.base_path = "http://127.0.0.1:49217".to_string();
 
     let body = CreateChatRequest {
-        agent_id: Some("root-agent".to_string()),
+        employee_id: Some("root-agent".to_string()),
         initial_text: Some("Hello from aglit-ai-sdk-rust".to_string()),
         ..Default::default()
     };

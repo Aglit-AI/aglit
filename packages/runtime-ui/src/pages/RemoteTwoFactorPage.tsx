@@ -1,596 +1,164 @@
-import { MobilePairingComputerSelector } from '../components/aglit/MobileComputerEmployees';
-import { authenticateRemoteDevicePairing, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
-import { useTypedTranslation } from '@/i18n';
-
-import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
-
-import { CheckCircle2, Loader2 } from 'lucide-react';
-
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Loader2, CheckCircle2 } from 'lucide-react';
+import { authenticateRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
+import { getNativeRemoteBootstrapKeys, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { runtimeAPI } from '../api/runtime-api';
-import { TwoFactorHeader } from '../components/shared/TwoFactorHeader';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
-import { loadRemoteDeviceInventory } from '../stores/remoteDeviceInventory';
-import {
-  getRemoteDeviceId,
-  getRemoteSessionClientId,
-} from '../config/api';
+import { TwoFactorHeader } from '../components/shared/TwoFactorHeader';
+import { getRemoteDeviceId, getRemoteSessionClientId, getRemoteUserEmail } from '../config/api';
 import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticatedAccount';
-import { authenticateRemoteSurface, checkRemoteSurfaceAuth } from '../utils/remoteSurfaceAuthApi';
-
-interface TwoFactorChallengePayload {
-  challengeId: string;
-  deviceLabel: string;
-  userAgentSummary: string | null;
-  createdAt: string;
-  expiresAt: string;
-}
-
-const TWO_FACTOR_CODE_LENGTH = 6;
-
-const authPayloadString = (value: unknown): string | null =>
-  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-
-const mapPlatformLabel = (platform: string): string | null => {
-  const value = platform.toLowerCase();
-  if (value.includes('mac')) return 'Mac';
-  if (value.includes('win')) return 'Windows';
-  if (value.includes('iphone')) return 'iPhone';
-  if (value.includes('ipad')) return 'iPad';
-  if (value.includes('ipod')) return 'iOS';
-  if (value.includes('android')) return 'Android';
-  if (value.includes('linux')) return 'Linux';
-  if (value.includes('cros')) return 'ChromeOS';
-  return platform.trim() || null;
-};
-
-const detectBrowserLabel = (userAgent: string): string | null => {
-  const value = userAgent.toLowerCase();
-  if (value.includes('edg/')) return 'Edge';
-  if (value.includes('crios/')) return 'Chrome iOS';
-  if (value.includes('fxios/')) return 'Firefox iOS';
-  if (value.includes('firefox/')) return 'Firefox';
-  if (value.includes('chrome/')) return 'Chrome';
-  if (value.includes('safari/')) return 'Safari';
-  if (value.includes('opera') || value.includes('opr/')) return 'Opera';
-  return null;
-};
-
-const buildDefaultDeviceLabel = (fallbackLabel: string): string => {
-  if (typeof navigator === 'undefined') {
-    return fallbackLabel;
-  }
-
-  const userAgent = navigator.userAgent ?? '';
-  const platformSource =
-    (navigator as any).userAgentData?.platform ?? navigator.platform ?? navigator.userAgent ?? '';
-
-  const platformLabel =
-    typeof platformSource === 'string' && platformSource.trim().length > 0
-      ? mapPlatformLabel(platformSource.trim())
-      : null;
-  const browserLabel = detectBrowserLabel(userAgent);
-
-  const parts = [platformLabel, browserLabel].filter(
-    (part): part is string => typeof part === 'string' && part.trim().length > 0
-  );
-
-  const unique = Array.from(new Set(parts));
-  return unique.length > 0 ? unique.join(' · ') : fallbackLabel;
-};
-
-/**
- * Detect if we're running inside a React Native WebView.
- */
-const detectMobileEmbed = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const bridge = (window as any).ReactNativeWebView;
-  return typeof bridge?.postMessage === 'function';
-};
-
-/**
- * Post a message to React Native WebView if available.
- */
-const postToMobile = (message: Record<string, unknown>): void => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  const bridge = (window as any).ReactNativeWebView;
-  if (typeof bridge?.postMessage === 'function') {
-    try {
-      bridge.postMessage(JSON.stringify(message));
-    } catch (error) {
-      console.warn('[RemoteTwoFactor] Failed to post message to mobile:', error);
-    }
-  }
-};
+import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
+import { requestAccountDeviceApprovals, findAcceptedDevice, routeToAcceptedDevice,
+  waitForAcceptedNativeScope, takePendingDeviceApproval, clearPendingDeviceApproval,
+  type DeviceApprovalChallenge, type AcceptedDeviceApproval } from '../utils/accountDeviceApproval';
 
 interface RemoteTwoFactorPageProps {
-  targetDeviceName?: string;
-  /** Optional callback for when 2FA completes successfully (used when embedded) */
-  onComplete?: (result: {
-    sessionToken: string;
-    sessionId: string;
-    publicKeyBase64?: string;
-  }) => void;
-  /** Optional external public key (generated by mobile app) */
-  externalPublicKey?: string;
+  targetDeviceName?: string; externalPublicKey?: string;
+  onComplete?(result: { sessionToken: string; sessionId: string; publicKeyBase64?: string }): void;
 }
+const postToMobile = (message: Record<string, unknown>) => {
+  const bridge = (window as any).ReactNativeWebView;
+  if (typeof bridge?.postMessage === 'function') bridge.postMessage(JSON.stringify(message));
+};
 
-/**
- * RemoteTwoFactorPage - Standalone 2FA verification page for Anywhere Access
- *
- * This page can be used:
- * 1. As a standalone page at /remote-access/two-factor
- * 2. Embedded in a mobile WebView for API-level 2FA
- * 3. As a component within other pages
- *
- * When an external public key is provided (from mobile), it skips browser
- * keypair generation and uses the provided key instead.
- */
-export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDeviceName }: RemoteTwoFactorPageProps) {
-  const { t } = useTypedTranslation();
-  const twoFactorCodeInputId = useId();
-  const clientInstanceIdRef = useRef(getRemoteSessionClientId());
-  const deviceLabelRef = useRef<string | null>(null);
-  const isMobileEmbed = useRef(detectMobileEmbed());
+/** The entered code identifies the accepting device; the old route cannot choose its issuer. */
+export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwoFactorPageProps) {
+  const [stage, setStage] = useState<'loading' | 'entry' | 'connecting' | 'complete' | 'error' | 'cancelled'>('loading');
+  const [challenges, setChallenges] = useState<DeviceApprovalChallenge[]>([]);
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const generation = useRef(0);
+  const account = useRef<string | null>(null);
+  const completed = useRef(onComplete); completed.current = onComplete;
+  const stageRef = useRef(stage); stageRef.current = stage;
+  const initializedScope = useRef<string | null>(null);
+  const destination = getRemoteDeviceId();
+  const scope = JSON.stringify([destination, getRemoteUserEmail(), (window as any).__AGLIT_NATIVE_SESSION_SCOPE__]);
 
-  // 2FA state
-  const [twoFactorChallenge, setTwoFactorChallenge] = useState<TwoFactorChallengePayload | null>(
-    null
-  );
-  const [twoFactorCode, setTwoFactorCode] = useState('');
-  const [twoFactorDeviceLabel, setTwoFactorDeviceLabel] = useState(() =>
-    buildDefaultDeviceLabel(t('dialogs.remoteDevice.unnamedDevice'))
-  );
-  const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
-  const [verifyingTwoFactor, setVerifyingTwoFactor] = useState(false);
-  const [requestingNewCode, setRequestingNewCode] = useState(false);
-  const [isComplete, setIsComplete] = useState(false);
-  const [isInitializing, setIsInitializing] = useState(true);
-  const [namedTarget, setNamedTarget] = useState<{ deviceId: string; name: string } | null>(null);
-  const selectedDeviceId = getRemoteDeviceId();
-  const targetName = targetDeviceName?.trim() ||
-    (namedTarget?.deviceId === selectedDeviceId ? namedTarget.name : null);
-
-
-  // Request 2FA challenge on mount
-  const runSessionValidation = useCallback(
-    async (options?: { silent?: boolean; resetChallenge?: boolean }) => {
-      const silent = options?.silent ?? false;
-      if (!silent) {
-        setIsInitializing(true);
-      }
-
-      try {
-        const headers: Record<string, string> = {};
-
-        const account = await fetchRemoteAuthenticatedAccountEmail();
-
-        const deviceId = getRemoteDeviceId();
-        void loadRemoteDeviceInventory().then(inventory => {
-          const target = inventory.devices?.find(device => device.deviceId === deviceId);
-          if (target?.deviceName?.trim() && deviceId) {
-            setNamedTarget({ deviceId, name: target.deviceName.trim() });
-          }
-        }).catch(() => {});
-        let { ok, payload } = await checkRemoteSurfaceAuth({
-          deviceId,
-          pairDevice: Boolean(deviceId),
-          resetChallenge: options?.resetChallenge === true,
-          headers,
-        });
-        if (ok && payload?.requiresTwoFactor === true && deviceId &&
-          options?.resetChallenge !== true && hasRemoteClientEnrollment(deviceId, account)) {
-          const enrolled = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
-            clientInstanceId: clientInstanceIdRef.current, authenticatedEmail: account,
-            logPrefix: '[RemoteTwoFactor enrollment]',
-            externalSigningPublicKey: externalPublicKey || null,
-            request: async (authBody, { requestNonce }) => {
-              if (!authBody.enrollment) return null;
-              const result = await authenticateRemoteSurface({ deviceId, body: { ...authBody, deviceId }, bootstrapNonce: requestNonce });
-              return result.ok ? result.payload : null;
-            },
-          });
-          if (enrolled) { payload = enrolled.payload as typeof payload; ok = true; }
-        }
-
-        const payloadSessionToken = authPayloadString(payload?.sessionToken);
-        const payloadSessionId = authPayloadString(payload?.sessionId);
-        const [encryptionKeyInfo, signingReady] = await Promise.all([
-          runtimeAPI.getSecurityEncryptionKeyInfo().catch(() => null),
-          runtimeAPI.hasSecuritySigningKey().catch(() => false),
-        ]);
-        const hasClientKeys = Boolean(encryptionKeyInfo?.publicKeyBase64 && signingReady);
-        if (ok && payload?.authenticated && payloadSessionToken && payloadSessionId && hasClientKeys) {
-          // Only a complete runtime session can finish 2FA. Public host/account
-          // authentication alone intentionally carries no runtime credentials.
-          await runtimeAPI.applySecurityBootstrapPayload(payload, {
-            logPrefix: '[RemoteTwoFactor]',
-          });
-          await runtimeAPI.waitForSecurityCredentialUpdate();
-          setIsComplete(true);
-          if (onComplete) {
-            onComplete({
-              sessionToken: payloadSessionToken,
-              sessionId: payloadSessionId,
-            });
-          }
-          postToMobile({
-            type: 'TWO_FACTOR_ALREADY_AUTHENTICATED',
-            payload: {
-              sessionToken: payloadSessionToken,
-              sessionId: payloadSessionId,
-            },
-          });
-          return;
-        }
-
-        let challengePayload = payload;
-        if (ok && payload?.authenticated && (!payloadSessionToken || !payloadSessionId || !hasClientKeys)) {
-          // The public account is valid but this browser still needs a device-bound
-          // runtime session. Bind its current keys once to obtain the real challenge;
-          // do not bounce back to the parent with empty session values.
-          const useExternalKey =
-            typeof externalPublicKey === 'string' && externalPublicKey.length > 0;
-          const authResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
-            clientInstanceId: clientInstanceIdRef.current,
-            logPrefix: '[RemoteTwoFactor]',
-            externalSigningPublicKey: useExternalKey ? externalPublicKey : null,
-            request: async (authBody, { requestNonce }) => {
-              const authResponse = await authenticateRemoteSurface({
-                deviceId,
-                bootstrapNonce: requestNonce,
-                body: {
-                  ...authBody,
-                  ...(deviceId ? { deviceId } : {}),
-                },
-              });
-              challengePayload = authResponse.payload;
-              return authResponse.ok ? authResponse.payload : null;
-            },
-          });
-          const bootstrapSessionToken = authResult?.bootstrap?.sessionToken ?? null;
-          const bootstrapSessionId = authResult?.bootstrap?.sessionId ?? null;
-          if (bootstrapSessionToken && bootstrapSessionId) {
-            setIsComplete(true);
-            const result = {
-              sessionToken: bootstrapSessionToken,
-              sessionId: bootstrapSessionId,
-              publicKeyBase64: useExternalKey ? externalPublicKey : undefined,
-            };
-            onComplete?.(result);
-            postToMobile({ type: 'TWO_FACTOR_ALREADY_AUTHENTICATED', payload: result });
-            return;
-          }
-        }
-
-        if (challengePayload?.requiresTwoFactor && challengePayload?.challenge) {
-          setTwoFactorChallenge(challengePayload.challenge as TwoFactorChallengePayload);
-        }
-      } catch (error) {
-        console.error('[RemoteTwoFactor] Session validation failed:', error);
-        setTwoFactorError(t('security.twoFactor.connectionFailed'));
-      } finally {
-        setIsInitializing(false);
-      }
-    },
-    [externalPublicKey, onComplete, t]
-  );
-
-  useEffect(() => {
-    runSessionValidation();
-  }, [runSessionValidation]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    let timerId: number | null = null;
-    let usingInterval = false;
-
-    if (!isComplete) {
-      if (!twoFactorChallenge) {
-        const safeDelay = Math.max(5000, 2000);
-        // Poll periodically until a challenge is issued so the code appears without manual refresh.
-        usingInterval = true;
-        timerId = window.setInterval(() => {
-          void runSessionValidation({ silent: true });
-        }, safeDelay);
-      } else {
-        // Refresh shortly before the challenge expires to surface the next code.
-        const expiresAt = Date.parse(twoFactorChallenge.expiresAt);
-        if (!Number.isNaN(expiresAt)) {
-          const timeUntilExpiry = expiresAt - Date.now();
-          const safeDelay = Math.max(timeUntilExpiry - 3000, 2000);
-          timerId = window.setTimeout(() => {
-            void runSessionValidation({ silent: true });
-          }, safeDelay);
-        }
-      }
-    }
-
-    return () => {
-      if (timerId !== null) {
-        if (usingInterval) {
-          window.clearInterval(timerId);
-        } else {
-          window.clearTimeout(timerId);
-        }
-      }
-    };
-  }, [twoFactorChallenge, runSessionValidation, isComplete]);
-
-  const handleTwoFactorCodeChange = useCallback((value: string) => {
-    const digits = value.replace(/\D/g, '').slice(0, TWO_FACTOR_CODE_LENGTH);
-    setTwoFactorCode(digits);
-    setTwoFactorError(null);
+  const cancel = useCallback(() => {
+    generation.current++; clearPendingDeviceApproval(); account.current = null;
+    setCode(''); setChallenges([]); setError(''); setStage('cancelled');
+    postToMobile({ type: 'mobileBackTapped' });
+    if (!(window as any).ReactNativeWebView) window.history.back();
   }, []);
 
-  const handleTwoFactorDeviceLabelChange = useCallback((value: string) => {
-    setTwoFactorDeviceLabel(value);
-  }, []);
-
-  const handleResendTwoFactor = useCallback(async () => {
-    setRequestingNewCode(true);
-    setTwoFactorError(null);
-
-    try {
-      await runSessionValidation({ silent: true, resetChallenge: true });
-      setTwoFactorCode('');
-    } catch (error) {
-      console.error('[RemoteTwoFactor] Failed to request new code:', error);
-      setTwoFactorError(t('security.twoFactor.requestNewCodeFailed'));
-    } finally {
-      setRequestingNewCode(false);
-    }
-  }, [runSessionValidation]);
-
-  const handleSubmitTwoFactor = useCallback(
-    async (event?: FormEvent<HTMLFormElement>) => {
-      event?.preventDefault();
-      if (!twoFactorChallenge) {
-        void runSessionValidation();
-        return;
-      }
-
-      const digits = twoFactorCode.replace(/\D/g, '').slice(0, TWO_FACTOR_CODE_LENGTH);
-      if (digits.length !== TWO_FACTOR_CODE_LENGTH) {
-        setTwoFactorError(t('security.twoFactor.enterSixDigitCode'));
-        return;
-      }
-
-      const resolvedLabel =
-        twoFactorDeviceLabel.trim().length > 0
-          ? twoFactorDeviceLabel.trim()
-          : buildDefaultDeviceLabel(t('dialogs.remoteDevice.unnamedDevice'));
-      deviceLabelRef.current = resolvedLabel;
-
-      try {
-        setVerifyingTwoFactor(true);
-        setTwoFactorError(null);
-
-        const useExternalKey =
-          typeof externalPublicKey === 'string' && externalPublicKey.length > 0;
-
-        const clientInstanceId = clientInstanceIdRef.current;
-        const deviceId = getRemoteDeviceId();
-        const account = await fetchRemoteAuthenticatedAccountEmail();
-        if (!deviceId || !account) throw new Error('An authenticated account and target computer are required for pairing.');
-        let payload: any = null;
-        const authResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
-          clientInstanceId, authenticatedEmail: account, useSharedClientIdentity: !useExternalKey,
-          logPrefix: '[RemoteTwoFactor]',
-          externalSigningPublicKey: useExternalKey ? externalPublicKey : null,
-          request: async (authBody, { requestNonce }) => {
-            return authenticateRemoteDevicePairing({
-              code: digits,
-              binding: { deviceId, authenticatedEmail: account, challengeId: twoFactorChallenge.challengeId,
-                clientInstanceId, clientSigningPublicKey: authBody.signingPublicKey,
-                clientEncryptionPublicKey: authBody.encryptionPublicKey },
-              request: async pairing => {
-                const authResponse = await authenticateRemoteSurface({
-                  deviceId,
-                  bootstrapNonce: requestNonce,
-                  headers: { 'X-Aglit-Device-Label': resolvedLabel },
-                  body: { ...authBody, signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? 'Ed25519', challengeId: twoFactorChallenge.challengeId,
-                    deviceLabel: resolvedLabel, deviceId, pairing },
-                });
-                payload = authResponse.payload;
-                return authResponse.ok ? authResponse.payload : null;
-              },
-            });
+  const finish = useCallback(async (approval: AcceptedDeviceApproval, current: () => boolean) => {
+    await waitForAcceptedNativeScope(approval.deviceId, current);
+    if (!current()) return;
+    const nativeKeys = isNativeRemoteSessionContext() ? await getNativeRemoteBootstrapKeys() : null;
+    if (!current()) return;
+    if (getRemoteSessionClientId() !== approval.clientInstanceId)
+      throw Error('The client identity changed. Request a new code.');
+    const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
+      clientInstanceId: approval.clientInstanceId, authenticatedEmail: approval.account,
+      useSharedClientIdentity: !isNativeRemoteSessionContext(),
+      externalSigningPublicKey: nativeKeys?.signingKeyInfo.publicKeyBase64 ?? externalPublicKey ?? null,
+      externalSigningKeyAlgorithm: nativeKeys?.signingKeyInfo.algorithm,
+      logPrefix: '[RemoteTwoFactor accepted device]',
+      request: async (body, { requestNonce }) => {
+        if (!current() || body.signingPublicKey !== approval.signingPublicKey ||
+            body.encryptionPublicKey !== approval.encryptionPublicKey) throw Error('Approval identity changed.');
+        return authenticateRemoteDevicePairing({ code: '', prepared: approval.prepared,
+          binding: { deviceId: approval.deviceId, authenticatedEmail: approval.account,
+            challengeId: approval.challengeId, clientInstanceId: approval.clientInstanceId,
+            clientSigningPublicKey: body.signingPublicKey, clientEncryptionPublicKey: body.encryptionPublicKey },
+          request: async pairing => {
+            if (!current()) throw Error('Approval canceled.');
+            const response = await authenticateRemoteSurface({ deviceId: approval.deviceId,
+              includeRemoteSessionToken: false, bootstrapNonce: requestNonce,
+              body: { ...body, deviceId: approval.deviceId, challengeId: approval.challengeId, pairing } });
+            if (!current()) throw Error('Approval canceled.');
+            if (!response.ok) throw Error('The accepted device could not finish verification. Request a new code.');
+            return response.payload;
           },
         });
-        payload = authResult?.payload ?? payload;
+      },
+    });
+    if (!current()) return;
+    if (!result?.bootstrap?.sessionId || !result.bootstrap.sessionToken) throw Error('The device did not finish verification.');
+    clearPendingDeviceApproval(); setCode(''); setStage('complete');
+    const value = { sessionId: result.bootstrap.sessionId, sessionToken: result.bootstrap.sessionToken,
+      publicKeyBase64: approval.signingPublicKey };
+    completed.current?.(value);
+    postToMobile({ type: 'TWO_FACTOR_COMPLETE', deviceId: approval.deviceId, payload: value });
+  }, [externalPublicKey]);
 
-        if (authResult?.bootstrap && payload?.authenticated) {
-          const sessionToken =
-            authResult?.bootstrap?.sessionToken ?? authPayloadString(payload.sessionToken);
-          const sessionId =
-            authResult?.bootstrap?.sessionId ?? authPayloadString(payload.sessionId);
-
-          if (
-            !payload.serverEncryptionPublicKey ||
-            typeof payload.serverEncryptionPublicKey !== 'string'
-          ) {
-            setTwoFactorError(t('security.twoFactor.serverKeyError'));
-            setVerifyingTwoFactor(false);
-            return;
-          }
-
-          setTwoFactorCode('');
-          setTwoFactorError(null);
-          setIsComplete(true);
-
-          // Notify completion
-          const result = {
-            sessionToken: sessionToken || '',
-            sessionId: sessionId || '',
-            publicKeyBase64: useExternalKey ? externalPublicKey : undefined,
-          };
-
-          if (onComplete) {
-            onComplete(result);
-          }
-
-          // Post to mobile WebView
-          postToMobile({
-            type: 'TWO_FACTOR_COMPLETE',
-            payload: result,
-          });
-
-          return;
-        }
-
-        const reason = payload?.reason ?? null;
-        const errorMessage = authPayloadString(payload?.message);
-        if (reason === 'invalid_code') {
-          setTwoFactorError(errorMessage ?? t('security.twoFactor.invalidCode'));
-        } else if (
-          reason === 'challenge_expired' ||
-          reason === 'challenge_not_found' ||
-          reason === 'challenge_revoked'
-        ) {
-          setTwoFactorError(errorMessage ?? t('security.twoFactor.codeExpired'));
-          void runSessionValidation({ silent: true });
-        } else {
-          setTwoFactorError(errorMessage ?? t('security.twoFactor.verificationFailed'));
-        }
-      } catch (error) {
-        console.error('Failed to verify two-factor code:', error);
-        setTwoFactorError(t('security.twoFactor.verificationFailed'));
-      } finally {
-        setVerifyingTwoFactor(false);
+  useEffect(() => {
+    if (initializedScope.current === scope && ['entry', 'complete', 'cancelled'].includes(stageRef.current)) return;
+    initializedScope.current = scope;
+    const epoch = ++generation.current;
+    const controller = new AbortController();
+    const current = () => generation.current === epoch && !controller.signal.aborted;
+    setStage('loading'); setError('');
+    void (async () => {
+      const email = await fetchRemoteAuthenticatedAccountEmail({ isCurrent: current });
+      if (!current()) return;
+      if (!email) throw Error('Sign in to Aglit before approving this device.');
+      account.current = email;
+      const accepted = destination ? takePendingDeviceApproval(email, destination) : null;
+      if (accepted) {
+        setStage('connecting'); await finish(accepted, current); return;
       }
-    },
-    [
-      runSessionValidation,
-      twoFactorChallenge,
-      twoFactorCode,
-      twoFactorDeviceLabel,
-      externalPublicKey,
-      onComplete,
-    ]
-  );
+      const pending = await requestAccountDeviceApprovals(email, destination, current);
+      if (current()) { setChallenges(pending); setStage('entry'); }
+    })().catch(failure => {
+      if (current()) { clearPendingDeviceApproval(); setError(failure instanceof Error ? failure.message : 'Unable to request approval.'); setStage('error'); }
+    });
+    return () => { controller.abort(); generation.current++; };
+  }, [scope, destination, finish, retry]);
 
-  // Show loading state
-  if (isInitializing) {
-    return (
-      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950">
-        <div className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-6 py-4 text-sm text-neutral-600 shadow-sm">
-          <Loader2 className="h-5 w-5 animate-spin" />
-          {t('security.twoFactor.connecting')}
-        </div>
+  const submit = async () => {
+    if (busy || code.length !== 6 || !account.current) return;
+    const epoch = generation.current; const current = () => generation.current === epoch;
+    setBusy(true); setError('');
+    try {
+      const accepted = await findAcceptedDevice(account.current, challenges, code, current);
+      if (!current()) return;
+      setStage('connecting');
+      if (accepted.deviceId !== destination) { routeToAcceptedDevice(accepted); return; }
+      await finish(accepted, current);
+    } catch (failure) {
+      if (current()) { setStage('entry'); setError(failure instanceof Error ? failure.message : 'Unable to verify the code.'); }
+    } finally { if (current()) setBusy(false); }
+  };
+
+  return <div className="safe-area-container flex min-h-screen items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950">
+    <form data-aglit-auth-challenge={stage === 'entry' ? 'true' : undefined}
+      className="w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white p-8"
+      onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <TwoFactorHeader title={stage === 'complete' ? 'Device verified' : 'Verify this device'}
+        description="Approve sign-in on any available device, then enter its security code. Aglit connects to the device that approved." />
+      {stage === 'entry' && <OneTimeCodeField inputId="device-approval-code" label="Security code" value={code}
+        onChange={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
+        disabled={busy} resendDisabled={busy} resending={busy}
+        resendLabel="Send new code" resendPendingLabel="Sending…"
+        onResend={() => {
+          if (!account.current || busy) return;
+          const epoch = generation.current; const current = () => generation.current === epoch;
+          setBusy(true); setCode('');
+          void requestAccountDeviceApprovals(account.current, destination, current, true)
+            .then(value => { if (current()) { setChallenges(value); setError(''); } })
+            .catch(failure => { if (current()) setError(failure instanceof Error ? failure.message : 'Unable to request a new code.'); })
+            .finally(() => { if (current()) setBusy(false); });
+        }}
+        labelClassName="text-neutral-500" resendClassName="text-neutral-600"
+        inputClassName="border-neutral-200 bg-neutral-50 text-neutral-950" />}
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {stage === 'cancelled' && <p role="status">Sign-in canceled.</p>}
+      {stage === 'complete' && <CheckCircle2 className="mx-auto text-emerald-600" />}
+      {(stage === 'loading' || stage === 'connecting') && <div role="status" className="flex items-center gap-3 text-sm text-neutral-600">
+        <Loader2 className="h-5 w-5 animate-spin" />{stage === 'connecting' ? 'Verifying the accepting device…' : 'Requesting device approval…'}
+      </div>}
+      <div className="flex justify-end gap-3">
+        {stage !== 'complete' && stage !== 'cancelled' && <button type="button" disabled={busy || stage === 'connecting'} onClick={cancel}
+          className="rounded-full border border-neutral-200 px-5 py-3 text-sm disabled:opacity-50">Cancel</button>}
+        {stage === 'entry' && <button type="submit" disabled={busy || code.length !== 6}
+          className="rounded-full bg-neutral-950 px-5 py-3 text-sm text-white disabled:opacity-50">{busy ? 'Verifying…' : 'Verify and connect'}</button>}
+        {stage === 'error' && <button type="button" onClick={() => setRetry(value => value + 1)}
+          className="rounded-full bg-neutral-950 px-5 py-3 text-sm text-white">Try again</button>}
       </div>
-    );
-  }
-
-  // Show success state
-  if (isComplete) {
-    return (
-      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950">
-        <div className="w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white p-8 shadow-[0_24px_80px_-42px_rgba(15,23,42,0.38)]">
-          <div className="flex flex-col items-center gap-4 text-center">
-            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
-              <CheckCircle2 className="h-7 w-7" />
-            </span>
-            <div className="space-y-2">
-              <h1 className="text-xl font-semibold text-neutral-950">
-                {t('security.twoFactor.deviceVerified')}
-              </h1>
-              <p className="text-sm text-neutral-600">{t('security.twoFactor.deviceAuthorized')}</p>
-            </div>
-          </div>
-          {!isMobileEmbed.current && (
-            <p className="text-center text-xs text-neutral-500">
-              {t('security.twoFactor.closeWindow')}
-            </p>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // Show 2FA form
-  return (
-    <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950">
-      <div className="w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white p-8 shadow-[0_24px_80px_-42px_rgba(15,23,42,0.38)]">
-        <TwoFactorHeader title={t('security.twoFactor.verifyDevice')} description={targetName
-          ? t('security.twoFactor.enterCodeForDeviceDescription', { deviceName: targetName })
-          : t('security.twoFactor.enterCodeDescription')} />
-        <MobilePairingComputerSelector />
-
-        {twoFactorChallenge ? (
-          <form data-aglit-auth-challenge="true" className="space-y-6" onSubmit={handleSubmitTwoFactor}>
-            <OneTimeCodeField
-              inputId={twoFactorCodeInputId}
-              label={t('security.twoFactor.sixDigitCode')}
-              value={twoFactorCode}
-              onChange={handleTwoFactorCodeChange}
-              resendLabel={t('security.twoFactor.sendNewCode')}
-              resendPendingLabel={t('security.twoFactor.sending')}
-              onResend={handleResendTwoFactor}
-              resendDisabled={verifyingTwoFactor || requestingNewCode}
-              resending={requestingNewCode}
-              disabled={verifyingTwoFactor}
-              maxLength={TWO_FACTOR_CODE_LENGTH}
-              labelClassName="text-neutral-500"
-              resendClassName="text-neutral-600 hover:text-neutral-950"
-              inputClassName="border-neutral-300 bg-white text-neutral-950 focus:border-neutral-500 focus:ring-neutral-200"
-            />
-
-            <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-[0.15em] text-neutral-500">
-                {t('security.twoFactor.deviceName')}
-              </label>
-              <input
-                type="text"
-                placeholder={t('security.twoFactor.deviceNamePlaceholder')}
-                value={twoFactorDeviceLabel}
-                onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
-                disabled={verifyingTwoFactor}
-                className="w-full rounded-2xl border border-neutral-300 bg-white px-4 py-2.5 text-sm text-neutral-950 shadow-inner focus:border-neutral-500 focus:outline-none focus:ring-2 focus:ring-neutral-200 disabled:opacity-60"
-              />
-              <p className="text-[11px] text-neutral-500">
-                {t('security.twoFactor.deviceNameHelp')}
-              </p>
-            </div>
-
-            {twoFactorError ? (
-              <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">
-                {twoFactorError}
-              </div>
-            ) : null}
-
-            <button
-              type="submit"
-              disabled={verifyingTwoFactor}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {verifyingTwoFactor ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  {t('security.twoFactor.verifying')}
-                </>
-              ) : (
-                t('security.twoFactor.verifyAndConnect')
-              )}
-            </button>
-          </form>
-        ) : (
-          <div className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-600">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            {t('security.twoFactor.waitingForCode')}
-          </div>
-        )}
-
-        <p className="text-[11px] text-neutral-500">{t('security.twoFactor.needCode')}</p>
-      </div>
-    </div>
-  );
+    </form>
+  </div>;
 }
-
-export default RemoteTwoFactorPage;

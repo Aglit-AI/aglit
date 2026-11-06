@@ -1,5 +1,5 @@
 import { DesktopCaptureRegistry, withOwnedDesktopCaptureTimeout, type SharedDesktopCapture } from './remoteDesktopCaptureOwnership';
-import { acquireDesktopDisplayMedia, isDesktopDisplayMediaAcquisitionPending } from './desktopDisplayMediaAcquisition';
+import { acquireDesktopDisplayMedia, DesktopDisplayMediaPendingError, isDesktopDisplayMediaAcquisitionPending } from './desktopDisplayMediaAcquisition';
 import { requireDirectWebRtcMedia } from '../../../../desktop-app/shared/remote-media/remote-media-transport-policy';
 import { useCallback, useEffect, useRef } from 'react';
 
@@ -54,7 +54,7 @@ type RemoteDesktopWebRtcRequest = {
   streamId: string;
   webrtcSessionId: string;
   chatSessionId?: string;
-  agentId?: string;
+  employeeId?: string;
   iceServers?: RTCIceServer[];
   createdAt?: number;
   updatedAt?: number;
@@ -75,7 +75,7 @@ type LocalWebRtcPendingSessionsResult = {
   sessions?: Array<{
     sessionId?: string;
     chatSessionId?: string;
-    agentId?: string;
+    employeeId?: string;
     streamId?: string;
     createdAt?: number;
     updatedAt?: number;
@@ -162,7 +162,8 @@ type HostWebRtcErrorPayload = {
   message: string;
   code?: string;
   recoverable?: boolean;
-  permission?: 'screen-recording';
+  permission?: 'screen-recording' | 'system-audio';
+  openedSettings?: boolean;
 };
 
 type WebRtcTypeInputMessage = Extract<WebRtcInputMessage, { type: 'type' }>;
@@ -199,7 +200,7 @@ type ActiveWebRtcHostConnection = {
   recoverStalledCapture: ((reason: string, payload: Record<string, unknown>) => void) | null;
   since: number;
   token: number;
-  agentId: string;
+  employeeId: string;
   lastHostEventAt: number;
   disconnectedAt: number | null;
   pendingMoveMessage: { message: WebRtcInputMessage; sessionId: string; receivedAt: number } | null;
@@ -882,7 +883,7 @@ const summarizeVideoTrackQuality = (track: MediaStreamTrack | null | undefined) 
 const dispatchWebRtcInputMessage = async (
   message: WebRtcInputMessage,
   sessionId: string,
-  agentId?: string | null,
+  employeeId?: string | null,
   request?: RemoteDesktopWebRtcRequest | null
 ): Promise<void> => {
   const electronInvoke =
@@ -901,7 +902,7 @@ const dispatchWebRtcInputMessage = async (
   if (request?.registeredDeviceId && !localRegisteredDesktop) {
     const inputBody: Record<string, unknown> & { repeat?: number } = {
       ...message,
-      agentId,
+      employeeId,
       registeredDeviceId: request.registeredDeviceId,
       deviceId: request.primaryLaptopDeviceId,
     };
@@ -922,8 +923,8 @@ const dispatchWebRtcInputMessage = async (
       sessionId,
       streamId: request?.streamId,
       webrtcSessionId: request?.webrtcSessionId,
-      ...(typeof agentId === 'string' && agentId.trim().length > 0
-        ? { agentId: agentId.trim() }
+      ...(typeof employeeId === 'string' && employeeId.trim().length > 0
+        ? { employeeId: employeeId.trim() }
         : {}),
       message,
     })) as { success?: boolean; error?: string } | null;
@@ -935,8 +936,8 @@ const dispatchWebRtcInputMessage = async (
 
   const inputBody: Record<string, unknown> & { repeat?: number } = {
     ...message,
-    ...(typeof agentId === 'string' && agentId.trim().length > 0
-      ? { agentId: agentId.trim() }
+    ...(typeof employeeId === 'string' && employeeId.trim().length > 0
+      ? { employeeId: employeeId.trim() }
       : {}),
   };
   await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
@@ -1886,17 +1887,20 @@ export function RemoteDesktopWebRtcHostProvider({
             : null);
         if (setDisplayMediaTarget && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
           let targetResult: DesktopCaptureTargetResult | null = null;
+          const readCaptureTargetResult = (): DesktopCaptureTargetResult | null => targetResult;
           let resolutionHint: Required<DesktopCaptureResolutionHint> | null = null;
           try {
             displayStream = await acquireDesktopDisplayMedia(
+              JSON.stringify([captureKey, 'warm']),
               async assertActive => {
-                targetResult = await setDisplayMediaTarget(sourceLookupPayload);
-                return withDisplayMediaConsent(targetResult, async () => {
-                  if (!targetResult?.success) {
-                    throw new Error(targetResult?.error || 'Failed to register warm display media target');
+                const selectedTargetResult = await setDisplayMediaTarget(sourceLookupPayload);
+                targetResult = selectedTargetResult;
+                return withDisplayMediaConsent(selectedTargetResult, async () => {
+                  if (!selectedTargetResult.success) {
+                    throw new Error(selectedTargetResult.error || 'Failed to register warm display media target');
                   }
                   assertActive();
-                  resolutionHint = getCaptureResolutionHintFromSource(targetResult);
+                  resolutionHint = getCaptureResolutionHintFromSource(selectedTargetResult);
                   return navigator.mediaDevices.getDisplayMedia(
                     buildDisplayMediaCaptureConstraints(false, 'desktop', resolutionHint)
                   );
@@ -1913,7 +1917,7 @@ export function RemoteDesktopWebRtcHostProvider({
               track: summarizeVideoTrackQuality(warmTrack),
             });
           } catch (error) {
-            if (targetResult?.error === 'Original native capture consent unavailable') throw error;
+            if (readCaptureTargetResult()?.error === 'Original native capture consent unavailable') throw error;
             if (isDesktopDisplayMediaAcquisitionPending()) throw error;
             console.warn('[RemoteDesktopWebRtcHost] Warm display media failed; falling back to source-id capture', {
               captureKey,
@@ -2093,7 +2097,7 @@ export function RemoteDesktopWebRtcHostProvider({
             await dispatchWebRtcInputMessage(
               message,
               currentSessionId,
-              connection.agentId,
+              connection.employeeId,
               connection.request
             );
           } finally {
@@ -2277,7 +2281,7 @@ export function RemoteDesktopWebRtcHostProvider({
     void dispatchWebRtcInputMessage(
       pending.message,
       pending.sessionId,
-      connection.agentId,
+      connection.employeeId,
       connection.request
     )
       .then(() => {
@@ -2466,12 +2470,12 @@ export function RemoteDesktopWebRtcHostProvider({
         typeof request.createdAt === 'number' && request.createdAt > 0
           ? request.createdAt
           : Date.now();
-      const activeAgentId =
-        typeof request.agentId === 'string' && request.agentId.trim().length > 0
-          ? request.agentId.trim()
+      const activeEmployeeId =
+        typeof request.employeeId === 'string' && request.employeeId.trim().length > 0
+          ? request.employeeId.trim()
           : 'root-agent';
-      if (activeAgentId === 'root-agent' && !request.agentId) {
-        console.warn('[RemoteDesktopWebRtcHost] Starting WebRTC host without explicit agentId', {
+      if (activeEmployeeId === 'root-agent' && !request.employeeId) {
+        console.warn('[RemoteDesktopWebRtcHost] Starting WebRTC host without explicit employeeId', {
           sessionId: currentSessionId,
           webrtcSessionId: request.webrtcSessionId,
           streamId: request.streamId,
@@ -2611,10 +2615,12 @@ export function RemoteDesktopWebRtcHostProvider({
           usesRegisteredNativeCapture(normalizedRequest)
         ) {
           try {
+            const registeredDeviceId = normalizedRequest.registeredDeviceId;
+            if (!registeredDeviceId) throw new Error('Registered capture device is unavailable');
             const capture = await createRegisteredDeviceWebRtcCapture({
-              registeredDeviceId: normalizedRequest.registeredDeviceId,
+              registeredDeviceId,
               primaryLaptopDeviceId: normalizedRequest.primaryLaptopDeviceId ?? '',
-              agentId: normalizedRequest.agentId ?? '',
+              employeeId: normalizedRequest.employeeId ?? '',
               chatSessionId: normalizedRequest.chatSessionId ?? '',
               webrtcSessionId: normalizedRequest.webrtcSessionId,
             });
@@ -2661,23 +2667,27 @@ export function RemoteDesktopWebRtcHostProvider({
             typeof navigator.mediaDevices.getDisplayMedia === 'function'
           ) {
             let targetResult: DesktopCaptureTargetResult | null = null;
+          const readCaptureTargetResult = (): DesktopCaptureTargetResult | null => targetResult;
             let resolutionHint: Required<DesktopCaptureResolutionHint> | null = null;
             let captureStage: DesktopCaptureObservationStage = 'target';
             try {
               let getDisplayMediaStartedAt = 0;
               displayStream = await acquireDesktopDisplayMedia(
+                JSON.stringify([captureKey, activeEmployeeId, currentSessionId,
+                  /win/i.test(navigator.platform) ? null : request.webrtcSessionId]),
                 async assertActive => {
-                  targetResult = await setDisplayMediaTarget(sourceLookupPayload);
-                  return withDisplayMediaConsent(targetResult, async () => {
-                    if (!targetResult?.success) {
+                  const selectedTargetResult = await setDisplayMediaTarget(sourceLookupPayload);
+                  targetResult = selectedTargetResult;
+                  return withDisplayMediaConsent(selectedTargetResult, async () => {
+                    if (!selectedTargetResult.success) {
                       throw new Error(
-                        targetResult?.error || 'Failed to register desktop display media target'
+                        selectedTargetResult.error || 'Failed to register desktop display media target'
                       );
                     }
                     assertActive();
                     captureStage = 'request';
                     getDisplayMediaStartedAt = Date.now();
-                    resolutionHint = getCaptureResolutionHintFromSource(targetResult);
+                    resolutionHint = getCaptureResolutionHintFromSource(selectedTargetResult);
                     return navigator.mediaDevices.getDisplayMedia(
                       buildDisplayMediaCaptureConstraints(
                         request.captureSpeakerAudio === true,
@@ -2691,6 +2701,9 @@ export function RemoteDesktopWebRtcHostProvider({
                 `Timed out waiting for display media capture after ${DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS}ms`
               );
               const [displayMediaTrack] = displayStream.getVideoTracks();
+              // A reconnect may receive the earlier same-target native request;
+              // its closure did not perform target lookup, so use actual pixels.
+              resolutionHint ??= normalizeCaptureResolutionHint(displayMediaTrack?.getSettings());
               observeDesktopCapture('display-media', request.captureSpeakerAudio === true, displayStream);
               captureStage = 'progress';
               logWebRtcHostInfo('Display media desktop capture ready', {
@@ -2727,18 +2740,18 @@ export function RemoteDesktopWebRtcHostProvider({
               }
             } catch (error) {
               const name = error instanceof Error || error instanceof DOMException ? error.name : '';
-              const reason: DesktopCaptureObservationReason = targetResult?.success === false ? 'target-rejected' :
+              const reason: DesktopCaptureObservationReason = readCaptureTargetResult()?.success === false ? 'target-rejected' :
                 name === 'NotAllowedError' ? 'not-allowed' : name === 'NotReadableError' ? 'not-readable' :
                 name === 'AbortError' ? 'aborted' : name === 'TimeoutError' ? 'timeout' : 'other';
               observeDesktopCapture('display-media', request.captureSpeakerAudio === true, displayStream, captureStage, reason);
               stopMediaStreamTracks(displayStream);
               displayStream = null;
-              if (targetResult?.error === 'Original native capture consent unavailable') throw error;
+              if (readCaptureTargetResult()?.error === 'Original native capture consent unavailable') throw error;
               // A deadline does not cancel native startup or its OS consent.
               // Starting getUserMedia here can block behind the same native
               // capture, so allow fallback only after the first request settles.
               if (isDesktopDisplayMediaAcquisitionPending()) {
-                throw new Error('Desktop capture is still starting. Complete any recording permission prompt on the remote computer, then retry.');
+                throw new DesktopDisplayMediaPendingError();
               }
               const nativeMessage = error instanceof Error ? error.message : String(error);
               if (/could not start video source/i.test(nativeMessage)) {
@@ -3061,7 +3074,7 @@ export function RemoteDesktopWebRtcHostProvider({
           recoverStalledCapture: null,
           since: 0,
           token: hostToken,
-          agentId: activeAgentId,
+          employeeId: activeEmployeeId,
           lastHostEventAt: 0,
           disconnectedAt: null,
           pendingMoveMessage: null,
@@ -3868,12 +3881,12 @@ export function RemoteDesktopWebRtcHostProvider({
               input: {
                 sessionId: currentSessionId,
                 webrtcSessionId: request.webrtcSessionId,
-                agentId: activeAgentId,
+                employeeId: activeEmployeeId,
                 from: 'host',
                 candidate: event.candidate.toJSON(),
               },
               query: {
-                agentId: activeAgentId,
+                employeeId: activeEmployeeId,
               },
             })
             .catch(error => {
@@ -3907,13 +3920,13 @@ export function RemoteDesktopWebRtcHostProvider({
                     input: {
                       sessionId: currentSessionId,
                       webrtcSessionId: request.webrtcSessionId,
-                      agentId: activeAgentId,
+                      employeeId: activeEmployeeId,
                       role: 'host',
                       since: connection.since,
                       waitMs: HOST_EVENT_HTTP_LONG_POLL_WAIT_MS,
                     },
                     query: {
-                      agentId: activeAgentId,
+                      employeeId: activeEmployeeId,
                       role: 'host',
                       since: connection.since,
                       waitMs: HOST_EVENT_HTTP_LONG_POLL_WAIT_MS,
@@ -4019,12 +4032,12 @@ export function RemoteDesktopWebRtcHostProvider({
                       input: {
                         sessionId: currentSessionId,
                         webrtcSessionId: request.webrtcSessionId,
-                        agentId: activeAgentId,
+                        employeeId: activeEmployeeId,
                         from: 'host',
                         sdp: answerSdp,
                       },
                       query: {
-                        agentId: activeAgentId,
+                        employeeId: activeEmployeeId,
                       },
                     }
                   );
@@ -4163,8 +4176,8 @@ export function RemoteDesktopWebRtcHostProvider({
               : `Failed to start ${request.streamType ?? 'desktop'} WebRTC host`;
           await reportHostError({
             message,
-            code: 'host_start_failed',
-            recoverable: false,
+            code: error instanceof DesktopDisplayMediaPendingError ? 'desktop_capture_pending' : 'host_start_failed',
+            recoverable: error instanceof DesktopDisplayMediaPendingError,
           });
         }
         console.error('[RemoteDesktopWebRtcHost] Failed to start host for request:', {
@@ -4311,7 +4324,7 @@ export function RemoteDesktopWebRtcHostProvider({
             streamId: String(sessionRecord?.streamId ?? ''),
             webrtcSessionId: sessionKey,
             chatSessionId,
-            agentId: typeof sessionRecord?.agentId === 'string' ? sessionRecord.agentId : undefined,
+            employeeId: typeof sessionRecord?.employeeId === 'string' ? sessionRecord.employeeId : undefined,
             iceServers: normalizeWebRtcIceServers(sessionRecord?.iceServers),
             createdAt,
             updatedAt,

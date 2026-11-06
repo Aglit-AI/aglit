@@ -164,7 +164,7 @@ function readTaskRunSummaryPage(database, payload) {
       json_extract(history.value, '$.finishedAt') AS finishedAt,
       json_extract(history.value, '$.sessionId') AS sessionId,
       json_extract(history.value, '$.chatSessionId') AS chatSessionId,
-      json_extract(history.value, '$.agentId') AS agentId,
+      json_extract(history.value, '$.employeeId') AS employeeId,
       COALESCE(runtime.state, 'unknown') AS execution_state
     FROM storage_entries AS history
     LEFT JOIN task_runtime_runs AS runtime
@@ -188,7 +188,7 @@ function readTaskRunSummaryPage(database, payload) {
       execution_state: row.execution_state,
       blocked_state: ['waiting', 'paused'].includes(row.execution_state) ? 'blocked' : 'unknown',
     };
-    for (const field of ['finishedAt', 'sessionId', 'chatSessionId', 'agentId']) {
+    for (const field of ['finishedAt', 'sessionId', 'chatSessionId', 'employeeId']) {
       if (row[field] === null || row[field] === undefined) continue;
       if (typeof row[field] !== 'string' || row[field].length > (field === 'finishedAt' ? 64 : 256))
         throw new Error('Canonical run summary is unavailable; read the exact run details');
@@ -882,11 +882,11 @@ function executeTaskRuntime(action, payload) {
       if (action === 'chat-aide.accept') {
         const input = payload.request;
         if (!input || typeof input.messageId !== 'string' || typeof input.message !== 'string' ||
-            typeof input.agentId !== 'string' || typeof input.sessionId !== 'string' || !Array.isArray(input.attachments))
+            typeof input.employeeId !== 'string' || typeof input.sessionId !== 'string' || !Array.isArray(input.attachments))
           throw new Error('Invalid original chat request');
-        admission = stored || { version: 1, agentId: input.agentId, sessionId: input.sessionId, requests: [],
+        admission = stored || { version: 1, employeeId: input.employeeId, sessionId: input.sessionId, requests: [],
           ...(payload.originalController ? { taskId: payload.originalController.taskId, initialGoal: payload.originalController.goal } : {}) };
-        if (admission.agentId !== input.agentId || admission.sessionId !== input.sessionId)
+        if (admission.employeeId !== input.employeeId || admission.sessionId !== input.sessionId)
           throw new Error('Chat admission binding changed');
         const previous = admission.requests.find(request => request.messageId === input.messageId);
         if (previous) {
@@ -900,7 +900,7 @@ function executeTaskRuntime(action, payload) {
         }
       } else {
         admission = payload.admission;
-        if (!stored || admission.agentId !== stored.agentId || admission.sessionId !== stored.sessionId)
+        if (!stored || admission.employeeId !== stored.employeeId || admission.sessionId !== stored.sessionId)
           throw new Error('Chat admission binding changed');
         // Acceptance can commit while the scheduler awaits another operation. Keep
         // its terminal states and concurrently accepted immutable requests.

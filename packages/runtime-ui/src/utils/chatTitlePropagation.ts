@@ -4,7 +4,7 @@ import { useWebChatDockStore } from '../stores/webChatDockStore';
 
 export function propagateChatTitle(
   sessionId: string,
-  agentId: string,
+  employeeId: string,
   title: string,
   taskId?: string | null,
   scope?: { deviceId?: string | null }
@@ -13,7 +13,7 @@ export function propagateChatTitle(
   const owners = dock.chats.filter(
     chat =>
       chat.sessionId === sessionId &&
-      chat.agentId === agentId &&
+      chat.employeeId === employeeId &&
       (!scope || chat.deviceId === scope.deviceId)
   );
   if (owners.length > 1) return;
@@ -29,8 +29,8 @@ export function propagateChatTitle(
         )
       : [];
   const targets = new Set([
-    JSON.stringify([sessionId, agentId]),
-    ...relatedChats.map(chat => JSON.stringify([chat.sessionId, chat.agentId])),
+    JSON.stringify([sessionId, employeeId]),
+    ...relatedChats.map(chat => JSON.stringify([chat.sessionId, chat.employeeId])),
   ]);
   const matches = (
     id: string,
@@ -47,7 +47,7 @@ export function propagateChatTitle(
   });
   const store = useSessionConversationStore.getState();
   for (const conversation of Object.values(store.conversations)) {
-    if (matches(conversation.id, conversation.agentId, conversation.sessionContext)) {
+    if (matches(conversation.id, conversation.employeeId, conversation.sessionContext)) {
       store.updateConversation(conversation.id, {
         ...conversation,
         title,
@@ -57,13 +57,13 @@ export function propagateChatTitle(
   }
   useSessionHistoryStore.setState(state => ({
     summaries: state.summaries.map(summary =>
-      matches(summary.id, summary.agentId, summary.sessionContext)
+      matches(summary.id, summary.employeeId, summary.sessionContext)
         ? { ...summary, title, sessionContext: patchContext(summary.sessionContext) }
         : summary
     ),
   }));
   for (const chat of dock.chats) {
-    if (matches(chat.sessionId, chat.agentId, chat)) {
+    if (matches(chat.sessionId, chat.employeeId, chat)) {
       dock.updateChat(chat, { title, hasExplicitTitle: true });
     }
   }
