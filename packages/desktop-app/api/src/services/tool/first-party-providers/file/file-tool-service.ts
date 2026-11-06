@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { getCodexNativeIoService } from '../../../provider/codex-native-io-service';
 import { resolveSessionPath } from '../../../chat/session-path-resolver';
 import * as fs from 'fs';
@@ -746,14 +747,7 @@ export async function persistFilePreviewAsset(params: {
   const relativeSegments = (
     subdirectory ? subdirectory.split('/') : ['terminal', 'shared-files']
   ).filter(Boolean);
-  const targetDir = path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    employeeId,
-    'sessions',
-    sessionId,
-    ...relativeSegments
-  );
+  const targetDir = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId, ...relativeSegments);
   await getCodexNativeIoService().createDirectory(targetDir);
 
   const fileName = `${Date.now()}-${path.basename(sourcePath)}`;
@@ -766,15 +760,7 @@ export async function persistFilePreviewAsset(params: {
   const sessionAssetUri = encodedRelative
     ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRelative}/${encodeURIComponent(fileName)}`
     : `/session-assets/${encodedAgent}/${encodedSession}/${encodeURIComponent(fileName)}`;
-  const sharedPath = path.join(
-    '~/.aglit-ai',
-    'agents',
-    employeeId,
-    'sessions',
-    sessionId,
-    ...relativeSegments,
-    fileName
-  );
+  const sharedPath = employeeStoragePath('~/.aglit-ai', employeeId, 'sessions', sessionId, ...relativeSegments, fileName);
 
   return {
     sessionAssetUri,

@@ -1,5 +1,5 @@
 import { listNativeEmployeeConversations, hydrateNativeConversation, NativeHistoryAccessError } from '../services/provider/codex-session-history';
-import { assertNativeHistoryRequestAccess, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
+import { assertNativeHistoryRequestAccess, isNativeHistoryIpcRequest, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
 import { subscribeSessionEvents, sessionEventReplayState } from '../services/chat/chat-orchestrator-service';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
@@ -28,7 +28,7 @@ import * as path from 'path';
 import { resolveToolIcon, type SessionActivitySnapshotEvent } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { PausedToolService } from '../runtime/desktop-approvals';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import {
@@ -230,7 +230,7 @@ const decryptRemoteAccessBodyIfNeeded = (req: Request, res: Response): boolean =
 
 export interface ChatsRouterDependencies {
   // All dependencies are optional - resolved from container if not provided
-  agentManagementService?: AgentManagementService;
+  employeeManagementService?: EmployeeManagementService;
   sessionOrchestratorService?: ChatOrchestratorService;
   liveStreamStateService?: StreamStateRepository;
   liveStreamControllerService?: LiveStreamControllerService;
@@ -300,8 +300,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   // ===========================================
   // Resolve all dependencies from container (deps allows overrides for testing)
   // ===========================================
-  const agentManagementService =
-    deps.agentManagementService || container.resolve(AgentManagementService);
+  const employeeManagementService =
+    deps.employeeManagementService || container.resolve(EmployeeManagementService);
   const sessionOrchestratorService =
     deps.sessionOrchestratorService || container.resolve(ChatOrchestratorService);
   const liveStreamStateService =
@@ -398,7 +398,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const { handler: executeInvocationHandler, processQueuedMessages } = createProviderRequestHandler(
     {
-      agentManagementService,
+      employeeManagementService,
       sessionOrchestratorService,
       storageManager,
       toolApprovalService,
@@ -945,7 +945,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         'session_stopped',
         'Session stopped by user before completion.'
       ));
-      const cancelledTools = agentManagementService.cancelActiveToolExecutions(
+      const cancelledTools = employeeManagementService.cancelActiveToolExecutions(
         sessionId,
         'Tool execution cancelled due to session stop'
       );
@@ -959,7 +959,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       pendingUserMessageService.cancelWaiters(sessionId);
 
       try {
-        await agentManagementService.rejectPendingApprovalsForSession(
+        await employeeManagementService.rejectPendingApprovalsForSession(
           sessionId,
           'Session stopped before pending tool approvals were resolved.'
         );
@@ -1214,7 +1214,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       await localScope?.assertCurrent();
       const authenticatedRequest = req as RemoteAccessRequest;
       const employeeId = localScope?.employeeId ?? authenticatedRequest.employeeId ??
-        (await agentManagementService.getInstalledEmployee()).id;
+        (await employeeManagementService.getInstalledEmployee()).id;
       await assertNativeHistoryRequestAccess(req, storageManager, { employeeId });
       const searchService = container.resolve(ConversationSearchService);
       const results = await searchService.searchForAgent(query, limit, employeeId);
@@ -1266,7 +1266,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           : undefined);
       const authenticatedRequest = req as RemoteAccessRequest;
       const nativeEmployeeId = localScope?.employeeId ?? authenticatedRequest.employeeId ?? employeeId ??
-        (await agentManagementService.getInstalledEmployee()).id;
+        (await employeeManagementService.getInstalledEmployee()).id;
       if (!nativeEmployeeId) throw new NativeHistoryAccessError('The installed employee is unavailable for native history');
       await assertNativeHistoryRequestAccess(req, storageManager, { employeeId: nativeEmployeeId });
       const result = await listNativeEmployeeConversations(storageManager, nativeEmployeeId, {
@@ -1274,7 +1274,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ...(localScope ? { canReadSession: (sessionId: string, employeeId: string) => localScope.canReadSession(sessionId, employeeId) } : {}),
       });
 
-      const employee = await agentManagementService.getAgent(nativeEmployeeId, { skipProviderHydration: true });
+      const employee = await employeeManagementService.getAgent(nativeEmployeeId, { skipProviderHydration: true });
       if (employee?.name) for (const conversation of result.conversations) conversation.agentName = employee.name;
       const durableRuns = await container.resolve(DurableTaskRuntimeStore).list(500);
       const activeSessionMap = buildActiveSessionStateMap(
@@ -1407,7 +1407,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     );
     const explicitEmployeeId = bodyEmployeeId ?? queryEmployeeId;
     const teamConfigurationId = isSourceDevelopmentSdkRuntime() ? undefined : await getConfiguredTeamId(storageManager);
-    const normalizedEmployeeId = await resolveInitSessionEmployeeId(agentManagementService, storageManager, explicitEmployeeId, teamConfigurationId ?? null);
+    const normalizedEmployeeId = await resolveInitSessionEmployeeId(employeeManagementService, storageManager, explicitEmployeeId, teamConfigurationId ?? null);
     console.log('[ChatsRouter] initSession', {
       explicitEmployeeId: explicitEmployeeId ?? null,
       normalizedEmployeeId: normalizedEmployeeId ?? null,
@@ -1444,7 +1444,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         remoteAuth: authenticatedRemoteAuth,
       },
       {
-        agentManagementService,
+        employeeManagementService,
         systemSettingsService,
         storageManager,
 
@@ -1561,10 +1561,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       if (!entry || entry.employeeId !== scope.employeeId || entry.sessionId !== scope.sessionId ||
           entry.pausedType === 'manual' || wasSessionUserCancelled(scope.sessionId)) return false;
       if (action === 'approve') {
-        const result = await agentManagementService.approvePendingTool(scope.employeeId, id, undefined, undefined, decisionGuard);
+        const result = await employeeManagementService.approvePendingTool(scope.employeeId, id, undefined, undefined, decisionGuard);
         if (result.isError) return false;
       } else {
-        await agentManagementService.rejectPendingTool(scope.employeeId, id, 'Rejected from approval oversight.', { decisionGuard });
+        await employeeManagementService.rejectPendingTool(scope.employeeId, id, 'Rejected from approval oversight.', { decisionGuard });
       }
       return !toolApprovalService.getPendingApproval(id);
     },
@@ -1876,7 +1876,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         await local.scope.assertCurrent();
         return res.json({ ...resolveEmployeeDeviceInventory(local.registry, local.assignments, local.scope), participants: [] });
       }
-      const employee = await agentManagementService.getInstalledEmployee();
+      const employee = await employeeManagementService.getInstalledEmployee();
       return res.json({
         assignment: null,
         devices: [{
@@ -1954,7 +1954,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         (req as Request & { employeeId?: string }).employeeId!.trim().length > 0
           ? (req as Request & { employeeId?: string }).employeeId!.trim()
           : '';
-      const resolvedEmployeeId = customerGuestConsoleReceipt(req)?.employeeId || requestedEmployeeId || requestScopedEmployeeId || 'root-agent';
+      const native = customerGuestConsoleReceipt(req);
+      await native?.assertCurrent();
+      const authorizedEmployeeId = native?.employeeId || requestScopedEmployeeId;
+      const localAuthorized = isAuthenticatedLocalSdkRequest(req) || isNativeHistoryIpcRequest(req);
+      if (authorizedEmployeeId && requestedEmployeeId && authorizedEmployeeId !== requestedEmployeeId) {
+        return res.status(403).json({ success: false, error: 'Employee access denied' });
+      }
+      if (!localAuthorized && !authorizedEmployeeId) {
+        return res.status(403).json({ success: false, error: 'Authorized employee owner required' });
+      }
+      const resolvedEmployeeId = authorizedEmployeeId || requestedEmployeeId ||
+        (await employeeManagementService.getInstalledEmployee()).id;
+      if (!await employeeManagementService.getAgent(resolvedEmployeeId, { skipProviderHydration: true })) {
+        return res.status(404).json({ success: false, error: 'Employee profile unavailable' });
+      }
       const displayId =
         typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
           ? req.body.displayId

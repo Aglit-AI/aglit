@@ -1,3 +1,6 @@
+import { canonicalStoredEmployeeId } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
+import * as path from 'path';
+import { PathManager } from '../../../../utils/path-manager';
 import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { CallToolResult, getToolSchema } from '@aglit-ai/types';
 import * as fs from 'fs';
@@ -449,8 +452,12 @@ export class FileProvider implements FirstPartyToolProvider {
     }
 
     const streamId = this.toBrowserStreamId(streamFolder);
+    const profileRoot = PathManager.getUserDataPath();
+    const storedEmployeeId = this.safeDecodeUriComponent(rawEmployeeId);
+    const employeeId = path.resolve(filePath).startsWith(path.resolve(profileRoot) + path.sep)
+      ? canonicalStoredEmployeeId(profileRoot, storedEmployeeId) : storedEmployeeId;
     return {
-      employeeId: this.safeDecodeUriComponent(rawEmployeeId),
+      employeeId,
       sessionId: this.safeDecodeUriComponent(rawSessionId),
       streamId,
     };

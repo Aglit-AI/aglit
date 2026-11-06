@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { randomUUID } from 'crypto';
 import { container, singleton } from 'tsyringe';
 import * as path from 'path';
@@ -36,7 +37,7 @@ export class CodexBrowserRegistryService {
     const { value } = await this.receipt('const value = await cua.listTabs({browser:"chrome",emit:false});', context);
     if (!Array.isArray(value)) throw new Error('Native tab inventory unavailable.');
     const scoped = nativeControlContext({ employeeId: context.employeeId!, sessionId: context.sessionId!,
-      sessionPath: path.join(PathManager.getUserDataPath(), 'agents', context.employeeId!, 'sessions', context.sessionId!) });
+      sessionPath: employeeStoragePath(PathManager.getUserDataPath(), context.employeeId!, 'sessions', context.sessionId!) });
     const bindings = await getCodexNativeControlService().listBrowserTargets(scoped);
     const ids = new Set(bindings.map(binding => binding.tabId));
     return value.filter(tab => typeof tab.id === 'string' && ids.has(tab.id));
@@ -58,7 +59,7 @@ export class CodexBrowserRegistryService {
     // This selection is read-only and revalidates the agent's current native grant.
     const variable = `aglitInputTab_${tabId}`;
     const scoped = nativeControlContext({ employeeId: context.employeeId!, sessionId: context.sessionId!,
-      sessionPath: path.join(PathManager.getUserDataPath(), 'agents', context.employeeId!, 'sessions', context.sessionId!) });
+      sessionPath: employeeStoragePath(PathManager.getUserDataPath(), context.employeeId!, 'sessions', context.sessionId!) });
     const targets = await getCodexNativeControlService().listBrowserTargets(scoped);
     if (targets.filter(target => target.streamId === streamId && target.tabId === String(tabId)).length !== 1) {
       throw new Error('Native stream target is unavailable; capture it again.');

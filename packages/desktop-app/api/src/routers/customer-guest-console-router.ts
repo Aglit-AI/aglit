@@ -4,7 +4,7 @@ import { isAuthenticatedLocalSdkRequest, hasValidLocalSdkHttpAuthorization } fro
 import { container } from 'tsyringe';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { PausedToolService, type PendingApprovalEntry } from '../runtime/desktop-approvals';
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { TaskService } from '../services/task/task-service';
@@ -54,7 +54,7 @@ async function answerSourceOperatorQuestion(req: Request, res: Response, action:
   const guard = async () => { const entry = paused.getPendingApproval(original.id);
    if (!entry) throw Error('Original native question unavailable'); await assertScope(entry); };
   await guard();
-  const management = container.resolve<AgentManagementService>('AgentManagementService');
+  const management = container.resolve<EmployeeManagementService>('EmployeeManagementService');
   if (action === 'approve') {
    const result = await management.approvePendingTool(original.employeeId, original.id, undefined,
     {validate, beforeDecision: assertScope}, guard, body.userInputAnswers);
@@ -103,7 +103,7 @@ export function createCustomerGuestConsoleRouter(){
     const admission=await requireBiometricToolApproval({cacheKey:`native-console:${principal.deviceId}:${original.id}`,reason:'Approve this mini computer action',systemSettingsService:container.resolve(SystemSettingsService)});
     if(!admission.success)return res.status(403).json({success:false,error:'Native approval confirmation required'});
    }
-   await guard();const management=container.resolve(AgentManagementService);
+   await guard();const management=container.resolve(EmployeeManagementService);
    if(action==='approve'){
     const result=await management.approvePendingTool(principal.employeeId,original.id,body.manualActionId,
       // After durable consumption there is no pending-map entry. Recheck live

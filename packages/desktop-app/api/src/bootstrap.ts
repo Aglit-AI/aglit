@@ -37,7 +37,7 @@ import { DesktopAppSecurityService } from './services/core/desktop/desktop-app-s
 import { ChatHistoryService } from './services/chat/chat-history-service';
 import { ConversationSearchService } from './services/chat/conversation-search-service';
 
-import { AgentManagementService } from './services/agent/agent-management-service';
+import { EmployeeManagementService } from './services/agent/employee-management-service';
 
 import { LiveStreamEventStore } from './runtime/desktop-streams';
 import { StreamStateRepository } from './runtime/desktop-streams';
@@ -82,7 +82,7 @@ export interface BootstrapOptions {
 
 export interface BootstrapResult {
   storageManager: FileStorageManager;
-  agentManagementService: AgentManagementService;
+  employeeManagementService: EmployeeManagementService;
   toolsProviderService: ToolsProviderService;
   systemSettingsService: SystemSettingsService;
   remoteAccessService: RemoteAccessService;
@@ -288,7 +288,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance(DesktopAppSecurityService, desktopAppSecurityService);
 
   // Initialize agent management service
-  const agentManagementService = new AgentManagementService(
+  const employeeManagementService = new EmployeeManagementService(
     null as any,
     storageManager,
     toolApprovalService,
@@ -297,9 +297,9 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
 
     systemSettingsService
   );
-  await agentManagementService.initializeAsync();
-  container.registerInstance('AgentManagementService', agentManagementService);
-  container.registerInstance(AgentManagementService, agentManagementService);
+  await employeeManagementService.initializeAsync();
+  container.registerInstance('EmployeeManagementService', employeeManagementService);
+  container.registerInstance(EmployeeManagementService, employeeManagementService);
   remoteAccessService.startAfterEmployeeInitialization();
   console.log('[Bootstrap] Agent management service initialized');
 
@@ -312,7 +312,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   console.log('[Bootstrap] Preparing ToolsProviderService...');
   const toolsProviderService = container.resolve<ToolsProviderService>(ToolsProviderService);
   container.registerInstance('ToolsProviderService', toolsProviderService);
-  agentManagementService.setToolsProviderService(toolsProviderService);
+  employeeManagementService.setToolsProviderService(toolsProviderService);
 
 
 
@@ -355,16 +355,16 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   // Initialize user information service
   const userInformationService = container.resolve<UserInformationService>(UserInformationService);
   container.registerInstance('UserInformationService', userInformationService);
-  if (agentManagementService?.setUserInformationService) {
-    agentManagementService.setUserInformationService(userInformationService);
+  if (employeeManagementService?.setUserInformationService) {
+    employeeManagementService.setUserInformationService(userInformationService);
   }
 
   // Initialize push notification service
   const pushNotificationService =
     container.resolve<PushNotificationService>(PushNotificationService);
   container.registerInstance('PushNotificationService', pushNotificationService);
-  if (agentManagementService?.setPushNotificationService) {
-    agentManagementService.setPushNotificationService(pushNotificationService);
+  if (employeeManagementService?.setPushNotificationService) {
+    employeeManagementService.setPushNotificationService(pushNotificationService);
   }
 
   // Initialize subscription service
@@ -416,7 +416,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   bootstrapResult = {
     storageManager,
 
-    agentManagementService,
+    employeeManagementService,
     toolsProviderService,
     systemSettingsService,
     remoteAccessService,

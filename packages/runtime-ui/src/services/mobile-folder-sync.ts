@@ -46,7 +46,7 @@ class PhoneSync {
         if (!peer || peer.device_id !== target.deviceId || peer.identity_fingerprint !== target.fingerprint) throw Error('Connect to this folder’s original verified computer');
         // Preserve the existing owner admission and signed/encrypted mobile channel.
         const response = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.EXCHANGE_FOLDER_SYNC, {
-          input: { employeeId: peer.employee_id, ...input }, query: { deviceId: peer.device_id, ...(peer.workspace_id ? { workspaceId: peer.workspace_id } : {}) }, signal: AbortSignal.timeout(60000),
+          input: { employeeId: peer.employee_id, ...input }, query: { deviceId: peer.device_id }, signal: AbortSignal.timeout(60000),
         });
         current(); const after = remote();
         if (after.deviceId !== target.deviceId || after.email !== target.email || after.fingerprint !== target.fingerprint) throw Error('Synchronization connection changed');
@@ -64,9 +64,9 @@ class PhoneSync {
     const connection = folder.connection;
     if (!connection || connection.device_id !== target.deviceId || connection.employee_id !== employeeId || connection.folder_id !== folder.id || connection.identity_fingerprint !== target.fingerprint) throw Error('Update the connected computer and refresh its verified folder settings');
     const scope = this.scope(employeeId), before = await this.engine.list(scope);
-    if (before.some(item => item.source?.device_id === target.deviceId && item.source.folder_id === folder.id && item.source.workspace_id === connection.workspace_id)) return;
-    await this.engine.configure(scope, [...before.map(configuration), { id: crypto.randomUUID(), name: folder.name, enabled: true, role: 'follow', excludes: folder.excludes,
-      source: { device_id: connection.device_id, employee_id: connection.employee_id, folder_id: connection.folder_id, identity_fingerprint: connection.identity_fingerprint, ...(connection.workspace_id ? { workspace_id: connection.workspace_id } : {}) },
+    if (before.some(item => item.source?.device_id === target.deviceId && item.source.folder_id === folder.id && item.source.employee_id === connection.employee_id && item.source.identity_fingerprint === connection.identity_fingerprint && item.team_id === folder.team_id)) return;
+    await this.engine.configure(scope, [...before.map(configuration), { id: crypto.randomUUID(), name: folder.name, enabled: true, role: 'follow', excludes: folder.excludes, ...(folder.account_group_id ? { account_group_id: folder.account_group_id } : {}), ...(folder.team_id ? { team_id: folder.team_id } : {}),
+      source: { device_id: connection.device_id, employee_id: connection.employee_id, folder_id: connection.folder_id, identity_fingerprint: connection.identity_fingerprint },
     }]);
     await this.run();
   }
@@ -94,16 +94,16 @@ class PhoneSync {
         this.check(); if (!foreground()) break;
         if (record.scope.ownerId !== this.ownerId || !scoped(record.folder) || record.folder.source?.identity_fingerprint !== target.fingerprint) continue;
         const employeeId = record.folder.source.employee_id;
-        const workspaceId = record.folder.source.workspace_id;
-        const key = JSON.stringify([employeeId, workspaceId]);
+        const teamId = record.folder.team_id;
+        const key = JSON.stringify([employeeId, teamId]);
         let source = settings.get(key);
         if (!source) {
-          source = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, query: { deviceId: target.deviceId, ...(workspaceId ? { workspaceId } : {}) }, signal: AbortSignal.timeout(15000) });
+          source = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, query: { deviceId: target.deviceId, ...(teamId ? { teamId } : {}) }, signal: AbortSignal.timeout(15000) });
           this.check(); const after = remote();
           if (after.deviceId !== target.deviceId || after.email !== target.email || after.fingerprint !== target.fingerprint) throw Error('Synchronization connection changed');
           settings.set(key, source);
         }
-        const shared = source.folders.find(folder => folder.id === record.folder.source?.folder_id && folder.connection?.workspace_id === workspaceId && folder.connection?.identity_fingerprint === target.fingerprint);
+        const shared = source.folders.find(folder => folder.id === record.folder.source?.folder_id && folder.team_id === teamId && folder.connection?.employee_id === employeeId && folder.connection?.device_id === target.deviceId && folder.connection?.identity_fingerprint === target.fingerprint);
         if (!shared?.enabled || !record.folder.enabled) continue;
         // Follow source exclusions before sending or materializing any file data.
         if (shared.name !== record.folder.name || JSON.stringify(shared.excludes) !== JSON.stringify(record.folder.excludes)) {
@@ -123,7 +123,7 @@ class PhoneSync {
   async close() { this.closed = true; this.revoke(); clearTimeout(this.timer); this.engine.stop(); await this.pending?.catch(() => {}); }
 }
 function configuration(folder: Folder): PhoneFolder {
-  return { id: folder.id, name: folder.name, role: 'follow', enabled: folder.enabled, excludes: folder.excludes, source: folder.source };
+  return { id: folder.id, name: folder.name, role: 'follow', enabled: folder.enabled, excludes: folder.excludes, source: folder.source, ...(folder.account_group_id ? { account_group_id: folder.account_group_id } : {}), ...(folder.team_id ? { team_id: folder.team_id } : {}) };
 }
 export async function phoneFolderSync() {
   await resetting;

@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 /**
  * Motion Recording Service
  *
@@ -102,7 +103,7 @@ export class MotionRecordingService {
    * Get the recordings directory for an agent
    */
   private getRecordingsPath(employeeId: string): string {
-    return path.join(PathManager.getUserDataPath(), 'agents', employeeId, RECORDINGS_DIR);
+    return employeeStoragePath(PathManager.getUserDataPath(), employeeId, RECORDINGS_DIR);
   }
 
   /**

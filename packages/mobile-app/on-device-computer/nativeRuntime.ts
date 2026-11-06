@@ -364,7 +364,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           case 'getOnDeviceComputerDesktop':
             if (!options.computer) throw new Error('Native desktop unavailable');
             return response(200, options.computer.desktopState());
-          case 'listAgents': return response(200, { success: true, agents: [agent()] });
+          case 'listAgents': return response(200, { success: true, installedEmployeeId: sessions.employeeId, agents: [agent()] });
           case 'getAgent': return response(200, { success: true, agent: agent() });
           case 'updateAgentCodexMemory':
           case 'getAgentCodexMemories':

@@ -203,7 +203,10 @@ export const resolveTaskImageAttachments = (input: {
   if (!Array.isArray(input.images) || input.images.length > MAX_TASK_IMAGE_ATTACHMENTS) {
     throw new Error(`images must contain at most ${MAX_TASK_IMAGE_ATTACHMENTS} task images.`);
   }
-  const generatedEmployeeId = input.contextEmployeeId?.trim() || 'root-agent';
+  if (input.images.length === 0) return [];
+  const generatedEmployeeId = input.contextEmployeeId?.trim();
+  if (!generatedEmployeeId || generatedEmployeeId === 'root-agent')
+    throw new Error('Task images require the current authenticated employee.');
   const generatedSessionId = input.contextSessionId?.trim() || `task-media-${randomUUID()}`;
   return input.images.map(value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {

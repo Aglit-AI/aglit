@@ -24,7 +24,7 @@ export function PhoneFolderSyncSettings({ employeeId, folders }: { employeeId: s
   };
   const matches = (local: RuntimeApi.FolderSyncFolderView, source: RuntimeApi.FolderSyncFolderView) => Boolean(source.connection && local.source &&
     source.connection.device_id === local.source.device_id && source.connection.employee_id === local.source.employee_id &&
-    source.connection.folder_id === local.source.folder_id && source.connection.workspace_id === local.source.workspace_id);
+    source.connection.folder_id === local.source.folder_id && source.connection.identity_fingerprint === local.source.identity_fingerprint && source.team_id === local.team_id);
   const rows = [
     ...folders.map(source => ({ source: source as RuntimeApi.FolderSyncFolderView | undefined, local: phone.find(item => matches(item, source)) })),
     ...phone.filter(local => !folders.some(source => matches(local, source))).map(local => ({ source: undefined, local })),

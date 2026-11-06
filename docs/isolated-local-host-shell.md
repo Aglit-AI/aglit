@@ -407,7 +407,7 @@ This host task owns implementing the approval and callback adapters; Agle's
 consolidated-release task coordinates any overlapping canonical tool/session files
 and reviewed integration. Mike owns the scoped approval/provenance decision.
 The inspected ordinary approval ingress is `routers/remote-access-router.ts`
-(`handleToolApproval`), calling `AgentManagementService.approvePendingTool`.
+(`handleToolApproval`), calling `EmployeeManagementService.approvePendingTool`.
 Current `PausedToolService` already persists `ApprovalDecisionActor` for
 authenticated manager decisions, including original requester and delegated
 task/device/session provenance. The consolidated remote middleware also mints

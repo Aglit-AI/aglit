@@ -1,3 +1,4 @@
+import { canonicalStoredEmployeeId } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -75,7 +76,9 @@ export const readSessionEmployeeIdFromPath = (sessionPath: string): string | nul
   const sessionsIndex = parts.lastIndexOf('sessions');
   if (sessionsIndex > 1 && parts[sessionsIndex - 2] === 'agents') {
     const legacyEmployeeId = parts[sessionsIndex - 1]?.trim();
-    return legacyEmployeeId || null;
+    return legacyEmployeeId
+      ? canonicalStoredEmployeeId(path.resolve(sessionPath, '../../../..'), legacyEmployeeId)
+      : null;
   }
 
   return null;
@@ -161,13 +164,14 @@ export const resolveSessionPath = (
     if (fs.existsSync(agentsRoot)) {
       for (const entry of fs.readdirSync(agentsRoot, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
-        const candidate = getAgentSessionPath(storageManager, entry.name, params.sessionId, {
+        const ownerId = canonicalStoredEmployeeId(storageManager.userDataPath, entry.name);
+        const candidate = getAgentSessionPath(storageManager, ownerId, params.sessionId, {
           ensureParent: false,
         });
         if (
           fs.existsSync(candidate) &&
           hasSessionConversationState(candidate) &&
-          readJsonObject(path.join(candidate, 'session-config.json'))?.employeeId === entry.name
+          readJsonObject(path.join(candidate, 'session-config.json'))?.employeeId === ownerId
         ) {
           matches.push(candidate);
           if (matches.length > 1) break;

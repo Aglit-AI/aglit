@@ -25,7 +25,7 @@ import {
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from './tool-response-size';
 import { buildPresentationToolReason } from './tool-reason';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
-import type { AgentManagementService } from '../agent/agent-management-service';
+import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
 import { ToolMetricsService } from './tool-metrics-service';
 import {
@@ -89,8 +89,8 @@ export class ToolsProviderService extends ToolRegistry {
   constructor(
     @inject(FirstPartyToolsProviderService)
     private readonly firstPartyProvider: FirstPartyToolsProviderService,
-    @inject('AgentManagementService')
-    private readonly agentManagementService: AgentManagementService,
+    @inject('EmployeeManagementService')
+    private readonly employeeManagementService: EmployeeManagementService,
     @inject(delay(() => ToolExecutionStreamingInterceptor))
     private readonly streamingInterceptor: ToolExecutionStreamingInterceptor,
     @inject(delay(() => ToolMetricsService))
@@ -311,7 +311,7 @@ export class ToolsProviderService extends ToolRegistry {
 
       if (context.employeeId) {
         try {
-          const agentConfig = await this.agentManagementService.getAgent(context.employeeId);
+          const agentConfig = await this.employeeManagementService.getAgent(context.employeeId);
           if (agentConfig?.maxToolResponseSize !== undefined) {
             maxToolResponseSize = agentConfig.maxToolResponseSize;
           }
@@ -567,7 +567,7 @@ export class ToolsProviderService extends ToolRegistry {
         lifecycleActor = await resolveTaskLifecycleActor(
           enrichedContext,
           async employeeId =>
-            (await this.agentManagementService.getAgent(employeeId).catch(() => null))?.name
+            (await this.employeeManagementService.getAgent(employeeId).catch(() => null))?.name
         );
       }
       let result = await withTaskLifecycleActor(lifecycleActor, () =>

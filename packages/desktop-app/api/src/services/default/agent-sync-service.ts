@@ -92,8 +92,8 @@ export class AgentSyncService {
   }
 
   constructor(
-    @inject('AgentManagementService')
-    private readonly agentManagementService: unknown,
+    @inject('EmployeeManagementService')
+    private readonly employeeManagementService: unknown,
     @inject(BrowserProfileService) private readonly browserProfileService: BrowserProfileService,
     @inject(DesktopAppProfileService)
     private readonly desktopAppProfileService: DesktopAppProfileService,
@@ -106,7 +106,7 @@ export class AgentSyncService {
     saveAgent(agent: AgentConfig): Promise<void>;
     createAgent(agent: Omit<AgentConfig, 'id'> & { id?: string }): Promise<AgentConfig>;
   } {
-    return this.agentManagementService as {
+    return this.employeeManagementService as {
       getAgent(employeeId: string): Promise<AgentConfig | null>;
       getAllAgents(includeHidden?: boolean): Promise<AgentConfig[]>;
       saveAgent(agent: AgentConfig): Promise<void>;

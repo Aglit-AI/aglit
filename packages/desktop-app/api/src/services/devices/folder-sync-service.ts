@@ -1,4 +1,4 @@
-import { managementRecords, folderWorkspace } from './folder-sync-management.cjs';
+import { managementRecords } from './folder-sync-management.cjs';
 import { AccountFolderSync } from './account-folder-sync';
 import { container } from 'tsyringe';
 import type { RuntimeApi } from '@aglit-ai/types';
@@ -7,19 +7,18 @@ import { FolderSyncCore, type FolderSyncScope } from './folder-sync-core.cjs';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner } from '../provider/user-model-connections';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
-import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
+import { EmployeeManagementService } from '../agent/employee-management-service';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../utils/public-api-client';
 import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
 import { SystemSettingsService } from '../system-settings-service';
-import { AgentManagementService } from '../agent/agent-management-service';
 
 // Keep one supervisor per original runtime profile across API/HMR reloads.
 const registryKey = Symbol.for('aglit.folder-sync.supervisors.v1');
 const registry = globalThis as typeof globalThis & { [registryKey]?: Map<string, FolderSyncService> };
 
 export class FolderSyncService {
-  readonly engineVersion = 'automerge-account-disk-v11';
+  readonly engineVersion = 'automerge-account-disk-v12';
   readonly engine: FolderSyncCore;
   readonly account: AccountFolderSync;
   private inventory?: { ownerId: string; sessionId: string; expires: number; devices: Set<string> };
@@ -28,14 +27,14 @@ export class FolderSyncService {
     this.engine = new FolderSyncCore({ profile: storage.userDataPath,
       authorize: scope => this.authorize(scope),
       connection: async (scope, folderId) => ({ device_id: scope.deviceId, employee_id: scope.employeeId, folder_id: folderId,
-        identity_fingerprint: (await readRemoteDeviceIdentity(storage.userDataPath)).fingerprint, ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}) }),
+        identity_fingerprint: (await readRemoteDeviceIdentity(storage.userDataPath)).fingerprint }),
       request: async (record, _operation, input, authentication) => {
         if(record.folder.account_group_id)return this.account.request(record,input);
         const source = record.folder.source;
         if (!source) throw Error('Source connection is missing');
         const response = await requestPrivateDevice({
           endpoint: source, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
-          routeParameters: { employeeId: source.employee_id, ...(source.workspace_id ? { workspaceId: source.workspace_id } : {}) },
+          routeParameters: { employeeId: source.employee_id },
           identity: async () => { await this.authorize(record.scope); return currentModelOwner(storage); },
           assertDevice: async deviceId => {
             const owner = await currentModelOwner(storage), client = createDesktopPublicApiClient();
@@ -74,7 +73,7 @@ export class FolderSyncService {
         return result;
       },
     });
-    this.account = new AccountFolderSync(storage,this.engine,()=>this.scope('root-agent',getLocalSessionDeviceId()));
+    this.account = new AccountFolderSync(storage,this.engine,async()=>{const deviceId=getLocalSessionDeviceId(),installed=await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);if(!installed)throw Error('Original installed employee identity required');return this.scope(installed.employeeId,deviceId);});
     this.engine.start();
     this.account.start();
   }
@@ -82,29 +81,20 @@ export class FolderSyncService {
     const owner = await currentModelOwner(this.storage);
     if (owner.ownerId !== scope.ownerId || getLocalSessionDeviceId() !== scope.deviceId) throw Error('Synchronization owner or original device changed');
     await container.resolve(SystemSettingsService).admitLocalExecution();
-    if (scope.workspaceId) {
-      const assignments = await getManagedWorkspaceDeviceAssignments(this.storage, scope.workspaceId);
-      if (!assignments.some(assignment => assignment.employeeId === scope.employeeId && assignment.primaryLaptopDeviceId === scope.deviceId))
-        throw Error('Employee assignment changed');
-    } else if (!await container.resolve(AgentManagementService).getAgent(scope.employeeId, { skipProviderHydration: true })) {
-      throw Error('Local employee is unavailable');
-    }
+    const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(scope.deviceId);
+    if (!installed || installed.employeeId !== scope.employeeId)
+      throw Error('Original installed employee identity required');
   }
-  async scope(employeeId: string, deviceId: string, workspaceId?: string): Promise<FolderSyncScope> {
+  async scope(employeeId: string, deviceId: string): Promise<FolderSyncScope> {
     const owner = await currentModelOwner(this.storage);
-    if (workspaceId) {
-      const assignments = await getManagedWorkspaceDeviceAssignments(this.storage, workspaceId);
-      const assignment = assignments.find(value => value.employeeId === employeeId && value.primaryLaptopDeviceId === deviceId);
-      if (!assignment) throw Error('Original employee assignment required');
-    }
-    const scope = {  employeeId, deviceId, ownerId: owner.ownerId, ...(workspaceId ? { workspaceId } : {}) };
+    const scope = { employeeId, deviceId, ownerId: owner.ownerId };
     await this.authorize(scope); return scope;
   }
-  async configure(scope: FolderSyncScope, folders: RuntimeApi.FolderSyncFolder[]) {
-    await this.account.configure(scope,folders);
+  async configure(scope: FolderSyncScope, folders: RuntimeApi.FolderSyncFolder[], teamId?: string) {
+    await this.account.configure(scope,folders,teamId);
   }
-  async list(scope: FolderSyncScope): Promise<RuntimeApi.FolderSyncSettings> {
-    const records = managementRecords(await this.engine.records(), scope);
+  async list(scope: FolderSyncScope, teamId?: string): Promise<RuntimeApi.FolderSyncSettings> {
+    const records = managementRecords(await this.engine.records(), scope, teamId);
     const folders: RuntimeApi.FolderSyncFolderView[] = [];
     const seen = new Set<string>();
     for (const record of records) {
@@ -121,7 +111,6 @@ export class FolderSyncService {
         record.folder.id === folder.id && (record.folder.role === 'share' ? record.folder.path : this.engine.locations(record.employeeId, folder.id).source) === folder.local_path);
       if (!record) throw Error('Folder configuration changed; refresh synced folders');
       return { ...folder, ...(fingerprint ? { connection: { device_id: record.scope.deviceId, employee_id: record.scope.employeeId, folder_id: folder.id, identity_fingerprint: fingerprint,
-        ...(folderWorkspace(record) ? { workspace_id: folderWorkspace(record) } : {}),
       } } : {}) };
     }) };
   }
@@ -135,7 +124,7 @@ export function folderSync(storage: FileStorageManager) {
     throw Error('Folder synchronization is paused for migration (AGLIT_FOLDER_SYNC_PAUSED=1)');
   }
   let service = services.get(storage.userDataPath);
-  if (service && service.engineVersion !== 'automerge-account-disk-v11') { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
+  if (service && service.engineVersion !== 'automerge-account-disk-v12') { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
   if (!service) { service = new FolderSyncService(storage); services.set(storage.userDataPath, service); }
   return service;
 }

@@ -40,7 +40,7 @@ function originalHandler(overrides = {}) {
     container: { resolve(token) {
       if (token === 'StorageManager') return storage;
       if (token === 'PausedToolService') return paused;
-      if (token === 'AgentManagementService') return management;
+      if (token === 'EmployeeManagementService') return management;
       if (token === TaskService) return { getTask: async () => { state.taskReads++; return { status: state.taskStatus || 'active' }; } };
       throw Error('Unexpected service or global task catalogue');
     } }, TaskService,

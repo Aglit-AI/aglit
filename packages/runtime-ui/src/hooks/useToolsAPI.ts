@@ -47,7 +47,7 @@ export interface ToolExecutionResult<T = unknown> {
 
 const normalizeExecutionEmployeeId = (value: string | null | undefined): string | null => {
   const trimmed = typeof value === 'string' ? value.trim() : '';
-  if (!trimmed) {
+  if (!trimmed || trimmed === 'root-agent') {
     return null;
   }
   return trimmed;
@@ -95,7 +95,7 @@ export const isDeferredToolExecutionResult = (result: {
  * Additional metadata options for tool execution
  */
 export interface ToolExecutionMetaOptions {
-  /** Agent ID to execute the tool as (defaults to 'root-agent') */
+  /** Employee executing the tool; omitted calls resolve the authenticated installed employee. */
   employeeId?: string;
   /** Whether to hide this tool execution from the chat UI (defaults to true) */
   userHidden?: boolean;
@@ -149,7 +149,7 @@ interface ToolExecutionRequest<
   };
   context: {
     sessionId?: string;
-    employeeId: string;
+    employeeId?: string;
     userHidden?: boolean;
   };
   _meta: {
@@ -237,13 +237,37 @@ export async function executeTool<
       return runtime.enabled;
     })();
   const normalizedProvidedEmployeeId = normalizeExecutionEmployeeId(providedEmployeeId);
+  const activeRemoteContext = useRemoteScopeStore.getState().activeContext;
+  const explicitDeviceId = deviceId?.trim();
   const resolvedRemoteEmployeeId =
-    isRemoteChatMode && typeof window !== 'undefined'
-      ? normalizeExecutionEmployeeId(useRemoteScopeStore.getState().activeContext?.resolvedEmployeeId)
+    isRemoteChatMode && (!explicitDeviceId || activeRemoteContext?.deviceId === explicitDeviceId)
+      ? normalizeExecutionEmployeeId(activeRemoteContext?.resolvedEmployeeId)
       : null;
-  const employeeId = isMobileNativeRuntimeView() && (!normalizedProvidedEmployeeId || normalizedProvidedEmployeeId === 'root-agent')
-    ? await privateNativeRuntimeConfiguredAgent() : isCustomerHostGuestView() && (!normalizedProvidedEmployeeId || normalizedProvidedEmployeeId==='root-agent')
-    ? await customerHostConfiguredAgent() : normalizedProvidedEmployeeId ?? resolvedRemoteEmployeeId ?? 'root-agent';
+  const remoteRuntimeEnabled = typeof window !== 'undefined' ? getRemoteRuntime().enabled : false;
+  const shouldUseRemoteRuntimeApi = Boolean(explicitDeviceId) ||
+    typeof window !== 'undefined' &&
+    shouldUseRemoteRuntimeForToolExecution({
+      toolName,
+      args: args as Record<string, unknown> | undefined,
+      isRemoteChatMode,
+      remoteRuntimeEnabled,
+      remoteDeviceId: getRemoteDeviceId(),
+      hasElectronInvoke: Boolean(window.electronAPI?.invoke),
+      isHostedBrowserApp:
+        !window.electronAPI?.invoke && isBrowserHostedAppHostname(window.location.hostname),
+    });
+  let employeeId: string | undefined = normalizedProvidedEmployeeId ?? resolvedRemoteEmployeeId ?? undefined;
+  if (!employeeId && isMobileNativeRuntimeView()) employeeId = await privateNativeRuntimeConfiguredAgent();
+  else if (!employeeId && isCustomerHostGuestView()) employeeId = await customerHostConfiguredAgent();
+  else if (!employeeId && !shouldUseRemoteRuntimeApi) {
+    const metadata = await getRuntimeAPI().listAgents();
+    const installedId = normalizeExecutionEmployeeId(metadata.installedEmployeeId);
+    if (!metadata.success || !installedId || !metadata.agents?.some(agent => agent.id === installedId))
+      throw new Error('Installed employee identity unavailable');
+    employeeId = installedId;
+  }
+  // A device-bound remote request may omit the employee selector during discovery.
+  // Consolidated native authorization supplies that device's persisted installed employee.
 
   const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -283,12 +307,14 @@ export async function executeTool<
   };
 
   try {
+    if (isPrivateNativeRuntimeView() && !employeeId) throw new Error('Native employee identity unavailable');
     if (isPrivateNativeRuntimeView() && toolName === 'p1_chat' && (args as Record<string, unknown> | undefined)?.action === 'get_config') {
       const input = args as Record<string, unknown>;
       if (Object.keys(input).some(key => !['action', 'employee_id'].includes(key)) || input.employee_id !== employeeId ||
           (isMobileNativeRuntimeView() && deviceId !== undefined && deviceId !== mobileNativeRuntimeDeviceId()) || profiles !== undefined || terminalSessionId !== undefined) {
         throw new Error('Native chat-config selectors or fields are invalid');
       }
+      if (!employeeId) throw new Error('Native employee identity unavailable');
       const result = await getRuntimeAPI().getAgentChatConfig(employeeId);
       if (result?.success !== true || result.employeeId !== employeeId || !result.chatConfig || typeof result.chatConfig !== 'object') {
         throw new Error('Native chat configuration unavailable');
@@ -299,20 +325,6 @@ export async function executeTool<
     // Use RuntimeAPI for remote contexts (handles encryption, signing, correct paths)
     // Use IPC for desktop context (REST endpoints are disabled)
     let response: ToolExecutionResponse<ToolOutput<TToolId>>;
-
-    const remoteRuntimeEnabled = typeof window !== 'undefined' ? getRemoteRuntime().enabled : false;
-    const shouldUseRemoteRuntimeApi = Boolean(deviceId?.trim()) ||
-      typeof window !== 'undefined' &&
-      shouldUseRemoteRuntimeForToolExecution({
-        toolName,
-        args: args as Record<string, unknown> | undefined,
-        isRemoteChatMode,
-        remoteRuntimeEnabled,
-        remoteDeviceId: getRemoteDeviceId(),
-        hasElectronInvoke: Boolean(window.electronAPI?.invoke),
-        isHostedBrowserApp:
-          !window.electronAPI?.invoke && isBrowserHostedAppHostname(window.location.hostname),
-      });
 
     if (isPrivateNativeRuntimeView()) {
       // Hosted native surfaces keep UI tool reads on their original runtime.
@@ -330,6 +342,7 @@ export async function executeTool<
         deviceId
       )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     } else if (typeof window !== 'undefined' && window.electronAPI?.invoke) {
+      if (!employeeId) throw new Error('Installed employee identity unavailable');
       const ipcResponse = await window.electronAPI.invoke('api', {
         method: 'POST',
         path: `/agents/${employeeId}/tools/execute`,

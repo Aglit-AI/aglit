@@ -237,7 +237,7 @@ the chat title was visible. This is refresh-restoration evidence, not a streamin
 
 ## Canonical task execution (September 7 simplification)
 
-Local and authenticated remote tool requests now share AgentManagementService and the
+Local and authenticated remote tool requests now share EmployeeManagementService and the
 canonical TaskTool. The workspace task fast-path router was removed, including its
 independent task creation, run launch, status projection, and unused preview helpers.
 It discarded caller sequences, hardcoded GPT-5.5, and bypassed canonical input handling.
@@ -249,7 +249,7 @@ before tool dispatch; this change adds no routes or authentication exceptions.
 sequenceDiagram
     participant Caller as Local SDK / remote product
     participant Auth as Existing authorization middleware
-    participant Agent as AgentManagementService
+    participant Agent as EmployeeManagementService
     participant Tool as TaskTool
     participant Scheduler as TaskSchedulerService
     Caller->>Auth: Scoped tool request

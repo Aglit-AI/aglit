@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { deliverEmployeeCompletions } from '../devices/employee-completion-delivery';
 import { ChatAideAdmissionService } from './chat-aide-admission-service';
 const computerUseSchedulerOwner = require('./computer-use-scheduler-owner.cjs');
@@ -220,7 +221,7 @@ function readPersistedChatDispatchEvidence(
   }
   const userDataPath = PathManager.getUserDataPath();
   const sessionPaths = [
-    path.join(userDataPath, 'agents', employeeId, 'sessions', sessionId),
+    employeeStoragePath(userDataPath, employeeId, 'sessions', sessionId),
     path.join(userDataPath, 'sessions', sessionId),
   ];
   let taskId: string | undefined;
@@ -2367,13 +2368,7 @@ export class TaskSchedulerService {
       this.pendingUserMessageService.discardMatching(run.sessionId, {
         messagePrefix: LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
       });
-      const sessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        employeeId,
-        'sessions',
-        run.sessionId
-      );
+      const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', run.sessionId);
       const taskLabel = task.ticketId ? `${task.name} (${task.ticketId})` : task.name || task.id;
       // Start the provider through the canonical invocation path. queue_message is user-message
       // orchestration and may intentionally leave work pending when its session-resolution or
@@ -2461,13 +2456,7 @@ export class TaskSchedulerService {
     const node = task.sequence?.tool as TaskActionNode | undefined;
     const taskExecution =
       node?.type === 'call-tool' ? getTaskExecutionMetadata(node) : DEFAULT_TASK_EXECUTION_METADATA;
-    const sessionPath = path.join(
-      PathManager.getUserDataPath(),
-      'agents',
-      employeeId,
-      'sessions',
-      sessionId
-    );
+    const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
 
     clearUserCancelledFlag(sessionId);
     await clearSessionTerminalState(sessionId, employeeId).catch(() => false);
@@ -2550,14 +2539,7 @@ export class TaskSchedulerService {
 
     const configPaths = [
       path.join(PathManager.getUserDataPath(), 'sessions', run.sessionId, 'session-config.json'),
-      path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        employeeId,
-        'sessions',
-        run.sessionId,
-        'session-config.json'
-      ),
+      employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', run.sessionId, 'session-config.json'),
     ];
     let repairedFiles = 0;
     let inheritedStopBoundary = false;
@@ -3461,7 +3443,7 @@ export class TaskSchedulerService {
       return false;
     }
 
-    let agentManagementService: {
+    let employeeManagementService: {
       resolvePendingApprovalFromUserMessage(args: {
         sessionId: string;
         message: string;
@@ -3478,8 +3460,8 @@ export class TaskSchedulerService {
       }>;
     };
     try {
-      const { AgentManagementService } = await import('../agent/agent-management-service');
-      agentManagementService = container.resolve(AgentManagementService);
+      const { EmployeeManagementService } = await import('../agent/employee-management-service');
+      employeeManagementService = container.resolve(EmployeeManagementService);
     } catch {
       return false;
     }
@@ -3493,7 +3475,7 @@ export class TaskSchedulerService {
         rawLength: rawMessage.length,
         approvalMessagePreview: message.slice(0, 160),
       });
-      const resolution = await agentManagementService.resolvePendingApprovalFromUserMessage({
+      const resolution = await employeeManagementService.resolvePendingApprovalFromUserMessage({
         sessionId: trimmedSessionId,
         message,
         unknownIntentBehavior: 'reject',
@@ -4233,7 +4215,7 @@ export class TaskSchedulerService {
       currentRun.sessionId === sessionId && currentRun.state === 'paused' &&
       currentRun.waitReason === null && currentRun.waitCondition === null;
     if (!eligible(task, run)) return false;
-    const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', employeeId, 'sessions', sessionId);
+    const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
     const activeOwner = () => {
       const owners = getResidentProviderInvocations().filter(owner => owner.sessionId === sessionId);
       if (owners.length !== 1) return null;
@@ -4675,9 +4657,9 @@ export class TaskSchedulerService {
     if (run.sessionId) {
       const externalPause = input.callerSessionId !== run.sessionId;
       if (externalPause) {
-        const { AgentManagementService } = await import('../agent/agent-management-service');
+        const { EmployeeManagementService } = await import('../agent/employee-management-service');
         container
-          .resolve(AgentManagementService)
+          .resolve(EmployeeManagementService)
           .cancelActiveToolExecutions(run.sessionId, `Task paused: ${input.reason}`);
       }
       const { releaseProviderInvocationsForSession } =
@@ -5017,21 +4999,21 @@ export class TaskSchedulerService {
     const cancelRequested = this.requestCancel(task.id);
     let providerTerminated = false;
     let cancelledToolExecutions = 0;
-    let agentManagementService: {
+    let employeeManagementService: {
       cancelActiveToolExecutions(sessionId: string, reason?: string): number;
     } | null = null;
     try {
-      const { AgentManagementService } = await import('../agent/agent-management-service');
-      agentManagementService = container.isRegistered(AgentManagementService)
-        ? container.resolve(AgentManagementService)
+      const { EmployeeManagementService } = await import('../agent/employee-management-service');
+      employeeManagementService = container.isRegistered(EmployeeManagementService)
+        ? container.resolve(EmployeeManagementService)
         : null;
     } catch {
-      agentManagementService = null;
+      employeeManagementService = null;
     }
     for (const sessionId of linkedSessionIds) {
       markSessionAsFinalized(sessionId);
       cancelledToolExecutions +=
-        agentManagementService?.cancelActiveToolExecutions(
+        employeeManagementService?.cancelActiveToolExecutions(
           sessionId,
           `Tool execution cancelled because task ${task.id} became terminal`
         ) ?? 0;
@@ -5429,18 +5411,18 @@ export class TaskSchedulerService {
   private async assertTaskAgentAvailable(task: Task): Promise<void> {
     const configuredEmployeeId = getConfiguredTaskEmployeeId(task);
     if (!configuredEmployeeId || configuredEmployeeId === 'root-agent') {
-      return;
+      throw new TaskAgentUnavailableError(task.id, configuredEmployeeId || 'unassigned');
     }
-    const { AgentManagementService } = await import('../agent/agent-management-service');
-    const agentManagementService = container.resolve(AgentManagementService);
-    let registeredAgent = await agentManagementService.getAgent(configuredEmployeeId, {
+    const { EmployeeManagementService } = await import('../agent/employee-management-service');
+    const employeeManagementService = container.resolve(EmployeeManagementService);
+    let registeredAgent = await employeeManagementService.getAgent(configuredEmployeeId, {
       skipProviderHydration: true,
     });
     if (!registeredAgent) {
       const { resolveWorkspaceScope } = await import('../tool/first-party-providers/system/tools/workspace-scope');
       const team = await resolveWorkspaceScope(container.resolve(FileStorageManager), {});
       if (team.workspaceId) {
-        registeredAgent = await agentManagementService.getManagedAgentForWorkspace(
+        registeredAgent = await employeeManagementService.getManagedAgentForWorkspace(
           team.workspaceId, configuredEmployeeId, { skipProviderHydration: true }
         );
       }
@@ -6640,6 +6622,8 @@ export class TaskSchedulerService {
     const persistedTask =
       (await this.taskService.getTaskForExecution(task.id).catch(() => null)) ?? task;
     const configuredEmployeeId = getConfiguredTaskEmployeeId(task);
+    if (!configuredEmployeeId || configuredEmployeeId === 'root-agent')
+      throw new TaskAgentUnavailableError(task.id, configuredEmployeeId || 'unassigned');
     const persistentReport = persistedTask.reportHandoffPolicy === 'hourly_persistent_chat';
     const aideRootCandidate = isAideTaskCandidate(persistedTask) && !(await this.aideController.isLeaf(persistedTask));
     const persistentMaintenance = isDeviceMaintenanceTask(persistedTask);
@@ -7111,7 +7095,7 @@ export class TaskSchedulerService {
             ? [`Original ${field}: ${JSON.stringify(resolvedAideArguments[field])}`] : []),
         ].filter(Boolean).join('\n\n') : undefined;
     if (aideRootCandidate && await this.aideController.begin(task, {
-      taskId: task.id, runId, sessionId: taskSessionId, employeeId: configuredEmployeeId ?? 'root-agent',
+      taskId: task.id, runId, sessionId: taskSessionId, employeeId: configuredEmployeeId,
     }, startedAt.toISOString(), resolvedAideGoal)) {
       if (!(await this.durableRuntime.markRunning(runId, this.leaseOwnerId)))
         throw new Error(`AIDE lost its durable root claim before controller admission ${runId}`);
@@ -9060,6 +9044,8 @@ export class TaskSchedulerService {
       Object.assign(toolArgs, context.runtime.toolArguments);
     }
     const configuredTaskEmployeeId = getConfiguredTaskEmployeeId(task);
+    if (!configuredTaskEmployeeId || configuredTaskEmployeeId === 'root-agent')
+      throw new TaskAgentUnavailableError(task.id, configuredTaskEmployeeId || 'unassigned');
     const scheduledToolId =
       node.config.toolId === 'p1_system_chat' ? TOOL_IDS.chat : node.config.toolId;
     const isNativeOpenUrl = scheduledToolId === NATIVE_BROWSER_OPEN_URL_TOOL_ID;
@@ -9366,13 +9352,7 @@ export class TaskSchedulerService {
         : (executionContext.employeeId ?? configuredTaskEmployeeId)) ?? null;
 
     if (isChatSendMessage && emailInbound && chatSessionSeedEmployeeId && ensuredTaskSessionId) {
-      const targetSessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        chatSessionSeedEmployeeId,
-        'sessions',
-        ensuredTaskSessionId
-      );
+      const targetSessionPath = employeeStoragePath(PathManager.getUserDataPath(), chatSessionSeedEmployeeId, 'sessions', ensuredTaskSessionId);
       const inboundAttachments = await this.emailRelayService.downloadInboundAttachments(
         emailInbound,
         targetSessionPath
@@ -9398,19 +9378,13 @@ export class TaskSchedulerService {
       ensuredTaskSessionId &&
       ensuredTaskSessionId !== 'hidden'
     ) {
-      const seededSessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        chatSessionSeedEmployeeId,
-        'sessions',
-        ensuredTaskSessionId
-      );
+      const seededSessionPath = employeeStoragePath(PathManager.getUserDataPath(), chatSessionSeedEmployeeId, 'sessions', ensuredTaskSessionId);
       setSessionAutoApproveTools(ensuredTaskSessionId, true);
       await updateSessionAgentMode(seededSessionPath, { autoApproveTools: true });
     }
 
     if (!isChatSendMessage && !isNativeOpenUrl) {
-      const seedEmployeeId = executionContext.employeeId ?? 'root-agent';
+      const seedEmployeeId = configuredTaskEmployeeId;
       const seedChatContext = { ...executionContext };
       delete seedChatContext.employeeId;
       try {
@@ -10031,9 +10005,9 @@ export class TaskSchedulerService {
                 }
               )
             : undefined;
-        const { AgentManagementService } = await import('../agent/agent-management-service');
+        const { EmployeeManagementService } = await import('../agent/employee-management-service');
         await container
-          .resolve(AgentManagementService)
+          .resolve(EmployeeManagementService)
           .sendTaskCreatedPushNotification(employeeId, employeeId, task.id, task.name, {
             ticketId: task.ticketId,
             sessionId,
@@ -10076,13 +10050,7 @@ export class TaskSchedulerService {
     }
 
     if (typeof options?.autoApproveTools === 'boolean') {
-      const sessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        employeeId,
-        'sessions',
-        sessionId
-      );
+      const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
       await updateSessionAgentMode(sessionPath, {
         autoApproveTools: options.autoApproveTools,
       });

@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 /**
  * Website Memory Service
  *
@@ -105,7 +106,7 @@ export function extractUrlKey(url: string): string {
  * Get the directory where memory files are stored for an agent.
  */
 function getMemoryDir(employeeId: string): string {
-  const memoryDir = path.join(PathManager.getUserDataPath(), 'agents', employeeId, MEMORY_DIR_NAME);
+  const memoryDir = employeeStoragePath(PathManager.getUserDataPath(), employeeId, MEMORY_DIR_NAME);
   try {
     if (!fs.existsSync(memoryDir)) {
       fs.mkdirSync(memoryDir, { recursive: true });

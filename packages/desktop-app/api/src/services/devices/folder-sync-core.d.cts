@@ -3,7 +3,6 @@ export interface FolderSyncScope {
   employeeId: string;
   deviceId: string;
   ownerId: string;
-  workspaceId?: string;
 }
 export interface FolderSyncRecord {
   employeeId: string;

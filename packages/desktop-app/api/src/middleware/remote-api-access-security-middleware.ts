@@ -21,7 +21,7 @@ import { resolveAssignedDeviceConnection } from '../services/devices/registered-
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 import { readComputerUseHistoryOwner } from '../services/provider/computer-use-history-owner';
 import { listPackageReferences } from '../services/workspace/workspace-service';
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -158,12 +158,12 @@ interface CachedAgentConfig {
 const agentConfigCache = new Map<string, CachedAgentConfig>();
 const CACHE_TTL_MS = 30 * 1000; // 30 seconds
 
-const getAgentManagementService = (): AgentManagementService | null => {
-  if (container.isRegistered('AgentManagementService')) {
-    return container.resolve<AgentManagementService>('AgentManagementService');
+const getAgentManagementService = (): EmployeeManagementService | null => {
+  if (container.isRegistered('EmployeeManagementService')) {
+    return container.resolve<EmployeeManagementService>('EmployeeManagementService');
   }
-  if (container.isRegistered(AgentManagementService)) {
-    return container.resolve(AgentManagementService);
+  if (container.isRegistered(EmployeeManagementService)) {
+    return container.resolve(EmployeeManagementService);
   }
   return null;
 };
@@ -1167,7 +1167,11 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (managedDevice && !registeredEmployee) {
             return res.status(403).json({error:'The device employee configuration is unavailable.'});
           }
-          installedEmployeeId = registeredEmployee?.employeeId ?? 'root-agent';
+          installedEmployeeId = registeredEmployee?.employeeId ??
+            (await getAgentManagementService()?.getInstalledEmployeeScope(requestedDeviceId))?.employeeId ?? null;
+          if (!installedEmployeeId) {
+            return res.status(403).json({error:'The device employee configuration is unavailable.'});
+          }
         }
         const claimedEmployeeId = userBodyEmployeeId ?? userQueryEmployeeId ?? userParamEmployeeId ?? explicitPathEmployeeId;
         if (installedEmployeeId) {
@@ -2068,7 +2072,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             const asset = parseSessionAssetReference(body.reference);
             const devicePreview = Boolean(requestedDeviceId) && asset.sessionId === 'device-latest-frame' &&
               asset.assetPath.join('/') === 'desktop/latest.png' &&
-              (!asset.employeeId || asset.employeeId === 'root-agent');
+              asset.employeeId === undefined;
             if (!employeeId || (!devicePreview && asset.employeeId && asset.employeeId !== employeeId) ||
                 (body.employeeId !== undefined && body.employeeId !== employeeId) ||
                 (body.sessionId !== undefined && body.sessionId !== asset.sessionId)) {

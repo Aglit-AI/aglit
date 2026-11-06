@@ -1,6 +1,6 @@
 import { hasEmployeeTaskHost } from '@aglit-ai/types/employee-task-delegation';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { AgentManagementService } from '../agent/agent-management-service';
+import { EmployeeManagementService } from '../agent/employee-management-service';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
@@ -65,7 +65,7 @@ export async function listManagedEmployees(
   const workspace = await resolveWorkspaceScope(storage, {}, context);
   const localRoster = async (): Promise<Record<string, unknown>> => {
     if (context.employeeTaskDelegation) throw new Error('Delegated employee discovery requires a company pack');
-    const agent = await container.resolve(AgentManagementService).getAgent(callerEmployeeId, { skipProviderHydration: true });
+    const agent = await container.resolve(EmployeeManagementService).getAgent(callerEmployeeId, { skipProviderHydration: true });
     const deviceId = getLocalSessionDeviceId();
     if (!agent?.name || agent.id !== context.employeeId || !deviceId) {
       throw new Error('The configured local task owner is unavailable');

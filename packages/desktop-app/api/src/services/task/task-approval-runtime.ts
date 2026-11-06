@@ -5,7 +5,7 @@ import { validateGeneratedToolInput } from '../tool/tool-input-schema-validation
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from './task-service';
 import { PausedToolService } from '../../runtime/desktop-approvals';
-import { AgentManagementService } from '../agent/agent-management-service';
+import { EmployeeManagementService } from '../agent/employee-management-service';
 import { readSessionConfig } from '../chat/chat-history-service';
 import { wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
 import { readSessionTerminalReason } from '../../runtime/desktop-conversation-lifecycle';
@@ -42,7 +42,7 @@ export async function handleTaskApprovalAction(
     throw new Error('An authenticated originating agent session is required.');
   const storage = container.resolve(FileStorageManager);
   const paused = container.resolve(PausedToolService);
-  const management = container.resolve(AgentManagementService);
+  const management = container.resolve(EmployeeManagementService);
   const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const delegation = context.employeeTaskDelegation;
   const authorize = async (taskId: string): Promise<ApprovalScope> => {

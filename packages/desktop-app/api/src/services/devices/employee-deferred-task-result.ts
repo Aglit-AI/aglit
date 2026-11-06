@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { createHash } from 'node:crypto';
 import { promises as fs, constants } from 'node:fs';
 import path from 'node:path';
@@ -14,7 +15,7 @@ export async function readEmployeeDeferredTaskResult(
   const sessionId = `${request.taskId}-peer-${createHash('sha256').update(JSON.stringify([
     request.delegation.sourceDeviceId, request.delegation.originSessionId,
   ])).digest('hex').slice(0, 16)}`;
-  const toolUseDir = path.join(userDataPath, 'agents', employeeId, 'sessions', sessionId, 'tool-use');
+  const toolUseDir = employeeStoragePath(userDataPath, employeeId, 'sessions', sessionId, 'tool-use');
   const suffix = `_${request.toolExecutionId}.json`;
   const entries = (await fs.readdir(toolUseDir)).filter(name => name.endsWith(suffix));
   if (entries.length !== 1) throw new Error('Exact employee execution unavailable');

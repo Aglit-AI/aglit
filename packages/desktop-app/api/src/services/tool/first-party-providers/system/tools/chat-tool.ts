@@ -228,7 +228,7 @@ const normalizeChatAction = (action: unknown): ChatAction | null => {
 
 import { container } from 'tsyringe';
 import { ChatHistoryTool } from './chat-history-tool';
-import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { getAgentSessionPath } from '../../../../chat/session-path-resolver';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
@@ -316,7 +316,7 @@ export class ChatTool extends ChatInvocationTool {
   private chatHistoryTool: ChatHistoryTool;
 
   constructor(
-    agentService: AgentManagementService,
+    agentService: EmployeeManagementService,
     sessionOrchestrator: ChatOrchestratorService,
     chatHistoryTool: ChatHistoryTool
   ) {

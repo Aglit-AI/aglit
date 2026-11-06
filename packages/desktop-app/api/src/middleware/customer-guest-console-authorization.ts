@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isOwnedToolResult } from './canonical-tool-result-read-scope';
@@ -238,7 +239,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     const asset=parseSessionAssetReference(req.body?.reference);
     // This fixed cached image belongs to the authenticated original device, not a
     // chat or root-agent identity. Keep arbitrary files and live capture out of it.
-    nativeDevicePreview=asset.employeeId==='root-agent'&&asset.sessionId==='device-latest-frame'&&
+    nativeDevicePreview=asset.employeeId===undefined&&asset.sessionId==='device-latest-frame'&&
       asset.assetPath.join('/')==='desktop/latest.png'&&asset.query.captureMode==='cached'&&
       Object.keys(asset.query).every(key=>['captureMode','devicePreviewVersion','t'].includes(key))&&
       Object.keys(req.body).every(key=>['reference','sessionId'].includes(key));
@@ -386,7 +387,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         throw Error('Original saved native focus required');
       const {getCodexNativeControlService,nativeControlContext}=await import('../services/provider/adapters/codex-native-control-mirror');
       const context=nativeControlContext({employeeId:receipt.employeeId,sessionId,
-        sessionPath:path.join(storageRoot,'agents',receipt.employeeId,'sessions',sessionId)});
+        sessionPath:employeeStoragePath(storageRoot, receipt.employeeId, 'sessions', sessionId)});
       assertOwnedNativeFocus=async()=>{
         assertCanonicalChatScope({userDataPath:storageRoot,sessionId,authorizedEmployeeId:receipt.employeeId,
           requirePersistedScope:true,authorizedDeviceId:deviceId});
@@ -496,7 +497,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         if(meta[key]===undefined)continue;
         const sessionId=meta[idKey]??payload.context?.sessionId;
         if(typeof meta[key]!=='string'||meta[key].length>4096||!path.isAbsolute(meta[key])||typeof sessionId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId))throw Error('Bound harness session path required');
-        harnessPaths.push({value:meta[key],allowed:[path.join(storageRoot,'agents',receipt.employeeId,'sessions',sessionId),...(deviceMetrics?[]:[path.join(storageRoot,'sessions',sessionId)])]});
+        harnessPaths.push({value:meta[key],allowed:[employeeStoragePath(storageRoot, receipt.employeeId, 'sessions', sessionId),...(deviceMetrics?[]:[path.join(storageRoot,'sessions',sessionId)])]});
       }
     }
     let nodes=0;

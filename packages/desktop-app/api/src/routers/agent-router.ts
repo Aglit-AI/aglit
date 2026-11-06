@@ -11,7 +11,7 @@ import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handl
 import { createAgentFolderSyncHandlers } from './agent-folder-sync-handlers';
 import { container } from 'tsyringe';
 
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import {
   readAgentMemoriesWithMetadata,
   writeAgentMemories,
@@ -37,7 +37,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => undefined;
 
 export interface AgentRouterDependencies {
-  agentManagementService?: AgentManagementService; // Optional - will create new if not provided
+  employeeManagementService?: EmployeeManagementService; // Optional - will create new if not provided
 }
 
 export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRouterConfig) {
@@ -45,8 +45,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const restRouter = new BaseRouter({ ...config, mode: 'rest' });
 
   // Initialize services - use provided services or resolve from container
-  const agentManagementService =
-    deps.agentManagementService || container.resolve(AgentManagementService);
+  const employeeManagementService =
+    deps.employeeManagementService || container.resolve(EmployeeManagementService);
   const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
   const serializeAgentMetadata = (agent: any) => ({
     id: typeof agent?.id === 'string' ? agent.id : '',
@@ -95,11 +95,12 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     try {
       const scope = customerGuestConsoleReceipt(_req);
       const agents = scope
-        ? [await agentManagementService.getAgent(scope.employeeId, { skipProviderHydration: true })].filter(Boolean)
-        : await agentManagementService.getAllAgents(true);
+        ? [await employeeManagementService.getAgent(scope.employeeId, { skipProviderHydration: true })].filter(Boolean)
+        : await employeeManagementService.getAllAgents(true);
       await scope?.assertCurrent();
       return res.json({
         success: true,
+        installedEmployeeId: scope?.employeeId ?? (await employeeManagementService.getInstalledEmployee()).id,
         agents: agents.map(serializeAgentMetadata),
       });
     } catch (error) {
@@ -117,7 +118,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       if (!employeeId) {
         return res.status(400).json({ success: false, error: 'employeeId is required' });
       }
-      const agent = await agentManagementService.getAgent(employeeId, {
+      const agent = await employeeManagementService.getAgent(employeeId, {
         skipProviderHydration: true,
       });
       if (!agent) {
@@ -149,7 +150,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     verboseLog(
       '🔧 [AgentRouter] Direct tool execution via /agents/:employeeId/tools/execute endpoint'
     );
-    return agentManagementService.executeAgentTool(req, res);
+    return employeeManagementService.executeAgentTool(req, res);
   };
 
   // Read the settings memory overview.
@@ -159,7 +160,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       // Fetch agent config, overall memories, app memories, and website memories in parallel
       const [agentConfig, overallMemories, appMemories, websiteMemories] = await Promise.all([
-        agentManagementService.getAgent(employeeId),
+        employeeManagementService.getAgent(employeeId),
         readAgentMemoriesWithMetadata(employeeId),
         getAllAppMemories(employeeId),
         getAllWebsiteMemories(employeeId),
@@ -414,7 +415,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       if (hasUnknownSettingsQuery(req) || req.body && Object.keys(req.body).length) return res.status(400).json({ error: 'Unknown memory input' });
       try {
         await customerGuestConsoleReceipt(req)?.assertCurrent();
-        const agent = await agentManagementService.getAgent(req.params.employeeId, { skipProviderHydration: true });
+        const agent = await employeeManagementService.getAgent(req.params.employeeId, { skipProviderHydration: true });
         if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
         const settings = agent.providerSettings;
         if (settings?.chatProvider && settings.chatProvider !== 'codex') return res.json({ status: 'unsupported', documents: [] });

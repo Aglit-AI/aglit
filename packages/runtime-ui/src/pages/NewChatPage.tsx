@@ -2138,14 +2138,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [effectiveRemoteDeviceId, effectiveRemoteWorkspaceTaskScopeId, selectedWorkspaceTaskScopeId]
   );
   const resolveSelectedEmployeeId = React.useCallback(
-    () =>
-      resolveRemoteEmployeeSelection({
+    () => {
+      if (!nativeAgent && isElectronDesktopContext() && !isRemoteScopedLocation()) {
+        return installedLocalEmployeeId || '';
+      }
+      return resolveRemoteEmployeeSelection({
         explicitEmployeeId: routeRequestedChatEmployeeId,
         persistedEmployeeId: readRemoteEmployeeSelection(selectedEmployeeScopeKey),
         primaryAssistantId,
         rootEmployeeId: ROOT_EMPLOYEE_ID,
-      }),
-    [primaryAssistantId, routeRequestedChatEmployeeId, selectedEmployeeScopeKey]
+      });
+    },
+    [installedLocalEmployeeId, nativeAgent, primaryAssistantId, routeRequestedChatEmployeeId, selectedEmployeeScopeKey]
   );
   const [selectedAssistantId, setSelectedAssistantId] = React.useState(resolveSelectedEmployeeId);
   const selectedEmployeeScopeRef = React.useRef<string | null>(selectedEmployeeScopeKey);
@@ -7611,7 +7615,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     <NewChatProjectCard
                       key={projectScopeKey}
                       employeeId={workspaceLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
-                      workspaceId={effectiveRemoteWorkspaceTaskScopeId || undefined}
+                      teamId={selectedWorkspace.teamId || undefined}
                       teamName={selectedWorkspace.label}
                       value={projectDirectoryPreference}
                       projects={registeredProjects}

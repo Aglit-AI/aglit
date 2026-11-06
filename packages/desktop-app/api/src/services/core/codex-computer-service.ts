@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { usesCustomerDevelopmentCodexAccount, readCustomerDevelopmentCodexAuthTokens, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
 import { readCustomerGuestLocalOwner } from '../user/customer-guest-local-owner';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
@@ -482,7 +483,7 @@ export class CodexComputerService {
     if (!path.isAbsolute(source)) throw new Error('Native plugin assets require an absolute path.');
     const marketplace = path.join(source, '.tmp', 'bundled-marketplaces', 'openai-bundled');
     if (!fs.statSync(marketplace).isDirectory()) throw new Error('Native Codex plugin assets unavailable.');
-    const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', employeeId, 'sessions', sessionId);
+    const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
     const home = path.join(sessionPath, this.browserOnly ? '.codex-browser' : '.codex-computer');
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     // Preserve the customer's private guest/session capability. Other native

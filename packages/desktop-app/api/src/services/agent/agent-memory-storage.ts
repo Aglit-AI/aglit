@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
@@ -7,7 +8,6 @@ import type { GlobalMemoryOperation, GlobalMemoryRecord } from '@aglit-ai/types'
 
 import { PathManager } from '../../utils/path-manager';
 
-const MEMORY_DIR_NAME = 'agents';
 const MEMORY_FILE_NAME = 'memories.json';
 export const MEMORY_BYTE_LIMIT = 5 * 1024;
 const LEGACY_GLOBAL_MEMORY_ID = 'global-memory';
@@ -26,7 +26,7 @@ interface AgentMemoryFilePayload {
 }
 
 function getAgentMemoryDir(employeeId: string): string {
-  const agentDir = path.join(PathManager.getUserDataPath(), MEMORY_DIR_NAME, employeeId);
+  const agentDir = employeeStoragePath(PathManager.getUserDataPath(), employeeId);
   try {
     if (!fs.existsSync(agentDir)) {
       fs.mkdirSync(agentDir, { recursive: true });

@@ -1,3 +1,4 @@
+import { canonicalStoredEmployeeId } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import * as fs from 'fs';
@@ -93,7 +94,8 @@ export class ConversationSearchIndex {
     const segments = path.resolve(sessionPath).split(path.sep);
     const sessionsIndex = segments.lastIndexOf('sessions');
     if (sessionsIndex > 1 && segments[sessionsIndex - 2] === 'agents') {
-      return segments[sessionsIndex - 1] || null;
+      const stored = segments[sessionsIndex - 1];
+      return stored ? canonicalStoredEmployeeId(this.storageManager.userDataPath, stored) : null;
     }
     return null;
   }

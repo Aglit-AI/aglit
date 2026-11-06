@@ -156,7 +156,7 @@ import {
   resolveProviderWorkingDirectory,
 } from '../../utils/workspace-root';
 
-import type { AgentManagementService } from '../agent/agent-management-service';
+import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildAutomaticSpokenReplyInstruction } from '../agent/automatic-spoken-replies';
 import {
@@ -1106,7 +1106,7 @@ const buildWorkspaceStreamsPromptInfo = async (
 };
 
 export interface ProviderRequestHandlerDependencies {
-  agentManagementService: AgentManagementService;
+  employeeManagementService: EmployeeManagementService;
   sessionOrchestratorService: ChatOrchestratorService;
   storageManager: FileStorageManager;
   toolApprovalService: PausedToolService;
@@ -1126,7 +1126,7 @@ export interface ProviderRequestHandlerDependencies {
 
 export const createProviderRequestHandler = (deps: ProviderRequestHandlerDependencies) => {
   const {
-    agentManagementService,
+    employeeManagementService,
     sessionOrchestratorService,
     storageManager,
     toolApprovalService,
@@ -1192,7 +1192,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Get the agent's security profile to determine allowed apps
       // Use pre-fetched config if available to avoid duplicate getAgent() call
       const agent =
-        agentConfig ?? (await agentManagementService.getAgent(employeeId).catch(() => null));
+        agentConfig ?? (await employeeManagementService.getAgent(employeeId).catch(() => null));
       const profileId = agent?.securityConfig?.desktopAppProfileId;
       const allowedAppIds = await desktopAppProfileService.getAllowedAppIds(profileId);
 
@@ -1624,7 +1624,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
     let queueInvocationAccepted = false;
     try {
-      const agentConfig = await agentManagementService.getAgent(employeeId).catch(() => null);
+      const agentConfig = await employeeManagementService.getAgent(employeeId).catch(() => null);
 
       const sessionPath = resolveSessionPath(storageManager, { employeeId, sessionId });
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
@@ -2454,7 +2454,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       if (shouldAttemptTextApprovalResolution) {
         const trimmedQuery = String(query).trim();
-        const maybeAgentService = agentManagementService as {
+        const maybeAgentService = employeeManagementService as {
           resolvePendingApprovalFromUserMessage?: (args: {
             sessionId: string;
             message: string;
@@ -3446,7 +3446,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let persistedProviderSettings: ProviderModelSettings | null = null;
       try {
         const [fetchedAgent, fetchedSettings] = await Promise.all([
-          agentManagementService.getAgent(employeeId).catch(agentLookupError => {
+          employeeManagementService.getAgent(employeeId).catch(agentLookupError => {
             console.warn(
               'âš ï¸ [ProviderInvocationRouter] Unable to fetch agent config for system prompt:',
               agentLookupError
@@ -3627,7 +3627,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       if (sessionAglitReferenceId) {
         agentConfig =
-          (await agentManagementService.getManagedAgentForWorkspace(
+          (await employeeManagementService.getManagedAgentForWorkspace(
             sessionAglitReferenceId,
             employeeId
           )) ?? agentConfig;
@@ -4050,7 +4050,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             !taskBackedInvocation && agentConfig?.id === ROOT_EMPLOYEE_ID
               ? resolveOptionalProviderContextForTest(
                   'delegation_agents',
-                  agentManagementService.getAllAgents(false),
+                  employeeManagementService.getAllAgents(false),
                   []
                 )
               : Promise.resolve([]),

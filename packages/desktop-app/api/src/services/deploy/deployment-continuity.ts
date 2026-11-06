@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import fs from 'fs';
 import path from 'path';
 import { container } from 'tsyringe';
@@ -54,14 +55,7 @@ export const readProviderTaskLinkage = async (input: {
   if (!employeeId || !sessionId) {
     return { employeeId, sessionId, status: 'unknown', reason: 'provider_scope_missing' };
   }
-  const configPath = path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    employeeId,
-    'sessions',
-    sessionId,
-    'session-config.json'
-  );
+  const configPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId, 'session-config.json');
   let config: Record<string, unknown>;
   try {
     config = JSON.parse(await fs.promises.readFile(configPath, 'utf8')) as Record<string, unknown>;

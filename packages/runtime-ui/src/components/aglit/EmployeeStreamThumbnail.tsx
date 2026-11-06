@@ -43,12 +43,12 @@ export const normalizeDevicePreviewSrc = (
     }
 
     if (
-      url.pathname ===
-      '/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png'
+      url.pathname === '/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png' ||
+      url.pathname === '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png'
     ) {
       url.pathname =
         '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png';
-      url.searchParams.set('employeeId', 'root-agent');
+      url.searchParams.delete('employeeId');
       url.searchParams.set('deviceId', options.deviceId);
     }
 

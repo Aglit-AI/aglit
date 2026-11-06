@@ -2025,7 +2025,7 @@ async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
       arguments: toolArgs,
     },
     context: { employeeId, sessionId },
-    // AgentManagementService reads hidden/internal child-call flags from _meta.
+    // EmployeeManagementService reads hidden/internal child-call flags from _meta.
     ...(Object.keys(requestMeta).length > 0 ? { _meta: requestMeta } : {}),
   };
 

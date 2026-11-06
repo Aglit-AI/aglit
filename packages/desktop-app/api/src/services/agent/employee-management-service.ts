@@ -1,7 +1,9 @@
+import { employeeStoragePath, readInstalledEmployeeIdentity, assertInstalledEmployeeOwner } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { managedRuntimeRegistry } from '../core/managed-runtime-data';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
+import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { isSourceDevelopmentSdkRuntime } from '../../../source-development-sdk-operator';
 import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { EmployeeProfileStore, normalizeEmployeeAssets, validateEmployeeProfileConfig } from '@aglit-ai/runtime-api/provider/employee-profiles';
@@ -154,7 +156,7 @@ const customToolPreviewDebugLog = (...args: unknown[]): void => {
   if (!DEBUG_CUSTOM_TOOL_PREVIEW) {
     return;
   }
-  console.warn('[CustomToolPreviewDebug][AgentManagement]', ...args);
+  console.warn('[CustomToolPreviewDebug][EmployeeManagement]', ...args);
 };
 
 const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
@@ -949,7 +951,7 @@ export function clearResolvedAgentCache(): void {
   const count = resolvedAgentCache.size;
   // Replacing the map also prevents pending hydration from restoring old entries.
   resolvedAgentCache = new Map();
-  console.log(`[AgentManagement] Cleared resolved agent cache (${count} entries)`);
+  console.log(`[EmployeeManagement] Cleared resolved agent cache (${count} entries)`);
 }
 
 export const isSuccessfulFinalizationToolResult = (result: unknown): boolean => {
@@ -971,7 +973,7 @@ export const isSuccessfulFinalizationToolResult = (result: unknown): boolean => 
 };
 
 @singleton()
-export class AgentManagementService {
+export class EmployeeManagementService {
   // Object-local provenance: serialized caller fields cannot authorize a custom action.
   private readonly customInvokeApprovalHints = new WeakMap<object, {
     readOnly: boolean;
@@ -1081,7 +1083,7 @@ export class AgentManagementService {
         isRecurring,
       };
     } catch (error) {
-      console.warn('[AgentManagementService] Failed to resolve notification task context:', error);
+      console.warn('[EmployeeManagementService] Failed to resolve notification task context:', error);
       return {};
     }
   }
@@ -1332,7 +1334,7 @@ export class AgentManagementService {
         }
       } catch (error) {
         console.warn(
-          '⚠️ [AgentManagement] Failed to apply default model from system settings:',
+          '⚠️ [EmployeeManagement] Failed to apply default model from system settings:',
           error instanceof Error ? error.message : error
         );
       }
@@ -1438,13 +1440,16 @@ export class AgentManagementService {
   }
 
   async initializeAsync(): Promise<void> {
-    verboseLog('🔄 [AgentManagement] Starting initialization...');
+    verboseLog('🔄 [EmployeeManagement] Starting initialization...');
+    const identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
     await this.loadAgentsFromDisk();
+    if (identity && !(await this.getInstalledEmployeeScope(identity.deviceId)))
+      throw new Error('Persisted installed employee profile unavailable');
     verboseLog(
-      `📂 [AgentManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
+      `📂 [EmployeeManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
     );
     verboseLog(
-      `✅ [AgentManagement] Initialization complete. DefaultAgentService.getAllAgents(): ${DefaultAgentService.getAllAgents().length}, userCreatedAgents: ${this.userCreatedAgents.size}`
+      `✅ [EmployeeManagement] Initialization complete. DefaultAgentService.getAllAgents(): ${DefaultAgentService.getAllAgents().length}, userCreatedAgents: ${this.userCreatedAgents.size}`
     );
   }
 
@@ -1487,12 +1492,12 @@ export class AgentManagementService {
     }
     // Reduce log noise - only log if DEBUG_AGENT_RELOAD is set
     if (process.env.DEBUG_AGENT_RELOAD) {
-      console.warn(`🔄 [AgentManagement] Reloading agents from disk (${reason})`);
+      console.warn(`🔄 [EmployeeManagement] Reloading agents from disk (${reason})`);
     }
     this.agentsReloadInFlight = this.loadAgentsFromDisk()
       .then(() => resolvedAgentCache.clear())
       .catch(error => {
-        console.warn('⚠️ [AgentManagement] Reload from disk failed:', error);
+        console.warn('⚠️ [EmployeeManagement] Reload from disk failed:', error);
       })
       .finally(() => {
         this.lastAgentsReloadAt = Date.now();
@@ -1503,7 +1508,11 @@ export class AgentManagementService {
 
   private resolveRootAgent(saved?: AgentConfig | null): AgentConfig | null {
     const packaged = DefaultAgentService.getAgentById(ROOT_EMPLOYEE_ID);
-    return packaged ? resolveCanonicalRootAgent(packaged, saved) : null;
+    if (!packaged) return null;
+    const identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
+    if (identity && (!saved || saved.id !== identity.employeeId))
+      throw new Error('Persisted installed employee profile unavailable');
+    return { ...resolveCanonicalRootAgent(packaged, saved), id: identity?.employeeId ?? packaged.id };
   }
 
   private getDefaultAgent(employeeId: string) {
@@ -1515,7 +1524,8 @@ export class AgentManagementService {
    * All other agents (including other default agents) are fully modifiable.
    */
   private isRootAgent(employeeId: string): boolean {
-    return employeeId === ROOT_EMPLOYEE_ID;
+    const identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
+    return Boolean(identity && employeeId === identity.employeeId);
   }
 
   private normalizeAgentToolContext(agent: AgentConfig): AgentConfig {
@@ -1529,8 +1539,10 @@ export class AgentManagementService {
     employeeId: string,
     options?: { skipReload?: boolean }
   ): Promise<AgentConfig | null> {
-    if (employeeId === ROOT_EMPLOYEE_ID) {
-      return this.resolveRootAgent(this.userCreatedAgents.get(ROOT_EMPLOYEE_ID));
+    const identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
+    if (employeeId === ROOT_EMPLOYEE_ID) return null;
+    if (this.isRootAgent(employeeId)) {
+      return this.resolveRootAgent(this.userCreatedAgents.get(employeeId));
     }
     const ephemeral = this.getEphemeralAgent(employeeId);
     if (ephemeral) {
@@ -1586,7 +1598,7 @@ export class AgentManagementService {
       return await getManagedResourcesSnapshot(this.storageManager);
     } catch (error) {
       console.warn(
-        `⚠️ [AgentManagement] Managed resources snapshot failed during ${context}; continuing without managed resources:`,
+        `⚠️ [EmployeeManagement] Managed resources snapshot failed during ${context}; continuing without managed resources:`,
         error instanceof Error ? error.message : error
       );
       return {
@@ -1608,7 +1620,7 @@ export class AgentManagementService {
     const agentMap = new Map<string, AgentConfig>();
     if (process.env.AGLIT_AGENT_DEBUG === '1') {
       console.debug(
-        `📋 [AgentManagement] getAllAgents called - DefaultAgentService.getAllAgents() count: ${DefaultAgentService.getAllAgents().length}, userCreatedAgents count: ${this.userCreatedAgents.size}`
+        `📋 [EmployeeManagement] getAllAgents called - DefaultAgentService.getAllAgents() count: ${DefaultAgentService.getAllAgents().length}, userCreatedAgents count: ${this.userCreatedAgents.size}`
       );
     }
     DefaultAgentService.getAllAgents().forEach(agent => {
@@ -1674,11 +1686,15 @@ export class AgentManagementService {
       }
     }
 
-    const canonicalRoot = this.resolveRootAgent(this.userCreatedAgents.get(ROOT_EMPLOYEE_ID));
-    if (canonicalRoot) agentMap.set(ROOT_EMPLOYEE_ID, canonicalRoot);
+    const identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
+    agentMap.delete(ROOT_EMPLOYEE_ID);
+    if (identity) {
+      const canonicalRoot = this.resolveRootAgent(this.userCreatedAgents.get(identity.employeeId));
+      if (canonicalRoot) agentMap.set(identity.employeeId, canonicalRoot);
+    }
     const mergedAgents = Array.from(agentMap.values()).filter(agent => !agent.deletedAt);
     if (process.env.AGLIT_AGENT_DEBUG === '1') {
-      console.debug(`📋 [AgentManagement] After merge: ${mergedAgents.length} total agents`);
+      console.debug(`📋 [EmployeeManagement] After merge: ${mergedAgents.length} total agents`);
     }
 
     const normalizedMergedAgents = mergedAgents.map((agent: AgentConfig) =>
@@ -1690,12 +1706,12 @@ export class AgentManagementService {
       : normalizedMergedAgents.filter(agent => !agent.hidden);
     if (process.env.AGLIT_AGENT_DEBUG === '1') {
       console.debug(
-        `📋 [AgentManagement] After filtering (includeHidden=${includeHidden}): ${filteredAgents.length} visible agents`
+        `📋 [EmployeeManagement] After filtering (includeHidden=${includeHidden}): ${filteredAgents.length} visible agents`
       );
     }
 
     const rootAgentIndex = filteredAgents.findIndex(
-      (agent: AgentConfig) => agent.id === ROOT_EMPLOYEE_ID
+      (agent: AgentConfig) => this.isRootAgent(agent.id)
     );
     if (rootAgentIndex > 0) {
       const [rootAgent] = filteredAgents.splice(rootAgentIndex, 1);
@@ -1709,10 +1725,35 @@ export class AgentManagementService {
   }
 
   // Get agent data (includes hidden agents)
+  /** Original installation identity. Account/team authorization stays with the caller. */
+  async getInstalledEmployeeScope(
+    expectedDeviceId: string
+  ): Promise<Readonly<{ employeeId: string; deviceId: string; deviceIdentityFingerprint: string }> | null> {
+    const identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
+    if (!identity) return null;
+    if (!this.remoteAccessService) throw new Error('Original device identity unavailable');
+    assertInstalledEmployeeOwner(identity,
+      await this.remoteAccessService.getRegisteredDeviceId(),
+      (await readRemoteDeviceIdentity(this.storageManager.userDataPath)).fingerprint);
+    if (!expectedDeviceId || expectedDeviceId !== identity.deviceId)
+      throw new Error('Installed employee device access denied');
+    const profiles = await this.storageManager.get<Array<{ id: string; deletedAt?: unknown }>>('agents', 'list');
+    if (!profiles || profiles.filter(profile => profile.id === identity.employeeId && !profile.deletedAt).length !== 1)
+      throw new Error('Persisted installed employee profile unavailable');
+    return Object.freeze({
+      employeeId: identity.employeeId,
+      deviceId: identity.deviceId,
+      deviceIdentityFingerprint: identity.deviceIdentityFingerprint,
+    });
+  }
+
   /** The installed employee profile owns the device's product name. */
   async getInstalledEmployee(): Promise<AgentConfig> {
-    let id: string = ROOT_EMPLOYEE_ID;
-    if (!isSourceDevelopmentSdkRuntime()) {
+    const identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
+    const installed = identity ? await this.getInstalledEmployeeScope(identity.deviceId) : null;
+    if (identity && !installed) throw new Error('Persistent installed employee assignment unavailable');
+    let id: string | null = installed?.employeeId ?? null;
+    if (!identity && !isSourceDevelopmentSdkRuntime()) {
       const localOwner = readCustomerGuestLocalOwner(this.storageManager.userDataPath);
       if (localOwner) {
         const configured = await this.storageManager.get<{ employeeId: string }>('customer-local-guest-configuration-v1', 'agent');
@@ -1728,6 +1769,7 @@ export class AgentManagementService {
         }
       }
     }
+    if (!id || id === ROOT_EMPLOYEE_ID) throw new Error('Persistent installed employee assignment unavailable');
     const employee = await this.getAgent(id, { skipProviderHydration: true });
     if (!employee?.name?.trim()) throw new Error('Installed employee profile unavailable');
     return employee;
@@ -1806,7 +1848,7 @@ export class AgentManagementService {
     const expiresAt = ttl ? Date.now() + ttl : undefined;
 
     this.ephemeralAgents.set(normalized.id, { agent: normalized, expiresAt });
-    verboseLog('📦 [AgentManagement] Registered ephemeral agent', {
+    verboseLog('📦 [EmployeeManagement] Registered ephemeral agent', {
       employeeId: normalized.id,
       ttlMs: ttl || null,
     });
@@ -1816,7 +1858,7 @@ export class AgentManagementService {
   unregisterEphemeralAgent(employeeId: string): boolean {
     const removed = this.ephemeralAgents.delete(employeeId);
     if (removed) {
-      verboseLog('🧹 [AgentManagement] Removed ephemeral agent', { employeeId });
+      verboseLog('🧹 [EmployeeManagement] Removed ephemeral agent', { employeeId });
     }
     return removed;
   }
@@ -1829,7 +1871,7 @@ export class AgentManagementService {
 
     if (entry.expiresAt && entry.expiresAt <= Date.now()) {
       this.ephemeralAgents.delete(employeeId);
-      verboseLog('⌛ [AgentManagement] Ephemeral agent expired', { employeeId });
+      verboseLog('⌛ [EmployeeManagement] Ephemeral agent expired', { employeeId });
       return undefined;
     }
 
@@ -1844,7 +1886,7 @@ export class AgentManagementService {
       ? agent
       : await this.ensureAgentProvider(agent);
     const agentWithDefaults = await this.applySystemModel(agentWithProvider);
-    if (agentWithDefaults.id !== ROOT_EMPLOYEE_ID) {
+    if (!this.isRootAgent(agentWithDefaults.id)) {
       return agentWithDefaults;
     }
 
@@ -1890,7 +1932,7 @@ export class AgentManagementService {
         toolIds,
       };
     } catch (error) {
-      console.warn('[AgentManagement] Failed to hydrate root-agent tool list:', error);
+      console.warn('[EmployeeManagement] Failed to hydrate root-agent tool list:', error);
       return agentWithDefaults;
     }
   }
@@ -1977,7 +2019,7 @@ export class AgentManagementService {
       };
     } catch (error) {
       console.warn(
-        '⚠️ [AgentManagement] Failed to resolve default provider, falling back to stored value:',
+        '⚠️ [EmployeeManagement] Failed to resolve default provider, falling back to stored value:',
         error instanceof Error ? error.message : error
       );
       return agent;
@@ -2033,7 +2075,7 @@ export class AgentManagementService {
    */
   private async generateUniqueName(name: string, ignoreCodeManagedRootName = false): Promise<string> {
     const allAgents = await this.getAllAgents(true); // Include hidden agents
-    const existingNames = new Set(allAgents.filter(a => !ignoreCodeManagedRootName || a.id !== ROOT_EMPLOYEE_ID).map(a => a.name?.toLowerCase()));
+    const existingNames = new Set(allAgents.filter(a => !ignoreCodeManagedRootName || !this.isRootAgent(a.id)).map(a => a.name?.toLowerCase()));
 
     // If name is unique, use it
     if (!existingNames.has(name.toLowerCase())) {
@@ -2138,7 +2180,7 @@ export class AgentManagementService {
     if (updates.name && updates.name.toLowerCase() !== existingAgent.name?.toLowerCase()) {
       const allAgents = await this.getAllAgents(true); // Include hidden agents
       const duplicateName = allAgents.find(
-        a => a.id !== employeeId && (!options?.ignoreCodeManagedRootName || a.id !== ROOT_EMPLOYEE_ID) && a.name?.toLowerCase() === updates.name?.toLowerCase()
+        a => a.id !== employeeId && (!options?.ignoreCodeManagedRootName || !this.isRootAgent(a.id)) && a.name?.toLowerCase() === updates.name?.toLowerCase()
       );
 
       if (duplicateName) {
@@ -2373,7 +2415,7 @@ export class AgentManagementService {
           : null;
       let effectiveRequestedToolExecutionId = requestedToolExecutionId;
       let requestToolContext: AgentToolContext = this.extractToolContext(_meta) || {};
-      // console.log(`🔑 [AgentManagementService] Tool execution session context:`, {
+      // console.log(`🔑 [EmployeeManagementService] Tool execution session context:`, {
       //   toolName: rawToolName,
       //   extractedSessionId: requestSessionId,
       //   sources: {
@@ -2416,7 +2458,7 @@ export class AgentManagementService {
 
       if (!agentConfig) {
         console.warn(
-          `⚠️ [AgentManagementService] Agent not found in cache: ${employeeId}. Reloading from disk.`
+          `⚠️ [EmployeeManagementService] Agent not found in cache: ${employeeId}. Reloading from disk.`
         );
         await this.reloadAgentsFromDiskIfStale(`executeAgentTool:${employeeId}`);
         agentConfig = await this.getAgent(employeeId);
@@ -2474,7 +2516,7 @@ export class AgentManagementService {
               }
             } catch (error) {
               console.warn(
-                `⚠️ [AgentManagementService] Session agent snapshot recovery failed for ${employeeId}:`,
+                `⚠️ [EmployeeManagementService] Session agent snapshot recovery failed for ${employeeId}:`,
                 error instanceof Error ? error.message : error
               );
             }
@@ -2527,7 +2569,7 @@ export class AgentManagementService {
           }
         } catch (error) {
           console.warn(
-            `⚠️ [AgentManagementService] Managed-agent cache refresh failed for ${employeeId}:`,
+            `⚠️ [EmployeeManagementService] Managed-agent cache refresh failed for ${employeeId}:`,
             error instanceof Error ? error.message : error
           );
         }
@@ -2551,13 +2593,7 @@ export class AgentManagementService {
       const sessionToolIds =
         requestSessionId && requestSessionId.trim().length > 0
           ? (() => {
-              const sessionPath = path.join(
-                PathManager.getUserDataPath(),
-                'agents',
-                employeeId,
-                'sessions',
-                requestSessionId.trim()
-              );
+              const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', requestSessionId.trim());
               return readSessionConfig(sessionPath)?.toolIds ?? [];
             })()
           : [];
@@ -2566,7 +2602,7 @@ export class AgentManagementService {
       tool = await toolsProviderService.findTool(toolName);
 
       if (!tool) {
-        console.warn(`[AgentManagementService] Tool not found: ${toolName} (agent=${employeeId})`, {
+        console.warn(`[EmployeeManagementService] Tool not found: ${toolName} (agent=${employeeId})`, {
           args: safeStringifyForToolLog(args),
           meta: safeStringifyForToolLog(_meta),
           params: safeStringifyForToolLog(req.body?.params),
@@ -3201,8 +3237,8 @@ export class AgentManagementService {
         ) {
           console.warn(
             providedApprovalImage
-              ? '⚠️ [AgentManagementService] Ignoring invalid optional approval image'
-              : '⚠️ [AgentManagementService] Approval image recommended but omitted',
+              ? '⚠️ [EmployeeManagementService] Ignoring invalid optional approval image'
+              : '⚠️ [EmployeeManagementService] Approval image recommended but omitted',
             {
               toolName,
               resolvedToolId,
@@ -3218,7 +3254,7 @@ export class AgentManagementService {
         } else {
           delete args.x_aglit_ai_tool_approval_image;
         }
-        verboseLog('🔐 [AgentManagementService] Tool approval prompt prepared', {
+        verboseLog('🔐 [EmployeeManagementService] Tool approval prompt prepared', {
           toolName,
           resolvedToolId,
           employeeId,
@@ -3358,7 +3394,7 @@ export class AgentManagementService {
               });
             } catch (error) {
               verboseLog(
-                '⚠️ [AgentManagementService] Could not resolve approval notification frame:',
+                '⚠️ [EmployeeManagementService] Could not resolve approval notification frame:',
                 error
               );
             }
@@ -3422,7 +3458,7 @@ export class AgentManagementService {
             'The original tool request disconnected before approval.',
             { hideReasonFromConversation: true }
           ).catch(() => {
-            console.warn('[AgentManagementService] Failed to settle disconnected approval');
+            console.warn('[EmployeeManagementService] Failed to settle disconnected approval');
           });
         });
         const approvalResolutionPromise = this.toolApprovalService.waitForApprovalResolution(
@@ -3499,7 +3535,7 @@ export class AgentManagementService {
             )
             .catch(error => {
               console.warn(
-                '[AgentManagementService] Failed to reactivate task for pending approval:',
+                '[EmployeeManagementService] Failed to reactivate task for pending approval:',
                 error
               );
             });
@@ -3515,7 +3551,7 @@ export class AgentManagementService {
 
           if (skipPushNotification) {
             console.log(
-              `🔕 [AgentManagementService] Skipping push notification - agent mode enabled:`,
+              `🔕 [EmployeeManagementService] Skipping push notification - agent mode enabled:`,
               {
                 toolName,
                 toolDisplayName,
@@ -3523,7 +3559,7 @@ export class AgentManagementService {
               }
             );
           } else {
-            console.log(`🔔 [AgentManagementService] Tool approval notification:`, {
+            console.log(`🔔 [EmployeeManagementService] Tool approval notification:`, {
               toolId: tool.id,
               toolName,
               toolDisplayName,
@@ -3550,12 +3586,12 @@ export class AgentManagementService {
                 notificationApprovalImage ?? undefined
               );
             })().catch(error => {
-              console.warn('[AgentManagementService] Approval notification delivery failed:', error);
+              console.warn('[EmployeeManagementService] Approval notification delivery failed:', error);
             });
           }
         }
 
-        verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
+        verboseLog('⏸️ [EmployeeManagementService] Tool execution paused pending approval:', {
           toolName,
           employeeId,
           sessionId: requestSessionId,
@@ -3563,7 +3599,7 @@ export class AgentManagementService {
         });
 
         // Keep the original tool request pending until its decision callback settles.
-        verboseLog('⏳ [AgentManagementService] Waiting for approval decision (non-stream):', {
+        verboseLog('⏳ [EmployeeManagementService] Waiting for approval decision (non-stream):', {
           toolExecutionId: pendingEntry.id,
           toolName,
         });
@@ -3573,7 +3609,7 @@ export class AgentManagementService {
 
         if (approvalResult.status === 'rejected') {
           approvalStatusForMetadata = 'rejected';
-          verboseLog('❌ [AgentManagementService] Approval rejected (non-stream):', {
+          verboseLog('❌ [EmployeeManagementService] Approval rejected (non-stream):', {
             toolExecutionId: pendingEntry.id,
           });
           const rejectionReason = approvalResult.entry?.message?.trim();
@@ -3591,7 +3627,7 @@ export class AgentManagementService {
 
         if (approvalResult.status === 'aborted') {
           approvalStatusForMetadata = 'rejected';
-          verboseLog('🛑 [AgentManagementService] Approval request cancelled:', {
+          verboseLog('🛑 [EmployeeManagementService] Approval request cancelled:', {
             toolExecutionId: pendingEntry.id,
           });
           const abortedResponse: JSONRPCResponse = {
@@ -3608,7 +3644,7 @@ export class AgentManagementService {
 
 
         // Approved! Emit resolved event and fall through to execute the tool
-        verboseLog('✅ [AgentManagementService] Approval granted, executing tool (non-stream):', {
+        verboseLog('✅ [EmployeeManagementService] Approval granted, executing tool (non-stream):', {
           toolExecutionId: pendingEntry.id,
           toolName,
         });
@@ -3646,7 +3682,7 @@ export class AgentManagementService {
         toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
       const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
       verboseLog(
-        `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${timeoutLabel})`
+        `🔧 [EmployeeManagementService] Starting tool execution: ${toolName} (timeout: ${timeoutLabel})`
       );
 
       toolExecutionIdForNonStreaming =
@@ -3814,7 +3850,7 @@ export class AgentManagementService {
         // Don't warn for 'hidden' sessions - this is expected behavior
         if (!emitted && requestSessionId !== 'hidden') {
           console.warn(
-            `⚠️ [AgentManagementService] Failed to emit ${eventType} event to session:`,
+            `⚠️ [EmployeeManagementService] Failed to emit ${eventType} event to session:`,
             requestSessionId
           );
         }
@@ -4016,7 +4052,7 @@ export class AgentManagementService {
       });
 
       const result = await executeToolPromise;
-      verboseLog(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
+      verboseLog(`✅ [EmployeeManagementService] Tool execution completed: ${toolName}`);
 
       // Apply chat title if requested via x_aglit_ai_set_chat_title
       if (requestedChatTitle && sessionPath && requestSessionId) {
@@ -4027,7 +4063,7 @@ export class AgentManagementService {
               .resolve(TaskService)
               .syncChatSessionTaskMetadata(requestSessionId!, { title: appliedTitle })
               .catch(error => {
-                console.warn('[AgentManagementService] Failed to sync chat task title:', error);
+                console.warn('[EmployeeManagementService] Failed to sync chat task title:', error);
               });
             emitEventToSession(requestSessionId!, {
               type: 'session_title_updated',
@@ -4066,7 +4102,7 @@ export class AgentManagementService {
       });
 
       if (persistToolExecution) {
-        verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
+        verboseLog(`🔄 [EmployeeManagementService] Syncing remote snapshots for: ${toolName}`);
         const snapshotSyncStart = Date.now();
         void this.syncRemoteSnapshotsAfterTool(employeeId, requestSessionId, toolName, result)
           .then(() => {
@@ -4076,7 +4112,7 @@ export class AgentManagementService {
                 `[ToolLatency] remote_snapshot_sync session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${syncMs}`
               );
             }
-            verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
+            verboseLog(`✅ [EmployeeManagementService] Remote snapshots synced for: ${toolName}`);
           })
           .catch(() => {
             // syncRemoteSnapshotsAfterTool already logs failures
@@ -4086,7 +4122,7 @@ export class AgentManagementService {
       // Result should already be in MCP format
       const mcpResult: CallToolResult = result;
 
-      verboseLog(`🔍 [AgentManagementService] Tool execution logging:`, {
+      verboseLog(`🔍 [EmployeeManagementService] Tool execution logging:`, {
         toolName,
         hasMeta: !!_meta,
         requestSessionId,
@@ -4116,7 +4152,7 @@ export class AgentManagementService {
             }
           })
           .catch(error => {
-            console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
+            console.warn('⚠️ [EmployeeManagementService] Failed to log tool execution:', error);
           });
         if (pendingToolExecutionIdFromApproval) {
           // Recovery must reconstruct the completed call, never its old approval record.
@@ -4124,7 +4160,7 @@ export class AgentManagementService {
         }
       } else if (persistToolExecution) {
         console.warn(
-          '⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).',
+          '⚠️ [EmployeeManagementService] Missing session path for tool logging (non-streaming).',
           {
             employeeId,
             toolName,
@@ -4262,7 +4298,7 @@ export class AgentManagementService {
         })
           .catch(logError => {
             console.warn(
-              '⚠️ [AgentManagementService] Failed to log errored tool execution:',
+              '⚠️ [EmployeeManagementService] Failed to log errored tool execution:',
               logError
             );
           });
@@ -4419,7 +4455,7 @@ export class AgentManagementService {
     }
 
     const remappedId = crypto.randomUUID();
-    console.warn('⚠️ [AgentManagementService] Remapping duplicate execute_tools execution id', {
+    console.warn('⚠️ [EmployeeManagementService] Remapping duplicate execute_tools execution id', {
       requestedId,
       remappedId,
       toolName: params.toolName,
@@ -4462,7 +4498,7 @@ export class AgentManagementService {
         sessionMap.delete(toolExecutionId);
         cancelled += 1;
       } catch (error) {
-        console.warn('⚠️ [AgentManagementService] Failed to abort tool execution:', error);
+        console.warn('⚠️ [EmployeeManagementService] Failed to abort tool execution:', error);
       }
     }
     if (sessionMap.size === 0) {
@@ -5795,7 +5831,7 @@ export class AgentManagementService {
       const validation = validateToolInputArgs(schemaToolName, child.parameters);
       if (!validation.ok) {
         console.warn(
-          '⚠️ [AgentManagementService] execute_tools wrapper preflight failed before approval',
+          '⚠️ [EmployeeManagementService] execute_tools wrapper preflight failed before approval',
           {
             childIndex: index,
             childToolName: schemaToolName,
@@ -6097,7 +6133,7 @@ export class AgentManagementService {
       return { required: defaultResult.required, hint: defaultResult.hint };
     }
 
-    if (agentConfig.id === ROOT_EMPLOYEE_ID) {
+    if (this.isRootAgent(agentConfig.id)) {
       return { required: true };
     }
 
@@ -6248,7 +6284,7 @@ export class AgentManagementService {
           terminalPath = `/session-assets/sessions/${sessionId}/terminal-assets/${backlogFilename}`;
         } catch (writeError) {
           console.warn(
-            '⚠️ [AgentManagementService] Failed to write terminal asset file:',
+            '⚠️ [EmployeeManagementService] Failed to write terminal asset file:',
             writeError instanceof Error ? writeError.message : writeError
           );
         }
@@ -6286,7 +6322,7 @@ export class AgentManagementService {
       await remoteAccess.updateStreamSnapshots(employeeId, updates);
     } catch (error) {
       console.warn(
-        '⚠️ [AgentManagementService] Failed to sync remote snapshots for tool result:',
+        '⚠️ [EmployeeManagementService] Failed to sync remote snapshots for tool result:',
         error instanceof Error ? error.message : error
       );
     }
@@ -6348,7 +6384,7 @@ export class AgentManagementService {
         },
       });
     } catch (error) {
-      console.warn('[AgentManagementService] Failed to project tool result:', error);
+      console.warn('[EmployeeManagementService] Failed to project tool result:', error);
       if (options?.throwOnError) throw error;
     }
   }
@@ -6390,7 +6426,7 @@ export class AgentManagementService {
         },
       });
     } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to append approved tool start:', error);
+      console.warn('⚠️ [EmployeeManagementService] Failed to append approved tool start:', error);
     }
   }
 
@@ -6478,12 +6514,12 @@ export class AgentManagementService {
       await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
       await this.notifyEmailRelayPendingApproval(pendingEntry);
       verboseLog(
-        `📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`
+        `📝 [EmployeeManagementService] Logged pending approval to tool-use: ${toolFileName}`
       );
 
       // Approval UI state is emitted through tool_* events only.
     } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to log pending approval:', error);
+      console.warn('⚠️ [EmployeeManagementService] Failed to log pending approval:', error);
       throw error;
     }
   }
@@ -6521,20 +6557,20 @@ export class AgentManagementService {
         }
       );
       if (result.sent) {
-        console.log('📨 [AgentManagementService] Emailed pending approval:', {
+        console.log('📨 [EmployeeManagementService] Emailed pending approval:', {
           id: pendingEntry.id.slice(0, 8),
           sessionId: pendingEntry.sessionId,
           toolName: pendingEntry.toolName,
         });
       } else if (result.reason === 'no_target') {
-        console.warn('⚠️ [AgentManagementService] No email relay target for pending approval:', {
+        console.warn('⚠️ [EmployeeManagementService] No email relay target for pending approval:', {
           id: pendingEntry.id.slice(0, 8),
           sessionId: pendingEntry.sessionId,
           sessionPath: pendingEntry.sessionPath,
           toolName: pendingEntry.toolName,
         });
       } else if (result.reason && result.reason !== 'duplicate') {
-        console.warn('⚠️ [AgentManagementService] Failed to email pending approval:', {
+        console.warn('⚠️ [EmployeeManagementService] Failed to email pending approval:', {
           id: pendingEntry.id.slice(0, 8),
           sessionId: pendingEntry.sessionId,
           reason: result.reason,
@@ -6544,7 +6580,7 @@ export class AgentManagementService {
       }
     } catch (error) {
       console.warn(
-        '⚠️ [AgentManagementService] Failed to notify email relay for pending approval:',
+        '⚠️ [EmployeeManagementService] Failed to notify email relay for pending approval:',
         {
           id: pendingEntry.id.slice(0, 8),
           sessionId: pendingEntry.sessionId,
@@ -6577,29 +6613,29 @@ export class AgentManagementService {
     attentionKind: 'reply' | 'speak' = 'reply'
   ): Promise<void> {
     console.log(
-      `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${employeeId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}, hasImageUrl=${!!imageUrl}`
+      `🔔 [EmployeeManagementService] sendSessionCompletedPushNotification called: agent=${employeeId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}, hasImageUrl=${!!imageUrl}`
     );
     if (imageUrl) {
-      console.log(`🔔 [AgentManagementService] Image URL for notification: ${imageUrl}`);
+      console.log(`🔔 [EmployeeManagementService] Image URL for notification: ${imageUrl}`);
     }
 
     // Check if this was a user-cancelled session - don't send notifications for manual stops
     if (wasSessionUserCancelled(sessionId)) {
       console.log(
-        `🔔 [AgentManagementService] Skipping push notification for user-cancelled session: ${sessionId}`
+        `🔔 [EmployeeManagementService] Skipping push notification for user-cancelled session: ${sessionId}`
       );
       clearUserCancelledFlag(sessionId);
       return;
     }
 
     if (!this.pushNotificationService) {
-      console.log('🔔 [AgentManagementService] Push notification service not available');
+      console.log('🔔 [EmployeeManagementService] Push notification service not available');
       return;
     }
 
     const accessToken = await this.getCurrentUserAccessToken();
     console.log(
-      `🔔 [AgentManagementService] Access token for notification: ${accessToken ? 'present' : 'none'}`
+      `🔔 [EmployeeManagementService] Access token for notification: ${accessToken ? 'present' : 'none'}`
     );
     // Missing OS-push credentials must not suppress authenticated in-app attention.
     // The shared publisher retains the relay's own authentication boundary.
@@ -6622,7 +6658,7 @@ export class AgentManagementService {
         // attach a proof image when the completed work has visual evidence.
         if (!finalMessage.trim()) {
           console.warn(
-            `⚠️ [AgentManagementService] Skipping task completion notification without respond_to_user message: ${sessionId}`
+            `⚠️ [EmployeeManagementService] Skipping task completion notification without respond_to_user message: ${sessionId}`
           );
           return;
         }
@@ -6644,17 +6680,17 @@ export class AgentManagementService {
         }
       );
 
-      console.log(`🔔 [AgentManagementService] Push notification results:`, results);
+      console.log(`🔔 [EmployeeManagementService] Push notification results:`, results);
       const successCount = results.filter(r => r.success).length;
       if (successCount > 0) {
         console.log(
-          `🔔 [AgentManagementService] Sent session completed push notification to ${successCount} device(s)`
+          `🔔 [EmployeeManagementService] Sent session completed push notification to ${successCount} device(s)`
         );
       } else if (results.length === 0) {
-        console.log('🔔 [AgentManagementService] No devices registered for push notifications');
+        console.log('🔔 [EmployeeManagementService] No devices registered for push notifications');
       }
     } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to send push notification:', error);
+      console.warn('⚠️ [EmployeeManagementService] Failed to send push notification:', error);
     }
   }
 
@@ -6670,7 +6706,7 @@ export class AgentManagementService {
       const { sendEmployeeAttentionReport } = await import('../devices/employee-attention-report');
       if (await sendEmployeeAttentionReport(employeeId, sessionId, summary, imageUrl, 'needs_input', sourceEventId)) return 'manager';
     } catch (error) {
-      console.warn('[AgentManagementService] Assigned-manager attention delivery failed:', error);
+      console.warn('[EmployeeManagementService] Assigned-manager attention delivery failed:', error);
       // Fail closed: an assigned IC must never bypass its liaison after a delivery failure.
       return 'manager_failed';
     }
@@ -6701,7 +6737,7 @@ export class AgentManagementService {
         }
       );
     } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to send clarification push:', error);
+      console.warn('⚠️ [EmployeeManagementService] Failed to send clarification push:', error);
     }
   }
 
@@ -6716,18 +6752,18 @@ export class AgentManagementService {
     evidence?: { toolExecutionId?: string; toolName?: string }
   ): Promise<void> {
     console.log(
-      `🔔 [AgentManagementService] sendTodoCompletedPushNotification called: agent=${employeeId}, session=${sessionId}, hasImageUrl=${!!imageUrl}`
+      `🔔 [EmployeeManagementService] sendTodoCompletedPushNotification called: agent=${employeeId}, session=${sessionId}, hasImageUrl=${!!imageUrl}`
     );
 
     if (!this.pushNotificationService) {
-      console.log('🔔 [AgentManagementService] Push notification service not available');
+      console.log('🔔 [EmployeeManagementService] Push notification service not available');
       return;
     }
 
     const accessToken = await this.getCurrentUserAccessToken();
     if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
       console.log(
-        '🔔 [AgentManagementService] No access token available for todo push notification'
+        '🔔 [EmployeeManagementService] No access token available for todo push notification'
       );
       return;
     }
@@ -6771,15 +6807,15 @@ export class AgentManagementService {
       const successCount = results.filter(r => r.success).length;
       if (successCount > 0) {
         console.log(
-          `🔔 [AgentManagementService] Sent todo completed push notification to ${successCount} device(s)`
+          `🔔 [EmployeeManagementService] Sent todo completed push notification to ${successCount} device(s)`
         );
       } else if (results.length === 0) {
         console.log(
-          '🔔 [AgentManagementService] No devices registered for todo push notifications'
+          '🔔 [EmployeeManagementService] No devices registered for todo push notifications'
         );
       }
     } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to send todo push notification:', error);
+      console.warn('⚠️ [EmployeeManagementService] Failed to send todo push notification:', error);
     }
   }
 
@@ -6814,7 +6850,7 @@ export class AgentManagementService {
         }
       );
     } catch (error) {
-      console.warn('[AgentManagementService] Failed to send agent message push:', error);
+      console.warn('[EmployeeManagementService] Failed to send agent message push:', error);
     }
   }
 
@@ -6834,18 +6870,18 @@ export class AgentManagementService {
     }
   ): Promise<void> {
     console.log(
-      `🔔 [AgentManagementService] sendTaskCreatedPushNotification called: agent=${employeeId}, task=${taskId}`
+      `🔔 [EmployeeManagementService] sendTaskCreatedPushNotification called: agent=${employeeId}, task=${taskId}`
     );
 
     if (!this.pushNotificationService) {
-      console.log('🔔 [AgentManagementService] Push notification service not available');
+      console.log('🔔 [EmployeeManagementService] Push notification service not available');
       return;
     }
 
     const accessToken = options?.accessToken?.trim() || (await this.getCurrentUserAccessToken());
     if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
       console.log(
-        '🔔 [AgentManagementService] No access token available for task push notification'
+        '🔔 [EmployeeManagementService] No access token available for task push notification'
       );
       return;
     }
@@ -6875,15 +6911,15 @@ export class AgentManagementService {
       const successCount = results.filter(r => r.success).length;
       if (successCount > 0) {
         console.log(
-          `🔔 [AgentManagementService] Sent task created push notification to ${successCount} device(s)`
+          `🔔 [EmployeeManagementService] Sent task created push notification to ${successCount} device(s)`
         );
       } else if (results.length === 0) {
         console.log(
-          '🔔 [AgentManagementService] No devices registered for task push notifications'
+          '🔔 [EmployeeManagementService] No devices registered for task push notifications'
         );
       }
     } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to send task push notification:', error);
+      console.warn('⚠️ [EmployeeManagementService] Failed to send task push notification:', error);
     }
   }
 
@@ -6913,14 +6949,14 @@ export class AgentManagementService {
           options.status === 'needs_input' ? 'needs_input' : options.status === 'blocked' ? 'blocked' : 'errored');
         if (deliveredToManager) return true;
       } catch (error) {
-        console.warn('[AgentManagementService] Assigned-manager blocker delivery failed:', error);
+        console.warn('[EmployeeManagementService] Assigned-manager blocker delivery failed:', error);
         return false;
       }
     }
     if (!this.pushNotificationService) return false;
     const accessToken = options?.accessToken?.trim() || (await this.getCurrentUserAccessToken());
     if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
-      console.warn('⚠️ [AgentManagementService] No active access token for task update push');
+      console.warn('⚠️ [EmployeeManagementService] No active access token for task update push');
       return false;
     }
     try {
@@ -6949,7 +6985,7 @@ export class AgentManagementService {
       );
       return results.some(result => result.success && result.suppressed !== true);
     } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to send task update push:', error);
+      console.warn('⚠️ [EmployeeManagementService] Failed to send task update push:', error);
       return false;
     }
   }
@@ -6964,18 +7000,18 @@ export class AgentManagementService {
     cancelledType?: string
   ): Promise<void> {
     console.log(
-      `🔔 [AgentManagementService] sendTodoCancelledPushNotification called: agent=${employeeId}, session=${sessionId}, cancelledType=${cancelledType ?? 'none'}`
+      `🔔 [EmployeeManagementService] sendTodoCancelledPushNotification called: agent=${employeeId}, session=${sessionId}, cancelledType=${cancelledType ?? 'none'}`
     );
 
     if (!this.pushNotificationService) {
-      console.log('🔔 [AgentManagementService] Push notification service not available');
+      console.log('🔔 [EmployeeManagementService] Push notification service not available');
       return;
     }
 
     const accessToken = await this.getCurrentUserAccessToken();
     if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
       console.log(
-        '🔔 [AgentManagementService] No access token available for todo push notification'
+        '🔔 [EmployeeManagementService] No access token available for todo push notification'
       );
       return;
     }
@@ -7003,15 +7039,15 @@ export class AgentManagementService {
       const successCount = results.filter(r => r.success).length;
       if (successCount > 0) {
         console.log(
-          `🔔 [AgentManagementService] Sent todo cancelled push notification to ${successCount} device(s)`
+          `🔔 [EmployeeManagementService] Sent todo cancelled push notification to ${successCount} device(s)`
         );
       } else if (results.length === 0) {
         console.log(
-          '🔔 [AgentManagementService] No devices registered for todo push notifications'
+          '🔔 [EmployeeManagementService] No devices registered for todo push notifications'
         );
       }
     } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to send todo push notification:', error);
+      console.warn('⚠️ [EmployeeManagementService] Failed to send todo push notification:', error);
     }
   }
 
@@ -7032,7 +7068,7 @@ export class AgentManagementService {
     approvalImage?: string
   ): Promise<void> {
     if (!this.pushNotificationService) {
-      verboseLog('🔔 [AgentManagementService] Push notification service not available');
+      verboseLog('🔔 [EmployeeManagementService] Push notification service not available');
       return;
     }
 
@@ -7069,13 +7105,13 @@ export class AgentManagementService {
       const successCount = results.filter(r => r.success).length;
       if (successCount > 0) {
         console.log(
-          `🔔 [AgentManagementService] Sent tool approval push notification to ${successCount} device(s)`
+          `🔔 [EmployeeManagementService] Sent tool approval push notification to ${successCount} device(s)`
         );
       } else if (results.length === 0) {
-        verboseLog('🔔 [AgentManagementService] No devices registered for push notifications');
+        verboseLog('🔔 [EmployeeManagementService] No devices registered for push notifications');
       }
     } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to send push notification:', error);
+      console.warn('⚠️ [EmployeeManagementService] Failed to send push notification:', error);
     }
   }
 
@@ -7093,7 +7129,7 @@ export class AgentManagementService {
       }
       return null;
     } catch (error) {
-      verboseLog('⚠️ [AgentManagementService] Failed to get current user email:', error);
+      verboseLog('⚠️ [EmployeeManagementService] Failed to get current user email:', error);
       return null;
     }
   }
@@ -7146,7 +7182,7 @@ export class AgentManagementService {
       }
       return null;
     } catch (error) {
-      verboseLog('⚠️ [AgentManagementService] Failed to get current user access token:', error);
+      verboseLog('⚠️ [EmployeeManagementService] Failed to get current user access token:', error);
       return null;
     }
   }
@@ -7201,13 +7237,13 @@ export class AgentManagementService {
           'Tool approval resolved; task execution is continuing.'
         )
         .catch(error => {
-          console.warn('[AgentManagementService] Failed to reactivate approved task:', error);
+          console.warn('[EmployeeManagementService] Failed to reactivate approved task:', error);
         });
     } catch (error) {
       // Some lightweight execution/test containers do not register task storage. Approval and
       // provider resumption must remain available even when no linked Tasks surface exists.
       console.warn(
-        '[AgentManagementService] Task lifecycle service unavailable after approval:',
+        '[EmployeeManagementService] Task lifecycle service unavailable after approval:',
         error
       );
     }
@@ -7314,7 +7350,7 @@ export class AgentManagementService {
       },
     };
 
-    verboseLog('🛑 [AgentManagementService] Paused action rejected:', {
+    verboseLog('🛑 [EmployeeManagementService] Paused action rejected:', {
       toolExecutionId,
       employeeId,
       sessionId,
@@ -7337,7 +7373,7 @@ export class AgentManagementService {
     const toolApprovalService = this.getToolApprovalService();
     if (!toolApprovalService) {
       console.warn(
-        '⚠️ [AgentManagementService] Tool approval service unavailable; cannot reject pending approvals.',
+        '⚠️ [EmployeeManagementService] Tool approval service unavailable; cannot reject pending approvals.',
         { sessionId }
       );
       return;
@@ -7354,7 +7390,7 @@ export class AgentManagementService {
         });
       } catch (error) {
         console.warn(
-          '⚠️ [AgentManagementService] Failed to reject pending approval for stopped session:',
+          '⚠️ [EmployeeManagementService] Failed to reject pending approval for stopped session:',
           {
             sessionId,
             id: entry.id,
@@ -7390,7 +7426,7 @@ export class AgentManagementService {
     const toolApprovalService = this.getToolApprovalService();
     if (!toolApprovalService) {
       console.warn(
-        '⚠️ [AgentManagementService] Tool approval service unavailable; skipping text approval resolution.',
+        '⚠️ [EmployeeManagementService] Tool approval service unavailable; skipping text approval resolution.',
         { sessionId }
       );
       return { handled: false, success: false };
@@ -7748,7 +7784,7 @@ export class AgentManagementService {
           approvalStatus: 'rejected', isExecuting: false },
       });
     } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to log tool rejection:', error);
+      console.warn('⚠️ [EmployeeManagementService] Failed to log tool rejection:', error);
     }
   }
 
@@ -7874,7 +7910,7 @@ export class AgentManagementService {
       return this.liveStreamControllerService;
     } catch (error) {
       console.warn(
-        '⚠️ [AgentManagementService] Unable to resolve LiveStreamControllerService:',
+        '⚠️ [EmployeeManagementService] Unable to resolve LiveStreamControllerService:',
         error instanceof Error ? error.message : error
       );
       this.liveStreamControllerService = null;
@@ -7968,7 +8004,7 @@ export class AgentManagementService {
       });
     } catch (error) {
       console.warn(
-        '⚠️ [AgentManagementService] Failed to annotate live stream at tool_start:',
+        '⚠️ [EmployeeManagementService] Failed to annotate live stream at tool_start:',
         error instanceof Error ? error.message : error
       );
     }

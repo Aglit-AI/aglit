@@ -1,10 +1,11 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
 
 import { AgentConfig, WELL_KNOWN_APP_IDS, type LiveStream, type Provider } from '@aglit-ai/types';
 
 import { container } from 'tsyringe';
-import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import {
   ProviderIdentifier,
   ChatOrchestratorService,
@@ -82,7 +83,7 @@ export const resolveChatAttachmentInputPath = (inputPath: string): string => {
   const sessionPath =
     scope === 'sessions'
       ? path.join(userDataPath, 'sessions', sessionId)
-      : path.join(userDataPath, 'agents', scope, 'sessions', sessionId);
+      : employeeStoragePath(userDataPath, scope, 'sessions', sessionId);
   const resolvedSessionPath = path.resolve(sessionPath);
   const resolvedPath = path.resolve(resolvedSessionPath, ...relativeSegments);
   if (!resolvedPath.startsWith(`${resolvedSessionPath}${path.sep}`)) {
@@ -93,7 +94,7 @@ export const resolveChatAttachmentInputPath = (inputPath: string): string => {
 
 export abstract class ChatInvocationTool extends BaseTool {
   constructor(
-    protected readonly agentService: AgentManagementService,
+    protected readonly agentService: EmployeeManagementService,
     protected readonly sessionOrchestrator: ChatOrchestratorService
   ) {
     super();
@@ -126,7 +127,7 @@ export abstract class ChatInvocationTool extends BaseTool {
   }
 
   protected getSessionPath(employeeId: string, sessionId: string): string {
-    return path.join(PathManager.getUserDataPath(), 'agents', employeeId, 'sessions', sessionId);
+    return employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
   }
 
   protected resolveExistingSession(

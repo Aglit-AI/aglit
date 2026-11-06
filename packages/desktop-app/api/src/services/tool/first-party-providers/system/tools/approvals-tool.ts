@@ -6,7 +6,7 @@ import type {
   PausedToolService,
   PendingApprovalEntry,
 } from '../../../../../runtime/desktop-approvals';
-import type { AgentManagementService } from '../../../../agent/agent-management-service';
+import type { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import type { SystemSettingsService } from '../../../../system-settings-service';
 import { requireBiometricToolApproval } from './biometric-approval';
 
@@ -59,7 +59,7 @@ type ApprovalsInput = ListInput | ApproveInput | RejectInput | ApproveAllInput;
  */
 export class ApprovalsTool extends BaseTool {
   constructor(
-    private agentManagementService: AgentManagementService,
+    private employeeManagementService: EmployeeManagementService,
     private toolApprovalService: PausedToolService,
     private systemSettingsService?: SystemSettingsService
   ) {
@@ -393,7 +393,7 @@ export class ApprovalsTool extends BaseTool {
       }
 
       // Call the existing approval method
-      const result = await this.agentManagementService.approvePendingTool(
+      const result = await this.employeeManagementService.approvePendingTool(
         targetApproval.employeeId,
         targetApproval.id,
         manualActionId
@@ -505,7 +505,7 @@ export class ApprovalsTool extends BaseTool {
       // No Touch ID required for rejections - only approves need authentication
 
       // Call the existing rejection method
-      await this.agentManagementService.rejectPendingTool(
+      await this.employeeManagementService.rejectPendingTool(
         targetApproval.employeeId,
         targetApproval.id,
         reason,
@@ -639,7 +639,7 @@ export class ApprovalsTool extends BaseTool {
       const pendingBatch = pendingApprovals;
       for (const approval of pendingBatch) {
         try {
-          await this.agentManagementService.approvePendingTool(approval.employeeId, approval.id);
+          await this.employeeManagementService.approvePendingTool(approval.employeeId, approval.id);
           approvedTools.push(approval.presentation.displayName || approval.toolName);
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : String(err);

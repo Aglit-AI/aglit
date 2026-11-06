@@ -1,6 +1,6 @@
 import { container } from 'tsyringe';
 
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import { readAuthenticatedInitRemoteAuth } from './session-init-auth';
@@ -12,13 +12,13 @@ import { createTypedHandler } from '../utils/typed-handler';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
 
 export interface SessionsRouterDependencies {
-  agentManagementService?: AgentManagementService;
+  employeeManagementService?: EmployeeManagementService;
 }
 
 export function createSessionsRouter(deps: SessionsRouterDependencies, config: BaseRouterConfig) {
   const router = new BaseRouter({ ...config, mode: 'both' });
-  const agentManagementService =
-    deps.agentManagementService || container.resolve(AgentManagementService);
+  const employeeManagementService =
+    deps.employeeManagementService || container.resolve(EmployeeManagementService);
   const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
   const systemSettingsService = container.resolve(SystemSettingsService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
@@ -73,7 +73,7 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
           remoteAuth: authenticatedRemoteAuth,
         },
         {
-          agentManagementService,
+          employeeManagementService,
           systemSettingsService,
           storageManager,
 

@@ -533,10 +533,7 @@ const shouldAttachRemoteWorkerIdentity = (targetUrl: string): boolean => {
 };
 
 const buildLatestDesktopFrameUrl = (deviceId: string, workspaceId?: string | null): string => {
-  const params = new URLSearchParams({
-    employeeId: 'root-agent',
-    deviceId,
-  });
+  const params = new URLSearchParams({ deviceId });
   const normalizedWorkspaceId = workspaceId?.trim();
   if (normalizedWorkspaceId) {
     params.set('workspaceId', normalizedWorkspaceId);

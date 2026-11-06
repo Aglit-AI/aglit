@@ -1,10 +1,11 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { readManagedSystemCredential } from '../system/tools/passwords-tool';
 import { container, singleton } from 'tsyringe';
 import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import { deriveProviderMetadata, type ProviderTool, type ToolExecutionContext } from '../../tool-provider-types';
-import { AgentManagementService } from '../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../agent/employee-management-service';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
 import { CodexComputerService } from '../../../core/codex-computer-service';
@@ -64,7 +65,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
 
   private async authorize(name: string, context: ToolExecutionContext): Promise<void> {
     try {
-      const agent = await container.resolve(AgentManagementService).getAgent(context.employeeId!);
+      const agent = await container.resolve(EmployeeManagementService).getAgent(context.employeeId!);
       if (!agent) throw new Error('Authenticated native agent required.');
       const security = agent.securityConfig ?? (agent as any).security;
       const [browser, desktop] = await Promise.all([
@@ -115,7 +116,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       const service = name === 'p1_codex_browser' ? this.browserService : this.service;
       const key = `${name}/${context.employeeId}/${context.sessionId}`;
       const scoped = nativeControlContext({ employeeId: context.employeeId, sessionId: context.sessionId,
-        sessionPath: path.join(PathManager.getUserDataPath(), 'agents', context.employeeId, 'sessions', context.sessionId) });
+        sessionPath: employeeStoragePath(PathManager.getUserDataPath(), context.employeeId, 'sessions', context.sessionId) });
       const stop = async (expected?: { abort: AbortController }) => {
         if (expected && this.streams.get(key) !== expected) return;
         const stream = this.streams.get(key); this.streams.delete(key);

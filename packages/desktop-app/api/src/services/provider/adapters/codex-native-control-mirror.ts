@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import {resolveNativeWindowsApp} from '../../core/window/windows-native-app';
 import { container } from 'tsyringe';
 import * as path from 'path';
@@ -49,8 +50,8 @@ export function getCodexNativeControlService(): CodexNativeControlService {
     },
     async record(context, projection) {
       // Resolve lazily to avoid a provider/agent service import cycle at startup.
-      const { AgentManagementService } = await import('../../agent/agent-management-service');
-      await container.resolve(AgentManagementService).recordProviderNativeToolResult({
+      const { EmployeeManagementService } = await import('../../agent/employee-management-service');
+      await container.resolve(EmployeeManagementService).recordProviderNativeToolResult({
         ...context, ...projection, result: projection.result as unknown as CallToolResult,
       });
     },
@@ -98,7 +99,7 @@ export function getCodexNativeControlService(): CodexNativeControlService {
 
 export function nativeControlContext(context: Pick<AdapterInvocationContext,
   'employeeId' | 'sessionId' | 'sessionPath'>) {
-  const expected = path.join(PathManager.getUserDataPath(), 'agents', context.employeeId, 'sessions', context.sessionId);
+  const expected = employeeStoragePath(PathManager.getUserDataPath(), context.employeeId, 'sessions', context.sessionId);
   // Do not accept a model-authored or alternate session path for proof writes.
   if (path.resolve(context.sessionPath) !== path.resolve(expected)) {
     throw new Error('Native evidence requires the canonical invocation session path.');

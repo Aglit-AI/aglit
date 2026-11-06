@@ -8,19 +8,19 @@ import { Dialog } from '../../Dialog';
 import { browseProject, directoryCompletionQuery, projectName, projectSeparator, type ProjectDirectory } from './projectDirectory';
 
 const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
-type Props = { employeeId: string; workspaceId?: string; value: string | null; projects: string[]; supported: boolean; onSelect(path: string): void; onClose(): void };
+type Props = { employeeId: string; teamId?: string; value: string | null; projects: string[]; supported: boolean; onSelect(path: string): void; onClose(): void };
 
-export function ProjectDirectoryPicker({ employeeId, workspaceId, value, projects, supported, onSelect, onClose }: Props) {
+export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, supported, onSelect, onClose }: Props) {
   const [teamProjects, setTeamProjects] = useState<RuntimeApi.FolderSyncFolderView[]>([]);
   const [teamError, setTeamError] = useState('');
   useEffect(() => {
     const controller = new AbortController(); setTeamProjects([]); setTeamError('');
     if (isMobileNativeRuntimeView()) return () => controller.abort();
-    void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, ...(workspaceId ? { query: { workspaceId } } : {}), signal: controller.signal })
+    void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, ...(teamId ? { query: { teamId } } : {}), signal: controller.signal })
       .then(settings => { if (controller.signal.aborted) return; setTeamProjects(teamProjectDirectories(settings)); if (settings.account_error) setTeamError('Sync is temporarily unavailable. Retained team projects are still listed.'); })
       .catch(() => { if (!controller.signal.aborted) setTeamError('Couldn’t load team projects. Retry by reopening the picker.'); });
     return () => controller.abort();
-  }, [employeeId, workspaceId]);
+  }, [employeeId, teamId]);
   const [input, setInput] = useState(value ? value + projectSeparator(value) : '');
   const [directory, setDirectory] = useState<ProjectDirectory>();
   const [loading, setLoading] = useState(false), [saving, setSaving] = useState(false);

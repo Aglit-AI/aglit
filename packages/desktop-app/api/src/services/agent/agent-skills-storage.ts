@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { randomUUID } from 'node:crypto';
 import { backupSkills, restoreSkills } from '../skills/skills-backup';
 import * as fs from 'fs';
@@ -6,7 +7,6 @@ import * as path from 'path';
 
 import { PathManager } from '../../utils/path-manager';
 
-const AGENT_DIR_NAME = 'agents';
 const SKILLS_FILE_NAME = 'skills.json';
 export const SKILLS_BYTE_LIMIT = 64 * 1024;
 
@@ -17,7 +17,7 @@ export interface AgentSkillsData {
 }
 
 function getAgentDir(employeeId: string): string {
-  const agentDir = path.join(PathManager.getUserDataPath(), AGENT_DIR_NAME, employeeId);
+  const agentDir = employeeStoragePath(PathManager.getUserDataPath(), employeeId);
   try {
     if (!fs.existsSync(agentDir)) {
       fs.mkdirSync(agentDir, { recursive: true });
@@ -42,7 +42,7 @@ export async function readAgentSkillsWithMetadata(
       data = JSON.parse(await fsPromises.readFile(filePath, 'utf-8'));
     } catch {
       const recovered = await restoreSkills<{ text?: unknown; updatedAt?: unknown }>(
-        `agent:${employeeId}`
+        `agent:${path.basename(getAgentDir(employeeId))}`
       );
       if (!recovered) return null;
       data = recovered;
@@ -78,7 +78,7 @@ export async function writeAgentSkills(employeeId: string, text: string): Promis
     flag: 'wx',
   });
   await fsPromises.rename(temporary, filePath);
-  await backupSkills(`agent:${employeeId}`, payload).catch(error =>
+  await backupSkills(`agent:${path.basename(getAgentDir(employeeId))}`, payload).catch(error =>
     console.warn('[AgentSkillsStorage] Backup failed:', error.message)
   );
 }
@@ -87,7 +87,7 @@ export async function clearAgentSkills(employeeId: string): Promise<void> {
   try {
     const filePath = getSkillsFilePath(employeeId);
     // A tombstone prevents recovery from resurrecting explicitly cleared recipes.
-    await backupSkills(`agent:${employeeId}`, { text: null, updatedAt: new Date().toISOString() });
+    await backupSkills(`agent:${path.basename(getAgentDir(employeeId))}`, { text: null, updatedAt: new Date().toISOString() });
     if (fs.existsSync(filePath)) {
       await fsPromises.rm(filePath, { force: true });
     }

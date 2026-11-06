@@ -4561,7 +4561,10 @@ export class RuntimeAPI {
     const runtime = getRemoteRuntime();
     const isWorkspaceScopedRemote = this.context === 'remote' && hasRemoteWorkspaceContext(runtime);
     const requestedEmployeeId = normalizeRuntimeEmployeeId(employeeId);
-    const resolvedEmployeeId = requestedEmployeeId ?? 'root-agent';
+    const resolvedEmployeeId = requestedEmployeeId ??
+      (this.context !== 'remote' ? normalizeRuntimeEmployeeId((await this.listAgents()).installedEmployeeId) : null);
+    if (this.context !== 'remote' && !resolvedEmployeeId)
+      throw new Error('Installed employee identity unavailable');
     const resolvedContextEmployeeId = normalizeRuntimeEmployeeId(request.context?.employeeId);
     const effectiveContextEmployeeId =
       requestedEmployeeId ??
@@ -4587,7 +4590,7 @@ export class RuntimeAPI {
     }
 
     const path = this.getRoutePath(RuntimeApiEndpoint.EXECUTE_AGENT_TOOL, {
-      employeeId: resolvedEmployeeId,
+      employeeId: resolvedEmployeeId!,
     });
 
     return this.fetchJson<T>('POST', path, requestWithAgentContext, options);

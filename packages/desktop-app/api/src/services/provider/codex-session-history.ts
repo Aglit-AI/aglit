@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -14,6 +15,8 @@ import { assertCanonicalChatScope } from '../../middleware/canonical-chat-scope'
 import { resolveSessionPath } from '../chat/session-path-resolver';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
 import { isSourceDevelopmentSdkRuntime, assertSourceDevelopmentSdkOwner } from '../../../source-development-sdk-operator';
+import { EmployeeManagementService } from '../agent/employee-management-service';
+import { container } from 'tsyringe';
 import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { readComputerUseHistoryOwner } from './computer-use-history-owner';
 import { acquireOwnedCodexHistoryLease, hasOwnedCodexHistoryOwner } from './codex-native-invocation';
@@ -91,11 +94,15 @@ async function admitDeviceNativeHistory(storage: FileStorageManager, employeeId:
   const profileRoot = canonicalDirectory(storage.userDataPath);
   if (profileRoot !== fs.realpathSync(PathManager.getUserDataPath())) throw scopeDenied('Original runtime profile required');
   const originalDeviceId = getLocalSessionDeviceId();
-  const catalogueConfig = () => readConfig(path.join(profileRoot, 'agents', employeeId, 'sessions', DEVICE_NATIVE_SOURCE, 'session-config.json')) ?? {};
+  const catalogueConfig = () => readConfig(employeeStoragePath(profileRoot, employeeId, 'sessions', DEVICE_NATIVE_SOURCE, 'session-config.json')) ?? {};
   const admitted = await nativeHistoryOwner(storage, employeeId, profileRoot, originalDeviceId, catalogueConfig());
-  // Standalone source profiles have one backend root assistant. A query cannot
-  // attach the physical user's catalogue to an arbitrary custom agent.
-  if (isSourceDevelopmentSdkRuntime() && employeeId !== 'root-agent') throw scopeDenied('Original source employee required');
+  // A query cannot attach the physical user's catalogue to an arbitrary employee.
+  // The private native record selects the original persistent installed UUID.
+  if (isSourceDevelopmentSdkRuntime()) {
+    assertSourceDevelopmentSdkOwner();
+    const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(originalDeviceId);
+    if (!installed || installed.employeeId !== employeeId) throw scopeDenied('Original source employee required');
+  }
   const userHome = canonicalDirectory(os.homedir());
   const originalCodexHome = canonicalDirectory(path.join(userHome, '.codex'));
   const nativeStat = fs.lstatSync(originalCodexHome), homeStat = fs.lstatSync(userHome);
@@ -566,7 +573,9 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
   // host substitution, transcript copy, or request-selected filesystem path.
   const deviceHome = path.join(os.homedir(), '.codex');
   const sourceNames = sources.map(entry => entry.name);
-  if ((!isSourceDevelopmentSdkRuntime() || employeeId === 'root-agent') &&
+  const sourceInstalled = isSourceDevelopmentSdkRuntime()
+    ? await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(getLocalSessionDeviceId()) : null;
+  if ((!isSourceDevelopmentSdkRuntime() || sourceInstalled?.employeeId === employeeId) &&
       (fs.existsSync(path.join(deviceHome, 'sessions')) || fs.existsSync(path.join(deviceHome, 'state_5.sqlite'))))
     sourceNames.push(DEVICE_NATIVE_SOURCE);
   const output: any[][] = new Array(sourceNames.length);

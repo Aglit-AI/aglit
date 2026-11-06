@@ -5,7 +5,6 @@ import * as path from 'path';
 
 import {
   ALWAYS_ENABLED_TOOL_IDS,
-  ROOT_EMPLOYEE_ID,
   normalizeProviderInput,
   resolveProviderModelSelection,
   isProviderDefaultModelSelection,
@@ -13,7 +12,7 @@ import {
   type SessionContext,
 } from '@aglit-ai/types';
 
-import type { AgentManagementService } from '../agent/agent-management-service';
+import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { resolveAgentProviderSettings } from '../agent/agent-provider-settings';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { SystemSettingsService } from '../system-settings-service';
@@ -29,7 +28,7 @@ import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
 import { resolveProjectDirectory } from './project-directory';
 
 export interface InitSessionDeps {
-  agentManagementService: AgentManagementService;
+  employeeManagementService: EmployeeManagementService;
   storageManager: FileStorageManager;
 
   systemSettingsService: SystemSettingsService;
@@ -62,17 +61,6 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
     return shared;
   }
   return provider?.trim().toLowerCase() === 'alibaba' ? 'qwen' : undefined;
-};
-
-const getDefaultRootAgent = (): any => {
-  try {
-    const { DefaultAgentService } = require('../agent/default-agent-service') as {
-      DefaultAgentService: { getAgentById: (employeeId: string) => any };
-    };
-    return DefaultAgentService.getAgentById(ROOT_EMPLOYEE_ID);
-  } catch {
-    return null;
-  }
 };
 
 const splitPathSegments = (value: string): string[] =>
@@ -202,7 +190,7 @@ export async function initializeAgentSession(
     autoApproveTools,
     remoteAuth,
   } = params;
-  const { agentManagementService, systemSettingsService, storageManager } =
+  const { employeeManagementService, systemSettingsService, storageManager } =
     deps;
 
   try {
@@ -219,11 +207,11 @@ export async function initializeAgentSession(
 
     const agentFetchStart = performance.now();
     const [agentConfig, systemSettings] = await Promise.all([
-      agentManagementService
+      employeeManagementService
         .getAgent(employeeId, { skipProviderHydration: true })
         .catch((err: any) => {
           console.warn(`[SessionInit] Failed to resolve agent for ${employeeId}:`, err);
-          return employeeId === ROOT_EMPLOYEE_ID ? getDefaultRootAgent() : null;
+          return null;
         }),
       systemSettingsService.getSettings().catch(() => null),
     ]);
@@ -231,8 +219,8 @@ export async function initializeAgentSession(
       `[PERF] Session init agent+settings fetch: ${(performance.now() - agentFetchStart).toFixed(1)}ms`
     );
 
-    const resolvedAgentConfig =
-      agentConfig ?? (employeeId === ROOT_EMPLOYEE_ID ? getDefaultRootAgent() : null);
+    if (!agentConfig) return { status: 404, body: { error: 'Employee profile unavailable' } };
+    const resolvedAgentConfig = agentConfig;
     const resolvedAgentName =
       typeof resolvedAgentConfig?.name === 'string' && resolvedAgentConfig.name.trim().length > 0
         ? resolvedAgentConfig.name.trim()
@@ -250,9 +238,6 @@ export async function initializeAgentSession(
     if (provider) {
       normalizedProvider = providerFromRequest;
       providerSource = 'session';
-    } else if (employeeId === ROOT_EMPLOYEE_ID && providerFromSystem) {
-      normalizedProvider = providerFromSystem;
-      providerSource = 'system';
     } else if (resolvedAgentProviderSettings.chatProvider) {
       normalizedProvider = providerFromAgent;
       providerSource = 'agent';
@@ -274,8 +259,6 @@ export async function initializeAgentSession(
     let normalizedModel: string | null = null;
     if (model && model.trim()) {
       normalizedModel = model.trim();
-    } else if (employeeId === ROOT_EMPLOYEE_ID && systemSettings?.providerSettings?.chatModel) {
-      normalizedModel = systemSettings.providerSettings.chatModel;
     } else if (resolvedAgentProviderSettings.chatModel) {
       normalizedModel = resolvedAgentProviderSettings.chatModel;
     } else {
