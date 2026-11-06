@@ -41,7 +41,7 @@ function admit({root,source,file}){
  const verify=target=>{const proof=custody.admitWindowsArtifactFiles([target])[0];if(proof.bytes!==expected.bytes||proof.sha256!==expected.sha256)fail();return proof;};
  const before=verify(file);
  const env={...process.env};for(const name of Object.keys(env))if(name.toLowerCase()==='psmodulepath')delete env[name];
- const result=execFileSync(path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',inspect],{input:JSON.stringify({file,version:expected.version}),encoding:'utf8',windowsHide:true,timeout:60000,maxBuffer:4096,env});
+ const result=execFileSync(path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',inspect],{input:JSON.stringify({file,version:expected.version}),encoding:'utf8',windowsHide:true,timeout:180000,maxBuffer:4096,env});
  const after=verify(file);if(result!=='reviewed'||before.identity!==after.identity)fail();
  return Object.freeze({file,resourceName,bytes:expected.bytes,sha256:expected.sha256,verify(target=file){return verify(target);}});
 }
