@@ -30,7 +30,7 @@ import { addMimicRoutes } from './mimic-subrouter';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { PausedToolService } from '../runtime/desktop-approvals';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { isSessionActive } from '../services/chat/chat-orchestrator-service';
@@ -89,8 +89,6 @@ export type RemoteAccessRouters = {
   apiRouter: Router;
 };
 
-const REMOTE_PAGE_FALLBACK_EMPLOYEE_ID =
-  (process.env.REMOTE_DEMO_EMPLOYEE_ID || 'root-agent').trim() || 'root-agent';
 const shouldLogRemoteAccessInfo = (): boolean => process.env.AGLIT_REMOTE_ACCESS_INFO_LOGS === '1';
 
 const logRemoteAccessInfo = (...args: Parameters<typeof console.log>): void => {
@@ -597,7 +595,7 @@ const resolveRemoteToolExecutionEmployeeId = async (req: Request): Promise<strin
   }
 
   const remoteReq = req as RemoteAccessRequest;
-  return remoteReq.employeeId?.trim() || REMOTE_PAGE_FALLBACK_EMPLOYEE_ID;
+  return remoteReq.employeeId?.trim() || (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id;
 };
 
 const handleToolApproval = async (
@@ -636,8 +634,8 @@ const handleToolApproval = async (
     // instead of constructor identities so approval decisions always reach the current owner
     // service and its in-memory approval waiter.
     const pausedToolService = container.resolve<PausedToolService>('PausedToolService');
-    const agentManagementService =
-      container.resolve<AgentManagementService>('AgentManagementService');
+    const employeeManagementService =
+      container.resolve<EmployeeManagementService>('EmployeeManagementService');
     await pausedToolService.ensureStorageLoaded();
 
     if (action === 'approve_all') {
@@ -661,7 +659,7 @@ const handleToolApproval = async (
 
       for (const approval of pendingBatch) {
         try {
-          await agentManagementService.approvePendingTool(
+          await employeeManagementService.approvePendingTool(
             approval.employeeId,
             approval.id
           );
@@ -727,7 +725,7 @@ const handleToolApproval = async (
       const resolution = await resolvePendingApprovalIdempotently({
         toolExecutionId: pendingEntry.id,
         resolve: () =>
-          agentManagementService
+          employeeManagementService
             .approvePendingTool(
               pendingEntry.employeeId,
               pendingEntry.id,
@@ -752,7 +750,7 @@ const handleToolApproval = async (
       });
     }
 
-    await agentManagementService.rejectPendingTool(
+    await employeeManagementService.rejectPendingTool(
       pendingEntry.employeeId,
       pendingEntry.id,
       typeof body.reason === 'string' ? body.reason : undefined,
@@ -1143,7 +1141,7 @@ const createSurfaceApiRouter = (): Router => {
     const agents = await (async () => {
       if (!workspaceId) {
         return container
-          .resolve<AgentManagementService>('AgentManagementService')
+          .resolve<EmployeeManagementService>('EmployeeManagementService')
           .getAllAgents(true);
       }
       const snapshot = await getManagedResourcesSnapshot(storageManager);
@@ -1159,7 +1157,7 @@ const createSurfaceApiRouter = (): Router => {
           return [];
         }
         const primaryAgent = await container
-          .resolve<AgentManagementService>('AgentManagementService')
+          .resolve<EmployeeManagementService>('EmployeeManagementService')
           .getAgent(primaryEmployeeId, { skipProviderHydration: true });
         return primaryAgent ? [primaryAgent] : [];
       }
@@ -1183,7 +1181,7 @@ const createSurfaceApiRouter = (): Router => {
     if (!employeeId) {
       return res.status(400).json({ success: false, error: 'employeeId is required' });
     }
-    const agentService = container.resolve<AgentManagementService>('AgentManagementService');
+    const agentService = container.resolve<EmployeeManagementService>('EmployeeManagementService');
     const workspaceId = getRemoteWorkspaceIdFromRequest(req);
     // Workspace package resources are authoritative and are intentionally not copied into the
     // mutable global agent registry. Resolve the scoped code-backed agent first so a registry
@@ -1209,7 +1207,7 @@ const createSurfaceApiRouter = (): Router => {
   // with local clients. Do not shadow them with Aglit's transcript cache.
   router.post('/agents/:employeeId/tools/execute', async (req, res) => {
     return container
-      .resolve<AgentManagementService>('AgentManagementService')
+      .resolve<EmployeeManagementService>('EmployeeManagementService')
       .executeAgentTool(req, res);
   });
   router.post('/tools/execute', async (req, res) => {
@@ -1218,7 +1216,7 @@ const createSurfaceApiRouter = (): Router => {
       employeeId: await resolveRemoteToolExecutionEmployeeId(req),
     };
     return container
-      .resolve<AgentManagementService>('AgentManagementService')
+      .resolve<EmployeeManagementService>('EmployeeManagementService')
       .executeAgentTool(req, res);
   });
   router.post('/tools/approval/:toolExecutionId/approve', async (req, res) => {

@@ -1,7 +1,7 @@
 import { dispatchToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { container } from 'tsyringe';
 import type { CallToolResult } from '@aglit-ai/types';
-import { AgentManagementService } from '../agent/agent-management-service';
+import { EmployeeManagementService } from '../agent/employee-management-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { BaseRouter } from '../../utils/base-router';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -10,7 +10,7 @@ import { resolveSessionPath } from '../chat/session-path-resolver';
 /** Platform tools stay in the owning runtime. Codex calls never leave this process. */
 export async function createCodexRuntimeTools(employeeId: string, sessionId: string) {
   const sessionPath = resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { employeeId, sessionId });
-  const agent = await container.resolve(AgentManagementService).getAgent(employeeId);
+  const agent = await container.resolve(EmployeeManagementService).getAgent(employeeId);
   if (!agent) throw new Error('Configured runtime agent required');
   const visible = new Set<string>(agent.toolIds);
   const tools = (await container.resolve(ToolsProviderService).getAllProviderTools())

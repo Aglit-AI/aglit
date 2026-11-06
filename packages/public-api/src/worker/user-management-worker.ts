@@ -470,10 +470,7 @@ const normalizeRemoteDeviceId = (deviceId: string): string => {
 };
 
 const buildLatestDesktopFrameUrl = (deviceId: string, workspaceId?: string | null): string => {
-  const params = new URLSearchParams({
-    employeeId: 'root-agent',
-    deviceId,
-  });
+  const params = new URLSearchParams({ deviceId });
   const normalizedWorkspaceId = workspaceId?.trim();
   if (normalizedWorkspaceId) {
     params.set('workspaceId', normalizedWorkspaceId);
@@ -5916,7 +5913,7 @@ const accountFolderHandler = (save: boolean) => async (c: WorkerContext) => {
   if(auth?.actor&&auth?.subject&&auth.actor.id!==auth.subject.id)return c.json({error:'account_owner_required'},403);
   const record=await c.env.USER_TUNNELS.get(user.id,'json') as UserTunnelRecord|null;
   const ids=await accountFolderDeviceIds(c.env,user.id,user.email,record?getEnabledDevices(record).map(d=>d.deviceId):[]);
-  return save?saveAccountFolder(c,user.id,ids):listAccountFolders(c,user.id,ids);
+  return save?saveAccountFolder(c,user.id,ids,user.email):listAccountFolders(c,user.id,ids,user.email);
 };
 app.get('/me/folder-sync/groups', requireAuth, accountFolderHandler(false));
 app.put('/me/folder-sync/groups/:groupId', requireAuth, accountFolderHandler(true));

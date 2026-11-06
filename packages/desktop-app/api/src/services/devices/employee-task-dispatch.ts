@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { performDeferredEmployeeRunRead } from './employee-task-deferred-read';
 import {
   listOutboundReceipts,
@@ -151,14 +152,7 @@ async function recoverCreationIntent(
   if (reference.creationIntent) return;
   const scope = reference.delegation;
   if (!safeId(scope.originSessionId)) throw new Error('Invalid delegation origin');
-  const directory = path.join(
-    storage.userDataPath,
-    'agents',
-    managerEmployeeId,
-    'sessions',
-    scope.originSessionId,
-    'tool-use'
-  );
+  const directory = employeeStoragePath(storage.userDataPath, managerEmployeeId, 'sessions', scope.originSessionId, 'tool-use');
   const matches = (await fs.readdir(directory)).filter(filename => {
     const executionId = /_([a-f0-9-]+)\.json$/.exec(filename)?.[1];
     return (
@@ -376,13 +370,7 @@ export async function executeEmployeeTaskOperation(
       args.task_id = top!.taskId;
     }
   }
-  const callerSessionPath = path.join(
-    storage.userDataPath,
-    'agents',
-    context.employeeId,
-    'sessions',
-    context.sessionId
-  );
+  const callerSessionPath = employeeStoragePath(storage.userDataPath, context.employeeId, 'sessions', context.sessionId);
   const callerConfig = readSessionConfig(callerSessionPath);
   const requestedByEmail = employeeTaskSessionRequester(callerConfig);
   const coordinationOnly =

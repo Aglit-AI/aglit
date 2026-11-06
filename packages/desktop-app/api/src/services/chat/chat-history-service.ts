@@ -1,3 +1,4 @@
+import { employeeStoragePath, readInstalledEmployeeIdentity } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { NativeSessionStore } from '@aglit-ai/runtime-api/provider/session-store';
 import { providerMessageType } from './provider-message-type';
 import { assertCanonicalChatScope } from '../../middleware/canonical-chat-scope';
@@ -436,7 +437,7 @@ const resolveSessionIdentityFromSessionPath = (
   const legacyMatch = normalized.match(/\/agents\/([^/]+)\/sessions\/([^/]+)$/);
   if (legacyMatch?.[1] && legacyMatch?.[2]) {
     return {
-      employeeId: decodeUriComponentSafe(legacyMatch[1]),
+      employeeId: readSessionEmployeeIdFromPath(sessionPath) || decodeUriComponentSafe(legacyMatch[1]),
       sessionId: decodeUriComponentSafe(legacyMatch[2]),
     };
   }
@@ -523,14 +524,7 @@ const resolvePreviewCandidateToLocalPath = (
       .split('/')
       .filter(Boolean)
       .map(segment => decodeUriComponentSafe(segment));
-    return path.join(
-      baseRoot,
-      'agents',
-      decodeUriComponentSafe(encodedEmployeeId),
-      'sessions',
-      decodeUriComponentSafe(encodedSessionId),
-      ...restSegments
-    );
+    return employeeStoragePath(baseRoot, decodeUriComponentSafe(encodedEmployeeId), 'sessions', decodeUriComponentSafe(encodedSessionId), ...restSegments);
   }
 
   if (isAnySessionAssetUri(trimmed)) {
@@ -569,14 +563,7 @@ const resolvePreviewCandidateToLocalPath = (
       .split('/')
       .filter(Boolean)
       .map(segment => decodeUriComponentSafe(segment));
-    return path.join(
-      baseRoot,
-      'agents',
-      decodeUriComponentSafe(encodedEmployeeId),
-      'sessions',
-      decodeUriComponentSafe(encodedSessionId),
-      ...restSegments
-    );
+    return employeeStoragePath(baseRoot, decodeUriComponentSafe(encodedEmployeeId), 'sessions', decodeUriComponentSafe(encodedSessionId), ...restSegments);
   }
 
   if (path.isAbsolute(trimmed)) {
@@ -2272,16 +2259,16 @@ export class ChatHistoryService {
     // Enumerate registered owners, not arbitrary agents/* archive directories. An
     // unfiltered history request must include canonical agent-owned sessions too.
     const registeredAgents =
-      !employeeId && container.isRegistered('AgentManagementService')
+      !employeeId && container.isRegistered('EmployeeManagementService')
         ? await container
             .resolve<{
               getAllAgents(includeHidden: boolean): Promise<AgentConfig[]>;
-            }>('AgentManagementService')
+            }>('EmployeeManagementService')
             .getAllAgents(includeHidden)
         : DefaultAgentService.getAllAgents();
     const ownerIds = employeeId
       ? [employeeId]
-      : [...new Set([ROOT_EMPLOYEE_ID, ...registeredAgents.map(agent => agent.id)])];
+      : [...new Set([readInstalledEmployeeIdentity(this.storageManager.userDataPath)?.employeeId ?? ROOT_EMPLOYEE_ID, ...registeredAgents.map(agent => agent.id)])];
     for (const ownerId of ownerIds) {
       if (!includeHidden && isHiddenEmployeeId(ownerId))
         continue;
@@ -5418,7 +5405,7 @@ ${toolsList}
 
   /** Names are current employee profile data, never session snapshots. */
   private async loadAgentName(_sessionPath: string, employeeId: string): Promise<string> {
-    const service = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<AgentConfig | null> }>('AgentManagementService');
+    const service = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<AgentConfig | null> }>('EmployeeManagementService');
     const agent = await service.getAgent(employeeId, { skipProviderHydration: true });
     if (!agent?.name?.trim()) throw new Error('Employee profile name unavailable');
     return agent.name.trim();
@@ -6422,7 +6409,7 @@ export function isContinuationSessionTitle(title?: string | null): boolean {
 
 /**
  * Update the title of a session on disk (standalone, no class dependency).
- * Used by agent-management-service when a tool sets x_aglit_ai_set_chat_title.
+ * Used by employee-management-service when a tool sets x_aglit_ai_set_chat_title.
  */
 export async function updateSessionTitle(
   sessionPath: string,

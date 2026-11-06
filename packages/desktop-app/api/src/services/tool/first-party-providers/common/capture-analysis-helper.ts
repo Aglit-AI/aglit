@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { EventEmitter } from 'events';
 import * as fs from 'fs/promises';
 import * as path from 'path';
@@ -6,7 +7,7 @@ import sharp from 'sharp';
 import { container } from 'tsyringe';
 
 import { AgentConfig } from '@aglit-ai/types';
-import { AgentManagementService } from '../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../agent/employee-management-service';
 import {
   ProviderInvocationHandle,
   ChatOrchestratorService,
@@ -157,7 +158,7 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
     imagePath: params.imagePath,
   });
 
-  const agentService = container.resolve('AgentManagementService') as AgentManagementService;
+  const agentService = container.resolve('EmployeeManagementService') as EmployeeManagementService;
   const orchestrator = container.resolve(ChatOrchestratorService);
 
   const agentConfig = await agentService.getAgent(params.employeeId);
@@ -230,13 +231,7 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
 }
 
 async function ensureSessionDirectory(employeeId: string, sessionId: string): Promise<string> {
-  const sessionPath = path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    employeeId,
-    'sessions',
-    sessionId
-  );
+  const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
   await fs.mkdir(sessionPath, { recursive: true });
   return sessionPath;
 }

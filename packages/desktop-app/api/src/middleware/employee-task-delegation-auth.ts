@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { prepareRemoteChannelResponse, admitPreparedRemoteChannel } from './remote-channel-principal';
 import type { Request, Response } from 'express';
 import { createHash, createPublicKey } from 'node:crypto';
@@ -199,7 +200,7 @@ export async function authenticateEmployeeTaskDelegation(
       const auditSessionId = `${result.taskId}-peer-${hash(JSON.stringify([
         signed.deviceId, result.delegation.originSessionId,
       ])).slice(0, 16)}`;
-      const sessionPath = path.join(storage.userDataPath, 'agents', result.delegation.employeeId, 'sessions', auditSessionId);
+      const sessionPath = employeeStoragePath(storage.userDataPath, result.delegation.employeeId, 'sessions', auditSessionId);
       const config = JSON.parse(await fs.readFile(path.join(sessionPath, 'session-config.json'), 'utf8'));
       if (config.employeeId !== result.delegation.employeeId || config.sessionId !== auditSessionId)
         return deny(403, 'Employee result audit location mismatch');
@@ -389,13 +390,7 @@ export async function authenticateEmployeeTaskDelegation(
         signed.deviceId, scope.originSessionId,
       ])).slice(0, 16)}`;
       const targetEmployeeId = scope.employeeId;
-      const sessionPath = path.join(
-        storage.userDataPath,
-        'agents',
-        targetEmployeeId,
-        'sessions',
-        sessionId
-      );
+      const sessionPath = employeeStoragePath(storage.userDataPath, targetEmployeeId, 'sessions', sessionId);
       await fs.mkdir(sessionPath, { recursive: true });
       const configPath = path.join(sessionPath, 'session-config.json');
       const config = {

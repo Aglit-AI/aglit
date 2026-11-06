@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type {
   CallToolResult,
   P1TodoInput,
@@ -729,14 +730,7 @@ export class TodoTool extends BaseTool {
       const extension = path.extname(trimmed) || '.png';
       const filename = `todo-proof-${Date.now()}${extension}`;
       const relativeSegments = ['assets', 'notifications', filename];
-      const destination = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        employeeId,
-        'sessions',
-        sessionId,
-        ...relativeSegments
-      );
+      const destination = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId, ...relativeSegments);
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(trimmed, destination);
       return `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}/${relativeSegments

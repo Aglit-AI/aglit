@@ -98,7 +98,7 @@ export interface RouterFactoryEntry {
 
 export function buildRouterFactories(services: BootstrapResult): RouterFactoryEntry[] {
   const {
-    agentManagementService,
+    employeeManagementService,
     toolsProviderService,
     toolMetricsService,
     oauthManager,
@@ -118,9 +118,9 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const liveStreamStateService = container.resolve<StreamStateRepository>('StreamStateRepository');
 
   const buildAgentRouter = () =>
-    createAgentRouter({ agentManagementService }, { prefix: 'agents' });
+    createAgentRouter({ employeeManagementService }, { prefix: 'agents' });
   const buildSessionsRouter = () =>
-    createSessionsRouter({ agentManagementService }, { prefix: 'sessions' });
+    createSessionsRouter({ employeeManagementService }, { prefix: 'sessions' });
   const buildUserRouter = () =>
     createUserRouter(
       { oauthManager, toolsProviderService, toolMetricsService },
@@ -132,7 +132,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     createUserSettingsRouter({ userService: userInformationService, storageManager });
   const buildPublicApiRouter = () =>
     createPublicApiRouter({
-      agentManagementService,
+      employeeManagementService,
       sessionsService: chatHistoryService,
       conversationSearchService,
       userService: userInformationService,
@@ -141,7 +141,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     });
   const buildRemoteUserAccessRouter = () =>
     createRemoteUserAccessRouter({
-      agentManagementService,
+      employeeManagementService,
       sessionsService: chatHistoryService,
       userService: userInformationService,
       storageManager,

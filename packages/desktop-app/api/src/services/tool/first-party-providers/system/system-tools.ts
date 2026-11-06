@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import {accountServerController} from '../../../user/account-server-service';
 import { agentSettings } from '../../../provider/agent-settings';
 import { currentModelOwner } from '../../../provider/user-model-connections';
@@ -54,7 +55,7 @@ import { copyAudioPlaybackAsset } from './audio-playback-asset';
 import { buildDeferredActionAudit, buildDeferredActionResult } from '../../deferred-tool-result-contract';
 import { resolveProofMedia, resolveSessionImageAsset } from '../../proof-media-service';
 import { formatReplyMarkupError, validateReplyMarkup } from '../../reply-markup-validation';
-import { AgentManagementService } from '../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../agent/employee-management-service';
 import {
   applyAgentGlobalMemoryUpdates,
   readAgentMemories,
@@ -275,7 +276,7 @@ export class SystemToolsProvider {
   private speechClipMusicAnalysisCacheLoaded = false;
 
   constructor(
-    @inject('AgentManagementService') private agentService: AgentManagementService,
+    @inject('EmployeeManagementService') private agentService: EmployeeManagementService,
     @inject(ChatOrchestratorService) private sessionOrchestrator: ChatOrchestratorService,
     @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService,
     @inject(StreamStateRepository) private streamStateRepository: StreamStateRepository,
@@ -1840,7 +1841,7 @@ export class SystemToolsProvider {
       return { delivered: false, reason: 'invalid_native_identity' };
     }
     const roots = [
-      path.join(PathManager.getUserDataPath(), 'agents', employeeId, 'sessions', sessionId),
+      employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId),
       path.join(PathManager.getUserDataPath(), 'sessions', sessionId),
     ];
     let sessionPath: string | undefined;
@@ -1896,7 +1897,7 @@ export class SystemToolsProvider {
   private async completeResponseEffects(input: {
     context: ToolExecutionContext & { sessionId: string };
     targetEmployeeId: string;
-    targetAgent: Awaited<ReturnType<AgentManagementService['getAgent']>> | null;
+    targetAgent: Awaited<ReturnType<EmployeeManagementService['getAgent']>> | null;
     resolvedFinalMessage: string;
     completesTask: boolean;
     deferTodoReply: boolean;
@@ -2961,7 +2962,7 @@ export class SystemToolsProvider {
       return { isError: true, content: [{ type: 'text', text: 'Valid toolExecutionId, sessionId and employeeId are required.' }] };
     }
     const userDataPath = PathManager.getUserDataPath();
-    const candidates = [path.join(userDataPath, 'agents', employeeId, 'sessions', sessionId), path.join(userDataPath, 'sessions', sessionId)];
+    const candidates = [employeeStoragePath(userDataPath, employeeId, 'sessions', sessionId), path.join(userDataPath, 'sessions', sessionId)];
     let entry: ReturnType<typeof readRecentSessionTimelineEntries>[number] | undefined;
     for (const sessionPath of candidates) {
       entry = readRecentSessionTimelineEntries(sessionPath, {
@@ -3013,7 +3014,7 @@ export class SystemToolsProvider {
         : null;
     const allowedSessionRoots = [
       path.join(userDataPath, 'sessions'),
-      path.join(userDataPath, 'agents', employeeId, 'sessions'),
+      employeeStoragePath(userDataPath, employeeId, 'sessions'),
     ].map(root => path.resolve(root));
     const isAllowedExplicitPath =
       normalizedExplicitPath !== null &&
@@ -3022,7 +3023,7 @@ export class SystemToolsProvider {
         const relative = path.relative(root, normalizedExplicitPath);
         return relative === sessionId;
       });
-    const agentSessionPath = path.join(userDataPath, 'agents', employeeId, 'sessions', sessionId);
+    const agentSessionPath = employeeStoragePath(userDataPath, employeeId, 'sessions', sessionId);
     // Agent-scoped storage is canonical. Merely finding a legacy top-level directory must never
     // redirect writes away from the agent timeline: that split one logical chat into two histories
     // and left request_clarification waiting in a different copy than the user's raw reply.
@@ -5068,8 +5069,8 @@ export class SystemToolsProvider {
         options.employeeId.trim().length > 0
       ) {
         try {
-          const agentManagementService = container.resolve(AgentManagementService);
-          const agent = await agentManagementService.getAgent(options.employeeId.trim());
+          const employeeManagementService = container.resolve(EmployeeManagementService);
+          const agent = await employeeManagementService.getAgent(options.employeeId.trim());
           resolvedAgentName = agent?.name?.trim() || options.employeeId.trim();
 
         } catch {

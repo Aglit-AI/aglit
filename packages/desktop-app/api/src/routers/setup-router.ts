@@ -603,14 +603,14 @@ async function startSetupTerminalSession(params: {
     env.AGLIT_UNSET_BROWSER = '1';
   }
   const storageManager = container.resolve(FileStorageManager);
-  const agentManagementService = container.resolve<any>('AgentManagementService');
+  const employeeManagementService = container.resolve<any>('EmployeeManagementService');
   const teamId = await getConfiguredTeamId(storageManager);
   if (!teamId) throw new Error('Configured team is required for a setup terminal');
-  const employeeId = await resolveInitSessionEmployeeId(agentManagementService, storageManager, null, teamId);
-  if (!employeeId || !(await agentManagementService.getAgent(employeeId, { skipProviderHydration: true }))) throw new Error('Installed team primary agent is required for setup');
+  const employeeId = await resolveInitSessionEmployeeId(employeeManagementService, storageManager, null, teamId);
+  if (!employeeId || !(await employeeManagementService.getAgent(employeeId, { skipProviderHydration: true }))) throw new Error('Installed team primary agent is required for setup');
   const initialized = await initializeAgentSession({ employeeId, purpose: 'setup-terminal',
     context: 'setup-terminal', userInitiated: true }, {
-    agentManagementService, storageManager,
+    employeeManagementService, storageManager,
     systemSettingsService: container.resolve<any>('SystemSettingsService'),
 
     pendingUserMessageService: container.resolve(PendingUserMessageService),

@@ -6,7 +6,7 @@ import { createHash, createPrivateKey, createPublicKey, diffieHellman, generateK
 import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 import { decryptRemoteSessionPayload } from '@aglit-ai/crypto/remote-session-crypto';
 import { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
-import type { AgentManagementService } from '../api/src/services/agent/agent-management-service';
+import type { EmployeeManagementService } from '../api/src/services/agent/employee-management-service';
 import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
 import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
@@ -95,7 +95,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
     const registered = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
     if (!registered || registered.userId !== owner.ownerId || registered.deviceId !== config.remoteAccessDeviceId)
       throw Error('Original registered Computer Use owner required');
-    const employee = await container.resolve<AgentManagementService>('AgentManagementService').getInstalledEmployee();
+    const employee = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
     return { profileRoot: profile, deviceId: registered.deviceId, employeeId: employee.id,
       ownerId: owner.ownerId, email: owner.email, sessionId: owner.sessionId };
   });
@@ -148,7 +148,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
       product: 'Aglit Computer Use', setupVersion: 2, version: app.getVersion(), running: true, pid: process.pid,
       applicationSource: getDesktopBuildInfo()?.gitCommit || null,
       mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible(),
-      email, name: (await container.resolve<AgentManagementService>('AgentManagementService').getInstalledEmployee()).name, deviceId: config.remoteAccessDeviceId || null,
+      email, name: (await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee()).name, deviceId: config.remoteAccessDeviceId || null,
       teamId: (await storage.get<{ teamId?: string }>('computer-use', 'team'))?.teamId || null,
       sharing: 'owner-account',
       ssh: await sshTunnels(storage).status().catch(() => ({ enabled: false, available: false })),
@@ -387,7 +387,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
         const request = {connection_id:input.connection_id,model_id:input.model_id,published:input.published==='true',expected_revision:view.revision};
         validateModelOperation('setModelEndpointPublication',request);
         const result = await service.publish(request);
-        return identity ? {...result,endpoint:{device_id:config.remoteAccessDeviceId,name:(await container.resolve<AgentManagementService>('AgentManagementService').getInstalledEmployee()).name,identity_fingerprint:identity.fingerprint,model_id:input.model_id}} : result;
+        return identity ? {...result,endpoint:{device_id:config.remoteAccessDeviceId,name:(await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee()).name,identity_fingerprint:identity.fingerprint,model_id:input.model_id}} : result;
       }
       case 'models-unpublish-all': {
         const service = await modelService(), view = await service.snapshot();return service.unpublishAll(view.revision);
@@ -405,7 +405,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
         if (!input.model_connection_id && input.provider && !(await detectComputerUseProviders()).some(provider => provider.provider === input.provider && provider.authenticated))
           throw new Error('Selected provider has no usable local login. Sign in with that provider and rerun aglit init.');
         if (input.teamId) await publicRequest('/companies/teams/:teamId/access', { teamId: input.teamId });
-        const employees = container.resolve<AgentManagementService>('AgentManagementService');
+        const employees = container.resolve<EmployeeManagementService>('EmployeeManagementService');
         const employee = await employees.getInstalledEmployee();
         await employees.updateAgent(employee.id, { name: input.name.trim() });
         if (input.provider && !input.model_connection_id) await settings.updateSettings({ providerSettings: { chatProvider: input.provider as 'codex' | 'claude', chatModel: PROVIDER_DEFAULT_MODEL_SELECTION, useModelProxy: false } });

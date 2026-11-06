@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'node:fs';
 import path from 'node:path';
 
@@ -33,7 +34,7 @@ export function assertCanonicalChatScope(input: {
     const sourceId = text(canonical.nativeHistorySourceSessionId);
     if (!safeId(sourceId) || sourceId === sessionId) throw new Error('Invalid native source scope');
     const sourceCanonical = readConfig(path.join(userDataPath, 'sessions', sourceId));
-    const sourceOwned = readConfig(path.join(userDataPath, 'agents', authorizedEmployeeId, 'sessions', sourceId));
+    const sourceOwned = readConfig(employeeStoragePath(userDataPath, authorizedEmployeeId, 'sessions', sourceId));
     if (sourceCanonical?.nativeHistorySourceSessionId || sourceOwned?.nativeHistorySourceSessionId)
       throw new Error('Chained native source scope denied');
     assertCanonicalChatScope({ ...input, sessionId: sourceId, requirePersistedScope: true });
@@ -41,7 +42,7 @@ export function assertCanonicalChatScope(input: {
   const canonicalOwner = text(canonical?.employeeId);
   const owner = canonicalOwner || authorizedEmployeeId;
   if (!safeId(owner)) throw new Error('Invalid canonical session owner');
-  const owned = readConfig(path.join(userDataPath, 'agents', owner, 'sessions', sessionId));
+  const owned = readConfig(employeeStoragePath(userDataPath, owner, 'sessions', sessionId));
   if (input.requirePersistedScope && !canonical && !owned) {
     throw new Error('Persisted session scope is unavailable');
   }

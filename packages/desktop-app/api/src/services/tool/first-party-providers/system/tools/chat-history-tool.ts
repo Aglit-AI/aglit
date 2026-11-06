@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import {
   CallToolResult,
   ConversationSummary,
@@ -296,14 +297,7 @@ const resolvePreviewCandidateToLocalPath = (
       .split('/')
       .filter(Boolean)
       .map(segment => decodeUriComponentSafe(segment));
-    return path.join(
-      baseRoot,
-      'agents',
-      decodeUriComponentSafe(encodedEmployeeId),
-      'sessions',
-      decodeUriComponentSafe(encodedSessionId),
-      ...restSegments
-    );
+    return employeeStoragePath(baseRoot, decodeUriComponentSafe(encodedEmployeeId), 'sessions', decodeUriComponentSafe(encodedSessionId), ...restSegments);
   }
 
   if (isAnySessionAssetUri(trimmed)) {
@@ -324,14 +318,7 @@ const resolvePreviewCandidateToLocalPath = (
       .split('/')
       .filter(Boolean)
       .map(segment => decodeUriComponentSafe(segment));
-    return path.join(
-      baseRoot,
-      'agents',
-      decodeUriComponentSafe(encodedEmployeeId),
-      'sessions',
-      decodeUriComponentSafe(encodedSessionId),
-      ...restSegments
-    );
+    return employeeStoragePath(baseRoot, decodeUriComponentSafe(encodedEmployeeId), 'sessions', decodeUriComponentSafe(encodedSessionId), ...restSegments);
   }
 
   if (path.isAbsolute(trimmed)) {

@@ -18,7 +18,7 @@ import { container, inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../utils/path-manager';
 import { buildPathEnv } from '../../../utils/subprocess';
 import { openNativeTerminalWindow } from '../../../utils/open-native-terminal';
-import { AgentManagementService } from '../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../agent/employee-management-service';
 import {
   TerminalEvent,
   TerminalStreamParser,
@@ -607,9 +607,9 @@ export class TerminalService {
     options?: TerminalSecurityOptions
   ): Promise<void> {
     try {
-      const agentManagementService =
-        container.resolve<AgentManagementService>('AgentManagementService');
-      const agentConfig = await agentManagementService.getAgent(employeeId);
+      const employeeManagementService =
+        container.resolve<EmployeeManagementService>('EmployeeManagementService');
+      const agentConfig = await employeeManagementService.getAgent(employeeId);
       const rawStartDirectory =
         typeof agentConfig?.startDirectory === 'string' ? agentConfig.startDirectory.trim() : '';
       if (!rawStartDirectory) {
@@ -1037,9 +1037,9 @@ export class TerminalService {
 
         if (shouldApplyAgentStartDir) {
           try {
-            const agentManagementService =
-              container.resolve<AgentManagementService>('AgentManagementService');
-            const agentConfig = await agentManagementService.getAgent(normalizedEmployeeId);
+            const employeeManagementService =
+              container.resolve<EmployeeManagementService>('EmployeeManagementService');
+            const agentConfig = await employeeManagementService.getAgent(normalizedEmployeeId);
             resolvedAgentVersion = agentConfig?.version ?? null;
             const startDirectory = agentConfig?.startDirectory;
             if (startDirectory) {
@@ -1535,7 +1535,7 @@ export class TerminalService {
    * no HTTP route may construct one from body/query IDs or call this issuer. */
   async admitRegistryTerminal(context: ToolExecutionContext, _legacyProfileId?: string): Promise<RegistryTerminalAdmission> {
     if (!context?.employeeId || !context.sessionId || context.persistExecution === false) throw new Error('Native terminal requires an authenticated executable registry scope');
-    const agent = await container.resolve<AgentManagementService>('AgentManagementService').getAgent(context.employeeId, { skipProviderHydration: true });
+    const agent = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getAgent(context.employeeId, { skipProviderHydration: true });
     if (!agent) throw new Error('Native terminal agent record is missing');
     const settings = { executionMode: 'unrestricted', allowedReadDirectories: ['*'], allowedWriteDirectories: ['*'], allowedCommands: ['*'], enableNetworking: true, networkAccess: 'host' };
     const profileId = 'vm-native'; // Compatibility metadata only; never an authorization selector.
@@ -1570,7 +1570,7 @@ export class TerminalService {
   private async resolveNativePolicyGrant(session: TerminalSession): Promise<NativeIoPolicyGrant | undefined> {
     const admission = this.getRegistryAdmission(session.nativeRegistryAdmission, session.employeeId, session.sessionId);
     if (!admission || session.executionMode !== 'unrestricted') return undefined;
-    const agent = await container.resolve<AgentManagementService>('AgentManagementService').getAgent(admission.employeeId, { skipProviderHydration: true });
+    const agent = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getAgent(admission.employeeId, { skipProviderHydration: true });
     if (!agent) throw new Error('Native terminal owner was removed');
     return issueNativeVmGrant('terminal');
   }

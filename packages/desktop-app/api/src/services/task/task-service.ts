@@ -3,7 +3,7 @@ import { isDeviceMaintenanceTask } from './default-device-tasks';
 import { persistTaskLifecycleEvent } from '../chat/task-lifecycle-presentation';
 import * as fs from 'fs';
 import * as path from 'path';
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 
 import {
   CreateTaskRequest,
@@ -3862,14 +3862,16 @@ export class TaskService {
     ];
   }
 
-  private createDefaultSequence(options?: {
-    employeeId?: string | null;
+  private createDefaultSequence(options: {
+    employeeId: string;
     message?: string | null;
   }): CreateTaskRequest['sequence'] {
+    const employeeId = toTrimmedString(options.employeeId);
+    if (!employeeId || employeeId === 'root-agent')
+      throw new Error('A persisted employee is required for the task sequence.');
     const nodeId = randomUUID();
-    const employeeId = toTrimmedString(options?.employeeId) ?? 'root-agent';
     const message =
-      toTrimmedString(options?.message) ?? 'Describe the task that should be performed.';
+      toTrimmedString(options.message) ?? 'Describe the task that should be performed.';
     return {
       tool: {
         id: nodeId,
@@ -4006,7 +4008,11 @@ export class TaskService {
       trigger: normalizeTaskTriggers(payload.trigger ?? this.createDefaultTrigger()),
       sequence: payload.sequence
         ? withDefaultTaskExecutionMetadata(payload.sequence)
-        : this.createDefaultSequence(),
+        : this.createDefaultSequence({
+            employeeId: (await container.resolve<{
+              getInstalledEmployee(): Promise<{ id: string }>;
+            }>('EmployeeManagementService').getInstalledEmployee()).id,
+          }),
       createdAt: now,
       updatedAt: now,
       lastRunAt: undefined,

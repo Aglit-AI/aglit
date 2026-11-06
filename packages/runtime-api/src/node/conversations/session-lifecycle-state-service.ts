@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '../identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -43,14 +44,7 @@ export function createSessionLifecycleService(runtimePaths: { getUserDataPath():
     if (explicitSessionPath) paths.add(path.join(explicitSessionPath, 'session-config.json'));
     if (employeeId) {
       paths.add(
-        path.join(
-          runtimePaths.getUserDataPath(),
-          'agents',
-          employeeId,
-          'sessions',
-          sessionId,
-          'session-config.json'
-        )
+        employeeStoragePath(runtimePaths.getUserDataPath(), employeeId, 'sessions', sessionId, 'session-config.json')
       );
     }
     paths.add(path.join(runtimePaths.getUserDataPath(), 'sessions', sessionId, 'session-config.json'));

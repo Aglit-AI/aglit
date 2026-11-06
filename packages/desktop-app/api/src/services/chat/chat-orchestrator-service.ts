@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { prepareNativeHistoryExecutionHome, prepareNativeSessionHistory, persistNativeSessionHistory } from '../provider/codex-session-history';
 import { usesResidentCodexOwner } from '../provider/codex-resident-policy';
 import { SessionEventStream } from '@aglit-ai/runtime-api/provider/session-store';
@@ -164,7 +165,7 @@ import {
   isCustomToolIdentifier,
 } from '../tool/custom-tools-feature-flag';
 
-import type { AgentManagementService } from '../agent/agent-management-service';
+import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
 
@@ -1599,13 +1600,7 @@ const resolvePersistedInvocationSessionPath = (record: PersistedInvocationEntry)
   if (!record.employeeId || !record.sessionId) {
     return null;
   }
-  return path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    record.employeeId,
-    'sessions',
-    record.sessionId
-  );
+  return employeeStoragePath(PathManager.getUserDataPath(), record.employeeId, 'sessions', record.sessionId);
 };
 
 const terminatePersistedInvocationPid = (
@@ -2867,12 +2862,12 @@ async function stopLiveStreamsForSession(employeeId: string, sessionId: string):
     }
 
     // Stop browser capture streams
-    const agentManagementService = container.isRegistered('AgentManagementService')
-      ? container.resolve<AgentManagementService>('AgentManagementService')
+    const employeeManagementService = container.isRegistered('EmployeeManagementService')
+      ? container.resolve<EmployeeManagementService>('EmployeeManagementService')
       : null;
-    if (agentManagementService) {
+    if (employeeManagementService) {
       try {
-        await agentManagementService.rejectPendingApprovalsForSession(
+        await employeeManagementService.rejectPendingApprovalsForSession(
           sessionId,
           'Session stopped before pending tool approvals were resolved.'
         );
@@ -4656,8 +4651,8 @@ export class ChatOrchestratorService {
   private readonly codexAdapter: CodexAdapter;
 
   constructor(
-    @inject('AgentManagementService')
-    private readonly agentManagementService: AgentManagementService,
+    @inject('EmployeeManagementService')
+    private readonly employeeManagementService: EmployeeManagementService,
     @inject(ProviderProcessManagerService)
     private readonly providerProcessManager: ProviderProcessManagerService
   ) {
@@ -6025,7 +6020,7 @@ configEnv.OPENAI_MODEL = requestedModel;
 
   private async safeFetchAgent(employeeId: string): Promise<AgentConfig | null> {
     try {
-      return await this.agentManagementService.getAgent(employeeId);
+      return await this.employeeManagementService.getAgent(employeeId);
     } catch (error) {
       console.warn('⚠️ [ChatOrchestratorService] Failed to fetch agent config:', error);
       return null;

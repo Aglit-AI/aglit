@@ -15,7 +15,7 @@
   "api/src/routers/system-router.ts",
   "api/src/routers/user-oauth-router.ts",
   "api/src/routers/workspaces-router.ts",
-  "api/src/services/agent/agent-management-service.ts",
+  "api/src/services/agent/employee-management-service.ts",
   "api/src/services/agent/agent-system-prompt-service.ts",
   "api/src/services/agent/custom-tool-preapproval-validation.test.ts",
   "api/src/services/agent/paused-tool-service.test.ts",

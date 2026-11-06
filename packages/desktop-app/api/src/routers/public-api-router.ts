@@ -14,7 +14,7 @@
 import { Request, Response } from 'express';
 import { SessionHistoryQuery } from '@aglit-ai/types';
 import { container } from 'tsyringe';
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { getActiveProviderInvocations } from '../services/chat/chat-orchestrator-service';
 import { DurableTaskRuntimeStore } from '../runtime/desktop-task-runtime';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
@@ -39,7 +39,7 @@ import {
  * Dependencies for public API router
  */
 export interface PublicApiRouterDependencies {
-  agentManagementService: AgentManagementService;
+  employeeManagementService: EmployeeManagementService;
   sessionsService: ChatHistoryService;
   conversationSearchService?: ConversationSearchService;
   userService: UserInformationService;
@@ -55,7 +55,7 @@ export function createPublicApiRouter(
   config?: BaseRouterConfig
 ) {
   const {
-    agentManagementService,
+    employeeManagementService,
     sessionsService,
     conversationSearchService,
     storageManager,
@@ -153,7 +153,7 @@ export function createPublicApiRouter(
       }
 
       // Get all agents
-      const agents = await agentManagementService.getAllAgents(true);
+      const agents = await employeeManagementService.getAllAgents(true);
 
       // Enhance agents with remote access status if service is available
       let enhancedAgents = agents;

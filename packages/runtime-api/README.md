@@ -80,7 +80,7 @@ The Desktop and model-proxy Codex dependency and mobile embedded-source revision
 are pinned to Codex 0.166.0. Source-level checks do not establish physical-device
 or signed-installer acceptance of the upgrade.
 
-Desktop's remaining AgentManagementService still contains authorization,
+Desktop's remaining EmployeeManagementService still contains authorization,
 timeline projection, previews, notifications and result delivery.
 Those platform bindings have not been retired. The shared data store and registry
 replace their Desktop implementations; they do not bypass the remaining execution

@@ -1,3 +1,4 @@
+import { canonicalStoredEmployeeId } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 type EmailRoutingStorage = {
@@ -69,7 +70,7 @@ export class EmailRoutingStore<T extends Target> {
               typeof target.threadId === 'string' && target.threadId &&
               typeof target.toEmail === 'string' && target.toEmail) {
             entries.push({
-              sessionId: session.name, employeeId: agent.name,
+              sessionId: session.name, employeeId: canonicalStoredEmployeeId(this.storage.userDataPath, agent.name),
               target: { ...target, references: Array.isArray(target.references) ? target.references : [] },
               subject: this.normalizeSubject(typeof target.subject === 'string' ? target.subject : ''), updatedAt: stat.mtimeMs,
             });

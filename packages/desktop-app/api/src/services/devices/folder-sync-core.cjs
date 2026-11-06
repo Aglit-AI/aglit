@@ -107,6 +107,7 @@ class FolderSyncCore {
       const location=this.locations(key.employeeId,key.folderId);
       const record=await json(location.config,null);
       if (!record || record.profile !== this.profile || record.employeeId !== key.employeeId || record.folder.id !== key.folderId) throw Error('Sync configuration binding changed');
+      if(Object.hasOwn(record.scope,'workspaceId')||Object.hasOwn(record.folder.source??{},'workspace_id'))throw Error('Legacy project team metadata requires explicit migration');
       records.push(record);
     }
     return records;
@@ -116,6 +117,8 @@ class FolderSyncCore {
       await this.authorize(scope);
       if(!Array.isArray(folders) || folders.length>16 || new Set(folders.map(f=>f.id)).size!==folders.length) throw Error('At most 16 uniquely identified folders are supported');
       for(const folder of folders) {
+        if(folder.team_id!==undefined&&(!id(folder.team_id)||!folder.account_group_id))throw Error('Project team requires an account group');
+        if(Object.hasOwn(folder.source??{},'workspace_id'))throw Error('Workspace is not a synchronized connection identity');
         if(folder.account_group_id!==undefined&&(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(folder.account_group_id)))throw Error('Invalid account folder identity');
         if(!id(folder.id) || typeof folder.name!=='string' || !folder.name.trim() || folder.name.length>100 || typeof folder.enabled!=='boolean' || !['share','follow'].includes(folder.role) || !Array.isArray(folder.excludes) || folder.excludes.length>64 || folder.excludes.some(v=>typeof v!=='string'||!v||v.length>200||v.includes('\\')||v.split('/').includes('..'))) throw Error('Invalid folder configuration');
         if(folder.role==='share') {
@@ -549,7 +552,7 @@ class FolderSyncCore {
       await this.locked(record,async context=>{initialRevision=context.receipt.revision;await this.capture(record,context,resolvePaths);members=context.document.members();});
       const unique=new Map();if(record.folder.source)unique.set(JSON.stringify(record.folder.source),record.folder.source);
       for(const member of members){if(member.device_id===scope.deviceId&&member.employee_id===scope.employeeId&&member.folder_id===folderId)continue;
-        if(!id(member.employee_id)||!id(member.folder_id)||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(member.device_id||'')||!/^[a-f0-9]{64}$/.test(member.identity_fingerprint||''))throw Error('Invalid synchronized peer');
+        if(Object.hasOwn(member,'workspace_id')||!id(member.employee_id)||!id(member.folder_id)||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(member.device_id||'')||!/^[a-f0-9]{64}$/.test(member.identity_fingerprint||''))throw Error('Invalid synchronized peer');
         unique.set(JSON.stringify(member),member);
       }
       const failures=[];let connected=0,pending=false;

@@ -2526,7 +2526,7 @@ export function createSystemRouter(
         const deviceIdentityFingerprint = identity.fingerprint;
         const registeredDeviceId = await identityService.getRegisteredDeviceId();
         if (managedOverrides.deviceId) {
-          const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('AgentManagementService').getInstalledEmployee();
+          const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('EmployeeManagementService').getInstalledEmployee();
           const deviceInfo = getDeviceInfo(employee.name);
           res.json({
             success: true,
@@ -2548,7 +2548,7 @@ export function createSystemRouter(
             setTimeout(() => resolve({ enabled: true, tunnelUrl: null }), 2500);
           }),
         ]);
-        const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('AgentManagementService').getInstalledEmployee();
+        const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('EmployeeManagementService').getInstalledEmployee();
         const deviceInfo = getDeviceInfo(employee.name);
 
         res.json({

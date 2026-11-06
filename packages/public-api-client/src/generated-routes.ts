@@ -1647,7 +1647,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["PUT"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["name","employee_id","enabled","deleted","source","excludes"],
+    requestBodyKeys: ["name","employee_id","enabled","deleted","source","excludes","team_id"],
   },
   '/users/me/logout': {
     pathTemplate: '/users/me/logout',
@@ -1959,7 +1959,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["PUT"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["name","employee_id","enabled","deleted","source","excludes"],
+    requestBodyKeys: ["name","employee_id","enabled","deleted","source","excludes","team_id"],
   },
   '/me/logout': {
     pathTemplate: '/me/logout',

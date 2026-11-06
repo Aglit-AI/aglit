@@ -1,7 +1,7 @@
 import { CookieOptions, Response } from 'express';
 import { container } from 'tsyringe';
 import { REMOTE_ACCESS_PREFIXES, type AgentConfig, type Provider } from '@aglit-ai/types';
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import {
   RemoteAccessService,
   PUBLIC_CHAT_SESSION_COOKIE,
@@ -54,7 +54,7 @@ async function resolveInstalledAgent(employeeId: string): Promise<any | null> {
   }
 
   try {
-    const agentService = container.resolve<AgentManagementService>('AgentManagementService');
+    const agentService = container.resolve<EmployeeManagementService>('EmployeeManagementService');
     const directAgent = await agentService.getAgent(trimmedEmployeeId, {
       skipProviderHydration: true,
     });
@@ -263,7 +263,7 @@ export const sanitizeChatConfigForClient = (
 
 async function loadChatResourcesUncached(employeeId: string): Promise<ChatResources> {
   const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-  const agentService = container.resolve<AgentManagementService>('AgentManagementService');
+  const agentService = container.resolve<EmployeeManagementService>('EmployeeManagementService');
 
   const fallbackAgentConfig = {
     id: employeeId,

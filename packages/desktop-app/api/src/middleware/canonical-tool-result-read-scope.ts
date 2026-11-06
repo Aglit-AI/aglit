@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isPendingNativeApprovalRecord } from '../services/tool/deferred-tool-result-contract';
@@ -26,7 +27,7 @@ export function isOwnedToolResult(input: {
   const suffix = `_${input.toolExecutionId}.json`;
   // Match handleViewToolResult's canonical/top-level then agent-owned precedence.
   for (const sessionPath of [path.join(root, 'sessions', input.sessionId),
-    path.join(root, 'agents', input.employeeId, 'sessions', input.sessionId)]) {
+    employeeStoragePath(root, input.employeeId, 'sessions', input.sessionId)]) {
     const directory = path.join(sessionPath, 'tool-use');
     let names: string[];
     try {

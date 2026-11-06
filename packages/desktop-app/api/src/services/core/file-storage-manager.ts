@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { TaskCapacityQuery, TaskCapacityPage } from './task-discovery-query';
 import type { TaskListPage, TaskListQuery } from './task-list-query';
 import type { StorageInterface } from '@aglit-ai/types/storage-types';
@@ -727,7 +728,9 @@ export class FileStorageManager implements StorageInterface {
     options: { ensureDirectory?: boolean; ensureParent?: boolean } = {}
   ): string {
     const sanitizedSegments = pathSegments.filter(segment => segment && segment.trim().length > 0);
-    const fullPath = path.join(this.userDataRoot, ...sanitizedSegments);
+    const fullPath = sanitizedSegments[0] === 'agents' && sanitizedSegments[1]
+      ? employeeStoragePath(this.userDataRoot, sanitizedSegments[1], ...sanitizedSegments.slice(2))
+      : path.join(this.userDataRoot, ...sanitizedSegments);
 
     if (options.ensureDirectory) {
       this.ensureDirectory(fullPath);

@@ -1,3 +1,4 @@
+import { employeeStoragePath, canonicalStoredEmployeeId } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { createAuthenticatedUserAuthor } from '../chat/message-sender-context';
 import type { AcceptedChatRequest } from '../task/chat-aide-admission-service';
@@ -65,7 +66,7 @@ import {
   ROOT_AGENT_FILLER_PHRASES,
 } from '../agent/system/root-agent';
 import { emitEventToSession } from '../chat/chat-orchestrator-service';
-import { AgentManagementService } from '../agent/agent-management-service';
+import { EmployeeManagementService } from '../agent/employee-management-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ChatHistoryService, updateSessionPrewarmState } from '../chat/chat-history-service';
 import { readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
@@ -876,7 +877,7 @@ class VoiceWebSocketService {
       // Use root agent's configured voice for prewarming
       setTimeout(async () => {
         try {
-          const agentService = container.resolve(AgentManagementService);
+          const agentService = container.resolve(EmployeeManagementService);
           const rootAgent = await agentService.getAgent('root-agent');
           const voiceConfig = rootAgent?.providerSettings?.ttsVoice
             ? {
@@ -1221,14 +1222,14 @@ class VoiceWebSocketService {
             return;
           }
           try {
-            const agentManagementService = container.resolve(AgentManagementService);
+            const employeeManagementService = container.resolve(EmployeeManagementService);
             const systemSettingsService = container.resolve(SystemSettingsService);
             const storageManager = container.resolve<FileStorageManager>('StorageManager');
             const pendingUserMessageService = container.resolve(PendingUserMessageService);
             const initResult = await initializeAgentSession(
               { employeeId: msg.employeeId, userInitiated: true },
               {
-                agentManagementService,
+                employeeManagementService,
                 systemSettingsService,
                 storageManager,
 
@@ -1328,7 +1329,7 @@ class VoiceWebSocketService {
           msg.employeeId !== 'wake-word-summon-listener'
         ) {
           try {
-            const agentService = container.resolve(AgentManagementService);
+            const agentService = container.resolve(EmployeeManagementService);
             const agent = await agentService.getAgent(msg.employeeId);
             if (agent?.providerSettings) {
               ttsVoice = ttsVoice || agent.providerSettings.ttsVoice;
@@ -3534,10 +3535,10 @@ class VoiceWebSocketService {
    */
   private async getFillerPhrases(employeeId: string): Promise<string[]> {
     try {
-      const AgentManagementService = container.resolve('AgentManagementService') as {
+      const EmployeeManagementService = container.resolve('EmployeeManagementService') as {
         getAgent: (id: string) => Promise<{ fillerPhrases?: string[] } | null>;
       };
-      const agent = await AgentManagementService.getAgent(employeeId);
+      const agent = await EmployeeManagementService.getAgent(employeeId);
       const configured = Array.isArray(agent?.fillerPhrases)
         ? agent.fillerPhrases
             .filter((phrase): phrase is string => typeof phrase === 'string')
@@ -3888,14 +3889,7 @@ class VoiceWebSocketService {
         const match = stripped.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
         if (match) {
           const [, resolvedEmployeeId, resolvedSessionId, rest] = match;
-          return path.join(
-            PathManager.getUserDataPath(),
-            'agents',
-            resolvedEmployeeId,
-            'sessions',
-            resolvedSessionId,
-            rest
-          );
+          return employeeStoragePath(PathManager.getUserDataPath(), resolvedEmployeeId, 'sessions', resolvedSessionId, rest);
         }
       }
     }
@@ -3903,14 +3897,7 @@ class VoiceWebSocketService {
     const sessionAssetsPrefix = `/session-assets/sessions/${sessionId}/`;
     if (trimmed.startsWith(sessionAssetsPrefix)) {
       const rest = trimmed.slice(sessionAssetsPrefix.length);
-      return path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        employeeId,
-        'sessions',
-        sessionId,
-        rest
-      );
+      return employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId, rest);
     }
 
     if (path.isAbsolute(trimmed)) {
@@ -5962,7 +5949,7 @@ class VoiceWebSocketService {
             if (!agentEntry.isDirectory()) {
               continue;
             }
-            const employeeId = sanitizeEmployeeId(agentEntry.name);
+            const employeeId = sanitizeEmployeeId(canonicalStoredEmployeeId(storageManager.userDataPath, agentEntry.name));
             if (!employeeId || isHiddenEmployeeId(employeeId)) {
               continue;
             }
@@ -6740,7 +6727,7 @@ class VoiceWebSocketService {
     );
 
     try {
-      const agentService = container.resolve(AgentManagementService);
+      const agentService = container.resolve(EmployeeManagementService);
       const resolution = await agentService.resolvePendingApprovalFromUserMessage({
         sessionId: chatSessionId,
         message: approvalText,

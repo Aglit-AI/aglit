@@ -148,7 +148,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     // 'osa-browser': 'Browser', // Removed - OSA browser is now integrated into the unified BrowserProvider
   };
 
-  constructor(@inject('AgentManagementService') private readonly agentManagementService?: any) {}
+  constructor(@inject('EmployeeManagementService') private readonly employeeManagementService?: any) {}
 
   private async ensureInitialized(): Promise<void> {
     if (this.initialized) {
@@ -415,10 +415,10 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
           if (
             shouldInjectBrowserProfile &&
             context?.employeeId &&
-            this.agentManagementService
+            this.employeeManagementService
           ) {
             try {
-              const agent = await this.agentManagementService.getAgent(context.employeeId);
+              const agent = await this.employeeManagementService.getAgent(context.employeeId);
               const agentSecurity =
                 (agent?.securityConfig &&
                 typeof agent.securityConfig === 'object' &&

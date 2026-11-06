@@ -7,7 +7,7 @@ import { projectName } from './projectDirectory';
 
 type Props = {
   employeeId: string;
-  workspaceId?: string;
+  teamId?: string;
   teamName?: string;
   value: string | null;
   projects?: string[];
@@ -18,7 +18,7 @@ type Props = {
 };
 const chip = 'inline-flex h-8 max-w-full items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 text-left text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
 
-export function NewChatProjectCard({ employeeId, workspaceId, teamName, value, projects = [], disabled, onSelect, onOpenChange, onAvailabilityChange }: Props) {
+export function NewChatProjectCard({ employeeId, teamId, teamName, value, projects = [], disabled, onSelect, onOpenChange, onAvailabilityChange }: Props) {
   const [available, setAvailable] = useState(false);
   const [mode, setMode] = useState<'project' | 'sync' | null>(null);
   const [synced, setSynced] = useState({ path: '', enabled: false });
@@ -55,7 +55,7 @@ export function NewChatProjectCard({ employeeId, workspaceId, teamName, value, p
         <span className="text-xs font-medium">Sync</span>
       </button>}
     </div>
-    {mode === 'project' && <ProjectDirectoryPicker employeeId={employeeId} workspaceId={workspaceId} value={value} projects={projects} supported={available} onSelect={onSelect} onClose={close} />}
-    {mode === 'sync' && value && <ProjectSyncDialog employeeId={employeeId} workspaceId={workspaceId} teamName={teamName} path={value} onClose={close} onSaved={enabled => setSynced({ path: value, enabled })} />}
+    {mode === 'project' && <ProjectDirectoryPicker employeeId={employeeId} teamId={teamId} value={value} projects={projects} supported={available} onSelect={onSelect} onClose={close} />}
+    {mode === 'sync' && value && <ProjectSyncDialog employeeId={employeeId} teamId={teamId} teamName={teamName} path={value} onClose={close} onSaved={enabled => setSynced({ path: value, enabled })} />}
   </>;
 }

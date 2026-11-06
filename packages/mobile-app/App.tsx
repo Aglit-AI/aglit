@@ -86,7 +86,6 @@ import {
   REMOTE_SESSION_ID_STORAGE_KEY,
   REMOTE_SESSION_MAP_STORAGE_KEY,
   REMOTE_SESSION_TOKEN_STORAGE_KEY,
-  ROOT_EMPLOYEE_ID,
   SIGNING_KEYS_STORAGE_KEY,
   SharedKeychainModule,
   inferSigningAlgorithm,
@@ -1360,10 +1359,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         setRemoteSettingsRevision(value => value + 1);
       },
       async selectRemote({ id }: { id: string }) {
-        const device = roster().find(device => device.deviceId === id);
-        if (!device) throw new Error('Employee unavailable');
+        if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');
         pendingRemoteSettings.current = null;
-        openRemoteEmployee(id, device.agentEmailBoxes?.[0]?.employeeId || ROOT_EMPLOYEE_ID);
+        // The authenticated device route resolves its installed employee. Navigation
+        // must also remain available when ensureSession needs that route to verify.
+        openRemoteEmployee(id, '');
       },
       async removeRemote({ id }: { id: string }) {
         if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');

@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -296,7 +297,7 @@ async function ensureOriginalScope(scope:{employeeId:string;sessionId:string;sig
     signal.throwIfAborted();custody.assertOwner();custody.prove(profile,true);
     const receipt=await container.resolve(FileStorageManager).get<unknown>('customer-local-guest-configuration-v1','agent');
     if(!matchesCustomerGuestLocalConfigurationReceipt(receipt,owner)||receipt.employeeId!==scope.employeeId)throw new CustomerWindowsNativeAssetMigrationError('owner-or-session-unavailable');
-    const session=path.win32.join(profile,'agents',scope.employeeId,'sessions',scope.sessionId);PathManager.assertRuntimeOwnedSessionPath(session);
+    const session=employeeStoragePath(profile,scope.employeeId,'sessions',scope.sessionId);PathManager.assertRuntimeOwnedSessionPath(session);
     await assertCustomerNativeBrowserSession(profile,scope.sessionId,signal);custody.assertOwner();signal.throwIfAborted();
   };
   await assertScope();

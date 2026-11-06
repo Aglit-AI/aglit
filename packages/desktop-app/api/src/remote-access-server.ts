@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
 import {
   hasAuthenticatedEmployeeTaskDelegation,
@@ -53,7 +54,7 @@ import {
   ROOT_EMPLOYEE_ID,
   buildRuntimeApiPath,
 } from '@aglit-ai/types';
-import { AgentManagementService } from './services/agent/agent-management-service';
+import { EmployeeManagementService } from './services/agent/employee-management-service';
 import { ChatHistoryService } from './services/chat/chat-history-service';
 import { readSessionEmployeeIdFromPath } from './services/chat/session-path-resolver';
 import { resumePausedSession } from './services/chat/chat-orchestrator-service';
@@ -138,26 +139,10 @@ let latestDeviceFrameInFlight: Promise<Buffer> | null = null;
 let latestDeviceFrameLastFailure: { failedAt: number; message: string } | null = null;
 
 const getPersistedLatestDeviceFramePath = (): string =>
-  path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    DEVICE_LATEST_FRAME_EMPLOYEE_ID,
-    'sessions',
-    DEVICE_LATEST_FRAME_SESSION_ID,
-    'desktop',
-    'latest.png'
-  );
+  employeeStoragePath(PathManager.getUserDataPath(), DEVICE_LATEST_FRAME_EMPLOYEE_ID, 'sessions', DEVICE_LATEST_FRAME_SESSION_ID, 'desktop', 'latest.png');
 
 const getPersistedLatestDeviceFrameMetadataPath = (): string =>
-  path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    DEVICE_LATEST_FRAME_EMPLOYEE_ID,
-    'sessions',
-    DEVICE_LATEST_FRAME_SESSION_ID,
-    'desktop',
-    'latest.json'
-  );
+  employeeStoragePath(PathManager.getUserDataPath(), DEVICE_LATEST_FRAME_EMPLOYEE_ID, 'sessions', DEVICE_LATEST_FRAME_SESSION_ID, 'desktop', 'latest.json');
 
 const readPersistedLatestDeviceFrame = async (): Promise<Buffer | null> => {
   try {
@@ -628,7 +613,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Get services from DI container
   const getRemoteAccessService = (): RemoteAccessService =>
     container.resolve<RemoteAccessService>('RemoteAccessService');
-  const agentManagementSvc = container.resolve<AgentManagementService>('AgentManagementService');
+  const agentManagementSvc = container.resolve<EmployeeManagementService>('EmployeeManagementService');
   const getStorageManager = (): FileStorageManager => {
     try {
       return container.resolve<FileStorageManager>('FileStorageManager');
@@ -794,13 +779,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
     try {
       const storageManager = getStorageManager();
-      const sessionPath = path.join(
-        storageManager.userDataPath,
-        'agents',
-        normalizedEmployeeId,
-        'sessions',
-        normalizedSessionId
-      );
+      const sessionPath = employeeStoragePath(storageManager.userDataPath, normalizedEmployeeId, 'sessions', normalizedSessionId);
       return fs.existsSync(sessionPath) && fs.statSync(sessionPath).isDirectory();
     } catch {
       return false;
@@ -1229,11 +1208,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     if (!employeeId) {
-      employeeId = ROOT_EMPLOYEE_ID;
+      employeeId = (await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee()).id;
       req.resolvedAgent = {
         ...(req.resolvedAgent ?? {}),
-        employeeId: ROOT_EMPLOYEE_ID,
-        subdomainHash: req.resolvedAgent?.subdomainHash ?? ROOT_EMPLOYEE_ID,
+        employeeId,
+        subdomainHash: req.resolvedAgent?.subdomainHash ?? employeeId,
         isVerified: req.resolvedAgent?.isVerified ?? false,
       };
     }
@@ -1541,7 +1520,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           const toolExecutionId = scope.toolExecutionId;
           if (!toolExecutionId) throw new Error('Tool approval scope is missing');
           const pausedTools = container.resolve<PausedToolService>('PausedToolService');
-          const agents = container.resolve<AgentManagementService>('AgentManagementService');
+          const agents = container.resolve<EmployeeManagementService>('EmployeeManagementService');
           await pausedTools.ensureStorageLoaded();
           const pending =
             pausedTools.getPendingApproval(toolExecutionId) ??
@@ -2386,10 +2365,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     try {
       // The remote HTTP server stays alive across service HMR. String tokens point at the
       // replacement bootstrap graph; class constructor tokens can silently auto-construct a
-      // detached AgentManagementService with no PausedToolService and strand approvals.
+      // detached EmployeeManagementService with no PausedToolService and strand approvals.
       const pausedToolService = container.resolve<PausedToolService>('PausedToolService');
-      const agentManagementService =
-        container.resolve<AgentManagementService>('AgentManagementService');
+      const employeeManagementService =
+        container.resolve<EmployeeManagementService>('EmployeeManagementService');
       await pausedToolService.ensureStorageLoaded();
 
       if (action === 'approve_all') {
@@ -2409,7 +2388,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
         for (const approval of pendingBatch) {
           try {
-            await agentManagementService.approvePendingTool(
+            await employeeManagementService.approvePendingTool(
               approval.employeeId,
               approval.id
             );
@@ -2467,7 +2446,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       if (action === 'approve') {
-        await agentManagementService.approvePendingTool(
+        await employeeManagementService.approvePendingTool(
           pendingEntry.employeeId,
           pendingEntry.id,
           typeof req.body?.manualActionId === 'string' && req.body.manualActionId.trim().length > 0
@@ -2488,7 +2467,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
-      await agentManagementService.rejectPendingTool(
+      await employeeManagementService.rejectPendingTool(
         pendingEntry.employeeId,
         pendingEntry.id,
         typeof req.body?.reason === 'string' ? req.body.reason : undefined,

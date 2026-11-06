@@ -54,7 +54,7 @@ export async function listChatDesktopParticipants(
       displayName: profile.name,
       desktopLabel: getEmployeeDesktopLabel(profile.name, device.platform),
       // Read the already cached asset. Listing participants must never capture a screen.
-      thumbnailUri: `/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png?${new URLSearchParams(
+      thumbnailUri: `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?${new URLSearchParams(
         {
           deviceId: device.deviceId,
           workspaceId: scope.workspaceId,

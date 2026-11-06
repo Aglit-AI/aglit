@@ -3406,7 +3406,7 @@ const ensureSelfAutomationDebugging = () => {
 import { PausedToolService } from '../api/src/runtime/desktop-approvals';
 
 // Agent management service
-import { AgentManagementService } from '../api/src/services/agent/agent-management-service';
+import { EmployeeManagementService } from '../api/src/services/agent/employee-management-service';
 
 // Live stream orchestration
 import type { ActiveSessionSnapshot, AgentConfig, LiveStream } from '@aglit-ai/types';
@@ -4943,8 +4943,8 @@ const getVisibleAgentsForTray = async (): Promise<Array<{ id: string; name: stri
   }
 
   try {
-    const agentManagementService = container.resolve(AgentManagementService);
-    const agents = await agentManagementService.getAllAgents(false);
+    const employeeManagementService = container.resolve(EmployeeManagementService);
+    const agents = await employeeManagementService.getAllAgents(false);
     const visibleAgents = agents
       .filter((agent: AgentConfig) => {
         if (agent.hidden === true || agent.disabled === true) {
@@ -7943,7 +7943,7 @@ async function initializeServices() {
       const nativeExecutionAdmission = new NativeExecutionAdmission(storageManager, systemSettingsService);
       systemSettingsService.registerExecutionAdmission(nativeExecutionAdmission);
 
-      // Initialize PausedToolService (needed by AgentManagementService)
+      // Initialize PausedToolService (needed by EmployeeManagementService)
       const toolApprovalService = new PausedToolService(storageManager);
       container.registerInstance('PausedToolService', toolApprovalService);
       container.registerInstance(PausedToolService, toolApprovalService);
@@ -7970,9 +7970,9 @@ async function initializeServices() {
       container.registerInstance(RemoteSessionService, remoteSessionService);
       console.log('✅ Remote session service initialized');
 
-      // Initialize AgentManagementService first (needed by tool providers)
+      // Initialize EmployeeManagementService first (needed by tool providers)
       const agentMgmtStart = Date.now();
-      const agentManagementService = new AgentManagementService(
+      const employeeManagementService = new EmployeeManagementService(
         null as any,
         storageManager,
         toolApprovalService,
@@ -7984,15 +7984,15 @@ async function initializeServices() {
       {
         const start = Date.now();
         appendStartupProfile('agentManagementService_initialize_start');
-        await agentManagementService.initializeAsync();
+        await employeeManagementService.initializeAsync();
         appendStartupProfile('agentManagementService_initialize_end', {
           durationMs: Date.now() - start,
         });
       }
-      container.registerInstance('AgentManagementService', agentManagementService);
-      container.registerInstance(AgentManagementService, agentManagementService);
+      container.registerInstance('EmployeeManagementService', employeeManagementService);
+      container.registerInstance(EmployeeManagementService, employeeManagementService);
       remoteAccessService.startAfterEmployeeInitialization();
-      logTiming('AgentManagementService', agentMgmtStart);
+      logTiming('EmployeeManagementService', agentMgmtStart);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 
       const desktopAppSecurityService =
@@ -8024,7 +8024,7 @@ async function initializeServices() {
       console.log('🔧 Preparing ToolsProviderService instance...');
       const toolsProviderService = container.resolve<ToolsProviderService>(ToolsProviderService);
       container.registerInstance('ToolsProviderService', toolsProviderService);
-      agentManagementService.setToolsProviderService(toolsProviderService);
+      employeeManagementService.setToolsProviderService(toolsProviderService);
       console.log('✅ ToolsProviderService resolved and registered');
 
       const toolMetricsService = container.resolve<ToolMetricsService>(ToolMetricsService);
@@ -8078,8 +8078,8 @@ async function initializeServices() {
       const userInformationService =
         container.resolve<UserInformationService>(UserInformationService);
       container.registerInstance('UserInformationService', userInformationService);
-      if (agentManagementService?.setUserInformationService) {
-        agentManagementService.setUserInformationService(userInformationService);
+      if (employeeManagementService?.setUserInformationService) {
+        employeeManagementService.setUserInformationService(userInformationService);
       }
       console.log('✅ User information service initialized');
 
@@ -8087,8 +8087,8 @@ async function initializeServices() {
       const pushNotificationService =
         container.resolve<PushNotificationService>(PushNotificationService);
       container.registerInstance('PushNotificationService', pushNotificationService);
-      if (agentManagementService?.setPushNotificationService) {
-        agentManagementService.setPushNotificationService(pushNotificationService);
+      if (employeeManagementService?.setPushNotificationService) {
+        employeeManagementService.setPushNotificationService(pushNotificationService);
       }
       console.log('✅ Push notification service initialized');
 
@@ -8329,7 +8329,7 @@ async function initializeServices() {
       console.log('🔧 Creating agent router...');
       const agentRouter = createAgentRouter(
         {
-          agentManagementService,
+          employeeManagementService,
         },
         {
           prefix: 'agents',
@@ -8429,7 +8429,7 @@ async function initializeServices() {
       const customerGuestConfigurationRouter = process.env.AGLIT_LOCAL_GUEST === '1'
         ? (await import('../api/src/routers/customer-guest-configuration-router')).createCustomerGuestConfigurationRouter(
             new (await import('../api/src/services/user/customer-guest-configuration-service')).CustomerGuestConfigurationService(
-              storageManager, agentManagementService)) : undefined;
+              storageManager, employeeManagementService)) : undefined;
       const focusCustomerGuestWindow = async (): Promise<boolean> => {
               if (!customerSetup?.custody) return false;
               const enrolled = await customerSetup.custody.current();
@@ -8483,7 +8483,7 @@ async function initializeServices() {
       // Create public API router
       console.log('🔧 Creating public API router...');
       const publicApiRouter = createPublicApiRouter({
-        agentManagementService,
+        employeeManagementService,
         sessionsService: sessionService,
         conversationSearchService,
         userService: userInformationService,
@@ -8495,7 +8495,7 @@ async function initializeServices() {
       // Create remote user access router (OAuth-authenticated full user access)
       console.log('🔧 Creating remote user access router...');
       const remoteUserAccessRouter = createRemoteUserAccessRouter({
-        agentManagementService,
+        employeeManagementService,
         sessionsService: sessionService,
         userService: userInformationService,
         storageManager: storageManager,

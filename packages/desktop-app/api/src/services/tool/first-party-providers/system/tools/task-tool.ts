@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { CustomerGuestConsolePrincipal } from '../../../../sdk/customer-guest-console-principal';
 import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 /**
@@ -36,7 +37,7 @@ import path from 'node:path';
 import { container } from 'tsyringe';
 
 import { PathManager } from '../../../../../utils/path-manager';
-import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import { ChatHistoryService, readSessionConfig } from '../../../../chat/chat-history-service';
 import {
   getAutomaticProviderCapacity,
@@ -134,7 +135,6 @@ type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
     _employeeTaskDelegation?: EmployeeTaskDelegation;
   };
 
-const AGLIT_WORKSPACE_ID = '5c380cb04542b8c3a1d56ae108cd7c7d';
 const AGLIT_AGLE_EMPLOYEE_ID = 'aglit-agle-agent';
 // Exhaustive check helper
 function assertNever(x: never): never {
@@ -436,12 +436,9 @@ const clearTaskPreviewImage = (sequence: unknown): unknown => {
 const buildDefaultChatTaskSequence = (args: TaskToolArgs): CreateTaskRequest['sequence'] => {
   const contextEmployeeId =
     parseOptionalNonEmptyString(args._contextEmployeeId) ??
-    parseOptionalNonEmptyString((args as Record<string, unknown>).employeeId) ??
-    (parseOptionalNonEmptyString((args as Record<string, unknown>).workspaceId) ===
-    AGLIT_WORKSPACE_ID
-      ? AGLIT_AGLE_EMPLOYEE_ID
-      : undefined) ??
-    'root-agent';
+    parseOptionalNonEmptyString((args as Record<string, unknown>).employeeId);
+  if (!contextEmployeeId || contextEmployeeId === 'root-agent')
+    throw new Error('Task creation requires an authenticated employee.');
   const name = parseOptionalNonEmptyString(args.name) ?? 'Task';
   const description = parseOptionalNonEmptyString(args.description);
   const message =
@@ -730,7 +727,7 @@ export class TaskTool extends BaseTool {
   constructor(
     private readonly taskService: TaskService,
     private readonly taskWebhookService: TaskWebhookService,
-    private readonly agentManagementService?: AgentManagementService
+    private readonly employeeManagementService?: EmployeeManagementService
   ) {
     super();
   }
@@ -1253,8 +1250,8 @@ export class TaskTool extends BaseTool {
     }
 
     try {
-      const agentManagementService = container.resolve(AgentManagementService);
-      const agent = await agentManagementService.getAgent(normalizedEmployeeId, {
+      const employeeManagementService = container.resolve(EmployeeManagementService);
+      const agent = await employeeManagementService.getAgent(normalizedEmployeeId, {
         skipProviderHydration: true,
       });
       return getAgentWorkspaceId(agent, fallbackWorkspaceId);
@@ -1496,13 +1493,7 @@ export class TaskTool extends BaseTool {
       /^[a-zA-Z0-9_-]+$/.test(callerEmployeeId) &&
       /^[a-zA-Z0-9_-]+$/.test(callerSessionId)
         ? readSessionConfig(
-            path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              callerEmployeeId,
-              'sessions',
-              callerSessionId
-            )
+            employeeStoragePath(PathManager.getUserDataPath(), callerEmployeeId, 'sessions', callerSessionId)
           )
         : null;
     const callerTask =
@@ -1695,15 +1686,16 @@ export class TaskTool extends BaseTool {
   }
 
   private notifyTaskCreated(task: Task, publicApiAccessToken?: string, toolReason?: string): void {
-    if (!this.agentManagementService?.sendTaskCreatedPushNotification) {
+    if (!this.employeeManagementService?.sendTaskCreatedPushNotification) {
       return;
     }
-    const targetEmployeeId = getTaskSequenceEmployeeId(task.sequence) ?? 'root-agent';
+    const targetEmployeeId = getTaskSequenceEmployeeId(task.sequence);
+    if (!targetEmployeeId || targetEmployeeId === 'root-agent') return;
     const requestedByEmail = parseOptionalNonEmptyString(task.requestedByEmail)?.toLowerCase();
     const allowedNotificationRecipientEmails = Array.isArray(task.allowedNotificationRecipientEmails)
       ? task.allowedNotificationRecipientEmails.map(value => value.toLowerCase())
       : requestedByEmail ? [requestedByEmail] : [];
-    void this.agentManagementService
+    void this.employeeManagementService
       .sendTaskCreatedPushNotification(
         targetEmployeeId,
         getTaskNotificationAgentName(targetEmployeeId),
@@ -2377,7 +2369,7 @@ export class TaskTool extends BaseTool {
       result.isError ||
       outcome?.followUpQueued !== true ||
       !context?.employeeId ||
-      !this.agentManagementService ||
+      !this.employeeManagementService ||
       context.metadata?.userInitiated === true
     ) return result;
     const sessionId = outcome.selectedChatSessionId;
@@ -2391,9 +2383,9 @@ export class TaskTool extends BaseTool {
       (employeeId === context.employeeId && sessionId === context.sessionId)
     ) return result;
     try {
-      const sender = await this.agentManagementService.getAgent(context.employeeId);
+      const sender = await this.employeeManagementService.getAgent(context.employeeId);
       const destination = await resolveMessageOrigin({ ...context, employeeId, sessionId });
-      const recipient = await this.agentManagementService.getAgent(employeeId, {
+      const recipient = await this.employeeManagementService.getAgent(employeeId, {
         skipProviderHydration: true,
       });
       const presentation = buildTaskMessagePresentation(
@@ -2490,7 +2482,7 @@ export class TaskTool extends BaseTool {
       const sender = await resolveTaskContinuationSender(
         context,
         id =>
-          (this.agentManagementService ?? container.resolve(AgentManagementService)).getAgent(id),
+          (this.employeeManagementService ?? container.resolve(EmployeeManagementService)).getAgent(id),
         resolveMessageOrigin
       );
       continuationRun = await scheduler.continueTaskRun(continuedTask, {
@@ -3118,7 +3110,7 @@ export class TaskTool extends BaseTool {
   // ─────────────────────────────────────────────────────────────
 
   private async notificationPreferences(args: TaskToolArgs, context?: ToolExecutionContext): Promise<CallToolResult> {
-    const service = this.agentManagementService ?? container.resolve(AgentManagementService);
+    const service = this.employeeManagementService ?? container.resolve(EmployeeManagementService);
     const fields = {
       notifications_from_ics: 'notificationsFromICs',
       notifications_from_managers: 'notificationsFromManagers',
@@ -3347,9 +3339,9 @@ export class TaskTool extends BaseTool {
         'Intro requires one explicit Gmail mailbox and reply alias on the existing task.'
       );
     }
-    const agentManagementService =
-      this.agentManagementService ?? container.resolve(AgentManagementService);
-    const agent = await agentManagementService.getAgent(args._contextEmployeeId, {
+    const employeeManagementService =
+      this.employeeManagementService ?? container.resolve(EmployeeManagementService);
+    const agent = await employeeManagementService.getAgent(args._contextEmployeeId, {
       skipProviderHydration: true,
     });
     const agentName = agent?.name?.trim();
@@ -3391,7 +3383,7 @@ export class TaskTool extends BaseTool {
           recipientEmail,
         },
         {
-          agentManagementService,
+          employeeManagementService,
           storageManager: container.resolve(FileStorageManager),
 
           systemSettingsService: container.resolve(SystemSettingsService),

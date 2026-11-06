@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createPublicKey } from 'node:crypto';
@@ -141,7 +142,7 @@ const readInheritedTaskParticipants = (
     const sessionId = readNonEmptyString(current.chatSessionId);
     const employeeId = getTaskDefinitionEmployeeId(current as Task);
     const config = sessionId && employeeId
-      ? asRecord(readSessionConfig(path.join(PathManager.getUserDataPath(), 'agents', employeeId, 'sessions', sessionId)))
+      ? asRecord(readSessionConfig(employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId)))
       : null;
     for (const email of normalizeNotificationRecipientEmails(config?.participantEmails)) participants.add(email);
     const parentId = readNonEmptyString(current.parentTaskId);
@@ -165,13 +166,7 @@ export function resolveNotificationSessionScope(
   if (!/^[A-Za-z0-9_-]+$/.test(employeeId) || !/^[A-Za-z0-9_-]+$/.test(sessionId)) {
     return { allowedNotificationRecipientEmails: [] };
   }
-  const exactAgentPath = path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    employeeId,
-    'sessions',
-    sessionId
-  );
+  const exactAgentPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
   const sessionPath = fs.existsSync(exactAgentPath)
     ? exactAgentPath
     : resolveSessionPath(storageManager, { sessionId, employeeId });
@@ -257,8 +252,7 @@ export function canReceiveSessionAttention(
       !/^[a-zA-Z0-9_-]+$/.test(input.employeeId) ||
       !/^[a-zA-Z0-9_-]+$/.test(input.sessionId)) return false;
   // Authorization never falls back to a different agent's similarly named session.
-  const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', input.employeeId,
-    'sessions', input.sessionId);
+  const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), input.employeeId, 'sessions', input.sessionId);
   const config = asRecord(readSessionConfig(sessionPath));
   if (!config || (config.employeeId && config.employeeId !== input.employeeId)) return false;
   const scope = resolveNotificationSessionScope(storageManager, input.employeeId, input.sessionId);

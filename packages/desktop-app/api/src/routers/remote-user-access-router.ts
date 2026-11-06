@@ -16,7 +16,7 @@
 
 import { Request, Response, NextFunction, RequestHandler } from 'express';
 import { SessionHistoryQuery } from '@aglit-ai/types';
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -39,7 +39,7 @@ const USER_CHAT_ENABLED = getRemoteInfraConfig().features.userChatEnabled;
  * Dependencies for remote user access router
  */
 export interface RemoteUserAccessRouterDependencies {
-  agentManagementService: AgentManagementService;
+  employeeManagementService: EmployeeManagementService;
   sessionsService: ChatHistoryService;
   userService: UserInformationService;
   storageManager: FileStorageManager;
@@ -53,7 +53,7 @@ export function createRemoteUserAccessRouter(
   deps: RemoteUserAccessRouterDependencies,
   config?: BaseRouterConfig
 ) {
-  const { agentManagementService, sessionsService, userService, storageManager } = deps;
+  const { employeeManagementService, sessionsService, userService, storageManager } = deps;
 
   const baseRouter = new BaseRouter({
     ...config,
@@ -257,7 +257,7 @@ export function createRemoteUserAccessRouter(
       }
 
       // Get all agents - with user-level anywhere access, all agents are available
-      const agents = await agentManagementService.getAllAgents();
+      const agents = await employeeManagementService.getAllAgents();
 
       // Return all agents with basic info (user has anywhere access enabled if they reached this endpoint)
       const publicAgents = agents.map(agent => ({
@@ -335,7 +335,7 @@ export function createRemoteUserAccessRouter(
       };
 
       const result = await sessionsService.getRecentConversations(query);
-      const allAgents = await agentManagementService.getAllAgents();
+      const allAgents = await employeeManagementService.getAllAgents();
       const chatEnabledAgents = new Set<string>();
 
       // With user-level anywhere access, all agents are available

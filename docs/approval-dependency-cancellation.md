@@ -1,7 +1,7 @@
 # HTTP approval dependency cancellation
 
 A tool request can wait behind an existing session approval without owning that approval.
-If its HTTP caller disconnects before the dependency resolves, `AgentManagementService`
+If its HTTP caller disconnects before the dependency resolves, `EmployeeManagementService`
 releases that request's dependency waiter and returns without dispatching its tool or writing
 a response. The original approval, execution owner, and other waiters remain intact.
 

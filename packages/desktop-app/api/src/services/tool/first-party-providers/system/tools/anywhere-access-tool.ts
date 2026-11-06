@@ -1,4 +1,4 @@
-import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import { container } from 'tsyringe';
 
@@ -115,7 +115,7 @@ export class AnywhereAccessTool extends BaseTool {
     if (!status.deviceName?.trim()) throw new Error('Employee profile name unavailable');
     const localDeviceInfo = getDeviceInfo(status.deviceName);
 
-    const employee = await container.resolve(AgentManagementService).getInstalledEmployee();
+    const employee = await container.resolve(EmployeeManagementService).getInstalledEmployee();
     return {
       employeeId: employee.id,
       deviceId: await container.resolve(RemoteAccessService).getRegisteredDeviceId(),

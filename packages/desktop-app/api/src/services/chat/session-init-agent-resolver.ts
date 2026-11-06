@@ -1,10 +1,10 @@
-import type { AgentManagementService } from '../agent/agent-management-service';
+import type { EmployeeManagementService } from '../agent/employee-management-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { resolveManagedWorkspacePrimaryEmployeeId } from '../workspace/workspace-service';
 
 /** Resolve the actual installed team primary; IDs do not authorize session creation. */
 export async function resolveInitSessionEmployeeId(
-  agentManagementService: AgentManagementService, storageManager: FileStorageManager,
+  employeeManagementService: EmployeeManagementService, storageManager: FileStorageManager,
   explicitEmployeeId: string | null, workspaceId: string | null
 ): Promise<string | null> {
   const resolveInstalledEmployeeId = async (employeeId: string): Promise<string | null> => {
@@ -13,14 +13,14 @@ export async function resolveInitSessionEmployeeId(
       return null;
     }
 
-    const directAgent = await agentManagementService.getAgent(trimmedEmployeeId, {
+    const directAgent = await employeeManagementService.getAgent(trimmedEmployeeId, {
       skipProviderHydration: true,
     });
     if (directAgent?.id) {
       return directAgent.id;
     }
 
-    const allAgents = await agentManagementService.getAllAgents(true);
+    const allAgents = await employeeManagementService.getAllAgents(true);
     const importMatch = allAgents.find(candidate => {
       const importSourceEmployeeId =
         typeof (candidate as { importSource?: { employeeId?: unknown } }).importSource?.employeeId ===

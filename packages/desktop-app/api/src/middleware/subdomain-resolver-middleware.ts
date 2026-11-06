@@ -163,8 +163,8 @@ async function resolveAgentFromSubdomain(
       if (agent) {
         // Validate that the agent actually exists (hasn't been deleted)
         try {
-          const agentManagementService = container.resolve('AgentManagementService') as any;
-          const existingAgent = await agentManagementService.getAgent(agent.id);
+          const employeeManagementService = container.resolve('EmployeeManagementService') as any;
+          const existingAgent = await employeeManagementService.getAgent(agent.id);
           if (!existingAgent) {
             return null; // Return null to indicate the agent no longer exists
           }
@@ -195,8 +195,8 @@ async function resolveAgentFromSubdomain(
 
       if (agent) {
         try {
-          const agentManagementService = container.resolve('AgentManagementService') as any;
-          const existingAgent = await agentManagementService.getAgent(agent.id);
+          const employeeManagementService = container.resolve('EmployeeManagementService') as any;
+          const existingAgent = await employeeManagementService.getAgent(agent.id);
           if (!existingAgent) {
             return null;
           }
@@ -454,8 +454,8 @@ export function createPublicChatRouteRestriction() {
 
     // Check if agent is published as chat - only restrict if remotePublicChatEnabled
     try {
-      const agentManagementService = container.resolve('AgentManagementService') as any;
-      const agent = await agentManagementService.getAgent(req.resolvedAgent.employeeId);
+      const employeeManagementService = container.resolve('EmployeeManagementService') as any;
+      const agent = await employeeManagementService.getAgent(req.resolvedAgent.employeeId);
 
       // Only apply restrictions if this is a CHAT-published agent
       if (!agent?.remotePublicChatEnabled) {

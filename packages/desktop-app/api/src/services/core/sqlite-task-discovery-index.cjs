@@ -32,11 +32,11 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
       const installed = database
         .prepare('SELECT version FROM task_discovery_schema_v2 WHERE id = 1')
         .get();
-      if (installed && ![1, 2].includes(installed.version))
+      if (installed && ![1, 2, 3].includes(installed.version))
         throw new Error('Unsupported task discovery projection version');
       // Bump the version and migrate here when projection fields or triggers change.
       // Unversioned experimental projections are rebuilt atomically from canonical rows.
-      const rebuild = !installed || installed.version === 1;
+      const rebuild = !installed || installed.version < 3;
       if (rebuild)
         database.exec(`
         DROP TRIGGER IF EXISTS task_discovery_insert_v2;
@@ -85,7 +85,7 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
         database.exec(`
         INSERT INTO task_discovery_index_v2 (${columns})
         SELECT ${source('entry')} FROM storage_entries entry WHERE ${valid('entry')};
-        INSERT INTO task_discovery_schema_v2 VALUES(1, 2)
+        INSERT INTO task_discovery_schema_v2 VALUES(1, 3)
           ON CONFLICT(id) DO UPDATE SET version=excluded.version;
       `);
       database.exec('RELEASE task_discovery_install_v2');

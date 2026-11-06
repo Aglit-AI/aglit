@@ -1,4 +1,4 @@
-import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import { employeeDeviceSettings } from '../../../../devices/employee-device-settings';
 import { omitRetiredWorkspaceSelectors } from './workspace-scope';
@@ -111,7 +111,7 @@ export class EmployeeTool extends BaseTool {
       if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId ||
           context.employeeId !== args.employee_id || context.employeeTaskDelegation)
         return this.createErrorResult('An explicit original employee agent and device are required.');
-      if ((await container.resolve(AgentManagementService).getInstalledEmployee()).id !== args.employee_id)
+      if ((await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== args.employee_id)
         return this.createErrorResult('Selected agent does not own this employee registration');
       await container.resolve(RemoteAccessService).removeEmployeeRegistration(args.device_id as string);
       return this.createSuccessResult({action:args.action,success:true,employee_id:context.employeeId,

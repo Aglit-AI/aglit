@@ -1,3 +1,4 @@
+import { employeeStoragePath, canonicalStoredEmployeeId } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { getAppBaseUrl, getRemoteInfraConfig } from '../../config/remote-config';
 import type { NativeUserInputRequest } from '@aglit-ai/types';
 import { checkTeamEmailAccess } from '../auth/team-email-access';
@@ -20,7 +21,7 @@ import {
   createDesktopPublicApiClient,
   normalizePublicApiRefreshProvider,
 } from '../../utils/public-api-client';
-import { AgentManagementService } from '../agent/agent-management-service';
+import { EmployeeManagementService } from '../agent/employee-management-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
 import {
@@ -2059,7 +2060,7 @@ export class TaskEmailRelayService {
     employeeId?: string
   ): boolean {
     const sessionDir = employeeId
-      ? path.join(this.storageManager.userDataPath, 'agents', employeeId, 'sessions', sessionId)
+      ? employeeStoragePath(this.storageManager.userDataPath, employeeId, 'sessions', sessionId)
       : this.findSessionDirectory(sessionId, false);
     if (!sessionDir) return true;
     const receiptPath = path.join(sessionDir, 'intro-email-receipt.json');
@@ -2279,7 +2280,8 @@ export class TaskEmailRelayService {
       return null;
     }
 
-    return toNonEmptyString(path.basename(path.dirname(sessionsDir))) ?? null;
+    const stored = toNonEmptyString(path.basename(path.dirname(sessionsDir)));
+    return stored ? canonicalStoredEmployeeId(this.storageManager.userDataPath, stored) : null;
   }
 
   public transferSessionRelayTarget(fromSessionId: string, toSessionId: string): void {
@@ -2687,7 +2689,7 @@ export class TaskEmailRelayService {
       auditLinkLabel: request.userInputRequest ? 'Answer in conversation' : 'Approve',
       workspaceLink,
       agentName: trimmedEmployeeId
-        ? (await container.resolve(AgentManagementService).getAgent(trimmedEmployeeId, { skipProviderHydration: true }))?.name
+        ? (await container.resolve(EmployeeManagementService).getAgent(trimmedEmployeeId, { skipProviderHydration: true }))?.name
         : undefined,
     });
     if (result.sent) {
@@ -3349,8 +3351,8 @@ export class TaskEmailRelayService {
         let fallbackSlug: string | undefined;
         let fallbackCompanyId: string | undefined;
         try {
-          const agentManagementService = container.resolve(AgentManagementService);
-          const liveAgent = await agentManagementService.getAgent(trimmedEmployeeId, {
+          const employeeManagementService = container.resolve(EmployeeManagementService);
+          const liveAgent = await employeeManagementService.getAgent(trimmedEmployeeId, {
             skipProviderHydration: true,
           });
           const liveAgentRecord =
@@ -3560,7 +3562,8 @@ export class TaskEmailRelayService {
       return;
     }
 
-    const employeeId = path.basename(path.dirname(path.dirname(path.dirname(filePath))));
+    const employeeId = canonicalStoredEmployeeId(this.storageManager.userDataPath,
+      path.basename(path.dirname(path.dirname(path.dirname(filePath)))));
     void this.emailRouting.upsert(sessionId, employeeId, { ...target }).catch(error => {
       console.error('[TaskEmailRelay] Failed to persist SQL email route:', error);
     });

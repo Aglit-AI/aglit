@@ -5,7 +5,7 @@ import { DesktopService } from '../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { WindowManagementService } from '../core/window';
 import { ToolExecutionContext } from './tool-provider-types';
-import { AgentManagementService } from '../agent/agent-management-service';
+import { EmployeeManagementService } from '../agent/employee-management-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 
 const COMPACT_BROWSER_READ_ACTIONS = new Set([
@@ -244,8 +244,8 @@ export class ToolExecutionStreamingInterceptor {
     return container.resolve(LiveStreamControllerService);
   }
 
-  private get agentManagementService(): AgentManagementService {
-    return container.resolve(AgentManagementService);
+  private get employeeManagementService(): EmployeeManagementService {
+    return container.resolve(EmployeeManagementService);
   }
 
   private get desktopAppProfileService(): DesktopAppProfileService {
@@ -431,7 +431,7 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     try {
-      const agentConfig = await this.agentManagementService.getAgent(employeeId);
+      const agentConfig = await this.employeeManagementService.getAgent(employeeId);
       const desktopAppProfileId = agentConfig?.securityConfig?.desktopAppProfileId;
       const allowedAppIds =
         await this.desktopAppProfileService.getAllowedAppIds(desktopAppProfileId);

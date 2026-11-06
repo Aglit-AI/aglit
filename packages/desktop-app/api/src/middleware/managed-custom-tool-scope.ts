@@ -22,8 +22,8 @@ export async function assertManagedCustomToolScope(input: {
     authorizedEmployeeId:input.employeeId,authorizedDeviceId:input.deviceId,requirePersistedScope:true});
   // Resolve current code-owned configuration, including its normal inheritance.
   // Catalog selection does not grant execution authority; current workspace identity does.
-  const { AgentManagementService } = await import('../services/agent/agent-management-service');
-  const agent = await container.resolve(AgentManagementService).getManagedAgentForWorkspace(
+  const { EmployeeManagementService } = await import('../services/agent/employee-management-service');
+  const agent = await container.resolve(EmployeeManagementService).getManagedAgentForWorkspace(
     input.workspaceId, input.employeeId, { skipProviderHydration: true });
   if (!agent || agent.id !== input.employeeId)
     throw Error('Current managed workspace agent required');

@@ -101,7 +101,7 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
       return;
     }
   }
-  const { AgentManagementService } = await import('../agent/agent-management-service');
+  const { EmployeeManagementService } = await import('../agent/employee-management-service');
   const result: CallToolResult = output && typeof output === 'object' && Array.isArray(output.content)
     ? output : { content: [{ type: 'text', text: typeof output === 'string' ? output : JSON.stringify(output ?? null) }] };
   const terminal = nativeTerminalPreview(hook.tool_name, input, output);
@@ -109,7 +109,7 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
   const executionId = `${invocationId}:${hook.tool_use_id}`;
   const id = createHash('sha256').update(executionId).digest('hex');
   const streamId = `codex-terminal-${id}`;
-  await container.resolve(AgentManagementService).recordProviderNativeToolResult({ ...scope,
+  await container.resolve(EmployeeManagementService).recordProviderNativeToolResult({ ...scope,
     executionId, toolName: hook.tool_name, arguments: input, result,
     metadata: { displayName, source: 'codex-lifecycle-hook', nativeToolName: hook.tool_name,
       ...(terminal ? { terminal, streamId, appId: 'terminal', appIcon: COMPUTER_TOOL_ICONS.terminal, windowId: streamId } : {}),

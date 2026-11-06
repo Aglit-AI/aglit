@@ -157,7 +157,7 @@ export class ConversationSearchService {
       request = pending;
     }
     const results = structuredClone(await request);
-    const profiles = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<{ name: string } | null> }>('AgentManagementService');
+    const profiles = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<{ name: string } | null> }>('EmployeeManagementService');
     const names = new Map<string, string>();
     for (const employeeId of new Set(results.map(result => result.employeeId))) {
       const profile = await profiles.getAgent(employeeId, { skipProviderHydration: true });
@@ -182,7 +182,7 @@ export class ConversationSearchService {
     const native = await listNativeEmployeeConversations(this.storageManager, employeeId, {
       limit, offset: 0, searchTerm: query,
     });
-    const profiles = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<{ name: string } | null> }>('AgentManagementService');
+    const profiles = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<{ name: string } | null> }>('EmployeeManagementService');
     const profile = await profiles.getAgent(employeeId, { skipProviderHydration: true });
     if (!profile?.name?.trim()) throw new Error('Employee profile name unavailable');
     const nativeResults: SearchResult[] = native.conversations.map(conversation => ({

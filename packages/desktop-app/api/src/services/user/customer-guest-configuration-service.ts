@@ -7,7 +7,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
 import { readCustomerHostOwner } from './customer-host-owner';
 import type { CustomerHostPrincipal } from './customer-host-session-service';
-import type { AgentManagementService } from '../agent/agent-management-service';
+import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { DefaultAgentService } from '../agent/default-agent-service';
 import { ROOT_EMPLOYEE_ID } from '../agent/system/root-agent';
 import { LocalHostTargetError } from '../../standalone/local-host-shell-target';
@@ -26,7 +26,7 @@ const sameOwner = (a: Owner, b: Owner) => a.kind === b.kind && JSON.stringify(a.
 export class CustomerGuestConfigurationService {
   private readonly grants = new Map<string, Grant>();
   private busy = false;
-  constructor(private readonly storage: FileStorageManager, private readonly agents: AgentManagementService) {}
+  constructor(private readonly storage: FileStorageManager, private readonly agents: EmployeeManagementService) {}
   private async owner(): Promise<Owner> {
     if (process.env.AGLIT_LOCAL_GUEST !== '1') throw new LocalHostTargetError(403, 'local_customer_guest_required');
     const local = readCustomerGuestLocalOwner();

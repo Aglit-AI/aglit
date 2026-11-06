@@ -12,7 +12,7 @@ import {
 } from './middleware/remote-api-access-security-middleware';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware';
 import { createRemoteAccessRouter } from './routers/remote-access-router';
-import { AgentManagementService } from './services/agent/agent-management-service';
+import { EmployeeManagementService } from './services/agent/employee-management-service';
 import { FileStorageManager } from './services/core/file-storage-manager';
 import { resolveDesktopDistDir, resolveDesktopHtmlPath } from './utils/dist-path-resolver';
 import { runWithSessionId } from './utils/logging-context';
@@ -513,7 +513,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   app.get('/agents/:employeeId/chats', attachAgentContextFromParams, serveRemoteChatPage);
 
   const getAgentManagementService = () =>
-    container.resolve<AgentManagementService>('AgentManagementService');
+    container.resolve<EmployeeManagementService>('EmployeeManagementService');
 
   const registerAgentMetadataRoute = (
     path: string,

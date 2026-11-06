@@ -10,14 +10,13 @@ const uuid = (v: unknown): v is string => typeof v==='string'&&/^[a-f0-9]{8}(?:-
 const id = (v: unknown): v is string => typeof v==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v);
 const exact = (v: unknown, keys: string[]): v is Record<string, any> => !!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>keys.includes(k));
 export function validAccountFolderGroup(v: unknown): v is AccountFolderGroupInput {
-  if(!exact(v,['name','employee_id','enabled','deleted','source','excludes'])||typeof v.name!=='string'||!v.name.trim()||v.name.length>100||
-    !id(v.employee_id)||typeof v.enabled!=='boolean'||typeof v.deleted!=='boolean'||!Array.isArray(v.excludes)||v.excludes.length>64||
+  if(!exact(v,['name','employee_id','enabled','deleted','source','excludes','team_id'])||typeof v.name!=='string'||!v.name.trim()||v.name.length>100||
+    !id(v.employee_id)||(v.team_id!==undefined&&!id(v.team_id))||typeof v.enabled!=='boolean'||typeof v.deleted!=='boolean'||!Array.isArray(v.excludes)||v.excludes.length>64||
     v.excludes.some((p:unknown)=>typeof p!=='string'||!p||p.length>200||p.includes('\\')||p.split('/').includes('..')))return false;
   const s=v.source;
-  return exact(s,['device_id','employee_id','folder_id','identity_fingerprint','workspace_id'])&&
+  return exact(s,['device_id','employee_id','folder_id','identity_fingerprint'])&&
     typeof s.device_id==='string'&&/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s.device_id)&&id(s.employee_id)&&id(s.folder_id)&&
-    typeof s.identity_fingerprint==='string'&&/^[a-f0-9]{64}$/.test(s.identity_fingerprint)&&
-    (s.workspace_id===undefined||id(s.workspace_id));
+    typeof s.identity_fingerprint==='string'&&/^[a-f0-9]{64}$/.test(s.identity_fingerprint);
 }
 // Owned teams contribute enrolled originals; membership in somebody else's team does not.
 export async function accountFolderDeviceIds(env: Parameters<typeof accountTeams>[0], ownerId: string, email: string | undefined, personal: string[]): Promise<string[]> {
@@ -34,17 +33,27 @@ export async function accountFolderRoster(c: Context, ownerId: string, ids: stri
   }
   return devices;
 }
-export async function listAccountFolders(c: Context, ownerId: string, ids: string[]) {
+export function acceptedFolderTeam(group: {team_id?: string;source:{device_id:string}}, teams: AccountFolderRegistry['teams']) {
+  return group.team_id===undefined || teams.some(team=>team.team_id===group.team_id&&team.device_ids.includes(group.source.device_id));
+}
+async function accountFolderTeams(c: Context, ownerId: string, email: string|undefined, devices: AccountFolderRegistry['devices']): Promise<AccountFolderRegistry['teams']> {
+  if(!email)return [];
+  const enrolled=new Set(devices.map(device=>device.device_id));
+  return (await accountTeams(c.env,{userId:ownerId,email})).filter(team=>team.ownerUserId===ownerId)
+    .map(team=>({team_id:team.teamId,device_ids:team.deviceIds.filter(device=>enrolled.has(device))}));
+}
+export async function listAccountFolders(c: Context, ownerId: string, ids: string[], email?: string) {
+  const devices=await accountFolderRoster(c,ownerId,ids),teams=await accountFolderTeams(c,ownerId,email,devices);
   const groups: AccountFolderRegistry['groups']=[],prefix=accountFolderKey(ownerId,'');let cursor:string|undefined;
   do {
     const page=await c.env.USER_TUNNELS.list({prefix,cursor});
     const rows=await Promise.all(page.keys.map((k:{name:string})=>c.env.USER_TUNNELS.get(k.name,'json')));
-    for(const row of rows)if(row&&uuid(row.id)&&validAccountFolderGroup(Object.fromEntries(Object.entries(row).filter(([k])=>!['id','updated_at'].includes(k)))))groups.push(row);
+    for(const row of rows)if(row&&uuid(row.id)&&validAccountFolderGroup(Object.fromEntries(Object.entries(row).filter(([k])=>!['id','updated_at'].includes(k))))&&acceptedFolderTeam(row,teams))groups.push(row);
     cursor=page.list_complete?undefined:page.cursor;
   }while(cursor);
-  return c.json({groups,devices:await accountFolderRoster(c,ownerId,ids)});
+  return c.json({groups,devices,teams});
 }
-export async function saveAccountFolder(c: Context, ownerId: string, ids: string[]) {
+export async function saveAccountFolder(c: Context, ownerId: string, ids: string[], email?: string) {
   const groupId=c.req.param('groupId');
   if(!uuid(groupId)||Object.keys(c.req.query()).length)return c.json({error:'invalid_folder_group'},400);
   const reader=c.req.raw.body?.getReader();if(!reader)return c.json({error:'invalid_folder_group'},400);
@@ -56,8 +65,10 @@ export async function saveAccountFolder(c: Context, ownerId: string, ids: string
   if(!validAccountFolderGroup(input))return c.json({error:'invalid_folder_group'},400);
   const roster=await accountFolderRoster(c,ownerId,ids),source=roster.find(d=>d.device_id===input.source.device_id);
   if(!source||source.identity_fingerprint!==input.source.identity_fingerprint)return c.json({error:'original_source_owner_required'},403);
+  const teams=await accountFolderTeams(c,ownerId,email,roster);
+  if(!acceptedFolderTeam(input,teams))return c.json({error:'original_owned_team_source_required'},403);
   const key=accountFolderKey(ownerId,groupId),previous=await c.env.USER_TUNNELS.get(key,'json');
-  if(previous&&(JSON.stringify(previous.source)!==JSON.stringify(input.source)||previous.employee_id!==input.employee_id))return c.json({error:'create_new_group_for_new_source'},409);
+  if(previous&&(JSON.stringify(previous.source)!==JSON.stringify(input.source)||previous.employee_id!==input.employee_id||previous.team_id!==input.team_id))return c.json({error:'create_new_group_for_new_source'},409);
   const group:AccountFolderGroup={...input,id:groupId,name:input.name.trim(),updated_at:new Date().toISOString()};
   await c.env.USER_TUNNELS.put(key,JSON.stringify(group));
   return c.json(group);

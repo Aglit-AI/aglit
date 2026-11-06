@@ -1,5 +1,5 @@
 import { container } from 'tsyringe';
-import { AgentManagementService } from '../agent/agent-management-service';
+import { EmployeeManagementService } from '../agent/employee-management-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { readAgentCodexMemories, updateAgentCodexMemory } from './codex-memory-view';
 import { getAgentSkillsOverview } from '../skills/skills-service';
@@ -20,7 +20,7 @@ export async function agentSettings(storage:FileStorageManager,args:Record<strin
       Object.keys(args).some(key=>!['action','employee_id','section','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image',...(write?sections[section]:[])].includes(key)))
     throw Error('Invalid or unknown agent settings input');
   await assertCurrent();
-  const agents=container.resolve(AgentManagementService);
+  const agents=container.resolve(EmployeeManagementService);
   const original=await agents.getAgent(employeeId,{skipProviderHydration:true});
   if(!original)throw Error('Agent unavailable');
   if(write && section==='overview')throw Error('Agent overview is read-only');

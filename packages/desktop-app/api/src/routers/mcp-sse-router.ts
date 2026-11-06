@@ -24,7 +24,7 @@ import {
 import { container } from 'tsyringe';
 
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
-import { AgentManagementService } from '../services/agent/agent-management-service';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { executeTool } from '@aglit-ai/sdk';
 import { ALWAYS_ENABLED_TOOL_IDS, AgentToolContext } from '@aglit-ai/types';
@@ -36,6 +36,9 @@ import {
 } from '../utils/tool-action-allowlist';
 import { shouldDisableMcpDescriptorApprovalForTool } from '../utils/mcp-descriptor-approval';
 import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
+import { isAuthenticatedLocalSdkRequest, hasValidLocalSdkHttpAuthorization } from '../services/sdk/local-sdk-authorization';
+import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { compactToolResultForModel } from '../standalone/mcp-stdio-response-size';
 
 const router = Router();
@@ -138,7 +141,7 @@ function setupMCPHandlers(
   employeeId: string,
   sessionId: string,
   toolsProviderService: ToolsProviderService,
-  agentManagementService: AgentManagementService
+  employeeManagementService: EmployeeManagementService
 ) {
   const toolRequiresApprovalMap = new Map<string, boolean>();
 
@@ -147,7 +150,7 @@ function setupMCPHandlers(
 
     try {
       // Get agent configuration
-      const agent = await agentManagementService.getAgent(employeeId);
+      const agent = await employeeManagementService.getAgent(employeeId);
       if (!agent) {
         throw new Error(`Agent not found: ${employeeId}`);
       }
@@ -379,11 +382,41 @@ function setupMCPHandlers(
  *   - sessionId: Optional session ID (generated if not provided)
  */
 router.get('/sse', async (req: Request, res: Response) => {
-  const employeeId = (req.query.employeeId as string) || 'root-agent';
-
-  console.log(`[MCP-SSE] New SSE connection for agent: ${employeeId}`);
-
   try {
+    const selector = req.query.employeeId;
+    if (selector !== undefined && (typeof selector !== 'string' || !selector.trim())) {
+      res.status(400).json({ error: 'Invalid employeeId query parameter' });
+      return;
+    }
+    const native = customerGuestConsoleReceipt(req);
+    await native?.assertCurrent();
+    const remote = req as RemoteAccessRequest;
+    const remoteEmployeeId = remote.remoteUser?.email &&
+      (remote.registeredDeviceTarget || remote.authorizedSessionEventScope)
+      ? remote.employeeId?.trim() : undefined;
+    const scopedEmployeeId = native?.employeeId ?? remoteEmployeeId;
+    const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
+    const localAuthorized = isAuthenticatedLocalSdkRequest(req) ||
+      loopback && hasValidLocalSdkHttpAuthorization(req.headers);
+    if (!localAuthorized && !scopedEmployeeId) {
+      res.status(403).json({ error: 'Authorized employee owner required' });
+      return;
+    }
+    const requestedEmployeeId = typeof selector === 'string' ? selector.trim() : undefined;
+    if (scopedEmployeeId && requestedEmployeeId && requestedEmployeeId !== scopedEmployeeId) {
+      res.status(403).json({ error: 'Employee access denied' });
+      return;
+    }
+    const employeeManagementService = container.resolve(EmployeeManagementService);
+    const employeeId = scopedEmployeeId ?? requestedEmployeeId ??
+      (await employeeManagementService.getInstalledEmployee()).id;
+    if (!await employeeManagementService.getAgent(employeeId, { skipProviderHydration: true })) {
+      res.status(404).json({ error: 'Employee profile unavailable' });
+      return;
+    }
+
+    console.log(`[MCP-SSE] New SSE connection for agent: ${employeeId}`);
+
     // Create SSE transport - it generates its own sessionId
     const transport = new SSEServerTransport('/mcp/message', res);
     // Use the transport's sessionId (this is what it sends in the endpoint event)
@@ -407,10 +440,9 @@ router.get('/sse', async (req: Request, res: Response) => {
 
     // Get services
     const toolsProviderService = container.resolve(ToolsProviderService);
-    const agentManagementService = container.resolve(AgentManagementService);
 
     // Setup handlers
-    setupMCPHandlers(server, employeeId, sessionId, toolsProviderService, agentManagementService);
+    setupMCPHandlers(server, employeeId, sessionId, toolsProviderService, employeeManagementService);
 
     // Connect server to transport
     await server.connect(transport);

@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -112,7 +113,7 @@ export class MobileComputerService {
       let imageAssetUri: string | undefined, screenshotPath: string | undefined;
       if (result.image && context.persistExecution !== false) {
         const name = `phone-${randomUUID()}.png`;
-        screenshotPath = path.join(PathManager.getUserDataPath(), 'agents', employeeId, 'sessions', sessionId, 'iphone', name);
+        screenshotPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId, 'iphone', name);
         await fs.mkdir(path.dirname(screenshotPath), { recursive: true });
         await fs.writeFile(screenshotPath, Buffer.from(result.image.data, 'base64'), { flag: 'wx', mode: 0o600 });
         imageAssetUri = `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}/iphone/${name}`;

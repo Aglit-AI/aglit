@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import { createEmployeeSessionAssetUploadHandler } from './employee-session-asset-upload';
 import { Request, Response } from 'express';
@@ -388,7 +389,7 @@ const resolveDevelopmentSiblingAsset = (
   }
   const productionRoot = path.join(path.dirname(currentRoot), 'Aglit AI');
   const candidateSessionRoots = [
-    path.join(productionRoot, 'agents', employeeId, 'sessions', sessionId),
+    employeeStoragePath(productionRoot, employeeId, 'sessions', sessionId),
     path.join(productionRoot, 'sessions', sessionId),
   ];
   for (const sessionRoot of candidateSessionRoots) {

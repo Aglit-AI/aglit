@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -634,14 +635,7 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
     const fileName = `${baseName}-transcript-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`;
 
     if (employeeId && sessionId) {
-      const baseDir = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        employeeId,
-        'sessions',
-        sessionId,
-        'transcripts'
-      );
+      const baseDir = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId, 'transcripts');
       fs.mkdirSync(baseDir, { recursive: true });
       return path.join(baseDir, fileName);
     }

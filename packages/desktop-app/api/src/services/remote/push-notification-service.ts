@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { resolveNotificationSessionScope, resolveLocalAttentionOwner } from './notification-session-scope';
 import { preparePrivatePushPayload } from './private-push-payload';
 import { subscribeMobileSignInNotifications } from './mobile-sign-in-notification';
@@ -939,7 +940,7 @@ export class PushNotificationService {
         ? this.storageManager.getFullFilePath(['sessions', sessionId], {
             ensureDirectory: false,
           })
-        : path.join(PathManager.getUserDataPath(), 'agents', scopeSegment, 'sessions', sessionId);
+        : employeeStoragePath(PathManager.getUserDataPath(), scopeSegment, 'sessions', sessionId);
       const localPath = path.resolve(sessionRoot, ...restSegments);
       if (!localPath.startsWith(`${path.resolve(sessionRoot)}${path.sep}`)) {
         return null;

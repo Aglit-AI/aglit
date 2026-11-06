@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { buildDeviceViewerGuidance } from '../devices/device-view-guidance';
 import { getAppBaseUrl, getPublicApiBaseUrl } from '../../config/remote-config';
 import { buildEmployeeSystemPrompt } from '@aglit-ai/runtime-api/provider/prompt';
@@ -967,9 +968,7 @@ function buildSystemPromptWithAssetsInternal(
  */
 export function getAgentAssetsDirectory(employeeId: string): string {
   const aglitHome = PathManager.getUserDataPath();
-  const agentsDir = path.join(aglitHome, 'agents');
-  const agentDir = path.join(agentsDir, employeeId);
-  const assetsDir = path.join(agentDir, 'assets');
+  const assetsDir = employeeStoragePath(aglitHome, employeeId, 'assets');
 
   // Ensure directory exists
   if (!fs.existsSync(assetsDir)) {

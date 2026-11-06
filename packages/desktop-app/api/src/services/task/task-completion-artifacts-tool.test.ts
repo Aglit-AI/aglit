@@ -32,8 +32,8 @@ jest.mock('./task-scheduler-service', () => ({
   getConfiguredTaskEmployeeId: (task: any) => task?.sequence?.tool?.config?.employeeId,
   TaskSchedulerService: class TaskSchedulerService {},
 }));
-jest.mock('../agent/agent-management-service', () => ({
-  AgentManagementService: class AgentManagementService {},
+jest.mock('../agent/employee-management-service', () => ({
+  EmployeeManagementService: class EmployeeManagementService {},
 }));
 import { TaskTool } from '../tool/first-party-providers/system/tools/task-tool';
 

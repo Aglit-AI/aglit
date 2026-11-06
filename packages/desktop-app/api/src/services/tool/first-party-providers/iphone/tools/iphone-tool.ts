@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { localSimulatorAdapter } from '../../../../devices/local-ios-simulators';
 import { dispatchNativeDeviceAction } from '../../../../devices/device-control-events';
 import fs from 'fs';
@@ -907,13 +908,7 @@ export class IphoneTool extends BaseTool {
     }
     const safeEmployeeId = sanitizePathPart(employeeId);
     const safeSessionId = sanitizePathPart(sessionId);
-    const sessionDir = path.join(
-      defaultUserDataPath(),
-      'agents',
-      safeEmployeeId,
-      'sessions',
-      safeSessionId
-    );
+    const sessionDir = employeeStoragePath(defaultUserDataPath(), safeEmployeeId, 'sessions', safeSessionId);
     const fileName = `iphone-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
     return {
       outputPath: path.join(sessionDir, 'iphone', fileName),

@@ -988,7 +988,7 @@ export class RemoteAccessService extends EventEmitter {
 
   private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
     const deviceId = await this.getRegisteredDeviceId();
-    const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('AgentManagementService').getInstalledEmployee();
+    const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('EmployeeManagementService').getInstalledEmployee();
     const info = await getDetailedDeviceInfo(employee.name);
     return {
       ...info,
@@ -1279,6 +1279,10 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async ensureChatMapping(employeeId: string): Promise<RemoteAccessMapping> {
+    const employee = await container.resolve<{
+      getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<unknown>;
+    }>('EmployeeManagementService').getAgent(employeeId, { skipProviderHydration: true });
+    if (!employee) throw new Error('Employee profile unavailable');
     const existing = await this.getRemoteAccessMapping(employeeId);
     if (existing) {
       return existing;
@@ -3564,8 +3568,8 @@ export class RemoteAccessService extends EventEmitter {
 
       // Update agent config to enable MCP
       const { container } = await import('tsyringe');
-      const agentManagementService = container.resolve('AgentManagementService') as any;
-      await agentManagementService.updateAgent(employeeId, {
+      const employeeManagementService = container.resolve('EmployeeManagementService') as any;
+      await employeeManagementService.updateAgent(employeeId, {
         remoteMcpEnabled: true,
         remotePublicChatDomain: mapping.domain,
         remoteAccessPublicKey: await this.getAppPublicKey(),
@@ -3665,8 +3669,8 @@ export class RemoteAccessService extends EventEmitter {
 
       // Update agent config to enable chat
       const { container } = await import('tsyringe');
-      const agentManagementService = container.resolve('AgentManagementService') as any;
-      await agentManagementService.updateAgent(employeeId, {
+      const employeeManagementService = container.resolve('EmployeeManagementService') as any;
+      await employeeManagementService.updateAgent(employeeId, {
         remotePublicChatEnabled: true,
         remotePublicChatDomain: mapping.domain,
         remotePublicChatUrl: publicChatUrl,
@@ -3700,8 +3704,8 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       const { container } = await import('tsyringe');
-      const agentManagementService = container.resolve('AgentManagementService') as any;
-      await agentManagementService.updateAgent(employeeId, {
+      const employeeManagementService = container.resolve('EmployeeManagementService') as any;
+      await employeeManagementService.updateAgent(employeeId, {
         remotePublicChatEnabled: false,
         remotePublicChatUrl: null,
         remotePublicChatDomain: mapping?.domain ?? null,
@@ -5177,6 +5181,8 @@ export class RemoteAccessService extends EventEmitter {
    * Save single mapping using StorageManager
    */
   private async saveMapping(mapping: RemoteAccessMapping): Promise<void> {
+    if (mapping.employeeId === 'root-agent')
+      throw new Error('Persistent installed employee identity required');
     const pending = this.pendingMappingSaves.get(mapping.employeeId);
     if (pending) {
       pending.latest = mapping;
@@ -5447,20 +5453,20 @@ export class RemoteAccessService extends EventEmitter {
         `🧹 [RemoteAccess] Checking ${mappings.length} remote access mappings for orphaned agents...`
       );
 
-      // Get the AgentManagementService to check which agents exist
+      // Get the EmployeeManagementService to check which agents exist
       const { container } = await import('tsyringe');
 
-      // Check if AgentManagementService is registered yet
-      if (!container.isRegistered('AgentManagementService')) {
+      // Check if EmployeeManagementService is registered yet
+      if (!container.isRegistered('EmployeeManagementService')) {
         verboseLog(
-          `⏭️ [RemoteAccess] AgentManagementService not yet registered, skipping orphaned mappings cleanup`
+          `⏭️ [RemoteAccess] EmployeeManagementService not yet registered, skipping orphaned mappings cleanup`
         );
         return;
       }
 
-      const agentManagementService = container.resolve('AgentManagementService') as any;
+      const employeeManagementService = container.resolve('EmployeeManagementService') as any;
 
-      const allAgents = await agentManagementService.getAllAgents();
+      const allAgents = await employeeManagementService.getAllAgents();
       const existingEmployeeIds = new Set(allAgents.map((agent: any) => agent.id));
 
       verboseLog(

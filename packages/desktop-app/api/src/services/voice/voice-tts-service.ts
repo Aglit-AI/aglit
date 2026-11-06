@@ -631,10 +631,10 @@ class VoiceTTSService {
    */
   async getFillerPhrases(employeeId: string): Promise<string[]> {
     try {
-      const AgentManagementService = container.resolve('AgentManagementService') as {
+      const EmployeeManagementService = container.resolve('EmployeeManagementService') as {
         getAgent: (id: string) => Promise<{ fillerPhrases?: string[] } | null>;
       };
-      const agent = await AgentManagementService.getAgent(employeeId);
+      const agent = await EmployeeManagementService.getAgent(employeeId);
       const configured = Array.isArray(agent?.fillerPhrases)
         ? agent.fillerPhrases
             .filter((phrase): phrase is string => typeof phrase === 'string')

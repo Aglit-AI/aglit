@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import type { CallToolResult } from '@aglit-ai/types';
 
@@ -275,7 +276,7 @@ export class WaitTool extends BaseTool {
       const userDataPath = PathManager.getUserDataPath();
       const sessionPaths = [
         path.join(userDataPath, 'sessions', sessionId),
-        path.join(userDataPath, 'agents', employeeId, 'sessions', sessionId),
+        employeeStoragePath(userDataPath, employeeId, 'sessions', sessionId),
       ];
       const pendingService = interruptOnUserMessage
         ? container.resolve(PendingUserMessageService)

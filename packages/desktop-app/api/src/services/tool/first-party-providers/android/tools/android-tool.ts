@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { installedAndroidVideoServer } from './android-video-installation';
 import { dispatchNativeDeviceAction } from '../../../../devices/device-control-events';
 import fs from 'fs';
@@ -725,15 +726,7 @@ export class AndroidTool extends BaseTool {
     const safeSessionId = sanitizePathPart(sessionId);
     const fileName = `android-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
     return {
-      outputPath: path.join(
-        defaultUserDataPath(),
-        'agents',
-        safeEmployeeId,
-        'sessions',
-        safeSessionId,
-        'android',
-        fileName
-      ),
+      outputPath: employeeStoragePath(defaultUserDataPath(), safeEmployeeId, 'sessions', safeSessionId, 'android', fileName),
       sessionAssetUri:
         `/session-assets/${encodeURIComponent(safeEmployeeId)}/${encodeURIComponent(safeSessionId)}` +
         `/android/${encodeURIComponent(fileName)}`,

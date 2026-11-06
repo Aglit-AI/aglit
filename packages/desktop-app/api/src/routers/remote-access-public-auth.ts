@@ -29,8 +29,7 @@ import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 import { createDesktopPublicApiClient } from '../utils/public-api-client';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { SystemSettingsService } from '../services/system-settings-service';
-import type { AgentManagementService } from '../services/agent/agent-management-service';
-import { ROOT_EMPLOYEE_ID } from '../services/agent/system/root-agent';
+import type { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 
 const EMAIL_CANDIDATE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -121,8 +120,8 @@ const resolveWorkspaceAuthEmployeeId = async (req: RemoteAccessRequest): Promise
       const installed = await container.resolve(SystemSettingsService)
         .getSetting<string>('remoteAccessDeviceId');
       if (installed?.trim() === deviceId) {
-        const agent = await container.resolve<AgentManagementService>('AgentManagementService')
-          .getAgent(ROOT_EMPLOYEE_ID, { skipProviderHydration: true });
+        const agent = await container.resolve<EmployeeManagementService>('EmployeeManagementService')
+          .getInstalledEmployee();
         if (agent?.id) { req.employeeId = agent.id; return agent.id; }
       }
     }
@@ -149,8 +148,9 @@ const resolveWorkspaceAuthEmployeeId = async (req: RemoteAccessRequest): Promise
     );
   }
 
-  req.employeeId = 'root-agent';
-  return req.employeeId;
+  // An explicit workspace must resolve its own authorized primary employee.
+  // Failed lookup never selects this device's employee or the packaged template.
+  return null;
 };
 
 interface ResolvedSession {

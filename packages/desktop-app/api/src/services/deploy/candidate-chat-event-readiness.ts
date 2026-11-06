@@ -1,3 +1,4 @@
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
@@ -31,14 +32,7 @@ const readLinkedTaskRunSnapshot = async (
   employeeId: string,
   sessionId: string
 ): Promise<LinkedTaskRunContinuitySnapshot | null> => {
-  const configPath = path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    employeeId,
-    'sessions',
-    sessionId,
-    'session-config.json'
-  );
+  const configPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId, 'session-config.json');
   let config: Record<string, unknown>;
   try {
     config = JSON.parse(await fs.promises.readFile(configPath, 'utf8')) as Record<string, unknown>;
