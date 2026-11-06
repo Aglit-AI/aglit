@@ -48,7 +48,10 @@ with (build / "build.lock").open("w") as lock:
         proxy = build / "proxy" / abi
         commands = native_commands(ROOT, build, args.ndk, abi)
         signature = input_signature(ROOT, build, args.ndk, environment, commands)
-        if load_cache(build, abi, signature):
+        cached = load_cache(build, abi, signature)
+        if not cached and os.environ.get("AGLIT_ANDROID_NATIVE_CACHE_ONLY") == "1":
+            raise SystemExit("Verified completed native inputs required for cache-only validation: " + abi)
+        if cached:
             print("[native-inputs] Verified completed native inputs for " + abi, flush=True)
         else:
             for command in commands:
