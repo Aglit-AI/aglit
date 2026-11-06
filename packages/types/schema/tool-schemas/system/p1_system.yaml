@@ -4,6 +4,7 @@ p1_system:
   x_aglit_ai_autoexecute:
     - get_account_server
     - inspect_account_server
+    - get_project_preferences
     - get_agent_settings
     - get_device_metadata
     - model_proxy_read
@@ -28,6 +29,7 @@ p1_system:
       - $ref: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileInput
       - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
+      - $ref: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
       - $ref: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsInput
       - $ref: ./model_proxy.yaml#/$defs/P1SystemModelProxyInput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
@@ -72,6 +74,8 @@ p1_system:
         native_mcp_reconcile: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileInput
         native_mcp_legacy_cancel: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
         native_mcp_approval_coverage: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
+        get_project_preferences: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        select_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         get_agent_settings: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsInput
         update_agent_settings: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsInput
         model_proxy: ./model_proxy.yaml#/$defs/P1SystemModelProxyInput
@@ -114,6 +118,7 @@ p1_system:
       - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelOutput
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageOutput
       - $ref: ./account_server.yaml#/$defs/P1SystemAccountServerOutput
+      - $ref: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesOutput
       - $ref: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsOutput
       - $ref: ./model_proxy.yaml#/$defs/P1SystemModelProxyOutput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigOutput

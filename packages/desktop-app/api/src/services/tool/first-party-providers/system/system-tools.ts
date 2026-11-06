@@ -1,3 +1,4 @@
+import { projectPreferences } from '../../../provider/project-preferences';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import {accountServerController} from '../../../user/account-server-service';
 import { agentSettings } from '../../../provider/agent-settings';
@@ -498,6 +499,13 @@ export class SystemToolsProvider {
               const result=await accountServerController(container.resolve<FileStorageManager>('StorageManager')).run({ ...args, action: args.action });
               return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
             }catch(error){return this.createErrorResult(error instanceof Error?error.message:'Account server unavailable',{action:args.action});}
+          }
+          case 'get_project_preferences':
+          case 'select_project': {
+            try {
+              const result = await projectPreferences(container.resolve<FileStorageManager>('StorageManager'),args,context);
+              return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
+            } catch (error) { return this.createErrorResult(error instanceof Error ? error.message : 'Project preferences unavailable',{action:args.action}); }
           }
           case 'get_agent_settings':
           case 'update_agent_settings': {

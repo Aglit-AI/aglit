@@ -2942,7 +2942,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const attachmentKey = useAttachmentStorageKey(attachmentSessionId, effectiveRemoteDeviceId);
   const pendingDraftAttachmentKey = useAttachmentStorageKey(PENDING_NEW_CHAT_SESSION_KEY, effectiveRemoteDeviceId);
   const projectScopeKey = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', workspaceLaunchEmployeeId || sessionLaunchEmployeeId || employeeId, selectedWorkspace.id]);
-  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects] = useNewChatProjectDirectory(projectScopeKey);
+  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects, projectPreferenceError] = useNewChatProjectDirectory(projectScopeKey, {employeeId: workspaceLaunchEmployeeId || sessionLaunchEmployeeId || employeeId, teamId: selectedWorkspace.teamId || undefined});
   const [projectAvailability, setProjectAvailability] = React.useState({ scope: '', available: false });
   const reportProjectAvailability = React.useCallback((available: boolean) => {
     setProjectAvailability({ scope: projectScopeKey, available });
@@ -7640,6 +7640,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       teamName={selectedWorkspace.label}
                       value={projectDirectoryPreference}
                       projects={registeredProjects}
+                      preferenceError={projectPreferenceError}
                       onAvailabilityChange={reportProjectAvailability}
                       disabled={launchingText || launchingVoice || initializingSession || employeeConnectionPending}
                       onSelect={selectProjectDirectory}

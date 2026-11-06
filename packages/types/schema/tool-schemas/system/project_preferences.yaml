@@ -1,0 +1,20 @@
+$defs:
+  P1SystemProjectPreferencesInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id]
+    properties:
+      action: {type: string, enum: [get_project_preferences, select_project]}
+      employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
+      team_id: {type: string, maxLength: 200}
+      path: {type: string, minLength: 1, maxLength: 4096}
+  P1SystemProjectPreferencesOutput:
+    type: object
+    additionalProperties: false
+    required: [action, success, projects]
+    properties:
+      action: {type: string, enum: [get_project_preferences, select_project]}
+      success: {type: boolean}
+      selected: {type: [string, 'null']}
+      selection_unavailable: {type: boolean}
+      projects: {type: array, items: {type: string}}
