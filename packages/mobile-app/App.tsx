@@ -1359,11 +1359,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         setRemoteSettingsRevision(value => value + 1);
       },
       async selectRemote({ id }: { id: string }) {
-        const device = roster().find(device => device.deviceId === id);
-        if (!device) throw new Error('Employee unavailable');
-        const { employeeId } = await inspectEmployee(id);
+        if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');
         pendingRemoteSettings.current = null;
-        openRemoteEmployee(id, employeeId);
+        // The authenticated device route resolves its installed employee. Navigation
+        // must also remain available when ensureSession needs that route to verify.
+        openRemoteEmployee(id, '');
       },
       async removeRemote({ id }: { id: string }) {
         if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');
