@@ -217,7 +217,11 @@ function hostCliBootstrapInputFingerprint(sourceRoot) {
 function prepareHostCliBootstrap(sourceRoot) {
   const root=fs.realpathSync(sourceRoot);
   if(root!==fs.realpathSync(path.resolve(__dirname,'../..')))throw Error('Original Host bootstrap source required');
-  const output=path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(root),'artifacts','host-cli-bootstrap',hostCliBootstrapInputFingerprint(root));
+  const packageRoot=require('./pipeline-package-root.cjs').pipelinePackageRoot(root);
+  // Node's Windows package-import resolver cannot load npm/chalk under the long
+  // source projection path. Keep the full fingerprint in a fixed native cache.
+  const cache=process.platform==='win32'?path.join(require('node:os').homedir(),'.aglit-ai','pipelines','host-cli-bootstrap'):path.join(packageRoot,'artifacts','host-cli-bootstrap');
+  const output=path.join(cache,hostCliBootstrapInputFingerprint(root));
   const contract=require('../../packages/host-setup-shared/src/contracts/customer-cli-bootstrap.cjs');
   let prepared;
   if(fs.existsSync(output)) {
