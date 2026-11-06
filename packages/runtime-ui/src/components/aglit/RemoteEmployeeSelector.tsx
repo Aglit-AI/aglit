@@ -1,3 +1,4 @@
+import { EmployeeDeviceList } from './EmployeeDeviceList';
 import { resolveEmployeeSettingsTarget } from './employee-settings-target';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { MobileComputerEmployees, MobileEmployeeLoginFooter } from './MobileComputerEmployees';
@@ -612,16 +613,12 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                       !devicePreviewFailed
                         ? devicePreviewSrc
                         : null;
-                    const deviceTypeLine = [
-                      formatDeviceTypeLine(device),
-                      ...(device.attachedDevices ?? []).map(attached => attached.displayName),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ');
+                    const deviceTypeLine = formatDeviceTypeLine(device);
                     const tooltip = getDeviceTooltip(device, option.email, metaLine);
                     const href = getEmployeeOptionHref(device.deviceId);
                     return (
-                      <div key={`${device.deviceId}:${workspace.id}`} className="group relative">
+                      <div key={`${device.deviceId}:${workspace.id}`} className="group">
+                        <div className="relative">
                         <a
                           href={href}
                           title={tooltip}
@@ -733,6 +730,9 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                             <Trash2 size={14} aria-hidden="true" />
                           </button>
                         )}
+                        </div>
+                        <EmployeeDeviceList deviceId={device.deviceId} employeeName={option.label}
+                          selected={isSelected} onSelect={() => setIsOpen(false)} />
                       </div>
                     );
                   })}

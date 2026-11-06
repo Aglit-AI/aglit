@@ -1,3 +1,4 @@
+import { captureDeviceViewLaunchIntent } from './utils/deviceViewLaunchIntent';
 import { installMobileDevRefresh } from './config/mobile-dev-refresh';
 import { mobileNativeRuntimeBridge, privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { startStartupTiming, reportStartupTiming } from './utils/startupTiming';
@@ -61,6 +62,7 @@ const RemoteAppLoader = () => {
 };
 
 if (typeof window !== 'undefined') {
+  captureDeviceViewLaunchIntent();
   startStartupTiming();
   reportStartupTiming('Main module evaluated');
   installStaleChunkRecovery(window);

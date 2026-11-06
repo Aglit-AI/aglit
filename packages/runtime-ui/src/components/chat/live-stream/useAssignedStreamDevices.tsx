@@ -1,3 +1,4 @@
+import { readDeviceViewLaunchIntent } from '../../../utils/deviceViewLaunchIntent';
 import { useEffect, useMemo, useState } from 'react';
 
 import { type RuntimeApi, RuntimeApiEndpoint } from '@aglit-ai/types';
@@ -177,7 +178,12 @@ export function useAssignedStreamDevices(scope: {
   const defaultDeviceId = devices.find(device => device.deviceId === deviceId)?.deviceId ??
     devices.find(device => device.deviceId === primaryLaptopDeviceId)?.deviceId ??
     devices.find(device => device.availability !== 'offline')?.deviceId ?? devices[0]?.deviceId ?? null;
-  const selectedId = requestedSelectedId ?? defaultDeviceId;
+  // A normalized startup route may resolve ownership after the first render.
+  // Apply its presentation intent only against this backend-admitted employee.
+  const admittedLaunchDeviceId = enabled && inventory.scopeKey === scopeKey && inventory.ownerEmployeeId
+    ? readDeviceViewLaunchIntent({ employeeId: inventory.ownerEmployeeId, deviceId }).registeredDeviceId
+    : null;
+  const selectedId = requestedSelectedId ?? admittedLaunchDeviceId ?? defaultDeviceId;
   const selected = devices.find(device => device.deviceId === selectedId) ?? null;
   return {
     devices,
