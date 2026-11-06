@@ -3,6 +3,13 @@
 Keep shared context small. Use the relevant discoverable skill in `skills/`; read only the reference needed for the task. Aglit runtime `p1_*` instructions apply only when operating that runtime, not to ordinary Codex chat bookkeeping.
 For device control interfaces, toolbar actions or simulator input setup, use [device control](skills/aglit-device-control/SKILL.md).
 
+## Built-in browser fallback for local Dev control
+
+- If Chrome automation is unavailable, use Codex's built-in browser to open the **normal Aglit Desktop Vite app** backed by the existing authorized Computer Use Dev profile. This path was verified with Agle's live desktop and a harmless Chrome Tab-menu click through the app viewer; it does not require a separate tool-console UI or Chrome extension automation on the controller.
+- Follow [Existing app in a local Dev browser](skills/aglit-development-validation/references/local-sdk.md#existing-app-in-a-local-dev-browser). Verify the target device and source profile first. Reuse the existing Vite listener when available; obtain a fresh one-use app URL through its owner-authenticated `GET /__aglit/dev-browser/link` endpoint without restarting the shared native app. If the listener is on another authorized host, use the existing authenticated connection to forward only its loopback port to the controller, then open the app with the built-in browser. Keep the handoff fragment private and out of logs, reports and tracked files.
+- The server retains the SDK credential and binds the browser session to the exact native profile. Do not remove authorization, copy credentials into the browser, use a stale packaged profile, expose the listener publicly or create a replacement control page. The browser bridge reuses Electron's canonical API transport; native process-management and protected authentication operations retain their original boundaries.
+- Confirm the selected computer identity, inventory and advancing live stream, then perform one harmless input action and capture the observed result. A page load or direct SDK response alone is insufficient. Preserve other users' tabs, active work and pending approvals. Release input ownership and stop only task-owned frontend/forwarding processes afterward. A successful Agle check does not establish runtime adoption or control on every other device.
+
 ## Shared UI operations use tools
 
 - Shared UI is a presentation layer. Product operations must invoke the same canonical `p1_*` tool actions available to agents, using the shared tool-execution client. Tools own validation, authorization, persistence and platform dispatch; OS implementations sit behind that boundary.
