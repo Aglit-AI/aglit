@@ -21,6 +21,10 @@ async function movedMarker(file, root) {
   try { marker = JSON.parse(await fs.readFile(file, 'utf8')); } catch { return false; }
   return marker.kind === markerKind && marker.target === root && Object.keys(marker).sort().join(',') === 'kind,target';
 }
+async function migrationComplete(legacy, root) {
+  if (!await movedMarker(legacy, root)) return false;
+  await ownedDirectory(root); return true;
+}
 // One atomic move retains documents, blocks, recovery and profile bindings.
 // A small file at the old directory name makes older runtimes fail closed
 // instead of silently recreating an independent hidden sync tree.
@@ -29,20 +33,24 @@ async function migrateFolderSyncStorage(root, legacy) {
   if (root === legacy) throw Error('Distinct sync migration paths required');
   const before = await stat(legacy);
   if (!before) return;
-  if (await movedMarker(legacy, root)) { await ownedDirectory(root); return; }
-  await ownedDirectory(legacy);
-  if (await stat(root)) throw Error('Both sync directories exist; preserve both and reconcile before migration');
+  if (await migrationComplete(legacy, root)) return;
+  try { await ownedDirectory(legacy); }
+  catch (error) { if (await migrationComplete(legacy, root)) return; throw error; }
+  if (await stat(root)) {
+    if (await migrationComplete(legacy, root)) return;
+    throw Error('Both sync directories exist; preserve both and reconcile before migration');
+  }
   await fs.mkdir(path.dirname(root), { recursive: true, mode: 0o700 });
   await ownedDirectory(path.dirname(root));
   try { await fs.rename(legacy, root); }
   catch (error) {
-    if (await movedMarker(legacy, root)) { await ownedDirectory(root); return; }
+    if (await migrationComplete(legacy, root)) return;
     throw error;
   }
   try {
     await fs.writeFile(legacy, JSON.stringify({ kind: markerKind, target: root }), { flag: 'wx', mode: 0o600 });
   } catch (error) {
-    if (await movedMarker(legacy, root)) return;
+    if (await migrationComplete(legacy, root)) return;
     // Never combine or remove a directory recreated by another process.
     if (!await stat(legacy)) await fs.rename(root, legacy);
     throw error;

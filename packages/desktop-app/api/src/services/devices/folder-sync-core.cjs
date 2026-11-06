@@ -99,7 +99,7 @@ class FolderSyncCore {
     return {base,source:path.join(base,'source'),state:path.join(base,'state'),recovery:path.join(base,'recovery'),blocks:path.join(base,'blocks'),logs:path.join(base,'logs'),config:path.join(base,'state','config.json'),receipt:path.join(base,'state','receipt.json')};
   }
   async records() {
-    if(this.legacyRoot)await (this.storageReady??=migrateFolderSyncStorage(this.root,this.legacyRoot));
+    if(this.legacyRoot)await (this.storageReady??=migrateFolderSyncStorage(this.root,this.legacyRoot).catch(error=>{this.storageReady=null;throw error;}));
     const index=await json(this.index,[]);
     if (!Array.isArray(index) || index.length > 256) throw Error('Invalid sync index');
     const records=[];
