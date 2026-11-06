@@ -53,6 +53,7 @@ async function main(){
  const plan={kind:'aglit-folder-sync-employee-contract-plan-v1',profile,source,deviceId:values['--device-id'],indexSha256:hash(indexBytes),files:changed.map(row=>({file:row.file,before:hash(row.before),after:hash(row.after)})),members,documents};
  const planHash=hash(JSON.stringify(plan));
  if(values['--apply']){
+  need(false,'Unique employee identity mapping is not established; field-rename migration is dry-run only');
   need(values['--expected-plan']===planHash,'Review the exact dry-run plan before applying');
   await stopped(receipt,Number(values['--stopped-runtime-pid']));
   need(read(installation,16384).equals(Buffer.from(JSON.stringify(receipt)))||JSON.stringify(JSON.parse(read(installation,16384)))===JSON.stringify(receipt),'Installation changed');
