@@ -27,6 +27,10 @@ For device control interfaces, toolbar actions or simulator input setup, use [de
 - Self-hosted reverse relay connections use the enabled enrolled RSA identity at the consolidated API boundary, fresh nonce protection, and an outbound WSS connector targeting a fixed loopback port. Keep viewer/device authorization before relay dispatch; connectivity grants no access. Preserve signed/encrypted application payloads, bounded backpressure, revocation and no replay of interrupted actions. No Cloudflare resource is provisioned by this transport. See [server setup](packages/server/README.md).
 - Development HMR is scoped to explicitly registered router paths; see [backend HMR](docs/development/backend-hot-reload.md). Unused edits do nothing; global/native changes require an explicit owned restart. Do not restart shared runtimes or contact other chats to validate an unrelated source edit.
 
+## Synced runner source location
+
+Use `~/aglit-ai/folder-sync/<employee-id>/<folder-id>/source` for synced runner source projections. Do not create hidden or task/provider-named parallel source folders such as `~/.aglit-ai/host-provider-dev-src`. Rebind existing services and projects to the reserved path before retiring their old source location; keep machine-local credentials and runtime state on their original device. Source authoring remains in Agle’s canonical checkout.
+
 ## Canonical shared development checkout: Agle
 
 - All agents developing `Aglit-AI/monorepo`, regardless of the computer or chat they run on, must author changes in Agle's existing shared checkout at `/Users/allen/Projects/monorepo` through an existing authorized connection. Verify Agle's current device identity, original physical host, OS user and Git root before writing; see [development environment identity](docs/agent-guidance/development-environment.md). This rule takes precedence over generic instructions to reuse the caller's local checkout or to develop on another authorized runner. Do not create or synchronize parallel development checkouts as a workaround.

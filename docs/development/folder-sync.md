@@ -70,7 +70,7 @@ limited capability does not grant desktop control or bypass generic Remote
 Access approvals. Legacy manual groups retain their existing owner pairing.
 
 ```text
-~/.aglit-ai/folder-sync/
+~/aglit-ai/folder-sync/
   <employee-id>/<folder-id>/
     source/                       # writable managed path for joined folders
     state/config.json
@@ -186,3 +186,5 @@ A new follower treats its existing files as a cache during its first synchroniza
 Windows preserves Unix executable metadata received from peers because its filesystem does not expose those permission bits. Files and directories remain device-local until configured; dependency folders and private state remain excluded. Retained Automerge history, file blocks and recovery copies are not an independent backup or a verified catastrophic-restore guarantee.
 
 Each device persists its last observed executable permissions separately from incoming metadata. A pending remote content/permission change must not cause unchanged local bytes to be republished. A genuine local permission-only edit preserves pending remote content. Existing receipts establish this baseline without treating the first observation as a new edit. Explicit conflict resolution also accepts retained filesystem-writer conflicts.
+
+The reserved runner source location is `~/aglit-ai/folder-sync/<employee-id>/<folder-id>/source`. Do not create parallel source directories with task/provider names. Existing hidden sync storage moves atomically, retaining all history and recovery; the old directory name becomes a small migration marker that blocks older runtimes from recreating it. If both storage directories contain data, migration refuses to merge or overwrite them. Native services and projects must be rebound to the moved source before retiring old checkout locations. Machine-local `.dev` profiles, VM data and `.dev.vars` files are excluded from synchronization.

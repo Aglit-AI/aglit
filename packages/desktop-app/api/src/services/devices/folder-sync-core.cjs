@@ -8,11 +8,12 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { promisify } = require('node:util');
 const execFile = promisify(require('node:child_process').execFile);
+const {folderSyncRoot,legacyFolderSyncRoot,migrateFolderSyncStorage}=require('./folder-sync-storage.cjs');
 const BLOCK = 64 * 1024;
 const {deflateRawSync,inflateRawSync}=require('node:zlib');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
-const excludedNames = new Set(['.git','.agents','.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.npmrc','.pypirc','.DS_Store','secrets','certs','id_rsa','id_ed25519','python-standalone','node_modules','.pnpm-store','Pods','DerivedData','.build','.cache','.next','.nx','.wrangler','dist','dist-electron','dist-dev-electron','coverage','artifacts','credentials.json','oauth-tokens.json']);
+const excludedNames = new Set(['.git','.agents','.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.npmrc','.pypirc','.DS_Store','.dev','.dev.vars','secrets','certs','id_rsa','id_ed25519','python-standalone','node_modules','.pnpm-store','Pods','DerivedData','.build','.cache','.next','.nx','.wrangler','dist','dist-electron','dist-dev-electron','coverage','artifacts','credentials.json','oauth-tokens.json']);
 function relative(value) {
   if (typeof value !== 'string' || value.length > 1024 || value.includes('\\') || value.includes('\0') ||
       value.split('/').some(part => !part || part === '.' || part === '..' || /[:\x00-\x1f<>"|?*]/.test(part) || /[. ]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) throw Error('Unsafe synchronized path');
@@ -20,7 +21,7 @@ function relative(value) {
 }
 function ignored(value, excludes = []) {
   const parts = value.split('/');
-  if (parts.some(part => excludedNames.has(part) || /^\.sync-[a-f0-9-]+$/i.test(part) || /^\.env(?:\.|$)/i.test(part) || /\.(?:pem|key|p12|p8|keystore|jks|mobileprovision|sqlite(?:-.*)?|log|tsbuildinfo|tvm)$/i.test(part))) return true;
+  if (parts.some(part => excludedNames.has(part) || /^\.sync-[a-f0-9-]+$/i.test(part) || /^\.env(?:\.|$)/i.test(part) || /^\.dev\.vars(?:\.|$)/i.test(part) || /\.(?:pem|key|p12|p8|keystore|jks|mobileprovision|sqlite(?:-.*)?|log|tsbuildinfo|tvm)$/i.test(part))) return true;
   return excludes.some(pattern => {
     const expression = pattern.split('**').map(piece => piece.split('*').map(s => s.replace(/[|\\{}()[\]^$+?.]/g,'\\$&')).join('[^/]*')).join('.*');
     return new RegExp('^(?:'+expression+')(?:/.*)?$').test(value) || (!pattern.includes('/') && parts.some(part => new RegExp('^'+expression+'$').test(part)));
@@ -87,8 +88,8 @@ async function atomic(file, bytes) {
   try { await fs.writeFile(temporary,bytes,{mode:0o600,flag:'wx'}); await fs.rename(temporary,file); } finally { await fs.unlink(temporary).catch(error => { if(error.code !== 'ENOENT') throw error; }); }
 }
 class FolderSyncCore {
-  constructor({profile, root = path.join(os.homedir(),'.aglit-ai','folder-sync'), authorize, request, connection, now = Date.now}) {
-    this.root=path.resolve(root); this.profile=hash(profile); this.authorize=authorize; this.request=request; this.now=now;
+  constructor({profile, root = folderSyncRoot(), authorize, request, connection, now = Date.now}) {
+    this.root=path.resolve(root); this.legacyRoot=this.root===path.resolve(folderSyncRoot())?legacyFolderSyncRoot():null; this.storageReady=null; this.profile=hash(profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
     this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map();
   }
@@ -98,6 +99,7 @@ class FolderSyncCore {
     return {base,source:path.join(base,'source'),state:path.join(base,'state'),recovery:path.join(base,'recovery'),blocks:path.join(base,'blocks'),logs:path.join(base,'logs'),config:path.join(base,'state','config.json'),receipt:path.join(base,'state','receipt.json')};
   }
   async records() {
+    if(this.legacyRoot)await (this.storageReady??=migrateFolderSyncStorage(this.root,this.legacyRoot));
     const index=await json(this.index,[]);
     if (!Array.isArray(index) || index.length > 256) throw Error('Invalid sync index');
     const records=[];
