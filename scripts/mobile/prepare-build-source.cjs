@@ -15,6 +15,27 @@ function installedPackage(name, from) {
   }
   throw Object.assign(Error('Prepare the locked mobile dependency: ' + name), { code: 'MODULE_NOT_FOUND' });
 }
+// pnpm injects peer-specific workspace copies into this source's own store.
+// Admit only the identical manifest and complete native source tree; Metro's
+// existing workspace aliases continue to consume the authored source directory.
+function identicalInjectedWorkspace(root, authored, installed) {
+  if (!installed.startsWith(path.join(root, 'node_modules/.pnpm') + path.sep)
+      || fs.realpathSync(authored) !== authored) return false;
+  if (!fs.readFileSync(path.join(authored, 'package.json')).equals(fs.readFileSync(path.join(installed, 'package.json')))) return false;
+  let count = 0, bytes = 0;
+  function compare(left, right) {
+    if (!fs.existsSync(left) || !fs.existsSync(right)) return false;
+    const a = fs.lstatSync(left), b = fs.lstatSync(right);
+    if (a.isSymbolicLink() || b.isSymbolicLink() || ++count > 4096) return false;
+    if (a.isDirectory() && b.isDirectory()) {
+      const names = fs.readdirSync(left).sort(), other = fs.readdirSync(right).sort();
+      return JSON.stringify(names) === JSON.stringify(other) && names.every(name => compare(path.join(left, name), path.join(right, name)));
+    }
+    if (!a.isFile() || !b.isFile() || a.size !== b.size || (bytes += a.size) > 64 * 1024 * 1024) return false;
+    return fs.readFileSync(left).equals(fs.readFileSync(right));
+  }
+  return compare(path.join(authored, 'src'), path.join(installed, 'src'));
+}
 function validateBuildDependencies(root) {
   root = fs.realpathSync(root);
   const mobile = path.join(root, 'packages/mobile-app');
@@ -27,7 +48,7 @@ function validateBuildDependencies(root) {
       if (!name.startsWith('@aglit-ai/') || !String(pin).startsWith('workspace:')) continue;
       const installed = installedPackage(name, directory);
       const authored = path.join(root, 'packages', name.split('/')[1]);
-      if (installed.manifest.name !== name || installed.root !== authored) throw Error('Mobile workspace dependency points outside selected source: ' + name);
+      if (installed.manifest.name !== name || installed.root !== authored && !identicalInjectedWorkspace(root, authored, installed.root)) throw Error('Mobile workspace dependency differs from selected source: ' + name);
       workspace(authored);
     }
   }
