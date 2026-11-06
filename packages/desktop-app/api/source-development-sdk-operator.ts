@@ -35,8 +35,12 @@ export function configureSourceDevelopmentSdkOperator(profile: string, configPat
   if ((!path.basename(resolved).includes('(Dev)') && resolved !== computerUseProfile) ||
       path.resolve(configPath) !== path.join(resolved, 'ipc', 'sdk-ipc.json')) return;
   const stat = fs.lstatSync(resolved);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() ||
-      (stat.mode & 0o022) || fs.realpathSync(resolved) !== resolved) return;
+  if (!stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(resolved) !== resolved) return;
+  if (process.platform === 'win32') {
+    try {
+      require('./src/services/deploy/runtime-release-windows-custody.cjs').verify(resolved, resolved);
+    } catch { return; }
+  } else if (stat.uid !== process.getuid?.() || (stat.mode & 0o022)) return;
   sourceProfile = { path: resolved, configPath, dev: stat.dev, ino: stat.ino };
 }
 
@@ -50,8 +54,15 @@ export function assertSourceDevelopmentSdkOwner(): void {
     throw new Error('Private source development owner required');
   }
   const root = fs.lstatSync(owner.path);
-  if (root.dev !== owner.dev || root.ino !== owner.ino ||
-      ![owner.path, path.dirname(owner.configPath), owner.configPath].every((file, index) => {
+  if (root.dev !== owner.dev || root.ino !== owner.ino)
+    throw new Error('Private source development custody changed');
+  if (process.platform === 'win32') {
+    require('./src/services/deploy/runtime-release-windows-custody.cjs').verify(
+      path.dirname(owner.configPath), owner.path, { file: owner.configPath }
+    );
+    return;
+  }
+  if (![owner.path, path.dirname(owner.configPath), owner.configPath].every((file, index) => {
         const stat = fs.lstatSync(file);
         return fs.realpathSync(file) === file && !stat.isSymbolicLink() &&
           stat.uid === process.getuid?.() && !(stat.mode & (index === 0 ? 0o022 : 0o077)) &&
