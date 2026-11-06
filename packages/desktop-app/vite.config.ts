@@ -12,12 +12,6 @@ import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-confi
 import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
 import { operatorConfigurationRoots, readOperatorFile } from '../../scripts/deploy/pipeline-operator-config.cjs';
 
-// Keep the source-browser transport out of production configuration bundling.
-const devBrowserTransport = (env: Record<string, string | undefined>): Plugin =>
-  (createRequire(path.join(__dirname, 'package.json'))('./scripts/dev-browser-transport.cjs') as {
-    devBrowserTransport: (env: Record<string, string | undefined>) => Plugin;
-  }).devBrowserTransport(env);
-
 const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } =
   require('./scripts/dev-user-data') as {
     resolveDevRemoteAccessOrigin: (env: Record<string, string | undefined>) => string;
@@ -482,7 +476,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     ...(command === 'build' ? { oxc: { jsx: { development: false } } } : {}),
     plugins: [...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
       ...(command === 'serve'
-        ? [rewriteViteClientHmrForPublicHttpsOrigin(), ...(sourceHostUi ? [] : [env.AGLIT_DEV_COMPUTER_USE_ROOT ? devBrowserTransport(env) : localSdkToolExecutionBridge()])]
+        ? [rewriteViteClientHmrForPublicHttpsOrigin(), ...((sourceHostUi || env.AGLIT_DEV_COMPUTER_USE_ROOT) ? [] : [localSdkToolExecutionBridge()])]
         : []),
       // Excalidraw embeds its hosted-app Firebase configuration in the library.
       // Aglit does not use that service; omit its default from browser assets.
