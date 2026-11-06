@@ -6,7 +6,9 @@
     "lib": [
       "ES2022",
       "DOM",
-      "DOM.Iterable"
-    ]
+      "DOM.Iterable",
+      "DOM.AsyncIterable"
+    ],
+    "moduleResolution": "Bundler"
   }
 }

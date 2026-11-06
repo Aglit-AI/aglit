@@ -1629,14 +1629,14 @@ export function createSessionAssetsRouter(
     {
       path: '/sessions/:sessionId/*assetPath',
       method: 'GET',
-      handler: (_req, res) => res.status(410).json({ error: 'asset_url_retired' }),
+      handler: async (_req, res) => { res.status(410).json({ error: 'asset_url_retired' }); },
       requireCSRF: false,
       executionScope: 'local-control',
     },
     {
       path: '/:employeeId/:sessionId/*assetPath',
       method: 'GET',
-      handler: (_req, res) => res.status(410).json({ error: 'asset_url_retired' }),
+      handler: async (_req, res) => { res.status(410).json({ error: 'asset_url_retired' }); },
       requireCSRF: false,
       executionScope: 'local-control',
     },

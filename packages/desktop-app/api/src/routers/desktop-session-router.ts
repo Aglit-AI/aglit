@@ -81,7 +81,7 @@ export function createDesktopSessionRouter(
     }
   };
 
-  const listBrowserTabsHandler = (_req: Request, res: Response) => {
+  const listBrowserTabsHandler = async (_req: Request, res: Response) => {
     res.status(410).json({ error: 'Global extension tab inventory is retired. Use native browser inventory in the current chat.' });
   };
 

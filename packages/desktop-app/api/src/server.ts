@@ -160,7 +160,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     createDesktopSessionRouter({
       desktopService,
       desktopCapturerService,
-      chromeExtensionService: services.chromeExtensionService,
     });
   const buildChatsRouter = () => createChatsRouter();
   const buildSessionAssetsRouter = (prefix = 'session-assets') =>
@@ -746,7 +745,7 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     stopLocalSdkServer(localSdkServer);
     await closeDevicePipelineRuntime();
     await shutdownNativeIoBackend();
-    await terminalService.shutdown();
+    await services.terminalService.shutdown();
 
     // Stop task scheduler
     services.taskScheduler.stop();

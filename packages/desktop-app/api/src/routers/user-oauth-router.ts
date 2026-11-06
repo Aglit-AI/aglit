@@ -9,6 +9,9 @@ import { getAppBaseUrl } from '../config/remote-config';
 import { SuccessTemplates } from '@aglit-ai/types';
 import { createDesktopOAuthState } from '../../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
 import type { PublicApiRouteInput } from '@aglit-ai/public-api-client';
+import type { components as PublicApiComponents } from '@aglit-ai/types/generated/public-api-types';
+type PublicOAuthResponse = PublicApiComponents['schemas']['PublicApiCreateUserWithOAuthResponse'];
+type PublicRefreshResponse = PublicApiComponents['schemas']['PublicApiRefreshTokenResponse'] & { access_token?: string; expires_in?: number };
 import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
 import { Request, Response } from 'express';
@@ -1068,10 +1071,10 @@ export class UserOAuthRouter {
         clearTimeout(timeoutId);
 
         if (refreshResponse.ok) {
-          const tokenData = await refreshResponse.json();
+          const tokenData = (await refreshResponse.json()) as PublicRefreshResponse;
 
           // Validate the response contains required fields
-          if (!tokenData.accessToken) {
+          if (typeof tokenData.accessToken !== 'string' || !tokenData.accessToken.trim()) {
             throw new Error('Invalid refresh response: missing access token');
           }
 
@@ -1381,9 +1384,11 @@ export class UserOAuthRouter {
         });
       }
 
-      const workerData = await workerResponse.json();
+      const workerData = (await workerResponse.json()) as PublicOAuthResponse;
       const user = workerData.user;
-      if (!user) {
+      if (!user || typeof user.id !== 'string' || typeof user.email !== 'string' ||
+          typeof user.userId !== 'string' || !user.userId.trim() ||
+          typeof workerData.sessionId !== 'string' || !workerData.sessionId.trim()) {
         throw new Error('No user data returned from public API');
       }
 
@@ -1493,9 +1498,11 @@ export class UserOAuthRouter {
         throw new Error(`Worker responded with ${workerResponse.status}: ${errorText}`);
       }
 
-      const workerData = await workerResponse.json();
+      const workerData = (await workerResponse.json()) as PublicOAuthResponse;
       const user = workerData.user;
-      if (!user) {
+      if (!user || typeof user.id !== 'string' || typeof user.email !== 'string' ||
+          typeof user.userId !== 'string' || !user.userId.trim() ||
+          typeof workerData.sessionId !== 'string' || !workerData.sessionId.trim()) {
         throw new Error('No user data returned from Cloudflare Worker');
       }
 
@@ -1573,7 +1580,7 @@ export class UserOAuthRouter {
         );
 
         if (workerResponse.ok) {
-          const workerData = await workerResponse.json();
+          const workerData = (await workerResponse.json()) as {clientId?: unknown; tenantId?: unknown};
           const candidateClientId =
             typeof workerData.clientId === 'string' ? workerData.clientId.trim() : '';
           const candidateTenantId =
@@ -1676,9 +1683,11 @@ export class UserOAuthRouter {
         throw new Error(`Worker responded with ${workerResponse.status}: ${errorText}`);
       }
 
-      const workerData = await workerResponse.json();
+      const workerData = (await workerResponse.json()) as PublicOAuthResponse;
       const user = workerData.user;
-      if (!user) {
+      if (!user || typeof user.id !== 'string' || typeof user.email !== 'string' ||
+          typeof user.userId !== 'string' || !user.userId.trim() ||
+          typeof workerData.sessionId !== 'string' || !workerData.sessionId.trim()) {
         throw new Error('No user data returned from Cloudflare Worker');
       }
 
@@ -1755,7 +1764,7 @@ export class UserOAuthRouter {
         throw new Error(`Worker responded with ${workerResponse.status}: ${errorText}`);
       }
 
-      const workerData = await workerResponse.json();
+      const workerData = (await workerResponse.json()) as PublicApiComponents['schemas']['PublicApiXRequestTokenResponse'];
       const oauthToken = workerData.oauthToken?.trim();
       const oauthTokenSecret = workerData.oauthTokenSecret?.trim();
       const authUrl = workerData.authUrl?.trim();
@@ -1842,9 +1851,11 @@ export class UserOAuthRouter {
         throw new Error(`Worker responded with ${workerResponse.status}: ${errorText}`);
       }
 
-      const workerData = await workerResponse.json();
+      const workerData = (await workerResponse.json()) as PublicOAuthResponse;
       const user = workerData.user;
-      if (!user) {
+      if (!user || typeof user.id !== 'string' || typeof user.email !== 'string' ||
+          typeof user.userId !== 'string' || !user.userId.trim() ||
+          typeof workerData.sessionId !== 'string' || !workerData.sessionId.trim()) {
         throw new Error('No user data returned from Cloudflare Worker');
       }
 
@@ -2026,9 +2037,11 @@ export class UserOAuthRouter {
         return res.status(response.status).json({ error: errorText || 'Apple Sign In failed' });
       }
 
-      const data = await response.json();
+      const data = (await response.json()) as PublicOAuthResponse;
 
-      if (!data.user || !data.sessionId) {
+      if (!data.user || typeof data.user.id !== 'string' || typeof data.user.email !== 'string' ||
+          typeof data.user.userId !== 'string' || !data.user.userId.trim() ||
+          typeof data.sessionId !== 'string' || !data.sessionId.trim()) {
         return res.status(500).json({ error: 'Invalid response from authentication server' });
       }
 
@@ -2041,6 +2054,7 @@ export class UserOAuthRouter {
         sessionId: data.sessionId,
         user: {
           ...data.user,
+          userId: data.user.userId,
           provider: 'apple',
           providerId: data.user.id,
         },
@@ -3515,7 +3529,7 @@ export class UserOAuthRouter {
         );
 
         if (refreshResponse.ok) {
-          const tokenData = await refreshResponse.json();
+          const tokenData = (await refreshResponse.json()) as PublicRefreshResponse;
           newAccessToken = tokenData.accessToken || tokenData.access_token;
           nextRefreshToken = tokenData.refreshToken || sessionToRefresh.tokens.refreshToken;
           expiresIn = tokenData.expires_in || tokenData.expiresIn || 3600;
@@ -3600,7 +3614,7 @@ export class UserOAuthRouter {
     );
 
     if (refreshResponse.ok) {
-      const tokenData = await refreshResponse.json();
+      const tokenData = (await refreshResponse.json()) as PublicRefreshResponse;
       newAccessToken = tokenData.accessToken || tokenData.access_token;
       nextRefreshToken = tokenData.refreshToken || sessionToRefresh.tokens.refreshToken;
       expiresIn = tokenData.expires_in || tokenData.expiresIn || 3600;

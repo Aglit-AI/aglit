@@ -33,8 +33,8 @@ export async function admitCustomerHostPipelineExchange(req:Request):Promise<voi
     const actorEmail=(await resolveLocalAttentionOwner(storage,deviceId))?.trim().toLowerCase();
     if(enrolled.length!==1||enrolled[0].platform!=='win'||!assigned||!actorEmail)return deny();
     const entry=enrolled[0],identity=readManagedDeviceIdentity(storage.userDataPath,deviceId);
-    const publicKey=entry.deviceIdentity?.publicKey;
-    if(!publicKey||identity.keyFingerprint!==entry.deviceIdentity.publicKeyFingerprint||
+    const deviceIdentity=entry.deviceIdentity,publicKey=deviceIdentity?.publicKey;
+    if(!deviceIdentity||!publicKey||identity.keyFingerprint!==deviceIdentity.publicKeyFingerprint||
       !createPublicKey(identity.privateKey).export({type:'spki',format:'der'}).equals(createPublicKey(publicKey).export({type:'spki',format:'der'}))||
       typeof entry.rolloutHostDns!=='string'||!/^[a-z0-9-]+\.tail[a-z0-9]+\.ts\.net$/.test(entry.rolloutHostDns)||
       typeof entry.vmName!=='string'||!entry.vmName||entry.vmName.length>100)return deny();

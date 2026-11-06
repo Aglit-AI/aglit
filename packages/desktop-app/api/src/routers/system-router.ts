@@ -4058,7 +4058,7 @@ export function createSystemRouter(
     ['/safari-extension/bridge/drain', 'POST'],
     ['/safari-extension/bridge/complete', 'POST'],
   ] as const) {
-    baseRouter.registerRoute({ path: routePath, method, handler: (_req: Request, res: Response) => {
+    baseRouter.registerRoute({ path: routePath, method, handler: async (_req: Request, res: Response) => {
       res.status(410).json({ success: false, error: 'Aglit browser extensions are retired. Use p1_codex_browser with the preinstalled Codex extension.' });
     } });
   }

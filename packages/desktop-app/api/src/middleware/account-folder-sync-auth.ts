@@ -29,7 +29,11 @@ export async function authenticateAccountFolderExchange(req:Request,res:Response
     if(envelope.targetDeviceId!==record.scope.deviceId||envelope.employeeId!=='folder-sync:'+route[1]||
       envelope.path!==(req.originalUrl||req.url)||envelope.method!=='POST')return deny();
     stage='envelope';
-    const keys=new Map(registry.devices.map(d=>[d.device_id,d.public_key]));
+    const keys=new Map<string,string>();
+    for(const device of registry.devices){
+      if(typeof device.device_id!=='string'||typeof device.public_key!=='string'||keys.has(device.device_id))return deny();
+      keys.set(device.device_id,device.public_key);
+    }
     const headers=new Headers();for(const [k,v]of Object.entries(req.headers))if(typeof v==='string')headers.set(k,v);
     stage='signature';
     const proof=await verifyThirdPartyDeviceRequest({request:new globalThis.Request('https://folder.invalid'+envelope.path,{method:'POST',headers}),
