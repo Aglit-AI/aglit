@@ -59,10 +59,19 @@ async function nativeHistoryOwner(storage: FileStorageManager, agentId: string,
     return { namespace: `installation:${local.installationId}`, evidence: JSON.stringify(local) };
   }
   const computerUse = await readComputerUseHistoryOwner(profileRoot, originalDeviceId, agentId);
-  if (computerUse) return {
-    namespace: `computer-use:${digest(JSON.stringify([profileRoot, originalDeviceId, computerUse.ownerId]))}`,
-    evidence: JSON.stringify(computerUse),
-  };
+  if (computerUse) {
+    const namespace = `computer-use:${digest(JSON.stringify([profileRoot, originalDeviceId, computerUse.ownerId]))}`;
+    // Enrollment adds a live owner capability; it must not orphan the same
+    // original source profile's already-bound native history. Accept only its
+    // exact derived legacy namespace, after both native owner checks succeed.
+    const sourceNamespace = `source:${digest(profileRoot + ':' + originalDeviceId)}`;
+    const savedNamespace = config.nativeHistoryAccountNamespace ?? config.nativeCodexHistory?.accountNamespace;
+    if (isSourceDevelopmentSdkRuntime() && savedNamespace === sourceNamespace) {
+      assertSourceDevelopmentSdkOwner();
+      return { namespace: sourceNamespace, evidence: JSON.stringify(computerUse) };
+    }
+    return { namespace, evidence: JSON.stringify(computerUse) };
+  }
   // A source Computer Use app still requires its enrolled native owner. Never
   // create a catalogue under the temporary pre-enrollment device identity.
   if (process.argv.includes('--computer-use')) throw scopeDenied('Native history Computer Use owner unavailable');
@@ -82,7 +91,8 @@ async function admitDeviceNativeHistory(storage: FileStorageManager, agentId: st
   const profileRoot = canonicalDirectory(storage.userDataPath);
   if (profileRoot !== fs.realpathSync(PathManager.getUserDataPath())) throw scopeDenied('Original runtime profile required');
   const originalDeviceId = getLocalSessionDeviceId();
-  const admitted = await nativeHistoryOwner(storage, agentId, profileRoot, originalDeviceId);
+  const catalogueConfig = () => readConfig(path.join(profileRoot, 'agents', agentId, 'sessions', DEVICE_NATIVE_SOURCE, 'session-config.json')) ?? {};
+  const admitted = await nativeHistoryOwner(storage, agentId, profileRoot, originalDeviceId, catalogueConfig());
   // Standalone source profiles have one backend root assistant. A query cannot
   // attach the physical user's catalogue to an arbitrary custom agent.
   if (isSourceDevelopmentSdkRuntime() && agentId !== 'root-agent') throw scopeDenied('Original source employee required');
@@ -107,7 +117,7 @@ async function admitDeviceNativeHistory(storage: FileStorageManager, agentId: st
     originalDeviceId, agentId, agentName: 'Assistant', accountNamespace: admitted.namespace,
     originalCodexHome, deviceNative: true,
     assertCurrent: async () => {
-      const current = await nativeHistoryOwner(storage, agentId, profileRoot, originalDeviceId);
+      const current = await nativeHistoryOwner(storage, agentId, profileRoot, originalDeviceId, catalogueConfig());
       const metadata = readConfig(configFile), now = fs.lstatSync(originalCodexHome);
       if (current.namespace !== admitted.namespace || current.evidence !== admitted.evidence ||
           getLocalSessionDeviceId() !== originalDeviceId || canonicalDirectory(storage.userDataPath) !== profileRoot ||
