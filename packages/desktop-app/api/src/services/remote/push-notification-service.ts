@@ -16,7 +16,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { APP_SCHEME, MOBILE_APP_SCHEME } from '../../config/app-scheme';
 import { getAppBaseUrl, getRemoteInfraConfig } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -488,9 +488,9 @@ export class PushNotificationService {
 
   private authenticateNotificationEnvelope(
     encrypted: { senderPublicKey: string; envelope: EncryptedEnvelope },
-    device: RegisteredPushDevice
+    device: RegisteredPushDevice,
+    sourceDeviceId: string
   ) {
-    const sourceDeviceId = resolveNotificationRemoteDeviceId();
     if (!sourceDeviceId || !device.encryptionPublicKey || !device.userEmail) {
       throw new Error('Notification sender identity is unavailable');
     }
@@ -528,11 +528,9 @@ export class PushNotificationService {
   private createManagedDeviceRequestHeaders(
     rawUrl: string,
     method: 'GET' | 'POST',
-    body: string
+    body: string,
+    deviceId: string
   ): Record<string, string> | null {
-    const deviceId =
-      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-      process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
     if (!deviceId) return null;
     const keyPath = this.storageManager.getFullFilePath(['app-rsa-key.pem']);
     if (!fs.existsSync(keyPath)) return null;
@@ -572,9 +570,10 @@ export class PushNotificationService {
     rawUrl: string,
     method: 'GET' | 'POST',
     body: string,
-    accessToken?: string | null
+    accessToken: string | null,
+    deviceId: string
   ): Record<string, string> {
-    const managedHeaders = this.createManagedDeviceRequestHeaders(rawUrl, method, body);
+    const managedHeaders = this.createManagedDeviceRequestHeaders(rawUrl, method, body, deviceId);
     if (managedHeaders) return managedHeaders;
     const token = accessToken?.trim();
     return token ? { Authorization: `Bearer ${token}` } : {};
@@ -1425,6 +1424,10 @@ export class PushNotificationService {
           error
         );
       }
+      // Registration is authoritative for native and source profiles alike.
+      // Environment-only IDs omit signed authentication on ordinary Dev installs.
+      const { RemoteAccessService } = await import('./remote-access-service');
+      const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
       const pushRelayClient = createDesktopPublicApiClient(pushSendBaseUrl);
       // Todo completion awaits delivery. Bound discovery and sending together so
       // an unavailable relay cannot hold an already persisted completion open.
@@ -1455,7 +1458,7 @@ export class PushNotificationService {
         const devicesResponse = await fetch(devicesUrl.toString(), {
           method: 'GET',
           signal: relaySignal,
-          headers: this.createRelayAuthHeaders(devicesUrl.toString(), 'GET', '', accessToken),
+          headers: this.createRelayAuthHeaders(devicesUrl.toString(), 'GET', '', accessToken, sourceDeviceId),
         });
 
         if (!devicesResponse.ok) {
@@ -1594,7 +1597,7 @@ export class PushNotificationService {
                   compactSignedNativePayload(payload.type === 'tool_approval_required'
                     ? compactNativeApprovalPayload(deviceSensitivePayload)
                     : deviceSensitivePayload)
-                ), device
+                ), device, sourceDeviceId
               );
 
               const sanitizedPayload: PushNotificationPayload = {
@@ -1618,7 +1621,7 @@ export class PushNotificationService {
                 const smaller = compactSignedNativePayload(deviceSensitivePayload, 128, 64);
                 for (const key of ['taskName', 'displayName', 'actionLabel', 'agentName', 'taskTicketId', 'toolReason', 'approvalRequest']) delete smaller[key];
                 encryptedPayload = this.authenticateNotificationEnvelope(
-                  encryptNotificationPayload(device.encryptionPublicKey, smaller), device
+                  encryptNotificationPayload(device.encryptionPublicKey, smaller), device, sourceDeviceId
                 );
                 nativePayload = { ...sanitizedPayload, data: { ...baseData, encryptedPayload } };
               }
@@ -1665,7 +1668,7 @@ export class PushNotificationService {
         signal: relaySignal,
         headers: {
           'Content-Type': 'application/json',
-          ...this.createRelayAuthHeaders(sendUrl, 'POST', sendBody, accessToken),
+          ...this.createRelayAuthHeaders(sendUrl, 'POST', sendBody, accessToken, sourceDeviceId),
         },
         body: sendBody,
       });
