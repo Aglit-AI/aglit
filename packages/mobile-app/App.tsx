@@ -3362,7 +3362,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: remoteSurfaceVisible ? 1 : 0 }}>
       {renderRemoteSurface()}
     </View>}
-    <View style={{ flex: 1 }} pointerEvents={computerVisible || invitationVisible || remoteSurfaceVisible ? 'none' : 'auto'} accessibilityElementsHidden={computerVisible || invitationVisible} importantForAccessibility={computerVisible || invitationVisible ? 'no-hide-descendants' : 'auto'}>{renderSurface()}</View>
+    {/* Native login/loading must not paint underneath another foreground screen. */}
+    <View style={{ flex: 1 }} pointerEvents={computerVisible || invitationVisible || remoteSurfaceVisible ? 'none' : 'auto'} accessibilityElementsHidden={computerVisible || invitationVisible || remoteSurfaceVisible} importantForAccessibility={computerVisible || invitationVisible || remoteSurfaceVisible ? 'no-hide-descendants' : 'auto'}>
+      {!computerVisible && !invitationVisible && !remoteSurfaceVisible && renderSurface()}
+    </View>
     {mountedComputer && <View
       collapsable={false} pointerEvents={computerVisible ? 'auto' : 'none'}
       accessibilityElementsHidden={!computerVisible} importantForAccessibility={computerVisible ? 'auto' : 'no-hide-descendants'}
