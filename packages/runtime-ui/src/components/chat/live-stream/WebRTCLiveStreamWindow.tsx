@@ -277,6 +277,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     deviceId: suppliedDeviceId,
     initialDeviceId: event.registeredDeviceId ?? readDeviceViewLaunchIntent({
       employeeId: suppliedEmployeeId,
+      deviceId: suppliedDeviceId,
     }).registeredDeviceId,
   });
   const employeeId = deviceDesktop

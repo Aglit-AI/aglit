@@ -172,12 +172,12 @@ rm -f "$AGLIT_CODEX_PROXY_CONFIG_DIR/auth.json" "$AGLIT_CODEX_PROXY_XDG_CONFIG_D
 if [[ "${AGLIT_CODEX_INSTALL_MCP:-1}" == "1" && -f "$AGLIT_CODEX_MCP_INSTALLER" ]]; then
   node "$AGLIT_CODEX_MCP_INSTALLER" \
     --config "$AGLIT_CODEX_PROXY_CONFIG_DIR/config.toml" \
-    --agent-id "${AGLIT_CODEX_MCP_EMPLOYEE_ID:-root-agent}" \
+    --employee-id "${AGLIT_CODEX_MCP_EMPLOYEE_ID:-root-agent}" \
     --session-id "${AGLIT_CODEX_MCP_SESSION_ID:-codex-cli-aglit}" \
     >/dev/null
   node "$AGLIT_CODEX_MCP_INSTALLER" \
     --config "$AGLIT_CODEX_PROXY_XDG_CONFIG_DIR/config.toml" \
-    --agent-id "${AGLIT_CODEX_MCP_EMPLOYEE_ID:-root-agent}" \
+    --employee-id "${AGLIT_CODEX_MCP_EMPLOYEE_ID:-root-agent}" \
     --session-id "${AGLIT_CODEX_MCP_SESSION_ID:-codex-cli-aglit}" \
     >/dev/null
 fi

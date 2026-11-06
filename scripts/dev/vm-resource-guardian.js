@@ -155,7 +155,7 @@ function isCodexProcess(proc) {
     command.includes('/node_modules/@openai/codex-darwin-') ||
     command.includes('/node_modules/@openai/codex-linux-') ||
     command.includes('/node_modules/@openai/codex-win32-') ||
-    command.includes('mcp-stdio-server.js --agent-id') ||
+    command.includes('mcp-stdio-server.js --employee-id') ||
     /(?:^|\s)codex(?:\s|$)/.test(command)
   );
 }
