@@ -52,6 +52,7 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : '';
       setError(/cancel/i.test(message) ? 'Authentication was cancelled. Anywhere Access was not changed.' :
+        /OS authentication did not complete/i.test(message) ? 'System authentication did not complete. Please retry from this computer.' :
         /Touch ID|Hello|OS authentication/i.test(message) ? 'Confirm with Touch ID or Windows Hello to change Anywhere Access.' :
         'Unable to update Anywhere Access. Please try again.');
     }
