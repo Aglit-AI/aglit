@@ -70,7 +70,7 @@ async function inspect(options){
   const record=JSON.parse(previous.bytes),recovery=JSON.parse(proof.bytes),owner=JSON.parse(lock.bytes);
   need(record.action==='build'&&record.platform==='android'&&record.state==='build-attention'&&record.selectedReceiptPublished===false&&record.previousReceiptSha256===null&&record.nativeChildren?.length===0,'Only a failed staging-only recovery may resume');
   need(record.sourceRoot===root&&record.source===source&&record.marketingVersion===version&&record.artifact===o.artifact&&record.stateFile===o.stateFile&&record.bundleNativeOwner?.uid===process.getuid(),'Prior recovery identity differs');
-  need(recovery.planSha256===hash(JSON.stringify(plan))&&recovery.nativeCompilationPerformed===false&&recovery.originalOperationRetained===true&&recovery.originalOperation===operation&&recovery.originalOperationSha256===held.sha256&&owner.planSha256===recovery.planSha256&&owner.pid===record.owner?.pid,'Prior recovery plan or lock differs');
+  need(recovery.planSha256===hash(JSON.stringify(plan))&&recovery.nativeCompilationPerformed===false&&recovery.originalNativeOperationRetained===true&&recovery.originalOperation===operation&&recovery.originalOperationSha256===held.sha256&&owner.planSha256===recovery.planSha256&&owner.pid===record.owner?.pid,'Prior recovery plan or lock differs');
   absent(record.owner.pid);
   plan.previousRecovery={operation:prior,operationSha256:previous.sha256,proofSha256:proof.sha256,lockSha256:lock.sha256};
  }
