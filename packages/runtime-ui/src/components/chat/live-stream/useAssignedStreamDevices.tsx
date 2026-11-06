@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { type RuntimeApi, RuntimeApiEndpoint } from '@aglit-ai/types';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
@@ -10,6 +10,8 @@ import { getRemotePublicApiAuthHeaders } from '../../../config/api';
 import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
+import { formatDeviceTypeLine } from '../../aglit/RemoteEmployeeSelector.model';
 import { RemoteRequestGate } from '../../../utils/remoteRequestGate';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 
@@ -76,7 +78,17 @@ export function useAssignedStreamDevices(scope: {
   }>({ scopeKey, devices: [], participants: [] });
   // A scope change renders before effects run. Never render the previous
   // employee's metadata during that interval.
-  const devices = enabled && inventory.scopeKey === scopeKey ? inventory.devices : [];
+  const registeredComputers = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
+  const devices = useMemo(() => {
+    if (!enabled || inventory.scopeKey !== scopeKey) return [];
+    return inventory.devices.map(device => {
+      // Older native generations still emit the generic name. Reuse the same
+      // authenticated, exact-device hardware metadata as the employee menu.
+      if (device.kind !== 'laptop' || device.displayName !== 'Computer') return device;
+      const computer = registeredComputers.find(row => row.deviceId === device.deviceId);
+      return computer ? { ...device, displayName: formatDeviceTypeLine(computer) } : device;
+    });
+  }, [enabled, inventory, scopeKey, registeredComputers]);
   const participants = enabled && inventory.scopeKey === scopeKey ? inventory.participants : [];
   const participantSelection = useParticipantDesktopSelectionStore(
     state => state.selections[scopeKey]
