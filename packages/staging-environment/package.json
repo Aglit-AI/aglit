@@ -1,0 +1,15 @@
+{
+  "name": "@aglit-ai/staging-environment",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Manual device-local staging bootstrap with no production publication",
+  "scripts": {
+    "dependencies": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label staging-bootstrap-dependencies -- node ../pipeline-app/scripts/install-pipeline-dependencies.cjs --package @aglit-ai/staging-environment",
+    "build": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label staging-bootstrap-build -- pnpm --dir ../public-api run build:raw",
+    "deploy": "pnpm --dir ../public-api run deploy:staging",
+    "verify": "pnpm --dir ../public-api run deploy:verify-staging"
+  },
+  "dependencies": {
+    "@aglit-ai/public-api": "workspace:*"
+  }
+}

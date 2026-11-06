@@ -1838,6 +1838,12 @@ importers:
         specifier: ^5.6.3
         version: 5.9.3
 
+  packages/staging-environment:
+    dependencies:
+      '@aglit-ai/public-api':
+        specifier: workspace:*
+        version: link:../public-api
+
   packages/store-screenshots: {}
 
   packages/types:

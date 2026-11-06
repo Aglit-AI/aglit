@@ -2,6 +2,10 @@
 
 `https://staging.aglit.ai` runs a built candidate from integrated `master`, with a separate Aglit (Staging) mobile identity (`ai.aglit.mobile.staging`). Dev continues to run HMR/Metro; `aglit.app` remains available during migration. Staging does not start Vite, Metro, a source watcher or a Cloudflare resource.
 
+## Manual bootstrap before production gating
+
+The separate [Staging bootstrap package](../../packages/staging-environment/README.md) provides the initial Dependencies → Build → Deploy staging → Verify readiness path through the normal controller. It has `selfUpdate: false` and no production command, so no global production gate needs to be changed to bring up the first staging candidate. Normal native account/device pairing, runner qualification and explicit New build admission still apply. It cannot run until those boundaries are ready. Readiness leaves the candidate lease held for real acceptance and does not activate the production gate.
+
 ## Pipeline progression
 
 The proposed Public API gate runs Build → Staging deployment → source/health check → real staging account/device acceptance → close candidate lease → Production. `deploy:staging` no longer aliases the production Cloudflare deploy command. The gate definition is a separate activation change after staging is provisioned; the additive environment implementation alone does not insert a blocking production stage. Existing production commands, explicit holds and release ownership remain authoritative.
