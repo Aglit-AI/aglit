@@ -89,7 +89,9 @@ async function main() {
   const rendererListening = await connected(rendererPort);
   if (rendererListening) {
     const response = await fetch(renderer+'/@vite/client',{signal:AbortSignal.timeout(5000)});
-    if (!status?.running || response.status!==200 || response.headers.get('x-aglit-dev-api-origin')!==api ||
+    // The original Vite service may outlive a stopped native generation. Its
+    // configured API and remote origins still have to match this receipt.
+    if (response.status!==200 || response.headers.get('x-aglit-dev-api-origin')!==api ||
         response.headers.get('x-aglit-dev-remote-origin')!==remote)
       throw Error('Renderer port belongs to an unverified or differently configured session; existing services were preserved');
   }
