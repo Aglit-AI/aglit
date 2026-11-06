@@ -1,0 +1,124 @@
+/** Installation policy is explicit. Missing enterprise credentials never change hosted policy. */
+export type DeploymentEnv = {
+  ENVIRONMENT?: string;
+  AGLIT_DEPLOYMENT_MODE?: string;
+  AGLIT_BILLING_PROVIDER?: string;
+  AGLIT_APP_ORIGIN?: string;
+  AGLIT_AUTH_ALLOW_LOOPBACK_HTTP?: string;
+  AGLIT_AUTH_BUILTIN_PROVIDERS?: string;
+  AGLIT_AUTH_PROVIDERS?: string;
+  AGLIT_SELF_HOSTED_LOGIN_DOMAINS?: string;
+  SESSION_HMAC_SECRET?: string;
+  AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
+  GOOGLE_LOGIN_CLIENT_ID?: string;
+  GOOGLE_LOGIN_CLIENT_SECRET?: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_WEB_PRO_PRICE_ID?: string;
+  STRIPE_PRO_PRICE_ID?: string;
+};
+export const BUILTIN_AUTH_IDS = ['google', 'apple', 'facebook', 'microsoft', 'x', 'email'] as const;
+export type BuiltinAuthId = typeof BUILTIN_AUTH_IDS[number];
+export type OidcConfig = {
+  id: string; type: 'oidc'; displayName: string; iconUrl?: string; issuer: string; clientId: string;
+  clientSecretEnv?: string; tokenEndpointAuthMethod?: 'none' | 'client_secret_basic' | 'client_secret_post'; trustedEndpointOrigins?: string[];
+};
+export function secureAuthUrl(value: string, allowLoopback: boolean): URL {
+  const url = new URL(value);
+  if (url.username || url.password || url.hash ||
+      (url.protocol !== 'https:' && !(allowLoopback && url.protocol === 'http:' &&
+        ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)))) throw Error('HTTPS auth URL required');
+  return url;
+}
+export function deploymentPolicy(env: DeploymentEnv) {
+  const mode = env.AGLIT_DEPLOYMENT_MODE ?? 'hosted';
+  if (mode !== 'hosted' && mode !== 'self-hosted') throw Error('Invalid AGLIT_DEPLOYMENT_MODE');
+  const selfHosted = mode === 'self-hosted';
+  const billing = env.AGLIT_BILLING_PROVIDER ?? (selfHosted ? 'disabled' : 'stripe');
+  if (!['stripe', 'disabled'].includes(billing) || (!selfHosted && billing !== 'stripe'))
+    throw Error('Hosted Aglit requires Stripe billing');
+  const allowLoopback = selfHosted && env.AGLIT_AUTH_ALLOW_LOOPBACK_HTTP === '1';
+  if (env.AGLIT_AUTH_ALLOW_LOOPBACK_HTTP !== undefined && !['0','1'].includes(env.AGLIT_AUTH_ALLOW_LOOPBACK_HTTP) ||
+      env.AGLIT_AUTH_ALLOW_LOOPBACK_HTTP === '1' && !selfHosted) throw Error('Loopback auth is self-hosted only');
+  const builtinIds = env.AGLIT_AUTH_BUILTIN_PROVIDERS === undefined
+    ? (selfHosted ? [] : [...BUILTIN_AUTH_IDS])
+    : env.AGLIT_AUTH_BUILTIN_PROVIDERS.split(',').map(value => value.trim()).filter(Boolean);
+  if (new Set(builtinIds).size !== builtinIds.length || builtinIds.some(id => !BUILTIN_AUTH_IDS.includes(id as BuiltinAuthId)))
+    throw Error('Invalid AGLIT_AUTH_BUILTIN_PROVIDERS');
+  if (!selfHosted && !builtinIds.includes('google')) throw Error('Hosted Aglit requires Google login');
+  let oidc: OidcConfig[] = [];
+  if (env.AGLIT_AUTH_PROVIDERS) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(env.AGLIT_AUTH_PROVIDERS); }
+    catch { throw Error('Invalid AGLIT_AUTH_PROVIDERS JSON'); }
+    if (!Array.isArray(parsed) || parsed.length > 16 || !selfHosted) throw Error('Custom auth requires self-hosted mode');
+    const ids = new Set<string>(builtinIds);
+    oidc = parsed.map(value => {
+      if (!value || typeof value !== 'object' || Array.isArray(value) ||
+          Object.keys(value).some(key => !['id','type','displayName','iconUrl','issuer','clientId','clientSecretEnv','tokenEndpointAuthMethod','trustedEndpointOrigins'].includes(key)) ||
+          value.type !== 'oidc' || typeof value.id !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/.test(value.id) ||
+          BUILTIN_AUTH_IDS.includes(value.id) || ids.has(value.id) ||
+          typeof value.displayName !== 'string' || !value.displayName.trim() || value.displayName.length > 80 ||
+          typeof value.clientId !== 'string' || !value.clientId.trim() || value.clientId.length > 512 ||
+          typeof value.issuer !== 'string') throw Error('Invalid OIDC provider configuration');
+      if (value.iconUrl !== undefined) {
+        if (typeof value.iconUrl !== 'string' || value.iconUrl.length > 2048) throw Error('Invalid provider icon URL');
+        const icon = secureAuthUrl(value.iconUrl, allowLoopback);
+        if (icon.search || icon.hash) throw Error('Provider icon URL cannot contain a query or fragment');
+      }
+      const issuer = secureAuthUrl(value.issuer, allowLoopback);
+      if (issuer.search) throw Error('OIDC issuer must not contain a query');
+      if (value.clientSecretEnv !== undefined && (typeof value.clientSecretEnv !== 'string' ||
+          !/^[A-Z][A-Z0-9_]{0,127}$/.test(value.clientSecretEnv))) throw Error('Invalid OIDC secret binding');
+      if (value.tokenEndpointAuthMethod !== undefined && !['none','client_secret_basic','client_secret_post'].includes(value.tokenEndpointAuthMethod) ||
+          value.tokenEndpointAuthMethod === 'none' && value.clientSecretEnv ||
+          value.tokenEndpointAuthMethod && value.tokenEndpointAuthMethod !== 'none' && !value.clientSecretEnv)
+        throw Error('Invalid OIDC token endpoint authentication');
+      if (value.trustedEndpointOrigins !== undefined && (!Array.isArray(value.trustedEndpointOrigins) ||
+          value.trustedEndpointOrigins.length > 8 || value.trustedEndpointOrigins.some((origin: unknown) =>
+            typeof origin !== 'string' || secureAuthUrl(origin, allowLoopback).origin !== origin)))
+        throw Error('Invalid OIDC endpoint origins');
+      ids.add(value.id);
+      return value as OidcConfig;
+    });
+  }
+  if (selfHosted && !builtinIds.length && !oidc.length) throw Error('Self-hosted deployment requires an auth provider');
+  const loginDomains = (env.AGLIT_SELF_HOSTED_LOGIN_DOMAINS ?? '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
+  if ((!selfHosted && loginDomains.length) || loginDomains.some(value => !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}$/.test(value)))
+    throw Error('Invalid self-hosted login domains');
+  return { mode, selfHosted, billing, allowLoopback, builtinIds, oidc, loginDomains };
+}
+export function validateDeploymentEnvironment(env: DeploymentEnv): string[] {
+  const policy = deploymentPolicy(env);
+  const required: string[] = [];
+  if (policy.selfHosted || !env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY) required.push('SESSION_HMAC_SECRET');
+  if (policy.selfHosted) required.push('AGLIT_APP_ORIGIN');
+  if (policy.builtinIds.includes('google')) required.push('GOOGLE_LOGIN_CLIENT_ID', 'GOOGLE_LOGIN_CLIENT_SECRET');
+  if (policy.billing === 'stripe') required.push('STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET');
+  const values = env as Record<string, unknown>;
+  const alternatives: string[][] = [];
+  if (policy.selfHosted && policy.builtinIds.includes('apple')) alternatives.push(['APPLE_CLIENT_ID','APPLE_BUNDLE_ID']);
+  if (policy.selfHosted && policy.builtinIds.includes('facebook')) {
+    alternatives.push(['FACEBOOK_LOGIN_APP_ID','FACEBOOK_APP_ID']);
+    alternatives.push(['FACEBOOK_LOGIN_APP_SECRET','FACEBOOK_APP_SECRET']);
+  }
+  if (policy.selfHosted && policy.builtinIds.includes('microsoft')) alternatives.push(['MICROSOFT_LOGIN_CLIENT_ID','MICROSOFT_CLIENT_ID','AZURE_CLIENT_ID']);
+  if (policy.selfHosted && policy.builtinIds.includes('x') && !(values.X_CONSUMER_KEY && values.X_CONSUMER_SECRET)) required.push('X_CLIENT_ID');
+
+  for (const config of policy.oidc) if (config.clientSecretEnv) required.push(config.clientSecretEnv);
+  const missing = required.filter(key => typeof values[key] !== 'string' || !(values[key] as string).trim());
+  for (const group of alternatives) if (!group.some(key=>typeof values[key] === 'string' && (values[key] as string).trim())) missing.push(group.join(' or '));
+  if (policy.selfHosted && env.SESSION_HMAC_SECRET && env.SESSION_HMAC_SECRET.length < 32) missing.push('SESSION_HMAC_SECRET (at least 32 characters)');
+  if (policy.billing === 'stripe' && !(env.STRIPE_WEB_PRO_PRICE_ID || env.STRIPE_PRO_PRICE_ID)) missing.push('STRIPE_WEB_PRO_PRICE_ID');
+  if (env.AGLIT_APP_ORIGIN) {
+    const url = secureAuthUrl(env.AGLIT_APP_ORIGIN, policy.allowLoopback);
+    if (url.origin !== env.AGLIT_APP_ORIGIN) throw Error('AGLIT_APP_ORIGIN must be an origin');
+  }
+  return [...new Set(missing)];
+}
+
+/** A configured installation is an app host, never an inferred vanity tenant. */
+export function isConfiguredInstallationHostname(hostname: string, env: DeploymentEnv): boolean {
+  if (env.AGLIT_DEPLOYMENT_MODE !== 'self-hosted' || !env.AGLIT_APP_ORIGIN) return false;
+  return secureAuthUrl(env.AGLIT_APP_ORIGIN, deploymentPolicy(env).allowLoopback).hostname === hostname.toLowerCase();
+}

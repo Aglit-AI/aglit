@@ -4910,7 +4910,8 @@ function buildManagedFastPathArtifacts({
           'standalone',
           'mcp-stdio-server.js'
         )
-      ));
+      ) ||
+      !fs.existsSync(path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.bundle.js')));
   if (
     cleanedDist ||
     packagedRuntimeMissing ||

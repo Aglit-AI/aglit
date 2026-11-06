@@ -49,6 +49,7 @@
     "maintenance:ios:cleanup": "node scripts/deploy-ios.js --clear-superseded-releases"
   },
   "dependencies": {
+    "@aglit-ai/host-setup-shared": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/runtime-api": "workspace:*",
     "@aglit-ai/types": "workspace:*",

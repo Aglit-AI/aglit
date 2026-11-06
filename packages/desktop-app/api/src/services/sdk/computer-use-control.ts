@@ -40,7 +40,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
     'models-test': ['connection_id', 'model_id', 'harness'],
-    enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId', 'workspaceId'], 'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
+    'register-local-device': [], enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId', 'workspaceId'], 'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');

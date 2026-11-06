@@ -1,3 +1,6 @@
+import { accountAuthProviders, AuthProviderError, type AccountAuthIdentity } from '../auth/provider-spi';
+import { deploymentPolicy, secureAuthUrl, type DeploymentEnv } from '../auth/deployment';
+import { accountFolderDeviceIds, listAccountFolders, saveAccountFolder } from './account-folder-sync-registry';
 import { gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
 import { accountPasskeyPolicy } from '../services/passkey-service';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
@@ -139,7 +142,7 @@ type Variables = {
   verifiedSessionCookieValue?: string | null;
 };
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv {
   PASSKEY_STATE?: DurableObjectNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
@@ -2209,7 +2212,12 @@ app.use('*', initializeUserManagementServices);
 app.use('*', async (c, next) => {
   await next();
   ensureMutableResponse(c);
-  const preserveExistingSecurityHeaders = c.req.path.startsWith('/remote-access/');
+  // The remote shell also serves /devices, /employees and /chats. Its HTML
+  // handler pairs a fresh script nonce with these headers; replacing that policy
+  // blocks the bootstrap and React refresh scripts on those route aliases.
+  const nonceProtectedHtml = c.res.headers.get('content-type')?.includes('text/html') &&
+    /(?:^|;)\s*script-src\s[^;]*'nonce-[A-Za-z0-9+/_=-]+'/.test(c.res.headers.get('content-security-policy') ?? '');
+  const preserveExistingSecurityHeaders = c.req.path.startsWith('/remote-access/') || nonceProtectedHtml;
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
     if ((preserveExistingSecurityHeaders || c.req.path.endsWith('/auth/passkeys/page')) && c.res.headers.has(key)) {
       return;
@@ -2651,6 +2659,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   }
 
   const accessToken = bearerToken;
+  if (!deploymentPolicy(c.env).builtinIds.includes('google')) return c.json({error:'auth_provider_not_enabled'},401);
   const googleUserInfo = await authService.verifyGoogleApiAccessToken(accessToken);
 
   if (!googleUserInfo) {
@@ -2674,6 +2683,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
 
   try {
     const existing = await userService.getUserByEmail(googleUserInfo.email);
+    if (existing?.provider === 'oidc') return c.json({error:'explicit_account_link_required'},403);
     if (existing) {
       resolvedUserId = existing.id;
       resolvedPublicUserId = existing.userId || existing.id; // Use public UUID if available
@@ -2772,7 +2782,8 @@ const normalizeCustomOauthRedirectUri = (parsed: URL): string =>
 const isAllowedOauthRedirectUri = (redirectUri: string, env: Env): boolean => {
   try {
     const parsed = new URL(redirectUri);
-    const matchesAllowedOrigin = [`https://console.${env.DOMAIN_NAME || 'aglit.ai'}`, ...ALLOWED_OAUTH_REDIRECT_ORIGINS].some(
+    const configuredOrigin = env.AGLIT_APP_ORIGIN ? secureAuthUrl(env.AGLIT_APP_ORIGIN,deploymentPolicy(env).allowLoopback).origin : null;
+    const matchesAllowedOrigin = [configuredOrigin, `https://console.${env.DOMAIN_NAME || 'aglit.ai'}`, ...ALLOWED_OAUTH_REDIRECT_ORIGINS].filter((value): value is string => Boolean(value)).some(
       allowedOrigin => new URL(allowedOrigin).origin === parsed.origin
     );
     if (matchesAllowedOrigin) {
@@ -2989,6 +3000,13 @@ const deriveEmailLoginNames = (email: string): { firstName: string; lastName: st
 };
 
 app.use('*', createDefaultDenyAuthMiddleware(USER_WORKER_PUBLIC_ROUTES, requireAuth));
+app.use('*', async (c,next) => {
+  const policy = deploymentPolicy(c.env);
+  if ((/^(?:\/api\/users)?\/auth\/email\//.test(c.req.path) && !policy.builtinIds.includes('email')) ||
+      (policy.selfHosted && /^(?:\/api\/users)?\/refresh-token$/.test(c.req.path) && policy.builtinIds.length===0))
+    return c.json({error:'use_configured_auth_provider'},403);
+  return next();
+});
 app.use('*', gatePasskeyLogin);
 app.get('/auth/passkeys/page', handlePasskeyPublic);
 app.post('/auth/passkeys/options', handlePasskeyPublic);
@@ -3411,6 +3429,8 @@ app.post('/auth/email/verify-code', async c => {
     }
 
 
+    const emailAdapter = accountAuthProviders(c.env, async id => {
+      if (id !== 'email') throw new AuthProviderError('auth_provider_mismatch');
     try {
       await verifyEmailLoginChallengeCode(c.env, normalizedEmail, normalizedCode, resolveClientIp(c.req));
     } catch (error) {
@@ -3418,9 +3438,15 @@ app.post('/auth/email/verify-code', async c => {
       throw error;
     }
 
+      return {provider:'email',userEmail:normalizedEmail,userId:normalizedEmail};
+    }).get('email');
+    const emailIdentity = await emailAdapter.authenticate({flow:'native',payload:{email:normalizedEmail,code:normalizedCode}});
+    if (emailIdentity instanceof Response) return emailIdentity;
+
     const userService = c.get('userService');
     const authService = c.get('authService');
     let user = await userService.getUserByEmail(normalizedEmail);
+    if (user?.provider === 'oidc') return c.json({error:'explicit_account_link_required'},409);
     if (!user) {
       if (!await accountLoginAllowed(c.env, normalizedEmail))
         return c.json({ error: 'Invitation required', message: 'Your email was verified. You need an invitation to create an Aglit account.' }, 403);
@@ -3470,6 +3496,7 @@ app.post('/auth/email/verify-code', async c => {
       201
     );
   } catch (error) {
+    if (error instanceof AuthProviderError) return c.json({error:error.code},error.status);
     console.error('Email login code verification error:', error);
     return c.json(
       {
@@ -3497,6 +3524,7 @@ app.post('/create-with-oauth', async c => {
     const authService = c.get('authService');
     const userService = c.get('userService');
 
+    const verifyNative = async (): Promise<AccountAuthIdentity | Response> => {
     // Resolve user info based on provider
     let userEmail: string;
     let userId: string;
@@ -3584,7 +3612,7 @@ app.post('/create-with-oauth', async c => {
           const appleRedirectUri =
             tokenExchangeClientId === getAppleMobileBundleId(c.env)
               ? undefined
-              : requestBody.redirectUri || `https://console.${c.env.DOMAIN_NAME || 'aglit.ai'}/auth/apple/callback`;
+              : requestBody.redirectUri || `${c.env.AGLIT_APP_ORIGIN || `https://console.${c.env.DOMAIN_NAME || 'aglit.ai'}`}/auth/apple/callback`;
 
           const tokenResult = await authService.exchangeAppleAuthorizationCode(
             authorizationCode,
@@ -4131,6 +4159,15 @@ app.post('/create-with-oauth', async c => {
       );
     }
 
+    return { provider, userEmail, userId, firstName, lastName, accessToken, refreshToken, expiresIn, scopes,
+      appleSignInClientId, xUsername, usedNativeGoogleLoginIdentityToken };
+    };
+    const providerAdapter = accountAuthProviders(c.env, async () => verifyNative()).get(requestBody.provider);
+    const authenticated = await providerAdapter.authenticate({flow:'native',payload:requestBody});
+    if (authenticated instanceof Response) return authenticated;
+    let { provider, userEmail, userId, firstName, lastName, accessToken, refreshToken, expiresIn, scopes,
+      appleSignInClientId, xUsername, usedNativeGoogleLoginIdentityToken } = authenticated;
+
     // ==================== Common User Creation/Update Logic =============
     const normalizedUserEmail = normalizeEmailAddress(userEmail);
     if (!normalizedUserEmail) {
@@ -4149,6 +4186,7 @@ app.post('/create-with-oauth', async c => {
     // Check if user already exists
     let user = await userService.getUserByEmail(userEmail);
     const userAlreadyExists = !!user;
+    if (user?.provider === 'oidc') return c.json({error:'explicit_account_link_required'},409);
 
     if (!user) {
       // Create new user
@@ -4567,8 +4605,8 @@ app.post('/create-with-oauth', async c => {
     const sessionCookie = `${authService.getSessionCookieName()}=${authService.toSessionCookieValue(session)}; ${hostSessionOptions}`;
     const csrfCookie = `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${hostCsrfOptions}`;
 
-    infoLog('🍪 [OAuth] Setting session cookie:', sessionCookie);
-    infoLog('🍪 [OAuth] Setting CSRF cookie:', csrfCookie);
+    infoLog('🍪 [OAuth] Setting host-scoped session cookie');
+    infoLog('🍪 [OAuth] Setting CSRF cookie');
 
     c.header('Set-Cookie', sessionCookie);
     c.header('Set-Cookie', csrfCookie, { append: true });
@@ -4630,6 +4668,7 @@ app.post('/create-with-oauth', async c => {
 
     return c.json(response, 201);
   } catch (error) {
+    if (error instanceof AuthProviderError) return c.json({error:error.code},error.status);
     console.error('OAuth create user error:', error);
     return c.json(
       {
@@ -5849,6 +5888,19 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
  * GET /me/devices
  * List all registered devices for the user.
  */
+// Account folder metadata never stores absolute paths or file contents.
+const accountFolderHandler = (save: boolean) => async (c: WorkerContext) => {
+  const user=c.get('authenticatedUser') as AuthenticatedContextUser|undefined;
+  if(!user?.id||!extractBearerCredential(c.req.raw.headers))return c.json({error:'auth_required'},401);
+  const auth=c.get('authContext') as AuthContext|undefined;
+  if(auth?.actor&&auth?.subject&&auth.actor.id!==auth.subject.id)return c.json({error:'account_owner_required'},403);
+  const record=await c.env.USER_TUNNELS.get(user.id,'json') as UserTunnelRecord|null;
+  const ids=await accountFolderDeviceIds(c.env,user.id,user.email,record?getEnabledDevices(record).map(d=>d.deviceId):[]);
+  return save?saveAccountFolder(c,user.id,ids):listAccountFolders(c,user.id,ids);
+};
+app.get('/me/folder-sync/groups', requireAuth, accountFolderHandler(false));
+app.put('/me/folder-sync/groups/:groupId', requireAuth, accountFolderHandler(true));
+
 app.get('/me/devices', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;

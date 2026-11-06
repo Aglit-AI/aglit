@@ -314,13 +314,18 @@
         var development = !!document.querySelector('script[type="module"][src*="/@vite/client"]');
         var startupFinished = false;
         var inspectedFailedModule = false;
+        var startupFailed = false;
+        var stopDevelopmentProgress = function() {};
         function developmentError(error, source) {
           if (!development || startupFinished) return;
+          startupFailed = true;
+          stopDevelopmentProgress();
           var detail = String(error && (error.stack || error.message) || error || 'Module load failed');
           detail = detail.replace(/https?:\/\/[^\s"'<>]+/g, function(value) {
             try { var url = new URL(value); return url.origin + url.pathname; } catch (_) { return '[URL]'; }
           }).slice(0, 6000);
           var panel = document.getElementById('aglit-development-startup-error');
+          if (panel && !document.getElementById('aglit-development-startup-details')) { panel.remove(); panel = null; }
           if (!panel) {
             panel = document.createElement('section');
             panel.id = 'aglit-development-startup-error';
@@ -408,6 +413,7 @@
 
         window.__AGLIT_REQUEST_STARTUP_HIDE__ = function() {
           startupFinished = true;
+          stopDevelopmentProgress();
           var errorPanel = document.getElementById('aglit-development-startup-error');
           if (errorPanel) errorPanel.remove();
           hideStartupScreen();
@@ -424,15 +430,83 @@
         });
         if (development && startupRoot) startupObserver.observe(startupRoot, { childList: true });
 
-        window.setTimeout(function() {
-          var root = document.getElementById('root');
-          if (root && root.hasChildNodes()) {
-            hideStartupScreen();
-          } else {
-            showStartupFailure('Aglit is taking longer than usual to load. You can wait or reload.');
-            developmentError('Startup did not finish within 15 seconds. Check the Metro/Vite connection, then retry.');
+        if (development) {
+          // Module downloads have no known total. Report measured completions
+          // and bytes instead of inventing a percentage or failing on a clock.
+          var progressPanel = document.createElement('section');
+          progressPanel.id = 'aglit-development-startup-progress';
+          progressPanel.setAttribute('role', 'status');
+          progressPanel.style.cssText = 'position:fixed;inset:0;z-index:2147483647;overflow:auto;background:#fbfbfc;color:#171717;padding:64px 24px;box-sizing:border-box;font:16px system-ui';
+          var progressTitle = document.createElement('h1');
+          progressTitle.textContent = 'Loading development screen';
+          progressTitle.style.cssText = 'font-size:24px;margin:0 0 20px';
+          var progressStage = document.createElement('p');
+          var progressCounts = document.createElement('p');
+          progressCounts.style.cssText = 'font-variant-numeric:tabular-nums;color:#475569';
+          var progressNote = document.createElement('p');
+          progressNote.textContent = 'Downloads appear as each file completes. Loading will continue until the screen opens or an error occurs.';
+          progressNote.style.cssText = 'font-size:14px;line-height:1.5;color:#64748b';
+          var progressRetry = document.createElement('button');
+          progressRetry.textContent = 'Reload';
+          progressRetry.style.cssText = 'font:600 15px system-ui;padding:12px 20px;background:#171717;color:#fff;border:0;border-radius:10px;margin-top:16px';
+          progressRetry.onclick = function() { location.reload(); };
+          progressPanel.append(progressTitle, progressStage, progressCounts, progressNote, progressRetry);
+          document.body.appendChild(progressPanel);
+          var completedFiles = 0, transferredBytes = 0, cachedFiles = 0;
+          function recordDownload(entry) {
+            var url;
+            try { url = new URL(entry.name); } catch (_) { return; }
+            if (url.origin !== location.origin ||
+                !(/\.(?:[cm]?js|tsx?|jsx|css)$/.test(url.pathname) ||
+                  /\/(?:@fs|@id|@vite|src|node_modules)\//.test(url.pathname))) return;
+            completedFiles++;
+            transferredBytes += entry.transferSize || 0;
+            if (!entry.transferSize && entry.decodedBodySize > 0) cachedFiles++;
           }
-        }, startupTimeoutMs);
+          function updateProgress() {
+            if (startupFinished || startupFailed) return;
+            var stage = window.__AGLIT_MAIN_STAGE__ || '';
+            progressStage.textContent = navigator.onLine === false ? 'Offline · waiting for a connection' :
+              stage === 'after-root-render-call' ? 'Opening the screen' :
+              stage ? 'Starting the screen' : 'Downloading screen modules from Agle';
+            var bytes = transferredBytes >= 1048576 ?
+              (transferredBytes / 1048576).toFixed(1) + ' MB' : transferredBytes >= 1024 ?
+              (transferredBytes / 1024).toFixed(1) + ' KB' : transferredBytes + ' B';
+            progressCounts.textContent = completedFiles + (completedFiles === 1 ? ' file completed · ' : ' files completed · ') +
+              (transferredBytes ? bytes + ' transferred' : 'download size not reported') +
+              (cachedFiles ? ' · ' + cachedFiles + ' from cache' : '');
+          }
+          var downloadObserver;
+          if (typeof PerformanceObserver !== 'undefined') {
+            try {
+              downloadObserver = new PerformanceObserver(function(list) {
+                list.getEntries().forEach(recordDownload); updateProgress();
+              });
+              downloadObserver.observe({ type: 'resource', buffered: true });
+            } catch (_) {
+              if (downloadObserver) downloadObserver.disconnect();
+              downloadObserver = null;
+            }
+          }
+          if (!downloadObserver) performance.getEntriesByType('resource').forEach(recordDownload);
+          var progressTimer = window.setInterval(updateProgress, 1000);
+          window.addEventListener('online', updateProgress);
+          window.addEventListener('offline', updateProgress);
+          stopDevelopmentProgress = function() {
+            clearInterval(progressTimer);
+            if (downloadObserver) downloadObserver.disconnect();
+            window.removeEventListener('online', updateProgress);
+            window.removeEventListener('offline', updateProgress);
+            progressPanel.remove();
+          };
+          updateProgress();
+        } else {
+          window.setTimeout(function() {
+            var root = document.getElementById('root');
+            if (root && root.hasChildNodes()) hideStartupScreen();
+            else showStartupFailure('Aglit is taking longer than usual to load. You can wait or reload.');
+          }, startupTimeoutMs);
+        }
       })();
     </script>
     <script>

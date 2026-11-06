@@ -1,0 +1,23 @@
+{
+  "publicOrigin": "https://aglit.example.com",
+  "port": 59090,
+  "allowedLoginDomains": [
+    "example.com"
+  ],
+  "authProviders": [
+    {
+      "id": "company-google",
+      "type": "oidc",
+      "displayName": "Company Google account",
+      "iconUrl": "https://aglit.example.com/company-google-icon.png",
+      "issuer": "https://accounts.google.com",
+      "clientId": "replace-with-your-google-web-client-id.apps.googleusercontent.com",
+      "clientSecretEnv": "AUTH_GOOGLE_CLIENT_SECRET",
+      "tokenEndpointAuthMethod": "client_secret_post",
+      "trustedEndpointOrigins": [
+        "https://oauth2.googleapis.com",
+        "https://www.googleapis.com"
+      ]
+    }
+  ]
+}

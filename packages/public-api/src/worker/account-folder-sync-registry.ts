@@ -1,0 +1,64 @@
+import type { Context } from 'hono';
+import type { PublicApiSchemaRequestBody, PublicApiSchemaResponseBody } from '@aglit-ai/types/generated/public-api-types';
+import { enrolledComputerIdentity } from './computer-identity';
+import { accountTeams } from './team-access-catalog';
+export type AccountFolderGroupInput = PublicApiSchemaRequestBody<'/api/users/me/folder-sync/groups/{groupId}', 'put'>;
+export type AccountFolderRegistry = PublicApiSchemaResponseBody<'/api/users/me/folder-sync/groups', 'get'>;
+export type AccountFolderGroup = AccountFolderRegistry['groups'][number];
+export const accountFolderKey = (owner: string, group: string) => 'folder-sync:v1:'+encodeURIComponent(owner)+':'+group;
+const uuid = (v: unknown): v is string => typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v);
+const id = (v: unknown): v is string => typeof v==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v);
+const exact = (v: unknown, keys: string[]): v is Record<string, any> => !!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>keys.includes(k));
+export function validAccountFolderGroup(v: unknown): v is AccountFolderGroupInput {
+  if(!exact(v,['name','employee_id','enabled','deleted','source','excludes'])||typeof v.name!=='string'||!v.name.trim()||v.name.length>100||
+    !id(v.employee_id)||typeof v.enabled!=='boolean'||typeof v.deleted!=='boolean'||!Array.isArray(v.excludes)||v.excludes.length>64||
+    v.excludes.some((p:unknown)=>typeof p!=='string'||!p||p.length>200||p.includes('\\')||p.split('/').includes('..')))return false;
+  const s=v.source;
+  return exact(s,['device_id','agent_id','folder_id','identity_fingerprint','workspace_id'])&&
+    typeof s.device_id==='string'&&/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s.device_id)&&id(s.agent_id)&&id(s.folder_id)&&
+    typeof s.identity_fingerprint==='string'&&/^[a-f0-9]{64}$/.test(s.identity_fingerprint)&&
+    (s.workspace_id===undefined||id(s.workspace_id));
+}
+// Owned teams contribute enrolled originals; membership in somebody else's team does not.
+export async function accountFolderDeviceIds(env: Parameters<typeof accountTeams>[0], ownerId: string, email: string | undefined, personal: string[]): Promise<string[]> {
+  const ids=new Set(personal);
+  if(email)for(const team of await accountTeams(env,{userId:ownerId,email}))
+    if(team.ownerUserId===ownerId)for(const id of team.deviceIds)ids.add(id);
+  return [...ids];
+}
+export async function accountFolderRoster(c: Context, ownerId: string, ids: string[]) {
+  const devices: AccountFolderRegistry['devices']=[];
+  for(let offset=0;offset<ids.length;offset+=20){
+    const rows=await Promise.all(ids.slice(offset,offset+20).map(device=>enrolledComputerIdentity(c.env,device,{requireEnabled:true})));
+    for(const row of rows)if(row?.ownerUserId===ownerId)devices.push({device_id:row.deviceId,public_key:row.publicKey,identity_fingerprint:row.publicKeyFingerprint});
+  }
+  return devices;
+}
+export async function listAccountFolders(c: Context, ownerId: string, ids: string[]) {
+  const groups: AccountFolderRegistry['groups']=[],prefix=accountFolderKey(ownerId,'');let cursor:string|undefined;
+  do {
+    const page=await c.env.USER_TUNNELS.list({prefix,cursor});
+    const rows=await Promise.all(page.keys.map((k:{name:string})=>c.env.USER_TUNNELS.get(k.name,'json')));
+    for(const row of rows)if(row&&uuid(row.id)&&validAccountFolderGroup(Object.fromEntries(Object.entries(row).filter(([k])=>!['id','updated_at'].includes(k)))))groups.push(row);
+    cursor=page.list_complete?undefined:page.cursor;
+  }while(cursor);
+  return c.json({groups,devices:await accountFolderRoster(c,ownerId,ids)});
+}
+export async function saveAccountFolder(c: Context, ownerId: string, ids: string[]) {
+  const groupId=c.req.param('groupId');
+  if(!uuid(groupId)||Object.keys(c.req.query()).length)return c.json({error:'invalid_folder_group'},400);
+  const reader=c.req.raw.body?.getReader();if(!reader)return c.json({error:'invalid_folder_group'},400);
+  let size=0;const chunks:Uint8Array[]=[];
+  try{for(;;){const n=await reader.read();if(n.done)break;size+=n.value.length;if(size>32768)return c.json({error:'folder_metadata_too_large'},413);chunks.push(n.value);}}
+  finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
+  let input:unknown;
+  try{const bytes=new Uint8Array(size);let p=0;for(const b of chunks){bytes.set(b,p);p+=b.length;}input=JSON.parse(new TextDecoder().decode(bytes));}catch{return c.json({error:'invalid_folder_group'},400);}
+  if(!validAccountFolderGroup(input))return c.json({error:'invalid_folder_group'},400);
+  const roster=await accountFolderRoster(c,ownerId,ids),source=roster.find(d=>d.device_id===input.source.device_id);
+  if(!source||source.identity_fingerprint!==input.source.identity_fingerprint)return c.json({error:'original_source_owner_required'},403);
+  const key=accountFolderKey(ownerId,groupId),previous=await c.env.USER_TUNNELS.get(key,'json');
+  if(previous&&(JSON.stringify(previous.source)!==JSON.stringify(input.source)||previous.employee_id!==input.employee_id))return c.json({error:'create_new_group_for_new_source'},409);
+  const group:AccountFolderGroup={...input,id:groupId,name:input.name.trim(),updated_at:new Date().toISOString()};
+  await c.env.USER_TUNNELS.put(key,JSON.stringify(group));
+  return c.json(group);
+}

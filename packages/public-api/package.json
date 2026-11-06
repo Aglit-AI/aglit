@@ -59,6 +59,7 @@
     "@simplewebauthn/server": "13.2.2",
     "fflate": "^0.8.3",
     "hono": "^4.13.14",
+    "jose": "6.2.3",
     "@aglit-ai/pipeline-app": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*"
   },

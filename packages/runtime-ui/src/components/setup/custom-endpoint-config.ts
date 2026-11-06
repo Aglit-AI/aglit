@@ -68,7 +68,7 @@ export function modelCatalogUrl(endpointUrl: string): string {
 export function readEndpointModels(catalog: any, capability: EndpointCapability): CustomEndpointModel[] {
   const source = catalog?.models?.[capability] ??
     (catalog?.object === 'list' && ['chat', 'vision'].includes(capability) ? catalog.data : []);
-  if (!Array.isArray(source) || source.length > 512) throw new Error('Invalid model catalog');
+  if (!Array.isArray(source)) throw new Error('Invalid model catalog');
   const seen = new Set<string>();
   return source.filter(model => capability !== 'vision' || catalog?.models?.vision || model?.supportsVision === true)
     .map(model => {

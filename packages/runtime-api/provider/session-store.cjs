@@ -572,6 +572,23 @@ class NativeSessionStore {
     }
     // Native host capability only: never mounted as an HTTP/tool action. Delivery is
     // durable and idempotent in the original conversation, including after restart.
+    // The host calls this only after the original target authenticates the exact task.
+    // Refresh presentation metadata, preserving audited tool arguments and result bytes.
+    async receiveDelegationTicket(sessionId, binding) {
+        if (!/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(binding.ticketId || '')) return;
+        const changed = [];
+        await this.mutate(() => {
+            for (const tool of this.entry(sessionId).conversation.toolExecutions) {
+                const saved = tool.metadata?.nativeDelegation;
+                if (saved?.deviceId !== binding.deviceId || saved.taskId !== binding.taskId || saved.ticketId === binding.ticketId) continue;
+                const employeeName = typeof binding.employeeName === 'string' && binding.employeeName.trim() ? binding.employeeName : saved.employeeName;
+                tool.metadata = {...tool.metadata,nativeDelegation:{...saved,ticketId:binding.ticketId,employeeName},
+                    ...(tool.metadata.taskMessage ? {taskMessage:{...tool.metadata.taskMessage,destinationLabel:`${employeeName} (${binding.ticketId})`}}:{})};
+                changed.push(clone(tool));
+            }
+        });
+        for (const tool of changed) this.emit(sessionId,'tool_complete',{data:tool});
+    }
     async receiveDelegationNotice(sessionId, message) {
         let added = false;
         await this.mutate(() => {
@@ -579,8 +596,16 @@ class NativeSessionStore {
             if (message.role !== 'system' || message.metadata?.reportedTaskCompletion !== true ||
                 message.metadata?.taskLifecycle?.action !== 'completed' || !message.id)
                 throw new Error('Invalid delegated completion notice');
-            if (conversation.messages.some(item => item.id === message.id)) return;
-            conversation.messages.push({...message, sessionId});
+            const index = conversation.messages.findIndex(item => item.id === message.id);
+            if (index >= 0) {
+                const previous = conversation.messages[index];
+                const before = previous.metadata?.taskLifecycle, after = message.metadata.taskLifecycle;
+                if (before?.taskId !== after.taskId || JSON.stringify(before?.navigation) !== JSON.stringify(after.navigation))
+                    throw new Error('Delegated completion identity changed');
+                if (before?.ticketId || !/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(after.ticketId || '')) return;
+                message = {...message, timestamp:previous.timestamp};
+                conversation.messages[index] = {...message,sessionId};
+            } else conversation.messages.push({...message, sessionId});
             conversation.lastActivity = new Date(); added = true;
         });
         if (added) this.emit(sessionId, 'message_added', {message: clone({...message, sessionId}), data: clone({...message, sessionId})});

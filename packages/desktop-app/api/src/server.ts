@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { createLocalModelConnectionsRouter } from './routers/local-model-connections-router';
 import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
 /**
@@ -88,9 +89,11 @@ export interface ServerInstance {
 
 export interface RouterHotSwap {
   wrapRouter: (path: string, router: any, name: string) => any;
+  registerFactory?: (entry: RouterFactoryEntry) => void;
 }
 
 export interface RouterFactoryEntry {
+  sourceFile: string;
   path: string;
   name: string;
   aliases?: string[];
@@ -192,32 +195,32 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildWorkspaceRouter = () => createWorkspaceRouter(undefined, { prefix: 'workspaces' });
 
   return [
-    { path: '/models', name: 'Local Model Settings', build: () => createLocalModelConnectionsRouter(storageManager) },
-    { path: '/sessions', name: 'Sessions', aliases: ['/api/sessions'], build: buildSessionsRouter },
-    { path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },
-    { path: '/user/settings', name: 'User Settings', build: buildUserSettingsRouter },
-    { path: '/user', name: 'User', build: buildUserRouter },
-    { path: '/oauth', name: 'OAuth', build: buildOauthRouter },
-    { path: '/subscriptions', name: 'Subscription', build: buildSubscriptionRouter },
-    { path: '/public', name: 'Public API', build: buildPublicApiRouter },
-    { path: '/remote-user-access', name: 'Remote User Access', build: buildRemoteUserAccessRouter },
-    { path: '/me/push', name: 'Push Notifications', build: buildPushNotificationRouter },
-    { path: '/system/setup', name: 'Setup', aliases: ['/setup'], build: buildSetupRouter },
-    { path: '/workspaces', name: 'Workspaces', build: buildWorkspaceRouter },
-    { path: '/system', name: 'System', build: buildSystemRouter },
-    { path: '/remote-access', name: 'Remote Access', build: buildRemoteAccessRouter },
-    { path: '/desktop-sessions', name: 'Desktop Session', build: buildDesktopSessionRouter },
-    { path: '/chats', name: 'Chats', build: buildChatsRouter },
-    { path: '/api/chats', name: 'Chats (API compatibility)', build: buildChatsRouter },
-    { path: '/assets', name: 'Private Assets', build: () => buildSessionAssetsRouter('assets') },
-    { path: '/session-assets', name: 'Session Assets', build: buildSessionAssetsRouter },
+    { sourceFile: path.join(__dirname, 'routers/local-model-connections-router.ts'), path: '/models', name: 'Local Model Settings', build: () => createLocalModelConnectionsRouter(storageManager) },
+    { sourceFile: path.join(__dirname, 'routers/sessions-router.ts'), path: '/sessions', name: 'Sessions', aliases: ['/api/sessions'], build: buildSessionsRouter },
+    { sourceFile: path.join(__dirname, 'routers/agent-router.ts'), path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },
+    { sourceFile: path.join(__dirname, 'routers/user-settings-router.ts'), path: '/user/settings', name: 'User Settings', build: buildUserSettingsRouter },
+    { sourceFile: path.join(__dirname, 'routers/user-tools-router.ts'), path: '/user', name: 'User', build: buildUserRouter },
+    { sourceFile: path.join(__dirname, 'routers/user-oauth-router.ts'), path: '/oauth', name: 'OAuth', build: buildOauthRouter },
+    { sourceFile: path.join(__dirname, 'routers/subscription-router.ts'), path: '/subscriptions', name: 'Subscription', build: buildSubscriptionRouter },
+    { sourceFile: path.join(__dirname, 'routers/public-api-router.ts'), path: '/public', name: 'Public API', build: buildPublicApiRouter },
+    { sourceFile: path.join(__dirname, 'routers/remote-user-access-router.ts'), path: '/remote-user-access', name: 'Remote User Access', build: buildRemoteUserAccessRouter },
+    { sourceFile: path.join(__dirname, 'routers/push-notification-router.ts'), path: '/me/push', name: 'Push Notifications', build: buildPushNotificationRouter },
+    { sourceFile: path.join(__dirname, 'routers/setup-router.ts'), path: '/system/setup', name: 'Setup', aliases: ['/setup'], build: buildSetupRouter },
+    { sourceFile: path.join(__dirname, 'routers/workspaces-router.ts'), path: '/workspaces', name: 'Workspaces', build: buildWorkspaceRouter },
+    { sourceFile: path.join(__dirname, 'routers/system-router.ts'), path: '/system', name: 'System', build: buildSystemRouter },
+    { sourceFile: path.join(__dirname, 'routers/remote-access-management-router.ts'), path: '/remote-access', name: 'Remote Access', build: buildRemoteAccessRouter },
+    { sourceFile: path.join(__dirname, 'routers/desktop-session-router.ts'), path: '/desktop-sessions', name: 'Desktop Session', build: buildDesktopSessionRouter },
+    { sourceFile: path.join(__dirname, 'routers/chats-router.ts'), path: '/chats', name: 'Chats', build: buildChatsRouter },
+    { sourceFile: path.join(__dirname, 'routers/chats-router.ts'), path: '/api/chats', name: 'Chats (API compatibility)', build: buildChatsRouter },
+    { sourceFile: path.join(__dirname, 'routers/session-assets-router.ts'), path: '/assets', name: 'Private Assets', build: () => buildSessionAssetsRouter('assets') },
+    { sourceFile: path.join(__dirname, 'routers/session-assets-router.ts'), path: '/session-assets', name: 'Session Assets', build: buildSessionAssetsRouter },
     {
-      path: '/session-live-streams',
+      sourceFile: path.join(__dirname, 'routers/session-live-stream-router.ts'), path: '/session-live-streams',
       name: 'Session Live Streams',
       build: buildSessionLiveStreamRouter,
     },
-    { path: '/terminal/sessions', name: 'Terminal Sessions', build: buildTerminalSessionsRouter },
-    { path: '/performance', name: 'Performance Metrics', build: buildPerformanceMetricsRouter },
+    { sourceFile: path.join(__dirname, 'routers/terminal-sessions-router.ts'), path: '/terminal/sessions', name: 'Terminal Sessions', build: buildTerminalSessionsRouter },
+    { sourceFile: path.join(__dirname, 'routers/performance-metrics-router.ts'), path: '/performance', name: 'Performance Metrics', build: buildPerformanceMetricsRouter },
   ];
 }
 
@@ -615,7 +618,10 @@ export async function createApp(
   // Mount all routers
   const routerFactories = buildRouterFactories(services);
   routerFactories.forEach(entry => {
-    const router = entry.build();
+    options.hotSwap?.registerFactory?.(entry);
+    const router = options.hotSwap
+      ? RouteRegistry.getInstance().withRegistrationOwner(entry.sourceFile, entry.build)
+      : entry.build();
     mountRouter(entry.path, router, entry.name);
     entry.aliases?.forEach(alias => {
       mountRouter(alias, router, `${entry.name} (alias)`);

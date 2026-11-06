@@ -96,7 +96,7 @@ async function main() {
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || !/^[a-f0-9]{64}$/.test(values.fingerprint ?? '') || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND].');
   if (values['two-factor'] !== undefined && values['two-factor'] !== 'on')
     throw Error('Security codes are required and cannot be disabled.');
-  if (installation.development && !['ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','rename','console','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !['ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
   if (values.channel !== undefined && !['latest', 'canary', 'embedded'].includes(values.channel)) throw Error('Update channel must be latest, canary or embedded');

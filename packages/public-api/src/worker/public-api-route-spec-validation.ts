@@ -135,6 +135,7 @@ export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
     'POST /api/device-recovery/poll',
     'POST /api/device-recovery/result',
     'POST /api/devices/heartbeat',
+    'GET /api/devices/relay',
     'POST /api/demo-requests',
     'POST /auth/apple/callback',
     'POST /auth/session/sync',

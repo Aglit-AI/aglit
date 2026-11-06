@@ -10,7 +10,7 @@ export async function customModelConnections(deps: {
 }): Promise<LocalModelConnection[]> {
   await deps.assertOwner();
   const endpoints = await deps.readEndpoints();
-  if (!Array.isArray(endpoints) || endpoints.length > 32) throw Error('Custom endpoint registry unavailable');
+  if (!Array.isArray(endpoints)) throw Error('Custom endpoint registry unavailable');
   return endpoints.filter(endpoint => endpoint.id !== 'aglit-model-proxy' && endpoint.capabilities.includes('chat')).map((endpoint): LocalModelConnection => {
     if (!/^[A-Za-z0-9._-]{1,140}$/.test(endpoint.id)) throw Error('Invalid saved endpoint');
     const url = new URL(endpoint.endpointUrl);
@@ -18,7 +18,7 @@ export async function customModelConnections(deps: {
     url.pathname = url.pathname.replace(/\/+$/,'').replace(/\/v1$/,'')+'/v1/responses';
     const signature = createHash('sha256').update(JSON.stringify(endpoint)).digest('hex');
     const models = endpoint.models?.chat ?? [];
-    if (models.length > 512 || new Set(models.map(model => model.id)).size !== models.length) throw Error('Invalid saved endpoint models');
+    if (new Set(models.map(model => model.id)).size !== models.length) throw Error('Invalid saved endpoint models');
     const live = async () => {
       await deps.assertOwner();
       const current = (await deps.readEndpoints()).find(value => value.id === endpoint.id);

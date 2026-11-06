@@ -1,3 +1,4 @@
+import { deploymentPolicy } from '../auth/deployment';
 import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
 /** Native stores and Stripe own billing. All routes inherit the parent consolidated human authentication. */
 import { stripeWebCheckout, stripeWebPortal, stripeWebWebhook } from './stripe-web-billing';
@@ -10,6 +11,7 @@ import { billingState, mobileSubscriptionStatus, verifyStoreSubscription, verify
 const app = new Hono<{ Bindings: MobileBillingEnv; Variables: { authContext?: unknown } }>();
 app.use('*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
+  if (deploymentPolicy(c.env).billing === 'disabled') return c.json({error:'billing_disabled'},404);
   if (c.req.path === '/api/subscriptions/webhook' && c.req.method === 'POST') return next();
   if (!getTeamManagementActor(c)) return c.json({ error: 'Use your own signed-in account' }, 401);
   return next();

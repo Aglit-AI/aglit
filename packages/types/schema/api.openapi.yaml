@@ -286,24 +286,13 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [taskId]
-              properties:
-                taskId: { type: string, format: uuid }
+            schema: { $ref: 'runtime-api.openapi.yaml#/components/schemas/TeamTaskTicketInput' }
       responses:
         '200':
           description: Reserved team ticket or explicit unavailability
           content:
             application/json:
-              schema:
-                type: object
-                required: [available]
-                properties:
-                  available: { type: boolean }
-                  ticketId: { type: string }
-                  ticketNumber: { type: integer, minimum: 1 }
+              schema: { $ref: 'runtime-api.openapi.yaml#/components/schemas/TeamTaskTicketResult' }
         '400':
           description: Invalid task identity
         '401':
@@ -7351,7 +7340,7 @@ components:
 
     OAuthProvider:
       type: string
-      enum: [google, apple, facebook, x, microsoft, email]
+      enum: [google, apple, facebook, x, microsoft, email, oidc]
       description: OAuth provider type
 
     Plan:

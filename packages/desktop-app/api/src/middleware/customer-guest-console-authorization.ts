@@ -134,6 +134,18 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const configuration=local?await storage.get('customer-local-guest-configuration-v1','agent'):null;
   const managed=!local && managedRuntimeRegistry.filter(entry=>entry.deviceId===deviceId).length===1
     ? await resolveKeyBoundEmployeeScope(storage,deviceId):null;
+  // Registry SDK reads/writes use the same native personal-owner capability as
+  // the authenticated tunnel. Do not make unrelated guest-console tools public.
+  if (!local && !managed && ['getAgentDevices', 'attachAgentDevice'].includes(operationId)) {
+    const personal = await customerPhoneScope(storage, params.agentId);
+    if (personal) {
+      await personal.scope.assertCurrent();
+      bindCustomerGuestConsoleReceipt(req, { agentId: personal.scope.agentId,
+        deviceId: personal.scope.primaryLaptopDeviceId, workspaceId: personal.scope.workspaceId,
+        assertCurrent: personal.scope.assertCurrent, canReadSession: () => false, canReadTask: () => false });
+      return;
+    }
+  }
   if(local && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)))throw Error('Configured guest owner required');
   if(!local && !managed)throw Error('Key-bound managed guest required');
   const receipt=local?configuration as {agentId:string}:managed!;
@@ -301,6 +313,17 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(originalHostVmControl&&!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw new CustomerGuestToolInputError();
     // SDK custody and the current enrolled native owner authorize this device read.
     // Session/source hints grant nothing, and readiness must not create a chat.
+    // Settings tools replace the already-admitted device settings APIs. They use
+    // the same native owner receipt, not a fabricated chat or a source/user hint.
+    const nativeSettingsControl=!managed&&payload.params.name==='p1_system'&&
+      ['model_proxy_read','model_proxy','get_agent_settings','update_agent_settings'].includes(toolAction);
+    if(nativeSettingsControl){
+      if(params.agentId!==receipt.agentId||payload.context?.agentId!==receipt.agentId||
+         payload.params.arguments.agent_id!==undefined&&payload.params.arguments.agent_id!==receipt.agentId||
+         payload.profiles!==undefined||!validateGeneratedToolInput('p1_system',payload.params.arguments).ok)
+        throw Error('Original native settings scope required');
+      await receipt.assertCurrent();
+    }
     const localDeviceMetrics=local&&!managed&&payload.params.name==='p1_system'&&toolAction==='computer_metrics';
     if(localDeviceMetrics){
       const sessionId=payload.context?.sessionId;
@@ -434,7 +457,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       }
     }
 
-    if(!managed&&!nativeCustomerControl&&!localDeviceMetrics&&payload.params.name==='p1_system' &&
+    if(!managed&&!nativeCustomerControl&&!nativeSettingsControl&&!localDeviceMetrics&&payload.params.name==='p1_system' &&
        (toolAction!=='host_vm_control'||!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok))
       throw Error('Canonical original host VM action required');
     const scopedResultRead=!!(managed||nativeCustomerControl)&&payload.params.name==='p1_system'&&
@@ -460,10 +483,10 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(!managed&&payload.params.name==='p1_task' && !['create','update','delete','clone','list','get','run','pause_until','resume','cancel','continue','list_runs','get_run','get_active_count','list_pending_approvals','approve_pending_tool','reject_pending_tool','create_ephemeral_browser_link_task','create_ephemeral_native_link_task','create_ephemeral_play_music_task','create_ephemeral_play_video_task'].includes(toolAction))throw Error('This task action needs additional native scope implementation');
     if(!managed&&payload.params.name==='p1_chat' && (!['send_message','queue_message','view','set_agent_mode','set_voice_mode','set_provider_settings','get','rename','delete'].includes(toolAction) || payload.params.arguments.agent_id!==receipt.agentId))throw Error('Original scoped chat action required');
     if(!managed&&payload.params.name==='p1_approvals' && typeof payload.params.arguments.sessionId!=='string')throw Error('Original approval chat required');
-    for(const [name,allowed]of Object.entries({context:['sessionId','agentId','userHidden'],_meta:['sessionId','conversationSessionId','stream','source','persistExecution','terminalSessionId',...(managed||nativeCustomerControl||originalHostVmControl?['userId','sessionPath','conversationSessionPath','useDesktopApprovals','requestedToolExecutionId']:[])]})){
+    for(const [name,allowed]of Object.entries({context:['sessionId','agentId','userHidden'],_meta:['sessionId','conversationSessionId','stream','source','persistExecution','terminalSessionId',...(managed||nativeCustomerControl||nativeSettingsControl||originalHostVmControl?['userId','sessionPath','conversationSessionPath','useDesktopApprovals','requestedToolExecutionId']:[])]})){
       const value=payload[name];if(value!==undefined&&(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!allowed.includes(key))))throw Error('Closed native tool context required');
     }
-    if(managed||nativeCustomerControl||originalHostVmControl){
+    if(managed||nativeCustomerControl||nativeSettingsControl||originalHostVmControl){
       const meta=payload._meta??{};
       // These are existing harness audit/transport hints, never identity or approval grants.
       if(meta.userId!==undefined&&(typeof meta.userId!=='string'||meta.userId.length>256))throw Error('Bounded harness audit label required');

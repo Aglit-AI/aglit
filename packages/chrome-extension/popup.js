@@ -11,3 +11,19 @@ async function update(action) {
 }
 document.getElementById('connect').addEventListener('click', () => { void update('connect'); });
 void update('status');
+
+// Resolve the window before the click to preserve Chrome's direct user gesture.
+let codexWindowId;
+const codexButton = document.getElementById('codex');
+codexButton.disabled = true;
+void chrome.windows.getCurrent().then(current => {
+  codexWindowId = current.id;
+  codexButton.disabled = false;
+}).catch(() => { codexButton.textContent = 'Reopen the extension to use Codex'; });
+codexButton.addEventListener('click', () => {
+  void chrome.sidePanel.open({ windowId: codexWindowId }).then(() => {
+    window.close();
+  }).catch(() => {
+    document.getElementById('status').textContent = 'Codex could not open. Try reopening the extension.';
+  });
+});

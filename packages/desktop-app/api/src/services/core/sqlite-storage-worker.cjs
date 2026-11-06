@@ -801,6 +801,39 @@ const finishRuntimeRun = runTransaction(
 
 function executeTaskRuntime(action, payload) {
   const now = Number(payload.now || Date.now());
+  if (action === 'ticket.state') {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(payload.teamId || '') || !/^[A-Z][A-Z0-9]{1,11}$/.test(payload.prefix || '')) throw new Error('Invalid team ticket state');
+    const row = database.prepare('SELECT value FROM storage_entries WHERE namespace=? AND key=? AND deleted=0').get('team-task-tickets',`${payload.teamId}:counter`);
+    if (row) return {initialized:true,highWater:JSON.parse(row.value).nextNumber-1};
+    const task = Number(database.prepare(`SELECT COALESCE(MAX(CASE WHEN CAST(json_extract(value,'$.ticketNumber') AS INTEGER)>0 THEN CAST(json_extract(value,'$.ticketNumber') AS INTEGER) ELSE CAST(substr(json_extract(value,'$.ticketId'),instr(json_extract(value,'$.ticketId'),'-')+1) AS INTEGER) END),0) AS n FROM storage_entries
+      WHERE namespace IN ('tasks','managed-task-runtime') AND deleted=0 AND json_extract(value,'$.ticketId') LIKE ?`).get(payload.prefix+'-%').n);
+    const counter = Number(database.prepare("SELECT COALESCE(MAX(CAST(json_extract(value,'$.nextNumber') AS INTEGER)),1) AS n FROM storage_entries WHERE namespace='tasks' AND key LIKE 'counter:%' AND deleted=0").get().n)-1;
+    return {initialized:false,highWater:Math.max(task,counter)};
+  }
+  if (action === 'ticket.reserve') {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(payload.teamId || '') || !/^[A-Z][A-Z0-9]{1,11}$/.test(payload.prefix || '') ||
+        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(payload.taskId || '')) throw new Error('Invalid team ticket reservation');
+    const reserve = runTransaction(() => {
+      const namespace = 'team-task-tickets', key = `${payload.teamId}:task:${payload.taskId}`, counterKey = `${payload.teamId}:counter`;
+      const read = key => database.prepare('SELECT value FROM storage_entries WHERE namespace=? AND key=? AND deleted=0').get(namespace,key);
+      const saved = read(key);
+      if (saved) return JSON.parse(saved.value);
+      const counter = read(counterKey);
+      // Only bootstrap scans existing tickets; subsequent allocations use the indexed counter.
+      const highest = counter ? 0 : Number(database.prepare(`SELECT COALESCE(MAX(CASE WHEN CAST(json_extract(value,'$.ticketNumber') AS INTEGER)>0 THEN CAST(json_extract(value,'$.ticketNumber') AS INTEGER) ELSE CAST(substr(json_extract(value,'$.ticketId'),instr(json_extract(value,'$.ticketId'),'-')+1) AS INTEGER) END),0) AS n FROM storage_entries
+        WHERE namespace IN ('tasks','managed-task-runtime') AND deleted=0 AND json_extract(value,'$.ticketId') LIKE ?`).get(payload.prefix+'-%').n);
+      const historicalNext = counter ? 1 : Number(database.prepare("SELECT COALESCE(MAX(CAST(json_extract(value,'$.nextNumber') AS INTEGER)),1) AS n FROM storage_entries WHERE namespace='tasks' AND key LIKE 'counter:%' AND deleted=0").get().n);
+      const number = Math.max(counter ? JSON.parse(counter.value).nextNumber : 1, highest+1, historicalNext, counter ? 1 : Number(payload.seedNumber || 0)+1);
+      if (!Number.isSafeInteger(number) || number<1 || number>=Number.MAX_SAFE_INTEGER) throw new Error('Team ticket counter exhausted');
+      const receipt = {ticketId:`${payload.prefix}-${number}`,ticketNumber:number};
+      const put = database.prepare(`INSERT INTO storage_entries(namespace,key,value,deleted,updated_at) VALUES (?,?,?,0,?)
+        ON CONFLICT(namespace,key) DO UPDATE SET value=excluded.value,deleted=0,updated_at=excluded.updated_at`);
+      put.run(namespace,counterKey,JSON.stringify({nextNumber:number+1}),now);
+      put.run(namespace,key,JSON.stringify(receipt),now);
+      return receipt;
+    });
+    return reserve.immediate ? reserve.immediate() : reserve();
+  }
   if (action === 'follow-up.prepare') {
     database.prepare(`INSERT INTO chat_follow_up_dispatch
       (id, session_id, payload, available_at, created_at) VALUES (?, ?, ?, ?, ?)

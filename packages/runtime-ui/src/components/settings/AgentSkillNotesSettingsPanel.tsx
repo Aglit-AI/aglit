@@ -1,6 +1,5 @@
+import { agentSettingsAction } from './agent-settings-action';
 import { useEffect, useRef, useState } from 'react';
-import { RuntimeApiEndpoint } from '@aglit-ai/types';
-import { getRuntimeAPI } from '../../api/runtime-api';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
 export function AgentSkillNotesSettingsPanel({ agentId, text, onSaved }: {
@@ -15,15 +14,10 @@ export function AgentSkillNotesSettingsPanel({ agentId, text, onSaved }: {
   const save = async () => {
     if (saving || text === undefined) return;
     const controller = new AbortController(); pending.current = controller;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
     setSaving(true); setError(null); setSaved(false);
     try {
-      await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_SKILLS, {
-        input: { agentId, text: draft }, transport: 'http', signal,
-      });
-      const { skills, agentId: savedAgentId } = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_SKILL_OVERVIEW, {
-        input: { agentId }, cache: 'no-store', signal,
-      });
+      await agentSettingsAction('skills',agentId,{text:draft});
+      const {skills,agentId:savedAgentId}=await agentSettingsAction('skills',agentId);
       if (controller.signal.aborted) return;
       if (savedAgentId !== agentId || skills.text !== draft) throw new Error('Saved skill instructions could not be verified. Reopen settings to check it.');
       onSaved(draft); setSaved(true);

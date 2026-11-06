@@ -196,4 +196,8 @@ exports.ROOT_COMPLETION_PROOF_SKILL = require('./completion-proof.cjs').ROOT_COM
 exports.ROOT_MUSIC_CREATION_SKILL = require('./music-creation.cjs').ROOT_MUSIC_CREATION_SKILL;
 exports.ROOT_TASK_EXPERIMENT_SKILL = require('./task-experiments.cjs').ROOT_TASK_EXPERIMENT_SKILL;
 exports.ROOT_PRIVATE_SITES_SKILL = require('./private-sites.cjs').ROOT_PRIVATE_SITES_SKILL;
-exports.ROOT_GENERAL_SKILLS = [exports.ROOT_PRIVATE_SITES_SKILL, exports.ROOT_TASK_EXPERIMENT_SKILL, exports.ROOT_MUSIC_CREATION_SKILL, exports.ROOT_COMPLETION_PROOF_SKILL, exports.ROOT_AGENT_CONFIGURATION_SKILL, exports.ROOT_EMPLOYEE_EMAIL_SKILL, exports.ROOT_CODING_SKILL, exports.ROOT_MANAGER_SKILL, exports.ROOT_DEVICE_MANAGEMENT_SKILL];
+exports.ROOT_CUSTOM_MODEL_ENDPOINT_SKILL = { id: 'custom_model_endpoints', name: 'Run and proxy local model endpoints', description: 'Register local custom chat endpoints that handle their own provider authentication and verify real model proxy requests.', kind: 'general', tags: ['model', 'proxy', 'endpoint', 'local', 'authentication'], content: require('node:fs').readFileSync(require('node:path').join(__dirname, 'skills/custom-model-endpoints/SKILL.md'), 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim(), actions: [] };
+exports.ROOT_GENERAL_SKILLS = [exports.ROOT_CUSTOM_MODEL_ENDPOINT_SKILL, exports.ROOT_PRIVATE_SITES_SKILL, exports.ROOT_TASK_EXPERIMENT_SKILL, exports.ROOT_MUSIC_CREATION_SKILL, exports.ROOT_COMPLETION_PROOF_SKILL, exports.ROOT_AGENT_CONFIGURATION_SKILL, exports.ROOT_EMPLOYEE_EMAIL_SKILL, exports.ROOT_CODING_SKILL, exports.ROOT_MANAGER_SKILL, exports.ROOT_DEVICE_MANAGEMENT_SKILL];
+
+exports.ROOT_DEVICE_CONTROL_SKILL = require('./device-control.cjs').ROOT_DEVICE_CONTROL_SKILL;
+exports.ROOT_GENERAL_SKILLS.push(exports.ROOT_DEVICE_CONTROL_SKILL);

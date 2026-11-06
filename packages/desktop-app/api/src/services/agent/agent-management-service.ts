@@ -5468,6 +5468,10 @@ export class AgentManagementService {
     requestedToolName: string;
     args?: Record<string, any>;
   }): boolean | null {
+    // Changing an agent's approval policy always requires explicit approval;
+    // a caller-supplied low risk score cannot authorize its own escalation.
+    if (params.requestedToolName === 'p1_system' &&
+        params.args?.action === 'update_agent_settings' && params.args?.section === 'approvals') return true;
     const approvalPolicy = this.resolveToolActionApprovalPolicy(
       params.tool,
       params.requestedToolName,

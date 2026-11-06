@@ -149,6 +149,15 @@ function ensureRuntimeSourceReady() {
       `Electron dist is incomplete (missing required runtime markers):\n${missing.join('\n')}\nRun pnpm --filter @aglit-ai/desktop-app run build:electron first.`
     );
   }
+  const standalone = path.join(DIST_ELECTRON_DIR, 'desktop-app', 'standalone');
+  if (!['mcp-stdio-server.js', 'mcp-stdio-server.bundle.js'].every(file =>
+    fs.existsSync(path.join(standalone, file)))) {
+    require('node:child_process').execFileSync(process.execPath,
+      [path.join(PACKAGE_DIR, 'scripts', 'build-mcp-stdio-server.js')],
+      { cwd: PACKAGE_DIR, env: { ...process.env, NODE_ENV: 'development', AGLIT_ELECTRON_DIST_DIR: DIST_ELECTRON_DIR },
+        stdio: 'inherit', timeout: 120000 });
+  }
+
 }
 
 function hasRuntimeMarkers(runtimeRoot) {

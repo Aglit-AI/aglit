@@ -1,3 +1,5 @@
+import { createAccountAuthRoutes } from '../auth/provider-routes';
+import { deploymentPolicy, validateDeploymentEnvironment, isConfiguredInstallationHostname, type DeploymentEnv } from '../auth/deployment';
 import { getAppBaseUrl } from './remote-access/http-security';
 import { isLoopbackHostname, loadStaticChatTemplate } from './remote-access/static-shell';
 import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
@@ -92,7 +94,7 @@ import { hasAuthorizedRemoteContext } from './remote-access/authorized-context';
 import { authenticateVmRestartRequest } from './vm-restart-auth';
 import { enrolledComputerIdentity } from './computer-identity';
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBillingEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBillingEnv, DeploymentEnv {
   SITES_STATE?: DurableObjectNamespace;
   VM_RESTART_STATE?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
@@ -150,6 +152,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBill
   WEB_PUSH_VAPID_PRIVATE_KEY?: string;
   WEB_PUSH_VAPID_SUBJECT?: string;
   NOTIFICATION_CAPABILITIES: Fetcher;
+  AGLIT_REVERSE_RELAY?: Fetcher;
 }
 
 // Create main Hono app
@@ -160,6 +163,14 @@ const app = new Hono<{ Bindings: Env; Variables: RemoteAccessApiVariables }>({ s
 
 app.use('*', async (c, next) => {
   c.env = unpackPublicApiHttpConfig(c.env);
+  try {
+    const policy = deploymentPolicy(c.env);
+    if (policy.selfHosted || c.env.ENVIRONMENT === 'production') {
+      const missing = validateDeploymentEnvironment(c.env);
+      if (missing.length) return c.json({error:'installation_not_configured',missing},503);
+    }
+  } catch { return c.json({error:'invalid_installation_configuration'},503); }
+
   if (c.req.path === '/users/me/remote-pipeline-devices') {
     c.header('Cache-Control', 'private, no-store');
   }
@@ -229,12 +240,12 @@ const isApiNamespacePath = (pathname: string): boolean =>
 const isRemotePipelineDevicesCatalogRequest = (url: URL, method: string): boolean =>
   method === 'GET' && url.pathname === '/users/me/remote-pipeline-devices';
 
-const isBrowserOAuthCallbackPageRequest = (request: Request): boolean => {
+const isBrowserOAuthCallbackPageRequest = (request: Request, env: DeploymentEnv): boolean => {
   const url = new URL(request.url);
   if (
     (request.method !== 'GET' && request.method !== 'HEAD') ||
     url.pathname !== '/oauth/callback' ||
-    !isBrowserHostedAppHostname(url.hostname)
+    !(isBrowserHostedAppHostname(url.hostname) || isConfiguredInstallationHostname(url.hostname,env))
   ) {
     return false;
   }
@@ -249,6 +260,9 @@ const metadataFreeNotFoundResponse = (): Response =>
   Response.json({ error: 'Not Found' }, { status: 404 });
 
 const PARENT_PUBLIC_API_ROUTES = [
+  // Metadata-free installation discovery and browser-bound first-factor bootstrap.
+  buildRouteMatcher('GET', /^\/auth\/providers$/),
+  buildRouteMatcher('GET', /^\/auth\/providers\/[a-z][a-z0-9-]{0,47}\/(?:start|callback)$/),
   // Stripe authenticates this exact metadata-free callback with its raw-body HMAC.
   buildRouteMatcher('POST', /^\/api\/subscriptions\/webhook$/),
   // Exact metadata-free static document only, never a native/remote capability.
@@ -286,6 +300,7 @@ const authenticateManagedDeviceApiRequest = async (
     (method === 'POST' && (pathname === '/me/push/send' || pathname === '/api/users/me/push/send'));
   const isDeviceConnectorRegistration =
     method === 'POST' && pathname === '/api/subdomains/register-device';
+  const isDeviceRelay = method === 'GET' && pathname === '/api/devices/relay' && c.env.AGLIT_DEPLOYMENT_MODE === 'self-hosted';
   const isDeviceHeartbeat = method === 'POST' && pathname === '/api/devices/heartbeat';
   const isDeviceTransportHealth = method === 'GET' && pathname === '/api/subdomains/device-health';
   const isManagedEmployeeEmailAccess =
@@ -293,7 +308,7 @@ const authenticateManagedDeviceApiRequest = async (
   const isManagedModelRequest =
     (method === 'GET' || method === 'POST') && pathname.startsWith('/api/models/');
   if (
-    (!isDeviceConnectorRegistration &&
+    (!isDeviceRelay && !isDeviceConnectorRegistration &&
       !isDeviceHeartbeat &&
       !isDeviceTransportHealth &&
       !isManagedNotificationDelivery &&
@@ -353,6 +368,16 @@ const authenticateManagedDeviceApiRequest = async (
   }
 
   const signedNonce = c.req.header('x-aglit-request-nonce')?.trim() ?? '';
+  if (isDeviceRelay) {
+    const identity = await enrolledComputerIdentity(c.env,deviceAuth.deviceId,{requireEnabled:true});
+    if (!identity || identity.publicKeyFingerprint !== deviceAuth.publicKeyFingerprint) return c.json({error:'device_not_enabled'},403);
+    if (new URL(c.req.url).search || c.req.header('Origin')) return c.json({error:'invalid_relay_request'},400);
+    if (!c.env.AGLIT_ARTIFACTS) return c.json({error:'relay_replay_protection_unavailable'},503);
+    const nonceKey=createHash('sha256').update(JSON.stringify([deviceAuth.deviceId,signedNonce])).digest('hex');
+    const claimed=await c.env.AGLIT_ARTIFACTS.put(`device-relay/nonces/${nonceKey}`,'1',{onlyIf:{etagDoesNotMatch:'*'}});
+    if(!claimed)return c.json({error:'device_signature_replayed'},409);
+  }
+
   if (isManagedModelRequest) {
     if (!c.env.AGLIT_ARTIFACTS) {
       return c.json({ error: 'model_replay_protection_unavailable' }, 503);
@@ -679,7 +704,7 @@ app.use('*', async (c, next) => {
     return result;
   }
 
-  if (hasAuthorizedRemoteContext(c) || isBrowserOAuthCallbackPageRequest(c.req.raw) || !isApiNamespacePath(c.req.path)) return next();
+  if (hasAuthorizedRemoteContext(c) || isBrowserOAuthCallbackPageRequest(c.req.raw,c.env) || !isApiNamespacePath(c.req.path)) return next();
   return requireApiAuth(c as never, next);
 });
 
@@ -877,12 +902,24 @@ app.post('/api/device-recovery/result', c => c.json({ error: 'Device signature r
 // Mount service-specific workers with their path prefixes.
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
 app.post('/api/devices/heartbeat', handleDeviceHeartbeat);
+app.get('/api/devices/relay', async c => {
+  if(c.env.AGLIT_DEPLOYMENT_MODE!=='self-hosted'||!c.env.AGLIT_REVERSE_RELAY)return c.json({error:'relay_unavailable'},503);
+  const proof=c.get('managedDeviceAuth');
+  if(!proof?.ok)return c.json({error:'device_signature_required'},401);
+  if(c.req.header('Upgrade')?.toLowerCase()!=='websocket'||c.req.header('sec-websocket-protocol')!=='aglit-relay-v1')return c.json({error:'relay_upgrade_required'},426);
+  return c.env.AGLIT_REVERSE_RELAY.fetch(new Request('https://relay-connect.internal/connect',{
+    headers:{Upgrade:'websocket','x-aglit-relay-device-id':proof.deviceId,'x-aglit-relay-fingerprint':proof.publicKeyFingerprint!},
+  }));
+});
+
 app.route('/api/subdomains', publicSubdomainManagementApp);
 // Public installer handlers must finish before the mounted user worker's
 // wildcard authentication. The consolidated boundary still admits only the
 // exact GET download exceptions; private and malformed routes stay protected.
 app.route('/', createPublicCustomerDownloadWorker());
 // Subscription callbacks verify Stripe signatures before the human-only catch-all.
+const accountAuthApp = createAccountAuthRoutes();
+app.route('/auth/providers', accountAuthApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
@@ -898,6 +935,7 @@ app.route('/api/models', modelsApp);
 validatePublicApiRouteSpecCoverage({
   topLevelRouteKeys: [
     ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
+    ...accountAuthApp.routes.filter(route=>route.method!=='ALL').map(route=>`${route.method.toUpperCase()} /auth/providers${route.path==='/'?'':route.path}`),
     // Host-scoped routes terminate in the consolidated sites middleware above.
     'GET /login', 'GET /_sites/auth/start', 'GET /_sites/auth/callback',
     'POST /_sites/logout', 'GET /_sites/context',
@@ -1222,7 +1260,7 @@ app.notFound(c => {
   }
   if (
     (c.req.method === 'GET' || c.req.method === 'HEAD') &&
-    (isBrowserHostedAppHostname(new URL(c.req.url).hostname) ||
+    (isBrowserHostedAppHostname(new URL(c.req.url).hostname) || isConfiguredInstallationHostname(new URL(c.req.url).hostname,c.env) ||
       (c.env.ENVIRONMENT === 'development' && isLocalDevHostname(new URL(c.req.url).hostname))) &&
     (c.req.header('accept') ?? '').includes('text/html')
   ) {

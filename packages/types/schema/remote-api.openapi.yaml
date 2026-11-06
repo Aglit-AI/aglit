@@ -528,8 +528,23 @@ components:
 paths:
   /system/task-ticket:
     post:
-      $ref: 'api.openapi.yaml#/paths/~1system~1task-ticket/post'
+      operationId: allocateTeamTaskTicket
+      summary: Reserve a ticket through the authorized team's configured manager
       security: [{oauth: [], twoFactor: [], requestSigning: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: 'runtime-api.openapi.yaml#/components/schemas/TeamTaskTicketInput' }
+      responses:
+        '200':
+          description: Team ticket or explicit unavailability
+          content:
+            application/json:
+              schema: { $ref: 'runtime-api.openapi.yaml#/components/schemas/TeamTaskTicketResult' }
+        '401': { description: Authentication required }
+        '403': { description: Team access denied }
+
   /system/user-settings:
     get:
       $ref: 'runtime-api.openapi.yaml#/paths/~1system~1user-settings/get'
@@ -1655,6 +1670,8 @@ paths:
               anyOf:
                 - $ref: '#/components/schemas/EmployeeTaskRequest'
                 - $ref: '#/components/schemas/EmployeeCapacityRequest'
+                - $ref: 'runtime-api.openapi.yaml#/components/schemas/EmployeeTicketReservationRequest'
+                - $ref: 'runtime-api.openapi.yaml#/components/schemas/EmployeeTicketStateRequest'
                 - type: object
                   additionalProperties: true
                   not:

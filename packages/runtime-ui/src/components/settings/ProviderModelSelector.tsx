@@ -1,9 +1,12 @@
+import { modelProxyAction } from '../setup/model-proxy-action';
+import { customerOAuthUnsupportedProviders } from '../../../../host-setup-shared/src/contracts/customer-oauth-account';
+import { CustomerProviderModelSelection } from '../../../../host-setup-shared/src/ui/CustomerProviderModelSelection';
 import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import { ProviderSetupDialog } from '../setup/ProviderSetupDialog';
-import { useEffect, useMemo, useState } from 'react';
-import { RuntimeApiEndpoint, getProviderModels, providerDisplayLabel, type Provider, type RuntimeApi } from '@aglit-ai/types';
+import { useEffect, useState } from 'react';
+import { RuntimeApiEndpoint, providerDisplayLabel, type Provider, type RuntimeApi } from '@aglit-ai/types';
 import { GlassSelectMenu } from '../shared/GlassSelectMenu';
-import { CustomerSetupModelSelect, CustomerSetupProviderButton, customerProviderLabels } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
+import { customerProviderLabels } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 import { getRuntimeAPI } from '../../api/runtime-api';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getRemoteRuntime } from '../../config/remote-runtime';
@@ -30,84 +33,101 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
   const settingsOpen = useSettingsStore(state => state.isOpen);
   const deviceId = useRemoteScopeStore(state => state.deviceId), epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const [attempt, setAttempt] = useState(0), [failure, setFailure] = useState<string | null>(null);
-  const scope = JSON.stringify([agentId, deviceId, epoch, attempt, useModelProxy, settingsOpen, user?.id ?? user?.email ?? null]);
-  const [result, setResult] = useState<{ scope: string; catalog: Catalog | null; accounts?: Account[]; proxyingEnabled: boolean; supportsProxySelection: boolean } | null>(null);
+  const scope = JSON.stringify([agentId, deviceId, epoch, attempt, useModelProxy, connectionId, settingsOpen, user?.id ?? user?.email ?? null]);
+  const [result, setResult] = useState<{ scope: string; catalog: Catalog | null; accounts?: Account[]; proxyingEnabled: boolean; supportsProxySelection: boolean; localProxyId?: string; proxyName: string } | null>(null);
   const loaded = result?.scope === scope, catalog = loaded ? result.catalog : null;
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => { setFailure(scope); controller.abort(); }, 15000);
     setFailure(null);
     void Promise.all([
-      getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_MODEL_CATALOG, { input: { agentId, ...(result?.supportsProxySelection ? { useModelProxy } : {}) }, cache: 'no-store', signal: controller.signal }),
-      isMobileNativeRuntimeView() ? Promise.resolve(null) : getRuntimeAPI().requestEndpoint(getRemoteRuntime().enabled ? RuntimeApiEndpoint.LIST_MODEL_CONNECTIONS : RuntimeApiEndpoint.GET_LOCAL_MODEL_HOST_SETTINGS, { input: {}, cache: 'no-store', signal: controller.signal })
-        .then(value => 'snapshot' in value ? value.snapshot : value).catch(() => null),
-    ]).then(([value, proxy]) => {
-      if (!value?.success || value.catalog && (!Array.isArray(value.catalog.models) || value.catalog.models.length > 512)) throw Error('Invalid catalog');
+      modelProxyAction({model_action:'catalog',agent_id:agentId,...(result?.supportsProxySelection?{use_model_proxy:useModelProxy,connection_id:connectionId}:{})}).then(value=>value.catalog_result),
+      isMobileNativeRuntimeView() ? Promise.resolve(null) : modelProxyAction({model_action:'list'}).then(value=>value.snapshot).catch(()=>null),
+          getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT, { input: { agentId }, signal: controller.signal }).catch(() => null),
+    ]).then(([value, proxy, agent]) => {
+      if (!value?.success || value.catalog && (!Array.isArray(value.catalog.models))) throw Error('Invalid catalog');
       if (!controller.signal.aborted) setResult({ scope, catalog: value.catalog,
         accounts: value.accounts,
+        localProxyId: proxy?.proxying_enabled && proxy.connections.some(connection => connection.id === proxy.preferred_connection_id && connection.kind === 'local') ? proxy.preferred_connection_id ?? undefined : undefined,
+        proxyName: agent?.agent?.name || 'this computer',
         proxyingEnabled: value.proxyingEnabled === true && (proxy?.proxying_enabled ?? true),
         supportsProxySelection: typeof value.proxyingEnabled === 'boolean' });
     }).catch(() => { if (!controller.signal.aborted) setFailure(scope); }).finally(() => clearTimeout(timeout));
     return () => { controller.abort(); clearTimeout(timeout); };
   }, [agentId, scope, useModelProxy]);
   const accounts = loaded ? result.accounts : undefined;
+  const localProxy = accounts?.find(value => value.id === result?.localProxyId && value.available && value.models.length);
   const directModels = accounts ? accounts.filter(account => account.kind === 'local' && account.available && !account.id.startsWith('local:pool:')).flatMap(account => account.models) : catalog?.models;
-  const providerOptions = useMemo(() => {
-    const providers = [...new Set([...Object.keys(customerProviderLabels), 'custom', ...(directModels ?? []).map(value => value.provider)])];
-    return providers.filter(value => !['aglit', 'mock'].includes(value)).map(value => ({ value,
-      label: value === 'custom' ? 'Custom' : customerProviderLabels[value as keyof typeof customerProviderLabels] ?? providerDisplayLabel(value as Provider),
-      icon: <ProviderIcon provider={value} /> }));
-  }, [directModels]);
+
+  const isProxy = (value: Account) => value.kind === 'remote' || value.id.startsWith('local:pool:') ||
+    useModelProxy && value.id === localProxy?.id;
   const accountOptions = (accounts ?? []).filter(account => account.available && account.models.length && (
-    account.kind === 'local' && !account.id.startsWith('local:pool:') && account.models.some(value => value.provider === provider) ||
-    result?.proxyingEnabled && onModelProxyChange && (account.kind === 'remote' || account.id.startsWith('local:pool:'))));
-  const selectedAccountOptions = accountOptions.filter(value => useModelProxy || value.kind === 'local' && !value.id.startsWith('local:pool:'));
-  const account = selectedAccountOptions.find(value => value.id === connectionId) ?? (!connectionId && selectedAccountOptions.length === 1 ? selectedAccountOptions[0] : undefined);
-  const firstProxy = user && result?.proxyingEnabled ? (accounts ?? []).find(value => (value.kind === 'remote' || value.id.startsWith('local:pool:')) && value.available && value.models.length > 0) : undefined;
-  const providerAvailability = useModelProxy && account ? account : firstProxy;
+    !useModelProxy && account.kind === 'local' && !account.id.startsWith('local:pool:') && (!provider || account.models.some(value => value.provider === provider)) ||
+    user && result?.proxyingEnabled && onModelProxyChange && isProxy(account)));
+  // Resolve the saved connection before filtering by its saved provider. A stale
+  // provider must not turn an available, explicitly selected account into an empty catalog.
+  const sourceAccounts = (accounts ?? []).filter(value => value.available && value.models.length &&
+    (useModelProxy ? Boolean(user && result?.proxyingEnabled) && isProxy(value)
+      : value.kind === 'local' && !isProxy(value) && !value.id.startsWith('local:pool:')));
+  const defaultAccounts = sourceAccounts.filter(value => value.models.some(model => model.id === catalog?.defaultModel));
+  const account = sourceAccounts.find(value => value.id === connectionId) ?? (!connectionId
+    ? sourceAccounts.find(value => value.id === result?.localProxyId) ??
+      (defaultAccounts.length === 1 ? defaultAccounts[0] : sourceAccounts.length === 1 ? sourceAccounts[0] : undefined)
+    : undefined);
+  const proxies = user && result?.proxyingEnabled && onModelProxyChange && onConnectionChange
+    ? (accounts ?? []).filter(value => (isProxy(value) || value.id === localProxy?.id) && value.available && value.models.length) : [];
+  const providerModels = [...(directModels ?? []).filter(value => !customerOAuthUnsupportedProviders.some(provider => provider === value.provider)), ...proxies.flatMap(value => value.models)];
+  const providerOptions = [...new Set(providerModels.map(value => value.provider))].filter(value => !['aglit', 'mock'].includes(value)).map(id => ({
+    id, label: id === 'custom' ? 'Custom' : customerProviderLabels[id as keyof typeof customerProviderLabels] ?? providerDisplayLabel(id as Provider),
+    available: true, connected: true,
+  }));
   const availableModels = !loaded ? [] : account ? account.models.filter(value => value.provider === provider)
-    : accounts ? [] : catalog ? catalog.models.filter(value => value.provider === provider) : getProviderModels(provider).map(value => ({ ...value, provider: provider! }));
+    : accounts ? [] : catalog ? catalog.models.filter(value => value.provider === provider) : [];
+  useEffect(() => {
+    if (!loaded || disabled || failure === scope) return;
+    if (account && !connectionId) onConnectionChange?.(account.id);
+    const sourceModels = (account?.models ?? (!accounts ? catalog?.models : []) ?? []).filter(value =>
+      useModelProxy || !customerOAuthUnsupportedProviders.some(provider => provider === value.provider));
+    if (sourceModels.some(value => value.provider === provider && value.id === model)) return;
+    const providerAvailable = sourceModels.some(value => value.provider === provider);
+    const recommended = sourceModels.find(value => value.id === catalog?.defaultModel &&
+      (!providerAvailable || value.provider === provider));
+    // Only use an admitted backend default; never invent access from a static model list.
+    if (recommended) onChange(recommended.provider as Provider, recommended.id);
+  }, [loaded, disabled, failure, scope, account, accounts, catalog, provider, model, useModelProxy, connectionId, onConnectionChange, onChange]);
   const modelOptions = availableModels.map(value => ({ value: value.id, label: value.name ?? value.id }));
-  const valid = Boolean(loaded && failure !== scope && (!useModelProxy || result?.proxyingEnabled) &&
+  const valid = Boolean(loaded && failure !== scope && providerOptions.some(value => value.id === provider) && (!useModelProxy || Boolean(user && result?.proxyingEnabled)) &&
     (!accounts || account) && modelOptions.some(value => value.value === model));
   useEffect(() => { onValidityChange?.(valid); }, [valid, onValidityChange]);
   const buttonClassName = `w-full text-xs ${appearance === 'light' ? '!border-neutral-200 !bg-none !bg-white !text-neutral-950' : ''}`;
   const labelClassName = `text-xs font-medium ${appearance === 'light' ? 'text-neutral-600' : 'text-slate-300'}`;
   return <div className="space-y-4">
-    <fieldset className="space-y-2">
-      <legend className="sr-only">Provider</legend>
-      <div role="radiogroup" aria-label="AI provider" className="flex flex-nowrap gap-2 overflow-x-auto pb-2 pt-3">
-        {providerOptions.map(option => <div key={option.value} className="w-28 shrink-0 [&>button]:w-full"><CustomerSetupProviderButton id={option.value} label={option.label}
-          icon={option.icon} appearance={appearance} selected={provider === option.value}
-          connected={Boolean((providerAvailability?.models ?? directModels)?.some(value => value.provider === option.value))}
-          unsupported={Boolean(option.value !== 'custom' && providerAvailability && !providerAvailability.models.some(value => value.provider === option.value))}
-          unavailableLabel={option.value !== 'custom' && providerAvailability && !providerAvailability.models.some(value => value.provider === option.value) ? 'Unavailable' : undefined}
-          accountSetupRequired={false} disabled={disabled || !loaded}
-          onSelect={() => {
-            const proxy = option.value !== 'custom' && onModelProxyChange && onConnectionChange ? firstProxy : undefined;
-            if (proxy) {
-              const next = proxy.models.find(value => value.provider === option.value);
-              onModelProxyChange?.(true);
-              onConnectionChange?.(proxy.id);
-              onChange(option.value as Provider, next?.id ?? '');
-              return;
-            }
-            if (!useModelProxy && option.value === provider) return;
-            onConnectionChange?.(null);
-            onModelProxyChange?.(false);
-            onChange(option.value as Provider, '');
-          }} /></div>)}
-      </div>
-    </fieldset>
-    {accounts && <label className="block space-y-1.5"><span className={labelClassName}>Account</span>
-      <GlassSelectMenu value={account?.id ?? null} options={accountOptions.map(value => ({ value: value.id, label: value.kind === 'remote' ? `Proxy through ${value.name}` : value.id.startsWith('local:pool:') ? `Account pool: ${value.name}` : value.name }))}
+    <CustomerProviderModelSelection providers={providerOptions} provider={provider}
+      disabled={disabled || !loaded} appearance={appearance} icon={id => <ProviderIcon provider={id} />}
+      models={availableModels.map(value => ({ ...value, name: value.name ?? value.id }))} model={model}
+      onModelChange={id => { const selected = availableModels.find(value => value.id === id); if (selected) onChange(selected.provider as Provider, id); }}
+      onProviderChange={id => {
+        const local = (accounts ?? []).find(value => value.kind === 'local' && !isProxy(value) && value.available && value.models.some(model => model.provider === id));
+        const proxy = proxies.find(value => value.id === connectionId && value.models.some(model => model.provider === id)) ??
+          proxies.find(value => value.models.some(model => model.provider === id));
+        const current = accountOptions.find(value => value.id === connectionId && value.models.some(model => model.provider === id));
+        const selected = current ?? (useModelProxy ? proxy ?? local : local ?? proxy);
+        if (!selected && accounts) return;
+        onModelProxyChange?.(Boolean(selected && isProxy(selected)));
+        onConnectionChange?.(selected?.id ?? null);
+        const next = (selected?.models ?? directModels ?? []).find(value => value.provider === id);
+        onChange(id as Provider, selected?.models.some(value => value.provider === id && value.id === model) ? model : next?.id ?? '');
+      }}>
+    {accounts && <label className="block space-y-1.5"><span className={labelClassName}>Connection</span>
+      <GlassSelectMenu value={account?.id ?? null} options={[...new Map([...(account ? [account] : []), ...accountOptions].map(value => [value.id, value])).values()].map(value => ({ value: value.id, label: isProxy(value) ? `Proxy through ${value.kind === 'remote' ? value.name : result?.proxyName}` : value.name }))}
         disabled={disabled || !loaded || !onConnectionChange} ariaLabel="Provider account" placeholder="Select an account" buttonClassName={buttonClassName}
         onChange={id => {
           const selected = accountOptions.find(value => value.id === id); if (!selected) return;
-          const proxy = selected.kind === 'remote' || selected.id.startsWith('local:pool:');
+          const proxy = isProxy(selected);
           onModelProxyChange?.(proxy);
           onConnectionChange?.(id);
-          const next = selected.models.find(value => proxy || value.provider === provider);
+          const next = selected.models.find(value => value.provider === provider && value.id === model) ??
+            selected.models.find(value => value.provider === provider) ?? selected.models[0];
           onChange((next?.provider ?? provider ?? 'codex') as Provider, next?.id ?? '');
         }} />
     </label>}
@@ -115,11 +135,7 @@ export function ProviderModelSelector({ agentId, provider, model, onChange, conn
       : !account ? 'Choose an account to check voice eligibility.'
       : account.native_voice === true && account.available ? 'Voice available with this account.'
       : 'Voice unavailable with this account.'}</p>
-    <CustomerSetupModelSelect fullWidth appearance={appearance} value={model} disabled={disabled || !loaded || !modelOptions.length}
-      onChange={id => { const selected = availableModels.find(value => value.id === id); if (selected) onChange(selected.provider as Provider, id); }}>
-      <option value="">Select a model</option>
-      {modelOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </CustomerSetupModelSelect>
+    </CustomerProviderModelSelection>
     {showAccountControls && user && result?.supportsProxySelection && !isMobileNativeRuntimeView() && <div className="space-y-3">
       <button type="button" aria-expanded={proxyOpen} disabled={disabled} className="text-sm underline underline-offset-2"
         onClick={() => { setProxyOpen(value => !value); setAttempt(value => value + 1); }}>Manage model sharing</button>

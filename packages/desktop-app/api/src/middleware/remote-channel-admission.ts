@@ -1,3 +1,4 @@
+import { authenticateAccountFolderExchange } from './account-folder-sync-auth';
 import { authenticateNativePipelineChannel } from './native-pipeline-channel-auth';
 import { authenticateTeamEnrollmentBroadcast } from './team-enrollment-broadcast-auth';
 import type { NextFunction, Request, Response } from 'express';
@@ -20,6 +21,7 @@ export async function authenticateManagedDeviceChannel(
   res: Response
 ): Promise<boolean> {
   if (getAuthenticatedRemoteChannel(req)?.kind === 'managed-device') return true;
+  if (await authenticateAccountFolderExchange(req, res)) return true;
   if (await authenticateTeamEnrollmentBroadcast(req, res)) return true;
   if (!(await authenticateNativePipelineChannel(req, res)) && !(await authenticateEmployeeTaskDelegation(req, res))) return false;
   if (!closed(res) && !getAuthenticatedRemoteChannel(req))

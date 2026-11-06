@@ -1866,6 +1866,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           (!originalOperator && admittedDevice !== primaryLaptopDeviceId)) {
         return res.status(403).json({ error: 'Authenticated original installation required' });
       }
+      const local = await customerPhoneScope(storageManager, agentId);
+      if (local?.personalOwner) {
+        if (!originalOperator && (req as RemoteAccessRequest).remoteUser?.email?.trim().toLowerCase() !==
+            local.personalOwner.email.trim().toLowerCase())
+          return res.status(403).json({ error: 'Original native device owner required' });
+        await local.scope.assertCurrent();
+        return res.json({ ...resolveEmployeeDeviceInventory(local.registry, local.assignments, local.scope), participants: [] });
+      }
       const employee = await agentManagementService.getInstalledEmployee();
       return res.json({
         assignment: null,

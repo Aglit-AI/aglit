@@ -205,7 +205,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     if (!present(run.runId) && ['queued', 'waiting', 'paused'].includes(String(run.status))) {
       const persisted = await readTask(taskId), savedSessionId = persisted.task.chatSessionId;
       if (present(savedSessionId)) await verifyChat(savedSessionId);
-      return { ...base, task_id: taskId, session_id: present(savedSessionId) ? savedSessionId : null,
+      return { ...base, task_id: taskId, ticket_id: persisted.task.ticketId, session_id: present(savedSessionId) ? savedSessionId : null,
         run_id: null, status: run.status, waiting: run.waiting, completion_pending: true };
     }
     if (!present(run.runId)) throw new Error('Task admission needs review on the target before retrying');
@@ -259,12 +259,12 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
       const saved = await readTask(existing.taskId);
       if (saved.task.chatSessionId !== run.sessionId) throw new Error('Task run chat identity changed');
     }
-    return { ...base, task_id: existing.taskId, session_id: present(run.sessionId) ? run.sessionId : originalSession,
+    return { ...base, task_id: existing.taskId, ticket_id: existing.task.ticketId, session_id: present(run.sessionId) ? run.sessionId : originalSession,
       run_id: present(run.runId) ? run.runId : null, status: run.status, completion_pending: true };
   }
   if (input.action === 'get_task') {
     if (present(existing.task.chatSessionId)) await verifyChat(existing.task.chatSessionId);
-    return { ...base, task_id: existing.taskId, result: existing.result };
+    return { ...base, task_id: existing.taskId, ticket_id: existing.task.ticketId, result: existing.result };
   }
   if (input.action === 'get_run') {
     const result = await call({ action: 'get_run', taskId: existing.taskId, runId: input.run_id }), run = record(result.run);
@@ -296,5 +296,5 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
       result.selectedChatSessionId !== originalSessionId || result.followUpQueued !== true ||
       Object.keys(execution).length > 0 && (execution.taskId !== existing.taskId || execution.sessionId !== originalSessionId || execution.agentId !== agentId))
     throw new Error('Follow-up outcome needs review in the original Personal Team task before retrying');
-  return { ...base, task_id: existing.taskId, session_id: originalSessionId, follow_up_queued: true, completion_pending: true };
+  return { ...base, task_id: existing.taskId, ticket_id: existing.task.ticketId, session_id: originalSessionId, follow_up_queued: true, completion_pending: true };
 }

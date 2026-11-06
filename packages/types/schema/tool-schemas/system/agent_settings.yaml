@@ -1,0 +1,38 @@
+$defs:
+  P1SystemAgentSettingsInput:
+    type: object
+    additionalProperties: false
+    required: [action, agent_id, section]
+    properties:
+      action: {type: string, enum: [get_agent_settings, update_agent_settings]}
+      agent_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
+      section: {type: string, enum: [name, prompt, approvals, skills, skill, memories]}
+      name: {type: string}
+      system_prompt: {type: string, maxLength: 16000}
+      text: {type: string, maxLength: 131072}
+      expected_text: {type: string}
+      enable_autopilot_by_default: {type: boolean}
+      risk_instructions: {type: string, maxLength: 20000}
+      skill_id: {type: string}
+      description: {type: string}
+      content: {type: string}
+      actions:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, name, content]
+          properties:
+            id: {type: string}
+            name: {type: string}
+            description: {type: string}
+            content: {type: string}
+            tags: {type: array, items: {type: string}}
+  P1SystemAgentSettingsOutput:
+    type: object
+    additionalProperties: true
+    required: [action, success, agentId]
+    properties:
+      action: {type: string, enum: [get_agent_settings, update_agent_settings]}
+      success: {type: boolean}
+      agentId: {type: string}

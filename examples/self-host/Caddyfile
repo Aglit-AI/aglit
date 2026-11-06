@@ -1,0 +1,5 @@
+# Example only: configure your real DNS/TLS and replace the hostname.
+# The API stays on loopback; Caddy handles HTTP, SSE and WebSocket proxying.
+aglit.example.com {
+    reverse_proxy 127.0.0.1:59090
+}

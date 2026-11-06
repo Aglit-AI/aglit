@@ -18,6 +18,8 @@
     "guidance.cjs",
     "roles.cjs",
     "skills.cjs",
+    "device-control.cjs",
+    "skills/device-control/SKILL.md",
     "code-managed-skills.cjs",
     "agent-configuration.cjs",
     "skills/agent-configuration/SKILL.md",
@@ -47,6 +49,7 @@
     "skills/task-experiments/SKILL.md",
     "private-sites.cjs",
     "skills/private-sites/SKILL.md",
+    "skills/custom-model-endpoints/SKILL.md",
     "scripts"
   ],
   "dependencies": {

@@ -1,3 +1,6 @@
+import { agentSettings } from '../../../provider/agent-settings';
+import { currentModelOwner } from '../../../provider/user-model-connections';
+import { manageModelProxy } from './tools/model-proxy-tool';
 import { requestCustomerHostVmControl, requestCustomerVmDiskResize } from '../../../user/customer-host-vm-control';
 import { MAX_DURABLE_JSON_BYTES } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json-limits';
 ﻿/**
@@ -487,6 +490,29 @@ export class SystemToolsProvider {
               return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };
             } catch {
               return this.createErrorResult('Original host VM action is unavailable, held, unsupported, or has an unresolved request. Inspect status before taking further action.', { action: 'host_vm_control' });
+            }
+          }
+          case 'get_agent_settings':
+          case 'update_agent_settings': {
+            try {
+              const storage = container.resolve<FileStorageManager>('StorageManager');
+              const owner = await currentModelOwner(storage);
+              const result = await agentSettings(storage,args,async()=>{
+                const current = await currentModelOwner(storage);
+                if(current.ownerId!==owner.ownerId || current.sessionId!==owner.sessionId) throw Error('Agent settings owner changed');
+              });
+              return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
+            } catch(error) {
+              return this.createErrorResult(error instanceof Error ? error.message : 'Agent settings unavailable',{action:args.action});
+            }
+          }
+          case 'model_proxy_read':
+          case 'model_proxy': {
+            try {
+              const result = await manageModelProxy(args);
+              return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };
+            } catch (error) {
+              return this.createErrorResult(error instanceof Error ? error.message : 'Model operation unavailable', { action: 'model_proxy' });
             }
           }
           case 'open_windowed_chats':

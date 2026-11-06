@@ -1,3 +1,4 @@
+import type { DeploymentEnv } from '../auth/deployment';
 import { stripeWebStatus, type StripeWebEnv } from './stripe-web-billing';
 import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
@@ -13,7 +14,7 @@ const LEGACY_MAC_SUBSCRIPTION_PRODUCT = 'ai.aglit.desktop.monthly';
 const PACKAGE_ID = 'ai.aglit.mobile';
 export type MobileStore = 'apple' | 'google' | 'microsoft';
 export type StoreSubscription = MobileStoreSubscription;
-export type MobileBillingEnv = StripeWebEnv & {
+export type MobileBillingEnv = StripeWebEnv & DeploymentEnv & {
   TEAM_ACCESS_STATE?: DurableObjectNamespace;
   MOBILE_SUBSCRIPTION_EXPIRY?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;

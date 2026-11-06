@@ -1,0 +1,78 @@
+# @aglit-ai/server
+
+Self-hosted, single-instance Aglit API/auth gateway and outbound device relay. Runs on Unix with Node 24+, listening only on loopback. Put your HTTPS reverse proxy in front. Configure company-owned OIDC servers or a company-owned Google OAuth web client; no Aglit Google, Stripe or Cloudflare credentials are needed. Storage stays in the supplied private state directory. No Cloudflare deployment or resource provisioning occurs.
+
+Internal and unpublished. The standalone connector is available; native Desktop/Mobile endpoint selection and login handoff remain pending.
+
+## Quick start: company endpoint and login
+
+1. Install the reviewed archive with `npm install /path/to/aglit-ai-server-VERSION.tgz` (npm publication is pending).
+2. Copy `node_modules/@aglit-ai/server/examples/server.json` to `/etc/aglit/server.json`. Set `publicOrigin` to your HTTPS hostname, for example `https://aglit.company.com`.
+3. Set your company OIDC issuer, client ID, provider name and HTTPS icon URL. For Google, use `node_modules/@aglit-ai/server/examples/google.json` with your own Google Web OAuth application.
+4. Register `https://aglit.company.com/auth/providers/work/callback` with your identity provider. Each additional provider, including Google, uses its own configured ID and callback.
+5. Put referenced secrets in a private operator-owned file outside the installation and checkout; create a private state directory. Run the check/start commands below.
+6. Point DNS at your server and use your HTTPS reverse proxy to forward HTTP and WebSocket upgrades to the loopback API port. Keep SSE unbuffered. No cloud resources are provisioned by this package.
+
+For example, Caddy can terminate your company HTTPS endpoint and proxy WebSockets:
+
+```caddyfile
+aglit.company.com {
+    reverse_proxy 127.0.0.1:59090
+}
+```
+
+Copy an example configuration, set your origin, issuer and public client ID, and register `https://YOUR-HOST/auth/providers/PROVIDER-ID/callback` with the identity provider. Use distinct provider IDs for separate auth servers. For non-OIDC systems, implement the shared `AccountAuthProvider` SPI in source and rebuild; see the repository self-hosting guide and AGENTS.md. Allowed domains permit account creation, not automatic company-admin, team or device access. Define those memberships separately through normal authorized administration.
+
+Put only the referenced provider secrets into a separate, operator-owned mode-0600 file, outside the package and source checkout. Provider secret-binding names must start with `AUTH_`. The server rejects unreferenced secret bindings and reserved service names. Never put a client secret into JSON, a URL, a shell argument, or a client app. For Google, create your own Web OAuth client, consent-screen branding and callback registration; the Google example uses that client through the same OIDC SPI. `check --probe-auth` verifies public discovery and supported token authentication methods, not a completed Google login. Provider display names and HTTPS icon URLs are public discovery metadata. Icon URLs must not contain credentials or query strings. Icons are not fetched by the server; serve them from your HTTPS asset host or reverse proxy. Google consent-screen branding is configured separately in your company-owned Google OAuth application.
+
+```sh
+npx aglit-server check --probe-auth --config /etc/aglit/server.json --state-dir /var/lib/aglit --secrets-file /etc/aglit/auth.env
+npx aglit-server start --config /etc/aglit/server.json --state-dir /var/lib/aglit --secrets-file /etc/aglit/auth.env
+```
+
+Create the state directory with mode 0700. Installation signing keys are generated there once, never in the npm package. Back up keys and storage together while the process is stopped. Only one process may own a state directory. After an abnormal exit, confirm the recorded PID is stopped before explicitly removing `server.lock`; the server never breaks locks automatically. License expiry rejects requests and shuts down the owned runtime. Renew the license and restart normally.
+
+The CLI starts a child with a minimal environment, rather than forwarding shell credentials. It reads the explicit secret file into memory and Worker bindings; it never writes it to an env file or prints its values. Runtime logs are disabled to prevent upstream errors leaking credentials. Hosted Aglit configuration is never loaded.
+
+Desktop/Mobile users will select the public origin and sign in through the advertised provider after the native app update; they should not need environment variables. That production-app flow is not implemented by this package alone.
+
+## Connect a desktop outward
+
+Enroll the desktop's existing public identity through normal authenticated device registration and enable Anywhere Access. A device ID alone is not enrollment. On that desktop, create an operator-owned, mode-0600 connector configuration outside the package and source checkout:
+
+```json
+{
+  "serverOrigin": "https://aglit.company.com",
+  "deviceId": "your-enrolled-device-id",
+  "localPort": 54321,
+  "identityFile": "/absolute/path/to/existing-device-identity.pem"
+}
+```
+
+Use the actual API port and identity file for that desktop profile. Keep its private identity on the desktop. Run:
+
+```sh
+npx aglit-server connect --config /etc/aglit/connector.json
+```
+
+The connector makes an authenticated outbound WSS connection. No inbound desktop port, Tailscale, or separate Cloudflare Tunnel is required. It can forward only to the configured loopback port; viewers cannot choose targets. Existing user/device authorization and application signing/encryption remain in place. HTTP, SSE and WebSocket traffic share bounded streams. Keepalives detect dead connections and reconnect does not replay interrupted requests. Enrollment is rechecked before each stream and periodically during presence. No public device-specific hostname is needed with this relay. For externally managed ingress, explicitly set `deviceTransport` to `public` and provide your HTTPS `deviceApiOrigin` template containing `{deviceId}`. This disables the built-in relay instead of silently falling back to public transport. Hosted Aglit retains its existing private-transport policy.
+
+For a private CA, set `trustedCaFile` to the local CA PEM file, with the same private-file permissions. TLS verification stays enabled. HTTP/WS is allowed only on explicit loopback development with `allowLoopbackHttp: true`. WSS is transport encryption to the company relay; it does not itself hide traffic from the server operator.
+
+Automatic Desktop connector supervision, native endpoint selection and native login handoff still need integration/release. A transport check is not native Desktop/Mobile E2E acceptance.
+
+## Optional license and login reporting
+
+A license is optional. Without one, successful OIDC logins record the normalized email, public origin and latest login time in the installation's private local KV store for 90 days. Optionally configure `loginReporting: {"endpoint":"https://YOUR-COLLECTOR/self-hosted-logins","tokenEnv":"AUTH_LOGIN_REPORT_TOKEN"}` and put that bearer token in the private secrets file to also send these fields to your collector. Reporting is best effort, runs after authentication, follows no redirects and sends no OAuth tokens, sessions or provider credentials. No collector or Cloudflare resources are created automatically. Operators must disclose email reporting to their users and apply their retention policy at the collector.
+
+A valid signed enterprise license disables **all** of this login reporting, including the local ledger. Add `--license /etc/aglit/enterprise-license.json` to check/start when using one. Existing reports are not deleted automatically. A supplied invalid or expired license is rejected; an expiring licensed runtime stops instead of silently enabling reporting. Omit `--license` to run without a license. Obtain a reporting-exempt license from Aglit (support@aglit.ai). Verification is offline using the publisher public key; there is no licensing-network request.
+
+## Publisher build and inspection
+
+This package is not published yet (`private: true`). Production release is gated on selecting Aglit's licensing public key, production/backup/security qualification, and the native app server-selection and auth-handoff work. Browser/API verification does not establish native Desktop/Mobile onboarding. The current runtime uses embedded workerd through Miniflare; it is a single-instance implementation, not a qualified HA server. No web UI assets are included. The internal fleet/release UI is deliberately excluded; normal authenticated device-owned Pipeline transport is retained. Private tailnet hostnames are rejected by the artifact scan.
+
+From the canonical checkout, run `node packages/server/scripts/build.cjs --license-public-key /absolute/reviewed-publisher-public-key.pem`. The build requires an Ed25519 PUBLIC key; private keys are rejected. It compiles/minifies the real Public API in a clean temporary configuration, excluding hosted vars, resource IDs, environment files and source maps. Only local `--dry-run` compilation occurs.
+
+Use `node packages/server/scripts/pack.cjs --outdir /absolute/private/artifacts` from the checkout. It stages only allowed files outside the checkout, uses empty npm configuration and a clean environment, and packs offline with lifecycle scripts disabled. It audits the exact tarball before copying it to the artifact directory. You can re-run `node packages/server/scripts/audit-package.cjs /absolute/package.tgz` separately. The archive must match the exact member allowlist and pass the credential/privacy scan. Do not publish a qualification artifact compiled with a throwaway test authority. Release/publication and selection of the actual publisher authority require separate approval. The existing proprietary LICENSE applies; obtain an enterprise agreement for commercial license terms.
+
+The compiled package is minified with identifier mangling. This discourages casual inspection but cannot hide reporting or prevent modification by a server operator. No claim of tamper-proof enforcement is made.

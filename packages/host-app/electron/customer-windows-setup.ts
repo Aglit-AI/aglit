@@ -14,7 +14,7 @@ import { CUSTOMER_WINDOWS_DOWNLOAD_URL, CUSTOMER_WINDOWS_ISO_SHA256 } from './cu
 import {customerLocalProviders, type CustomerLocalDraft} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {parseCustomerLocalDraft} from './customer-local-setup-storage';
 import {isCustomerWindowsConfiguredAgentId,customerWindowsPreservedRootAgentId} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
-import {customerHostStartupAction,closeCustomerHostVm,CustomerHostStartupRecoveryError,type CustomerHostVmCloseIntent,type CustomerHostVmLifecycleState} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
+import {customerHostStartupAction,customerHostUnfinishedSetupCheckpoint,closeCustomerHostVm,CustomerHostStartupRecoveryError,type CustomerHostVmCloseIntent,type CustomerHostVmLifecycleState} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import type {CustomerHostVmControlState} from '../../host-setup-shared/src/contracts/customer-host-vm-control';
 import {createCustomerWindowsDiskGrowth} from './customer-windows-disk-growth';
@@ -107,7 +107,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   const startupCheckpoint=async()=>{
     const checkpoint=await runtime.activationCheckpoint();
     return checkpoint?.agentId&&['installed','ready'].includes(checkpoint.state)&&await runtime.signInConfigured()
-      ?{state:'configured' as const,agentId:checkpoint.agentId}:checkpoint?{state:'uncertain' as const}:{state:'new' as const};
+      ?{state:'configured' as const,agentId:checkpoint.agentId}:await runtime.hasRecordedUnfinishedActivationFailure()?customerHostUnfinishedSetupCheckpoint(checkpoint,false):checkpoint?{state:'uncertain' as const}:{state:'new' as const};
   };
   const configured = async () => {
     const checkpoint = await runtime.activationCheckpoint();

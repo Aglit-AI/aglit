@@ -1,3 +1,4 @@
+import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import type { RequestHandler } from 'express';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
@@ -21,7 +22,15 @@ export async function admitNativeAgentDeviceSettings(req: Parameters<RequestHand
   await settings.admitLocalExecution();
   const deviceId = getLocalSessionDeviceId();
   const employee = await resolveKeyBoundEmployeeScope(storage, deviceId);
-  if (!employee || employee.agentId !== req.params.agentId) throw Error('Original native employee required');
+  if (!employee) {
+    const personal = await customerPhoneScope(storage, req.params.agentId);
+    if (!personal) throw Error('Original native device owner required');
+    nativeScopes.set(req, Object.freeze({ ...personal.scope, assertCurrent: async () => {
+      await settings.admitLocalExecution(); await personal.scope.assertCurrent();
+    } }));
+    return;
+  }
+  if (employee.agentId !== req.params.agentId) throw Error('Original native employee required');
   const binding = JSON.stringify(employee);
   nativeScopes.set(req, Object.freeze({ ...employee, primaryLaptopDeviceId: deviceId,
     assertCurrent: async () => {
@@ -36,6 +45,26 @@ export async function admitNativeAgentDeviceSettings(req: Parameters<RequestHand
 async function deviceSettingsScope(req: Parameters<RequestHandler>[0]) {
   const remote = (req as RemoteAccessRequest).authorizedDeviceSettingsScope;
   if (remote) return remote;
+  const personal = (req as RemoteAccessRequest).authorizedAgentSettingsScope;
+  if (personal) {
+    await personal.assertCurrent();
+    const local = await customerPhoneScope(container.resolve<StorageManager>('StorageManager'), personal.agentId);
+    if (!local || local.scope.primaryLaptopDeviceId !== personal.primaryLaptopDeviceId) return undefined;
+    return { ...local.scope, assertCurrent: async () => {
+      await personal.assertCurrent(); await local.scope.assertCurrent();
+    } };
+  }
+  const manager = container.resolve<StorageManager>('StorageManager');
+  if (isAuthenticatedLocalSdkRequest(req)) {
+    // Source SDK authority alone is insufficient: require the same mounted,
+    // signed-in native owner capability as the private tunnel.
+    try {
+      return (await customerPhoneScope(manager, req.params.agentId))?.scope;
+    } catch (error) {
+      if ((error as { status?: number })?.status === 403) return undefined;
+      throw error;
+    }
+  }
   const ipc = nativeScopes.get(req);
   if (ipc) return ipc;
   const native = customerGuestConsoleReceipt(req);

@@ -183,7 +183,8 @@ const ensurePackagedMcpRuntime = appPath => {
     'standalone',
     'mcp-stdio-server.js'
   );
-  if (!fs.existsSync(nodePath) || !fs.existsSync(mcpServerPath)) {
+  const mcpBundlePath = path.join(path.dirname(mcpServerPath), 'mcp-stdio-server.bundle.js');
+  if (!fs.existsSync(nodePath) || !fs.existsSync(mcpServerPath) || !fs.existsSync(mcpBundlePath)) {
     throw new Error(`Packaged MCP runtime is incomplete under ${unpackedResourcesRoot}`);
   }
   fs.chmodSync(nodePath, 0o755);

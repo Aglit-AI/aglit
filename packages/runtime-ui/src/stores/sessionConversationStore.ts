@@ -766,6 +766,20 @@ const preferMessageForDuplicate = (
   candidate: SessionMessage
 ): SessionMessage => {
   let preferred = existing;
+  const previousLifecycle = existing.metadata?.taskLifecycle as Record<string, unknown> | undefined;
+  const incomingLifecycle = candidate.metadata?.taskLifecycle as Record<string, unknown> | undefined;
+  const sameDelegatedCompletion = existing.metadata?.reportedTaskCompletion === true &&
+    candidate.metadata?.reportedTaskCompletion === true &&
+    existing.metadata.source === 'task_lifecycle' && candidate.metadata.source === 'task_lifecycle' &&
+    getExplicitMessageId(existing) === getExplicitMessageId(candidate) &&
+    previousLifecycle?.eventId === incomingLifecycle?.eventId &&
+    previousLifecycle?.taskId === incomingLifecycle?.taskId &&
+    JSON.stringify(previousLifecycle?.navigation) === JSON.stringify(incomingLifecycle?.navigation);
+  if (sameDelegatedCompletion && typeof incomingLifecycle?.ticketId === 'string' &&
+      /^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(incomingLifecycle.ticketId) &&
+      (!previousLifecycle?.ticketId || previousLifecycle.ticketId === incomingLifecycle.ticketId)) {
+    preferred = candidate;
+  }
   const sameSpeechItem = existing.metadata?.source === 'native_voice_transcript' &&
     candidate.metadata?.source === 'native_voice_transcript' &&
     existing.metadata.nativeThreadId === candidate.metadata.nativeThreadId &&

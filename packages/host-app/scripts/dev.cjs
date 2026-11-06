@@ -106,6 +106,20 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  }
  if(process.platform==='win32'){
   fs.mkdirSync(resources,{recursive:true});
+  const transport=require('../../host-setup-shared/src/contracts/customer-windows-host-transport.json').node;
+  for(const [relative,expectedHash,expectedBytes] of [
+   ['customer-windows-guest-baseline.json',sourceNative.provenance.guestBaselineDescriptorSha256,undefined],
+   ['windows-host-transport/node.exe',transport.sha256,transport.bytes],
+  ]){
+   const admittedBytes=fs.readFileSync(path.join(sourceNative.root,relative));
+   if((expectedBytes!==undefined&&admittedBytes.length!==expectedBytes)||createHash('sha256').update(admittedBytes).digest('hex')!==expectedHash)throw Error('Admitted Store development resource changed');
+   const target=path.join(resources,relative),parent=path.dirname(target);
+   fs.mkdirSync(parent,{recursive:true});
+   if(fs.realpathSync(parent).toLowerCase()!==parent.toLowerCase())throw Error('Canonical development resources required');
+   if(!fs.existsSync(target))fs.writeFileSync(target,admittedBytes,{flag:'wx',mode:0o600});
+   const stat=fs.lstatSync(target);
+   if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size!==admittedBytes.length||fs.realpathSync(target).toLowerCase()!==target.toLowerCase()||!fs.readFileSync(target).equals(admittedBytes))throw Error('Existing development resource differs from the admitted Store package');
+  }
   for(const name of ['customer-windows-unattended.xml','customer-windows-postinstall.cmd'])fs.copyFileSync(path.join(root,'electron',name),path.join(resources,name));
  }
  const nativeCompiler={entryPoints:[path.join(root,'dev/windows-main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){build.onResolve({filter:/customer-windows-codex-resource$/},()=>({path:path.join(root,'dev/windows-codex-resource.ts')}));build.onResolve({filter:/customer-windows-openvmm-assets$/},args=>args.importer===path.join(root,'dev/windows-openvmm-assets.ts')?undefined:{path:path.join(root,'dev/windows-openvmm-assets.ts')});if(openVmm)build.onResolve({filter:/customer-windows-custody$/},()=>({path:path.join(root,'dev/openvmm-custody.ts')}));build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})};

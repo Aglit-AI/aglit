@@ -106,6 +106,10 @@ export const logPushDiagnostic = async (
 export async function registerForPushNotificationsAsync(
   context: PushContext
 ): Promise<PushRegistration | null> {
+  // A simulator cannot register a real APNs/FCM recipient. Check before
+  // permission APIs: iOS simulator notification lookup can block Expo's shared
+  // native async queue and stall unrelated SecureStore/account operations.
+  if (!Device.isDevice) return null;
   await logPushDiagnostic(context, 'fn_start');
 
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') {

@@ -56,22 +56,25 @@ const BROWSER_ACCOUNT_BOOTSTRAP_SOURCE = String.raw`function(config) {
     if (!channel) throw new Error('Native session transport unavailable');
     channel.postMessage(JSON.stringify({ version: 1, scope_id: config.scope_id, document_id: documentId, message }));
   }
+  function finish(id, error, result) {
+    const entry = pending.get(id);
+    if (!entry) return;
+    clearTimeout(entry.timer); pending.delete(id);
+    if (error) entry.reject(error); else entry.resolve(result);
+  }
   function rpc(message) {
     return new Promise((resolve, reject) => {
-      if (pending.size >= 4) { reject(new Error('Native session bridge busy')); return; }
       const id = 'browser-' + (++sequence);
       message.id = id;
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error('Native session request timed out')); }, 15000);
+      const timer = setTimeout(() => finish(id, new Error('Native session request timed out')), 15000);
       pending.set(id, { resolve, reject, timer });
-      try { post(message); } catch { clearTimeout(timer); pending.delete(id); reject(new Error('Native session unavailable')); }
+      try { post(message); }
+      catch { finish(id, new Error('Native session unavailable')); }
     });
   }
   w.__AGLIT_BROWSER_NATIVE_RECEIVE__ = function (response) {
     if (response.document_id !== documentId) return;
-    const entry = pending.get(response.id);
-    if (!entry) return;
-    clearTimeout(entry.timer); pending.delete(response.id);
-    if (response.error) entry.reject(new Error(response.error)); else entry.resolve(response.result);
+    finish(response.id, response.error ? new Error(response.error) : null, response.result);
   };
   w.ReactNativeWebView = Object.freeze({ postMessage(raw) {
     let message;
@@ -117,7 +120,7 @@ export function createBrowserNativeSessionBridge(options: Options) {
   }
   function makeTab(tabId: string) {
     const scopeId = 'browser-' + Crypto.randomUUID();
-    let documentId = '', viewId = '', generation = -1, target: string | null = null, count = 0, closed = false, owners = 0;
+    let documentId = '', viewId = '', generation = -1, target: string | null = null, closed = false, owners = 0;
     const close = () => { closed = true; tabs.delete(tabId); };
     const active = () => { if (closed) throw new Error('Native browser tab closed'); return current(); };
     const crypto = createMobileNativeCrypto(() => {
@@ -175,7 +178,6 @@ export function createBrowserNativeSessionBridge(options: Options) {
         }
         if (event.view_id !== viewId || event.page_generation !== generation || envelope.document_id !== documentId)
           throw new Error('Stale native browser document');
-        if (count >= 4) throw new Error('Native browser session busy');
         const captured = { viewId, generation, documentId, url: event.url };
         const sameDocument = () => {
           active();
@@ -183,8 +185,8 @@ export function createBrowserNativeSessionBridge(options: Options) {
             throw new Error('Native browser document changed');
         };
         let result: unknown, error: string | undefined;
-        count++;
         try {
+          sameDocument();
           const deviceId = message.deviceId;
           if (typeof deviceId !== 'string' || !active().deviceIds.includes(deviceId)) throw new Error('Employee unavailable');
           if (message.type === 'requestRemoteSessionMaterial') target = deviceId;
@@ -256,7 +258,6 @@ export function createBrowserNativeSessionBridge(options: Options) {
             result = true;
           } else result = crypto.request(message as MobileNativeCryptoRequest);
         } catch { error = 'Native device session unavailable; verify this computer in Aglit'; }
-        finally { count--; }
         sameDocument();
         if (message.type === 'requestRemoteSessionMaterial') return 'if(window.__AGLIT_BROWSER_NATIVE_DOCUMENT__===' +
           JSON.stringify(documentId) + '){dispatchEvent(new CustomEvent("aglitMobileBridgeRuntimeUpdated",{detail:{ready:false,deviceId:' +

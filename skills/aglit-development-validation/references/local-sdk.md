@@ -168,3 +168,41 @@ includes the source SHA-256. Check the actually served module URL and run the re
 changed action after reload; a fresh renderer file alone does not establish that
 its imported provider is current. Do not keep rebuilding native code to repair a
 renderer dependency cache.
+
+## Existing app in a local Dev browser
+
+Use the normal Desktop Vite app, not a separate tool-console UI. Source Computer
+Use Dev reads its verified installation receipt and binds the app's browser
+transport to that exact profile. Open the existing app URL printed by Vite; its
+one-time fragment creates an HttpOnly SameSite=Strict session and is removed
+before normal app startup. The original SDK credential stays server-side.
+An existing native SDK owner may obtain a fresh URL from
+`GET /__aglit/dev-browser/link` without restarting Vite; use its private SDK
+header only in the local native client, never in page JavaScript or a shared URL.
+
+The browser's canonical API bridge deliberately uses the same native SDK IPC
+path as Electron, with an explicit profile path and no fallback to a packaged
+profile. Streaming/asset requests retain the existing authenticated HTTP gate.
+Native SDK process-management controls are excluded from this browser bridge.
+Windows source-owner checks use the existing native ACL verifier; Unix UID
+checks cannot establish Windows ownership. An already-running compiled backend
+needs its normal owned generation update before that backend change is live.
+
+Verify the actual app identity, inventory, live remote stream and one harmless
+remote input action through the app's existing viewer. Page load or a standalone
+SDK command does not establish this path. Preserve other sessions and approvals;
+never accept or bypass a security prompt to make a demonstration appear to pass.
+
+## Windows Chrome launch failure before extension connection
+
+For `p1_codex_browser` returning `launch_failed`, distinguish the Windows app
+launcher from the native extension handshake. Windows `Get-Process chrome` can
+select a child process with no MainWindowHandle even while Chrome windows and
+the extension are healthy. Waiting for that arbitrary process HWND adds ten
+seconds and can exhaust the PowerShell launch timeout before extension discovery.
+Browser startup deliberately uses `activate: false, waitForLaunch: false`; the
+existing native extension readiness check remains authoritative. Do not remove
+that handshake or restart Chrome, reset its profile or reinstall its extension
+solely because the launch preflight failed. Verify the actual Aglit browser tool
+after runtime adoption; a successful desktop-app browser session proves only
+that separate connection.

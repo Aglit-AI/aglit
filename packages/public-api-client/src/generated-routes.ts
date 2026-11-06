@@ -126,6 +126,10 @@ export interface GeneratedPublicApiRoutes {
   "success": boolean;
 };
   };
+  '/devices/relay': {
+    input: {};
+    output: unknown;
+  };
   '/downloads/customer/mac': {
     input: {};
     output: components['schemas']['PublicCustomerStoreDownload'];
@@ -510,6 +514,16 @@ export interface GeneratedPublicApiRoutes {
   "success": boolean;
 };
   };
+  '/users/me/folder-sync/groups': {
+    input: {};
+    output: components['schemas']['AccountFolderSyncRegistry'];
+  };
+  '/users/me/folder-sync/groups/:groupId': {
+    input: {
+  "groupId": string;
+} & components['schemas']['AccountFolderSyncGroupInput'];
+    output: components['schemas']['AccountFolderSyncGroup'];
+  };
   '/users/me/logout': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -681,6 +695,44 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['GenericObject'];
   };
+  '/auth/providers': {
+    input: {};
+    output: {
+  "version": 1;
+  "deploymentMode": "hosted" | "self-hosted";
+  "billing": {
+  "provider": "stripe" | "disabled";
+  "enabled": boolean;
+};
+  "providers": {
+  "id": string;
+  "displayName": string;
+  "iconUrl"?: string;
+  "protocol": "native" | "oidc";
+}[];
+};
+  };
+  '/auth/providers/:providerId/callback': {
+    input: {
+  "providerId": string;
+} & {
+  "code"?: string;
+  "state": string;
+  "error"?: string;
+  "error_description"?: string;
+  "iss"?: string;
+  "session_state"?: string;
+};
+    output: unknown;
+  };
+  '/auth/providers/:providerId/start': {
+    input: {
+  "providerId": string;
+} & {
+  "return_to"?: string;
+};
+    output: unknown;
+  };
   '/auth/session/sync': {
     input: {
   "sessionId": string;
@@ -706,6 +758,16 @@ export interface GeneratedPublicApiRoutes {
   "deviceId": string;
 };
     output: components['schemas']['GenericObject'];
+  };
+  '/me/folder-sync/groups': {
+    input: {};
+    output: components['schemas']['AccountFolderSyncRegistry'];
+  };
+  '/me/folder-sync/groups/:groupId': {
+    input: {
+  "groupId": string;
+} & components['schemas']['AccountFolderSyncGroupInput'];
+    output: components['schemas']['AccountFolderSyncGroup'];
   };
   '/me/logout': {
     input: {};
@@ -1026,6 +1088,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["platform","specs"],
+  },
+  '/devices/relay': {
+    pathTemplate: '/devices/relay',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'void',
+    requestBodyKeys: null,
   },
   '/downloads/customer/mac': {
     pathTemplate: '/downloads/customer/mac',
@@ -1539,6 +1609,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["platform","specs"],
   },
+  '/users/me/folder-sync/groups': {
+    pathTemplate: '/users/me/folder-sync/groups',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/folder-sync/groups/:groupId': {
+    pathTemplate: '/users/me/folder-sync/groups/:groupId',
+    method: 'PUT',
+    methods: ["PUT"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["name","employee_id","enabled","deleted","source","excludes"],
+  },
   '/users/me/logout': {
     pathTemplate: '/users/me/logout',
     method: 'POST',
@@ -1763,6 +1849,30 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["ticket","credential"],
   },
+  '/auth/providers': {
+    pathTemplate: '/auth/providers',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/auth/providers/:providerId/callback': {
+    pathTemplate: '/auth/providers/:providerId/callback',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'void',
+    requestBodyKeys: null,
+  },
+  '/auth/providers/:providerId/start': {
+    pathTemplate: '/auth/providers/:providerId/start',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'void',
+    requestBodyKeys: null,
+  },
   '/auth/session/sync': {
     pathTemplate: '/auth/session/sync',
     method: 'POST',
@@ -1794,6 +1904,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/me/folder-sync/groups': {
+    pathTemplate: '/me/folder-sync/groups',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/me/folder-sync/groups/:groupId': {
+    pathTemplate: '/me/folder-sync/groups/:groupId',
+    method: 'PUT',
+    methods: ["PUT"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: ["name","employee_id","enabled","deleted","source","excludes"],
   },
   '/me/logout': {
     pathTemplate: '/me/logout',

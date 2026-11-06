@@ -63,12 +63,17 @@ function inactiveOutput(held,args,interruptedAfter){
   // This exact first asset-session failure still requires all four original
   // active Worker identities to remain unchanged in reconciliation.
   const assetSessionFailure=rows[1].code===10013&&rows[1].message==='A request to the Cloudflare API (/accounts/'+proof.accountId+'/workers/scripts/'+proof.bindings[0].name+'/assets-upload-session) failed.';
-  const outcome=rows[1].code===10021?'rejected':assetSessionFailure||rows[1].code===undefined&&rows[1].message==='fetch failed'?'unchanged':null;
+  const sourceCheckFailure=rows[1].code===undefined&&rows[1].message==='Running custom build `node ../../scripts/deploy/verify-public-api-release-source.cjs` failed. There are likely more logs from your build command above.';
+  const outcome=rows[1].code===10021?'rejected':assetSessionFailure||sourceCheckFailure||rows[1].code===undefined&&rows[1].message==='fetch failed'?'unchanged':null;
   if(outcome===null)return null;
   proof.closed(rows[0],['type','version','wrangler_version','command_line_args','log_file_path','timestamp']);
   proof.closed(rows[1],outcome==='rejected'||assetSessionFailure?['type','version','code','message','timestamp']:['type','version','message','timestamp']);
   if(rows.some(row=>row.version!==1||!Number.isFinite(Date.parse(row.timestamp))||Date.parse(row.timestamp)>Date.now())||rows[0].wrangler_version!=='4.113.0'||!proof.equal(rows[0].command_line_args,args)||Date.parse(rows[1].timestamp)<Date.parse(rows[0].timestamp))proof.fail();
   return outcome;
+}
+function sourceCheckFailure(held,args,startedAt){
+  const rows=held.bytes.toString('utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
+  return rows.length===2&&rows[1].message==='Running custom build `node ../../scripts/deploy/verify-public-api-release-source.cjs` failed. There are likely more logs from your build command above.'&&inactiveOutput(held,args,startedAt)==='unchanged';
 }
 const rejectedOutput=(held,args)=>inactiveOutput(held,args)==='rejected';
 const reconciliationStatus=outcome=>outcome==='unhealthy'?'reconciled-unhealthy':outcome==='complete'?'reconciled-complete':outcome==='unchanged'?'reconciled-unchanged':outcome==='rejected'?'reconciled-rejected':'reconciled-partial';
@@ -244,10 +249,16 @@ async function reconcilePendingPublication({operationId,intentSha256,apply=false
       // A closed first upload may have been rejected or lost transport without
       // changing an active Worker. Require exact native output and all four original
       // provider identities; a missing receipt or a dead PID alone is insufficient.
-      if(index===0&&!result&&(inactiveOutcome=inactiveOutput(outputFile,deploymentArgs(worker),value.startedAt))){
+      if(!result&&(index===0||sourceCheckFailure(outputFile,deploymentArgs(worker),value.startedAt))&&
+          (inactiveOutcome=inactiveOutput(outputFile,deploymentArgs(worker),value.startedAt))){
         const observed=await proof.active(worker,credential,deadline);if(!proof.equal(observed,before))proof.fail();
         enrolled(worker,observed,intent.requireAPNs);after.push(observed);unstarted=true;
-        steps.push({number:1,config:worker.config,intentSha256:input.sha256,outputSha256:outputFile.sha256,resultSha256:null,versionId:null});continue;
+        if(index===0)steps.push({number:1,config:worker.config,intentSha256:input.sha256,outputSha256:outputFile.sha256,resultSha256:null,versionId:null});
+        // Earlier successful activations remain a partial publication. The
+        // source preflight failure did not activate this Worker, and all later
+        // Workers must still match their original identities in the loop below.
+        else inactiveOutcome=null;
+        continue;
       }
       const command=output(paths.output,worker,deploymentArgs(worker));
       const observed=await proof.inspect(worker,null,credential,deadline);

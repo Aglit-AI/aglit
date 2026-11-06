@@ -5,7 +5,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const root=path.resolve(__dirname,'../..');
 const profile=require('./task-worktree-profile.json').sourceProfiles['shared-native-development'];
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const generatedTypes=['desktop-api-types.ts','docs-examples.ts','public-api-types.ts','host-ios-bridge-client.ts','invitation-runtime-api.ts','deployment-control-api.ts','runtime-api-types.ts','tool-builder-input.ts','tool-schemas.ts','tool-ids.ts'].map(name=>'packages/types/src/generated/'+name);
+const generatedTypes=['desktop-api-types.ts','device-adapter-api.ts','docs-examples.ts','public-api-types.ts','host-ios-bridge-client.ts','invitation-runtime-api.ts','deployment-control-api.ts','runtime-api-types.ts','tool-builder-input.ts','tool-schemas.ts','tool-ids.ts'].map(name=>'packages/types/src/generated/'+name);
 const generatedOutputs=new Set([...generatedTypes,'packages/public-api-client/src/generated-routes.ts']);
 if(fs.existsSync(path.join(root,'packages/types/schema/api/base.yaml')))generatedOutputs.add('packages/types/schema/api.openapi.yaml');
 const excluded=new Set(['node_modules','dist','.dev','.cache','.git','.build']);

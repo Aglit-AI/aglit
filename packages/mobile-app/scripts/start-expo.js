@@ -1485,8 +1485,9 @@ async function startExpo() {
   // makes Expo non-interactive without changing its development behavior.
   delete env.CI;
 
-  const command = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  const child = spawn(command, expoArgs, {
+  // Use this workspace's locked Expo CLI even on managed runtimes without npx.
+  const expoCli = path.join(path.dirname(require.resolve('expo/package.json', { paths: [projectRoot] })), 'bin', 'cli');
+  const child = spawn(process.execPath, [expoCli, ...expoArgs.slice(1)], {
     cwd: projectRoot,
     // Expo binds the `i` key to launching Simulator even without an iOS flag.
     // Disconnect iOS Metro stdin while preserving stdout/HMR file watching.

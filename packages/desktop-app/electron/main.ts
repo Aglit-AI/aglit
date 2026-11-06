@@ -3557,7 +3557,7 @@ const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 
 const shouldStartHiddenForManagedRuntime = (): boolean => {
   if (miniComputerCliRuntime) return true;
-  if (isComputerUse()) return !isComputerUseHeaded();
+  if (isComputerUse()) return !isComputerUseHeaded() && !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false);
   // The desktop app is a bridge/runtime, so local development should not steal focus
   // merely because the dev stack restarted. Developers can opt into the local shell
   // explicitly when they are working on it.

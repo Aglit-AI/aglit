@@ -1,0 +1,39 @@
+{
+  "name": "@aglit-ai/server",
+  "version": "0.1.0-internal.0",
+  "description": "Self-hosted Aglit API and OIDC gateway",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "bin": {
+    "aglit-server": "dist/cli.cjs"
+  },
+  "files": [
+    "dist/cli.cjs",
+    "dist/runtime.cjs",
+    "dist/worker.js",
+    "dist/bindings.json",
+    "dist/THIRD_PARTY_NOTICES.txt",
+    "README.md",
+    "LICENSE",
+    "examples/server.json",
+    "examples/google.json",
+    "examples/secrets.env.example"
+  ],
+  "scripts": {
+    "build": "node scripts/build.cjs",
+    "audit:package": "node scripts/audit-package.cjs",
+    "pack:safe": "node scripts/pack.cjs"
+  },
+  "dependencies": {
+    "miniflare": "4.20260721.0",
+    "ws": "8.21.0"
+  },
+  "devDependencies": {
+    "dotenv": "16.6.1",
+    "esbuild": "0.23.1",
+    "smol-toml": "1.9.1"
+  }
+}

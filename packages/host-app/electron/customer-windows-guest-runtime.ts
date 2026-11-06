@@ -859,7 +859,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   await this.assertEnrolledVm(v.vmId);return {vmId:v.vmId,owner:v.enrollment,baseline,sourceCommit,version,files};
  }
  async installSharedApplication(signal:AbortSignal):Promise<CustomerWindowsApplicationBootstrap>{
-  if(!this.deps.developmentApplication)return this.installCliApplication(signal);
+  if(!this.deps.developmentApplication&&!(this.deps.developmentSource&&getWindowsDevelopmentSourceCapability()))return this.installCliApplication(signal);
   const {vmId,owner,baseline,sourceCommit,version,files}=await this.stageSharedApplication(signal);
   if(this.deps.developmentSource&&getWindowsDevelopmentSourceCapability()){
     await this.prepareDevelopmentSource({vmId,owner,baseline,sourceCommit,version,files},signal);await this.deps.developmentSource.waitForReady(owner,signal);await this.assertEnrolledVm(vmId);return {state:'installed',sourceCommit,version,nativeRuntimeHandoff:'unverified'};
@@ -1086,6 +1086,7 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
  }
  /** Denial/retry metadata only; never a guest SDK, model or browser grant. */
  async activationCheckpoint():Promise<Readonly<ActivationCheckpoint>|undefined>{const v=await this.load();return v?.activation?Object.freeze({...v.activation}):v?.state==='enrolled'&&v.activationTracking!==1?Object.freeze({state:'error'}):undefined;}
+ async hasRecordedUnfinishedActivationFailure():Promise<boolean>{const v=await this.load();return Boolean(v?.state==='enrolled'&&v.enrollment&&v.activationTracking===1&&v.activation?.state==='error'&&v.activation.agentId===undefined);}
  async recordActivation(state:ActivationCheckpoint['state'],agentId?:string){
   const checkpoint=parseCustomerWindowsActivation({state,...(agentId!==undefined?{agentId}:{})});
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Actual enrolled activation required');

@@ -32,6 +32,11 @@ class FolderDocument {
       if(versions.some(version=>version.path!==entry.path))throw Error('Conflicting path binding');
       return {entry,versions:versions.length>1?versions:[]};});
   }
+  block(id){
+    const value=this.doc.blocks[id];if(value===undefined)return null;
+    if(!(value instanceof Uint8Array)||value.length>65536||digest(value)!==id)throw Error('Synchronized block integrity check failed');
+    return Buffer.from(value);
+  }
   bytes(entry){
     if(entry.deleted)return null;
     const chunks=entry.blocks.map((id,index)=>{const block=this.doc.blocks[id];if(!(block instanceof Uint8Array)||block.length!==Math.min(65536,entry.size-index*65536)||digest(block)!==id)throw Error('Synchronized block integrity check failed');return Buffer.from(block);});

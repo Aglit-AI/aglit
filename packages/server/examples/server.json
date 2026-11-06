@@ -1,0 +1,18 @@
+{
+  "publicOrigin": "https://aglit.example.com",
+  "port": 59090,
+  "allowedLoginDomains": [
+    "example.com"
+  ],
+  "authProviders": [
+    {
+      "id": "work",
+      "type": "oidc",
+      "displayName": "Company account",
+      "iconUrl": "https://aglit.example.com/company-icon.png",
+      "issuer": "https://identity.example.com/realms/company",
+      "clientId": "replace-with-company-client-id",
+      "clientSecretEnv": "AUTH_WORK_CLIENT_SECRET"
+    }
+  ]
+}

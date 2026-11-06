@@ -1,0 +1,11 @@
+{
+  "publicOrigin": "https://aglit.example.com",
+  "port": 59090,
+  "deviceApiOrigin": "https://{deviceId}-api.example.com",
+  "environment": {
+    "AGLIT_DEPLOYMENT_MODE": "self-hosted",
+    "AGLIT_BILLING_PROVIDER": "disabled",
+    "AGLIT_SELF_HOSTED_LOGIN_DOMAINS": "example.com",
+    "AGLIT_AUTH_PROVIDERS": "[{\"id\":\"work\",\"type\":\"oidc\",\"displayName\":\"Work account\",\"issuer\":\"https://identity.example.com/realms/company\",\"clientId\":\"aglit\",\"clientSecretEnv\":\"ENTERPRISE_OIDC_CLIENT_SECRET\"}]"
+  }
+}

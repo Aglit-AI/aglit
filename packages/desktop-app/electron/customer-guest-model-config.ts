@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import {readCustomerWindowsGuestLocalOwner} from '../api/src/services/user/customer-windows-guest-local-owner';
+import {CustomerWindowsInferenceCustody} from './customer-windows-inference-custody';
 
 /** Private guest boot configuration. Never return this result to IPC, HTTP or logs. */
 export function readCustomerGuestModelEnvironment(profile: string): {
@@ -9,6 +11,7 @@ export function readCustomerGuestModelEnvironment(profile: string): {
 } | null {
   if (process.env.AGLIT_LOCAL_GUEST !== '1')
     throw new Error('Private guest model configuration unavailable');
+  if(process.platform==='win32')return readWindowsGuestModelEnvironment(profile);
   const expected = path.join(os.homedir(), 'Library', 'Application Support', 'Aglit Customer Guest', 'profile');
   if (profile !== expected) throw new Error('Private guest model configuration unavailable');
   let handle: number | undefined;
@@ -50,4 +53,36 @@ export function readCustomerGuestModelEnvironment(profile: string): {
     throw new Error('Private guest model configuration unavailable');
   }
   finally { bytes?.fill(0); if (handle !== undefined) fs.closeSync(handle); }
+}
+
+/** Windows model metadata is admitted by the original guest SID/hardware and
+ * private native broker record, independently of inherited environment values. */
+function readWindowsGuestModelEnvironment(profile:string):{
+  AGLIT_LOCAL_MODEL_PROXY_BASE_URL:string;AGLIT_PROXY_DUMMY_TOKEN:string;
+}|null {
+  const local=process.env.LOCALAPPDATA;
+  if(!local||!path.win32.isAbsolute(local)||/[\r\n\0]/.test(local))throw new Error('Private guest model configuration unavailable');
+  const expected=path.win32.join(local,'Aglit Customer Guest','profile');
+  if(profile.toLowerCase()!==expected.toLowerCase())throw new Error('Private guest model configuration unavailable');
+  const owner=readCustomerWindowsGuestLocalOwner(profile);
+  if(!owner)throw new Error('Original native Windows guest required');
+  const custody=new CustomerWindowsInferenceCustody(profile,owner);
+  let raw:Buffer|undefined;
+  try{
+    raw=custody.read(path.win32.join(profile,'customer-model-transport.json'),4096);
+    const value=JSON.parse(raw.toString('utf8'));
+    if(!value||typeof value!=='object'||Array.isArray(value)||
+        !((value.version===1&&Object.keys(value).sort().join(',')==='baseUrl,connectionId,token,version')||
+          (value.version===2&&Object.keys(value).sort().join(',')==='baseUrl,connectionId,purpose,token,version'&&
+            ['inference','browser-only'].includes(value.purpose)))||
+        value.baseUrl!=='http://127.0.0.1:49281'||typeof value.token!=='string'||!/^[0-9a-f]{64}$/.test(value.token)||
+        typeof value.connectionId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value.connectionId))
+      throw new Error('Private guest model configuration unavailable');
+    custody.assertOwner();
+    if(value.version===2&&value.purpose==='browser-only')return null;
+    return{AGLIT_LOCAL_MODEL_PROXY_BASE_URL:value.baseUrl,AGLIT_PROXY_DUMMY_TOKEN:value.token};
+  }catch(error){
+    if((error as NodeJS.ErrnoException).code==='ENOENT')return null;
+    throw new Error('Private guest model configuration unavailable');
+  }finally{raw?.fill(0);}
 }

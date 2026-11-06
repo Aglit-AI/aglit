@@ -100,13 +100,14 @@ export const signedManagedDeviceRequest = async (options: {
   const signedPath = targetUrl.pathname;
   const employeeRoute = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/.exec(signedPath);
   const teamRoute = /^\/remote-access\/api\/teams\/([A-Za-z0-9._:-]{1,128})\/enrollment-broadcast$/.exec(signedPath);
+  const folderRoute = /^\/remote-access\/api\/folder-sync\/groups\/([a-f0-9-]{36})\/exchange$/.exec(signedPath);
   const pipelineRoute = /^\/remote-access\/api\/pipelines\/native\/(?:admissions|receipts|logs|cli-acceptance)$/.test(signedPath);
   if (signedPath.startsWith('/remote-access/api/pipelines/native/') && !pipelineRoute) throw new Error('Unknown native pipeline route');
-  if ((employeeRoute || pipelineRoute || teamRoute) && (options.method !== 'POST' || !options.targetPublicKey || !options.targetDeviceId || targetUrl.search || (pipelineRoute && !/^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(options.targetDeviceId)) || (pipelineRoute && options.targetAgentId !== `pipeline-device:${options.targetDeviceId}` && !/^[A-Za-z0-9_-]{1,128}$/.test(options.targetAgentId ?? ''))))
+  if ((employeeRoute || pipelineRoute || teamRoute || folderRoute) && (options.method !== 'POST' || !options.targetPublicKey || !options.targetDeviceId || targetUrl.search || (pipelineRoute && !/^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(options.targetDeviceId)) || (pipelineRoute && options.targetAgentId !== `pipeline-device:${options.targetDeviceId}` && !/^[A-Za-z0-9_-]{1,128}$/.test(options.targetAgentId ?? ''))))
     throw new Error('Employee requests require an enrolled destination encryption key');
-  const sealed = employeeRoute || pipelineRoute || teamRoute ? sealManagedDeviceEnvelope(options.body ?? {}, options.targetPublicKey!, {
+  const sealed = employeeRoute || pipelineRoute || teamRoute || folderRoute ? sealManagedDeviceEnvelope(options.body ?? {}, options.targetPublicKey!, {
     sourceDeviceId: options.deviceId, targetDeviceId: options.targetDeviceId!,
-    agentId: employeeRoute ? decodeURIComponent(employeeRoute[1]) : teamRoute ? `team:${teamRoute[1]}:${options.targetDeviceId}` : options.targetAgentId!, method: 'POST', path: signedPath,
+    agentId: folderRoute ? 'folder-sync:'+folderRoute[1] : employeeRoute ? decodeURIComponent(employeeRoute[1]) : teamRoute ? `team:${teamRoute[1]}:${options.targetDeviceId}` : options.targetAgentId!, method: 'POST', path: signedPath,
   }) : null;
   const bodyText = options.method === 'GET' ? '' : JSON.stringify(sealed?.envelope ?? options.body ?? {});
   const signatureHeaders = createManagedDeviceRequestHeaders({

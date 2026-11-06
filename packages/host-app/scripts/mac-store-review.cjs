@@ -36,7 +36,19 @@ async function review({request,candidate,buildId,verify=async()=>{},authorize=as
  need(id(version.id)&&version.attributes?.platform==='MAC_OS'&&version.attributes.versionString===candidate.version&&['MANUAL',releaseType].includes(version.attributes.releaseType),'Exact Host version and publication mode required');
  const inventory=await read('/v1/apps/'+upload.appId+'/reviewSubmissions?filter[platform]=MAC_OS&limit=200');
  need(Array.isArray(inventory.data)&&!inventory.links?.next,'Complete Host review inventory required');
- const active=inventory.data.filter(row=>!['COMPLETE','CANCELED'].includes(row.attributes?.state));
+ const active=[];
+ for(const row of inventory.data){
+  if(['COMPLETE','CANCELED'].includes(row.attributes?.state))continue;
+  // Apple retains uncancellable, unassigned empty drafts in platform queries.
+  // They contain no release or subscription hold; leave them untouched.
+  if(row.attributes?.platform===null&&row.attributes.state==='READY_FOR_REVIEW'&&row.attributes.submittedDate===null){
+   need(id(row.id),'Exact unassigned review identity required');
+   const items=await read('/v1/reviewSubmissions/'+row.id+'/items?limit=200');
+   need(Array.isArray(items.data)&&!items.links?.next,'Complete unassigned review items required');
+   if(items.data.length===0)continue;
+  }
+  active.push(row);
+ }
  need(active.length<=1,'Multiple Host review submissions must be reconciled; existing reviews preserved');
  let submission=active[0];
  if(submission){

@@ -1,3 +1,5 @@
+import { modelProxyAction } from '../setup/model-proxy-action';
+import { CustomerProviderModelSelection } from '../../../../host-setup-shared/src/ui/CustomerProviderModelSelection';
 import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
 import { useEffect, useRef, useState } from 'react';
 import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
@@ -30,10 +32,9 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
     catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : 'Couldn’t update model settings.'); }
     finally { pending.current = false; if (alive.current) setBusy(false); }
   };
-  const readCatalog = (shared?: boolean, id?: string | null) => getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_MODEL_CATALOG, {
-    input: { agentId, ...(shared === undefined ? {} : { useModelProxy: shared }), ...(shared && id ? { connectionId: id } : {}) },
-    cache: 'no-store', signal: AbortSignal.timeout(15000),
-  });
+  const readCatalog = async (shared?:boolean,id?:string|null) => (await modelProxyAction({
+    model_action:'catalog',agent_id:agentId,...(shared===undefined?{}:{use_model_proxy:shared}),...(shared&&id?{connection_id:id}:{}),
+  })).catalog_result;
   const loadLocal = async (provider?: MobileOAuthProvider, savedShared = saved?.useModelProxy === true) => {
     // Setup follows the saved source; do not present shared status as local OAuth.
     if (!savedShared) {
@@ -88,6 +89,14 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
         disabled={busy || !saved} buttonClassName="w-full !border-neutral-200 !bg-none !bg-white !text-neutral-950"
         onChange={source => selectSource(source === 'shared')} />
     </label>
+    <CustomerProviderModelSelection providers={(useModelProxy
+      ? [...new Set(models.map(value => value.provider ?? 'codex'))] : supported).map(id => ({
+        id, label: customerProviderLabels[id as MobileOAuthProvider] ?? id, available: true,
+        connected: useModelProxy ? Boolean(connection?.available) : id === localProvider && connected,
+      }))} provider={useModelProxy ? 'codex' : localProvider ?? null} models={models} model={model}
+      disabled={busy || !catalog} showModels={useModelProxy || connected || models.length > 0}
+      icon={id => <ProviderIcon provider={id} />} onModelChange={value => { setModel(value); setMessage(''); }}
+      onProviderChange={provider => { if (!useModelProxy) void run(async () => { setModel(''); setCatalog(undefined); await loadLocal(provider as MobileOAuthProvider); }); }}>
     {useModelProxy ? <label className="block space-y-2 text-sm font-medium">Connection
       <GlassSelectMenu ariaLabel="Shared model connection" value={connectionId}
         options={accounts.map(account => ({ value: account.id, label: account.name, description: account.available ? undefined : 'Connect to verify and load shared models.' }))}
@@ -97,12 +106,6 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
           const value = await readCatalog(true, id); if (alive.current) setCatalog(value);
         })} />
     </label> : <>
-    <label className="block space-y-2 text-sm font-medium">Provider
-      <GlassSelectMenu ariaLabel="AI provider" value={(localProvider as MobileOAuthProvider) ?? null}
-        options={supported.map(provider => ({ value: provider, label: customerProviderLabels[provider], icon: <ProviderIcon provider={provider} /> }))}
-        disabled={busy || !state || !localAccountControls} buttonClassName="w-full !border-neutral-200 !bg-none !bg-white !text-neutral-950"
-        onChange={provider => void run(async () => { setModel(''); setCatalog(undefined); await loadLocal(provider); })} />
-    </label>
     {localAccountControls && state && state.accounts && state.accounts.length > 0 && <label className="block space-y-2 text-sm font-medium">Account
       <GlassSelectMenu ariaLabel="Provider account" value={state.accounts.find(account => account.selected)?.id ?? null}
         options={state.accounts.map(account => ({ value: account.id, label: account.label }))}
@@ -115,11 +118,7 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
     </label>}
     {!localAccountControls && <p className="text-sm text-neutral-500">Save a local model to manage this phone’s provider accounts.</p>}
     </>}
-    {(useModelProxy || connected || models.length > 0) && <label className="block space-y-2 text-sm font-medium">Model
-      <select aria-label="AI model" className="block w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-base" value={model} disabled={busy || !catalog} onChange={event => { setModel(event.target.value); setMessage(''); }}>
-        <option value="">Choose a model</option>{models.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
-      </select>
-    </label>}
+    </CustomerProviderModelSelection>
     {useModelProxy && catalog && !accounts.length && <p role="status" className="text-sm text-neutral-500">No shared model connections are available.</p>}
     {busy && <p role="status" className="text-sm text-neutral-500">Checking model settings…</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error} <button type="button" className="underline" disabled={busy} onClick={() => void run(saved ? async () => {
@@ -135,15 +134,7 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
       })}>{busy ? 'Opening sign-in…' : connected ? 'Switch account' : 'Log in'}</button>}
     <button type="button" className={customerSetupPrimaryButton} disabled={busy || !valid} onClick={() => void run(async () => {
       const provider = useModelProxy ? 'codex' : localProvider as MobileOAuthProvider;
-      if (!useModelProxy && provider !== saved!.provider) {
-        const current = parseMobileAgentSetupState(await adapter.getState({ provider }));
-        await adapter.saveConfiguration({ employeeName: current.draft.employeeName, systemPrompt: current.draft.systemPrompt, provider, model });
-      } else {
-        await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_MODEL_SELECTION, {
-          input: { agentId, provider, model, useModelProxy, connectionId: useModelProxy ? connectionId : null },
-          transport: 'http', signal: AbortSignal.timeout(15000),
-        });
-      }
+      await modelProxyAction({model_action:'select',agent_id:agentId,provider,model_id:model,use_model_proxy:useModelProxy,connection_id:useModelProxy?connectionId:null});
       const value = await readCatalog();
       if (value.settings.provider !== provider || value.settings.model !== model || (value.settings.useModelProxy === true) !== useModelProxy ||
           (value.settings.connectionId ?? null) !== (useModelProxy ? connectionId : null)) throw new Error('Model settings could not be confirmed. Reopen settings to check the saved selection.');

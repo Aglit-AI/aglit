@@ -69,7 +69,8 @@ export function watchDelegatedTasks(store: NativeSessionStore, current: () => Mo
           if (!binding.runId || !binding.taskId || !binding.sessionId || !binding.source || !binding.employeeId) continue;
           const id = `employee-completed:${binding.deviceId}:${binding.taskId}:${binding.runId}`;
           const key = summary.id + ':' + id;
-          if (seen.has(key) || conversation.messages.some(message => message.id === id)) continue;
+          const notice = conversation.messages.find(message => message.id === id);
+          if (seen.has(key) || binding.ticketId && record(notice?.metadata?.taskLifecycle).ticketId) continue;
           seen.add(key); pending.push({originSessionId:summary.id,binding});
         }
       }
@@ -83,9 +84,11 @@ export function watchDelegatedTasks(store: NativeSessionStore, current: () => Mo
           const reply = await employee.execute({action:'get_run',...binding.source,employee_id:binding.employeeId,
             task_id:binding.taskId,run_id:binding.runId}, lifetime.signal);
           if (closed || employee !== current() || !active()) return;
-          const receipt = delegationCompletion({...binding,
+          const resolved = {...binding,
             employeeName:typeof reply.employee_name === 'string' ? reply.employee_name : binding.employeeName,
-            ticketId:typeof reply.ticket_id === 'string' ? reply.ticket_id : binding.ticketId} as DelegationBinding, record(reply).result);
+            ticketId:typeof reply.ticket_id === 'string' ? reply.ticket_id : binding.ticketId} as DelegationBinding;
+          if (binding.ticketId !== resolved.ticketId) await store.receiveDelegationTicket(originSessionId, resolved);
+          const receipt = delegationCompletion(resolved, record(reply).result);
           if (receipt) await store.receiveDelegationNotice(originSessionId, receipt);
         } catch (error) { report(error instanceof Error ? error.message : 'Delegated task read failed'); }
       }

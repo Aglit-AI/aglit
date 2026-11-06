@@ -20,9 +20,11 @@ const tunneldLabel = process.env.AGLIT_HOST_IOS_TUNNELD_LABEL || 'ai.aglit.ios-t
 const tunneldHost = process.env.AGLIT_HOST_IOS_TUNNELD_HOST || '127.0.0.1';
 const tunneldPort = process.env.AGLIT_HOST_IOS_TUNNELD_PORT || '49151';
 const tunneldProtocol = process.env.AGLIT_HOST_IOS_TUNNELD_PROTOCOL || 'tcp';
-const bindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || '192.168.64.1';
+const simulatorsOnly = process.argv.includes('--simulators-only');
+const bindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || (simulatorsOnly ? '127.0.0.1' : '192.168.64.1');
 const port = process.env.AGLIT_HOST_IOS_BRIDGE_PORT || '51873';
-const bridgeToken = process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || '';
+const bridgeToken = process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN ||
+  (simulatorsOnly ? require('node:crypto').randomBytes(32).toString('hex') : '');
 const videoCaptureBindings =
   argumentValue('--capture-bindings-json') ||
   process.env.AGLIT_IOS_VIDEO_CAPTURE_BINDINGS_JSON ||
@@ -469,7 +471,10 @@ function assertCompatiblePreservedVideoRuntime(destination, adapterSource = vide
 }
 
 function installRuntimeFiles({ preserveVideoRuntime = false } = {}) {
-  if (preserveVideoRuntime) {
+  if (simulatorsOnly) {
+    // The simulator path uses simctl/idb; it needs no USB capture binary or Appium.
+    fs.copyFileSync(videoSource, path.join(supportDir, 'iphone-video-source.js'));
+  } else if (preserveVideoRuntime) {
     assertCompatiblePreservedVideoRuntime(supportDir);
   } else {
     const signedCandidate = argumentValue('--signed-video-candidate');
@@ -494,7 +499,7 @@ function installRuntimeFiles({ preserveVideoRuntime = false } = {}) {
   fs.chmodSync(path.join(supportDir, 'appium-secure-server.mjs'), 0o644);
   fs.copyFileSync(appiumBackendSource, appiumBackendTarget);
   fs.chmodSync(appiumBackendTarget, 0o644);
-  ensureAppiumMcpInstalled();
+  if (!simulatorsOnly) ensureAppiumMcpInstalled();
 }
 
 function checkVideoPermission() {
@@ -677,6 +682,8 @@ function installTunneldLaunchDaemon() {
 }
 
 function main() {
+  if (simulatorsOnly && process.argv.slice(2).some(arg => arg.startsWith('--') && arg !== '--simulators-only'))
+    throw new Error('Simulator-only setup cannot be combined with physical bridge installation or update options');
   if (process.platform !== 'darwin') {
     throw new Error('install-host-ios-device-bridge.js only supports macOS hosts.');
   }
@@ -717,6 +724,9 @@ function main() {
   if (process.argv.includes('--update-runtime-only')) {
     updateRuntimeOnly();
     return;
+  }
+  if (simulatorsOnly && (!['127.0.0.1', '::1'].includes(bindHost) || fs.existsSync(plistPath) || fs.existsSync(bridgeTarget))) {
+    throw new Error('Simulator-only setup requires loopback and no existing Host bridge; preserve the installed physical bridge.');
   }
   if (!fs.existsSync(bridgeSource)) {
     throw new Error(`Missing bridge source: ${bridgeSource}`);
@@ -799,7 +809,7 @@ function main() {
     <key>AGLIT_IOS_HID_TIMEOUT_MS</key>
     <string>${xmlEscape(iosHidTimeoutMs)}</string>
     <key>AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS</key>
-    <string>${xmlEscape(iosFallbackInstallTimeoutMs)}</string>${tokenEntry}${passcodeEntry}${installFallbackEntry}${videoBindingsEntry}${simulatorEntries}
+    <string>${xmlEscape(iosFallbackInstallTimeoutMs)}</string>${tokenEntry}${passcodeEntry}${installFallbackEntry}${videoBindingsEntry}${simulatorEntries}${simulatorsOnly ? '\n    <key>AGLIT_HOST_IOS_SIMULATORS_ONLY</key><string>1</string>' : ''}
   </dict>
   <key>StandardOutPath</key>
   <string>${xmlEscape(path.join(logsDir, `host-ios-bridge-${port}.log`))}</string>
@@ -809,8 +819,17 @@ function main() {
 </plist>
 `;
 
-  fs.writeFileSync(plistPath, plist, 'utf8');
+  fs.writeFileSync(plistPath, plist, { encoding: 'utf8', mode: 0o600, flag: simulatorsOnly ? 'wx' : 'w' });
   execFileSync('/usr/bin/plutil', ['-lint', plistPath], { stdio: 'inherit' });
+
+  if (simulatorsOnly) {
+    fs.chmodSync(plistPath, 0o600);
+    const domain = `gui/${process.getuid()}`;
+    const result = launchctl(['bootstrap', domain, plistPath], { quiet: true });
+    if (result.status !== 0) throw new Error(result.stderr || 'Simulator bridge bootstrap failed');
+    console.log(`[host-ios-device-bridge] Installed simulator-only bridge on http://${bindHost}:${port}`);
+    return;
+  }
 
   const watchdogPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

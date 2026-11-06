@@ -492,6 +492,11 @@ export class BaseRouter {
       await admitNativeAgentDeviceSettings(mockReq);
     }
 
+    if (['getAgentFolderSync', 'configureAgentFolderSync', 'runAgentFolderSync', 'exchangeFolderSync'].includes(operation ?? '')) {
+      const { admitNativeFolderSync } = await import('../routers/agent-folder-sync-handlers');
+      await admitNativeFolderSync(mockReq, container.resolve<FileStorageManager>('StorageManager'));
+    }
+
     // In-process native calls have the same cancellation lifetime as HTTP requests.
     // The signal is a host option, never caller-supplied tool metadata.
     const requestEvents = new EventEmitter();

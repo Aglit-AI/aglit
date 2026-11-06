@@ -1,6 +1,6 @@
+import { agentSettingsAction } from '../components/settings/agent-settings-action';
 import { useMemo } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
@@ -56,14 +56,10 @@ export function useUpdateAgent() {
       if (unexpected.length) throw new Error('Only name and system prompt can be edited here');
       const api = getRuntimeAPI();
       if (updates.name !== undefined) {
-        await api.requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_NAME, {
-          input: { agentId, name: updates.name }, transport: 'http',
-        });
+        await agentSettingsAction('name',agentId,{name:updates.name});
       }
       if (updates.systemPrompt !== undefined) {
-        await api.requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_SYSTEM_PROMPT, {
-          input: { agentId, systemPrompt: updates.systemPrompt }, transport: 'http',
-        });
+        await agentSettingsAction('prompt',agentId,{system_prompt:updates.systemPrompt});
       }
       const agent = await api.getAgent(agentId);
       if (!agent) throw new Error('Employee settings could not be read back');

@@ -21,9 +21,75 @@ type RouteKeys = RouteKey[];
 
 type PathToRegexpResult = RegExp | { regexp: RegExp; keys?: RouteKeys };
 
+const ownerKey = (owner: string): string => {
+  const key = owner.replace(/\\/g, '/');
+  return process.platform === 'win32' ? key.toLowerCase() : key;
+};
+
+type PreparedRoute = {
+  key: string;
+  method: string;
+  definition: RouteDefinition;
+  compiled: { regex: RegExp; keys: RouteKeys };
+  owner: string | null;
+};
+
 export class RouteRegistry {
   private static instance: RouteRegistry;
   private routes = new Map<string, RouteDefinition>();
+  private routeOwners = new Map<string, string>();
+  private registrationOwner: string | null = null;
+  private preparing: { owners: Set<string>; entries: PreparedRoute[] } | null = null;
+  private revision = 0;
+
+  /** Associate registrations with the explicitly mounted router source. */
+  withRegistrationOwner<T>(owner: string, build: () => T): T {
+    const previous = this.registrationOwner;
+    this.registrationOwner = ownerKey(owner);
+    try { return build(); } finally { this.registrationOwner = previous; }
+  }
+
+  /** Build candidate REST routers without publishing partial IPC registrations.
+   * Commit is synchronous and removes retired endpoints only for these owners. */
+  prepareReplacement<T>(owners: string[], build: () => T): { value: T; commit: () => void } {
+    if (this.preparing || !owners.length) throw Error('Invalid router replacement transaction');
+    const staged = { owners: new Set(owners.map(ownerKey)), entries: [] as PreparedRoute[] };
+    const revision = this.revision;
+    let value: T;
+    this.preparing = staged;
+    try { value = build(); } finally { this.preparing = null; }
+    let committed = false;
+    return { value, commit: () => {
+      if (committed || this.revision !== revision) throw Error('Route registry changed during replacement');
+      committed = true;
+      for (const [key, owner] of this.routeOwners) {
+        if (!staged.owners.has(owner)) continue;
+        const method = key.slice(0, key.indexOf(':'));
+        this.routes.delete(key);
+        this.compiledRoutes.delete(key);
+        this.routesByMethod.get(method)?.delete(key);
+        this.compiledRoutesByMethod.get(method)?.delete(key);
+        this.routeOwners.delete(key);
+      }
+      for (const entry of staged.entries) this.publish(entry);
+      this.revision++;
+    } };
+  }
+
+  private publish(entry: PreparedRoute): void {
+    const { key, method, definition, compiled, owner } = entry;
+    this.routes.set(key, definition);
+    this.compiledRoutes.set(key, compiled);
+    const routes = this.routesByMethod.get(method) ?? new Map<string, RouteDefinition>();
+    routes.set(key, definition);
+    this.routesByMethod.set(method, routes);
+    const patterns = this.compiledRoutesByMethod.get(method) ?? new Map<string, { regex: RegExp; keys: RouteKeys }>();
+    patterns.set(key, compiled);
+    this.compiledRoutesByMethod.set(method, patterns);
+    if (owner) this.routeOwners.set(key, owner);
+    else this.routeOwners.delete(key);
+  }
+
   // Cache compiled regexes for performance
   private compiledRoutes = new Map<string, { regex: RegExp; keys: RouteKeys }>();
   // Method-indexed views to avoid scanning all routes for every lookup
@@ -46,8 +112,7 @@ export class RouteRegistry {
   register(method: string, path: string, definition: RouteDefinition): void {
     const normalizedMethod = method.toUpperCase();
     const key = `${normalizedMethod}:${path}`;
-    this.routes.set(key, definition);
-
+    // Compile before publishing, including ordinary startup registrations.
     // Compile the regex for parameter matching and cache it
     const compiled = pathToRegexp(path) as PathToRegexpResult;
 
@@ -71,21 +136,20 @@ export class RouteRegistry {
     const keys: RouteKeys =
       Array.isArray(extractedKeys) && extractedKeys.length > 0 ? extractedKeys : fallbackKeys;
 
-    this.compiledRoutes.set(key, { regex, keys });
-
-    let methodRoutes = this.routesByMethod.get(normalizedMethod);
-    if (!methodRoutes) {
-      methodRoutes = new Map<string, RouteDefinition>();
-      this.routesByMethod.set(normalizedMethod, methodRoutes);
+    const entry: PreparedRoute = {
+      key, method: normalizedMethod, definition, compiled: { regex, keys }, owner: this.registrationOwner,
+    };
+    if (this.preparing) {
+      const currentOwner = this.routeOwners.get(key);
+      if (!entry.owner || !this.preparing.owners.has(entry.owner) ||
+          (currentOwner && !this.preparing.owners.has(currentOwner)))
+        throw Error('Replacement attempted to change an unrelated registered path');
+      this.preparing.entries.push(entry);
+      return;
     }
-    methodRoutes.set(key, definition);
+    this.publish(entry);
+    this.revision++;
 
-    let methodCompiledRoutes = this.compiledRoutesByMethod.get(normalizedMethod);
-    if (!methodCompiledRoutes) {
-      methodCompiledRoutes = new Map<string, { regex: RegExp; keys: RouteKeys }>();
-      this.compiledRoutesByMethod.set(normalizedMethod, methodCompiledRoutes);
-    }
-    methodCompiledRoutes.set(key, { regex, keys });
   }
 
   /**
@@ -194,6 +258,9 @@ export class RouteRegistry {
    * Clear all routes (useful for testing)
    */
   clear(): void {
+    if (this.preparing) throw Error('Cannot clear routes during replacement');
+    this.routeOwners.clear();
+    this.revision++;
     this.routes.clear();
     this.compiledRoutes.clear();
     this.routesByMethod.clear();

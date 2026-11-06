@@ -15,9 +15,12 @@ causal history, synchronization protocol, peer state and concurrent registers.
 The small filesystem adapter inventories files and materializes library state.
 
 Each file version is an atomic byte-valued Automerge register containing its
-path, hashes, block references and executable flag. Its content is stored as
-SHA-256-addressed 64 KiB byte blocks. Unchanged blocks are not added again;
-Automerge sends missing changes using its own sync messages. Fixed block
+path, hashes, block references and executable flag. Its content is stored on disk as
+SHA-256-addressed 64 KiB blocks, outside the Automerge document. Automerge sends
+missing metadata changes using its own sync messages; the filesystem adapter
+requests missing content hashes, compresses them with deflate when smaller, and
+batches up to 256 blocks within a 1 MiB compressed-content allowance. Existing
+verified blocks are reused after reconnects and process restarts. Fixed block
 boundaries mean insertions may change subsequent blocks. No automatic textual
 or binary merging is attempted.
 
@@ -41,22 +44,30 @@ flowchart LR
 Members replicate their existing Aglit connection identifiers in the document.
 After bootstrap, every participant attempts its known peers; the initial peer
 need not remain online for already connected members to exchange changes.
-Groups support up to 16 participants. Existing authorization currently admits
-personal computers on the same Aglit account; team visibility does not grant
-new cross-account access.
+There is no fixed participant limit. Account groups admit enabled original
+computers owned by the account, including its owned-team registrations. Merely
+viewing a computer or joining another owner’s team does not grant folder access.
 
 ## Settings and storage
 
-1. Start a group with an existing project folder, or join using connection details
-   copied from any participant's Synced folders setting.
-2. A joining employee receives a writable managed folder under the reserved
-   top-level directory below. Changes in that folder also propagate outward.
+1. Add an existing project folder in Synced folders once. The authenticated
+   account registry stores its group ID, pinned source identity and settings;
+   it never stores absolute filesystem paths or file contents.
+2. Other compatible signed-in runtimes on the account discover the group and
+   create their managed writable folder automatically. No per-device opt-in or
+   copied connection JSON is needed. Offline devices join when they return.
 3. Native filesystem events wake synchronization after a short debounce; a
-   periodic 30–35 second pass covers missed events. Use Sync now for a manual pass.
-   Share connection
-   details are identifiers and a pinned device fingerprint, never credentials.
-4. Pause or remove a setting to stop its traffic. Existing files, history and
-   recovery copies remain. Changing peers uses a new setting, preserving old data.
+   periodic 30–35 second pass covers missed events. Sync now requests a pass.
+4. Pause, resume or stop an account group from any participating computer’s
+   settings. The change applies across the group; local files and recovery
+   history remain in place. Older manually paired groups remain supported.
+
+Account exchange uses `/folder-sync/groups/{groupId}/exchange` through the same
+private tunnel. The existing managed-device library signs and seals each request
+for its enrolled destination key. Both gateway and destination recheck the
+account, group, enabled original identities and local execution authority. This
+limited capability does not grant desktop control or bypass generic Remote
+Access approvals. Legacy manual groups retain their existing owner pairing.
 
 ```text
 ~/.aglit-ai/folder-sync/
@@ -65,6 +76,7 @@ new cross-account access.
     state/config.json
     state/receipt.json
     state/document.automerge      # persistent library state, including history
+    blocks/<sha256>               # immutable verified file chunks
     recovery/<content-version>/<relative-file>
     logs/
   .profiles/<runtime-profile-hash>.json
@@ -104,11 +116,12 @@ There is no fixed per-file, folder-byte, saved-history, recovery-byte,
 daily-transfer or daily-request quota, and no artificial bandwidth throttle.
 Usage counters remain for observation; old exhausted daily counters do not block
 new transfers. Native filesystem and runtime allocation constraints still apply.
-Automerge retains the document/history in memory, so removing application caps
-does not make memory consumption independent of repository size.
+Automerge retains metadata/history in memory. File bytes live in the local
+block store; initial file data no longer expands into millions of CRDT byte
+operations. Native allocation and disk capacity still bound practical size.
 
-Transport frames remain at most 128 KiB and are sent one request at a time per
-peer, providing backpressure. Fair scheduling yields after roughly five seconds,
+Metadata fragments remain at most 128 KiB; bounded compressed block batches
+travel alongside them. Encrypted envelopes are limited to 4 MiB. Each peer receives one request at a time, providing backpressure. Fair scheduling yields after roughly five seconds,
 then resumes automatically; this is a scheduling slice, not a transfer quota.
 Partial library messages survive those yields while the runtime remains alive;
 restarts or expired sessions renegotiate against saved document history.
@@ -153,6 +166,15 @@ does not send the legacy optional `cryptoEnabled` flag; encryption is enforced
 by the existing channel. Private Dev gateway refresh uses its development health
 endpoint rather than requiring a favicon asset.
 
-Production Cloudflare operation, installed settings UI save/reopen, full repository
-synchronization and automatic account-wide enrollment remain unverified or
-unfinished. No production deployment or native binary build was performed.
+The account-wide disk-backed implementation passed a real Agle→Mike native
+private-tunnel copy on November 5, 2026: 7,260 files / 529,596,697 bytes matched
+the applied receipt hashes, with a stable revision and no conflicts. Automatic
+Agle→Mike and Mike→Agle edits plus deletion propagated in the full synced repo;
+the task-owned proof file was removed afterward. Completed chunk storage also
+survived native generation restarts and a transient registry failure. A bounded in-process check transferred a random
+24 MiB file plus 100 small files in 102 requests and propagated a replica edit
+back to the original folder. This is engine evidence, separate from native
+tunnel acceptance. Production Cloudflare operation, installed settings UI
+save/reopen and complete fleet rollout still require acceptance. The existing Dev account
+registry contains three native Dev identities; this does not establish enrollment
+or source binding of the production employee fleet. No production deployment or native binary build was performed.

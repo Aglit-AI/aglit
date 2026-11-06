@@ -1,32 +1,46 @@
 import { useEffect, useState } from 'react';
 import { getMobileComputersBridge } from '../../../../host-setup-shared/src/contracts/mobile-computers';
-import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
+import { mobileNativeAccountSignIn, mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
 import { useAuth } from '../../hooks/useAuth';
 import { SettingsLoginDialog } from './SettingsLoginDialog';
 
 /** Aglit account login discovers existing model hosts; it does not start provider OAuth. */
-export function ExistingModelsLoginLink() {
+function DesktopExistingModelsLoginLink() {
   const auth = useAuth();
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState(false);
   useEffect(() => { if (auth.user) setOpen(false); }, [auth.user]);
+  return <>
+    <a href="#account-login" className="underline underline-offset-2" onClick={event => {
+      event.preventDefault(); setOpen(true);
+    }}>Log in to use your existing models</a>
+    <SettingsLoginDialog isOpen={open} onClose={() => setOpen(false)} zIndex={100016}
+      isSigningIn={auth.isSigningIn} onGoogleSignIn={auth.signIn} onAppleSignIn={auth.signInWithApple}
+      onXSignIn={auth.signInWithX} onFacebookSignIn={auth.signInWithFacebook} onMicrosoftSignIn={auth.signInWithMicrosoft} />
+  </>;
+}
+
+/** Use the native capability even before a local computer is ready. */
+export function ExistingModelsLoginLink() {
+  const [error, setError] = useState(false);
+  const [, setAccountAvailability] = useState(0);
+  useEffect(() => {
+    // The native document can receive login capability after setup first mounts.
+    // Treat the event as invalidation only; the native bridge still admits login.
+    const refresh = () => setAccountAvailability(value => value + 1);
+    window.addEventListener('aglitNativeAccountAvailability', refresh);
+    refresh();
+    return () => window.removeEventListener('aglitNativeAccountAvailability', refresh);
+  }, []);
   const native = mobileNativeRuntimeBridge();
   const computers = getMobileComputersBridge();
-  const mobile = isMobileNativeRuntimeView() || Boolean(computers);
-  const href = mobile ? 'aglit-mobile://close-chat?action=sign-in' : '#account-login';
+  if (!native && !computers) return <DesktopExistingModelsLoginLink />;
+  const signIn = native ? mobileNativeAccountSignIn() : computers?.signIn?.bind(computers);
+  if (!signIn) return null;
   return <>
-    <a href={href} className="underline underline-offset-2" onClick={event => {
-      setError(false);
-      if (mobile) {
-        const signIn = native?.signIn?.bind(native) ?? computers?.signIn?.bind(computers);
-        if (!signIn) return; // Older mobile shells handle the existing native deep link.
-        event.preventDefault();
-        void signIn().catch(() => setError(true));
-      } else { event.preventDefault(); setOpen(true); }
-    }}>Login to use your existing models</a>
+    <a href="aglit-mobile://close-chat?action=sign-in" className="underline underline-offset-2" onClick={event => {
+      event.preventDefault(); setError(false);
+      void Promise.resolve().then(signIn).catch(() => setError(true));
+    }}>Log in to use your existing models</a>
     {error && <span role="alert" className="block text-xs text-red-600">Couldn’t open login. Try again.</span>}
-    {!mobile && <SettingsLoginDialog isOpen={open} onClose={() => setOpen(false)} zIndex={100016}
-      isSigningIn={auth.isSigningIn} onGoogleSignIn={auth.signIn} onAppleSignIn={auth.signInWithApple}
-      onXSignIn={auth.signInWithX} onFacebookSignIn={auth.signInWithFacebook} onMicrosoftSignIn={auth.signInWithMicrosoft} />}
   </>;
 }

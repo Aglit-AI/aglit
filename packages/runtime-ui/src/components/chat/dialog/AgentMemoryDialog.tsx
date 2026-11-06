@@ -1,3 +1,4 @@
+import { agentSettingsAction } from '../../settings/agent-settings-action';
 import { CodexMemorySettings } from '../../settings/CodexMemorySettings';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { useTypedTranslation } from '@/i18n';
@@ -236,9 +237,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   useEffect(() => {
     if (!isOpen || !settingsReady || activeTab !== 'skills') return;
     let current = true;
-    void withAgentSettingsTimeout(getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_SKILL_OVERVIEW, {
-      input: { agentId }, cache: 'no-store',
-    }), 'Agent skills').then(value => {
+    void withAgentSettingsTimeout(agentSettingsAction('skills',agentId), 'Agent skills').then(value => {
       if (!current) return;
       if (!value.success) throw new Error('Skills unavailable');
       setSkills(value.skills); setLoadedSkillsScope(skillsScope);

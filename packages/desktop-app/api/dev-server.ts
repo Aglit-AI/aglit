@@ -6,10 +6,10 @@
  * Strategy:
  * - HTTP server stays running (no port rebinding)
  * - Services are initialized once on startup
- * - On file changes, require cache is cleared and routers are rebuilt
+ * - Only explicitly registered router paths accept dependency-scoped replacement
  * - Much faster than full nodemon restarts
  *
- * Usage: npx tsx --watch api/dev-server.ts
+ * Usage: npx tsx api/dev-server.ts (this server owns dependency-aware watching)
  */
 
 import { configureSourceDevelopmentSdkOperator } from './source-development-sdk-operator';
@@ -30,16 +30,9 @@ import {
   type LocalSdkServerHandle,
 } from './src/services/sdk/local-sdk-server';
 import { PathManager } from './src/utils/path-manager';
-import {
-  clearApiCache,
-  clearApiCacheForPaths,
-  clearApiCacheForProviderDirs,
-  isSharedDelegationContractPath,
-  isSharedRuntimeApiPath,
-  isDesktopRuntimePlatformPath,
-  getSharedRuntimeNodeDirectory,
-} from './hmr-cache';
+import { getSharedRuntimeNodeDirectory } from './hmr-cache';
 import { installHotSwappableHttpHandler } from './hmr-http-handler';
+import { captureHotModuleGraph, planHotModuleReload, invalidateHotModules, type HotModuleGraph } from './hmr-module-graph';
 
 // Source services import the same script assets as the bundled API.
 for (const extension of ['.py', '.ps1', '.sh']) {
@@ -94,6 +87,25 @@ let innerApp: Express | null = null;
 
 class RouterHotSwapRegistry {
   private handlers = new Map<string, any>();
+  private sources = new Map<string, Set<string>>();
+  private sourceKey(source: string): string {
+    const key = source.replace(/\\/g, '/');
+    return process.platform === 'win32' ? key.toLowerCase() : key;
+  }
+
+  registerFactory(entry: import('./src/server').RouterFactoryEntry) {
+    const source = this.sourceKey(entry.sourceFile);
+    const paths = this.sources.get(source) ?? new Set<string>();
+    for (const mountedPath of [entry.path, ...(entry.aliases ?? [])]) paths.add(mountedPath);
+    this.sources.set(source, paths);
+  }
+
+  pathsForSource(source: string): string[] {
+    return [...(this.sources.get(this.sourceKey(source)) ?? [])];
+  }
+
+  acceptsSource(source: string): boolean { return this.pathsForSource(source).length > 0; }
+
 
   wrapRouter(path: string, router: any, _name: string) {
     this.handlers.set(path, router);
@@ -112,69 +124,6 @@ class RouterHotSwapRegistry {
 }
 
 const routerHotSwap = new RouterHotSwapRegistry();
-
-function attachRemoteGatewayToCurrentServices(services: any, context: string): void {
-  if (!remoteAccessHttpServer?.listening) {
-    return;
-  }
-
-  // HTTP routers capture service instances at construction. Marking readiness
-  // alone leaves the remote surface on stale authorization/history code while
-  // localhost already serves the replacement graph.
-  if (replaceRemoteAccessHttpHandler) {
-    const { createRemoteAccessServer } = require('./src/remote-access-server');
-    replaceRemoteAccessHttpHandler(createRemoteAccessServer());
-  }
-
-  const remoteAccessService = services?.remoteAccessService;
-  if (typeof remoteAccessService?.markRemoteGatewayReady !== 'function') {
-    console.warn(`[HMR] Remote access service missing during gateway handoff (${context})`);
-    return;
-  }
-
-  remoteAccessService.markRemoteGatewayReady('ready');
-  console.log(`[HMR] 🔐 Remote access gateway attached to current services (${context})`);
-}
-
-function resetHmrBootstrapState(reason: string): void {
-  try {
-    const {
-      disposeAllPerformanceMetricsServices,
-    } = require('./src/services/core/performance-metrics-service');
-    disposeAllPerformanceMetricsServices?.();
-  } catch (error) {
-    console.warn(
-      `[HMR] Failed to dispose performance monitors before ${reason}:`,
-      error instanceof Error ? error.message : error
-    );
-  }
-
-  try {
-    const {
-      disposeAllDesktopServiceInstances,
-    } = require('./src/services/core/desktop-automation-service');
-    disposeAllDesktopServiceInstances?.();
-  } catch (error) {
-    console.warn(
-      `[HMR] Failed to dispose desktop services before ${reason}:`,
-      error instanceof Error ? error.message : error
-    );
-  }
-
-  try {
-    const { resetBootstrap } = require('./src/bootstrap');
-    if (typeof resetBootstrap === 'function') {
-      resetBootstrap();
-    }
-  } catch (error) {
-    console.warn(
-      `[HMR] Failed to reset bootstrap state before ${reason}:`,
-      error instanceof Error ? error.message : error
-    );
-  }
-
-  container.clearInstances();
-}
 
 async function disposeNativeControl(reason: string): Promise<void> {
   // Finish native turn hooks before replacing their module/container graph.
@@ -205,30 +154,6 @@ async function disposeReplacedStorageServices(services: any, reason: string): Pr
     );
   }
 }
-
-const ROUTER_FILE_TO_PATHS: Record<string, string[]> = {
-  'agent-router.ts': ['/agents', '/api/agents'],
-  'user-tools-router.ts': ['/user'],
-  'tool-providers-router.ts': ['/tool-providers'],
-  'user-oauth-router.ts': ['/oauth'],
-  'subscription-router.ts': ['/subscriptions'],
-  'user-settings-router.ts': ['/user/settings'],
-  'public-api-router.ts': ['/public'],
-  'remote-user-access-router.ts': ['/remote-user-access'],
-  'push-notification-router.ts': ['/me/push'],
-  'system-router.ts': ['/system'],
-  'remote-access-management-router.ts': ['/remote-access'],
-  'setup-router.ts': ['/system/setup', '/setup'],
-  'desktop-session-router.ts': ['/desktop-sessions'],
-  'chats-router.ts': ['/chats'],
-  'bug-report-router.ts': ['/bug-reports'],
-  'session-assets-router.ts': ['/session-assets'],
-  'session-live-stream-router.ts': ['/session-live-streams'],
-  'terminal-sessions-router.ts': ['/terminal/sessions'],
-  'gemini-router.ts': ['/gemini'],
-  'performance-metrics-router.ts': ['/performance'],
-  'workspaces-router.ts': ['/workspaces'],
-};
 
 // Health endpoint that responds immediately (before full app loads)
 // This allows Electron to detect the API is starting
@@ -312,6 +237,7 @@ async function startDevServer() {
   const watcher = chokidar.watch([API_SRC_DIR], {
     ignored: [/node_modules/, /\.test\.ts$/, /\.e2e\.test\.ts$/, /dist\//, /generated\//],
     persistent: true,
+    ignoreInitial: true,
     // Native file watching is unreliable on Windows; fall back to polling
     usePolling: isWindows,
     interval: isWindows ? 250 : undefined,
@@ -320,7 +246,20 @@ async function startDevServer() {
   });
 
   let reloadTimeout: NodeJS.Timeout | null = null;
+  let reloading = false;
   const pendingChanges = new Set<string>();
+  const drainReloads = async () => {
+    if (reloading) return;
+    reloading = true;
+    try {
+      while (pendingChanges.size) {
+        const changes = [...pendingChanges];
+        pendingChanges.clear();
+        try { await reloadFromChanges(changes); }
+        catch (error) { console.error('[HMR] Replacement failed; waiting for the next edit:', error); }
+      }
+    } finally { reloading = false; }
+  };
 
   const queueReload = (file: string) => {
     const relative = path.relative(API_SRC_DIR, file);
@@ -330,12 +269,12 @@ async function startDevServer() {
     // Debounce rapid changes
     if (reloadTimeout) clearTimeout(reloadTimeout);
     reloadTimeout = setTimeout(() => {
-      const changes = Array.from(pendingChanges);
-      pendingChanges.clear();
-      void reloadFromChanges(changes);
+      void drainReloads();
     }, 100);
   };
   watcher.on('change', queueReload);
+  watcher.on('add', queueReload);
+  watcher.on('unlink', queueReload);
 
   // Shared contracts and provider code live outside api/src. Refresh their
   // CommonJS imports together with the services that consume them.
@@ -355,6 +294,7 @@ async function startDevServer() {
   );
   sharedRuntimeWatcher.on('change', queueReload);
   sharedRuntimeWatcher.on('add', queueReload);
+  sharedRuntimeWatcher.on('unlink', queueReload);
 
   console.log('[HMR Dev] ✅ Ready - edit api/src/* for fast reload');
 }
@@ -420,44 +360,6 @@ async function loadApp(isInitial: boolean = false) {
   }
 }
 
-async function reloadApp() {
-  const startTime = Date.now();
-
-  try {
-    // Clear require cache for API modules
-    const cleared = clearApiCache();
-    console.log(`[HMR] Cleared ${cleared} cached modules`);
-
-    // Reload the app (services stay cached)
-    const { createApp } = require('./src/server');
-    innerApp = await createApp(cachedServices, { hotSwap: routerHotSwap });
-    await reloadRemoteChatServerIfRunning('app reload');
-    attachRemoteGatewayToCurrentServices(cachedServices, 'app reload');
-
-    if (localSdkServer?.config?.transport === 'xpc') {
-      const forceXpc = process.env.AGLIT_SDK_XPC_ONLY?.trim() === '1';
-      const shouldPreferSocket = !forceXpc && process.env.NODE_ENV !== 'production';
-      if (shouldPreferSocket) {
-        try {
-          stopLocalSdkServer(localSdkServer.server);
-          localSdkServer = startLocalSdkServer();
-          if (localSdkServer?.config?.endpoint) {
-            console.log(`[HMR] 🔐 Local SDK IPC reloaded at ${localSdkServer.config.endpoint}`);
-          }
-        } catch (error) {
-          console.warn('[HMR] ⚠️ Local SDK IPC server failed to restart:', error);
-        }
-      }
-    }
-
-    const duration = Date.now() - startTime;
-    console.log(`[HMR] ✅ Reloaded in ${duration}ms`);
-  } catch (error) {
-    console.error('[HMR] ❌ Reload failed:', error);
-    // Keep old app running
-  }
-}
-
 async function reloadRemoteChatServerIfRunning(context: string): Promise<void> {
   try {
     const { reloadRemoteChatServerSingleton } = require('./src/remote-chat-server');
@@ -479,23 +381,10 @@ async function reloadRouters(changedFiles: string[]): Promise<boolean> {
     return false;
   }
 
-  // Clear cache for router files - use basename matching for tsx compatibility
-  const routerBasenames = routerFiles.map(f => path.basename(f).replace(/\.ts$/, ''));
-  const toDelete: string[] = [];
-  for (const key of Object.keys(require.cache)) {
-    if (routerBasenames.some(basename => key.includes(basename))) {
-      toDelete.push(key);
-    }
-    // Also clear server.ts since it imports router factories at the top level
-    // Without this, the old router factory references are used
-    if (key.includes('/api/src/server.ts') || key.includes('/api/src/server.js')) {
-      toDelete.push(key);
-    }
-  }
-  for (const key of toDelete) {
-    delete require.cache[key];
-  }
-  console.log(`[HMR] Cleared ${toDelete.length} cached router modules (including server.ts)`);
+  // The dependency plan already invalidated affected router modules and their
+  // changed imports. Only the factory composition must also be reevaluated.
+  invalidateHotModules(Object.keys(require.cache).filter(key =>
+    /\/api\/src\/server\.(?:ts|js)$/.test(key.replace(/\\/g, '/'))));
 
   try {
     const { buildRouterFactories } = require('./src/server');
@@ -510,35 +399,40 @@ async function reloadRouters(changedFiles: string[]): Promise<boolean> {
 
     const builtRouters = new Map<any, any>();
     const swappedPaths: string[] = [];
+    const replacements = new Map<string, any>();
 
+    const { RouteRegistry } = require('./src/utils/route-registry');
+    const registry = RouteRegistry.getInstance();
+    const prepared = registry.prepareReplacement(routerFiles, () => {
     for (const file of routerFiles) {
-      const basename = path.basename(file);
-      const paths = ROUTER_FILE_TO_PATHS[basename];
-      if (!paths) {
-        return false;
+      const paths = routerHotSwap.pathsForSource(file);
+      if (!paths.length) {
+        throw Error('Registered router source unavailable');
       }
 
       for (const routerPath of paths) {
         const entry = entryByPath.get(routerPath);
         if (!entry) {
-          return false;
+          throw Error('Registered router path unavailable');
         }
 
         let router = builtRouters.get(entry);
         if (!router) {
-          router = entry.build();
+          router = registry.withRegistrationOwner(entry.sourceFile, entry.build);
           builtRouters.set(entry, router);
         }
 
-        routerHotSwap.swapRouter(routerPath, router);
+        replacements.set(routerPath, router);
         swappedPaths.push(routerPath);
       }
     }
 
+    });
+
     if (swappedPaths.length > 0) {
+      prepared.commit();
+      for (const [routerPath, router] of replacements) routerHotSwap.swapRouter(routerPath, router);
       console.log(`[HMR] ✅ Swapped routers: ${swappedPaths.join(', ')}`);
-      await reloadRemoteChatServerIfRunning('router reload');
-      attachRemoteGatewayToCurrentServices(cachedServices, 'router reload');
       return true;
     }
   } catch (error) {
@@ -548,184 +442,35 @@ async function reloadRouters(changedFiles: string[]): Promise<boolean> {
   return false;
 }
 
-async function reloadFirstPartyTools(changedFiles: string[]): Promise<boolean> {
-  const toolFiles = changedFiles.filter(file =>
-    file.includes('/services/tool/first-party-providers/')
-  );
-  if (!toolFiles.length) {
-    return false;
-  }
-
-  // Extract unique provider directories from changed files
-  // e.g., /services/tool/first-party-providers/custom/custom-tool.ts -> custom
-  const providerDirs = new Set<string>();
-  for (const file of toolFiles) {
-    const match = file.match(/\/first-party-providers\/([^/]+)\//);
-    if (match) {
-      providerDirs.add(match[1]);
-    }
-  }
-
-  // Clear cache for ALL files in affected provider directories, not just the changed files
-  // This ensures the provider module that imports the tool is also reloaded
-  const providerPatterns = Array.from(providerDirs).map(dir => `/first-party-providers/${dir}/`);
-  const clearCount = clearApiCacheForProviderDirs(providerPatterns);
-  console.log(
-    `[HMR] Cleared ${clearCount} cached modules for providers: ${Array.from(providerDirs).join(', ')}`
-  );
-
-  try {
-    const toolsProviderService = cachedServices?.toolsProviderService;
-    if (!toolsProviderService?.reloadFirstPartyProvidersForPaths) {
-      return false;
-    }
-
-    const reloaded = await toolsProviderService.reloadFirstPartyProvidersForPaths(toolFiles);
-    if (reloaded.length > 0) {
-      console.log(`[HMR] ✅ Reloaded tool providers: ${reloaded.join(', ')}`);
-      return true;
-    }
-  } catch (error) {
-    console.error('[HMR] ❌ Tool provider reload failed:', error);
-  }
-
-  return false;
-}
-
-async function reloadServices(changedFiles: string[]): Promise<boolean> {
-  const serviceFiles = changedFiles.filter(
-    file => isSharedDelegationContractPath(file) || isSharedRuntimeApiPath(file) || isDesktopRuntimePlatformPath(file) ||
-      (file.includes('/services/') && !file.includes('/services/tool/first-party-providers/'))
-  );
-  if (!serviceFiles.length) {
-    return false;
-  }
-
-  const startTime = Date.now();
-  const skipWarmup = process.env.AGLIT_API_HMR_SKIP_WARMUP !== 'false';
-  const relativeServices = serviceFiles.map(file =>
-    path.relative(API_SRC_DIR, file.replace(/\\/g, '/'))
-  );
-  console.log(
-    `[HMR] 🔄 Services changed (${serviceFiles.length}) - rebooting services: ${relativeServices.join(
-      ', '
-    )}`
-  );
-
-  // Keep the current scheduler alive until the replacement service graph is fully bootstrapped.
-  // Stopping it before clearing the module/container caches creates a permanent scheduling gap
-  // whenever service HMR fails partway through: the dev-server process remains healthy, but the
-  // only scheduler timer has already been disposed.
-  const previousTaskScheduler = cachedServices?.taskScheduler;
-  const previousDesktopCapturerService = cachedServices?.desktopCapturerService;
-  const previousServices = cachedServices;
-  let replacementTaskScheduler: any = null;
-
-  // This helper is a module-level singleton rather than a container service. Clear it before
-  // evicting the module cache, otherwise every service edit leaves the previous native process
-  // alive and the replacement graph starts another one.
-  try {
-    const {
-      shutdownMacWebRtcInputWorker,
-    } = require('./src/services/core/desktop/macos-webrtc-input-worker');
-    await shutdownMacWebRtcInputWorker?.();
-    const {
-      shutdownWinWebRtcInputWorker,
-    } = require('./src/services/core/desktop/windows-webrtc-input-worker');
-    await shutdownWinWebRtcInputWorker?.();
-  } catch (error) {
-    console.warn(
-      '[HMR] Failed to stop macOS input helper before service reload:',
-      error instanceof Error ? error.message : error
-    );
-  }
-
-  await disposeNativeControl('service reload');
-  const cleared = clearApiCache();
-  console.log(`[HMR] Cleared ${cleared} cached modules for service reload`);
-
-  try {
-    resetHmrBootstrapState('service reload');
-    const { bootstrapServices } = require('./src/bootstrap');
-    const nextServices = await bootstrapServices({ skipWarmup });
-    replacementTaskScheduler = nextServices.taskScheduler;
-
-    const { createApp } = require('./src/server');
-    const nextApp = await createApp(nextServices, { hotSwap: routerHotSwap });
-
-    // bootstrapServices({ skipWarmup: true }) schedules start() ten seconds later. Start the
-    // replacement explicitly once its app graph is ready, before retiring the current scheduler,
-    // so service HMR never leaves the healthy dev-server process without a ticking scheduler.
-    replacementTaskScheduler?.start();
-    cachedServices = nextServices;
-    innerApp = nextApp;
-    // The remote HTTP server survives service HMR. Its original RemoteAccessService instance
-    // does not: resetHmrBootstrapState() clears the dependency container and bootstrapServices()
-    // creates a replacement whose gateway readiness starts as `initializing`. Explicitly attach
-    // the still-listening gateway to the replacement graph so remote routes do not remain on a
-    // permanent 503 after an unrelated source edit.
-    attachRemoteGatewayToCurrentServices(nextServices, 'service reload');
-    if (previousTaskScheduler && previousTaskScheduler !== nextServices.taskScheduler) {
-      previousTaskScheduler.stop('service_handoff');
-    }
-    if (
-      previousDesktopCapturerService &&
-      previousDesktopCapturerService !== nextServices.desktopCapturerService
-    ) {
-      await previousDesktopCapturerService.shutdown();
-    }
-    if (previousServices && previousServices !== nextServices) {
-      await disposeReplacedStorageServices(previousServices, 'service handoff');
-    }
-
-    const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
-    voiceWebSocketService.initialize(wss);
-
-    // Skip prewarm on HMR reloads - only run on initial server startup
-    // (prewarm creates new Gemini sessions which burns API quota)
-
-    const duration = Date.now() - startTime;
-    console.log(`[HMR] ✅ Services reloaded in ${duration}ms`);
-    return true;
-  } catch (error) {
-    if (replacementTaskScheduler && replacementTaskScheduler !== previousTaskScheduler) {
-      replacementTaskScheduler.stop('service_handoff_failed');
-    }
-    console.error('[HMR] ❌ Service reload failed:', error);
-    return false;
-  }
-}
-
+// Retain module edges while a replacement is broken, so a corrective edit is
+// still observed even though its require.cache entry was invalidated.
+let servingModuleGraph: HotModuleGraph = new Map();
 async function reloadFromChanges(changedFiles: string[]) {
   const startTime = Date.now();
-
-  const serviceHandled = await reloadServices(changedFiles);
-  if (serviceHandled) {
+  servingModuleGraph = captureHotModuleGraph(servingModuleGraph);
+  const reloadable = (file: string) =>
+    file.startsWith(API_SRC_DIR.replace(/\\/g, '/') + '/') &&
+    !file.includes('/services/') && !file.includes('/runtime/') &&
+    !/\/utils\/(?:base-router|route-registry)\.(?:ts|js)$/.test(file);
+  const plan = planHotModuleReload(changedFiles, servingModuleGraph,
+    file => routerHotSwap.acceptsSource(file), reloadable);
+  if (!plan.invalidated.length && !plan.unaccepted.length) {
+    console.log(`[HMR] No registered path uses these files (${plan.unused.length} unloaded files)`);
     return;
   }
-
-  const routerHandled = await reloadRouters(changedFiles);
-  const toolHandled = await reloadFirstPartyTools(changedFiles);
-
-  const unhandled = changedFiles.filter(file => {
-    const isRouter = file.includes('/routers/');
-    const isTool = file.includes('/services/tool/first-party-providers/');
-    const isService = file.includes('/services/') || isDesktopRuntimePlatformPath(file);
-    return !isRouter && !isTool && !isService;
-  });
-
-  if (unhandled.length > 0) {
-    await reloadApp();
+  // Never replace services, the application, gateways or native control as a
+  // fallback. Global code must be adopted in an explicit owned restart.
+  if (plan.unaccepted.length || !plan.boundaries.length) {
+    console.log('[HMR] Outside registered path boundaries; keeping all handlers and services. Explicit restart required:',
+      plan.unaccepted.map(file => path.relative(API_SRC_DIR, file)).join(', '));
     return;
   }
-
-  if (!routerHandled && !toolHandled) {
-    await reloadApp();
-    return;
+  invalidateHotModules(plan.invalidated);
+  if (!await reloadRouters(plan.boundaries)) {
+    throw Error('Registered path replacement rejected; previous handlers retained');
   }
-
-  const duration = Date.now() - startTime;
-  console.log(`[HMR] ✅ Granular reload finished in ${duration}ms`);
+  servingModuleGraph = captureHotModuleGraph();
+  console.log(`[HMR] Accepted only registered paths for ${plan.boundaries.length} source modules in ${Date.now() - startTime}ms`);
 }
 
 // Graceful shutdown

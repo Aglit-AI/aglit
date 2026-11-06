@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { isPrivateNativeRuntimeView, mobileNativeRuntimeAgentId, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
+import { customerHostConfiguredAgentId } from '../api/customer-host-transport';
 
 import {
   type AglitWorkspace,
@@ -207,8 +208,13 @@ export function useRemoteWorkspaceSelection() {
         : [...effectiveRemoteHeaderWorkspaces, selectedWorkspace],
     [effectiveRemoteHeaderWorkspaces, selectedWorkspace]
   );
-  const deviceId = mobileNativeRuntimeDeviceId() ?? selectedRemoteDeviceId;
+  const hostAgentId = customerHostConfiguredAgentId();
+  const hostDeviceId = hostAgentId ? `agent:${hostAgentId}` : null;
+  // An admitted local Host uses the same presentation selector as its employee
+  // picker. Keep an explicit remote selection instead of redirecting its settings.
+  const deviceId = mobileNativeRuntimeDeviceId() ?? selectedRemoteDeviceId ?? hostDeviceId;
   const primaryAgentId = mobileNativeRuntimeAgentId() ||
+    (deviceId === hostDeviceId ? hostAgentId : null) ||
     normalizePrimaryAssistantAgentId(selectedWorkspace.primaryAssistantAgentId) ||
     normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId) ||
     ROOT_AGENT_ID;

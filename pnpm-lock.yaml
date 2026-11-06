@@ -263,6 +263,25 @@ patchedDependencies:
 
 importers:
 
+  packages/server:
+    dependencies:
+      miniflare:
+        specifier: 4.20260721.0
+        version: 4.20260721.0
+      ws:
+        specifier: 8.21.0
+        version: 8.21.0
+    devDependencies:
+      dotenv:
+        specifier: 16.6.1
+        version: 16.6.1
+      esbuild:
+        specifier: 0.23.1
+        version: 0.23.1
+      smol-toml:
+        specifier: 1.9.1
+        version: 1.9.1
+
   .:
     dependencies:
       '@aglit-ai/crypto':
@@ -1148,6 +1167,9 @@ importers:
 
   packages/mobile-app:
     dependencies:
+      '@aglit-ai/host-setup-shared':
+        specifier: workspace:*
+        version: link:../host-setup-shared
       '@aglit-ai/public-api-client':
         specifier: workspace:*
         version: file:packages/public-api-client(expo@54.0.34(@babel/core@7.29.7(supports-color@10.2.2))(react-native-webview@13.15.0(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@18.0.1(supports-color@10.2.2)(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0)(supports-color@10.2.2))(react@19.1.0))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@18.0.1(supports-color@10.2.2)(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0)(supports-color@10.2.2))(react@19.1.0)(supports-color@10.2.2)(typescript@5.9.3))(supports-color@10.2.2)(zod@4.6.7)
@@ -1498,6 +1520,9 @@ importers:
       hono:
         specifier: 4.13.14
         version: 4.13.14
+      jose:
+        specifier: 6.2.3
+        version: 6.2.3
     devDependencies:
       '@aglit-ai/runtime-ui':
         specifier: workspace:*

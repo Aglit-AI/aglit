@@ -1,7 +1,7 @@
+import { agentSettingsAction } from './agent-settings-action';
 import { useEffect, useState } from 'react';
-import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
+import { type RuntimeApi } from '@aglit-ai/types';
 import { CodexMemoryDocumentEditor } from './CodexMemoryDocumentEditor';
-import { getRuntimeAPI } from '../../api/runtime-api';
 
 export function CodexMemorySettings({ agentId }: { agentId: string }) {
   const [view, setView] = useState<RuntimeApi.GetAgentCodexMemoriesOutput>();
@@ -10,9 +10,7 @@ export function CodexMemorySettings({ agentId }: { agentId: string }) {
   useEffect(() => {
     const controller = new AbortController();
     setView(undefined); setError('');
-    void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_CODEX_MEMORIES, {
-      input: { agentId }, cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
-    }).then(value => { if (!controller.signal.aborted) setView(value); })
+    void agentSettingsAction('memories',agentId).then(value => { if (!controller.signal.aborted) setView(value); })
       .catch(() => { if (!controller.signal.aborted) setError('Couldn’t load Codex memories.'); });
     return () => controller.abort();
   }, [agentId, attempt]);

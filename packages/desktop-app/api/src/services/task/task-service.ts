@@ -1573,50 +1573,13 @@ export class TaskService {
     task = normalizeTask(task);
     const workspaceId = (await resolveWorkspaceScope(this.storageManager, {})).workspaceId;
     const taskAgentId = getTaskDefinitionAgentId(task);
-    // Ordinary manager/employee work belongs to the configured team too. Agent
-    // names are only a fallback when the team namespace cannot be resolved.
-    const configuredPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(
-      workspaceId,
-      taskAgentId
-    );
 
-    if (existingTicketId && resolvedExistingTicketNumber) {
-      if (configuredPrefix) {
-        const expectedPrefix = configuredPrefix;
-        const existingPrefix = getTaskTicketPrefix(existingTicketId);
-        // Restore the team namespace after fallback or a legacy agent-local rewrite.
-        // Preserve the number when free and retain old labels as aliases. Missing
-        // team configuration must never rename an already-issued ticket to fallback.
-        if (expectedPrefix && expectedPrefix !== existingPrefix) {
-          const candidateTicketId = `${expectedPrefix}-${resolvedExistingTicketNumber}`;
-          const alreadyClaimed = (await this.listLocalTasks()).some(
-            candidate =>
-              candidate.id !== task.id && getTaskTicketId(candidate) === candidateTicketId
-          );
-          const ticketNumber = alreadyClaimed
-            ? await this.getNextTicketNumber(workspaceId, taskAgentId, configuredPrefix)
-            : resolvedExistingTicketNumber;
-          const previousTicketIds = Array.isArray(record.previousTicketIds)
-            ? record.previousTicketIds.filter(
-                (value): value is string => typeof value === 'string' && value.trim().length > 0
-              )
-            : [];
-          return {
-            ...task,
-            previousTicketIds: Array.from(new Set([...previousTicketIds, existingTicketId])),
-            ticketId: `${expectedPrefix}-${ticketNumber}`,
-            ticketNumber,
-            updatedAt: options?.now ?? task.updatedAt,
-          } as Task;
-        }
-      }
-      return {
-        ...task,
-        ticketNumber: resolvedExistingTicketNumber,
-      } as Task;
-    }
+    if (existingTicketId && resolvedExistingTicketNumber) return {...task,ticketNumber:resolvedExistingTicketNumber};
+    const {tryTeamTaskTicket} = await import('./team-task-ticket');
+    const globalTicket = await tryTeamTaskTicket(this.storageManager,task.id);
+    if (globalTicket) return {...task,...globalTicket,updatedAt:options?.now ?? task.updatedAt};
 
-    const prefix = configuredPrefix ?? (await this.resolveAgentTicketPrefix(taskAgentId));
+    const prefix = await this.resolveAgentTicketPrefix(taskAgentId);
     const ticketNumber =
       resolvedExistingTicketNumber ??
       (await this.getNextTicketNumber(workspaceId, taskAgentId, prefix));

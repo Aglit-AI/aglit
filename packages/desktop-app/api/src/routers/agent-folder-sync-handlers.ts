@@ -1,3 +1,6 @@
+import { container } from 'tsyringe';
+import { SystemSettingsService } from '../services/system-settings-service';
+import { readComputerUseHistoryOwner } from '../services/provider/computer-use-history-owner';
 import Ajv from 'ajv';
 import { Router, type Request, type RequestHandler } from 'express';
 import type { RuntimeApi } from '@aglit-ai/types';
@@ -8,6 +11,23 @@ import type { RemoteAccessRequest } from '../middleware/remote-api-access-securi
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { folderSync } from '../services/devices/folder-sync-service';
 
+const nativeOwners = new WeakMap<object, () => Promise<void>>();
+/** Only the original native IPC dispatcher may bind this private owner capability. */
+export async function admitNativeFolderSync(req: Request, storage: FileStorageManager) {
+  const settings = container.resolve(SystemSettingsService);
+  const deviceId = getLocalSessionDeviceId();
+  await settings.admitLocalExecution();
+  const owner = await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.agentId);
+  if (!owner) throw Error('Original registered native owner required');
+  const binding = JSON.stringify(owner);
+  nativeOwners.set(req, async () => {
+    await settings.admitLocalExecution();
+    if (getLocalSessionDeviceId() !== deviceId ||
+        JSON.stringify(await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.agentId)) !== binding)
+      throw Error('Original native owner changed');
+  });
+}
+
 const ajv = new Ajv({ strict: false });
 const validators = Object.fromEntries(['configureAgentFolderSync', 'runAgentFolderSync', 'exchangeFolderSync'].map(operation => [operation,
   ajv.compile({ ...RUNTIME_API_ROUTE_DEFS[operation as keyof typeof RUNTIME_API_ROUTE_DEFS].requestBodySchema, components: { schemas: RUNTIME_API_COMPONENT_SCHEMAS } }),
@@ -16,7 +36,7 @@ const validators = Object.fromEntries(['configureAgentFolderSync', 'runAgentFold
 export function createAgentFolderSyncHandlers(storage: FileStorageManager, authorize: (req: Request) => (() => Promise<void>) | null): Record<'get' | 'configure' | 'run' | 'exchange', RequestHandler> {
   const handler = (operation: string | undefined, action: (service: ReturnType<typeof folderSync>, scope: Awaited<ReturnType<ReturnType<typeof folderSync>['scope']>>, body: any) => Promise<unknown>): RequestHandler =>
     async (req, res) => {
-      const assertCurrent = authorize(req);
+      const assertCurrent = authorize(req) ?? nativeOwners.get(req);
       if (!assertCurrent) { res.status(403).json({ error: 'Original employee owner required' }); return; }
       if (Object.keys(req.query).some(key => !['agentId', 'deviceId', 'workspaceId'].includes(key)) ||
           (operation ? !validators[operation](req.body) : req.body && Object.keys(req.body).length)) {
@@ -37,7 +57,7 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
   return {
     get: handler(undefined, (service, scope) => service.list(scope)),
     configure: handler('configureAgentFolderSync', async (service, scope, body: RuntimeApi.ConfigureAgentFolderSyncInput) => {
-      await service.engine.configure(scope, body.folders); return service.list(scope);
+      await service.configure(scope, body.folders); return service.list(scope);
     }),
     run: handler('runAgentFolderSync', async (service, scope, body: RuntimeApi.RunAgentFolderSyncInput) => {
       await service.engine.run(scope, body.folder_id, body.source_authentication, body.resolve_paths); return service.list(scope);

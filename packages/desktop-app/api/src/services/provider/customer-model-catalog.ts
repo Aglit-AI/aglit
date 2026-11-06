@@ -54,7 +54,7 @@ export function mountCustomerModelCatalog(deps: {
           for (;;) { const next = await reader.read(); if (next.done) break;
             size += next.value.byteLength; if (size > 262144) throw unavailable(); chunks.push(next.value); }
           const data = object(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-          if (!data || data.object !== 'list' || !Array.isArray(data.data) || data.data.length > 512) throw unavailable();
+          if (!data || data.object !== 'list' || !Array.isArray(data.data)) throw unavailable();
           const seen = new Set<string>();
           const models = data.data.map(value => {
             const model = object(value);

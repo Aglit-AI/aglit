@@ -36,3 +36,5 @@ const codeManagedSkills = require('./code-managed-skills.cjs');
 exports.getCodeManagedRootSkills = codeManagedSkills.getCodeManagedRootSkills;
 exports.isCodeManagedRootSkillId = codeManagedSkills.isCodeManagedRootSkillId;
 exports.withRootWorkspaceSkills = codeManagedSkills.withRootWorkspaceSkills;
+
+exports.ROOT_DEVICE_CONTROL_SKILL = skills.ROOT_DEVICE_CONTROL_SKILL;

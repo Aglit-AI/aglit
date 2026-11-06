@@ -85,7 +85,7 @@ export class CustomerGuestSupervisorLifecycle {
           this.admittedEnvironment = Object.freeze({
             AGLIT_LOCAL_MODEL_PROXY_BASE_URL: '', AGLIT_PROXY_DUMMY_TOKEN: '', ...environment,
           });
-          if (process.platform === 'darwin' && environment.AGLIT_LOCAL_MODEL_PROXY_BASE_URL)
+          if (['darwin', 'win32'].includes(process.platform) && environment.AGLIT_LOCAL_MODEL_PROXY_BASE_URL)
             this.closeModelCatalog = mountCustomerModelCatalog({ environment: this.admittedEnvironment,
               signal: this.abort.signal, assertOwner: () => service.assertOwner() });
           this.ready = true;

@@ -1,6 +1,5 @@
+import { agentSettingsAction } from './agent-settings-action';
 import { useEffect, useRef, useState } from 'react';
-import { RuntimeApiEndpoint } from '@aglit-ai/types';
-import { getRuntimeAPI } from '../../api/runtime-api';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
 export function CodexMemoryDocumentEditor({ agentId, name, text, onSaved }: {
@@ -14,15 +13,10 @@ export function CodexMemoryDocumentEditor({ agentId, name, text, onSaved }: {
   async function save() {
     if (saving || draft === text) return;
     const controller = new AbortController(); pending.current = controller;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
     setSaving(true); setError('');
     try {
-      await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_CODEX_MEMORY, {
-        input: { agentId, name, text: draft, expectedText: text }, transport: 'http', signal,
-      });
-      const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_CODEX_MEMORIES, {
-        input: { agentId }, cache: 'no-store', signal,
-      });
+      await agentSettingsAction('memories',agentId,{name,text:draft,expected_text:text});
+      const result=await agentSettingsAction('memories',agentId);
       const actual = result.documents.find(document => document.name === name);
       if (actual?.text !== draft && !(draft.trim() === '' && !actual)) throw new Error('Saved memory could not be verified. Refresh before retrying.');
       if (!controller.signal.aborted) onSaved();

@@ -1,4 +1,4 @@
-import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { registeredDeviceRuntime } from './registeredDeviceRuntime';
 
@@ -41,25 +41,21 @@ const fetchRegisteredFrame = async (
   target: RegisteredDeviceCaptureTarget,
   signal: AbortSignal
 ): Promise<ImageBitmap> => {
-  const prepared = createRuntimeApiClient().prepare(
+  // Frames are JSON, so use the same authenticated IPC/tunnel API as signaling.
+  // Raw HTTP is reserved for the continuous native video body.
+  const payload = await registeredDeviceRuntime().requestEndpoint(
     RuntimeApiEndpoint.GET_REGISTERED_DEVICE_WEB_RTC_FRAME,
     {
-      sessionId: target.chatSessionId,
-      webrtcSessionId: target.webrtcSessionId,
-      agentId: target.agentId,
-      deviceId: target.primaryLaptopDeviceId,
-      registeredDeviceId: target.registeredDeviceId,
+      input: {
+        sessionId: target.chatSessionId,
+        webrtcSessionId: target.webrtcSessionId,
+        agentId: target.agentId,
+        deviceId: target.primaryLaptopDeviceId,
+        registeredDeviceId: target.registeredDeviceId,
+      },
+      signal,
     }
-  );
-  const response = await registeredDeviceRuntime().fetchRaw(prepared.method, prepared.path, prepared.body, {
-    sessionId: target.chatSessionId,
-    signal,
-    cache: 'no-store',
-  });
-  if (!response.ok) {
-    throw new Error('Registered device frame is unavailable');
-  }
-  const payload = (await response.json()) as FramePayload;
+  ) as FramePayload;
   if (
     payload.registeredDeviceId !== target.registeredDeviceId ||
     typeof payload.pngBase64 !== 'string' ||

@@ -13,6 +13,7 @@ const projected = new WeakSet<object>();
 const nativeIpcRequests = new WeakSet<object>();
 /** Called by the admitted host IPC dispatcher, never from request JSON. */
 export const bindNativeHistoryIpcRequest = (req: Request): void => { nativeIpcRequests.add(req); };
+export const isNativeHistoryIpcRequest = (req: Request): boolean => nativeIpcRequests.has(req);
 export const nativeHistoryRequestBinding = (request: object, sourceSessionId: string): Binding | undefined => requests.get(request)?.get(sourceSessionId);
 
 /** A user-only legacy history grant does not grant the whole employee catalogue. */

@@ -3,6 +3,7 @@ import { AppState, NativeModules, Platform } from 'react-native';
 
 import { deriveECDHPublicKeyBase64 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import * as Notifications from 'expo-notifications';
+import * as Device from 'expo-device';
 import * as SecureStore from 'expo-secure-store';
 
 import {
@@ -76,7 +77,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     completedKey: null,
   });
   useEffect(() => {
-    if (!hasSession || !userEmail || !remoteAuthBootstrapReady) {
+    if (!Device.isDevice || !hasSession || !userEmail || !remoteAuthBootstrapReady) {
       pushRegistrationStateRef.current.completedKey = null;
       setRegisteredRecipient(null);
       return;
@@ -189,7 +190,10 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
   ]);
 
   useEffect(() => {
-    if (Platform.OS === 'web') {
+    // Push registration is physical-device-only. Simulator notification
+    // permission lookup can wait indefinitely on Expo's shared async queue,
+    // blocking SecureStore and the local-computer registry behind it.
+    if (Platform.OS === 'web' || !Device.isDevice || !remoteAuthBootstrapReady) {
       return;
     }
 
@@ -204,7 +208,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     };
 
     void initializeNotifications();
-  }, [updateNotificationsEnabled]);
+  }, [remoteAuthBootstrapReady, updateNotificationsEnabled]);
 
   useEffect(() => {
     if (Platform.OS === 'web') {

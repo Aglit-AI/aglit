@@ -207,7 +207,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     showAppPickerControl = true,
     isDemoComputer = false,
     onAskMillyAboutHiring,
-    deviceId,
+    deviceId: suppliedDeviceId,
     onRetryConnection,
     attachmentSessionId,
     attachmentStorageKey,
@@ -252,7 +252,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   }, [handleAudioWarning]);
   useEffect(() => {
     setWebRtcAudioWarnings({});
-  }, [deviceId, sessionId, streamId]);
+  }, [suppliedDeviceId, sessionId, streamId]);
   const [streamRotationEnabled, setStreamRotationEnabled] = useState(false);
   const [keyboardPanelHost, setKeyboardPanelHost] = useState<HTMLDivElement | null>(null);
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
@@ -264,22 +264,23 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
   const streamType = useMemo(() => getVisualStreamType(appId, event.type), [appId, event.type]);
   const deviceDesktop = isDeviceScopedRemoteDesktopStream({
-    deviceId,
+    deviceId: suppliedDeviceId,
     sessionId: webRtcSignalingSessionId,
     streamType,
   });
-  const deviceOwnerAgentId = useDeviceDesktopAgentId({ deviceId }) ??
+  const deviceOwnerAgentId = useDeviceDesktopAgentId({ deviceId: suppliedDeviceId }) ??
     (isPrivateNativeRuntimeView() ? suppliedAgentId : null);
   const assignedDevices = useAssignedStreamDevices({
     enabled: streamType === 'desktop',
     sessionId: webRtcSignalingSessionId,
     agentId: deviceDesktop ? deviceOwnerAgentId : suppliedAgentId,
-    deviceId,
+    deviceId: suppliedDeviceId,
     initialDeviceId: event.registeredDeviceId,
   });
   const agentId = deviceDesktop
     ? (assignedDevices.ownerAgentId ?? deviceOwnerAgentId ?? undefined)
     : suppliedAgentId;
+  const deviceId = suppliedDeviceId ?? assignedDevices.primaryLaptopDeviceId;
   const registeredDeviceId =
     assignedDevices.selectedId && assignedDevices.selectedId !== deviceId
       ? assignedDevices.selectedId
@@ -1337,6 +1338,17 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     if (action) handleDeviceButton(action.event.key);
   }, [phoneHardwareButtons, handleDeviceButton]);
 
+  const deviceSelector = streamType === 'desktop' ? (
+    <AssignedStreamDeviceSelector
+      devices={assignedDevices.devices}
+      selectedId={registeredDeviceId ?? deviceId}
+      error={assignedDevices.error}
+      onSelect={nextDeviceId => {
+        if (nextDeviceId !== (registeredDeviceId ?? deviceId)) assignedDevices.setSelectedId(nextDeviceId);
+      }}
+    />
+  ) : undefined;
+
   const renderKeyboardActionControl = () => (
     <div className="flex h-full w-full items-center justify-center gap-2">
       <WebRtcLiveStreamHeaderControls
@@ -1391,6 +1403,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         phoneControls={selectedPeripheral}
         showAppPickerControl={showAppPickerControl && !selectedPeripheral}
         hidePointerMode={selectedPeripheral}
+        deviceSelector={deviceSelector}
         deviceHardwareButtons={phoneHardwareButtons}
         onDeviceHardwareButton={handlePhoneHardwareButton}
         onCaptureScreenshot={selectedPeripheral ? handleCaptureScreenshot : undefined}
@@ -1473,19 +1486,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         mediaScopeKey={mediaScopeKey}
         nativeDesktopPreviewKey={streamType === 'desktop' && webRtcConnected && inputSessionId && webRtcRemoteStream
           ? nativeDesktopPreviewKey : null}
-        deviceSelector={
-          streamType === 'desktop' ? (
-            <AssignedStreamDeviceSelector
-              devices={assignedDevices.devices}
-              selectedId={registeredDeviceId ?? deviceId}
-              error={assignedDevices.error}
-              onSelect={nextDeviceId => {
-                if (nextDeviceId === (registeredDeviceId ?? deviceId)) return;
-                assignedDevices.setSelectedId(nextDeviceId);
-              }}
-            />
-          ) : undefined
-        }
+        deviceSelector={deviceSelector}
         variant={variant}
         showControls={showControls || selectedPeripheral}
         stream={selectedMediaEvent}

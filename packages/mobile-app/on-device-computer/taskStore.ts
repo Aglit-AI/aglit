@@ -12,6 +12,7 @@ export type NativeTaskPersistence = { load(): Promise<unknown>; save(value: Nati
 export type NativeTaskNotice = { task: NativeTask; run?: NativeTaskRun; kind: 'due' | 'succeeded' | 'failed'; body: string };
 type Options = {
   sessions: NativeSessionStore; persistence: NativeTaskPersistence; uuid(): string;
+  reserveTicket?(taskId:string):Promise<string|null>; agentName?():string;
   beforeMutation?(): Promise<void>; now?(): number; canStart(): boolean; notify(notice: NativeTaskNotice): Promise<void>;
   reschedule(tasks: NativeTask[]): Promise<void>; report?(message: string): void;
 };
@@ -152,10 +153,15 @@ export class NativeTaskStore {
     }
     if (action === 'create') {
       this.validateDefinition(input);
+      const id = this.options.uuid();
+      let globalTicket:string|null = null;
+      try { globalTicket = await this.options.reserveTicket?.(id) ?? null; } catch { /* Offline team uses the local namespace. */ }
+      if (globalTicket && !/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(globalTicket)) globalTicket = null;
       const task = await this.mutate(() => {
         if (this.snapshot.tasks.length >= 200) throw new Error('This computer has reached its 200-task limit');
-        const id = this.options.uuid(), stamp = new Date(this.now()).toISOString();
-        const task: NativeTask = { id, ticketId: `MOB-${++this.snapshot.counter}`, name: String(input.name).trim(), kind: input.kind === 'project' ? 'project' : 'task', status: input.status as NativeTask['status'] ?? 'draft', trigger: [], sequence: { tool: { id: this.options.uuid(), type: 'call-tool', config: { toolId: 'p1_chat', agentId: this.options.sessions.agentId, arguments: { action: 'send_message', message: String(input.description ?? input.name) } } } }, createdAt: stamp, updatedAt: stamp };
+        const stamp = new Date(this.now()).toISOString();
+        const localPrefix = (this.options.agentName?.() || 'TASK').replace(/[^a-z0-9]/gi,'').toUpperCase().slice(0,4) || 'TASK';
+        const task: NativeTask = { id, ticketId: globalTicket || `${localPrefix}-${++this.snapshot.counter}`, name: String(input.name).trim(), kind: input.kind === 'project' ? 'project' : 'task', status: input.status as NativeTask['status'] ?? 'draft', trigger: [], sequence: { tool: { id: this.options.uuid(), type: 'call-tool', config: { toolId: 'p1_chat', agentId: this.options.sessions.agentId, arguments: { action: 'send_message', message: String(input.description ?? input.name) } } } }, createdAt: stamp, updatedAt: stamp };
         for (const field of fields) if (input[field] !== undefined) (task as unknown as Record<string, unknown>)[field === 'completion_artifacts' ? 'completionArtifacts' : field === 'project_color' ? 'projectColor' : field === 'cycle_start_date' ? 'cycleStartDate' : field] = copy(input[field]);
         task.nextRunAt = input.nextRunAt as string | undefined ?? this.next(task) ?? undefined;
         this.snapshot.tasks.push(task); return copy(task);

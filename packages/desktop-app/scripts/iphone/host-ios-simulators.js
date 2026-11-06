@@ -13,7 +13,7 @@ const runFile = promisify(execFile);
 const uuid = /^[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}$/i;
 const runtimePattern = /^com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+$/;
 const run = (file, args, options = {}) => runFile(file, args, {
-  timeout: 5000, maxBuffer: 2 * 1024 * 1024, ...options,
+  timeout: 10000, maxBuffer: 2 * 1024 * 1024, ...options,
 });
 
 function companion(udid) {
@@ -130,7 +130,7 @@ async function action(payload) {
   await target(payload);
   // Cold SimulatorKit/dtuhid initialization can exceed five seconds. One
   // bounded attempt; never replay a mutation after an unknown timeout.
-  await invoke(args, { timeout: 20000 });
+  await invoke(args, { timeout: 45000 });
   return { ok: true };
 }
 

@@ -107,3 +107,15 @@ Release builds keep their existing cold compiler behavior. The incremental
 worker is development-only. Its compilation sequence and elapsed milliseconds
 are logged; actual API/tool behavior and Codex/stream continuity still require a
 live original-guest check before this path is accepted.
+
+### Unchanged runtime output
+
+The direct Electron watcher fingerprints the complete compiled candidate before
+requesting a replacement. If every file byte, path and permission matches the
+last ready generation, it discards the unused candidate and preserves the current
+runtime, chats and terminal owners. Duplicate file notifications and edits that
+produce identical output therefore do not consume a generation or wait for drain.
+No metadata or asset files are excluded; unsupported file types or read failures
+fall back to the normal readiness path. A manual `rs` always requests replacement.
+Renderer edits continue to use Vite HMR. The signed-guest adapter retains its
+source-manifest admission and is not deduplicated by this optimization.

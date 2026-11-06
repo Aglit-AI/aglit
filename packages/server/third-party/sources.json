@@ -1,0 +1,10 @@
+{
+  "LICENSE-MIT": {
+    "source": "https://raw.githubusercontent.com/cloudflare/workers-sdk/wrangler%404.113.0/LICENSE-MIT",
+    "sha256": "9bb3b077cc8628334bab25961223dd8207252c8a56aa054195be38f1c042aaf4"
+  },
+  "LICENSE-APACHE": {
+    "source": "https://raw.githubusercontent.com/cloudflare/workers-sdk/wrangler%404.113.0/LICENSE-APACHE",
+    "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+  }
+}

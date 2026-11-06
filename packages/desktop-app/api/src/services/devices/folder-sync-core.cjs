@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 const { promisify } = require('node:util');
 const execFile = promisify(require('node:child_process').execFile);
 const BLOCK = 64 * 1024;
+const {deflateRawSync,inflateRawSync}=require('node:zlib');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
 const excludedNames = new Set(['.git','.agents','.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.npmrc','.pypirc','.DS_Store','secrets','certs','id_rsa','id_ed25519','python-standalone','node_modules','.pnpm-store','Pods','DerivedData','.build','.cache','.next','.nx','.wrangler','dist','dist-electron','dist-dev-electron','coverage','artifacts','credentials.json','oauth-tokens.json']);
@@ -89,12 +90,12 @@ class FolderSyncCore {
   constructor({profile, root = path.join(os.homedir(),'.aglit-ai','folder-sync'), authorize, request, connection, now = Date.now}) {
     this.root=path.resolve(root); this.profile=hash(profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
-    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set();
+    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map();
   }
   locations(employeeId,folderId) {
     if (!id(employeeId) || !id(folderId)) throw Error('Invalid employee or folder identity');
     const base=path.join(this.root,employeeId,folderId);
-    return {base,source:path.join(base,'source'),state:path.join(base,'state'),recovery:path.join(base,'recovery'),logs:path.join(base,'logs'),config:path.join(base,'state','config.json'),receipt:path.join(base,'state','receipt.json')};
+    return {base,source:path.join(base,'source'),state:path.join(base,'state'),recovery:path.join(base,'recovery'),blocks:path.join(base,'blocks'),logs:path.join(base,'logs'),config:path.join(base,'state','config.json'),receipt:path.join(base,'state','receipt.json')};
   }
   async records() {
     const index=await json(this.index,[]);
@@ -113,6 +114,7 @@ class FolderSyncCore {
       await this.authorize(scope);
       if(!Array.isArray(folders) || folders.length>16 || new Set(folders.map(f=>f.id)).size!==folders.length) throw Error('At most 16 uniquely identified folders are supported');
       for(const folder of folders) {
+        if(folder.account_group_id!==undefined&&(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(folder.account_group_id)))throw Error('Invalid account folder identity');
         if(!id(folder.id) || typeof folder.name!=='string' || !folder.name.trim() || folder.name.length>100 || typeof folder.enabled!=='boolean' || !['share','follow'].includes(folder.role) || !Array.isArray(folder.excludes) || folder.excludes.length>64 || folder.excludes.some(v=>typeof v!=='string'||!v||v.length>200||v.includes('\\')||v.split('/').includes('..'))) throw Error('Invalid folder configuration');
         if(folder.role==='share') {
           if(typeof folder.path!=='string'||!path.isAbsolute(folder.path)||path.resolve(folder.path)===path.parse(folder.path).root || await fs.realpath(folder.path)!==path.resolve(folder.path) || !(await fs.lstat(folder.path)).isDirectory()) throw Error('Choose an existing canonical source directory');
@@ -133,7 +135,7 @@ class FolderSyncCore {
         if(existing && existing.folder.role!==folder.role) throw Error('Create a new folder when changing its direction');
         if(existing && folder.role==='follow' && JSON.stringify(existing.folder.source)!==JSON.stringify(folder.source)) throw Error('Create a new folder when changing its source');
         await this.authorize(scope);
-        for(const dir of [location.source,location.state,location.recovery,location.logs]) await directory(dir);
+        for(const dir of [location.source,location.state,location.recovery,location.blocks,location.logs]) await directory(dir);
         await atomic(location.config,JSON.stringify({version:1,profile:this.profile,employeeId:scope.employeeId,scope,folder}));
         if(existing && JSON.stringify(existing.folder.excludes)!==JSON.stringify(folder.excludes)) {
           const receipt=await json(location.receipt,null);
@@ -171,7 +173,7 @@ class FolderSyncCore {
     if(!record) throw Error('Source folder is not shared');
     return record;
   }
-  async scan(record) {
+  async scan(record,knownPaths=[]) {
     const folder=record.folder, root=path.resolve(folder.path); let names=[];
     try {
       const result=await execFile('git',['-C',root,'rev-parse','--show-toplevel'],{timeout:5000,maxBuffer:4096,windowsHide:true});
@@ -186,6 +188,7 @@ class FolderSyncCore {
       }};
       await walk(root);
     }
+    names=[...new Set([...names,...knownPaths])];
     const files=[], seen=new Set();
     for(const name of names.sort()) {
       if(ignored(name,folder.excludes))continue; relative(name);
@@ -234,23 +237,112 @@ class FolderSyncCore {
   async capture(record,context,resolvePaths=[]) {
     const {document,receipt,root}=context;
     const entries=document.entries(),known=new Map(entries.map(item=>[item.entry.path,item])),changes=[];
-    const scan=await this.scan({...record,folder:{...record.folder,path:root}}),present=new Set();
+    const scan=await this.scan({...record,folder:{...record.folder,path:root}},[...known.keys(),...Object.keys(receipt.files)]),present=new Set();
     const resolution=new Set(resolvePaths);for(const name of resolution){relative(name);if(!known.get(name)?.versions.length)throw Error('Path has no unresolved conflict: '+name);}
     const member=this.connection?await this.connection(record.scope,record.folder.id):undefined;
     for(const item of scan.files){present.add(item.path);const prior=known.get(item.path);
       if(prior?.versions.length&&!resolution.has(item.path))continue;
-      if(!resolution.has(item.path)&&receipt.files[item.path]===item.hash&&prior&&!prior.entry.deleted&&prior.entry.executable===item.executable)continue;
+      if(!resolution.has(item.path)&&receipt.files[item.path]===item.hash&&prior&&(prior.entry.deleted||prior.entry.executable===item.executable))continue;
       if(!resolution.has(item.path)&&!Object.hasOwn(receipt.files,item.path)&&prior&&!prior.versions.length&&prior.entry.hash===item.hash){receipt.files[item.path]=item.hash;continue;}
       const {bytes}=await readRegular(await sourceFile(root,item.path,record.folder.excludes));if(hash(bytes)!==item.hash)throw Error('Local file changed while capturing: '+item.path);
-      changes.push({entry:{...item,deleted:false},bytes});receipt.files[item.path]=item.hash;
+      for(let offset=0;offset<bytes.length;offset+=BLOCK)await this.storeBlock(context,bytes.subarray(offset,offset+BLOCK));
+      changes.push({entry:{...item,deleted:false},bytes:null});receipt.files[item.path]=item.hash;
     }
     for(const name of new Set([...Object.keys(receipt.files),...resolution])){
       if(present.has(name)||ignored(name,record.folder.excludes))continue;const prior=known.get(name);
       if(prior?.versions.length&&!resolution.has(name))continue;
       changes.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},bytes:null});delete receipt.files[name];
     }
-    if(document.members().length>16)throw Error('A folder group supports at most 16 devices');
     document.update(changes,member);await this.persist(context);
+  }
+  async storeBlock(context,bytes) {
+    if(bytes.length>BLOCK)throw Error('Invalid synchronized block size');
+    const digest=hash(bytes),file=path.join(context.location.blocks,digest);
+    await directory(context.location.blocks);
+    const cache=file;
+    if(!this.availableBlocks.has(cache)){
+      try{const old=(await readRegular(file)).bytes;if(hash(old)!==digest)throw Error('Stored block integrity check failed');}
+      catch(error){if(error.code!=='ENOENT')throw error;await atomic(file,bytes);}
+      this.availableBlocks.add(cache);
+    }
+    return digest;
+  }
+  async readBlock(context,digest) {
+    if(!/^[a-f0-9]{64}$/.test(digest))throw Error('Invalid block identity');
+    const file=path.join(context.location.blocks,digest);
+    try{const bytes=(await readRegular(file)).bytes;if(bytes.length>BLOCK||hash(bytes)!==digest)throw Error('Stored block integrity check failed');this.availableBlocks.add(file);return bytes;}
+    catch(error){if(error.code!=='ENOENT')throw error;}
+    const legacy=context.document.block(digest);
+    if(legacy){await this.storeBlock(context,legacy);return legacy;}
+    return null;
+  }
+  async missingBlock(record,context) {
+    const signature=context.document.heads()+'\0'+JSON.stringify(record.folder.excludes);
+    let needed=this.neededBlocks.get(context.location.blocks);
+    if(needed?.signature!==signature){
+      const hashes=new Set();
+      for(const {entry,versions}of context.document.entries()){
+        if(ignored(entry.path,record.folder.excludes))continue;
+        for(const version of [entry,...versions])if(!version.deleted)for(const digest of version.blocks)hashes.add(digest);
+      }
+      needed={signature,hashes:[...hashes],cursor:0};this.neededBlocks.set(context.location.blocks,needed);
+    }
+    while(needed.cursor<needed.hashes.length){
+      const digest=needed.hashes[needed.cursor];
+      if(!this.availableBlocks.has(path.join(context.location.blocks,digest))&&!await this.readBlock(context,digest))return digest;
+      needed.cursor++;
+    }
+    return null;
+  }
+  async missingBlocks(record,context) {
+    if(!await this.missingBlock(record,context))return [];
+    const needed=this.neededBlocks.get(context.location.blocks),result=[];
+    for(let i=needed.cursor;i<needed.hashes.length&&result.length<256;i++){
+      const digest=needed.hashes[i];
+      if(!this.availableBlocks.has(path.join(context.location.blocks,digest))&&!await this.readBlock(context,digest))result.push(digest);
+    }
+    return result;
+  }
+  async wireBlocks(context,wanted=[]) {
+    if(!Array.isArray(wanted)||wanted.length>256||new Set(wanted).size!==wanted.length)throw Error('Invalid requested blocks');
+    const result=[];let size=0;
+    for(const digest of wanted){const block=await this.wireBlock(context,digest),length=Buffer.from(block.data,'base64').length;
+      if(size+length>1024*1024)break;size+=length;result.push(block);
+    }
+    return result;
+  }
+  blockBytes(blocks=[]) {
+    if(!Array.isArray(blocks)||blocks.length>256)throw Error('Invalid block batch');
+    const bytes=blocks.reduce((n,b)=>n+(typeof b?.data==='string'?Buffer.from(b.data,'base64').length:Infinity),0);
+    if(bytes>1024*1024)throw Error('File block batch exceeds frame allowance');return bytes;
+  }
+  async acceptBlocks(context,blocks=[],expected=[]) {
+    this.blockBytes(blocks);const seen=new Set();
+    for(const block of blocks){if(seen.has(block.hash)||!expected.includes(block.hash))throw Error('Unrequested file block');
+      seen.add(block.hash);await this.acceptBlock(context,block,block.hash);}
+  }
+  async fileBytes(context,entry) {
+    if(entry.deleted)return null;
+    const chunks=[];
+    for(let index=0;index<entry.blocks.length;index++){
+      const bytes=await this.readBlock(context,entry.blocks[index]);
+      if(!bytes||bytes.length!==Math.min(BLOCK,entry.size-index*BLOCK))throw Error('Synchronized block unavailable');
+      chunks.push(bytes);
+    }
+    const bytes=Buffer.concat(chunks);if(bytes.length!==entry.size||hash(bytes)!==entry.hash)throw Error('Synchronized file integrity check failed');
+    return bytes;
+  }
+  async wireBlock(context,digest) {
+    const bytes=await this.readBlock(context,digest);if(!bytes)throw Error('Requested file block is unavailable');
+    const compressed=deflateRawSync(bytes),use=compressed.length<bytes.length;
+    return {hash:digest,encoding:use?'deflate':'raw',data:(use?compressed:bytes).toString('base64')};
+  }
+  async acceptBlock(context,block,expected) {
+    if(!block||block.hash!==expected||!['raw','deflate'].includes(block.encoding)||typeof block.data!=='string'||block.data.length>87400)throw Error('Unrequested or invalid file block');
+    const wire=Buffer.from(block.data,'base64');if(wire.toString('base64')!==block.data)throw Error('Invalid file block');
+    const bytes=block.encoding==='deflate'?inflateRawSync(wire,{maxOutputLength:BLOCK}):wire;
+    if(bytes.length>BLOCK||hash(bytes)!==expected)throw Error('Synchronized block integrity check failed');
+    await this.storeBlock(context,bytes);
   }
   async recover(context,name,bytes) {
     if(bytes===null)return;
@@ -262,13 +354,17 @@ class FolderSyncCore {
     await atomic(target,bytes);
   }
   async apply(record,context) {
+    if(await this.missingBlock(record,context)){
+      context.receipt.status='pending';context.receipt.message='Downloading file blocks.';context.receipt.configuration_hash=hash(JSON.stringify(record.folder));
+      await this.persist(context);return;
+    }
     const {document,receipt,root}=context,entries=document.entries(),folded=new Map(),conflicts=[];
     const priorNames=new Map(Object.entries(receipt.files).map(([name,value])=>[name.normalize('NFC').toLowerCase(),{name,hash:value}]));
     for(const {entry}of entries){relative(entry.path);if(ignored(entry.path,record.folder.excludes)||entry.deleted)continue;
       const normalized=entry.path.normalize('NFC').toLowerCase();if(folded.has(normalized)&&folded.get(normalized)!==entry.path)throw Error('Names conflict across operating systems');folded.set(normalized,entry.path);
     }
     for(const {entry,versions}of entries){const name=entry.path;relative(name);if(ignored(name,record.folder.excludes))continue;
-      if(versions.length){for(const version of versions)await this.recover(context,name,document.bytes(version));conflicts.push(name);continue;}
+      if(versions.length){for(const version of versions)await this.recover(context,name,await this.fileBytes(context,version));conflicts.push(name);continue;}
       const alias=folded.get(name.normalize('NFC').toLowerCase());
       if(entry.deleted&&alias&&alias!==name){delete receipt.files[name];continue;}
       // A source checkout keeps its internal links. Replicas materialize their
@@ -279,8 +375,18 @@ class FolderSyncCore {
         if(linked&&linked!==path.join(root,...name.split('/'))){
           const actual=hash((await readRegular(linked)).bytes);
           if(!entry.deleted&&actual===entry.hash)receipt.files[name]=entry.hash;
-          else{await this.recover(context,name,document.bytes(entry));conflicts.push(name);}
+          else{await this.recover(context,name,await this.fileBytes(context,entry));conflicts.push(name);}
           continue;
+        }
+      }
+      // The scan already hashed this exact inode/version. Revalidate its stat before
+      // skipping an unchanged path; changed files still take the guarded write path.
+      if(!entry.deleted&&receipt.files[name]===entry.hash){
+        const cached=this.cache.get(root+'\0'+name);
+        if(cached?.file.hash===entry.hash&&cached.file.executable===entry.executable){
+          try{const stat=await fs.lstat(path.join(root,...name.split('/')));
+            if(stat.isFile()&&!stat.isSymbolicLink()&&cached.signature===[stat.size,stat.mtimeMs,stat.ctimeMs,stat.ino].join(':'))continue;
+          }catch(error){if(error.code!=='ENOENT')throw error;}
         }
       }
       const file=await safeFile(root,name,true);let old=null;
@@ -296,15 +402,16 @@ class FolderSyncCore {
       if(entry.deleted){if(old!==null){if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');await this.recover(context,name,old);
         if(hash((await readRegular(await safeFile(root,name))).bytes)!==actual){conflicts.push(name);continue;}
         await fs.unlink(file);}delete receipt.files[name];continue;}
-      const bytes=document.bytes(entry);
-      if(actual!==entry.hash){const capacity=await fs.statfs(root);if(capacity.bavail*capacity.bsize<bytes.length*2+256*1024*1024)throw Error('Insufficient disk headroom');
+      if(actual!==entry.hash){const bytes=await this.fileBytes(context,entry);const capacity=await fs.statfs(root);if(capacity.bavail*capacity.bsize<bytes.length*2+256*1024*1024)throw Error('Insufficient disk headroom');
         if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');await this.recover(context,name,old);
         let current=null;try{current=hash((await readRegular(await safeFile(root,name))).bytes);}catch(error){if(error.code!=='ENOENT')throw error;}
         if(current!==actual){conflicts.push(name);continue;}
         await atomic(file,bytes);
       }
       if(renameFrom){await fs.rename(renameFrom,file);delete receipt.files[prior.name];}
-      if(process.platform!=='win32')await fs.chmod(file,entry.executable?0o700:0o600);
+      if(process.platform!=='win32'){const mode=(await fs.stat(file)).mode;
+        if(((mode&0o111)!==0)!==entry.executable)await fs.chmod(file,entry.executable?(mode&0o777)|0o100:(mode&0o777)&~0o111);
+      }
       receipt.files[name]=entry.hash;
     }
     receipt.conflict_paths=[...new Set(conflicts)];receipt.status=conflicts.length?'conflict':'current';
@@ -313,7 +420,7 @@ class FolderSyncCore {
     await this.persist(context);
   }
   async reserve(bytes,request=false) {
-    if(!Number.isInteger(bytes)||bytes<0||bytes>256*1024)throw Error('Invalid transfer allowance');
+    if(!Number.isInteger(bytes)||bytes<0||bytes>2*1024*1024)throw Error('Invalid transfer allowance');
     const operation=this.budgetQueue.catch(()=>{}).then(async()=>{
       const file=path.join(this.root,'.profiles',this.profile+'.sync-budget.json'),day=new Date(this.now()).toISOString().slice(0,10);
       let budget=await json(file,{day,bytes:0});if(budget.day!==day)budget={day,bytes:0};
@@ -326,54 +433,78 @@ class FolderSyncCore {
     const binding=JSON.stringify([scope.ownerId,scope.employeeId,scope.agentId,input.folder_id,input.session_id]);
     let session=this.sessions.get(binding);
     if(!session){if(this.sessions.size>=4||input.offset!==0)throw Error('Synchronization session unavailable; retry later');
-      session={state:null,incoming:[],size:0,outgoing:null,offset:0,expires:this.now()+600000,busy:false};this.sessions.set(binding,session);
+      session={state:null,incoming:[],size:0,outgoing:null,offset:0,expires:this.now()+600000,busy:false,wantBlock:[]};this.sessions.set(binding,session);
       await this.locked(record,async context=>{await this.capture(record,context);session.state=context.document.initSync();});
     }
     if(session.busy)throw Error('Synchronization session is busy');session.busy=true;
-    try {
+    try{
       if(session.size!==input.offset)throw Error('Synchronization message offset changed');
       const bytes=Buffer.from(input.data,'base64');if(bytes.toString('base64')!==input.data||bytes.length>128*1024||!Number.isSafeInteger(session.size+bytes.length))throw Error('Synchronization message exceeds limits');
-      await this.reserve(bytes.length,true);session.incoming.push(bytes);session.size+=bytes.length;
+      await this.reserve(bytes.length+this.blockBytes(input.blocks),true);
+      session.incoming.push(bytes);session.size+=bytes.length;
       const response=await this.locked(record,async context=>{
-        if(input.complete){if(session.size){await this.capture(record,context);session.state=context.document.receive(session.state,Buffer.concat(session.incoming));await this.apply(record,context);}session.incoming=[];session.size=0;}
+        await this.acceptBlocks(context,input.blocks,session.wantBlock);
+        if(input.complete){
+          if(session.size){await this.capture(record,context);session.state=context.document.receive(session.state,Buffer.concat(session.incoming));await this.apply(record,context);}
+          session.incoming=[];session.size=0;
+        }
+        session.wantBlock=await this.missingBlocks(record,context);
+        if(input.blocks?.length&&!session.wantBlock.length)await this.apply(record,context);
         if(!session.outgoing&&!session.size){const generated=context.document.generate(session.state);session.state=generated[0];session.outgoing=generated[1];session.offset=0;}
         const data=session.outgoing?Buffer.from(session.outgoing.subarray(session.offset,session.offset+128*1024)):Buffer.alloc(0);
         session.offset+=data.length;const complete=!session.outgoing||session.offset===session.outgoing.length;
         if(complete){session.outgoing=null;session.offset=0;}
-        await this.reserve(data.length);return {data:data.toString('base64'),complete,idle:data.length===0&&!session.size};
-      });session.expires=this.now()+600000;if(response.idle&&input.complete)this.sessions.delete(binding);return response;
+        const blocks=await this.wireBlocks(context,input.want_blocks);
+        await this.reserve(data.length+this.blockBytes(blocks));
+        return {data:data.toString('base64'),complete,idle:data.length===0&&!session.size&&!session.wantBlock.length&&!blocks.length,
+          want_blocks:session.wantBlock,blocks};
+      });
+      session.expires=this.now()+600000;if(response.idle&&input.complete)this.sessions.delete(binding);return response;
     }catch(error){this.sessions.delete(binding);throw error;}finally{session.busy=false;}
   }
   async synchronize(record,peer,authentication) {
     const binding=JSON.stringify([record.scope.ownerId,record.employeeId,record.folder.id,peer]);
     for(const [key,item]of this.outbound)if(item.expires<this.now())this.outbound.delete(key);
     let held=this.outbound.get(binding);
-    if(!held){if(this.outbound.size>=4)throw Error('Four partial peer transfers are already active');held={sessionId:crypto.randomUUID(),state:null,outgoing:null,offset:0,incoming:[],received:0,expires:this.now()+600000};this.outbound.set(binding,held);
+    if(!held){if(this.outbound.size>=4)throw Error('Four partial peer transfers are already active');
+      held={sessionId:crypto.randomUUID(),state:null,outgoing:null,offset:0,incoming:[],received:0,peerWant:[],expires:this.now()+600000};this.outbound.set(binding,held);
       await this.locked(record,async context=>{held.state=context.document.initSync();const generated=context.document.generate(held.state);held.state=generated[0];held.outgoing=generated[1];});}
-    const {sessionId}=held;let {state,outgoing,offset,incoming,received}=held;
+    const {sessionId}=held;let {state,outgoing,offset,incoming,received,peerWant}=held;
     const deadline=this.now()+5000;
-    const pause=()=>{Object.assign(held,{state,outgoing,offset,incoming,received,expires:this.now()+600000});return true;};
-    try {
-    for(;;) {
+    const pause=()=>{Object.assign(held,{state,outgoing,offset,incoming,received,peerWant,expires:this.now()+600000});return true;};
+    try{for(;;){
       if(this.closed)throw Error('Synchronization stopped');
-      const data=outgoing?Buffer.from(outgoing.subarray(offset,offset+128*1024)):Buffer.alloc(0),complete=!outgoing||offset+data.length===outgoing.length;
       if(this.now()>=deadline)return pause();
-      await this.reserve(data.length,true);
+      const data=outgoing?Buffer.from(outgoing.subarray(offset,offset+128*1024)):Buffer.alloc(0),complete=!outgoing||offset+data.length===outgoing.length;
+      const transfer=await this.locked(record,async context=>({want:await this.missingBlocks(record,context),blocks:await this.wireBlocks(context,peerWant)}));
+      await this.reserve(data.length+this.blockBytes(transfer.blocks),true);
       if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');
-      const response=await this.request({...record,folder:{...record.folder,source:peer}},'exchange',{folder_id:peer.folder_id,session_id:sessionId,offset,data:data.toString('base64'),complete},authentication);
-      if(typeof response.data!=='string'||typeof response.complete!=='boolean'||typeof response.idle!=='boolean'||response.data.length>174764)throw Error('Invalid synchronization response');
+      const response=await this.request({...record,folder:{...record.folder,source:peer}},'exchange',
+        {folder_id:peer.folder_id,session_id:sessionId,offset,data:data.toString('base64'),complete,
+          want_blocks:transfer.want,blocks:transfer.blocks},authentication);
+      if(typeof response.data!=='string'||typeof response.complete!=='boolean'||typeof response.idle!=='boolean'||response.data.length>174764||
+        response.want_blocks!==undefined&&(!Array.isArray(response.want_blocks)||response.want_blocks.length>256||response.want_blocks.some(h=>!/^[a-f0-9]{64}$/.test(h))))throw Error('Invalid synchronization response');
       const bytes=Buffer.from(response.data,'base64');if(bytes.toString('base64')!==response.data||bytes.length>128*1024||!Number.isSafeInteger(received+bytes.length))throw Error('Invalid synchronization frame');
-      await this.reserve(bytes.length);incoming.push(bytes);received+=bytes.length;
+      await this.reserve(bytes.length+this.blockBytes(response.blocks));
+      incoming.push(bytes);received+=bytes.length;peerWant=response.want_blocks??[];
       offset+=data.length;if(complete){outgoing=null;offset=0;}
-      if(response.complete){if(received)await this.locked(record,async context=>{await this.capture(record,context);state=context.document.receive(state,Buffer.concat(incoming));await this.apply(record,context);});incoming=[];received=0;}
-      if(!outgoing&&response.complete){await this.locked(record,async context=>{const generated=context.document.generate(state);state=generated[0];outgoing=generated[1];});if(!outgoing&&response.idle){this.outbound.delete(binding);return false;}}
-    }
-    return pause();
-    }catch(error){this.outbound.delete(binding);throw error;}
+      if(response.blocks?.length)await this.locked(record,context=>this.acceptBlocks(context,response.blocks,transfer.want));
+      if(response.complete){
+        if(received)await this.locked(record,async context=>{await this.capture(record,context);state=context.document.receive(state,Buffer.concat(incoming));await this.apply(record,context);});
+        incoming=[];received=0;
+      }
+      if(!outgoing&&response.complete){
+        let missing;
+        await this.locked(record,async context=>{missing=await this.missingBlock(record,context);
+          if(response.blocks?.length&&!missing)await this.apply(record,context);
+          const generated=context.document.generate(state);state=generated[0];outgoing=generated[1];});
+        if(!outgoing&&response.idle&&!peerWant.length&&!missing){this.outbound.delete(binding);return false;}
+      }
+    }}catch(error){this.outbound.delete(binding);throw error;}
   }
   async run(scope,folderId,authentication,resolvePaths=[]) {
     const key=scope.employeeId+'/'+folderId;if(this.closed)throw Error('Synchronization stopped');
-    if(this.jobs.has(key))return this.jobs.get(key);if(this.jobs.size>=2)throw Error('Two folder transfers are already active');
+    if(this.jobs.has(key)){const active=this.jobs.get(key);return resolvePaths.length?active.then(()=>this.run(scope,folderId,authentication,resolvePaths)):active;}if(this.jobs.size>=2)throw Error('Two folder transfers are already active');
     const job=this.sync(scope,folderId,authentication,resolvePaths).finally(()=>this.jobs.delete(key));this.jobs.set(key,job);return job;
   }
   async sync(scope,folderId,authentication,resolvePaths) {
@@ -386,13 +517,12 @@ class FolderSyncCore {
         if(!id(member.agent_id)||!id(member.folder_id)||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(member.device_id||'')||!/^[a-f0-9]{64}$/.test(member.identity_fingerprint||''))throw Error('Invalid synchronized peer');
         unique.set(JSON.stringify(member),member);
       }
-      if(unique.size>16)throw Error('A folder group supports at most 16 devices');
       const failures=[];let connected=0,pending=false;
       for(const peer of unique.values()){try{pending=await this.synchronize(record,peer,authentication)||pending;connected++;}catch(error){failures.push(error);}}
       if(failures.length&&!connected)throw failures[0];
       await this.locked(record,async context=>{await this.apply(record,context);context.receipt.failures=0;context.receipt.retry_at=0;
         if(initialRevision===context.document.heads()&&!failures.length&&!pending){context.receipt.idle_passes=Math.min(4,(context.receipt.idle_passes||0)+1);context.receipt.retry_at=this.now()+Math.min(300000,30000*2**context.receipt.idle_passes);}else context.receipt.idle_passes=0;
-        if((failures.length||pending)&&context.receipt.status!=='conflict'){context.receipt.status='pending';context.receipt.message=pending?'Partial library messages resume on the next pass.':failures.length+' peer connection(s) unavailable; connected peers synchronized.';}
+        if((failures.length||pending)&&context.receipt.status!=='conflict'){context.receipt.status='pending';context.receipt.message=pending?'Transfer resumes automatically on the next pass.':failures.length+' peer connection(s) unavailable; connected peers synchronized.';}
         delete context.receipt.auth_challenge_id;delete context.receipt.console_url;await this.persist(context);});
       if(pending&&this.timer)this.wake();
     } catch(error) {

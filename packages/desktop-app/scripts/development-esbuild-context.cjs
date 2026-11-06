@@ -2,10 +2,11 @@
 
 // Only the owned development builder opts in. Packaging retains cold builds.
 const contexts = new Map();
+const { recordDevelopmentInputs } = require('../../../scripts/dev/development-source-inputs.cjs');
 
 async function build(esbuild, name, options) {
   if (process.env.NODE_ENV !== 'development' || process.env.AGLIT_DESKTOP_INCREMENTAL_BUILD !== '1')
-    return esbuild.build(options);
+    return recordDevelopmentInputs(await esbuild.build(options), options);
   const signature = JSON.stringify(options, (_key, value) =>
     typeof value === 'function' ? value.toString() : value
   );
@@ -19,7 +20,7 @@ async function build(esbuild, name, options) {
       if (contexts.get(name) === saved) contexts.delete(name);
     });
   }
-  return (await saved.promise).rebuild();
+  return recordDevelopmentInputs(await (await saved.promise).rebuild(), options);
 }
 
 async function dispose() {

@@ -96,7 +96,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   const notices = computerRef ? createNativeTaskNotifications(computerRef) : { notify: async () => {}, reschedule: async () => {} };
   const previousTasks = taskStores.get(key);
   const openingTasks = (async () => { if (previousTasks) await (await previousTasks).close();
-    return NativeTaskStore.open({ sessions: store, persistence: await openNativeTaskPersistence(computerRef, kind => rememberMissingSnapshot(key, kind)), uuid: Crypto.randomUUID,
+    return NativeTaskStore.open({ sessions: store, agentName:()=>runtime.state().assistant_name, reserveTicket:taskId=>employeeTools.get(key)?.reserveTicket?.(taskId) ?? Promise.resolve(null), persistence: await openNativeTaskPersistence(computerRef, kind => rememberMissingSnapshot(key, kind)), uuid: Crypto.randomUUID,
     canStart: () => AppState.currentState === 'active' && runtime.state().configured && runtime.state().provider_connected,
     beforeMutation: async () => { await requestNativeTaskNotificationPermission(); },
     ...notices, report: error => report?.({ operationId: 'nativeTasks', status: 503, error }),

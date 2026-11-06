@@ -1,6 +1,6 @@
 import { describeMobileSshAccess } from './mobileSsh';
 import { createSessionEventsSseLifecycle } from '@aglit-ai/runtime-api/provider/session-store';
-import { DEFAULT_AGENT_EXAMPLE_PHRASES } from '@aglit-ai/types';
+import { DEFAULT_AGENT_EXAMPLE_PHRASES, getToolSchema } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeResponse } from '../../host-setup-shared/src/contracts/private-native-runtime';
 import type { NativeTaskStore } from './taskStore';
@@ -139,6 +139,101 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     return conversation;
   }
 
+  async function nativeSettingsOperation(input:PrivateNativeRuntimeRequest):Promise<any> {
+    switch(input.operationId) {
+          case 'updateAgentCodexMemory': {
+            if (!options.updateMemory) throw new Error('Native memory editing unavailable');
+            await options.updateMemory(input.body as { name: string; text: string; expectedText: string });
+            return ({ success: true });
+          }
+          case 'getAgentCodexMemories': return (options.memories ? await options.memories() : { status: 'unavailable', documents: [] });
+          case 'getAgentModelCatalog': {
+            const saved = options.modelSettings?.() ?? { useModelProxy: false, connectionId: null };
+            const useModelProxy = bool(input.query.useModelProxy, saved.useModelProxy);
+            const requestedConnection = input.query.connectionId;
+            if (Array.isArray(requestedConnection)) throw new Error('One model connection required');
+            const connectionId = useModelProxy ? requestedConnection ?? saved.connectionId : null;
+            if (!options.models || !options.modelCatalog && (connectionId !== null || useModelProxy)) throw new Error('Account model catalog unavailable');
+            const value = options.modelCatalog ? await options.modelCatalog(useModelProxy, connectionId) : { models: await options.models(), accounts: [], proxyingEnabled: false };
+            return ({ success: true, accounts: value.accounts, proxyingEnabled: value.proxyingEnabled,
+              settings: { provider: options.state().provider ?? 'codex', model: options.state().model, ...saved },
+              catalog: { defaultModel: options.state().model, models: value.models.map(model => ({ ...model, provider: ('provider' in model ? model.provider : undefined) ?? options.state().provider ?? 'codex' })) } });
+          }
+          case 'getAgentSkillOverview': return ({ success: true, agentId: sessions.agentId, skills: { text: options.settings?.().skillNotes ?? '', globalSkills: [] } });
+          case 'updateAgentSkills': {
+            if (!options.updateSkillNotes) throw new Error('Skills settings unavailable');
+            await options.updateSkillNotes((input.body as { text: string }).text);
+            return ({ success: true, agentId: sessions.agentId, skills: { text: options.settings?.().skillNotes ?? '' } });
+          }
+          case 'updateAgentApprovalSettings': {
+            if (!options.updateApprovalSettings) throw new Error('Approval settings unavailable');
+            await options.updateApprovalSettings(input.body as { enableAutopilotByDefault: boolean; riskInstructions: string });
+            const settings = options.settings?.();
+            return ({ success: true, settings: { enableAutopilotByDefault: settings?.enableAutopilotByDefault ?? false, riskInstructions: settings?.riskInstructions ?? '' } });
+          }
+          case 'updateAgentSystemPrompt': {
+            const { systemPrompt } = input.body as { systemPrompt: string };
+            if (!options.updateSystemPrompt) throw new Error('System prompt settings unavailable');
+            await options.updateSystemPrompt(systemPrompt);
+            return ({ success: true, systemPrompt: options.state().system_prompt ?? '' });
+          }
+          case 'updateAgentName': {
+            if (!options.updateName) throw new Error('Agent name editing unavailable');
+            const name = (input.body as { name: string }).name.trim();
+            await options.updateName(name);
+            return ({ success: true, name });
+          }
+          case 'updateAgentModelSelection': {
+            const body = input.body as { provider: string; model: string; useModelProxy?: boolean; connectionId?: string | null };
+            if (!options.updateModelSelection) throw new Error('Account model selection unavailable');
+            await options.updateModelSelection(body.provider, body.model, { useModelProxy: body.useModelProxy, connectionId: body.connectionId });
+            return ({ success: true });
+          }
+
+      default:throw Error('Native settings operation unavailable');
+    }
+  }
+  async function nativeSettingsTool(args:Record<string,unknown>) {
+    const schema=getToolSchema('p1_system')?.inputSchema;
+    if(!schema)throw Error('System tool schema unavailable');
+    options.validate(schema as Schema,args);
+    if(args.agent_id!==sessions.agentId)throw Error('Original native agent required');
+    let operationId:string,body:Record<string,unknown>|undefined,query:Record<string,string>={};
+    if(args.action==='model_proxy_read'||args.action==='model_proxy'){
+      if(args.action==='model_proxy_read'&&args.model_action==='catalog'){
+        operationId='getAgentModelCatalog';
+        if(args.use_model_proxy!==undefined)query.useModelProxy=String(args.use_model_proxy);
+        if(typeof args.connection_id==='string')query.connectionId=args.connection_id;
+      }else if(args.action==='model_proxy'&&args.model_action==='select'){
+        operationId='updateAgentModelSelection';
+        body={provider:args.provider,model:args.model_id,useModelProxy:args.use_model_proxy,connectionId:args.connection_id};
+      }else throw Error('This phone supports model catalog and selection; manage endpoint hosting on its original computer.');
+    }else{
+      const write=args.action==='update_agent_settings',section=args.section;
+      const fields:Record<string,string[]>={name:['name'],prompt:['system_prompt'],approvals:['enable_autopilot_by_default','risk_instructions'],skills:['text'],memories:['name','text','expected_text']};
+      if(typeof section!=='string'||!fields[section]||Object.keys(args).some(key=>!['action','agent_id','section',...(write?fields[section]:[])].includes(key)))throw Error('Invalid native settings fields');
+      if(!write){
+        if(section==='name')return {action:args.action,success:true,agentId:sessions.agentId,name:options.state().assistant_name};
+        if(section==='prompt')return {action:args.action,success:true,agentId:sessions.agentId,systemPrompt:options.state().system_prompt??''};
+        if(section==='approvals')return {action:args.action,success:true,agentId:sessions.agentId,settings:{enableAutopilotByDefault:options.settings?.().enableAutopilotByDefault??false,riskInstructions:options.settings?.().riskInstructions??''}};
+      }
+      operationId=section==='name'?'updateAgentName':section==='prompt'?'updateAgentSystemPrompt':section==='approvals'?'updateAgentApprovalSettings':section==='skills'?(write?'updateAgentSkills':'getAgentSkillOverview'):(write?'updateAgentCodexMemory':'getAgentCodexMemories');
+      if(write)body=section==='name'?{name:args.name}:section==='prompt'?{systemPrompt:args.system_prompt}:section==='approvals'?{enableAutopilotByDefault:args.enable_autopilot_by_default,riskInstructions:args.risk_instructions}:section==='skills'?{text:args.text}:{name:args.name,text:args.text,expectedText:args.expected_text};
+    }
+    const input={version:1,operationId,pathParams:{agentId:sessions.agentId},query,...(body?{body}: {})} as PrivateNativeRuntimeRequest;
+    if(body)input.body=Object.fromEntries(Object.entries(body).filter(([,value])=>value!==undefined));
+    admit(input);
+    const result=await nativeSettingsOperation(input);
+    if(args.model_action==='catalog')return {action:args.action,catalog_result:result};
+    if(args.model_action==='select')return {action:args.action,...result};
+    if(args.action==='update_agent_settings'&&['skills','memories'].includes(String(args.section))){
+      const read={...input,operationId:args.section==='skills'?'getAgentSkillOverview':'getAgentCodexMemories',body:undefined};
+      admit(read);
+      return {action:args.action,success:true,agentId:sessions.agentId,...await nativeSettingsOperation(read)};
+    }
+    return {action:args.action,success:true,agentId:sessions.agentId,...result};
+  }
+
   return {
     version: 1, kind: 'mobile',
     async getConnectionState() {
@@ -225,11 +320,13 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const name = (params as Record<string, unknown>).name;
             const selectors = [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId, ...(name === 'p1_system' && values.action === 'stop_session' ? [values.sessionId] : [])].filter(value => value !== undefined && value !== 'hidden');
             if (new Set(selectors).size > 1) throw new Error('Tool session selectors disagree');
-            if (name !== 'p1_task' && (selectors.length === 0 || typeof selectors[0] !== 'string')) throw new Error('Todo chat session required');
+            const settingsControl=name==='p1_system'&&['get_agent_settings','update_agent_settings','model_proxy_read','model_proxy'].includes(String(values.action));
+            if (!settingsControl && name !== 'p1_task' && (selectors.length === 0 || typeof selectors[0] !== 'string')) throw new Error('Todo chat session required');
             if (name === 'p1_task' && !options.tasks) throw new Error('Native task tools unavailable');
             let data;
             if (name === 'p1_system') {
-              if (values.action === 'get_ssh_access' && Object.keys(values).every(key => key === 'action')) data = describeMobileSshAccess();
+              if(settingsControl)data=await nativeSettingsTool(values);
+              else if (values.action === 'get_ssh_access' && Object.keys(values).every(key => key === 'action')) data = describeMobileSshAccess();
               else if (values.action === 'set_chat_title' && Object.keys(values).every(key => ['action', 'title'].includes(key))) data = await sessions.setChatTitle(selectors[0] as string, values.title as string);
               else if (values.action === 'stop_session' && Object.keys(values).every(key => ['action', 'sessionId'].includes(key)) && (values.sessionId === undefined || values.sessionId === selectors[0])) { sessions.stop(selectors[0] as string); data = { action: 'stop_session', success: true }; }
               else throw new Error('Unsupported native system action');
@@ -248,54 +345,16 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             return response(200, options.computer.desktopState());
           case 'listAgents': return response(200, { success: true, agents: [agent()] });
           case 'getAgent': return response(200, { success: true, agent: agent() });
-          case 'updateAgentCodexMemory': {
-            if (!options.updateMemory) throw new Error('Native memory editing unavailable');
-            await options.updateMemory(input.body as { name: string; text: string; expectedText: string });
-            return response(200, { success: true });
-          }
-          case 'getAgentCodexMemories': return response(200, options.memories ? await options.memories() : { status: 'unavailable', documents: [] });
-          case 'getAgentModelCatalog': {
-            const saved = options.modelSettings?.() ?? { useModelProxy: false, connectionId: null };
-            const useModelProxy = bool(input.query.useModelProxy, saved.useModelProxy);
-            const requestedConnection = input.query.connectionId;
-            if (Array.isArray(requestedConnection)) throw new Error('One model connection required');
-            const connectionId = useModelProxy ? requestedConnection ?? saved.connectionId : null;
-            if (!options.models || !options.modelCatalog && (connectionId !== null || useModelProxy)) throw new Error('Account model catalog unavailable');
-            const value = options.modelCatalog ? await options.modelCatalog(useModelProxy, connectionId) : { models: await options.models(), accounts: [], proxyingEnabled: false };
-            return response(200, { success: true, accounts: value.accounts, proxyingEnabled: value.proxyingEnabled,
-              settings: { provider: options.state().provider ?? 'codex', model: options.state().model, ...saved },
-              catalog: { defaultModel: options.state().model, models: value.models.map(model => ({ ...model, provider: ('provider' in model ? model.provider : undefined) ?? options.state().provider ?? 'codex' })) } });
-          }
-          case 'getAgentSkillOverview': return response(200, { success: true, agentId: sessions.agentId, skills: { text: options.settings?.().skillNotes ?? '', globalSkills: [] } });
-          case 'updateAgentSkills': {
-            if (!options.updateSkillNotes) throw new Error('Skills settings unavailable');
-            await options.updateSkillNotes((input.body as { text: string }).text);
-            return response(200, { success: true, agentId: sessions.agentId, skills: { text: options.settings?.().skillNotes ?? '' } });
-          }
-          case 'updateAgentApprovalSettings': {
-            if (!options.updateApprovalSettings) throw new Error('Approval settings unavailable');
-            await options.updateApprovalSettings(input.body as { enableAutopilotByDefault: boolean; riskInstructions: string });
-            const settings = options.settings?.();
-            return response(200, { success: true, settings: { enableAutopilotByDefault: settings?.enableAutopilotByDefault ?? false, riskInstructions: settings?.riskInstructions ?? '' } });
-          }
-          case 'updateAgentSystemPrompt': {
-            const { systemPrompt } = input.body as { systemPrompt: string };
-            if (!options.updateSystemPrompt) throw new Error('System prompt settings unavailable');
-            await options.updateSystemPrompt(systemPrompt);
-            return response(200, { success: true, systemPrompt: options.state().system_prompt ?? '' });
-          }
-          case 'updateAgentName': {
-            if (!options.updateName) throw new Error('Agent name editing unavailable');
-            const name = (input.body as { name: string }).name.trim();
-            await options.updateName(name);
-            return response(200, { success: true, name });
-          }
-          case 'updateAgentModelSelection': {
-            const body = input.body as { provider: string; model: string; useModelProxy?: boolean; connectionId?: string | null };
-            if (!options.updateModelSelection) throw new Error('Account model selection unavailable');
-            await options.updateModelSelection(body.provider, body.model, { useModelProxy: body.useModelProxy, connectionId: body.connectionId });
-            return response(200, { success: true });
-          }
+          case 'updateAgentCodexMemory':
+          case 'getAgentCodexMemories':
+          case 'getAgentModelCatalog':
+          case 'getAgentSkillOverview':
+          case 'updateAgentSkills':
+          case 'updateAgentApprovalSettings':
+          case 'updateAgentSystemPrompt':
+          case 'updateAgentName':
+          case 'updateAgentModelSelection':
+            return response(200,await nativeSettingsOperation(input));
 
           case 'getAgentChatConfig': return response(200, { success: true, agentId: sessions.agentId, chatConfig: { suggestedPrompts: [] } });
           case 'initSession': {

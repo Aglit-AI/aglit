@@ -108,6 +108,7 @@ export declare class NativeSessionStore {
         name: string;
         ticketId: string;
     }): Promise<void>;
+    receiveDelegationTicket(sessionId:string,binding:Pick<DelegationBinding,'deviceId'|'taskId'|'ticketId'|'employeeName'>):Promise<void>;
     receiveDelegationNotice(sessionId:string, message:SessionMessage):Promise<void>;
     conversation(sessionId: string): SessionConversation;
     getChatTitle(sessionId: string): string;

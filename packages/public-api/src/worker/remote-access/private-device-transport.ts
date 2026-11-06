@@ -1,6 +1,8 @@
 /** Private routing is transport only; callers must authorize the device first. */
 export type PrivateDeviceTransportEnv = {
   ENVIRONMENT?: string;
+  AGLIT_DEPLOYMENT_MODE?: string;
+  AGLIT_REVERSE_RELAY?: { fetch(request: Request): Promise<Response> };
   AGLIT_DEVICE_TRANSPORT?: string;
   /** Deployment-owned ports, never caller-provided destinations. */
   AGLIT_PRIVATE_DEVICE_PORTS?: Record<string, number>;
@@ -36,11 +38,12 @@ export const privateDeviceBindingName = (deviceId: string): string => {
 };
 
 export const usesPrivateDeviceTransport = (env: PrivateDeviceTransportEnv): boolean => {
+  if(env.AGLIT_DEPLOYMENT_MODE==='self-hosted'&&env.AGLIT_REVERSE_RELAY)return false;
   const mode = env.AGLIT_DEVICE_TRANSPORT;
   if (mode && mode !== 'private' && mode !== 'public') {
     throw new Error('Invalid device transport configuration');
   }
-  if (env.ENVIRONMENT === 'production' && mode === 'public') {
+  if (env.ENVIRONMENT === 'production' && mode === 'public' && env.AGLIT_DEPLOYMENT_MODE !== 'self-hosted') {
     throw new Error('Public device transport is disabled in production');
   }
   return mode === 'private' || (!mode && env.ENVIRONMENT === 'production');
@@ -64,6 +67,13 @@ export const fetchDeviceRequest = async (
   request: Request,
   options?: RequestInit
 ): Promise<Response> => {
+  if(env.AGLIT_DEPLOYMENT_MODE==='self-hosted'&&env.AGLIT_REVERSE_RELAY){
+    if(!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId))throw Error('Invalid relay device');
+    const upstream=new Request(request,options);
+    const url=new URL(upstream.url);url.protocol='https:';url.host='relay.internal';url.port='';
+    const headers=new Headers(upstream.headers);headers.delete('host');headers.set('x-aglit-relay-device-id',deviceId);
+    return env.AGLIT_REVERSE_RELAY.fetch(new Request(url,new Request(upstream,{headers,redirect:'manual'})));
+  }
   const developmentOrigin = developmentTailscaleOrigin(env, deviceId);
   if (developmentOrigin) {
     const original = new URL(request.url);

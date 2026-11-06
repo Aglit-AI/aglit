@@ -1,3 +1,4 @@
+import { proxyAccountFolderExchange } from './account-folder-sync-proxy';
 import { isPrivateFolderSyncOperation } from './private-folder-sync-policy';
 import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './private-ssh-policy';
 import { permitsPrivateSshTransport } from './private-device-transport';
@@ -1145,6 +1146,8 @@ const ensureRemoteAuthServices = (c: HonoRequestContext): void => {
 /** The only remote identity/target boundary. Every consumer receives approved records. */
 export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuthorizedRemoteMiddleware({
   authenticate: async (c, inputs) => {
+    const folderExchange = await proxyAccountFolderExchange(c);
+    if (folderExchange) return folderExchange;
     let decodedPath: string;
     try { decodedPath = decodeURIComponent(inputs.pathname).replace(/\/+$/, '').toLowerCase(); }
     catch { return c.json({ error: 'invalid_remote_path' }, 400); }
@@ -3156,9 +3159,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       if (upstreamResponse.webSocket) {
         infoLog('[RemoteChatProxy] ✅ WebSocket upgrade successful, returning connection');
         // Return the response directly - Cloudflare handles the WebSocket proxying
+        const headers=new Headers();
+        const protocol=upstreamResponse.headers.get('sec-websocket-protocol');
+        const offered=(proxyRequest.headers.get('sec-websocket-protocol')??'').split(',').map(value=>value.trim());
+        if(protocol&&offered.includes(protocol))headers.set('sec-websocket-protocol',protocol);
         return new Response(null, {
           status: 101,
           webSocket: upstreamResponse.webSocket,
+          headers,
         });
       }
 
