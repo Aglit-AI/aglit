@@ -2449,6 +2449,17 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
   }))
 );
 
+// ─── Selectors ────────────────────────────────────────────────────────────────
+
+export const selectIsConnected = (state: VoiceServiceState) =>
+  state.connectionState === 'connected';
+
+export const selectIsCapturing = (state: VoiceServiceState) => state.isCapturing;
+
+export const selectAudioLevel = (state: VoiceServiceState) => state.audioLevel;
+
+export const selectActiveEmployeeId = (state: VoiceServiceState) => state.activeEmployeeId;
+
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     const state = useVoiceServiceStore.getState();
