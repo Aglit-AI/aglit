@@ -32,7 +32,7 @@ test('existing source metadata is never replaced',t=>{
 });
 
 test('existing bare archive admits the projection without a second source checkout',t=>{
- const f=fixture(t),bare=path.join(path.dirname(f.source),'archive.git');git(f.original,'clone','--bare',f.original,bare);const refs=git(bare,'for-each-ref','--format=%(refname) %(objectname)');
+ const f=fixture(t),bare=path.join(path.dirname(f.source),'archive.git');git(f.original,'clone','--bare',f.original,bare);git(bare,'config','extensions.worktreeConfig','true');const refs=git(bare,'for-each-ref','--format=%(refname) %(objectname)');
  const result=admitProjection({...f,common:bare});assert.equal(result.common,bare);assert.equal(git(bare,'for-each-ref','--format=%(refname) %(objectname)'),refs);assert.equal(fs.readFileSync(path.join(f.source,'tracked.txt'),'utf8'),'synchronized current bytes');
 });
 

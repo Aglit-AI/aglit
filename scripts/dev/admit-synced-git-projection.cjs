@@ -12,8 +12,8 @@ function ownedDirectory(file){
 }
 function digest(file){return fs.existsSync(file)?crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'):null;}
 function preserveSnapshot(common){
- return {refs:git(common,['for-each-ref','--format=%(refname) %(objectname)']),index:digest(path.join(common,'index')),
- administrative:fs.existsSync(path.join(common,'worktrees'))?Object.fromEntries(fs.readdirSync(path.join(common,'worktrees')).map(name=>[name,Object.fromEntries(['HEAD','index','gitdir','commondir','locked'].map(file=>[file,digest(path.join(common,'worktrees',name,file))]))])):{},
+ return {refs:git(common,['for-each-ref','--format=%(refname) %(objectname)']),index:digest(path.join(common,'index')),config:digest(path.join(common,'config')),
+ administrative:fs.existsSync(path.join(common,'worktrees'))?Object.fromEntries(fs.readdirSync(path.join(common,'worktrees')).map(name=>[name,Object.fromEntries(['HEAD','index','gitdir','commondir','locked','config.worktree'].map(file=>[file,digest(path.join(common,'worktrees',name,file))]))])):{},
  worktrees:git(common,['worktree','list','--porcelain']).split('\n\n').filter(Boolean).map(block=>({block,gitdir:null}))};
 }
 function admitProjection({source,common,commit}){
@@ -34,6 +34,13 @@ function admitProjection({source,common,commit}){
  fs.writeFileSync(marker,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});
  const temporary=path.join(dev,'git-admission-'+crypto.randomUUID());
  git(common,['worktree','add','--detach','--no-checkout',temporary,commit]);
+ let worktreeConfig=false;try{worktreeConfig=git(common,['config','--type=bool','--get','extensions.worktreeConfig'])==='true';}catch(error){if(error.status!==1)throw error;}
+ if(worktreeConfig){
+  // A bare archive with worktreeConfig enabled otherwise propagates bare=true.
+  // Change ONLY this newly allocated worktree config, never common/other indexes.
+  git(null,['-C',temporary,'config','--worktree','core.bare','false']);
+  git(null,['-C',temporary,'config','--worktree','core.worktree',source]);
+ }
  // --no-checkout leaves no index. Initialize ONLY this new worktree's private
  // index; read-tree without -u cannot write, delete or rename working files.
  git(null,['-C',temporary,'read-tree',commit]);
@@ -47,7 +54,7 @@ function admitProjection({source,common,commit}){
  need(path.resolve(source,git(null,['-C',source,'rev-parse','--git-common-dir']))===common);
  need(git(null,['-C',source,'rev-parse','HEAD'])===commit);
  need(git(null,['-C',source,'ls-files','-z']).length>0);
- const after=preserveSnapshot(common);need(before.refs===after.refs&&before.index===after.index,'Original refs/index changed; preserve all metadata');
+ const after=preserveSnapshot(common);need(before.refs===after.refs&&before.index===after.index&&before.config===after.config,'Original refs/index changed; preserve all metadata');
  for(const [name,metadata]of Object.entries(before.administrative))need(JSON.stringify(after.administrative[name])===JSON.stringify(metadata),'Existing linked index or administrative data changed; preserve all metadata');
  for(const original of before.worktrees)need(after.worktrees.some(v=>v.block===original.block),'Existing linked worktree changed; preserve all metadata');
  fs.rmdirSync(temporary);
