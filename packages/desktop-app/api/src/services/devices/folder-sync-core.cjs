@@ -242,7 +242,7 @@ class FolderSyncCore {
     const member=this.connection?await this.connection(record.scope,record.folder.id):undefined;
     for(const item of scan.files){present.add(item.path);const prior=known.get(item.path);
       if(prior?.versions.length&&!resolution.has(item.path))continue;
-      if(!resolution.has(item.path)&&receipt.files[item.path]===item.hash&&prior&&!prior.entry.deleted&&prior.entry.executable===item.executable)continue;
+      if(!resolution.has(item.path)&&receipt.files[item.path]===item.hash&&prior&&(prior.entry.deleted||prior.entry.executable===item.executable))continue;
       if(!resolution.has(item.path)&&!Object.hasOwn(receipt.files,item.path)&&prior&&!prior.versions.length&&prior.entry.hash===item.hash){receipt.files[item.path]=item.hash;continue;}
       const {bytes}=await readRegular(await sourceFile(root,item.path,record.folder.excludes));if(hash(bytes)!==item.hash)throw Error('Local file changed while capturing: '+item.path);
       for(let offset=0;offset<bytes.length;offset+=BLOCK)await this.storeBlock(context,bytes.subarray(offset,offset+BLOCK));
