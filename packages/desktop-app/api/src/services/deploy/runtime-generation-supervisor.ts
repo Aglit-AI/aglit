@@ -6069,7 +6069,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         nodePath,
         [
           mcpServerPath,
-          '--agent-id',
+          '--employee-id',
           employeeId,
           '--session-id',
           `deploy-mcp-canary-${id}-${employeeId}`,

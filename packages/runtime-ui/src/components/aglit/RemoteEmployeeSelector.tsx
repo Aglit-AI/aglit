@@ -78,7 +78,7 @@ const DevicePlatformBrandIcon = ({
   platform,
   className,
 }: {
-  platform?: 'mac' | 'win' | 'linux';
+  platform?: RemoteHeaderDeviceOption['platform'];
   className?: string;
 }) => {
   if (platform === 'mac') {

@@ -70,7 +70,7 @@ export function useVisibleFilePreviewExecution(
       (action === 'inspect_system_prompt' || action === 'respond_system_prompt')) || isStandardVisualAction(
       normalizeToolIdentifier(toolName),
       action,
-      execution.presentation ?? execution.metadata
+      execution.presentation ? { ...execution.presentation } : execution.metadata
     ));
   const needsResult = needsFileResult || needsVisualResult || needsTerminalOrWaitAudit(execution) ||
     (enabled && needsNativeLifecycleAudit(execution));

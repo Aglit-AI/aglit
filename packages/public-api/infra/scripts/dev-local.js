@@ -514,7 +514,7 @@ const LOCAL_DEVICE_API_CORS_ALLOW_HEADERS = [
   'authorization',
   'content-type',
   'cookie',
-  'x-aglit-agent-id',
+  'x-aglit-employee-id',
   'x-aglit-chat-device-id',
   'x-aglit-client-instance-id',
   'x-aglit-device-id',

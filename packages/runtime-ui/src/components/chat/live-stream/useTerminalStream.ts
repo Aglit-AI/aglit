@@ -135,7 +135,7 @@ const getGlobalEmployeeId = (): string | null => {
   }
   const metaElement =
     typeof document !== 'undefined'
-      ? document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]')
+      ? document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-employee-id"]')
       : null;
   const metaContent = metaElement?.getAttribute('content') ?? null;
   if (metaContent && metaContent.trim().length > 0) {

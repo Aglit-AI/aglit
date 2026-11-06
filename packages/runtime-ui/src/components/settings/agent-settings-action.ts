@@ -1,7 +1,7 @@
 import { createContext, useContext, useCallback } from 'react';
 import type { ApiAgent } from '../../types/api';
 import type { RuntimeApi, ToolInput } from '@aglit-ai/types';
-import { executeTool } from '../../hooks/useToolsAPI';
+import { p1_systemTools } from '../../generated/tool-client';
 
 type Values=Omit<Extract<ToolInput<'p1_system'>,{action:'get_agent_settings'|'update_agent_settings'}>,'action'|'employee_id'|'section'>;
 export const AgentSettingsDeviceContext = createContext<string | undefined>(undefined);
@@ -17,9 +17,10 @@ type Responses={
   memories:RuntimeApi.GetAgentCodexMemoriesOutput;
 };
 export async function agentSettingsAction<S extends keyof Responses>(section:S,employeeId:string,values?:Values,deviceId?:string):Promise<Responses[S]> {
-  const result=await executeTool({toolName:'p1_system',employeeId,deviceId,persistExecution:!!values,
-    args:{action:values?'update_agent_settings':'get_agent_settings',employee_id:employeeId,section,...values},
-    x_aglit_ai_tool_reason:values?'Save agent settings':'Read agent settings'});
+  const result=await p1_systemTools.system(
+    {action:values?'update_agent_settings':'get_agent_settings',employee_id:employeeId,section,...values},
+    values?'Save agent settings':'Read agent settings',
+    {employeeId,deviceId,persistExecution:!!values});
   if(!result.success||result.isError||!result.data||(result.data as {employeeId?:string}).employeeId!==employeeId)throw Error(result.error||'Agent settings unavailable');
   return result.data as unknown as Responses[S];
 }

@@ -286,10 +286,9 @@ export const getDeviceEmployeeEmail = (
 
 export const getDeviceEmployeeEmployeeId = (
   device: RemoteHeaderDeviceOption,
-  preferredLocalPart?: string | null
+  _preferredLocalPart?: string | null
 ): string | null => {
   const boxes = Array.isArray(device.agentEmailBoxes) ? device.agentEmailBoxes : [];
-  const normalizedPreferredLocalPart = preferredLocalPart?.trim().toLowerCase() || '';
   const candidates = Array.from(new Set(boxes.map(box=>box.employeeId?.trim()).filter((id):id is string=>Boolean(id))));
   if (candidates.length === 1) return candidates[0];
   return null;

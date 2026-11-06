@@ -241,7 +241,7 @@ export const useLiveStreams = ({
               )
             );
 
-        debugLogToMain('hydrateSessionLiveStreams:requested-agent-ids', {
+        debugLogToMain('hydrateSessionLiveStreams:requested-employee-ids', {
           sessionId: targetSessionId,
           employeeId: targetEmployeeId,
           isRemoteRuntime,
@@ -329,7 +329,7 @@ export const useLiveStreams = ({
         // separate state recovery path when the primary hydration returned none.
         const stateEmployeeIds = snapshotEntries.length > 0 ? [] : requestedEmployeeIds;
         if (discoveredEmployeeIds.size > requestedEmployeeIds.length) {
-          debugLogToMain('hydrateSessionLiveStreams:ignoring-expanded-source-agent-ids', {
+          debugLogToMain('hydrateSessionLiveStreams:ignoring-expanded-source-employee-ids', {
             sessionId: targetSessionId,
             employeeId: targetEmployeeId,
             requestedEmployeeIds,

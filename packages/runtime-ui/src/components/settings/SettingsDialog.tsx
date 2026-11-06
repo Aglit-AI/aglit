@@ -578,7 +578,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const {
     user,
-    isAuthResolved,
     isSigningIn,
     signIn,
     signInWithX,
@@ -620,7 +619,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   // Local state
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
-  const [remoteAccessDeviceId, setRemoteAccessDeviceId] = useState('');
+  const [, setRemoteAccessDeviceId] = useState('');
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const showVisionProviderCard = import.meta.env.VITE_SHOW_VISION_PROVIDER_SETTINGS === '1';
   const isMacDesktop = typeof window !== 'undefined' && window.electronAPI?.platform === 'darwin';

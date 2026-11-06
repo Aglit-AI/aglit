@@ -25,7 +25,7 @@ Options:
   --website <website>         p1_passwords website key. Defaults to google.
   --scopes <scope[,scope...]> OAuth scopes to request.
   --api-base <url>            Desktop local API base. Defaults to http://127.0.0.1:49117.
-  --agent-id <id>             Agent used for tool execution. Defaults to root-agent.
+  --employee-id <id>             Agent used for tool execution. Defaults to root-agent.
   --session-id <id>           Tool session id. Defaults to managed-google-oauth-login.
   --window-id <id>            Reuse a browser window id.
   --tab-id <id>               Reuse a browser tab id.
@@ -41,7 +41,7 @@ if (hasFlag('--help')) {
 const email = readOption('--email').trim().toLowerCase();
 const website = readOption('--website', 'google').trim();
 const apiBase = readOption('--api-base', 'http://127.0.0.1:49117').replace(/\/+$/, '');
-const employeeId = readOption('--agent-id', 'root-agent').trim();
+const employeeId = readOption('--employee-id', 'root-agent').trim();
 const sessionId = readOption('--session-id', 'managed-google-oauth-login').trim();
 let windowId = readOption('--window-id').trim() || undefined;
 const tabIdRaw = readOption('--tab-id').trim();

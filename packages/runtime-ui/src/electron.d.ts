@@ -200,6 +200,7 @@ interface ElectronAPI {
   requestMacOSPermission?: (
     permission:
       | 'screen-recording'
+      | 'system-audio'
       | 'accessibility'
       | 'photos'
       | 'camera'
@@ -214,6 +215,7 @@ interface ElectronAPI {
     supported: boolean;
     permission:
       | 'screen-recording'
+      | 'system-audio'
       | 'accessibility'
       | 'photos'
       | 'camera'

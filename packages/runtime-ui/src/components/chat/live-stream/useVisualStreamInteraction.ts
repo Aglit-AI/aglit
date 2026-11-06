@@ -627,7 +627,7 @@ export function useVisualStreamInteraction({
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
       const resolvedCoordinateSystem =
-        coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+        coordinateSystem ?? 'window';
       if (
         sendDirectInput({
           type: 'mouseDown',
@@ -683,7 +683,7 @@ export function useVisualStreamInteraction({
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
       const resolvedCoordinateSystem =
-        coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+        coordinateSystem ?? 'window';
       if (
         sendDirectInput({
           type: 'mouseUp',
@@ -735,7 +735,7 @@ export function useVisualStreamInteraction({
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
       const resolvedCoordinateSystem =
-        coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+        coordinateSystem ?? 'window';
       const payload = {
         type: 'mouseDrag',
         x: normalizedX,

@@ -639,7 +639,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     return resolveAssetUrl ? resolveAssetUrl(proofImagePath) : proofImagePath;
   }, [proofImagePath, resolveAssetUrl, failedFrameSrc]);
 
-  if (isFilePreviewStream && liveStreamEntry?.frames.some(frame => frame?.type === 'file')) {
+  if (isFilePreviewStream && liveStreamEntry?.frames?.some(frame => frame?.type === 'file')) {
     return (
       <Suspense fallback={null}>
         <FileLiveStreamWindow event={liveStreamEntry} variant="preview" showControls={false}

@@ -22,5 +22,5 @@ implements the tool logic. Custom tools can invoke any other tool via the execut
 - **File Access** – UI edits are proxied through `/system/write-tool-file` to guarantee writes stay
   inside the tool directory.
 - **Execution API** – All tools ultimately execute through
-  `POST http://127.0.0.1:${SERVER_PORT}/agents/<agent-id>/tools/execute`. Use `SERVER_PORT` (defaults
+  `POST http://127.0.0.1:${SERVER_PORT}/agents/<employee-id>/tools/execute`. Use `SERVER_PORT` (defaults
   to `49217`) for dev and production parity. See `executeTool` operation in the OpenAPI spec.

@@ -606,7 +606,7 @@ let useDesktopApprovals = false;
 let deployCanary = false;
 
 for (let i = 0; i < args.length; i++) {
-  if (args[i] === '--agent-id' && i + 1 < args.length) {
+  if (args[i] === '--employee-id' && i + 1 < args.length) {
     employeeId = args[i + 1];
   } else if (args[i] === '--version' && i + 1 < args.length) {
     agentVersion = args[i + 1];
@@ -1532,7 +1532,7 @@ async function main() {
     // Load agent configuration - check env var first (fastest), then fetch in background
     // Use agent ID as default name, update later if fetch succeeds
     process.stderr.write(`🔍 [MCP Stdio] Loading agent configuration...\n`);
-    agentName = employeeId.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase()); // Convert agent-id to Agent Id
+    agentName = employeeId.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase()); // Convert employee-id to Agent Id
 
     // Check for agent config - prefer file (avoids Windows ENAMETOOLONG), fall back to env var
     const configFilePath = process.env.AGLIT_AGENT_CONFIG_FILE;

@@ -278,7 +278,7 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
       // Add privacy headers for all subdomain requests
       addPrivacyHeaders(req, res, host);
 
-      // SECURITY: x-aglit-agent-id header is NOT supported for agent resolution.
+      // SECURITY: x-aglit-employee-id header is NOT supported for agent resolution.
       // All remote access requests MUST resolve the agent from the subdomain/domain.
       // This prevents agent ID injection attacks.
 

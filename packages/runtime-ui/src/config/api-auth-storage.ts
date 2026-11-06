@@ -274,7 +274,7 @@ const getPublicChatStorageScope = (): string | null => {
     if (deviceId) {
       return `device:${deviceId}`;
     }
-    const employeeId = sanitizeToken(readMetaContent('aglit-remote-agent-id'));
+    const employeeId = sanitizeToken(readMetaContent('aglit-remote-employee-id'));
     if (employeeId) {
       return `agent:${employeeId}`;
     }

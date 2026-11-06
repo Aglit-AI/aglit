@@ -28,7 +28,11 @@ class FolderDocument {
   entries(){
     const entries=Object.entries(this.doc.files);
     return entries.map(([name,value])=>{const entry=decode(value);if(key(entry.path)!==name)throw Error('Synchronized path binding changed');
-      const versions=Object.values(A.getConflicts(this.doc.files,name)||{}).map(decode);
+      // Independent registers with the same complete manifest are one semantic version.
+      const conflicts=Object.values(A.getConflicts(this.doc.files,name)||{}).map(decode);
+      const versions=[...new Map(conflicts.map(version=>[
+        JSON.stringify(Object.keys(version).sort().map(field=>[field,version[field]])),version,
+      ])).values()];
       if(versions.some(version=>version.path!==entry.path))throw Error('Conflicting path binding');
       return {entry,versions:versions.length>1?versions:[]};});
   }

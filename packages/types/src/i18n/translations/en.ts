@@ -5,6 +5,20 @@ import productCopy from '../../product-copy.json';
  */
 export const en = {
   translation: {
+    devicesPage: {
+      connectedSmartHome: {
+        capabilityLabels: {
+          colorModes: 'Color modes',
+          effects: 'Effects',
+          minMireds: 'Minimum color temperature',
+          maxMireds: 'Maximum color temperature',
+          brightness: 'Brightness',
+          colorTemp: 'Color temperature',
+          onOff: 'On/off',
+        },
+        moreCount: '+{{count}} more',
+      },
+    },
     common: {
       action: {
         save: 'Save',

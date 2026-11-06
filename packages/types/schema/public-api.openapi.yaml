@@ -1444,7 +1444,7 @@ paths:
       summary: Create a device desktop-stream Cloudflare Realtime SFU session
       description: Authenticates viewers against device access and publishers with the managed-device request signature, then creates a deviceId + streamId Cloudflare Realtime peer session without exposing Cloudflare credentials. Workspace, chat, and agent route values are UI/orchestration context only.
       parameters:
-        - name: employeeId
+        - name: deviceId
           in: path
           required: true
           schema:

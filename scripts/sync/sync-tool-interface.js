@@ -915,6 +915,8 @@ const generateToolSchemas = () => {
     '> = Args & Record<string, unknown> & {',
     '  /** Concise user-visible reason for executing this tool. */',
     '  x_aglit_ai_tool_reason: string;',
+    '  /** Optional scoped approval image supplied to the execution request. */',
+    '  x_aglit_ai_tool_approval_image?: string;',
     '};',
     '',
     '/** JSON-RPC tools/call request with generated tool-name-to-argument typing. */',

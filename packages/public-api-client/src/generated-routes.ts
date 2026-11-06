@@ -873,7 +873,7 @@ export interface GeneratedPublicApiRoutes {
   };
   '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions': {
     input: {
-  "employeeId": string;
+  "deviceId": string;
   "sessionId": string;
 } & components['schemas']['RemoteDesktopRealtimeCreateSessionRequest'];
     output: components['schemas']['RemoteDesktopRealtimeCreateSessionResponse'];

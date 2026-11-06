@@ -1000,7 +1000,7 @@ function FormattedToolRequestAndResponseComponent({
       _meta={componentPreviewMeta} isError={execution.isError} />;
   }
   // Persisted histories can contain retired tool identifiers.
-  switch (typedToolId as TypedToolId | 'p1_custom') {
+  switch (typedToolId as TypedToolId | 'p1_custom' | 'p1_photos') {
     // Consolidated File Tool (p1_file with action parameter)
     case 'p1_file':
       if (

@@ -1053,7 +1053,7 @@ export const getExplicitEmployeeIdFromLocation = (): string | null => {
     return normalizeRuntimeEmployeeId(queryEmployeeId.trim());
   }
 
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]');
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-employee-id"]');
   const metaEmployeeId =
     typeof meta?.content === 'string' && meta.content.trim().length > 0
       ? meta.content.trim()

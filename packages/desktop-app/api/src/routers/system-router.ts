@@ -1429,11 +1429,11 @@ export function createSystemRouter(
         // --bypass-approvals defers tool approval to the caller's system (the CLI tool)
         const codexMcpRemove = 'run_cli mcp remove $SERVER_NAME';
         const codexMcpAdd =
-          'run_cli mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$EMPLOYEE_ID" --bypass-approvals';
+          'run_cli mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --employee-id "$EMPLOYEE_ID" --bypass-approvals';
         // Claude and Qwen use --scope user with NAME after COMMAND
         const standardMcpRemove = 'run_cli mcp remove --scope user $SERVER_NAME';
         const standardMcpAdd =
-          'run_cli mcp add --scope user $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$EMPLOYEE_ID" --bypass-approvals';
+          'run_cli mcp add --scope user $SERVER_NAME $NODE_PATH -- $MCP_PATH --employee-id "$EMPLOYEE_ID" --bypass-approvals';
 
         if (normalizedProvider === 'claude-code') {
           if (!claudeCliPath) {
@@ -2524,6 +2524,7 @@ export function createSystemRouter(
         const identityStorage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
         const identity = await readRemoteDeviceIdentity(identityStorage.userDataPath);
         const deviceIdentityFingerprint = identity.fingerprint;
+        const registeredDeviceId = await identityService.getRegisteredDeviceId();
         if (managedOverrides.deviceId) {
           const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('AgentManagementService').getInstalledEmployee();
           const deviceInfo = getDeviceInfo(employee.name);
@@ -2532,7 +2533,7 @@ export function createSystemRouter(
             status: {
               enabled: true,
               tunnelUrl: `https://${managedOverrides.deviceId}-api.aglit.ai`,
-              deviceId: managedOverrides.deviceId,
+              deviceId: registeredDeviceId,
               deviceName: deviceInfo.deviceName,
               deviceIdentityFingerprint,
             },
@@ -2541,15 +2542,12 @@ export function createSystemRouter(
         }
 
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-        const systemSettingsService = container.resolve(SystemSettingsService);
         const status = await Promise.race([
           remoteAccessService.getUserRemoteAccessInfo({ repairManagedTunnel: false }),
           new Promise<{ enabled: boolean; tunnelUrl: string | null }>(resolve => {
             setTimeout(() => resolve({ enabled: true, tunnelUrl: null }), 2500);
           }),
         ]);
-        const remoteAccessDeviceId =
-          await systemSettingsService.getSetting<string>('remoteAccessDeviceId');
         const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('AgentManagementService').getInstalledEmployee();
         const deviceInfo = getDeviceInfo(employee.name);
 
@@ -2557,10 +2555,7 @@ export function createSystemRouter(
           success: true,
           status: {
             ...status,
-            deviceId:
-              managedOverrides.deviceId ||
-              (typeof remoteAccessDeviceId === 'string' ? remoteAccessDeviceId.trim() : '') ||
-              deviceInfo.deviceId,
+            deviceId: registeredDeviceId,
             deviceName: deviceInfo.deviceName,
             deviceIdentityFingerprint,
           },

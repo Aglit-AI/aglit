@@ -270,6 +270,12 @@ export interface SessionRecording {
  * Session-level context information
  */
 export interface SessionContext {
+  /** Authenticated history-reader metadata; these fields grant no access or resume authority. */
+  nativeHistory?: boolean;
+  nativeHistoryReadOnly?: boolean;
+  nativeThreadId?: string;
+  nativeSourceSessionId?: string;
+  nextMessageCursor?: string | null;
   /** Persistent session-scoped cover. Takes precedence over automatic tool previews. */
   coverImageAssetUri?: string | null;
   /** Canonical stand-up designation; an explicit user star choice takes precedence. */

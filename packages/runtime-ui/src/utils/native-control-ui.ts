@@ -25,7 +25,7 @@ const inventory = async (browser: boolean, reason: string, context: Context): Pr
     const desktop = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.GET_ON_DEVICE_COMPUTER_DESKTOP);
     if (!Array.isArray(desktop?.windows)) throw new Error('Native mobile desktop inventory unavailable.');
     const names: Record<string, string> = { terminal: 'Terminal', files: 'Files', browser: 'Vitre Browser' };
-    const windows = desktop.windows.filter((window: any) => Object.hasOwn(names, window?.app));
+    const windows = desktop.windows.filter((window: any) => Object.prototype.hasOwnProperty.call(names, window?.app));
     return { success: true, data: browser
       ? { tabs: windows.filter((window: any) => window.app === 'browser').map((window: any) => ({
           id: window.app, tabId: window.app, windowId: window.app,

@@ -714,7 +714,7 @@ const readInjectedEmployeeId = (): string | null => {
   }
   const metaElement =
     typeof document !== 'undefined'
-      ? document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]')
+      ? document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-employee-id"]')
       : null;
   const metaEmployeeId = metaElement?.getAttribute('content') ?? null;
   return typeof metaEmployeeId === 'string' && metaEmployeeId.trim().length > 0

@@ -31,3 +31,25 @@ test('local development and production recover cookie hints through the same bou
   const f=fixture(),response=await f.app.request(url,{headers:{accept:'text/html',cookie:'aglit_session_id=account-session; aglit_remote_session=retired-session'}});assert.equal(response.status,302);assert.equal(response.headers.get('location'),'/remote-access');assert.ok(response.headers.getSetCookie().some(v=>v.startsWith('aglit_remote_session=; Path=/remote-access;')));assert.equal(response.headers.getSetCookie().every(v=>v.includes(' Secure;')),url.startsWith('https:'));
  }
 });
+
+test('canonical device pages always pass through the remote authentication boundary',async()=>{
+ for(const origin of ['https://console.aglit.ai','https://console.aglit.app']){
+  const valid=fixture();
+  const allowed=await valid.app.request(origin+'/devices/current-device/chats',{headers:{accept:'text/html'}});
+  assert.equal(allowed.status,200);assert.equal(valid.dispatched,1);
+  assert.equal((await allowed.json()).deviceId,'current-device');
+  const denied=fixture();
+  const forbidden=await denied.app.request(origin+'/devices/retired-dev/chats',{headers:{accept:'text/html'}});
+  assert.equal(forbidden.status,403);assert.equal(denied.dispatched,0);
+  let authenticated=0,authorized=0,dispatched=0;
+  const app=new Hono();
+  app.use('*',createAuthorizedRemoteMiddleware({
+   authenticate:async c=>{authenticated++;return c.json({error:'authentication_required'},401);},
+   authorize:async()=>{authorized++;throw Error('Unauthenticated requests cannot be authorized');}
+  }));
+  app.get('*',c=>{dispatched++;return c.text('unexpected dispatch');});
+  const response=await app.request(origin+'/devices/current-device/chats',{headers:{accept:'text/html','sec-fetch-dest':'document'}});
+  assert.equal(response.status,302);assert.equal(authenticated,1);assert.equal(authorized,0);assert.equal(dispatched,0);
+  assert.ok(response.headers.get('location')?.startsWith('/?login=1&redirectTo='));
+ }
+});

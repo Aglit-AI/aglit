@@ -162,7 +162,8 @@ type HostWebRtcErrorPayload = {
   message: string;
   code?: string;
   recoverable?: boolean;
-  permission?: 'screen-recording';
+  permission?: 'screen-recording' | 'system-audio';
+  openedSettings?: boolean;
 };
 
 type WebRtcTypeInputMessage = Extract<WebRtcInputMessage, { type: 'type' }>;
@@ -1886,18 +1887,20 @@ export function RemoteDesktopWebRtcHostProvider({
             : null);
         if (setDisplayMediaTarget && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
           let targetResult: DesktopCaptureTargetResult | null = null;
+          const readCaptureTargetResult = (): DesktopCaptureTargetResult | null => targetResult;
           let resolutionHint: Required<DesktopCaptureResolutionHint> | null = null;
           try {
             displayStream = await acquireDesktopDisplayMedia(
               JSON.stringify([captureKey, 'warm']),
               async assertActive => {
-                targetResult = await setDisplayMediaTarget(sourceLookupPayload);
-                return withDisplayMediaConsent(targetResult, async () => {
-                  if (!targetResult?.success) {
-                    throw new Error(targetResult?.error || 'Failed to register warm display media target');
+                const selectedTargetResult = await setDisplayMediaTarget(sourceLookupPayload);
+                targetResult = selectedTargetResult;
+                return withDisplayMediaConsent(selectedTargetResult, async () => {
+                  if (!selectedTargetResult.success) {
+                    throw new Error(selectedTargetResult.error || 'Failed to register warm display media target');
                   }
                   assertActive();
-                  resolutionHint = getCaptureResolutionHintFromSource(targetResult);
+                  resolutionHint = getCaptureResolutionHintFromSource(selectedTargetResult);
                   return navigator.mediaDevices.getDisplayMedia(
                     buildDisplayMediaCaptureConstraints(false, 'desktop', resolutionHint)
                   );
@@ -1914,7 +1917,7 @@ export function RemoteDesktopWebRtcHostProvider({
               track: summarizeVideoTrackQuality(warmTrack),
             });
           } catch (error) {
-            if (targetResult?.error === 'Original native capture consent unavailable') throw error;
+            if (readCaptureTargetResult()?.error === 'Original native capture consent unavailable') throw error;
             if (isDesktopDisplayMediaAcquisitionPending()) throw error;
             console.warn('[RemoteDesktopWebRtcHost] Warm display media failed; falling back to source-id capture', {
               captureKey,
@@ -2612,8 +2615,10 @@ export function RemoteDesktopWebRtcHostProvider({
           usesRegisteredNativeCapture(normalizedRequest)
         ) {
           try {
+            const registeredDeviceId = normalizedRequest.registeredDeviceId;
+            if (!registeredDeviceId) throw new Error('Registered capture device is unavailable');
             const capture = await createRegisteredDeviceWebRtcCapture({
-              registeredDeviceId: normalizedRequest.registeredDeviceId,
+              registeredDeviceId,
               primaryLaptopDeviceId: normalizedRequest.primaryLaptopDeviceId ?? '',
               employeeId: normalizedRequest.employeeId ?? '',
               chatSessionId: normalizedRequest.chatSessionId ?? '',
@@ -2662,6 +2667,7 @@ export function RemoteDesktopWebRtcHostProvider({
             typeof navigator.mediaDevices.getDisplayMedia === 'function'
           ) {
             let targetResult: DesktopCaptureTargetResult | null = null;
+          const readCaptureTargetResult = (): DesktopCaptureTargetResult | null => targetResult;
             let resolutionHint: Required<DesktopCaptureResolutionHint> | null = null;
             let captureStage: DesktopCaptureObservationStage = 'target';
             try {
@@ -2670,17 +2676,18 @@ export function RemoteDesktopWebRtcHostProvider({
                 JSON.stringify([captureKey, activeEmployeeId, currentSessionId,
                   /win/i.test(navigator.platform) ? null : request.webrtcSessionId]),
                 async assertActive => {
-                  targetResult = await setDisplayMediaTarget(sourceLookupPayload);
-                  return withDisplayMediaConsent(targetResult, async () => {
-                    if (!targetResult?.success) {
+                  const selectedTargetResult = await setDisplayMediaTarget(sourceLookupPayload);
+                  targetResult = selectedTargetResult;
+                  return withDisplayMediaConsent(selectedTargetResult, async () => {
+                    if (!selectedTargetResult.success) {
                       throw new Error(
-                        targetResult?.error || 'Failed to register desktop display media target'
+                        selectedTargetResult.error || 'Failed to register desktop display media target'
                       );
                     }
                     assertActive();
                     captureStage = 'request';
                     getDisplayMediaStartedAt = Date.now();
-                    resolutionHint = getCaptureResolutionHintFromSource(targetResult);
+                    resolutionHint = getCaptureResolutionHintFromSource(selectedTargetResult);
                     return navigator.mediaDevices.getDisplayMedia(
                       buildDisplayMediaCaptureConstraints(
                         request.captureSpeakerAudio === true,
@@ -2733,13 +2740,13 @@ export function RemoteDesktopWebRtcHostProvider({
               }
             } catch (error) {
               const name = error instanceof Error || error instanceof DOMException ? error.name : '';
-              const reason: DesktopCaptureObservationReason = targetResult?.success === false ? 'target-rejected' :
+              const reason: DesktopCaptureObservationReason = readCaptureTargetResult()?.success === false ? 'target-rejected' :
                 name === 'NotAllowedError' ? 'not-allowed' : name === 'NotReadableError' ? 'not-readable' :
                 name === 'AbortError' ? 'aborted' : name === 'TimeoutError' ? 'timeout' : 'other';
               observeDesktopCapture('display-media', request.captureSpeakerAudio === true, displayStream, captureStage, reason);
               stopMediaStreamTracks(displayStream);
               displayStream = null;
-              if (targetResult?.error === 'Original native capture consent unavailable') throw error;
+              if (readCaptureTargetResult()?.error === 'Original native capture consent unavailable') throw error;
               // A deadline does not cancel native startup or its OS consent.
               // Starting getUserMedia here can block behind the same native
               // capture, so allow fallback only after the first request settles.

@@ -17,7 +17,7 @@ export function ProjectDirectoryPicker({ employeeId, workspaceId, value, project
     const controller = new AbortController(); setTeamProjects([]); setTeamError('');
     if (isMobileNativeRuntimeView()) return () => controller.abort();
     void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, ...(workspaceId ? { query: { workspaceId } } : {}), signal: controller.signal })
-      .then(settings => { if (controller.signal.aborted) return; setTeamProjects(teamProjectDirectories(settings)); })
+      .then(settings => { if (controller.signal.aborted) return; setTeamProjects(teamProjectDirectories(settings)); if (settings.account_error) setTeamError('Sync is temporarily unavailable. Retained team projects are still listed.'); })
       .catch(() => { if (!controller.signal.aborted) setTeamError('Couldn’t load team projects. Retry by reopening the picker.'); });
     return () => controller.abort();
   }, [employeeId, workspaceId]);
@@ -78,7 +78,7 @@ export function ProjectDirectoryPicker({ employeeId, workspaceId, value, project
   return <Dialog isOpen onClose={() => { if (!saving) onClose(); }} title="Choose a project" maxWidth="lg"
     description="Choose the folder new chats should use. After adding a project, use Sync to keep its files up to date across your devices, whichever device you edit on.">
     <div className="space-y-4 text-neutral-900">
-      {!!teamProjects.length && <section className="space-y-2" aria-label="Team synced projects"><p className="text-xs font-semibold">Team projects</p><div className="flex flex-wrap gap-2">{teamProjects.map(folder => <button key={folder.id} type="button" className={button} title={folder.local_path} disabled={saving || !supported || !folder.enabled} onClick={() => void choose(folder.local_path)}>{folder.name}{!folder.enabled ? ' (paused)' : ''}</button>)}</div></section>}
+      {!!teamProjects.length && <section className="space-y-2" aria-label="Team synced projects"><p className="text-xs font-semibold">Team projects</p><div className="flex flex-wrap gap-2">{teamProjects.map(folder => <button key={folder.id} type="button" className={button} title={folder.local_path} disabled={saving || !supported} onClick={() => void choose(folder.local_path)}>{folder.name}{!folder.enabled ? ' (paused)' : ''}</button>)}</div></section>}
       {teamError && <p role="status" className="text-xs text-neutral-600">{teamError}</p>}
       {!!projects.length && <div className="space-y-2"><p className="text-xs font-semibold">Your projects</p><div className="flex flex-wrap gap-2">{projects.map(path => <button key={path} type="button" title={path} className={button} disabled={saving || !supported} onClick={() => void choose(path)}>{projectName(path)}</button>)}</div></div>}
       <form className="space-y-3" onSubmit={event => { event.preventDefault(); void choose(); }}>

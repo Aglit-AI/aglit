@@ -1,16 +1,16 @@
 /** Presentation intent only. The registered inventory and native session still authorize access. */
 export function readDeviceViewLaunchIntent(scope: {
   employeeId?: string | null;
-
+  deviceId?: string | null;
 }): { registeredDeviceId: string | null; fullscreen: boolean } {
   const empty = { registeredDeviceId: null, fullscreen: false };
   if (typeof window === 'undefined') return empty;
   const url = new URL(window.location.href);
-  const requestedAgent = url.searchParams.get('employeeId')?.trim();
-  if (requestedAgent && requestedAgent !== scope.employeeId) return empty;
-  const employeePath = /^\/devices\/([^/]+)(?:\/|$)/.exec(url.pathname);
-  if (employeePath && scope.employeeId) {
-    try { if (decodeURIComponent(employeePath[1]) !== scope.employeeId) return empty; }
+  const requestedEmployee = url.searchParams.get('employeeId')?.trim();
+  if (requestedEmployee && requestedEmployee !== scope.employeeId) return empty;
+  const devicePath = /^\/devices\/([^/]+)(?:\/|$)/.exec(url.pathname);
+  if (devicePath && scope.deviceId) {
+    try { if (decodeURIComponent(devicePath[1]) !== scope.deviceId) return empty; }
     catch { return empty; }
   }
   const value = url.searchParams.get('registeredDeviceId')?.trim();

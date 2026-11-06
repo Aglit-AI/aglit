@@ -99,7 +99,7 @@ export const isRemoteRequest = (request: Request): boolean => {
   return url.pathname === REMOTE_PIPELINE_DEVICE_CATALOG_PATH ||
     url.pathname === '/auth/session/sync' ||
     url.pathname === "/" ||
-    /^\/(?:remote-access|employees|workspaces)(?:\/|$)/.test(url.pathname) ||
+    /^\/(?:remote-access|devices|employees|workspaces)(?:\/|$)/.test(url.pathname) ||
     (safe && [
       "/api/workspace-branding/logo",
       "/workspace-branding/logo",

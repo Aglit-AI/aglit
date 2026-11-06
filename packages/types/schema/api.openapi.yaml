@@ -1235,6 +1235,15 @@ paths:
                     type: object
                     additionalProperties: true
                     properties:
+                      enabled:
+                        type: boolean
+                      tunnelUrl:
+                        type: [string, 'null']
+                      deviceId:
+                        type: string
+                        description: The canonical ID from this computer's device registry.
+                      deviceName:
+                        type: string
                       deviceIdentityFingerprint:
                         type: string
                         description: SHA-256 fingerprint of this computer's persistent RSA identity. Display only in the local device settings as the out-of-band pairing reference.

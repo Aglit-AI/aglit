@@ -8900,7 +8900,7 @@ async function initializeServices() {
       // Shared subdomain app removed - each agent now has its own Express app with OAuth
       // OAuth endpoints are handled by RemoteAccessService per-agent Express apps
 
-      // Mount MCP router with versioned URL structure: /agent-id/versions/version-id/mcp/*
+      // Mount MCP router with versioned URL structure: /employee-id/versions/version-id/mcp/*
       // expressApp.use('/:employeeId/versions/:versionId/mcp', (req: any, res: any, next: any) => {
       //   // Skip if employeeId matches reserved static route names
       //   const { employeeId, versionId } = req.params;

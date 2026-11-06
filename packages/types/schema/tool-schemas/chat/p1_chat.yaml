@@ -41,6 +41,21 @@ $defs:
     type: object
     additionalProperties: true
     properties:
+      nativeHistory:
+        type: boolean
+        description: Authenticated native history presentation metadata. Grants no access.
+      nativeHistoryReadOnly:
+        type: boolean
+        description: History reader resume availability. The native backend still authorizes every continuation.
+      nativeThreadId:
+        type: string
+        description: Original thread identity projected by the authenticated history reader.
+      nativeSourceSessionId:
+        type: string
+        description: Original owning session projected by the authenticated history reader.
+      nextMessageCursor:
+        type: [string, 'null']
+        description: Opaque cursor for the next authorized native history page.
       coverImageAssetUri:
         type: [string, 'null']
         description: Persistent session-scoped chat cover. Null uses automatic previews.

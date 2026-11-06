@@ -84,7 +84,6 @@ import {
 } from '../hooks/useTasks';
 import { useToast } from '../hooks/useToast';
 import { useAgentConfigStore } from '../stores/agentConfigStore';
-import { useAgentStore } from '../stores/agentStore';
 import {
   type PendingAttachmentState,
   normalizePendingAttachments,
@@ -2711,7 +2710,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     [employeeDirectory.employees]
   );
   const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
-  const agents = useAgentStore(state => state.agents);
   const taskStreamingRefreshKey = useSessionStreamingStore(state => {
     const activeEntries = Object.entries(state.activeSessions)
       .filter(([, entry]) => !taskEmployeeId || entry.employeeId === taskEmployeeId)

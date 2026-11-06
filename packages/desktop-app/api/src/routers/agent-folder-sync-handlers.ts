@@ -34,8 +34,10 @@ const validators = Object.fromEntries(['configureAgentFolderSync', 'runAgentFold
   ajv.compile({ ...RUNTIME_API_ROUTE_DEFS[operation as keyof typeof RUNTIME_API_ROUTE_DEFS].requestBodySchema, components: { schemas: RUNTIME_API_COMPONENT_SCHEMAS } }),
 ]));
 
-export function createAgentFolderSyncHandlers(storage: FileStorageManager, authorize: (req: Request) => (() => Promise<void>) | null): Record<'get' | 'configure' | 'run' | 'exchange', RequestHandler> {
-  const handler = (operation: string | undefined, action: (service: ReturnType<typeof folderSync>, scope: Awaited<ReturnType<ReturnType<typeof folderSync>['scope']>>, body: any) => Promise<unknown>): RequestHandler =>
+type AsyncRequestHandler = (req: Parameters<RequestHandler>[0], res: Parameters<RequestHandler>[1]) => Promise<void>;
+
+export function createAgentFolderSyncHandlers(storage: FileStorageManager, authorize: (req: Request) => (() => Promise<void>) | null): Record<'get' | 'configure' | 'run' | 'exchange', AsyncRequestHandler> {
+  const handler = (operation: string | undefined, action: (service: ReturnType<typeof folderSync>, scope: Awaited<ReturnType<ReturnType<typeof folderSync>['scope']>>, body: any) => Promise<unknown>): AsyncRequestHandler =>
     async (req, res) => {
       const assertCurrent = authorize(req) ?? nativeOwners.get(req);
       if (!assertCurrent) { res.status(403).json({ error: 'Original employee owner required' }); return; }

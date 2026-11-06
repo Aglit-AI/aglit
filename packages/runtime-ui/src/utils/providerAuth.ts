@@ -42,7 +42,7 @@ export type ProviderCliStatusSnapshot = {
 export const isProviderAuthenticated = (
   provider: Provider | null | undefined,
   cliStatus?: ProviderCliStatusSnapshot,
-  providerSettings?: ProviderModelSettings | null
+  _providerSettings?: ProviderModelSettings | null
 ): boolean => {
   if (!provider) return false;
 

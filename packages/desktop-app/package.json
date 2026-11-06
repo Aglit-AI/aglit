@@ -106,7 +106,7 @@
     "lint": "eslint src --ext .ts,.tsx,.js,.jsx --quiet",
     "lint:fix": "eslint src --ext .ts,.tsx,.js,.jsx --fix --quiet",
     "type-check": "node scripts/check-max-lines.js && node ../../scripts/dev/run-typecheck.js",
-    "type-check:api": "node ../../scripts/dev/run-typecheck.js -p api/tsconfig.json",
+    "type-check:api": "node ../../scripts/dev/run-typecheck.js -p api/tsconfig.typecheck.json",
     "type-check:electron": "node ../../scripts/dev/run-typecheck.js -p tsconfig.electron.json",
     "type-check:watch": "tsc --noEmit --watch --preserveWatchOutput",
     "fix:unused": "node api/scripts/remove-unused-fields.js",

@@ -239,7 +239,7 @@ export const createCloudflareRealtimeViewerInvoker =
   (client: PublicApiClient): CloudflareRealtimeOrchestrationInvoker =>
   async request => {
     const scopedSession = {
-      employeeId: request.deviceId,
+      deviceId: request.deviceId,
       sessionId: request.sessionId,
     };
     switch (request.action) {

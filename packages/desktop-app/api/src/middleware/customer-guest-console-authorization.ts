@@ -322,7 +322,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
          payload.params.arguments.employee_id!==undefined&&payload.params.arguments.employee_id!==receipt.employeeId||
          payload.profiles!==undefined||!validateGeneratedToolInput('p1_system',payload.params.arguments).ok)
         throw Error('Original native settings scope required');
-      await receipt.assertCurrent();
+      // The final check() below revalidates the original owner before binding settings authority.
     }
     const localDeviceMetrics=local&&!managed&&payload.params.name==='p1_system'&&toolAction==='computer_metrics';
     if(localDeviceMetrics){

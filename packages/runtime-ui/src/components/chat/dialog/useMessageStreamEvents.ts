@@ -188,7 +188,7 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
             : message?.isReasoning
               ? 'thought'
               : undefined;
-        const mergedMetadata =
+        const mergedMetadata: SessionMessage['metadata'] =
           metadataFromEvent || message?.isReasoning
             ? {
                 ...(metadataFromEvent ?? {}),

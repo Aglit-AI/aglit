@@ -1487,7 +1487,7 @@ class SessionEventsManager {
       const clientId =
         typeof message?.clientMessageId === 'string' ? message.clientMessageId.trim() : '';
       const metadata = message?.metadata as Record<string, unknown> | undefined;
-      if (id && metadata?.source === 'native_voice_transcript' && metadata.nativeItemId === id) {
+      if (message && id && metadata?.source === 'native_voice_transcript' && metadata.nativeItemId === id) {
         // A speech card keeps its ID while its text grows. The same native cursor
         // still suppresses delivery through both global and per-session streams.
         return typeof cursor === 'string' ? 'cursor:' + cursor :

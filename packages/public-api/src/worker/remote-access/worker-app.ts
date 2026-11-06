@@ -2461,7 +2461,7 @@ const serveRemoteAccessPageEntry = async (
   const surfaceMetaTag = `<meta name="aglit-app-surface" content="remote">`;
   const agentMetaTag =
     exposeScopedIds && employeeId
-      ? `<meta name="aglit-remote-agent-id" content="${escapeHtml(employeeId)}">`
+      ? `<meta name="aglit-remote-employee-id" content="${escapeHtml(employeeId)}">`
       : '';
   const deviceMetaTag = deviceId
     ? exposeScopedIds

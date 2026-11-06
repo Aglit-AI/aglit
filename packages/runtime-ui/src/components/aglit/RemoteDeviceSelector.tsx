@@ -20,7 +20,7 @@ export interface RemoteHeaderDeviceOption {
   }>;
   lastDesktopFrameUrl?: string;
   lastDesktopFrameUpdatedAt?: string;
-  platform?: 'mac' | 'win' | 'linux';
+  platform?: components['schemas']['PublicApiRemoteDesktopDevice']['platform'];
   enabled?: boolean;
   registrationType?: 'personal' | 'shared' | 'managed';
   shared?: boolean;
@@ -123,7 +123,7 @@ const DevicePlatformBrandIcon = ({
   platform,
   className,
 }: {
-  platform?: 'mac' | 'win' | 'linux';
+  platform?: components['schemas']['PublicApiRemoteDesktopDevice']['platform'];
   className?: string;
 }) => {
   if (platform === 'mac') {

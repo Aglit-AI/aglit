@@ -265,7 +265,7 @@ export function persistRecentChatSnapshots(
       const ciphertext = await crypto.subtle.encrypt(
         { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(id) },
         key,
-        bytes
+        new Uint8Array(bytes)
       );
       records.push({ id, account, updatedAt: Date.now(), iv, ciphertext });
     }

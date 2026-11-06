@@ -564,7 +564,7 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
   );
 }
 
-export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProps) {
+export function VisionProviderSetupDialog({ isOpen, onClose, accountSetupOnly = false }: ProviderSetupDialogProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('VisionProviderSetupDialog');
   useWhyDidYouUpdate('VisionProviderSetupDialog', { isOpen });

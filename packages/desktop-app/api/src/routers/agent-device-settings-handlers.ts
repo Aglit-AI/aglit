@@ -78,8 +78,10 @@ async function deviceSettingsScope(req: Parameters<RequestHandler>[0]) {
 }
 
 /** Authority is minted by consolidated middleware, including for local callers. */
+type AsyncRequestHandler = (req: Parameters<RequestHandler>[0], res: Parameters<RequestHandler>[1]) => Promise<void>;
+
 export function createAgentDeviceSettingsHandlers(storage: () => FileStorageManager): {
-  get: RequestHandler; attach: RequestHandler;
+  get: AsyncRequestHandler; attach: AsyncRequestHandler;
 } {
   return {
     get: async (req, res) => {
