@@ -457,7 +457,10 @@ export class AgentSyncService {
       let message: string | undefined;
       try {
         const payload = await response.json();
-        message = payload?.message || payload?.error;
+        if (payload && typeof payload === 'object') {
+          const candidate = 'message' in payload ? payload.message : 'error' in payload ? payload.error : undefined;
+          if (typeof candidate === 'string') message = candidate;
+        }
       } catch {
         message = await response.text();
       }

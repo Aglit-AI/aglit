@@ -1737,7 +1737,7 @@ class VoiceWebSocketService {
 
             const isRespondToUserMessage = (() => {
               if (toolName === 'p1_system') {
-                const systemArgs = (args ?? {}) as Partial<P1SystemInput> & { action?: string };
+                const systemArgs = (args ?? {}) as { action?: unknown };
                 return systemArgs.action === 'respond_to_user';
               }
               return false;

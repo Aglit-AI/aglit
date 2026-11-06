@@ -1,5 +1,5 @@
 type ManagerTeam = { id: string; managerDeviceId: string };
-type AgentAssignment = { employeeId: string; primaryLaptopDeviceId: string };
+type AgentAssignment = { employeeId: string; primaryLaptopDeviceId?: string };
 type RetiredTask = { id: string; source: { slug: string }; reason: 'wrong_owner' | 'retired' };
 
 /** An installation marker is a device restriction, so malformed markers deny installation. */
@@ -29,6 +29,7 @@ export function shouldInstallManagerTask(input: {
   return Boolean(
     team &&
     assignment &&
+    typeof assignment.primaryLaptopDeviceId === 'string' &&
     team.managerDeviceId === assignment.primaryLaptopDeviceId &&
     localDeviceId === team.managerDeviceId
   );

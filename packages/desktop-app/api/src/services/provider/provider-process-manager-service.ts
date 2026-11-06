@@ -162,7 +162,7 @@ export class ProviderProcessManagerService {
       const onHistoryBinding = nativeOptions.onHistoryBinding;
       nativeOptions.onHistoryBinding = async (threadId, rolloutPath) => {
         const owner = this.residentCodex.get(key);
-        if (owner?.handle.pid === nativePid) owner.threadId = threadId;
+        if (owner && owner.handle.pid === nativePid) owner.threadId = threadId;
         await onHistoryBinding?.(threadId, rolloutPath);
       };
       nativeOptions.onNativeClosed = () => {

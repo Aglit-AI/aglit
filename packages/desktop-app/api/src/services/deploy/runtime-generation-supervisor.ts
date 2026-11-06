@@ -242,6 +242,12 @@ type SupervisorState = {
   revision: number;
 };
 
+/** Readback from the original native supervisor's status endpoint. */
+export type RuntimeSupervisorStatusResponse = {
+  success: boolean;
+  supervisor: SupervisorState & { capabilities?: { warmUpdaterPolicyVersion?: number } };
+};
+
 export type SupervisorOptions = {
   host?: string;
   stableRemotePort?: number;
@@ -1588,7 +1594,7 @@ const fetchGenerationIdentity = async (
   let lastStatus: number | undefined;
   for (const url of urls) {
     const result = await fetchJsonResult<GenerationHealthPayload>(url, timeoutMs, headers);
-    lastStatus = result.status;
+    lastStatus = result.status ?? undefined;
     const generationId =
       typeof result.data?.generationId === 'string' && result.data.generationId.trim()
         ? result.data.generationId.trim()

@@ -447,7 +447,7 @@ const restoreLiveImages = async (
   stored: CallToolResult,
   live: CallToolResult
 ): Promise<CallToolResult> => {
-  const content = (stored.content ?? []).filter(item => item.type !== 'image');
+  const content: CallToolResult['content'] = (stored.content ?? []).filter(item => item.type !== 'image');
   const images = (live.content ?? []).filter(item => item.type === 'image');
   const item = images.at(-1);
   if (!item) return { ...stored, content };

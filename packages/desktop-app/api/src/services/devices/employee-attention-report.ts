@@ -265,7 +265,7 @@ export async function sendEmployeeAttentionReport(
       targetPublicKey: manager.primaryLaptopPublicKey,
       targetDeviceId: manager.primaryLaptopDeviceId,
       timeoutMs: 45000,
-      body: request,
+      body: { ...request },
     });
     if (!payload || (payload as { error?: unknown }).error)
       throw new Error('Attention liaison delivery rejected');

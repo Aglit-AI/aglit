@@ -796,13 +796,14 @@ export async function executeEmployeeTaskOperation(
     ? await reserveEmployeeRunRead(storage, context.employeeId, reference, runId)
     : undefined;
   const readExecutionId = reservedRead?.toolExecutionId;
+  const readOwnerEmployeeId = context.employeeId;
   if (runId && reservedRead && runReadDeadlineAt) {
     result = await performDeferredEmployeeRunRead<CallToolResult>({
       existing: reservedRead.existing,
       deadlineAt: runReadDeadlineAt,
       executionId: reservedRead.toolExecutionId,
       invoke: async timeoutMs => {
-        const ownsAttempt = await markEmployeeRunReadAttempted(storage, context.employeeId, reference, reservedRead.toolExecutionId, runReadDeadlineAt);
+        const ownsAttempt = await markEmployeeRunReadAttempted(storage, readOwnerEmployeeId, reference, reservedRead.toolExecutionId, runReadDeadlineAt);
         if (!ownsAttempt) return readExactResult(runId, reservedRead.toolExecutionId, Math.max(0, runReadDeadlineAt - Date.now()));
         // The durable attempted claim precedes this one SDK invocation. From here
         // every failure is uncertain and retains this exact execution for recovery.

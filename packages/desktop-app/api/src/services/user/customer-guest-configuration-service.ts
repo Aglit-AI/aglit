@@ -171,7 +171,7 @@ export class CustomerGuestConfigurationService {
         model.provider === input.provider && model.id === existing.providerSettings?.chatModel)
         ? existing.providerSettings.chatModel : input.model;
       const configuration = { name: input.employeeName, systemPrompt: input.systemPrompt,
-        providerSettings: { chatProvider: input.provider === 'claude' && !catalog ? 'claude' : 'codex', chatModel: selectedModel },
+        providerSettings: { chatProvider: input.provider === 'claude' && !catalog ? 'claude' as const : 'codex' as const, chatModel: selectedModel },
         remoteMcpEnabled: false, remotePublicChatEnabled: false, enableAutopilotByDefault: false };
       // Copy defaults at creation; the employee owns its saved configuration.
       const naming = { ignoreCodeManagedRootName: true };

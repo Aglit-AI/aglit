@@ -151,7 +151,8 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
     window.webContents.removeListener('console-message', onBootConsole);
     if (!ready) throw new Error(`Shared preview renderer unavailable: ${bootErrors.join('; ') || 'module initialization timed out'}`);
     // Electron needs a loaded render frame before device emulation is enabled.
-    window.webContents.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: {width:390,height:900},
+    const { x, y } = window.getBounds();
+    window.webContents.enableDeviceEmulation({ screenPosition: 'desktop', viewPosition: { x, y }, screenSize: {width:390,height:900},
       viewSize: {width:390,height:900}, deviceScaleFactor: 2, scale: 1 });
     const inspected = await window.webContents.executeJavaScript(`(async () => {
       if (typeof window.__aglitRenderToolPreview !== 'function') throw new Error('Shared preview renderer unavailable');
@@ -177,7 +178,7 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
     if (![rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger) || rect.x < 0 || rect.y < 0 || rect.width <= 0 || rect.width > 390 || rect.height <= 0 || rect.height > 6000) throw new Error('Invalid preview capture bounds');
     const height = Math.max(900, rect.y + rect.height);
     window.setContentSize(390, height);
-    window.webContents.enableDeviceEmulation({ screenPosition:'desktop',screenSize:{width:390,height},
+    window.webContents.enableDeviceEmulation({ screenPosition:'desktop', viewPosition: { x, y },screenSize:{width:390,height},
       viewSize:{width:390,height},deviceScaleFactor:2,scale:1 });
     await window.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     const image = await window.webContents.capturePage(rect, { stayHidden: true });

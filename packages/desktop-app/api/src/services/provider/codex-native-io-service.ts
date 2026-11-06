@@ -128,7 +128,7 @@ export class CodexNativeIoService implements NativeIoBackend {
         this.send({ id: message.id, error: { code: -32601, message: 'Native interactive requests are not authorized in local I/O' } });
       } else if (message.method === 'command/exec/outputDelta') {
         const output = this.outputs.get(message.params?.processId);
-        const stream = message.params?.stream;
+        const stream: unknown = message.params?.stream;
         if (output && (stream === 'stdout' || stream === 'stderr') && typeof message.params.deltaBase64 === 'string') {
           const decoded = output[stream].write(Buffer.from(message.params.deltaBase64, 'base64'));
           if (decoded) this.deliver(output, decoded, stream);

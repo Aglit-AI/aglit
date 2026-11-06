@@ -16,7 +16,7 @@ import { createLocalHostWindowControl } from '../api/src/standalone/local-host-s
 import {
   onSessionTerminalState,
   readSessionTerminalReason,
-} from '@aglit-ai/runtime-api/node/conversations/session-lifecycle-state-service';
+} from '../api/src/runtime/desktop-conversation-lifecycle';
 import { wasSessionUserCancelled } from '../api/src/services/chat/chat-orchestrator-service';
 import { createCustomerHostSessionRouter } from '../api/src/routers/customer-host-session-router';
 import type { LocalModelAccountView } from '../api/src/routers/local-model-accounts-router';

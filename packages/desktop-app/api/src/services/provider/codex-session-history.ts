@@ -376,7 +376,9 @@ export async function persistNativeSessionHistory(storage: FileStorageManager, s
   });
   if (selected) await patchSessionConfigFile(sourceFile, current => {
     if (current.employeeId !== scope.employeeId || current.deviceId !== scope.originalDeviceId) throw Error('Native source chat owner changed');
-    if (current.nativeCodexHistory?.threadId && current.nativeCodexHistory.threadId !== verified.threadId)
+    const previous = current.nativeCodexHistory;
+    if (previous && (typeof previous !== 'object' || Array.isArray(previous) ||
+        !('threadId' in previous) || previous.threadId !== verified.threadId))
       throw scopeDenied('Another native thread owns this delivery alias');
     return sameBinding(current.nativeCodexHistory, verified) && (!scope.nativeExecution || current.nativeHistoryExecutionStarted === true)
       ? null : { nativeCodexHistory: verified, ...(scope.nativeExecution ? { nativeHistoryExecutionStarted: true } : {}) };
@@ -396,7 +398,7 @@ export async function persistNativeSessionHistory(storage: FileStorageManager, s
         !current.nativeCodexHistory || typeof current.nativeCodexHistory !== 'object' ||
         (current.nativeCodexHistory as Record<string, unknown>).threadId !== verified.threadId)
       throw Error('Conflicting original native thread metadata');
-    return { nativeCodexHistory: verified.rolloutPath || !current.nativeCodexHistory?.rolloutPath ? verified : current.nativeCodexHistory };
+    return { nativeCodexHistory: verified.rolloutPath || !(current.nativeCodexHistory as Record<string, unknown>).rolloutPath ? verified : current.nativeCodexHistory };
   });
   await scope.assertCurrent();
 }

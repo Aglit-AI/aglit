@@ -4625,7 +4625,7 @@ ${toolsList}
         const preservedMetadata =
           entry.metadata && typeof entry.metadata === 'object'
               ? ({ ...entry.metadata } as Record<string, unknown>)
-              : undefined ?? {};
+              : {};
         // Remove internal fields from preserved metadata
         delete preservedMetadata.attachments;
         delete preservedMetadata.toolUse;

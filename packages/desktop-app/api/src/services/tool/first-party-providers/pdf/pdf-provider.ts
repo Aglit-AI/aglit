@@ -1,4 +1,4 @@
-import { getToolSchema } from '@aglit-ai/types';
+import { getToolSchema, type CallToolResult } from '@aglit-ai/types';
 import { singleton } from 'tsyringe';
 
 import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
@@ -45,7 +45,7 @@ export class PdfProvider implements FirstPartyToolProvider {
     ];
   }
 
-  async executeTool(toolName: string, args: Record<string, any>, context?: ToolExecutionContext) {
+  async executeTool(toolName: string, args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     if (toolName !== this.pdfTool.id) {
       return {
         content: [{ type: 'text', text: `Unknown pdf tool: ${toolName}` }],

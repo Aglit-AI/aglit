@@ -7961,6 +7961,7 @@ export class AgentManagementService {
         streamId,
         streamType: 'app',
         toolResult: {
+          content: [],
           _meta: metadata,
           metadata,
         },

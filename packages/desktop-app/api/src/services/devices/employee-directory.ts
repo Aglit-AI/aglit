@@ -60,11 +60,12 @@ export async function listManagedEmployees(
   includeCapacity = false
 ): Promise<Record<string, unknown>> {
   if (!context?.employeeId) throw new Error('Employee discovery requires an agent session');
+  const callerEmployeeId = context.employeeId;
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
   const localRoster = async (): Promise<Record<string, unknown>> => {
     if (context.employeeTaskDelegation) throw new Error('Delegated employee discovery requires a company pack');
-    const agent = await container.resolve(AgentManagementService).getAgent(context.employeeId, { skipProviderHydration: true });
+    const agent = await container.resolve(AgentManagementService).getAgent(callerEmployeeId, { skipProviderHydration: true });
     const deviceId = getLocalSessionDeviceId();
     if (!agent?.name || agent.id !== context.employeeId || !deviceId) {
       throw new Error('The configured local task owner is unavailable');
@@ -95,7 +96,7 @@ export async function listManagedEmployees(
   }
   const self = resolveEmployeeActor(assignments, context.employeeId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
-  const teammates = assignments.filter(
+  const teammates = assignments.filter(hasEmployeeTaskHost).filter(
     entry => entry.employeeId !== self.employeeId
   );
   const directoryAssignments = selectEmployeeDirectoryAssignments(

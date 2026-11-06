@@ -264,6 +264,8 @@ export interface PushNotificationPayload {
    */
   imageUrl?: string;
   data?: {
+    /** Endpoint-authorized recipient audience; content redaction must preserve this restriction. */
+    allowedNotificationRecipientEmails?: string[];
     /** Canonical attention identity shared by authenticated SSE and push delivery. */
     eventId?: string;
     /** Producer timestamp; transport delivery must not reset replay freshness. */

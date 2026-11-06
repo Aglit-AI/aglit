@@ -3079,7 +3079,7 @@ export class TaskService {
       if (!stored || isTaskExpired(stored)) return [];
       const admission = migrateAndValidatePersistedTaskDefinition(stored);
       return [normalizeTask(admission.accepted ? admission.task : {
-        ...stored, status: 'paused', nextRunAt: null, taskDefinitionRejection: admission.rejection,
+        ...stored, status: 'paused', nextRunAt: undefined, taskDefinitionRejection: admission.rejection,
       } as Task)];
     });
     const result: Task[] = [];

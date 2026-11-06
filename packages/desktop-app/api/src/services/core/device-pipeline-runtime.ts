@@ -41,7 +41,7 @@ export function configureDevicePipelineInstalledRuntimeUpdater(updater: Installe
 /** The native updater calls this before admitting an installed parent change.
  * Actual serving-parent qualification is enforced by that updater on resume.
  */
-export async function prepareDevicePipelineInstalledPromotion() {
+export async function prepareDevicePipelineInstalledPromotion(): ReturnType<ReturnType<typeof createControllerSupervisor>['prepareInstalledPromotion']> {
   if (!runtime || stopped || closing || !controller) throw new Error('Installed pipeline controller is unavailable');
   return controller.prepareInstalledPromotion();
 }

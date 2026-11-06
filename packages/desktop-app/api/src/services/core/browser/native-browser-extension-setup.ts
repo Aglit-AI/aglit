@@ -55,6 +55,7 @@ export async function ensureNativeBrowserExtension(_source: string, employeeId: 
       !Array.isArray(registration.allowed_origins) || !registration.allowed_origins.includes(`chrome-extension://${extension.id}/`))
     throw new Error('Register the bundled Aglit AI extension through browser setup.');
   if (requireFileAccess) {
+    if (!extension.profile) throw new Error('Original installed browser profile is unavailable.');
     const profile = process.platform === 'darwin' ? path.join(process.env.HOME!, 'Library/Application Support/Google/Chrome', extension.profile)
       : process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA!, 'Google/Chrome/User Data', extension.profile)
       : path.join(process.env.HOME!, '.config/google-chrome', extension.profile);

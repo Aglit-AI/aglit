@@ -1386,7 +1386,7 @@ function setupMCPHandlers(server: Server) {
         const effectiveSessionPath = deployCanary ? undefined : await ensureSessionPath();
 
         process.stderr.write(
-          `📡 [MCP Stdio] POST local-http:/agents/${employeeId}${agentVersion ? `/${agentVersion}` : ''}/tools/execute\n`
+          `📡 [MCP Stdio] POST local-http:/agents/${employeeId}/tools/execute\n`
         );
         process.stderr.write(`🔑 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
         process.stderr.write(`📂 [MCP Stdio] Session path: ${effectiveSessionPath || 'NONE'}\n`);
@@ -1394,7 +1394,6 @@ function setupMCPHandlers(server: Server) {
         const requestedToolExecutionId = randomUUID();
         const executeToolRequest: Parameters<typeof executeTool>[0] = {
           employeeId,
-          agentVersion,
           timeoutMs: SDK_TOOL_TIMEOUT_MS,
           request: {
             jsonrpc: '2.0',

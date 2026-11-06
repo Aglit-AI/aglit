@@ -4242,7 +4242,8 @@ export function createSystemRouter(
             }
           );
           if (!response.ok) return false;
-          const payload = await response.json().catch(() => ({}));
+          const payload: unknown = await response.json();
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
           res.status(response.status).json({ ...payload, mode: 'supervisor' });
           return true;
         } catch {

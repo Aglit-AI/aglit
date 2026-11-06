@@ -16,6 +16,11 @@ import type { ToolResultMeta } from './tool-types';
  * This ensures all tools provide required fields like windowId.
  */
 export interface CallToolResult extends Omit<MCPCallToolResult, '_meta'> {
+  // The SDK result has an extension index signature. Omit maps that signature
+  // to unknown, so retain the SDK's named fields explicitly.
+  content: MCPCallToolResult['content'];
+  isError?: MCPCallToolResult['isError'];
+  structuredContent?: MCPCallToolResult['structuredContent'];
   _meta?: ToolResultMeta;
 }
 

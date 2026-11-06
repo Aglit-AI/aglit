@@ -255,9 +255,9 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
   // Retry default devices even when a previous blank boot saved failed entries.
   // Existing VMGS/TPM state is retained; installed/nonblank boots are unchanged.
   const firmware=['--uefi','firmware='+assets.firmware+(firstBoot?',default_boot_always_attempt':'')];
-  const args=['--single-process','--hypervisor','whp','--hv',...firmware,'--processors',String(s.resources.cpuCount),'--memory',s.resources.memoryMiB+'M','--tpm','--secure-boot','--secure-boot-template','windows','--vmgs','file:'+vmgs,'--smbios','type=1,manufacturer=Microsoft Corporation,product=Virtual Machine,uuid='+r.vmId,'--vmbus-scsi','id=scsi0','--disk','file:'+path.join(paths.machine,'system.vhdx')+',on=scsi0','--net','consomme','--gfx','--vnc-port',String(s.vncPort),'--com1','null','--com3','file='+path.join(paths.machine,'openhcl.log'),'--guest-shutdown-action','exit'];
+  const args=['--single-process','--hypervisor','whp','--hv',...firmware,'--processors',String(s.resources.cpuCount),'--memory',s.resources.memoryMiB+'M','--tpm','--secure-boot','--secure-boot-template','windows','--vmgs','file:'+path.toNamespacedPath(vmgs),'--smbios','type=1,manufacturer=Microsoft Corporation,product=Virtual Machine,uuid='+r.vmId,'--vmbus-scsi','id=scsi0','--disk','file:'+path.toNamespacedPath(path.join(paths.machine,'system.vhdx'))+',on=scsi0','--net','consomme','--gfx','--vnc-port',String(s.vncPort),'--com1','null','--com3','file='+path.toNamespacedPath(path.join(paths.machine,'openhcl.log')),'--guest-shutdown-action','exit'];
   // The installer is always read-only and never reattached after enrollment.
-  if(!s.installed)args.push('--disk','file:'+paths.image+',dvd,on=scsi0','--disk','file:'+path.join(paths.machine,'answer.iso')+',dvd,on=scsi0');
+  if(!s.installed)args.push('--disk','file:'+path.toNamespacedPath(paths.image)+',dvd,on=scsi0','--disk','file:'+path.toNamespacedPath(path.join(paths.machine,'answer.iso'))+',dvd,on=scsi0');
   args.push('--vmbus-vsock-path','openvmm-v1.sock');
   if(firstBoot)args.push('--paused');
   const logPath=path.join(paths.machine,'engine.log');

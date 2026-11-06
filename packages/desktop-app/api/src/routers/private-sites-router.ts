@@ -36,7 +36,12 @@ export function validatePrivateSiteRequest(value: unknown): PrivateSiteRequest {
       decodedPath === '/_sites' || decodedPath.startsWith('/_sites/') || decodedPath === '/remote-access/api' ||
       decodedPath.startsWith('/remote-access/api/')) throw new Error('Reserved site path');
   if (Buffer.from((body.bodyBase64 as string) ?? '', 'base64').byteLength > REQUEST_LIMIT) throw new Error('Site request too large');
-  return body as PrivateSiteRequest;
+  return {
+    method: body.method as PrivateSiteRequest['method'],
+    path: body.path,
+    headers: body.headers as Record<string, string>,
+    ...(typeof body.bodyBase64 === 'string' ? { bodyBase64: body.bodyBase64 } : {}),
+  };
 }
 
 async function readBounded(response: globalThis.Response): Promise<Buffer> {

@@ -61,7 +61,7 @@ export function getCodexNativeControlService(): CodexNativeControlService {
       const { DesktopService } = await import('../../core/desktop-automation-service');
       const desktop = container.resolve(DesktopService);
       const numericId = Number(windowId);
-      if (!/^[1-9]\d*$/.test(windowId) || !Number.isSafeInteger(numericId)) {
+      if (!/^[1-9]\d*$/.test(String(windowId)) || !Number.isSafeInteger(numericId)) {
         throw new Error('Invalid native app window identity.');
       }
       if(process.platform==='win32'){

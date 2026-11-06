@@ -1,7 +1,7 @@
 import type { NativeChatReadBridge } from '../shared/native/native-chat-read';
 import { contextBridge, ipcRenderer } from 'electron';
 
-import type { ApiAgent } from '../src/types/api';
+import type { AgentConfig as ApiAgent } from '@aglit-ai/types';
 import type { ScreenOverlayState } from '../shared/native/screen-overlay';
 
 type AgentConfig = ApiAgent & {

@@ -218,7 +218,9 @@ export async function resolveLocalAttentionOwner(
   if (managedDevice) {
     // Managed ownership is the canonical registry assignment, bound to the
     // runtime's existing private key. Never generate a key during authorization.
-    const owner = managedDevice.remoteAccess?.ownerEmail?.trim().toLowerCase();
+    const remoteAccess = managedDevice.remoteAccess;
+    const ownerEmail = remoteAccess && 'ownerEmail' in remoteAccess ? remoteAccess.ownerEmail : undefined;
+    const owner = typeof ownerEmail === 'string' ? ownerEmail.trim().toLowerCase() : undefined;
     const registeredKey = managedDevice.deviceIdentity?.publicKey;
     if (!managedDevice.remoteAccess?.enabled || !owner || !registeredKey) return undefined;
     try {

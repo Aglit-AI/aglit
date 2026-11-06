@@ -488,6 +488,7 @@ export class FileProvider implements FirstPartyToolProvider {
         streamId: reference.streamId,
         streamType: 'app',
         toolResult: {
+          content: [],
           _meta: {
             action: 'view',
             toolReason: 'View',

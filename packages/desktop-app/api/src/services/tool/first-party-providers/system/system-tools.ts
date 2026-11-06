@@ -494,7 +494,7 @@ export class SystemToolsProvider {
           case 'set_account_server':
           case 'sign_in_account_server': {
             try {
-              const result=await accountServerController(container.resolve<FileStorageManager>('StorageManager')).run(args);
+              const result=await accountServerController(container.resolve<FileStorageManager>('StorageManager')).run({ ...args, action: args.action });
               return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
             }catch(error){return this.createErrorResult(error instanceof Error?error.message:'Account server unavailable',{action:args.action});}
           }
@@ -2974,11 +2974,15 @@ export class SystemToolsProvider {
     const metadata = entry.metadata ?? {};
     const pending = metadata.approvalStatus === 'pending' || entry.content === 'PENDING_APPROVAL' || entry.content === 'PENDING_EXECUTION' || metadata.isExecuting === true;
     const failed = entry.is_error === true;
+    let storedResponse: unknown = entry.content;
+    try { storedResponse = JSON.parse(entry.content); } catch { /* Plain text tool output. */ }
+    const responseObject = storedResponse && typeof storedResponse === 'object' && !Array.isArray(storedResponse)
+      ? storedResponse as Record<string, unknown> : { content: storedResponse };
     const payload = buildDeferredActionResult({
       status: pending ? 'pending' : failed ? 'failed' : 'completed', toolExecutionId,
       toolName: entry.tool_name ?? 'unknown', isExecuting: pending, isError: failed,
       ...(pending ? { nextStepHint: 'The original tool call is still pending. Do not start a duplicate action.' }
-        : { response: this.sanitizeToolResultPayloadForModel(entry.content) }),
+        : { response: this.sanitizeToolResultPayloadForModel(responseObject) ?? undefined }),
     });
     return { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false,
       _meta: { result: buildDeferredActionAudit(payload) } };

@@ -1,3 +1,4 @@
+import type { RuntimeSupervisorStatusResponse } from '../deploy/runtime-generation-supervisor';
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { PathManager } from '../../utils/path-manager';
 import { publicDesktopTransfer } from './public-desktop-transfer';
@@ -260,7 +261,7 @@ export class AutoUpdaterService extends EventEmitter {
     const read = async () => {
       const response = await fetch(base + '/__aglit/deploy/status', { headers, signal: AbortSignal.timeout(15000), redirect: 'error' });
       if (!response.ok) throw new Error('Original native supervisor status is unavailable.');
-      return response.json();
+      return response.json() as Promise<RuntimeSupervisorStatusResponse>;
     };
     const state = await read(), supervisor = state.supervisor;
     if (!state.success || !supervisor?.activeGenerationId) throw new Error('Original active native owner is unavailable.');
@@ -275,14 +276,14 @@ export class AutoUpdaterService extends EventEmitter {
     }
     const record = async (sent: boolean, proof?: unknown) => this.storageManager!.put('deploy', attemptKey,
       { generationId, receiptSha256, sent, ...(proof ? { proof } : {}) });
-    const observe = async (current: any): Promise<boolean> => {
+    const observe = async (current: RuntimeSupervisorStatusResponse['supervisor']): Promise<boolean> => {
       const generation = current?.generations?.[generationId], proof = generation?.publicUpdateBuild;
       if (current?.activeGenerationId !== generationId || generation?.status !== 'ready') return false;
       const asset = receipt.assets[receipt.platform === 'mac' ? 1 : 2];
       if (proof?.sourceCommit !== receipt.sourceCommit || proof.version !== receipt.version || proof.archiveSha256 !== asset.sha256 || !/^[a-f0-9]{64}$/.test(proof.fingerprint)) throw new Error('Native applied update provenance differs.');
       if (!Number.isInteger(generation.mainPort) || generation.mainPort < 1 || generation.mainPort > 65535) throw new Error('Native runtime port is unavailable.');
       const response = await fetch(`http://127.0.0.1:${generation.mainPort}/health`, { headers, signal: AbortSignal.timeout(15000), redirect: 'error' });
-      const health = await response.json();
+      const health = (await response.json()) as { status?: string; generationId?: string; buildInfo?: NonNullable<ReturnType<typeof getDesktopBuildInfo>> & { version?: string } };
       if (!response.ok || health.status !== 'ok' || health.generationId !== generationId || health.buildInfo?.gitCommit !== receipt.sourceCommit || health.buildInfo.version !== receipt.version || health.buildInfo.fingerprint !== proof.fingerprint || health.buildInfo.dirty !== false) throw new Error('Expected native update is not serving.');
       const after = await read();
       if (after.supervisor?.activeGenerationId !== generationId || after.supervisor.generations?.[generationId]?.pid !== generation.pid) throw new Error('Native owner changed during observation.');
@@ -316,7 +317,7 @@ export class AutoUpdaterService extends EventEmitter {
       signal: AbortSignal.timeout(180000), redirect: 'error', body: JSON.stringify({ generationId,
         expectedActiveGenerationId: supervisor.activeGenerationId, completion: 'serving', publicUpdate: update,
         ...(updaterPolicy ? { updaterPolicy } : {}) }) });
-    const body = await response.json();
+    const body = (await response.json()) as { error?: string; success?: boolean };
     if (response.status === 409 && body.error === 'automatic_update_busy') { await record(false); this.managedPromotionSent = false; if (controllerHandoff) { if (!await this.isServingUpdaterOwner()) throw new Error('Original serving parent qualification was lost; pipeline closure remains held.'); await controllerHandoff.resume(); } return; }
     if (!response.ok || body.success !== true) throw new Error('Native activation is unconfirmed; original pending bytes are retained.');
     if (!await observe((await read()).supervisor)) throw new Error('Expected public update is not the active native runtime.');
@@ -395,10 +396,10 @@ export class AutoUpdaterService extends EventEmitter {
         headers: getLocalSdkAuthorizationHeaders(), redirect: 'error', signal: AbortSignal.timeout(15000),
       });
       if (!response.ok) return 'unknown';
-      const state = await response.json(), supervisor = state.supervisor;
-      const own = supervisor?.generations?.[generationId], serving = supervisor?.generations?.[supervisor?.activeGenerationId];
+      const state = (await response.json()) as RuntimeSupervisorStatusResponse, supervisor = state.supervisor;
+      const own = supervisor?.generations?.[generationId], serving = supervisor?.activeGenerationId ? supervisor.generations?.[supervisor.activeGenerationId] : undefined;
       if (state.success !== true || own?.pid !== process.pid || !serving || serving.status !== 'ready' ||
-          serving.initialSetup || !Number.isSafeInteger(serving.pid) || serving.pid < 1) return 'unknown';
+          serving.initialSetup || typeof serving.pid !== 'number' || !Number.isSafeInteger(serving.pid) || serving.pid < 1) return 'unknown';
       if (supervisor.activeGenerationId === generationId)
         return own.status === 'ready' && !own.initialSetup ? 'serving' : 'unknown';
       return 'retired';

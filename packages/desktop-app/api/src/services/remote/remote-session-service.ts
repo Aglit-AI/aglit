@@ -1521,7 +1521,7 @@ export class RemoteSessionService {
       encryptionServerPublicKey: session.encryptionServerPublicKey,
       encryptionServerPrivateKey: session.encryptionServerPrivateKey,
       encryptionKeyAlgorithm: algorithm,
-      updatedAt: session.lastAccessedAt,
+      updatedAt: session.lastAccessedAt ?? session.createdAt,
     });
     this.encryptionKeyCache.set(sessionId, { key, identity, expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS });
     return { key, algorithm, peerSigningFingerprint };

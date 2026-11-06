@@ -137,6 +137,8 @@ export function isValidChatModeParam(value: unknown): value is ChatModeParam {
  * This type is used for the real-time active sessions stream.
  */
 export interface ActiveSessionSnapshot {
+  /** Persisted scheduler task owning this invocation, when present. */
+  taskId?: string;
   streamId: string;
   employeeId: string;
   sessionId?: string;
@@ -278,6 +280,8 @@ export interface SessionContext {
   nextMessageCursor?: string | null;
   /** Persistent session-scoped cover. Takes precedence over automatic tool previews. */
   coverImageAssetUri?: string | null;
+  /** Latest persisted tool preview, used when no explicit cover is selected. */
+  recentPreviewFramePath?: string | null;
   /** Canonical stand-up designation; an explicit user star choice takes precedence. */
   defaultStarred?: boolean;
   /** Explicit session reasoning choice; null resets inheritance to the current agent default. */
@@ -822,6 +826,14 @@ export interface ConversationLogEntry {
     fromRequestClarificationTool?: boolean;
     /** Audited final reply produced by the respond_to_user tool. */
     fromRespondToUserTool?: boolean;
+    /** Provider history and tool lifecycle presentation; these fields grant no approval. */
+    fromProviderFinalAnswer?: boolean;
+    providerThreadId?: string;
+    providerTurnId?: string;
+    providerItemId?: string;
+    clientMessageId?: string;
+    isExecuting?: boolean;
+    approvalStatus?: string;
     proof?: SessionTodoProof;
     /** Stable producer classification used by lifecycle and presentation filters. */
     source?: string;

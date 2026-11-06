@@ -549,7 +549,7 @@ export async function attachCanonicalProgress(
       const received = await storage.get<AcceptanceEvidence>(DATABASE, receivedEvidenceKey(task.id));
       if (received) {
         try {
-          validateAcceptanceEvidence(received, task, await getConfiguredTeamId(storage),
+          validateAcceptanceEvidence(received, task, (await getConfiguredTeamId(storage)) ?? null,
             task.delegatedExecution.runId, task.delegatedExecution.sessionId);
           progress = projectAcceptanceTodos(task, received.scope, received.items, asOf);
         } catch {

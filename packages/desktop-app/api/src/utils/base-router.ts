@@ -647,7 +647,7 @@ export class BaseRouter {
       setHeader: (name: string, value: number | string | readonly string[]) => {
         assertHeadersWritable();
         validateHeaderName(name);
-        validateHeaderValue(name, value);
+        validateHeaderValue(name, String(value));
         headers.set(name.toLowerCase(), Array.isArray(value) ? [...value] : value);
         return mockResponse;
       },

@@ -980,7 +980,8 @@ export class PushNotificationService {
 
   private createEncryptedNotificationImageUrl(
     device: RegisteredPushDevice,
-    localSource: ResolvedLocalImageSource
+    localSource: ResolvedLocalImageSource,
+    sourceDeviceId: string
   ): string | null {
     if (!device.encryptionPublicKey) {
       return null;
@@ -1008,7 +1009,7 @@ export class PushNotificationService {
     }
 
     const encrypted = this.authenticateNotificationEnvelope(
-      encryptPayloadWithDevicePublicKey(device.encryptionPublicKey, plaintext), device
+      encryptPayloadWithDevicePublicKey(device.encryptionPublicKey, plaintext), device, sourceDeviceId
     );
     const createdAtMs = Date.now();
     const expiresAtMs = createdAtMs + ENCRYPTED_NOTIFICATION_ASSET_TTL_MS;
@@ -1447,6 +1448,7 @@ export class PushNotificationService {
       // OS notification actions sent reply text through a relay capability.
       // The app's existing verified remote channel owns those actions now.
       sensitivePayload = { ...prepared.sensitive, actionable: false };
+      const deliverySensitivePayload = sensitivePayload;
       for (const key of ['category', 'categoryId', ...NATIVE_NOTIFICATION_ACTION_CAPABILITY_KEYS]) {
         delete sensitivePayload[key];
       }
@@ -1528,18 +1530,19 @@ export class PushNotificationService {
             }
 
             try {
-              let deviceSensitivePayload = sensitivePayload;
+              let deviceSensitivePayload = deliverySensitivePayload;
               let encryptedImageUrl: string | null = null;
               if (resolvedLocalImageSource) {
                 const originalImageUrl =
-                  typeof sensitivePayload.imageUrl === 'string'
-                    ? sensitivePayload.imageUrl
+                  typeof deliverySensitivePayload.imageUrl === 'string'
+                    ? deliverySensitivePayload.imageUrl
                     : typeof payload.imageUrl === 'string'
                       ? payload.imageUrl
                       : undefined;
                 encryptedImageUrl = this.createEncryptedNotificationImageUrl(
                   device,
-                  resolvedLocalImageSource
+                  resolvedLocalImageSource,
+                  sourceDeviceId
                 );
                 if (encryptedImageUrl) {
                   const assetId = new URL(encryptedImageUrl).pathname.split('/').pop();

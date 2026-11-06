@@ -501,7 +501,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
-    args = omitRetiredWorkspaceSelectors(args) as P1ChatInput;
+    args = omitRetiredWorkspaceSelectors({ ...args }) as P1ChatInput;
     const rawAction = (args as any).action as unknown;
     if (typeof rawAction === 'string' && rawAction.trim().toLowerCase() === 'create') {
       return this.createErrorResult(
@@ -801,7 +801,7 @@ export class ChatTool extends ChatInvocationTool {
               context,
               await container
                 .resolve(TaskService)
-                .getTaskForExecution(employeeReportScope.taskId, employeeReportScope.workspaceId),
+                .getTaskForExecution(employeeReportScope.taskId, await getConfiguredTeamId(container.resolve(FileStorageManager))),
               employeeId,
               sessionId
             )
@@ -1844,7 +1844,7 @@ export class ChatTool extends ChatInvocationTool {
       );
     }
     const codexResumeSessionId =
-      provider === 'codex' || provider === 'aglit'
+      provider === 'codex'
         ? readCodexNativeSessionId(sessionPath)
         : null;
     // Provider runtimes own their native conversation state. Replaying a synthesized transcript
@@ -2426,16 +2426,6 @@ export class ChatTool extends ChatInvocationTool {
       name?: string;
       examplePhrases?: Array<string | { phrase?: string | null } | null>;
     } | null;
-    const examplePhrases = Array.isArray(agent?.examplePhrases)
-      ? agent.examplePhrases
-          .map(entry => {
-            if (typeof entry === 'string') {
-              return entry.trim();
-            }
-            return typeof entry?.phrase === 'string' ? entry.phrase.trim() : '';
-          })
-          .filter(Boolean)
-      : [];
     const workspaceLink = await emailRelayService
       .createWorkspaceLink(options.employeeId)
       .catch(() => null);
@@ -2444,7 +2434,6 @@ export class ChatTool extends ChatInvocationTool {
       .catch(() => null);
     const result = await emailRelayService.postSessionMessage(options.sessionId, responseText, {
       agentName: agent?.name ?? options.employeeId,
-      examplePhrases,
       workspaceLink,
       auditLink,
     });
@@ -2982,9 +2971,9 @@ export class ChatTool extends ChatInvocationTool {
         settings.providerSettings.chatModel.trim().length > 0
           ? settings.providerSettings.chatModel.trim()
           : null;
-      return { provider: provider ?? 'aglit', model };
+      return { provider: provider ?? 'codex', model };
     } catch {
-      return { provider: 'aglit', model: null };
+      return { provider: 'codex', model: null };
     }
   }
 

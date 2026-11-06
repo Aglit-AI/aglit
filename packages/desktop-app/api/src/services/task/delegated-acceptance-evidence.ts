@@ -125,7 +125,7 @@ export async function recordAcceptanceEvidence(
   runId?: string,
   sessionId?: string
 ): Promise<void> {
-  const teamId = await getConfiguredTeamId(storage);
+  const teamId = (await getConfiguredTeamId(storage)) ?? null;
   const incoming = validateAcceptanceEvidence(value, task, teamId, runId, sessionId);
   if (Date.parse(incoming.observedAt) > Date.now() + 5 * 60 * 1000)
     throw new Error('Acceptance observation is in the future');

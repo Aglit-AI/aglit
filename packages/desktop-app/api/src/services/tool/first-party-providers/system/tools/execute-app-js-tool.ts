@@ -87,9 +87,9 @@ Returns the result of the expression.`;
         }),
       });
 
-      const result = await response.json();
+      const result = (await response.json()) as { success?: boolean; error?: string; stack?: string; result?: unknown };
 
-      if (!response.ok || !result.success) {
+      if (!response.ok || result.success !== true) {
         return this.createErrorResult(
           `JavaScript execution error: ${result.error || 'Unknown error'}`,
           {

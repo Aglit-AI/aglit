@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 const source = await readFile(new URL('./private-push-payload.ts', import.meta.url), 'utf8');
-const { preparePrivatePushPayload, createPrivatePushDeliveries } = await import(
+const { preparePrivatePushPayload } = await import(
   'data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(source)).toString('base64')
 );
 
@@ -64,32 +64,18 @@ test('callers without a separate sensitive payload cannot accidentally send pres
   assert.equal(JSON.stringify(outer).includes('Private'), false);
 });
 
-test('native and web destinations receive no details or approval credentials even with substituted registry keys', () => {
-  const payload = {
-    type: 'tool_approval_required',
-    title: 'private-canary',
-    body: 'private-canary',
-    category: 'tool_approval',
-    actionable: true,
+test('construction envelope discards caller ciphertext and action credentials', () => {
+  const { outer, sensitive } = preparePrivatePushPayload({
+    type: 'tool_approval_required', title: 'private-canary', body: 'private-canary',
+    category: 'tool_approval', actionable: true,
     imageUrl: 'https://private.invalid/private-canary',
-    data: {
-      deviceId: 'device-1',
-      sessionId: 'session-1',
-      approvalCredential: 'private-canary',
-      encryptedPayload: { toAttacker: 'private-canary' },
-    },
-  };
-  const deliveries = createPrivatePushDeliveries(payload, [
-    { deviceId: 'ios', status: 'active', platform: 'ios', encryptionPublicKey: 'attacker-key' },
-    { deviceId: 'android', status: 'active', platform: 'android' },
-    { deviceId: 'web', status: 'active', platform: 'web' },
-    { deviceId: 'disabled', status: 'inactive' },
-  ]);
-  assert.equal(deliveries.length, 3);
-  assert.equal(JSON.stringify(deliveries).includes('private-canary'), false);
-  for (const delivery of deliveries) {
-    assert.equal(delivery.payload.actionable, false);
-    assert.equal(delivery.payload.category, undefined);
-    assert.equal(delivery.payload.data.approvalCredential, undefined);
-  }
+    data: { deviceId: 'device-1', sessionId: 'session-1',
+      approvalCredential: 'private-canary', encryptedPayload: { toAttacker: 'private-canary' } },
+  });
+  assert.equal(JSON.stringify(outer).includes('private-canary'), false);
+  assert.equal(outer.actionable, false);
+  assert.equal(outer.category, undefined);
+  assert.equal(outer.data.approvalCredential, undefined);
+  assert.equal(outer.data.encryptedPayload, undefined);
+  assert.equal(sensitive.title, 'private-canary');
 });

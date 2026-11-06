@@ -2938,6 +2938,7 @@ export function getActiveProviderInvocations(
       : null;
     result.push({
       streamId,
+      taskId: entry.taskId,
       employeeId: entry.employeeId,
       sessionId: entry.sessionId,
       startTime: entry.startTime,
