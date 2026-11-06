@@ -124,7 +124,13 @@ with open(p,'wb') as f: plistlib.dump(info,f)
 `, plist]);
     for (const extension of ['NotificationService', 'VoiceLiveActivity']) {
       const info = path.join(appRoot, 'ios', extension, 'Info.plist');
-      if (fs.existsSync(info)) execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :CFBundleVersion ${options.build}`, info]);
+      if (fs.existsSync(info)) execFileSync('python3', ['-c', `import plistlib,sys
+p=sys.argv[1]
+with open(p,'rb') as f: info=plistlib.load(f)
+info['CFBundleVersion']=sys.argv[2]
+info['CFBundleShortVersionString']=sys.argv[3]
+with open(p,'wb') as f: plistlib.dump(info,f)
+`, info, options.build, JSON.parse(fs.readFileSync(path.join(appRoot, 'app.json'), 'utf8')).expo.version]);
     }
     const scheme = path.join(appRoot, 'ios/AglitAI.xcodeproj/xcshareddata/xcschemes/AglitAI.xcscheme');
     if (!/<ArchiveAction\s+buildConfiguration = "Release"/.test(fs.readFileSync(scheme, 'utf8')))
