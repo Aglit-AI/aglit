@@ -21,11 +21,11 @@ $defs:
         items:
           type: object
           additionalProperties: false
-          required: [employee_id, agent_id, device_id, name, devices]
+          required: [employee_id, agent_id, name, devices]
           properties:
             employee_id: {type: string}
             agent_id: {type: string}
-            device_id: {type: string, description: Original primary employee computer}
+            device_id: {type: string, description: Optional original primary employee computer; omitted for peripheral-only employees}
             name: {type: string}
             devices:
               type: array

@@ -1594,14 +1594,28 @@ export const useWebRtcLiveStreamViewer = ({
             : false,
       });
       recordViewerDebugStep('after-session-create', { webrtcSessionId });
+      // Only the admitted native response may turn a registered surface into
+      // an app target. Keep this separate from viewer request props so the
+      // authoritative binding cannot trigger a reconnect loop.
+      const admittedTarget = (createBody as { target?: Record<string, unknown> }).target;
+      const registeredAppTarget = registeredDeviceId && admittedTarget?.streamType === 'app'
+        ? (() => {
+            if (admittedTarget.registeredDeviceId !== registeredDeviceId ||
+                typeof admittedTarget.appId !== 'string' || !admittedTarget.appId.trim() ||
+                typeof admittedTarget.windowId !== 'string' || !admittedTarget.windowId.trim())
+              throw Error('Registered application input binding is incomplete');
+            return { registeredDeviceId, streamType: 'app' as const,
+              appId: admittedTarget.appId, windowId: admittedTarget.windowId };
+          })() : undefined;
       webRtcSessionIdRef.current = webrtcSessionId;
       onInputSessionBinding?.({
         viewerStateKey: webRtcStateKey,
         webrtcSessionId,
         chatSessionId: resolvedWebRtcChatSessionId,
+        ...(registeredAppTarget ? { registeredAppTarget } : {}),
       });
       requireDirectWebRtcMedia(createBody as { fanout?: unknown });
-      if (typeof window !== 'undefined' && !isRemoteUserChat() && !isScopedRemoteChat()) {
+      if (!registeredDeviceId && typeof window !== 'undefined' && !isRemoteUserChat() && !isScopedRemoteChat()) {
         const eventDetail = {
           type: 'remote_desktop_webrtc_request',
           data: {

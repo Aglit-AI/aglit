@@ -1494,9 +1494,9 @@ components:
     EmployeeDeviceAssignment:
       type: object
       additionalProperties: false
-      required: [employeeId, agentId, primaryLaptopDeviceId, additionalDeviceIds]
-      description: Workspace-owned employee assignment. Every employee requires a registered primary
-        laptop; optional devices are referenced by their stable registration IDs.
+      required: [employeeId, agentId, additionalDeviceIds]
+      description: Workspace-owned employee assignment. A primary laptop is optional; devices are
+        referenced by stable registration IDs. Peripheral transport hosts remain separately admitted.
       properties:
         employeeId:
           type: string

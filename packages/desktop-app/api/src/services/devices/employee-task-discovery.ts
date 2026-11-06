@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
 import {
   parseEmployeeTaskDiscoveryRequest,
+  hasEmployeeTaskHost,
   isEmployeeTaskDiscoveryAuthorized,
   isEmployeeDelegationId,
   type EmployeeTaskDiscoveryRequest,
@@ -92,6 +93,7 @@ export async function readEmployeeTaskDiscovery(request: EmployeeTaskDiscoveryRe
   if (!isEmployeeTaskDiscoveryAuthorized(scope, assignments, catalog))
     throw new Error('Employee discovery relationship revoked or unavailable');
   const authorizedAgentIds = assignments
+    .filter(hasEmployeeTaskHost)
     .filter(owner =>
       isEmployeeTaskDiscoveryAuthorized(
         {
@@ -169,6 +171,7 @@ export async function listEmployeeTasks(
     requestId: randomUUID(),
   });
   const owners = assignments
+    .filter(hasEmployeeTaskHost)
     .filter(
       entry =>
         isEmployeeTaskDiscoveryAuthorized(scopeFor(entry), assignments, catalog) &&
@@ -282,6 +285,7 @@ export async function listEmployeeTasks(
       if (owner.primaryLaptopDeviceId === sourceDeviceId) {
         page = await readEmployeeTaskDiscovery(request);
       } else {
+        if (!owner.primaryLaptopPublicKey) throw new Error('Employee task host enrollment unavailable');
         const identity = readManagedDeviceIdentity(storage.userDataPath, sourceDeviceId);
         const response = await signedManagedDeviceRequest({
           baseUrl: getPublicApiBaseUrl(),

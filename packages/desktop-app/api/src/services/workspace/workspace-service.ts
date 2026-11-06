@@ -3027,7 +3027,7 @@ export async function getManagedWorkspaceTeamTicketPrefix(
   const teams = (resources.employeeTeams ?? []).filter(
     team =>
       team.managerDeviceId === assignment.primaryLaptopDeviceId ||
-      team.icDeviceIds.includes(assignment.primaryLaptopDeviceId)
+      Boolean(assignment.primaryLaptopDeviceId && team.icDeviceIds.includes(assignment.primaryLaptopDeviceId))
   );
   if (teams.length !== 1) return null;
   return teams[0].taskIdPrefix?.trim() || null;

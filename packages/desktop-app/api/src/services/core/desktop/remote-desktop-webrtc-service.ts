@@ -35,6 +35,8 @@ export interface RemoteDesktopWebRtcSessionTarget {
   primaryLaptopDeviceId?: string;
   streamType?: RemoteDesktopWebRtcStreamType;
   appId?: string;
+  /** Native process pinned by the admitted app adapter, never a caller-selected PID. */
+  appProcessId?: number;
   appName?: string;
   windowId?: string;
   windowTitle?: string;

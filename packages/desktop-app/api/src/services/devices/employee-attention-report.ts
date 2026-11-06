@@ -90,6 +90,9 @@ export async function admitEmployeeAttentionReport(
   manager: EmployeeDeviceAssignment
 ) {
   const scope = request.delegation;
+  if (!manager.primaryLaptopDeviceId || !manager.primaryLaptopPublicKey ||
+      manager.primaryLaptopDeviceId !== scope.sourceDeviceId)
+    throw new Error('Attention manager task computer unavailable');
   const teamId = (await resolveWorkspaceScope(storage, {})).workspaceId;
   if (!teamId) throw new Error('Attention installed team unavailable');
   await assertEmployeeManagerTaskBinding(storage, manager.agentId, scope);
@@ -212,8 +215,9 @@ export async function sendEmployeeAttentionReport(
     const employee = assignments.find(entry => entry.employeeId === scope.employeeId);
     const manager = assignments.find(entry => entry.employeeId === scope.managerEmployeeId);
     if (
-      !employee ||
-      !manager ||
+      !deviceId ||
+      !employee?.primaryLaptopDeviceId || !employee.primaryLaptopPublicKey ||
+      !manager?.primaryLaptopDeviceId || !manager.primaryLaptopPublicKey ||
       employee.managerEmployeeId !== manager.employeeId ||
       employee.agentId !== agentId ||
       employee.primaryLaptopDeviceId !== deviceId ||

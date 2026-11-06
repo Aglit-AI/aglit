@@ -1,3 +1,4 @@
+import { registeredAppWindow } from '../services/devices/app-device-surfaces';
 import type { BaseRouter } from '../utils/base-router';
 import { Response, Router, RequestHandler } from 'express';
 import { once } from 'node:events';
@@ -757,6 +758,12 @@ export function addRemoteDesktopWebRtcRoutes(
         if (requestedTarget?.fanoutOnly === true) {
           return res.status(410).json({success: false, error: 'Direct WebRTC is required', code: 'direct_webrtc_required'});
         }
+        if (req.registeredDeviceTarget?.connection.transport === 'app') {
+          const window = await registeredAppWindow(req.registeredDeviceTarget.connection);
+          Object.assign(requestedTarget!, { streamType:'app', appId:req.registeredDeviceTarget.connection.appId,
+            windowId:String(window.id), appProcessId:window.ownerProcessId, displayId:undefined,
+            appName:'Device control', windowTitle:window.title });
+        }
         const hostContext = getRemoteDesktopHostService().resolveConnectContext({
           agentId: resolveWebRtcRequestAgentId(req),
           sessionId: toTrimmedString(req.body?.sessionId),
@@ -908,6 +915,12 @@ export function addRemoteDesktopWebRtcRoutes(
         });
         if (requestedTarget?.fanoutOnly === true) {
           return res.status(410).json({success: false, error: 'Direct WebRTC is required', code: 'direct_webrtc_required'});
+        }
+        if (req.registeredDeviceTarget?.connection.transport === 'app') {
+          const window = await registeredAppWindow(req.registeredDeviceTarget.connection);
+          Object.assign(requestedTarget!, { streamType:'app', appId:req.registeredDeviceTarget.connection.appId,
+            windowId:String(window.id), appProcessId:window.ownerProcessId, displayId:undefined,
+            appName:'Device control', windowTitle:window.title });
         }
         const hostContext = getRemoteDesktopHostService().resolveConnectContext({
           agentId: resolveWebRtcRequestAgentId(req),

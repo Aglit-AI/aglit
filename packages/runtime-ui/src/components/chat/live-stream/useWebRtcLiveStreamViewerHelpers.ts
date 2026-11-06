@@ -38,6 +38,7 @@ export type WebRtcInputSessionBinding = {
   viewerStateKey: string | null;
   webrtcSessionId: string;
   chatSessionId: string;
+  registeredAppTarget?: { registeredDeviceId: string; streamType: 'app'; appId: string; windowId: string };
 };
 
 export type WebRtcAudioWarningKind = 'speaker' | 'microphone';

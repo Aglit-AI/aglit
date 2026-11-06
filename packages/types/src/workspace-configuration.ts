@@ -1,5 +1,5 @@
 type Team = { id: string; name: string; taskIdPrefix: string; managerDeviceId: string; icDeviceIds: string[] };
-type Assignment = { employeeId: string; agentId: string; primaryLaptopDeviceId: string; additionalDeviceIds: string[] };
+type Assignment = { employeeId: string; agentId: string; primaryLaptopDeviceId?: string; additionalDeviceIds: string[] };
 export type WorkspaceConfiguration = {
   workspaceId: string; slug: string; name: string; companyId: string; companyName: string;
   teams: Team[]; deviceAssignments: Assignment[];
@@ -18,16 +18,23 @@ export function parseWorkspaceConfiguration(value: unknown): WorkspaceConfigurat
       !/^[a-f0-9]{32}$/.test(String(value.workspaceId)) || !object(value.employees) ||
       !Object.keys(value.employees).length || Object.keys(value.employees).length > 100 ||
       !Array.isArray(value.teams) || !value.teams.length || value.teams.length > 100) return fail();
-  const employees = new Map<string, Assignment>(), deviceIds = new Set<string>(), agentIds = new Set<string>();
+  const employees = new Map<string, Assignment>(), deviceIds = new Set<string>(), employeeIds = new Set<string>(), agentIds = new Set<string>();
   for (const [name, employee] of Object.entries(value.employees)) {
-    if (!text(name) || !object(employee) || !keys(employee, ['agentId', 'deviceId'], ['additionalDeviceIds']) ||
-        !text(employee.agentId) || !/^[a-z0-9-]+$/.test(employee.agentId) || !deviceId(employee.deviceId) ||
-        deviceIds.has(employee.deviceId) || agentIds.has(employee.agentId) ||
+    if (!text(name) || !object(employee) || !keys(employee, ['agentId'], ['deviceId', 'employeeId', 'additionalDeviceIds']) ||
+        !text(employee.agentId) || !/^[a-z0-9-]+$/.test(employee.agentId) || agentIds.has(employee.agentId) ||
+        (employee.deviceId !== undefined && (!deviceId(employee.deviceId) || deviceIds.has(employee.deviceId))) ||
+        (employee.employeeId !== undefined && (!text(employee.employeeId) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(employee.employeeId))) ||
+        (employee.deviceId === undefined && employee.employeeId === undefined) ||
         (employee.additionalDeviceIds !== undefined && (!Array.isArray(employee.additionalDeviceIds) ||
-          employee.additionalDeviceIds.length > 10 || !employee.additionalDeviceIds.every(text)))) return fail();
-    deviceIds.add(employee.deviceId); agentIds.add(employee.agentId);
-    employees.set(name, { employeeId: 'employee-' + employee.deviceId, agentId: employee.agentId,
-      primaryLaptopDeviceId: employee.deviceId, additionalDeviceIds: (employee.additionalDeviceIds ?? []) as string[] });
+          employee.additionalDeviceIds.length > 10 || !employee.additionalDeviceIds.every(text) ||
+          new Set(employee.additionalDeviceIds).size !== employee.additionalDeviceIds.length))) return fail();
+    const employeeId = employee.employeeId ?? 'employee-' + employee.deviceId;
+    if (typeof employeeId !== 'string' || employeeIds.has(employeeId)) return fail();
+    if (typeof employee.deviceId === 'string') deviceIds.add(employee.deviceId);
+    employeeIds.add(employeeId); agentIds.add(employee.agentId);
+    employees.set(name, { employeeId, agentId: employee.agentId,
+      ...(typeof employee.deviceId === 'string' ? {primaryLaptopDeviceId: employee.deviceId} : {}),
+      additionalDeviceIds: (employee.additionalDeviceIds ?? []) as string[] });
   }
   const teamIds = new Set<string>(), assigned = new Set<string>(), teams: Team[] = [];
   for (const team of value.teams) {
@@ -38,9 +45,14 @@ export function parseWorkspaceConfiguration(value: unknown): WorkspaceConfigurat
     teamIds.add(team.id);
     const names = [team.manager, ...team.members] as string[];
     for (const name of names) { if (!employees.has(name) || assigned.has(name)) return fail(); assigned.add(name); }
-    teams.push({ id: team.id, name: team.name, taskIdPrefix: team.taskIdPrefix,
-      managerDeviceId: employees.get(team.manager)!.primaryLaptopDeviceId,
-      icDeviceIds: (team.members as string[]).map(name => employees.get(name)!.primaryLaptopDeviceId) });
+    const managerDeviceId = employees.get(team.manager)!.primaryLaptopDeviceId;
+    // Team task routing requires a real enrolled task host. Peripheral-only
+    // employees stay in deviceAssignments without fabricating a task endpoint.
+    if (managerDeviceId) teams.push({ id: team.id, name: team.name, taskIdPrefix: team.taskIdPrefix,
+      managerDeviceId,
+      icDeviceIds: (team.members as string[]).flatMap(name => {
+        const host = employees.get(name)!.primaryLaptopDeviceId; return host ? [host] : [];
+      }) });
   }
   if (assigned.size !== employees.size) return fail();
   return { workspaceId: value.workspaceId as string, slug: value.slug as string, name: value.name as string,

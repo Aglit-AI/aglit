@@ -1,3 +1,4 @@
+import { buildDeviceViewerGuidance } from '../devices/device-view-guidance';
 import { getAppBaseUrl, getPublicApiBaseUrl } from '../../config/remote-config';
 import { buildEmployeeSystemPrompt } from '@aglit-ai/runtime-api/provider/prompt';
 import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
@@ -712,6 +713,7 @@ function buildSystemPromptWithAssetsInternal(
   } = options ?? {};
 
   let basePrompt = buildEmployeeSystemPrompt({systemPrompt:agent.systemPrompt ?? '', platformInstructions: `Aglit service endpoints for this runtime: console ${getAppBaseUrl()}; public API origin ${new URL(getPublicApiBaseUrl()).origin}. Use these configured endpoints for Aglit links and requests; do not substitute another environment.`});
+  basePrompt = [basePrompt, buildDeviceViewerGuidance(agent.id)].filter(Boolean).join('\n\n');
   const delegationAgentsContent = formatDelegationAgentsForSystemPrompt(delegationAgents) || null;
   const workspaceStreamsContent = formatWorkspaceStreamsForSystemPrompt(workspaceStreams) || null;
   const hasSpeechTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_system');

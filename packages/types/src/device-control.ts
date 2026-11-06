@@ -159,3 +159,12 @@ export function phoneControlInterface(platform: 'ios' | 'android', capabilities:
   if (actions.length) { if (!inputs.includes('key')) inputs.push('key'); inputs.push('gesture'); }
   return { inputs, actions };
 }
+
+/** App-backed peripherals reuse desktop events while declaring only implemented inputs. */
+export function appControlInterface(capabilities: readonly string[]): DeviceControlInterface {
+  const inputs: DeviceControlEvent['type'][] = ['focus'];
+  if (capabilities.includes('pointer_input'))
+    inputs.push('move', 'mouseDown', 'mouseUp', 'mouseDrag', 'click', 'drag', 'scroll');
+  if (capabilities.includes('text_input')) inputs.push('type', 'key', 'clipboard');
+  return { inputs, actions: [] };
+}

@@ -201,7 +201,8 @@ export async function authorizeEmployeeTaskControl(
   );
   const manager = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   const report = assignments.find(entry => entry.employeeId === args.employee_id);
-  if (!manager || !report) throw new Error('Both employees must belong to the authenticated team');
+  if (!manager || !report?.primaryLaptopDeviceId || !report.primaryLaptopPublicKey)
+    throw new Error('Both employees require assigned task computers in the authenticated team');
 }
 
 /** The target retains its real task/run state; the manager stores only a linked receipt. */
@@ -293,8 +294,10 @@ export async function executeEmployeeTaskOperation(
         : 'The employee is not assigned to the authenticated workspace'
     );
   const employee = reports.length === 1 ? reports[0] : peerReports[0];
-  if (!employee.primaryLaptopPublicKey)
-    throw new Error('Employee laptop assignment is unavailable');
+  const targetDeviceId = employee.primaryLaptopDeviceId;
+  const targetPublicKey = employee.primaryLaptopPublicKey;
+  if (!targetDeviceId || !targetPublicKey)
+    throw new Error('Employee task computer assignment is unavailable');
   const employeeProfile = await getManagedWorkspaceAgent(
     storage,
     workspace.workspaceId,
@@ -400,7 +403,7 @@ export async function executeEmployeeTaskOperation(
         managerEmployeeId: delegationManagerEmployeeId!,
         employeeId: employee.employeeId,
         sourceDeviceId,
-        targetDeviceId: employee.primaryLaptopDeviceId,
+        targetDeviceId: targetDeviceId,
         agentId: employee.agentId,
         originSessionId: context.sessionId,
         employeeTaskId: canonicalTaskId,
@@ -486,7 +489,7 @@ export async function executeEmployeeTaskOperation(
         managerEmployeeId: delegationManagerEmployeeId!,
         employeeId: employee.employeeId,
         sourceDeviceId,
-        targetDeviceId: employee.primaryLaptopDeviceId,
+        targetDeviceId: targetDeviceId,
         agentId: employee.agentId,
         originSessionId: context.sessionId,
         employeeTaskId,
@@ -608,8 +611,8 @@ export async function executeEmployeeTaskOperation(
       method: 'POST',
       deviceId: identity.deviceId,
       privateKey: identity.privateKey,
-      targetPublicKey: employee.primaryLaptopPublicKey,
-      targetDeviceId: employee.primaryLaptopDeviceId,
+      targetPublicKey: targetPublicKey,
+      targetDeviceId: targetDeviceId,
       body: {
         method: 'tools/call',
         params: {
@@ -659,8 +662,8 @@ export async function executeEmployeeTaskOperation(
       method: 'POST',
       deviceId: identity.deviceId,
       privateKey: identity.privateKey,
-      targetPublicKey: employee.primaryLaptopPublicKey,
-      targetDeviceId: employee.primaryLaptopDeviceId,
+      targetPublicKey: targetPublicKey,
+      targetDeviceId: targetDeviceId,
       body: {
         method: 'employee/result',
         delegation: { ...reference.delegation, requestId: randomUUID() },

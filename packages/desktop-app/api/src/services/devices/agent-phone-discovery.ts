@@ -1,3 +1,4 @@
+import { discoverAppDeviceSurfaces } from './app-device-surfaces';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { readCustomerGuestLocalOwner } from '../user/customer-guest-local-owner';
 import { createHash } from 'node:crypto';
@@ -154,5 +155,6 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
         : index === 0 ? iosMessage ?? 'Connect an iPhone or select an existing iOS simulator on this original host.'
           : 'Connect and authorize an Android phone, or connect an already configured emulator on this original host.',
   }));
-  return { phones: probes.flatMap(probe => probe.status === 'fulfilled' ? probe.value : []), connections };
+  const apps = await discoverAppDeviceSurfaces(scope, registered);
+  return { phones: [...probes.flatMap(probe => probe.status === 'fulfilled' ? probe.value : []), ...apps], connections };
 }

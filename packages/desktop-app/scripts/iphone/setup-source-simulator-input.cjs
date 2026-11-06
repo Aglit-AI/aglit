@@ -9,6 +9,7 @@ const { parseArgs } = require('node:util');
 const { values } = parseArgs({ options: {
   udid: { type: 'string' }, 'developer-dir': { type: 'string' },
   idb: { type: 'string' }, companion: { type: 'string' },
+  'while-booted': { type: 'boolean' },
 } });
 const run = (file, args, env) => execFileSync(file, args, {
   env, encoding: 'utf8', timeout: 15000, maxBuffer: 2 * 1024 * 1024,
@@ -53,7 +54,7 @@ async function main() {
       const log = fs.openSync(path.join(root, values.udid + '.log'), 'a', 0o600);
       try {
         child = spawn(values.companion, ['--udid', values.udid, '--grpc-domain-sock', endpoint,
-          '--terminate-offline', '1', '--idle-shutdown-time', '1800'],
+          '--terminate-offline', '1', ...(values['while-booted'] ? [] : ['--idle-shutdown-time', '1800'])],
           { env, detached: true, stdio: ['ignore', log, log] });
         let spawnError;
         child.on('error', error => { spawnError = error; });
@@ -78,7 +79,11 @@ async function main() {
     child?.unref();
     console.log(JSON.stringify({ ok: true, udid: values.udid, runtimeId: matches[0].runtimeId,
       companionPid: child?.pid, configuration: file,
-      next: 'Use p1_employee discover_devices and attach_device to refresh the same registration. Companion exits when the simulator stops or after 30 minutes idle.' }));
+      companionLifetime: child ? (values['while-booted'] ? 'while_booted' : 'idle_30_minutes') : 'existing_unchanged',
+      next: 'Use p1_employee discover_devices and attach_device to refresh the same registration. ' +
+        (!child ? 'Existing companion lifetime is unchanged.' : values['while-booted']
+          ? 'Companion stays available until this exact simulator stops.'
+          : 'Companion exits when the simulator stops or after 30 minutes idle.') }));
   } catch (error) {
     child?.kill('SIGTERM');
     throw error;

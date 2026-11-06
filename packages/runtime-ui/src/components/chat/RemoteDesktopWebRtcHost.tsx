@@ -373,10 +373,21 @@ const logWebRtcHostInfo = (message: string, payload: Record<string, unknown>): v
   console.log(`[RemoteDesktopWebRtcHost] ${message} ${JSON.stringify(payload)}`);
 };
 
+// Admitted app-backed peripherals use the existing exact-window publisher.
+// Phone/simulator registrations retain their native device-video source.
+const usesRegisteredNativeCapture = (request: RemoteDesktopWebRtcRequest): boolean =>
+  Boolean(request.registeredDeviceId &&
+    request.registeredDeviceId !== request.primaryLaptopDeviceId &&
+    request.streamType !== 'app');
+const usesRegisteredAppCapture = (request: RemoteDesktopWebRtcRequest): boolean =>
+  Boolean(request.registeredDeviceId && request.streamType === 'app' &&
+    request.appId?.trim() && request.windowId?.trim());
+
 const areWebRtcInputTargetsEqual = (
   left: WebRtcInputMessage['target'],
   right: WebRtcInputMessage['target']
 ): boolean =>
+  left.registeredDeviceId === right.registeredDeviceId &&
   left.streamType === right.streamType &&
   left.chatSessionId === right.chatSessionId &&
   left.streamId === right.streamId &&
@@ -402,8 +413,7 @@ const isWebRtcInputTargetForRequest = (
   ) {
     return false;
   }
-  if (request.registeredDeviceId && request.registeredDeviceId !== request.primaryLaptopDeviceId)
-    return true;
+  if (usesRegisteredNativeCapture(request)) return true;
   if (expectedStreamType === 'desktop') {
     return (
       typeof target.displayId === 'number' &&
@@ -887,7 +897,7 @@ const dispatchWebRtcInputMessage = async (
   const localRegisteredDesktop =
     electronInvoke &&
     request?.registeredDeviceId &&
-    request.registeredDeviceId === request.primaryLaptopDeviceId;
+    (request.registeredDeviceId === request.primaryLaptopDeviceId || usesRegisteredAppCapture(request));
   if (request?.registeredDeviceId && !localRegisteredDesktop) {
     const inputBody: Record<string, unknown> & { repeat?: number } = {
       ...message,
@@ -2439,7 +2449,7 @@ export function RemoteDesktopWebRtcHostProvider({
       if (
         !canUseLocalMediaCapture() &&
         !(
-          request.registeredDeviceId && request.registeredDeviceId !== request.primaryLaptopDeviceId
+          usesRegisteredNativeCapture(request)
         )
       ) {
         console.warn(
@@ -2598,8 +2608,7 @@ export function RemoteDesktopWebRtcHostProvider({
         try {
         if (
           !displayStream &&
-          normalizedRequest.registeredDeviceId &&
-          normalizedRequest.registeredDeviceId !== normalizedRequest.primaryLaptopDeviceId
+          usesRegisteredNativeCapture(normalizedRequest)
         ) {
           try {
             const capture = await createRegisteredDeviceWebRtcCapture({

@@ -1,3 +1,4 @@
+import { hasEmployeeTaskHost } from '@aglit-ai/types/employee-task-delegation';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { promises as fs } from 'node:fs';
@@ -29,19 +30,23 @@ type ManagedWorkspaceDeviceAssignment = Awaited<
   ReturnType<typeof getManagedWorkspaceDeviceAssignments>
 >[number];
 
+type EmployeeTaskHostAssignment = ManagedWorkspaceDeviceAssignment & { primaryLaptopDeviceId: string };
+
 export function resolveEmployeeActor(
   assignments: ManagedWorkspaceDeviceAssignment[],
   agentId: string,
   sourceDeviceId: string
-): ManagedWorkspaceDeviceAssignment | undefined {
-  const exact = assignments.filter(
+): EmployeeTaskHostAssignment | undefined {
+  if (!sourceDeviceId) return undefined;
+  const hosts = assignments.filter(hasEmployeeTaskHost);
+  const exact = hosts.filter(
     entry => entry.agentId === agentId && entry.primaryLaptopDeviceId === sourceDeviceId
   );
   if (exact.length === 1) return exact[0];
 
   const agentAssignments = assignments.filter(entry => entry.agentId === agentId);
-  if (agentAssignments.length !== 1) return undefined;
-  const localEmployee = assignments.find(entry => entry.primaryLaptopDeviceId === sourceDeviceId);
+  if (agentAssignments.length !== 1 || !hasEmployeeTaskHost(agentAssignments[0])) return undefined;
+  const localEmployee = hosts.find(entry => entry.primaryLaptopDeviceId === sourceDeviceId);
   // A manager chat may be routed through a direct report's signed laptop. In that case the
   // device owner, not the remote agent persona, is the authorized sender. This preserves the
   // device-bound audit identity and lets same-team peers coordinate without impersonating the
@@ -243,6 +248,8 @@ export async function getManagedEmployeeComputerLoad(
   );
   if (!employee)
     throw new Error('The requested employee is not another assigned workspace employee');
+  if (!hasEmployeeTaskHost(employee))
+    throw new Error('This employee has no assigned task computer');
   const profile = await getManagedWorkspaceAgent(storage, workspace.workspaceId, employee.agentId);
   if (!profile?.name) throw new Error('The code-owned employee profile is unavailable');
   const capacity = await fetchEmployeeCapacity(

@@ -1,3 +1,4 @@
+import { registeredAppWindow } from './app-device-surfaces';
 import { customerPhoneScope } from './customer-phone-scope';
 import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
@@ -12,7 +13,7 @@ import { getRegisteredDeviceFrameSize } from './registered-device-capture';
 import { resolveAssignedDeviceConnection } from './registered-device-service';
 import { recordRegisteredDeviceActivity } from './registered-device-availability';
 import { createDeviceControlAdapter } from './device-control-events';
-import { phoneControlInterface } from '@aglit-ai/types/device-control';
+import { appControlInterface, phoneControlInterface } from '@aglit-ai/types/device-control';
 import type { DeviceControlEvent } from '@aglit-ai/types/device-control';
 
 // Native phone adapters accept complete gestures. Keep only the start of an
@@ -53,7 +54,7 @@ export async function dispatchRegisteredDeviceInput(
   // Capture the authorized values before yielding. The persisted target may be
   // replaced or mutated while assignment lookup or native execution is pending.
   const { registeredDeviceId, workspaceId, primaryLaptopDeviceId } = target;
-  const actionCapability =
+  let actionCapability: 'text_input' | 'hardware_buttons' | 'pointer_input' =
     message.type === 'type' ||
     (message.type === 'key' &&
       (message.key.length === 1 || ['Enter', 'Return', 'Tab', 'Backspace'].includes(message.key)))
@@ -80,6 +81,29 @@ export async function dispatchRegisteredDeviceInput(
     primaryLaptopDeviceId
   );
   if (connection.transport === 'desktop') return false;
+  if (connection.transport === 'app') {
+    actionCapability = message.type === 'type' || message.type === 'clipboard' || message.type === 'key'
+      ? 'text_input' : 'pointer_input';
+    const descriptor = catalog.devices.find(entry => entry.descriptor.deviceId === registeredDeviceId)?.descriptor;
+    const control = appControlInterface(descriptor?.capabilities ?? []);
+    if (message.type !== 'focus')
+      resolveAssignedDeviceConnection(catalog, assignments, {agentId,workspaceId,primaryLaptopDeviceId},
+        registeredDeviceId, actionCapability, primaryLaptopDeviceId);
+    if (target.streamType !== 'app' || target.appId !== connection.appId ||
+        message.target.streamType !== 'app' || message.target.appId !== target.appId ||
+        message.target.windowId !== target.windowId || !target.windowId ||
+        !control.inputs.includes(message.type) ||
+        message.type === 'key' && (message.keyHoldId || message.keyHoldRenew || message.keyEvent && message.keyEvent !== 'press'))
+      throw Error('Registered app input does not match its admitted control surface');
+    const window = await registeredAppWindow(connection, target.windowId);
+    if (String(window.id) !== target.windowId || window.ownerProcessId !== target.appProcessId)
+      throw Error('Registered control window changed; reconnect before input');
+    await local?.scope.assertCurrent();
+    if (message.type === 'focus') return true;
+    // Existing scoped app dispatcher owns coordinates, native input and audit.
+    // Returning false never falls back to a desktop target: streamType stays app.
+    return false;
+  }
   resolveAssignedDeviceConnection(
     catalog,
     assignments,

@@ -66,7 +66,10 @@ export async function listChatDesktopParticipants(
       ...(device.icon ? { icon: device.icon } : {}),
     };
   };
-  const primary = own.devices.find(device => device.deviceId === scope.primaryLaptopDeviceId)!;
+  const primary = own.assignment.primaryLaptopDeviceId
+    ? own.devices.find(device => device.deviceId === own.assignment.primaryLaptopDeviceId) : undefined;
+  // Peripheral-only employees have no desktop participant or desktop preview.
+  if (!primary) return [];
   const participants = new Map([
     [primary.deviceId, await participant(own.assignment, primary, scope.sessionId)],
   ]);
@@ -81,7 +84,7 @@ export async function listChatDesktopParticipants(
   ) {
     const author = await getDelegatedTaskAuthor(sessionTask, storage);
     const manager = assignments.find(entry => entry.agentId === author?.id);
-    if (manager) {
+    if (manager?.primaryLaptopDeviceId) {
       const managerScope = {
         workspaceId: scope.workspaceId,
         agentId: manager.agentId,
@@ -147,7 +150,7 @@ export async function listChatDesktopParticipants(
         entry.agentId === delegation.agentId &&
         entry.primaryLaptopDeviceId === delegation.targetDeviceId
     );
-    if (!assignment || !reference.creationIntent?.confirmedAt) continue;
+    if (!assignment?.primaryLaptopDeviceId || !reference.creationIntent?.confirmedAt) continue;
     const result = reference.latestResult;
     const run = record(result?.run);
     const nestedRun = record(run?.run);

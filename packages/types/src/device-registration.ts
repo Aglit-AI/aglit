@@ -106,15 +106,15 @@ export function validateEmployeeDeviceRegistrations(
       throw new Error(`Duplicate device assignment: ${assignment.employeeId}`);
     }
     assigned.add(assignment.employeeId);
-    const primary = registered.get(assignment.primaryLaptopDeviceId);
-    if (!primary || primary.kind !== 'laptop') {
-      throw new Error(`Employee ${assignment.employeeId} requires a registered primary laptop`);
+    if (assignment.primaryLaptopDeviceId !== undefined) {
+      const primary = registered.get(assignment.primaryLaptopDeviceId);
+      if (!primary || primary.kind !== 'laptop')
+        throw new Error('An assigned primary laptop must be registered');
+      if (primaryLaptops.has(primary.deviceId))
+        throw new Error('Primary laptop assigned to multiple employees');
+      primaryLaptops.add(primary.deviceId);
     }
-    if (primaryLaptops.has(primary.deviceId)) {
-      throw new Error(`Primary laptop assigned to multiple employees: ${primary.deviceId}`);
-    }
-    primaryLaptops.add(primary.deviceId);
-    const selected = new Set([assignment.primaryLaptopDeviceId]);
+    const selected = new Set(assignment.primaryLaptopDeviceId ? [assignment.primaryLaptopDeviceId] : []);
     for (const deviceId of assignment.additionalDeviceIds) {
       if (!registered.has(deviceId)) throw new Error(`Unregistered assigned device: ${deviceId}`);
       if (selected.has(deviceId)) throw new Error(`Duplicate assigned device: ${deviceId}`);
@@ -123,7 +123,7 @@ export function validateEmployeeDeviceRegistrations(
   }
   for (const employeeId of employees) {
     if (!assigned.has(employeeId)) {
-      throw new Error(`Employee ${employeeId} requires a primary laptop assignment`);
+      throw new Error(`Employee ${employeeId} requires a device assignment`);
     }
   }
 }
@@ -134,7 +134,7 @@ export function getEmployeeRegisteredDevices(
   assignment: EmployeeDeviceAssignment
 ): RegisteredDeviceDescriptor[] {
   const byId = new Map(devices.map(device => [device.deviceId, device]));
-  return [assignment.primaryLaptopDeviceId, ...assignment.additionalDeviceIds].map(deviceId => {
+  return [...(assignment.primaryLaptopDeviceId ? [assignment.primaryLaptopDeviceId] : []), ...assignment.additionalDeviceIds].map(deviceId => {
     const device = byId.get(deviceId);
     if (!device) throw new Error(`Unregistered assigned device: ${deviceId}`);
     // Copy only the generated public contract. Never spread private registry
@@ -234,6 +234,7 @@ export interface RegisteredDeviceDefinition {
 /** Private runtime routing. Never serialize this structure into an inventory response. */
 export type RegisteredDeviceConnection =
   | { transport: 'desktop'; hostDeviceId: string }
+  | { transport: 'app'; hostDeviceId: string; appId: string }
   | { transport: 'ios_bridge'; hostDeviceId: string; udid: string; bridgeUrl: string; simulatorRuntimeId?: string }
   | { transport: 'adb'; hostDeviceId: string; serial: string; host: string; port: number; avdName?: string };
 
@@ -343,6 +344,12 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
         throw new Error('Desktop registration must target its own laptop');
       }
       routing = { transport: 'desktop', hostDeviceId };
+    } else if (connection.transport === 'app') {
+      const appId = requiredString(connection.appId, 'control app identity');
+      if (!['printer', 'peripheral'].includes(target.descriptor.kind) ||
+          target.descriptor.platform !== 'other' || !/^[A-Za-z0-9][A-Za-z0-9._-]{2,255}$/.test(appId))
+        throw Error('App control requires an explicit peripheral and native app identity');
+      routing = { transport: 'app', hostDeviceId, appId };
     } else if (connection.transport === 'ios_bridge') {
       if (target.descriptor.platform !== 'ios')
         throw new Error('iOS transport requires an iOS device');
@@ -390,7 +397,7 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
     if (routing.transport === 'adb' && /^emulator-/.test(routing.serial) && !target.descriptor.runtime)
       throw new Error('Android emulator registration requires explicit runtime identity');
     if (routing.transport !== 'desktop') {
-      const nativeId = routing.transport === 'ios_bridge' ? routing.udid.toLowerCase().replace(/-/g, '') : routing.serial;
+      const nativeId = routing.transport === 'ios_bridge' ? routing.udid.toLowerCase().replace(/-/g, '') : routing.transport === 'app' ? 'app:' + routing.appId : routing.serial;
       const identity = JSON.stringify([hostDeviceId, nativeId]);
       if (nativeIdentities.has(identity)) throw Error('Duplicate native device registration on original host');
       nativeIdentities.add(identity);

@@ -330,6 +330,23 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   } else if (nextState.view === 'tasks') {
     url.pathname = '/tasks';
   }
+  // Keep explicit device-view links on the same authorized employee scope.
+  // Switching employee/agent clears the old target rather than carrying it across.
+  const sourceEmployeeId = matchRemoteRoute(sourceUrl.pathname).deviceId ??
+    trimString(sourceUrl.searchParams.get('deviceId'));
+  const sourceAgentId = trimString(sourceUrl.searchParams.get('agentId'));
+  if (nextState.deviceId === sourceEmployeeId &&
+      (!sourceAgentId || sourceAgentId === nextState.agentId) &&
+      ['chat', 'new-chat', 'computer'].includes(nextState.view)) {
+    const peripheral = sourceUrl.searchParams.get('registeredDeviceId')?.trim();
+    if (peripheral && /^[A-Za-z0-9._:-]{1,128}$/.test(peripheral))
+      url.searchParams.set('registeredDeviceId', peripheral);
+    if (sourceUrl.searchParams.get('desktopFullscreen') === '1')
+      url.searchParams.set('desktopFullscreen', '1');
+    if (sourceAgentId && (peripheral || url.searchParams.has('desktopFullscreen')))
+      url.searchParams.set('agentId', sourceAgentId);
+  }
+
   const currentViewParam = sourceUrl.searchParams.get('view');
   if (nextState.view === 'tasks' && currentViewParam === 'board') {
     url.searchParams.set('view', 'board');

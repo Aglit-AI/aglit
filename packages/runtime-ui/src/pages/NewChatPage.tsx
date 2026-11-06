@@ -6865,17 +6865,30 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
   }, [participantDesktopScope, compactDesktopStream?.streamId, isCompactStreamViewport]);
   // Apply the URL launch intent once per route; closing fullscreen stays closed.
-  const desktopFullscreenLaunchRef = React.useRef<string | null>(null);
+  const desktopFullscreenLaunchRef = React.useRef<{ scope: string; streamId: string } | null>(null);
   React.useEffect(() => {
     if (new URLSearchParams(window.location.search).get('desktopFullscreen') !== '1') return;
     const launchScope = `${window.location.pathname}:${participantDesktopScope}`;
-    if (desktopFullscreenLaunchRef.current === launchScope || !compactDesktopStream) return;
-    desktopFullscreenLaunchRef.current = launchScope;
+    if (!compactDesktopStream) return;
+    const previous = desktopFullscreenLaunchRef.current;
+    if (previous?.scope === launchScope) {
+      // A placeholder can be replaced by its live stream after the initial link
+      // opens. Carry expansion to that exact replacement, while leaving an
+      // explicitly closed view closed.
+      if (fullscreenLiveStreamId === previous.streamId &&
+          compactDesktopStream.streamId !== previous.streamId) {
+        desktopFullscreenLaunchRef.current = { scope: launchScope, streamId: compactDesktopStream.streamId };
+        setFocusedLiveStreamId(compactDesktopStream.streamId);
+        setFullscreenLiveStreamId(compactDesktopStream.streamId);
+      }
+      return;
+    }
+    desktopFullscreenLaunchRef.current = { scope: launchScope, streamId: compactDesktopStream.streamId };
     if (openNativeMobileDesktop(compactDesktopStream)) return;
     setParticipantDesktopOpenScope(participantDesktopScope);
     setFocusedLiveStreamId(compactDesktopStream.streamId);
     setFullscreenLiveStreamId(compactDesktopStream.streamId);
-  }, [participantDesktopScope, compactDesktopStream]);
+  }, [participantDesktopScope, compactDesktopStream, fullscreenLiveStreamId]);
   const compactDesktopPreview =
     chatDesktopParticipants.participants.length > 0 ? (
       <>

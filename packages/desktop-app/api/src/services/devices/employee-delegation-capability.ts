@@ -1,7 +1,7 @@
 import { createHash, createPublicKey } from 'node:crypto';
 import { container } from 'tsyringe';
 import type { P1EmployeeListOutput, P1EmployeeErrorOutput } from '@aglit-ai/types';
-import { employeeTeamPublicKeys } from '@aglit-ai/types/employee-task-delegation';
+import { employeeTeamPublicKeys, hasEmployeeTaskHost } from '@aglit-ai/types/employee-task-delegation';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { RemoteAccessService } from '../remote/remote-access-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
@@ -57,10 +57,13 @@ export async function readEmployeeDelegationCapability(context?: ToolExecutionCo
     if (!assignments.length || assignments.length > 1000) return finish('roster-invalid');
     body.rosterCount = assignments.length;
     failure = 'roster-invalid';
-    if (assignments.some(member => !id(member.employeeId) || !id(member.agentId) || !device(member.primaryLaptopDeviceId)) ||
+    const hosts = assignments.filter(hasEmployeeTaskHost);
+    if (assignments.some(member => !id(member.employeeId) || !id(member.agentId) ||
+          (member.primaryLaptopDeviceId !== undefined && !device(member.primaryLaptopDeviceId)) ||
+          (!hasEmployeeTaskHost(member) && member.primaryLaptopPublicKey !== undefined)) ||
         new Set(assignments.map(member => member.employeeId)).size !== assignments.length ||
         new Set(assignments.map(member => member.agentId)).size !== assignments.length ||
-        new Set(assignments.map(member => member.primaryLaptopDeviceId)).size !== assignments.length)
+        new Set(hosts.map(member => member.primaryLaptopDeviceId)).size !== hosts.length)
       return finish('roster-invalid');
     const source = resolveEmployeeActor(assignments, body.agentId, sourceDeviceId);
     if (!source || source.primaryLaptopDeviceId !== sourceDeviceId) return finish('context-unavailable');
@@ -72,6 +75,11 @@ export async function readEmployeeDelegationCapability(context?: ToolExecutionCo
     const members = [];
     let incomplete = false;
     for (const member of assignments) {
+      if (!hasEmployeeTaskHost(member)) {
+        members.push({ employeeId: member.employeeId, agentId: member.agentId,
+          deviceId: null, publicKeyFingerprint: null });
+        continue;
+      }
       const encoded = enrolled.get(member.primaryLaptopDeviceId);
       let publicKeyFingerprint: string | null = null;
       if (encoded) {
@@ -108,7 +116,7 @@ export function employeeDelegationCreateDenial(
   if (args.action !== 'create' || !id(args.employee_id) || !id(context?.id) || !id(context?.agentId) ||
       !id(context?.sessionId) || context.employeeTaskDelegation || capability.state !== 'no-peer' ||
       capability.reason !== 'no-enrolled-same-team-peer' || !capability.source ||
-      capability.rosterCount !== 1 || capability.eligiblePeers.length || !sha(capability.source.publicKeyFingerprint) ||
+      capability.rosterCount < 1 || capability.eligiblePeers.length || !sha(capability.source.publicKeyFingerprint) ||
       capability.source.employeeId === args.employee_id || capability.agentId !== context.agentId ||
       capability.sessionId !== context.sessionId || !capability.generationId || capability.generationPid !== process.pid)
     return undefined;

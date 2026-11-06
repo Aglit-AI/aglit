@@ -34,7 +34,7 @@ node packages/desktop-app/scripts/iphone/setup-source-simulator-input.cjs \
   --companion '<INSTALLED-IDB-COMPANION>'
 ```
 
-This verifies the original physical Mac and the described simulator/runtime, starts or reuses its private Unix-socket companion, and records only local tool paths and native IDs in `~/.aglit-ai/ios-simulator-input/config.json`. It does not boot/create devices, install dependencies, grant trust, open a TCP listener, or restart the USB bridge. The companion exits when the simulator stops or after 30 idle minutes; rerun setup after it exits. Refresh `discover_devices` and `attach_device` for the same registration to persist input capabilities. Only verified original-host source profiles use this adapter; installed/managed guests retain their existing bridge. Preserve reservation and headroom checks. Keep the physical phone owner untouched.
+This verifies the original physical Mac and the described simulator/runtime, starts or reuses its private Unix-socket companion, and records only local tool paths and native IDs in `~/.aglit-ai/ios-simulator-input/config.json`. It does not boot/create devices, install dependencies, grant trust, open a TCP listener, or restart the USB bridge. By default the companion exits when the simulator stops or after 30 idle minutes; rerun setup after it exits. For an explicitly retained simulator pool, pass --while-booted to keep this existing companion alive only while the exact simulator remains booted. This does not create a new service, boot loop or scheduler, and never changes another owner's companion lifetime. Refresh `discover_devices` and `attach_device` for the same registration to persist input capabilities. Only verified original-host source profiles use this adapter; installed/managed guests retain their existing bridge. Preserve reservation and headroom checks. Keep the physical phone owner untouched.
 
 On the original native computer, Android discovery automatically probes the existing loopback ADB server when platform tools are installed. It does not start/restart ADB, enable remote listening, or bypass the phone's USB authorization. Explicit bridge configuration and saved endpoints retain priority. Attach the exact discovered serial. For continuous registered video, run the explicit original-user setup once:
 
@@ -43,3 +43,16 @@ node packages/desktop-app/scripts/android/install-video-server.cjs
 ```
 
 This installs a pinned official scrcpy server with a verified size and SHA-256 under the original user's private ~/.aglit-ai/tools/scrcpy/<version>/scrcpy-server. The shared adapter validates that artifact before use. Existing explicit AGLIT_ANDROID_SCRCPY_SERVER_PATH and AGLIT_ANDROID_SCRCPY_SERVER_VERSION configuration still takes priority; partial explicit configuration fails. This setup does not launch a scrcpy window, change phone trust, expose ADB, or restart shared services. Verify actual Assigned device playback and controls; discovery alone is not acceptance.
+
+
+To open a selected employee and device full screen, use the configured console base injected in this runtime's system instructions, then append:
+
+```text
+/employees/<nativeRuntimeId>/chats?agentId=<agentId>&registeredDeviceId=<deviceId>&desktopFullscreen=1
+```
+
+Use the authenticated native runtime view URL injected in this agent's system instructions for its current employee, then add the exact registered-device ID from p1_employee list_devices. URL-encode IDs. The legacy /employees/ path parameter is a native runtime ID, not list_devices employee_id. For another laptop-backed employee, list_devices device_id supplies that native route ID. With no primary laptop, retain the already authenticated employee/runtime URL or a backend-provided control link; never derive a native route from a peripheral serial, agent ID or missing laptop. Do not hard-code an Aglit production domain, use a local API port as the console domain, or place credentials, tokens, access codes or device transport addresses in the link. The same relative convention works on the already-authorized local Dev app. For the local root landing page, use /?agentId=<agentId>&registeredDeviceId=<deviceId>&desktopFullscreen=1.
+
+These links use the normal Aglit UI, sign-in, workspace membership, existing private tunnel, device trust and revocation. They grant no authority and do not create a chat turn, boot a simulator, or enroll a device. Unknown, unavailable or unassigned devices must fail visibly; never open another device as a fallback. An employee can have no primary laptop and still have explicitly assigned devices. Private control-host routing remains required behind each adapter.
+
+Collapsed device views show only device selection and expansion. Expand before clicking, typing, scrolling or invoking declared actions. Phone buttons come from their shared capability contract; app-backed peripherals use the same exact-window desktop events. Bambu Studio (printer control) is the vendor app control surface on its original host, not a claim that installing the app discovers a physical printer. Verify its selected paired printer and live status before sending any device-specific command.

@@ -145,7 +145,13 @@ export async function fetchEmployeeCapacity(
       entry => entry.employeeId === employeeId && entry.employeeId !== caller.employeeId
     );
     const employee = peers.length === 1 ? peers[0] : null;
-    if (!employee || employee.primaryLaptopDeviceId === sourceDeviceId)
+    if (employee && !employee.primaryLaptopDeviceId) return {
+      status: 'unavailable',
+      observed_at: new Date().toISOString(),
+      advisory: 'This employee has no assigned task computer.',
+    };
+    if (!employee || !employee.primaryLaptopDeviceId || !employee.primaryLaptopPublicKey ||
+        employee.primaryLaptopDeviceId === sourceDeviceId)
       throw new Error('Teammate assignment unavailable');
     const identity = readManagedDeviceIdentity(storage.userDataPath, sourceDeviceId);
     const body: EmployeeCapacityRequest = {

@@ -37,26 +37,36 @@ export type EmployeeTaskContinuationScope = {
 };
 
 
+
+export type EmployeeTaskHostAssignment = EmployeeDeviceAssignment & { primaryLaptopDeviceId: string };
+export const hasEmployeeTaskHost = (assignment: EmployeeDeviceAssignment): assignment is EmployeeTaskHostAssignment =>
+  typeof assignment.primaryLaptopDeviceId === 'string' && !!assignment.primaryLaptopDeviceId.trim();
+
+const uniqueEmployeeIdentities = (assignments: readonly EmployeeDeviceAssignment[]): boolean => {
+  const employees = new Set<string>(), agents = new Set<string>(), devices = new Set<string>();
+  for (const entry of assignments) {
+    if (!entry.employeeId?.trim() || employees.has(entry.employeeId) ||
+        !entry.agentId?.trim() || agents.has(entry.agentId)) return false;
+    employees.add(entry.employeeId); agents.add(entry.agentId);
+    if (entry.primaryLaptopDeviceId !== undefined) {
+      if (!hasEmployeeTaskHost(entry) || devices.has(entry.primaryLaptopDeviceId)) return false;
+      devices.add(entry.primaryLaptopDeviceId);
+    }
+  }
+  return true;
+};
+
 export const MAX_EMPLOYEE_FILE_TRANSFER_BYTES = 1024 * 1024 * 1024;
 /** Only owner-installed workspace assignments can enroll employee signing keys. */
 export function employeeTeamPublicKeys(
   assignments: readonly EmployeeDeviceAssignment[]
 ): ReadonlyMap<string, string> {
+  if (!uniqueEmployeeIdentities(assignments)) throw new Error('Employee team identities must be unique');
   const keys = new Map<string, string>();
-  const devices = new Set<string>();
-  const employees = new Set<string>();
   const publicKeys = new Set<string>();
   for (const assignment of assignments) {
-    if (
-      !assignment.primaryLaptopDeviceId ||
-      devices.has(assignment.primaryLaptopDeviceId) ||
-      !assignment.employeeId ||
-      employees.has(assignment.employeeId)
-    ) {
-      throw new Error('Employee team identities must be unique');
-    }
-    devices.add(assignment.primaryLaptopDeviceId);
-    employees.add(assignment.employeeId);
+    // No laptop means no enrolled signing key or delegated task endpoint.
+    if (!hasEmployeeTaskHost(assignment)) continue;
     if (assignment.primaryLaptopPublicKey === undefined) continue;
     const key = assignment.primaryLaptopPublicKey;
     if (
@@ -223,11 +233,12 @@ export function isEmployeeTaskDiscoveryAuthorized(
   assignments: readonly EmployeeDeviceAssignment[],
   _catalog?: RegisteredDeviceCatalog
 ): boolean {
-  const sources = assignments.filter(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
+  if (!scope.sourceDeviceId || !scope.targetDeviceId || !uniqueEmployeeIdentities(assignments)) return false;
+  const sources = assignments.filter(entry => hasEmployeeTaskHost(entry) && entry.primaryLaptopDeviceId === scope.sourceDeviceId);
   const targets = assignments.filter(entry => entry.employeeId === scope.employeeId);
   if (sources.length !== 1 || targets.length !== 1) return false;
   const target = targets[0];
-  if (target.primaryLaptopDeviceId !== scope.targetDeviceId || target.agentId !== scope.agentId)
+  if (!hasEmployeeTaskHost(target) || target.primaryLaptopDeviceId !== scope.targetDeviceId || target.agentId !== scope.agentId)
     return false;
   // Callers supply the roster selected from explicit squad membership before verifying the signer.
   return true;
@@ -589,7 +600,7 @@ export function selectEmployeeTeamAssignments(
   teams: readonly { managerDeviceId: string; icDeviceIds: readonly string[] }[],
   sourceDeviceId: string
 ): EmployeeDeviceAssignment[] {
-  if (!sourceDeviceId) return [];
+  if (!sourceDeviceId || !uniqueEmployeeIdentities(assignments)) return [];
   const members = teams.map(team => [team.managerDeviceId, ...team.icDeviceIds]);
   const selected = members.filter(devices => devices.includes(sourceDeviceId));
   if (selected.length !== 1 || new Set(selected[0]).size !== selected[0].length) return [];
@@ -603,7 +614,7 @@ export function selectEmployeeTeamAssignments(
     )
       return [];
   }
-  const scoped = assignments.filter(entry => deviceIds.has(entry.primaryLaptopDeviceId));
+  const scoped = assignments.filter((entry): entry is EmployeeTaskHostAssignment => hasEmployeeTaskHost(entry) && deviceIds.has(entry.primaryLaptopDeviceId));
   if (new Set(scoped.map(entry => entry.employeeId)).size !== scoped.length) return [];
   return scoped;
 }
@@ -612,10 +623,11 @@ export function resolveEmployeeDelegationAssignments(
   scope: EmployeeTaskDelegation | EmployeeCapacityScope | EmployeeTaskContinuationScope,
   assignments: readonly EmployeeDeviceAssignment[]
 ) {
-  const managers = assignments.filter(
-    entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId
+  if (!scope.sourceDeviceId || !scope.targetDeviceId || !uniqueEmployeeIdentities(assignments)) return null;
+  const managers = assignments.filter((entry): entry is EmployeeTaskHostAssignment =>
+    hasEmployeeTaskHost(entry) && entry.primaryLaptopDeviceId === scope.sourceDeviceId
   );
-  const employees = assignments.filter(entry => entry.employeeId === scope.employeeId);
+  const employees = assignments.filter((entry): entry is EmployeeTaskHostAssignment => hasEmployeeTaskHost(entry) && entry.employeeId === scope.employeeId);
   if (managers.length !== 1 || employees.length !== 1) return null;
   const manager = managers[0],
     employee = employees[0];
@@ -663,8 +675,9 @@ export function resolveEmployeePeerAssignments(
   scope: EmployeeTaskDelegation | EmployeeCapacityScope,
   assignments: readonly EmployeeDeviceAssignment[]
 ) {
-  const senders = assignments.filter(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
-  const recipients = assignments.filter(entry => entry.employeeId === scope.employeeId);
+  if (!scope.sourceDeviceId || !scope.targetDeviceId || !uniqueEmployeeIdentities(assignments)) return null;
+  const senders = assignments.filter((entry): entry is EmployeeTaskHostAssignment => hasEmployeeTaskHost(entry) && entry.primaryLaptopDeviceId === scope.sourceDeviceId);
+  const recipients = assignments.filter((entry): entry is EmployeeTaskHostAssignment => hasEmployeeTaskHost(entry) && entry.employeeId === scope.employeeId);
   if (senders.length !== 1 || recipients.length !== 1) return null;
   const sender = senders[0];
   const recipient = recipients[0];

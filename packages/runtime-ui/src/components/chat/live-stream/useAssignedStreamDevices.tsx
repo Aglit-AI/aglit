@@ -65,7 +65,8 @@ export function useAssignedStreamDevices(scope: {
 }) {
   const { enabled, sessionId, agentId, deviceId, initialDeviceId } = scope;
   const isVisible = useDocumentVisibility();
-  const scopeKey = JSON.stringify([sessionId, agentId, deviceId, initialDeviceId]);
+  // Selecting another peripheral keeps the same authorized employee inventory.
+  const scopeKey = JSON.stringify([sessionId, agentId, deviceId]);
   const [inventory, setInventory] = useState<{
     scopeKey: string;
     devices: RegisteredDeviceDescriptor[];
@@ -93,7 +94,7 @@ export function useAssignedStreamDevices(scope: {
     scopeKey,
     deviceId: initialDeviceId ?? null,
   });
-  const selectedId =
+  const requestedSelectedId =
     selection.scopeKey === scopeKey ? selection.deviceId : (initialDeviceId ?? null);
   const setSelectedId = (deviceId: string | null) => setSelection({ scopeKey, deviceId });
   const [error, setError] = useState<string | null>(null);
@@ -161,7 +162,11 @@ export function useAssignedStreamDevices(scope: {
   }, [isVisible, enabled, sessionId, agentId, deviceId, initialDeviceId, scopeKey]);
 
   const primaryLaptopDeviceId = enabled && inventory.scopeKey === scopeKey ? inventory.primaryLaptopDeviceId : undefined;
-  const selected = devices.find(device => device.deviceId === (selectedId ?? deviceId ?? primaryLaptopDeviceId)) ?? null;
+  const defaultDeviceId = devices.find(device => device.deviceId === deviceId)?.deviceId ??
+    devices.find(device => device.deviceId === primaryLaptopDeviceId)?.deviceId ??
+    devices.find(device => device.availability !== 'offline')?.deviceId ?? devices[0]?.deviceId ?? null;
+  const selectedId = requestedSelectedId ?? defaultDeviceId;
+  const selected = devices.find(device => device.deviceId === selectedId) ?? null;
   return {
     devices,
     primaryLaptopDeviceId,
@@ -192,10 +197,10 @@ export function AssignedStreamDeviceSelector({
   const selected = screens.find(device => device.deviceId === selectedId);
   const peripherals = devices.filter(device => !device.capabilities.includes('screen_view'));
   if (error) return <span role="status" className="text-xs text-amber-700">{error}</span>;
-  if (devices.length <= 1) return null;
+  if (devices.length === 0) return null;
   return (
     <div className="flex shrink-0 items-center gap-2">
-      {screens.length > 1 ? (
+      {screens.length > 0 ? (
         <label className="flex min-h-10 shrink-0 items-center gap-2 rounded-full border border-neutral-200 bg-neutral-100 px-3 text-xs text-neutral-900">
           {normalizeDesktopPlatform(selected?.platform) !== 'other' ? (
             <DesktopPlatformIcon

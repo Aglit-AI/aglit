@@ -7,7 +7,7 @@ $defs:
       action:
         type: string
         const: discover_devices
-        description: Discover trusted USB phones and existing simulators/emulators on this employee's original host. Includes shutdown iOS simulators without starting them. Returns setup guidance; does not grant trust or install drivers.
+        description: Discover trusted USB phones, existing simulators/emulators and supported live native control-app surfaces on this employee's original control host. Includes shutdown iOS simulators without starting them. Returns setup guidance; does not grant trust or install drivers.
   P1EmployeeAttachDeviceInput:
     type: object
     additionalProperties: false

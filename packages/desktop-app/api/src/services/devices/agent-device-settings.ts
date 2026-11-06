@@ -44,11 +44,13 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   const merged = assignments.map(entry => ({ ...entry, additionalDeviceIds: [...entry.additionalDeviceIds] }));
   for (const phone of phones) {
     const employee = merged.find(entry => entry.employeeId === phone.employeeId && entry.agentId === phone.agentId &&
-      entry.primaryLaptopDeviceId === phone.primaryLaptopDeviceId);
-    if (!employee || !['ios_bridge', 'adb'].includes(phone.connection?.transport) ||
-        phone.connection.hostDeviceId !== employee.primaryLaptopDeviceId ||
-        phone.device?.platform !== (phone.connection.transport === 'ios_bridge' ? 'ios' : 'android') ||
-        !['phone', 'tablet'].includes(phone.device.kind)) throw Error('Stored phone assignment no longer matches its employee');
+      (entry.primaryLaptopDeviceId === undefined || entry.primaryLaptopDeviceId === phone.primaryLaptopDeviceId));
+    if (!employee || !['ios_bridge', 'adb', 'app'].includes(phone.connection?.transport) ||
+        phone.connection.hostDeviceId !== phone.primaryLaptopDeviceId ||
+        (phone.connection.transport === 'app'
+          ? phone.device?.platform !== 'other' || !['printer', 'peripheral'].includes(phone.device.kind)
+          : phone.device?.platform !== (phone.connection.transport === 'ios_bridge' ? 'ios' : 'android') ||
+            !['phone', 'tablet'].includes(phone.device.kind))) throw Error('Stored peripheral assignment no longer matches its employee');
     const definition = { descriptor: projectRegisteredDevice(phone.device), workspaceIds: [workspaceId] };
     const runtime = { deviceId: definition.descriptor.deviceId, connection: phone.connection, availability: 'unknown' as const };
     const existing = current.devices.find(entry => entry.descriptor.deviceId === runtime.deviceId);
@@ -84,7 +86,7 @@ export async function getAgentDeviceSettings(storage: FileStorageManager, scope:
   const online = new Set(connected.filter(entry => entry.device.availability !== 'offline').map(entry => entry.device.deviceId));
   return {
     connections: discovery.connections,
-    devices: inventory.devices.map(device => ['ios', 'android'].includes(device.platform ?? '')
+    devices: inventory.devices.map(device => ['ios', 'android'].includes(device.platform ?? '') || ['printer', 'peripheral'].includes(device.kind)
       ? { ...device, availability: online.has(device.deviceId) ? 'online' as const : 'offline' as const } : device),
     available: connected.filter(phone => !assignments.some(entry => entry.additionalDeviceIds.includes(phone.device.deviceId)))
       .map(phone => ({ ...projectRegisteredDevice(phone.device), availability: phone.device.availability ?? 'online' as const })),
