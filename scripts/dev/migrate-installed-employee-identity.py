@@ -321,11 +321,17 @@ def plan_files(profile, employee_id):
     return edits
 
 
-def search_plan(file):
+def search_plan(file, stopped_profile=False):
     if not file.exists():
         return None
     original_file(file)
-    with contextlib.closing(sqlite3.connect("file:" + str(file) + "?mode=ro", uri=True)) as connection:
+    uri = "file:" + str(file) + "?mode=ro"
+    # A cleanly stopped WAL database may have no sidecars. Older system SQLite
+    # cannot open that database read-only without immutable mode. Use it only
+    # after stopped() verified the original runtime and all database handles.
+    if stopped_profile and not Path(str(file) + "-wal").exists() and not Path(str(file) + "-journal").exists():
+        uri += "&immutable=1"
+    with contextlib.closing(sqlite3.connect(uri, uri=True)) as connection:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not {"indexed_sessions", "conversations_fts"}.issubset(tables):
             raise ValueError("Unexpected original derived search schema")
@@ -440,7 +446,7 @@ def main():
             raise ValueError("Original persisted registry device ID changed")
         edits, dispatch, columns, ignored = plan_storage(connection, employee_id)
         files = plan_files(profile, employee_id)
-        search = search_plan(search_file)
+        search = search_plan(search_file, stopped_profile=args.apply)
         rebuild_projection = bool(connection.execute("""SELECT 1 FROM sqlite_master
             WHERE type=\'trigger\' AND name LIKE \'task_discovery_%\'
             AND sql LIKE \'%$.sequence.tool.config.agentId%\' LIMIT 1""").fetchone())
