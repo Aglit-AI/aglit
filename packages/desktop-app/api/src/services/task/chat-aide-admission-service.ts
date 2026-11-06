@@ -1,3 +1,4 @@
+import type { Task } from '@aglit-ai/types';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { container, inject, singleton } from 'tsyringe';
@@ -198,12 +199,13 @@ export class ChatAideAdmissionService {
     const active = await controller.active(task.id);
     const managedTask = await isManagedTaskId(this.storage, task.id);
     const goal = (admission.initialGoal ? [`Preserved original controller goal and criteria:\n${admission.initialGoal}`] : []).concat(admission.requests.map(entry => `Original accepted user turn (${entry.messageId}):\nSender (attribution only): ${JSON.stringify(entry.sender ?? { kind: 'unknown' })}\n${entry.message}\n\nOriginal attachments:\n${JSON.stringify(entry.attachments)}`)).join('\n\n');
-    const projectGoal = async () => tasks.updateTask(task.id, {
+    const goalUpdate = {
       status: 'active', source: 'aide-chat-request', description: goal, chatSessionId: admission.sessionId,
       sequence: { tool: { ...task.sequence.tool, config: { ...task.sequence.tool.config,
         employeeId: admission.employeeId, toolId: 'p1_chat', arguments: { action: 'send_message',
           message: goal, create_session_id: admission.sessionId, await_final_message: true } } } },
-    });
+    } satisfies Partial<Task>;
+    const projectGoal = async () => tasks.updateTask(task.id, goalUpdate);
     const activeOccurrence = active ? await runtime.get(active.root.runId) : null;
     if (active && (!active.terminal || activeOccurrence?.state !== 'succeeded')) {
       if (active.root.runId !== request.runId || active.root.sessionId !== admission.sessionId)
@@ -211,11 +213,11 @@ export class ChatAideAdmissionService {
       if (admission.requests.some(entry => entry.runId === request.runId && entry.state === 'pending')) {
         // The accepted turn is already durable in this original admission. Package
         // definitions remain immutable; amend their controller goal, not their source.
-        const amendedTask = managedTask || task.description === goal && task.source === 'aide-chat-request'
-          ? task : await projectGoal();
+        const needsProjection = !managedTask && (task.description !== goal || task.source !== 'aide-chat-request');
+        const amendedTask = needsProjection ? { ...task, ...goalUpdate } : task;
         const reconciled = await controller.reconcileAcceptedChatGoal(amendedTask, request.runId,
           runId => runtime.get(runId), (taskId, runId) => tasks.getTaskRun(taskId, runId),
-          managedTask ? goal : undefined);
+          managedTask ? goal : undefined, needsProjection ? projectGoal : undefined);
         admission.hold = reconciled ? undefined : 'Original execution must settle before reconciling the added request; native pauses and approvals are preserved';
         if (reconciled) for (const entry of admission.requests)
           if (entry.runId === request.runId) entry.state = 'admitted';
