@@ -63,3 +63,8 @@ test('native Windows drive and shortcut selection preserves collisions',{skip:pr
  const result=await exec(path.win32.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_TEST_ROOT:home},windowsHide:true,timeout:20000});
  assert.equal(JSON.parse(result.stdout).status,'passed');
 });
+
+test('Darwin without a desktop interpreter does not create storage',{skip:process.platform!=='darwin'},async()=>{
+ const setup=createDriveDiscovery({fs:{access:async()=>{throw Error('unavailable');}},migrate:async()=>{throw Error('must not migrate');},run:async()=>{throw Error('must not run');}});
+ assert.equal((await setup()).reason,'no-native-desktop');
+});

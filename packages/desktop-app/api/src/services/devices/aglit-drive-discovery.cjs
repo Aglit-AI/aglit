@@ -23,6 +23,10 @@ function createDriveDiscovery(options = {}) {
    if (!options.home && (platform === 'darwin' && process.getuid?.() === 0 ||
       platform === 'win32' && /^(SYSTEM|LOCAL SERVICE|NETWORK SERVICE)$/i.test(os.userInfo().username)))
     return {status:'skipped',reason:'service-account'};
+   // Embedded Darwin runtimes are not necessarily a macOS desktop.
+   if (platform === 'darwin' && options.platform === undefined) {
+    try { await io.access('/usr/bin/osascript'); } catch { return {status:'skipped',reason:'no-native-desktop'}; }
+   }
    await migrate(root,legacyFolderSyncRoot(home));
    await io.mkdir(root,{recursive:true,mode:0o700});
    const stat = await io.lstat(root);
